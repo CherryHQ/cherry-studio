@@ -34,7 +34,11 @@ export type RegistrationResult = {
 
 type PollStatus = 'authorization_pending' | 'slow_down' | 'access_denied' | 'expired_token'
 
-async function postRegistration(baseUrl: string, params: Record<string, string>): Promise<Record<string, unknown>> {
+async function postRegistration(
+  baseUrl: string,
+  params: Record<string, string>,
+  signal?: AbortSignal
+): Promise<Record<string, unknown>> {
   const url = `${baseUrl}/oauth/v1/app/registration`
   // The Feishu registration API requires application/x-www-form-urlencoded,
   // matching the format used by @larksuiteoapi/openclaw-lark-tools.
@@ -42,7 +46,8 @@ async function postRegistration(baseUrl: string, params: Record<string, string>)
   const res = await net.fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body
+    body,
+    ...(signal ? { signal } : {})
   })
 
   const text = await res.text()
@@ -53,20 +58,33 @@ async function postRegistration(baseUrl: string, params: Record<string, string>)
   }
 }
 
-export async function registrationBegin(domain: FeishuDomain): Promise<RegistrationBeginResult> {
+export async function registrationBegin(domain: FeishuDomain, signal?: AbortSignal): Promise<RegistrationBeginResult> {
+  if (signal?.aborted) {
+    throw new Error('Registration aborted')
+  }
   const baseUrl = BASE_URLS[domain]
 
   // Step 1: init — check supported auth methods
-  const initRes = await postRegistration(baseUrl, { action: 'init' })
+  const initRes = await postRegistration(baseUrl, { action: 'init' }, signal)
   logger.info('Feishu registration init response', { supported: initRes })
+  if (signal?.aborted) {
+    throw new Error('Registration aborted')
+  }
 
   // Step 2: begin — start device flow
-  const res = await postRegistration(baseUrl, {
-    action: 'begin',
-    archetype: 'PersonalAgent',
-    auth_method: 'client_secret',
-    request_user_info: 'open_id'
-  })
+  const res = await postRegistration(
+    baseUrl,
+    {
+      action: 'begin',
+      archetype: 'PersonalAgent',
+      auth_method: 'client_secret',
+      request_user_info: 'open_id'
+    },
+    signal
+  )
+  if (signal?.aborted) {
+    throw new Error('Registration aborted')
+  }
 
   const deviceCode = res.device_code as string | undefined
   const verificationUri = res.verification_uri_complete as string | undefined
@@ -99,10 +117,17 @@ export async function registrationPoll(
 
     await delay(interval, { signal: options.signal })
 
-    const res = await postRegistration(baseUrl, {
-      action: 'poll',
-      device_code: deviceCode
-    })
+    const res = await postRegistration(
+      baseUrl,
+      {
+        action: 'poll',
+        device_code: deviceCode
+      },
+      options.signal
+    )
+    if (options.signal?.aborted) {
+      throw new Error('Registration polling aborted')
+    }
 
     // Success: got credentials
     if (res.client_id && res.client_secret) {

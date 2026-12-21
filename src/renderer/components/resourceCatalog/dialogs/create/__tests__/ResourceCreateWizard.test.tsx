@@ -234,7 +234,6 @@ const TOOLS_ROW = 'library.config.agent.section.tools.tab.tools'
 const SKILLS_ROW = 'library.config.agent.section.tools.tab.skills'
 const MCP_ROW = 'library.config.agent.section.tools.tab.mcp'
 const KNOWLEDGE_ROW = 'library.config.dialogs.create.step.knowledge'
-const HEARTBEAT_ROW = 'library.config.agent.field.heartbeat_enabled.label'
 const RESULT = 'library.config.dialogs.create.result'
 const LIST_SEPARATOR = `${RESULT}.list_separator`
 
@@ -252,9 +251,6 @@ const DEFAULT_AGENT_SETTINGS_PAYLOAD = {
   agentSettings: {
     languageMode: 'inherit',
     languageCustom: '',
-    heartbeatEnabled: false,
-    heartbeatInterval: 30,
-    heartbeatTimeoutMinutes: 2,
     envVarsText: ''
   }
 }
@@ -1047,11 +1043,6 @@ describe('ResourceCreateWizard agent steps', () => {
     await user.clear(screen.getByRole('textbox', { name: AGENT_PROMPT }))
     await user.type(screen.getByRole('textbox', { name: AGENT_PROMPT }), 'Review carefully')
     await user.click(screen.getByRole('button', { name: 'reply in Japanese' }))
-    await user.click(screen.getByRole('switch', { name: HEARTBEAT_ROW }))
-    const interval = screen.getByRole('spinbutton', { name: 'library.config.agent.field.heartbeat_interval.label' })
-    await user.clear(interval)
-    await user.type(interval, '45')
-    await user.tab()
     await user.type(screen.getByRole('textbox', { name: /env_vars\.label/ }), 'API_KEY=secret{Enter}REGION=eu')
     await user.click(screen.getByRole('button', { name: CREATE }))
 
@@ -1065,8 +1056,6 @@ describe('ResourceCreateWizard agent steps', () => {
       mcps: ['mcp-github'],
       configuration: {
         language: '日本語',
-        heartbeat_enabled: true,
-        heartbeat_interval: 45,
         env_vars: { API_KEY: 'secret', REGION: 'eu' }
       }
     })
@@ -1087,7 +1076,7 @@ describe('ResourceCreateWizard agent steps', () => {
     expect(submittedCommand(onSubmit).disabledTools).toEqual(['write'])
   })
 
-  it('adds no language, heartbeat or env vars to the configuration when the advanced step is left alone', async () => {
+  it('adds no language or env vars to the configuration when the advanced step is left alone', async () => {
     const user = userEvent.setup()
     const onSubmit = await startManual(user)
 
@@ -1765,7 +1754,6 @@ describe('ResourceCreateWizard result page', () => {
     expect(summaryValue(SKILLS_ROW)).toHaveTextContent(/^Builtin skill$/)
     expect(summaryValue(MCP_ROW)).toHaveTextContent(`${RESULT}.empty.not_bound`)
     expect(summaryValue(KNOWLEDGE_ROW)).toHaveTextContent(`${RESULT}.empty.not_linked`)
-    expect(summaryValue(HEARTBEAT_ROW)).toHaveTextContent(`${RESULT}.heartbeat_off`)
     expect(summaryValue('settings.channels.title')).toHaveTextContent(`${RESULT}.empty.not_connected`)
   })
 
@@ -1798,7 +1786,7 @@ describe('ResourceCreateWizard result page', () => {
     await waitFor(() => expect(request).toHaveBeenCalledWith('channel.qr_login.cancel', attempt))
   })
 
-  it('counts a tool switched off and shows the heartbeat interval', async () => {
+  it('counts a tool switched off', async () => {
     const user = userEvent.setup()
     render(<ResultHost kind="agent" onSubmit={vi.fn().mockResolvedValue('agent-1')} />)
 
@@ -1807,13 +1795,11 @@ describe('ResourceCreateWizard result page', () => {
     await user.click(screen.getByRole('button', { name: NEXT }))
     await user.click(screen.getByRole('switch', { name: 'agent.tools.builtin.write.label' }))
     await walkToLastStep(user)
-    await user.click(screen.getByRole('switch', { name: HEARTBEAT_ROW }))
     await user.click(screen.getByRole('button', { name: CREATE }))
 
     await screen.findByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })
     const [, enabled, total] = summaryValue(TOOLS_ROW)?.textContent?.match(/tools_enabled:(\d+)\/(\d+)$/) ?? []
     expect(Number(enabled)).toBe(Number(total) - 1)
-    expect(summaryValue(HEARTBEAT_ROW)).toHaveTextContent(`${RESULT}.heartbeat_every:30`)
   })
 
   it('shows bound knowledge tools when revisiting Tools and matches the saved Agent summary', async () => {

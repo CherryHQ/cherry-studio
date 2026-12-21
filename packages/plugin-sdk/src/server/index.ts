@@ -4,19 +4,23 @@ import { type AnyRouter, call, implement, isProcedure, os } from '@orpc/server'
 
 import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 
+import type { ServerPluginApi } from '../api'
 import {
+  defineEvent,
   defineProvider,
   type Disposable,
+  type HookOnErrorMode,
+  type ExecutionProfile,
   DisposableStore,
   PluginError,
   PluginErrorCode,
+  type PluginEventToken,
   type PluginRpcCallResponse,
-  type ProviderToken,
-  toDisposable
+  type ProviderToken
 } from '../shared'
 
-export { defineProvider, eventIterator, implement, oc, ORPCError, os }
-export type { AnyContractRouter, AnyRouter, ProviderToken }
+export { call, defineEvent, defineProvider, eventIterator, implement, oc, ORPCError, os }
+export type { AnyContractRouter, AnyRouter, PluginEventToken, ProviderToken }
 
 /**
  * Host-verified per-call control metadata. Business targets belong in typed
@@ -66,140 +70,6 @@ export function definePolicyHook<TInput, TPatch = Record<string, unknown>>(
 }
 
 export type HookHandler<TInput, TOutput> = (input: TInput, ctx: CallContext) => Promise<TOutput>
-
-interface RegisteredHookEntry {
-  readonly pluginId: string
-  readonly generation: number
-  readonly handler: HookHandler<any, any>
-}
-
-/**
- * Host-owned registry for domain-typed Hook Tokens. Execution semantics
- * (`observe`, `transform`, `collect`, `policy`) are encoded on the token itself
- * so domains stay decoupled from core plugin-sdk files.
- */
-export class HookRegistry {
-  private readonly handlers = new Map<string, RegisteredHookEntry[]>()
-
-  tap<TInput, TOutput, TMode extends HookMode>(
-    pluginId: string,
-    generation: number,
-    token: HookToken<TInput, TOutput, TMode>,
-    handler: HookHandler<TInput, TOutput>
-  ): Disposable {
-    const entry: RegisteredHookEntry = { pluginId, generation, handler }
-    const list = this.handlers.get(token.id) ?? []
-    list.push(entry)
-    this.handlers.set(token.id, list)
-
-    return toDisposable(() => {
-      const current = this.handlers.get(token.id)
-      if (!current) return
-      const next = current.filter((item) => item !== entry)
-      if (next.length > 0) this.handlers.set(token.id, next)
-      else this.handlers.delete(token.id)
-    })
-  }
-
-  async runObserver<TInput>(
-    token: HookToken<TInput, void, 'observe'>,
-    input: TInput,
-    makeContext: (pluginId: string, generation: number) => CallContext,
-    onError?: (pluginId: string, err: unknown) => void
-  ): Promise<void> {
-    const entries = [...(this.handlers.get(token.id) ?? [])]
-    await Promise.all(
-      entries.map(async (entry) => {
-        try {
-          await entry.handler(input, makeContext(entry.pluginId, entry.generation))
-        } catch (err) {
-          onError?.(entry.pluginId, err)
-        }
-      })
-    )
-  }
-
-  async runTransform<TInput, TOutput>(
-    token: HookToken<TInput, TOutput | void, 'transform'>,
-    input: TInput,
-    applyPatch: (current: TInput, patch: TOutput) => TInput,
-    makeContext: (pluginId: string, generation: number) => CallContext
-  ): Promise<TInput> {
-    const entries = [...(this.handlers.get(token.id) ?? [])]
-    let current = input
-    for (const entry of entries) {
-      const patch = (await entry.handler(current, makeContext(entry.pluginId, entry.generation))) as TOutput | void
-      if (patch !== undefined) {
-        current = applyPatch(current, patch)
-      }
-    }
-    return current
-  }
-
-  async runCollector<TInput, TItem>(
-    token: HookToken<TInput, TItem | null, 'collect'>,
-    input: TInput,
-    makeContext: (pluginId: string, generation: number, signal?: AbortSignal) => CallContext,
-    onError?: (pluginId: string, err: unknown) => void,
-    options?: { readonly timeoutMs?: number; readonly onTimeout?: (pluginId: string) => void }
-  ): Promise<TItem[]> {
-    const entries = [...(this.handlers.get(token.id) ?? [])]
-    const results: TItem[] = []
-    await Promise.all(
-      entries.map(async (entry) => {
-        const timeoutMs = options?.timeoutMs
-        const controller = timeoutMs !== undefined ? new AbortController() : undefined
-        let timer: ReturnType<typeof setTimeout> | undefined
-        let timedOut = false
-        try {
-          const invocation = Promise.resolve(
-            entry.handler(input, makeContext(entry.pluginId, entry.generation, controller?.signal))
-          )
-          const item =
-            timeoutMs !== undefined && controller
-              ? await Promise.race([
-                  invocation,
-                  new Promise<null>((resolve) => {
-                    timer = setTimeout(() => {
-                      timedOut = true
-                      // Settle the race before aborting so sync abort rejections cannot win.
-                      resolve(null)
-                      controller.abort()
-                    }, timeoutMs)
-                  })
-                ])
-              : await invocation
-          if (!timedOut && item !== null && item !== undefined) results.push(item as TItem)
-        } catch (err) {
-          if (!timedOut) onError?.(entry.pluginId, err)
-        } finally {
-          if (timer !== undefined) clearTimeout(timer)
-        }
-        if (timedOut) options?.onTimeout?.(entry.pluginId)
-      })
-    )
-    return results
-  }
-
-  async runPolicy<TInput, TPatch>(
-    token: HookToken<TInput, PolicyHookDecision<TPatch>, 'policy'>,
-    input: TInput,
-    makeContext: (pluginId: string, generation: number) => CallContext
-  ): Promise<PolicyHookDecision<TPatch>> {
-    const entries = [...(this.handlers.get(token.id) ?? [])]
-    let lastDecision: PolicyHookDecision<TPatch>
-    for (const entry of entries) {
-      const decision = (await entry.handler(
-        input,
-        makeContext(entry.pluginId, entry.generation)
-      )) as PolicyHookDecision<TPatch>
-      if (!decision) continue
-      if (decision.action === 'deny') return decision
-      lastDecision = decision
-    }
-    return lastDecision
-  }
-}
 
 export interface ServerPluginLogger {
   debug(msg: string, meta?: Record<string, unknown>): void
@@ -308,6 +178,7 @@ export interface PluginEntityWriteIntent {
 }
 
 export interface ServerPluginContext {
+  readonly api: ServerPluginApi
   readonly pluginId: string
   readonly version: string
   readonly logger: ServerPluginLogger
@@ -322,17 +193,19 @@ export interface ServerPluginContext {
     readonly data: string
     /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
     readonly userAssets: string
-    /** User-facing application home directory (e.g. ~/.cherrystudio) for shared user-visible directories. */
-    readonly home?: string
   }
   readonly system: {
-    /** The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
+    /** Trusted built-ins only. The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
     shellEnv(signal?: AbortSignal): Promise<Readonly<Record<string, string>>>
     /** Absolute path of an executable on that `PATH` (or a Windows common install location), or `null`. */
     findExecutable(name: string, signal?: AbortSignal): Promise<string | null>
   }
   readonly events: {
-    emit<TPayload>(event: string, payload: TPayload, scope?: Readonly<Record<string, string>>): void
+    emit<TPayload>(
+      event: string | PluginEventToken<TPayload>,
+      payload: TPayload,
+      scope?: Readonly<Record<string, string>>
+    ): void
   }
   readonly hooks: {
     tap<TInput, TOutput, TMode extends HookMode>(
@@ -347,6 +220,8 @@ export interface ServerPluginContext {
 }
 
 export interface ServerPluginModule {
+  readonly execution?: ExecutionProfile
+  readonly hooks?: readonly { readonly id: string; readonly onError: HookOnErrorMode }[]
   readonly id: string
   readonly version?: string
   readonly setup?: (
@@ -354,11 +229,17 @@ export interface ServerPluginModule {
   ) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>
 }
 
+const approvedModules = new WeakSet<ServerPluginModule>()
+export function isDefinedServerPlugin(mod: ServerPluginModule): boolean {
+  return approvedModules.has(mod)
+}
 export function defineServerPlugin(mod: ServerPluginModule): ServerPluginModule {
-  return mod
+  const approved = Object.freeze({ ...mod, execution: mod.execution ?? 'trusted-worker' })
+  approvedModules.add(approved)
+  return approved
 }
 
-function resolveRouterProcedure(router: AnyRouter, path: readonly string[]): unknown {
+export function resolveRouterProcedure(router: unknown, path: readonly string[]) {
   if (path.length === 0) return undefined
   let current: unknown = router
   for (const segment of path) {
@@ -396,74 +277,43 @@ function normalizeServerError(err: unknown, signal: AbortSignal): PluginError {
   })
 }
 
-/**
- * Routes `plugin.rpc.call` invocations to oRPC routers registered by plugins
- * while enforcing per-plugin `generation` fencing and `AbortSignal` propagation.
- */
-export class PluginRpcRouterRegistry {
-  private readonly routers = new Map<string, { generation: number; router: AnyRouter }>()
-
-  register(pluginId: string, generation: number, router: AnyRouter): Disposable {
-    this.routers.set(pluginId, { generation, router })
-    return toDisposable(() => {
-      const current = this.routers.get(pluginId)
-      if (current && current.generation === generation && current.router === router) {
-        this.routers.delete(pluginId)
-      }
-    })
+export async function invokePluginRpc(
+  router: AnyRouter,
+  path: readonly string[],
+  input: unknown,
+  context: CallContext
+): Promise<PluginRpcCallResponse> {
+  const procedure = resolveRouterProcedure(router, path)
+  if (!procedure) {
+    return {
+      ok: false,
+      error: new PluginError(
+        PluginErrorCode.NOT_FOUND,
+        `RPC method "${path.join('.')}" not found on "${context.pluginId}"`,
+        {
+          outcome: 'not-dispatched'
+        }
+      ).toJSON()
+    }
   }
-
-  async invoke(
-    pluginId: string,
-    path: readonly string[],
-    input: unknown,
-    context: CallContext
-  ): Promise<PluginRpcCallResponse> {
-    const entry = this.routers.get(pluginId)
-    if (!entry) {
-      return {
-        ok: false,
-        error: new PluginError(PluginErrorCode.NOT_FOUND, `Plugin "${pluginId}" has no registered RPC router`, {
-          outcome: 'not-dispatched'
-        }).toJSON()
-      }
+  if (context.signal.aborted) {
+    return {
+      ok: false,
+      error: new PluginError(PluginErrorCode.CANCELLED, 'Plugin RPC call was cancelled before dispatch', {
+        outcome: 'not-dispatched'
+      }).toJSON()
     }
-    if (entry.generation !== context.generation) {
-      return {
-        ok: false,
-        error: new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${pluginId}" generation mismatch`, {
-          outcome: 'not-dispatched'
-        }).toJSON()
-      }
-    }
-    const procedure = resolveRouterProcedure(entry.router, path)
-    if (!procedure) {
-      return {
-        ok: false,
-        error: new PluginError(PluginErrorCode.NOT_FOUND, `RPC method "${path.join('.')}" not found on "${pluginId}"`, {
-          outcome: 'not-dispatched'
-        }).toJSON()
-      }
-    }
-    if (context.signal.aborted) {
-      return {
-        ok: false,
-        error: new PluginError(PluginErrorCode.CANCELLED, 'Plugin RPC call was cancelled before dispatch', {
-          outcome: 'not-dispatched'
-        }).toJSON()
-      }
-    }
-    try {
-      const data = await call(procedure as Parameters<typeof call>[0], input, {
-        context,
-        signal: context.signal
-      })
-      return { ok: true, data }
-    } catch (err) {
-      return {
-        ok: false,
-        error: normalizeServerError(err, context.signal).toJSON()
-      }
+  }
+  try {
+    const data = await call(procedure, input, {
+      context,
+      signal: context.signal
+    })
+    return { ok: true, data }
+  } catch (err) {
+    return {
+      ok: false,
+      error: normalizeServerError(err, context.signal).toJSON()
     }
   }
 }

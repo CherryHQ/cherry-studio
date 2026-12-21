@@ -16,7 +16,13 @@ export { composeGenUiMessage, formatGenUiFieldValue, type GenUiField, genUiPlace
 export { GEN_UI_LUCIDE_ICONS } from './icons'
 export { genUiImageSource, type GenUiImageSource } from './image'
 export type { GenUiElement } from './read'
-export { genUiElementSchema, type GenUiInput, type GenUiInputElement, genUiInputSchema } from './schema'
+export {
+  genUiElementSchema,
+  type GenUiInput,
+  type GenUiInputElement,
+  genUiInputSchema,
+  repairGenUiInput
+} from './schema'
 export { GEN_UI_TOOL_NAME, isGenUiToolName } from './toolName'
 export { genUiMetricTone, type GenUiMetricTone } from './trend'
 export { buildGenUiView, type GenUiView } from './view'

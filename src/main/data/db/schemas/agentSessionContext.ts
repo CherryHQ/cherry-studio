@@ -65,8 +65,13 @@ export const agentSessionContextTable = sqliteTable(
   },
   (t) => [
     index('agent_session_context_durable_store_status_idx').on(t.durableStoreId, t.status),
+    index('agent_session_context_durable_native_idx').on(t.durableStoreId, t.nativeThreadId),
     index('agent_session_context_session_status_idx').on(t.sessionId, t.status),
     index('agent_session_context_local_provider_idx').on(t.localProviderId),
+    index('agent_session_context_kind_native_idx').on(t.runtimeKind, t.nativeThreadId),
+    index('agent_session_context_active_status_idx')
+      .on(t.status)
+      .where(sql`${t.status} IN ('pending', 'active')`),
     uniqueIndex('agent_session_context_child_uniq').on(t.parentContextId, t.nativeThreadId),
     uniqueIndex('agent_session_context_durable_native_uniq')
       .on(t.sessionId, t.durableStoreId, t.nativeThreadId)

@@ -53,7 +53,9 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const provider = context.provider
   const cloudPresentation = getCherryCloudErrorPresentation(serialized, provider?.id, category)
   const planQuota = cloudPresentation.quota
-  const presentation: ErrorToastPresentation = planQuota ? { type: 'warning' } : errorToastPresentations[category]
+  const outputLimit = serialized.i18nKey === 'output_token_limit_reached'
+  const presentation: ErrorToastPresentation =
+    planQuota || outputLimit ? { type: 'warning' } : errorToastPresentations[category]
   const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
@@ -81,11 +83,13 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   let running = false
   const key = notifications[presentation.type]({
     key: context.key,
-    title: planQuota
-      ? i18n.t('models.detail.quota_insufficient_for_request')
-      : category === 'unknown'
-        ? details || i18n.t('error.unknown')
-        : i18n.t(diagnosisKey),
+    title: outputLimit
+      ? i18n.t('error.output_token_limit_reached')
+      : planQuota
+        ? i18n.t('models.detail.quota_insufficient_for_request')
+        : category === 'unknown'
+          ? details || i18n.t('error.unknown')
+          : i18n.t(diagnosisKey),
     description:
       [
         context.mcpServer?.name ?? provider?.name,
@@ -96,7 +100,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       ]
         .filter(Boolean)
         .join(' · ') || undefined,
-    details: category === 'unknown' ? undefined : details,
+    details: category === 'unknown' && !outputLimit ? undefined : details,
     action:
       run && actionKind
         ? {

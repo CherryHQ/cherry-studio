@@ -109,7 +109,7 @@ describe('command keyboard layers with real UI primitives', () => {
         <Surface name="list">
           <CommandPopupMenu
             location="topic.context"
-            extraItems={[{ type: 'item', id: 'custom', label: 'List action', onSelect: () => {} }]}>
+            contributions={[{ type: 'command', id: 'custom', label: 'List action', run: () => {} }]}>
             <button type="button">Open command menu</button>
           </CommandPopupMenu>
         </Surface>

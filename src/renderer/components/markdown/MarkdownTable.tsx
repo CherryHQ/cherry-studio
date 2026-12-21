@@ -11,6 +11,7 @@ import CopyIcon from '@renderer/components/icons/CopyIcon'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 
 import { useMarkdownHost } from './useMarkdownHost'
+import { useBlockTail } from './useMarkdownStreaming'
 
 const logger = loggerService.withContext('Table')
 
@@ -26,13 +27,14 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
   const { t } = useTranslation()
   const [copied, setCopied] = useTemporaryValue(false, 2000)
   const mdCtx = useMarkdownBlockContext()
+  const { rows } = useBlockTail()
   const actions = useMarkdownHost()
   const tableRef = useRef<HTMLTableElement>(null)
   const canCopyTable = !!actions?.copyRichContent
   const canExportExcel = !!actions?.exportTableAsExcel
 
   const handleCopyTable = useCallback(async () => {
-    const tableMarkdown = extractTableMarkdown(node?.position, mdCtx?.content)
+    const tableMarkdown = rows ? mdCtx?.content.trim() : extractTableMarkdown(node?.position, mdCtx?.content)
     if (!tableMarkdown) {
       actions?.notifyError?.(t('message.error.table.invalid'))
       return
@@ -52,7 +54,7 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
       logger.error('Failed to copy table to clipboard', { error })
       actions?.notifyError?.(t('message.copy.failed'))
     }
-  }, [actions, node?.position, setCopied, t, mdCtx?.content])
+  }, [actions, node?.position, setCopied, t, mdCtx?.content, rows])
 
   const handleExportExcel = useCallback(async () => {
     if (!tableRef.current) {

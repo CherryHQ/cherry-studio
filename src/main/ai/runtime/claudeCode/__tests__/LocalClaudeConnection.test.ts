@@ -15,10 +15,13 @@ import type * as ClaudeRuntimeModule from '@cherrystudio/agent-runtime-claude-co
 import { createClaudeCodeRuntime } from '@cherrystudio/agent-runtime-claude-code'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
@@ -57,15 +60,55 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
-async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4.5', headless = false) {
+function linkTaskRunSession(sessionId: string, agentId: string): void {
+  const taskId = randomUUID()
+  db.db
+    .insert(jobScheduleTable)
+    .values({
+      id: taskId,
+      type: 'agent.task',
+      name: `Task ${taskId}`,
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {},
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    .run()
+  db.db
+    .insert(agentTaskRunTable)
+    .values({
+      taskId,
+      agentId,
+      trigger: 'schedule',
+      status: 'running',
+      scheduledAt: Date.now(),
+      runSessionId: sessionId
+    })
+    .run()
+}
+
+async function startLocalClaude(
+  nativeModel = 'cherryin:anthropic/claude-haiku-4.5',
+  headless = false,
+  options?: { sessionType?: 'conversation' | 'background'; linkedToTaskRun?: boolean }
+) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
+  const agentId = randomUUID()
   const cwd = `/tmp/local-claude-test-${workspaceId}`
   db.db
     .insert(agentWorkspaceTable)
     .values({ id: workspaceId, name: 'Work', type: 'user', path: cwd, orderKey: 'a0' })
     .run()
-  db.db.insert(agentSessionTable).values({ id: sessionId, workspaceId, name: 'Claude', orderKey: 'a0' }).run()
+  db.db
+    .insert(agentSessionTable)
+    .values({
+      id: sessionId,
+      type: options?.sessionType ?? 'conversation',
+      workspaceId,
+      name: 'Claude',
+      orderKey: 'a0'
+    })
+    .run()
 
   vi.mocked(resolveClaudeLaunch).mockResolvedValue({
     installation: { componentId: 'claude', path: '/usr/local/bin/claude', source: 'system' },
@@ -154,11 +197,11 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
     env: {},
     nativeModel
   }
-  const agentId = randomUUID()
   db.db
     .insert(agentTable)
     .values({ id: agentId, type: 'local', name: 'Claude', instructions: '', orderKey: 'a0' })
     .run()
+  if (options?.linkedToTaskRun) linkTaskRunSession(sessionId, agentId)
   const runtime = agentProviderService.setBindingTx(db.db, agentId, config)
   const launch = localLaunch(runtime, runtime.providerId)
   const connection = new LocalClaudeConnection(
@@ -180,6 +223,7 @@ async function startLocalClaude(nativeModel = 'cherryin:anthropic/claude-haiku-4
   return {
     connection,
     sessionId,
+    agentId,
     events,
     createdConfig,
     submitFollowUp,
@@ -275,6 +319,7 @@ describe('LocalClaudeConnection', () => {
       if (found?.type !== 'tool-approval-request') throw new Error('Waiting for Write approval')
       return found
     })
+    expect(editApproval.request.providerMetadata?.cherry).toMatchObject({ approval: { acceptsDenialReason: true } })
     toolApprovalRegistry.dispatch(editApproval.request.approvalId, {
       approved: false,
       reason: 'User declined'
@@ -672,5 +717,38 @@ describe('LocalClaudeConnection', () => {
       controls: [{ type: 'input-boundary', inputIds: ['steer-1'] }]
     })
     await vi.waitFor(() => expect(events).toContainEqual({ type: 'steer-boundary', inputIds: ['steer-1'] }))
+  })
+
+  // AC6: local Claude task run sessions enforce the run result schema; conversations and unlinked sessions do not.
+  it('sets outputFormat only on background sessions linked to an agent task run', async () => {
+    const runSession = await startLocalClaude(undefined, true, { sessionType: 'background', linkedToTaskRun: true })
+    expect(runSession.createdConfig.outputFormat).toEqual({
+      type: 'json_schema',
+      schema: TASK_RUN_RESULT_JSON_SCHEMA
+    })
+
+    const conversation = await startLocalClaude(undefined, true, {
+      sessionType: 'conversation',
+      linkedToTaskRun: true
+    })
+    expect(conversation.createdConfig.outputFormat).toBeUndefined()
+
+    const unlinkedBackground = await startLocalClaude(undefined, true, {
+      sessionType: 'background',
+      linkedToTaskRun: false
+    })
+    expect(unlinkedBackground.createdConfig.outputFormat).toBeUndefined()
+  })
+
+  it('requests rebuild on reconcile when a background session becomes a task run session', async () => {
+    const { connection, sessionId, agentId, createdConfig } = await startLocalClaude(undefined, true, {
+      sessionType: 'background',
+      linkedToTaskRun: false
+    })
+    expect(createdConfig.outputFormat).toBeUndefined()
+    await expect(connection.reconcile({ headless: true })).resolves.toBe('current')
+
+    linkTaskRunSession(sessionId, agentId)
+    await expect(connection.reconcile({ headless: true })).resolves.toBe('rebuild')
   })
 })

@@ -9,6 +9,10 @@ import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import type * as TabHooks from '@renderer/hooks/tab'
+import {
+  agentWorkspaceProvisioningService,
+  WORKSPACE_ENVIRONMENT_CANCELLED_CODE
+} from '@renderer/services/AgentWorkspaceProvisioningService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import AgentChat from '../AgentChat'
@@ -64,6 +68,8 @@ const currentTab = vi.hoisted(() => ({ id: undefined as string | undefined, acti
 const agentSessionRefreshMock = vi.hoisted(() => vi.fn())
 const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
 
+const pluginStateListeners = vi.hoisted(() => new Set<(summary: unknown) => void>())
+
 // Tool-approval responses now go through ipcApi.request('ai.tool.respond_approval', …).
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
@@ -77,7 +83,12 @@ vi.mock('@renderer/ipc', () => ({
       }
       return Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined)
     },
-    on: () => () => {}
+    on: (route: string, listener: (summary: unknown) => void) => {
+      if (route === 'plugin.state_changed') pluginStateListeners.add(listener)
+      return () => {
+        pluginStateListeners.delete(listener)
+      }
+    }
   },
   useIpcOn: vi.fn()
 }))
@@ -215,7 +226,6 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
         data-agent-trigger-mode={props.agentTriggerMode}
         data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
         data-hide-workspace={String(Boolean(props.hideWorkspace))}
-        data-workspace-changing={String(Boolean(props.workspaceChanging))}
         data-can-change-model={String(Boolean(props.canChangeModel))}>
         {!props.hideWorkspace ? (
           <button
@@ -232,17 +242,12 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
     )
   },
   WorkspaceControl: (props: any) => (
-    <div
-      data-testid="composer-workspace-control"
-      data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
-      data-workspace-changing={String(Boolean(props.workspaceChanging))}>
-      <button
-        type="button"
-        disabled={!props.onWorkspaceChange || Boolean(props.workspaceChanging)}
-        onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
-        change composer workspace
-      </button>
-    </div>
+    <button
+      type="button"
+      disabled={!props.onWorkspaceChange || Boolean(props.workspaceChanging)}
+      onClick={() => void props.onWorkspaceChange?.('workspace-next')}>
+      change composer workspace
+    </button>
   )
 }))
 
@@ -300,6 +305,7 @@ vi.mock('../components/AgentRightPane', () => {
       Scope: MockAgentRightPaneScope,
       Shell: ({ children }: PropsWithChildren) => <>{children}</>,
       Viewport: () => <div data-testid="agent-right-pane-viewport" />,
+      BottomViewport: () => null,
       Shortcuts: () => <button type="button">Shortcuts</button>
     },
     AgentTaskProgressCapsule: () => null,
@@ -311,7 +317,8 @@ vi.mock('../components/AgentRightPane', () => {
       openArtifactFile: agentRightPanePropsMock.openArtifactFile,
       previewInputFileInRightPane: vi.fn()
     }),
-    useOptionalAgentRightPaneActions: () => undefined
+    useOptionalAgentRightPaneActions: () => undefined,
+    useOptionalAgentWorkbench: () => null
   }
 })
 
@@ -431,6 +438,7 @@ describe('AgentChat settings panel', () => {
     )
 
   beforeEach(() => {
+    agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     topicStreamStatusMock.isPending = false
@@ -870,6 +878,7 @@ describe('AgentChat workspace environment', () => {
   })
 
   beforeEach(() => {
+    agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     topicStreamStatusMock.isPending = false
@@ -996,6 +1005,15 @@ describe('AgentChat workspace environment', () => {
       provisioners = []
       act(() => {
         uiPluginRegistry.disablePlugin('vcs')
+        for (const listener of pluginStateListeners)
+          listener({
+            id: 'vcs',
+            version: '1',
+            builtin: true,
+            installState: 'installed-disabled',
+            runtimeState: 'dormant',
+            generation: 2
+          })
       })
 
       await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'New copy' })).not.toBeInTheDocument())
@@ -1012,11 +1030,10 @@ describe('AgentChat workspace environment', () => {
     }
   })
 
-  // Catches topbar workspace selector staying enabled while workspace environment provisioning is in flight.
-  it('disables workspace switching while provisioning is in progress', async () => {
+  it('prevents workspace switching during provisioning and restores it after cancellation', async () => {
     const user = userEvent.setup()
     const onSessionWorkspaceChange = vi.fn()
-    let resolveCreate!: (value: unknown) => void
+    const creation = Promise.withResolvers<unknown>()
     ipcRequestOverrideMock.fn = async (route) => {
       if (route === 'agent.workspace.environment.list_provisioners') {
         return [{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New copy' }]
@@ -1025,9 +1042,7 @@ describe('AgentChat workspace environment', () => {
         return { workspacePath: '/workspace', environments: [] }
       }
       if (route === 'agent.workspace.environment.create_session') {
-        return new Promise((resolve) => {
-          resolveCreate = resolve
-        })
+        return creation.promise
       }
       return undefined
     }
@@ -1035,23 +1050,22 @@ describe('AgentChat workspace environment', () => {
     render(<AgentChat conversationBootstrap={makeBootstrap()} onSessionWorkspaceChange={onSessionWorkspaceChange} />)
 
     await user.click(await screen.findByRole('checkbox', { name: 'New copy' }))
+    expect(screen.getByRole('button', { name: 'change composer workspace' })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'send composer message' }))
 
-    await waitFor(() =>
-      expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-workspace-changing', 'true')
-    )
-    expect(screen.getByTestId('composer-workspace-control')).toHaveAttribute('data-workspace-changing', 'true')
-    expect(screen.getByRole('button', { name: 'change composer workspace' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'change composer workspace' }))
-    expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+    await waitFor(() => {
+      for (const button of screen.queryAllByRole('button', { name: /^change (composer|topbar) workspace$/ })) {
+        expect(button).toBeDisabled()
+      }
+    })
 
     await act(async () => {
-      resolveCreate({ ...baseSession, environmentId: 'env-1' })
+      creation.reject(Object.assign(new Error('Cancelled'), { code: WORKSPACE_ENVIRONMENT_CANCELLED_CODE }))
     })
-    await waitFor(() =>
-      expect(screen.getByTestId('agent-conversation-controls')).toHaveAttribute('data-workspace-changing', 'false')
-    )
-    expect(screen.getByTestId('composer-workspace-control')).toHaveAttribute('data-workspace-changing', 'false')
+    const workspaceButton = await screen.findByRole('button', { name: 'change composer workspace' })
+    expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
+    await user.click(workspaceButton)
+    expect(onSessionWorkspaceChange).toHaveBeenCalledWith('workspace-next')
   })
 
   // Catches status-only plugins failing to mount agentWorkspaceInlineStatusSlot when mode lists are empty.

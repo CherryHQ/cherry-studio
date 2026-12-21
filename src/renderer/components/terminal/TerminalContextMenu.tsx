@@ -51,6 +51,7 @@ export function useTerminalSettings() {
 export type TerminalMenuAction = { label: string; disabled?: boolean; separator?: boolean; onSelect: () => void }
 type TerminalMenuProps = {
   actions?: TerminalMenuAction[]
+  scope?: 'terminal' | 'content'
   onCloseAutoFocus?: ComponentProps<typeof ContextMenuContent>['onCloseAutoFocus']
 }
 
@@ -75,7 +76,11 @@ export function TerminalContextMenu({
   )
 }
 
-export function TerminalDropdownMenu({ actions, onCloseAutoFocus }: TerminalMenuProps) {
+export function TerminalDropdownMenuItems({ actions, scope }: Pick<TerminalMenuProps, 'actions' | 'scope'>) {
+  return <TerminalMenuItems kind="dropdown" actions={actions} scope={scope} />
+}
+
+export function TerminalDropdownMenu({ actions, scope, onCloseAutoFocus }: TerminalMenuProps) {
   const { t } = useTranslation()
   return (
     <DropdownMenu>
@@ -87,7 +92,7 @@ export function TerminalDropdownMenu({ actions, onCloseAutoFocus }: TerminalMenu
         </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={onCloseAutoFocus}>
-        <TerminalMenuItems kind="dropdown" actions={actions} />
+        <TerminalMenuItems kind="dropdown" actions={actions} scope={scope} />
       </DropdownMenuContent>
     </DropdownMenu>
   )

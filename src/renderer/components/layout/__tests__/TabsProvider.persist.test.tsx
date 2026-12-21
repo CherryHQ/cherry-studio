@@ -190,6 +190,20 @@ describe('pinned persistence with the real store and hook', () => {
     expect(notified).not.toHaveBeenCalled()
   })
 
+  it('migrates pinned and normal agent management tabs to Work and preserves the active tab', async () => {
+    const legacy = '/app/marketplace/agents'
+    await mount([pin('pin', { url: legacy })], [{ ...home, url: legacy + '?from=extensions' }], 'home')
+
+    const migrated = { url: '/app/agents', metadata: { manageAgentsPending: true } }
+    expect(context.tabs).toMatchObject([
+      { ...migrated, id: 'pin', isPinned: true, isDormant: true },
+      { ...migrated, id: 'home', isDormant: false }
+    ])
+    expect(context.activeTabId).toBe('home')
+    expect(service.getPersist(key)).toMatchObject([migrated])
+    expect(service.getPersist('ui.tab.normal_tabs')).toMatchObject([migrated])
+  })
+
   it('restores pinned home once and keeps distinct ids with the same URL', async () => {
     await mount([
       pin('home', { url: '/app/chat' }),
