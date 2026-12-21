@@ -86,7 +86,12 @@ it('keeps reviewed identities on removal, locks equal versions and emits active 
       old
     )
   ).toThrow('new version')
-  expect(buildIndex(update('1.0.0', false), old).plugins).toEqual([])
+  const unlisted = update('1.0.0', false)
+  expect(buildIndex(unlisted, old).plugins).toEqual([])
+  expect(() => buildIndex(update('999.0.0', false), old)).toThrow('reviewed pin')
+  expect(() => buildIndex(update('999.0.0', false), unlisted)).toThrow('reviewed pin')
+  expect(() => buildIndex(unlisted, new Map())).toThrow('reviewed pin')
+  expect(buildIndex(update('1.0.1'), unlisted).plugins[0].version).toBe('1.0.1')
   const bob = { ...pin, pluginId: 'bob.notes', package: '@bob/cherry-plugin-notes' }
   const proposed = update('1.0.1').set(bob.pluginId, { listed: true, pin: bob })
   expect(buildIndex(proposed, old).plugins.map((p) => p.version)).toEqual(['1.0.1', '1.0.0'])

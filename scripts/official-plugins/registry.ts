@@ -69,6 +69,8 @@ export function buildIndex(records: ReadonlyMap<string, RecordEntry>, previous: 
     const { listed, pin } = recordSchema.parse(records.get(id))
     if (id !== pin.pluginId) throw new Error('Registry path mismatch')
     if (listed) plugins.push(pin)
+    else if (!isDeepStrictEqual(pin, previous.get(id)?.pin))
+      throw new Error('Unlisted records must retain the reviewed pin')
   }
   return { format: 1, plugins }
 }
