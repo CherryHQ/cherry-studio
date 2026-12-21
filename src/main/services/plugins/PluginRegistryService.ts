@@ -967,6 +967,8 @@ export class PluginRegistryService extends BaseService {
     const relevantProtected = protectedPaths
       .map((item) => this.resolveMaybeRealpath(item))
       .filter((item) => item === resolvedTarget || item.startsWith(`${resolvedTarget}${path.sep}`))
+      // Released workspace rows can outlive their directories. Keep permission errors fatal.
+      .filter((item) => fs.lstatSync(item, { throwIfNoEntry: false }))
 
     const pruneDirectory = (dir: string): void => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
