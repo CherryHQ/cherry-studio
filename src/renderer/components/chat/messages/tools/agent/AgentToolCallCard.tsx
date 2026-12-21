@@ -330,14 +330,17 @@ export function AgentToolCallCard({
       <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
     ) : null
 
+  const isLiveStreaming = isStreaming && !canonicalTool?.turnEnded
+  const showPreview = !canonicalTool?.turnEnded && (isStreaming || phase === 'running' || (background && !hasError))
+
   return (
     <ToolRowFrame
       phase={phase}
       variant="agent"
-      className={shell ? 'rounded-lg bg-muted/50 px-3 py-1' : undefined}
-      preview={presentation.preview}
+      className={shell && showPreview ? 'rounded-lg bg-muted/50 px-3 py-1' : undefined}
+      preview={showPreview ? presentation.preview : undefined}
       chevron={canShowInlineDetails ? 'always' : 'none'}
-      isStreaming={isStreaming && !canonicalTool?.turnEnded}
+      isStreaming={isLiveStreaming}
       disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}
       defaultExpanded={
         presentation.key === AgentToolsType.ExitPlanMode || (isStreaming && toolName === AgentToolsType.Workflow)
@@ -346,7 +349,7 @@ export function AgentToolCallCard({
       errorText={hasError ? errorText : undefined}
       contentTestId={`collapse-content-${presentation.key}`}
       headerClassName={presentation.headerClassName}
-      bodyClassName={presentation.bodyClassName}
+      bodyClassName={shell && showPreview ? 'mt-0 rounded-none bg-transparent p-0' : presentation.bodyClassName}
       actions={combinedActions}
       interactiveHeader={presentation.interactiveHeader}
       headerLink={presentation.headerLink}

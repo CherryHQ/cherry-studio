@@ -205,6 +205,8 @@
   "common.agent_compaction_reconnected": "Der Agent hat die Verbindung wiederhergestellt. Führe /compact erneut aus.",
   "common.agent_compaction_unavailable": "Dieser Agent kann die Unterhaltung nicht komprimieren.",
   "common.agent_compaction_unchanged": "Es wurde keine Zusammenfassung übernommen; die Unterhaltung bleibt unverändert.",
+  "common.agent_context": "Kontext",
+  "common.agent_context_usage": "Verwendet {{used}} / {{window}} ({{percent}}) · Für Ausgabe reserviert {{output}} · Komprimierungspuffer {{buffer}} · Frei {{free}}",
   "common.agent_session_cleared": "Neue Konversation mit leerem Kontext gestartet.",
   "common.channel_available_commands": "Verfügbare Befehle:",
   "common.channel_command_processing_error": "⚠️ Beim Verarbeiten des Befehls ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",

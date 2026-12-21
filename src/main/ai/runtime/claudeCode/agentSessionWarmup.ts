@@ -72,7 +72,7 @@ export interface ClaudeCodeAgentSessionQueryRequest extends WarmQueryRequest {
   connectionConfig: ConnectionConfig
   settings: ClaudeCodeSettings
   sdkModelId: string
-  contextWindow?: { model: string; tokens: number }
+  contextWindow?: { model: string; tokens: number; outputReservation?: number }
   usageCapture: AgentSessionUsageCapture
 }
 
@@ -685,6 +685,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       : {})
   })
 
+  const outputReservation = Number(settings.env?.CLAUDE_CODE_MAX_OUTPUT_TOKENS)
   options.promptSuggestions = !headless && application.get('PreferenceService').get('agent.input.suggestions.enabled')
 
   return {
@@ -698,7 +699,13 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     settings,
     sdkModelId,
     ...(route.branch === 'gateway' && contextWindow
-      ? { contextWindow: { model: sdkModelId, tokens: contextWindow } }
+      ? {
+          contextWindow: {
+            model: sdkModelId,
+            tokens: contextWindow,
+            ...(outputReservation > 0 && { outputReservation })
+          }
+        }
       : {}),
     usageCapture: route.usageCapture
   }

@@ -20,6 +20,7 @@ vi.mock('@renderer/i18n/resolver', () => ({
         'deviceConnections.title': '手机遥控电脑',
         'title.notes': '笔记',
         'settings.about.releases.title': '更新日志',
+        'settings.data.trash.title': '归档',
         'settings.usage.title': '用量',
         'title.settings': '设置'
       }
@@ -58,6 +59,12 @@ describe('routeTitle', () => {
     expect(getRouteTitleKey('/app/phone-remote')).toBe('deviceConnections.title')
     expect(getDefaultRouteTitle('/app/phone-remote')).toBe('手机遥控电脑')
     expect(isTopLevelRoute('/app/phone-remote')).toBe(true)
+  })
+
+  it('localizes the top-level Archive tab', () => {
+    expect(getRouteTitleKey('/app/archive')).toBe('settings.data.trash.title')
+    expect(getDefaultRouteTitle('/app/archive')).toBe('归档')
+    expect(isTopLevelRoute('/app/archive')).toBe(true)
   })
 
   it('localizes the usage app tab title', () => {

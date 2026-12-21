@@ -661,6 +661,8 @@ beforeEach(() => {
   useQueryMock.mockImplementation((path: string) => {
     if (path.startsWith('/models/')) {
       const id = path.slice('/models/'.length)
+      if (id === 'provider::missing') return { data: undefined, isLoading: false }
+      if (id === 'provider::embedding') return { data: { ...MODEL, id, supportsChat: false }, isLoading: false }
       return {
         data: {
           ...MODEL,
@@ -1727,6 +1729,22 @@ describe('edit dialogs', () => {
 
     expect(await screen.findByLabelText('Tool-output truncation threshold')).toBeInTheDocument()
   })
+
+  it.each(['provider::missing', 'provider::embedding'])(
+    'warns about an unusable assistant compression model %s',
+    async (modelId) => {
+      const contextSettings = { truncateThreshold: 8000, compress: { enabled: true, modelId, thresholdPercent: 67 } }
+      render(
+        <AssistantEditDialog
+          open
+          resource={{ ...ASSISTANT, settings: { ...ASSISTANT.settings, contextSettings } }}
+          onOpenChange={vi.fn()}
+        />
+      )
+      await openSubPage(userEvent.setup(), 'Custom context')
+      expect(await screen.findByText('settings.models.context_management.compress_model_unavailable')).toBeVisible()
+    }
+  )
 
   it('restores the same custom context settings after turning them off and reopening the page', async () => {
     const user = userEvent.setup()

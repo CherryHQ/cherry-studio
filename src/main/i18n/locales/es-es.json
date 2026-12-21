@@ -205,6 +205,8 @@
   "common.agent_compaction_reconnected": "El agente se ha reconectado. Ejecuta /compact de nuevo.",
   "common.agent_compaction_unavailable": "Este agente no puede compactar la conversación.",
   "common.agent_compaction_unchanged": "No se guardó ningún resumen; la conversación no ha cambiado.",
+  "common.agent_context": "Contexto",
+  "common.agent_context_usage": "En uso {{used}} / {{window}} ({{percent}}) · Reservado para la salida {{output}} · Margen de compresión {{buffer}} · Libre {{free}}",
   "common.agent_session_cleared": "Se inició una nueva conversación con contexto vacío.",
   "common.channel_available_commands": "Comandos disponibles:",
   "common.channel_command_processing_error": "⚠️ Se produjo un error al procesar el comando. Inténtalo de nuevo más tarde.",

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.9",
+    "version": "2.2.10",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -63,6 +63,10 @@
       {
         "id": "usage",
         "path": "/app/usage"
+      },
+      {
+        "id": "archive",
+        "path": "/app/archive"
       }
     ],
     "all": [
@@ -70,6 +74,7 @@
       "/settings",
       "/app/agents",
       "/app/api-gateway",
+      "/app/archive",
       "/app/browser",
       "/app/chat",
       "/app/code",

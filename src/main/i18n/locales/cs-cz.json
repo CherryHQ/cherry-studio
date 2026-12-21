@@ -205,6 +205,8 @@
   "common.agent_compaction_reconnected": "Agent se znovu připojil. Spusťte /compact znovu.",
   "common.agent_compaction_unavailable": "Tento agent nedokáže zkomprimovat konverzaci.",
   "common.agent_compaction_unchanged": "Shrnutí nebylo uloženo; konverzace zůstala beze změny.",
+  "common.agent_context": "Kontext",
+  "common.agent_context_usage": "Využito {{used}} / {{window}} ({{percent}}) · Vyhrazeno pro výstup {{output}} · Rezerva pro kompresi {{buffer}} · Volné {{free}}",
   "common.agent_session_cleared": "Zahájena nová konverzace s prázdným kontextem.",
   "common.channel_available_commands": "Dostupné příkazy:",
   "common.channel_command_processing_error": "⚠️ Při zpracování příkazu došlo k chybě. Zkuste to prosím později.",

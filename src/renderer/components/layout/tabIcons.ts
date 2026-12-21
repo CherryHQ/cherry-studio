@@ -43,6 +43,7 @@ export const ROUTE_ICONS: Record<string, IconComponent> = {
   '/app/api-gateway': SIDEBAR_ICON_COMPONENTS.api_gateway,
   '/app/phone-remote': SIDEBAR_ICON_COMPONENTS.phone_remote,
   '/app/usage': SIDEBAR_ICON_COMPONENTS.usage,
+  '/app/archive': SIDEBAR_ICON_COMPONENTS.archive,
   '/app/knowledge': FileSearch,
   '/app/file-preview': ScanSearch,
   '/app/files': Folder,

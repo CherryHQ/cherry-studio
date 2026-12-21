@@ -43,7 +43,7 @@ function parseDurationToMs(duration: string): number {
 const CRON_DESCRIPTION =
   "Manage scheduled jobs for this Agent. Add, update, list, remove, pause, resume, or use runs to read history. Prefer updating over recreating. Pause for temporary stops. One-time jobs use an RFC3339 'at'."
 
-const CronInputSchema = z.object({
+const CronInputSchema = z.strictObject({
   action: z.enum(['add', 'update', 'list', 'remove', 'pause', 'resume', 'runs']).describe('The action to perform'),
   name: z
     .string()

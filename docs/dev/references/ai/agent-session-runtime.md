@@ -141,6 +141,26 @@ whether they are reported or estimated. Partial breakdowns are not rescaled to m
 and deferred resources do not occupy current context. Unknown reserves or free capacity stay
 absent. Context reads neither submit input nor add billable usage records.
 
+When a confirmed Claude Code reading includes the model window, the host answers `/context`
+from the same reading as the composer and status pane. Otherwise the native CLI handles
+the command. Used tokens are divided by the full model window. Free space
+subtracts used tokens, the pinned output reservation and the SDK compaction buffer, with a
+minimum of zero. Free space does not predict when compaction will start.
+
+For windows of at least 100,000 tokens, the default output reservation is the smaller of the
+declared output limit and 32,000 tokens. A window of at least 1,000,000 raises the ceiling to
+65,536 tokens (also capped at 15% of the window). An absent limit defaults to 32,000.
+An explicit `CLAUDE_CODE_MAX_OUTPUT_TOKENS` can request up to 128,000 tokens.
+
+Claude Code receives 98% of the remaining input room, rounded down and clamped to
+100,000–1,000,000, as `autoCompactWindow`. The bundled CLI typically triggers about 33,000
+tokens earlier. A 262,144-token window with 32,000 reserved therefore triggers near 192,541
+input tokens. This estimate depends on the CLI version. Ordinary sessions with a budget
+apply no additional percentage. Without a budget the fallback ceiling is 80%. Only task
+reuse sessions translate the Chat threshold into a percentage of the CLI window after its
+estimated 13,000-token reply allowance. The integer percentage rounds down and can only
+lower the CLI trigger. An explicit `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` takes precedence.
+
 Pi and Pi Durable record section and tool provenance while preparing native context. Their
 adapters expose individual memory-file fragments, skill catalog entries and tool schemas;
 MCP classification uses explicit origin metadata. Codemode-only tools are deferred, and skill
@@ -268,7 +288,11 @@ set so never-used bindings leave no stale relation behind; binding is a flag on
 the link, so several tasks can bind one conversation. `agent_session.task_id` marks only
 a task's background run sessions. Session lists tell conversations apart by type alone,
 so desktop DataApi and remote lists show every conversation, task-linked or not, with
-background exclusion and pin ordering.
+background exclusion and pin ordering. The desktop sidebar and single-Agent panel
+each remember their own source, status and workspace filters. Both hide task-linked
+conversations by default, including manually bound conversations and retained results.
+A task link takes precedence over a channel link, followed by imported and ordinary
+conversations. These view filters leave history, search and direct navigation unchanged.
 
 Remote session discovery also accepts an optional `taskId`. The task owner checks
 visibility and Agent ownership before querying the task's conversation links.

@@ -113,6 +113,7 @@ export function RemoteRelaySettings({
     if (enabled || (await save({ mode: 'official', enabled: true }))) await login()
   }
 
+  const selectedMethodLabel = t(isOfficial ? 'deviceConnections.relay.title' : 'deviceConnections.relay.customize')
   const methodSelect = (
     <Select
       value={isOfficial ? 'official' : 'custom'}
@@ -120,8 +121,13 @@ export function RemoteRelaySettings({
       onValueChange={(next) => {
         if (next === 'official' || next === 'custom') void selectMode(next)
       }}>
-      <SelectTrigger id={methodId} className="w-full">
-        <SelectValue />
+      <SelectTrigger
+        id={methodId}
+        className="w-full min-w-0 *:data-[slot=select-value]:min-w-0"
+        title={selectedMethodLabel}>
+        <SelectValue>
+          <span className="block min-w-0 truncate text-start">{selectedMethodLabel}</span>
+        </SelectValue>
       </SelectTrigger>
       <SelectContent className={settingsSelectContentClassName} align="end" position="popper">
         <SelectItem value="official">{t('deviceConnections.relay.title')}</SelectItem>

@@ -205,6 +205,8 @@
   "common.agent_compaction_reconnected": "Agent đã kết nối lại. Hãy chạy lại /compact.",
   "common.agent_compaction_unavailable": "Agent này không thể nén cuộc hội thoại.",
   "common.agent_compaction_unchanged": "Không có bản tóm tắt nào được lưu; cuộc trò chuyện không thay đổi.",
+  "common.agent_context": "Ngữ cảnh",
+  "common.agent_context_usage": "Đã dùng {{used}} / {{window}} ({{percent}}) · Dành cho đầu ra {{output}} · Bộ đệm nén {{buffer}} · Còn trống {{free}}",
   "common.agent_session_cleared": "Đã bắt đầu cuộc trò chuyện mới với ngữ cảnh trống.",
   "common.channel_available_commands": "Các lệnh có sẵn:",
   "common.channel_command_processing_error": "⚠️ Đã xảy ra lỗi khi xử lý lệnh. Vui lòng thử lại sau.",

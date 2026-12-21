@@ -205,6 +205,8 @@
   "common.agent_compaction_reconnected": "Ο πράκτορας επανασυνδέθηκε. Εκτελέστε ξανά το /compact.",
   "common.agent_compaction_unavailable": "Αυτός ο πράκτορας δεν μπορεί να συμπιέσει τη συνομιλία.",
   "common.agent_compaction_unchanged": "Δεν καταχωρίστηκε σύνοψη· η συνομιλία παραμένει αμετάβλητη.",
+  "common.agent_context": "Περιβάλλον",
+  "common.agent_context_usage": "Σε χρήση {{used}} / {{window}} ({{percent}}) · Δέσμευση για έξοδο {{output}} · Περιθώριο συμπίεσης {{buffer}} · Ελεύθερα {{free}}",
   "common.agent_session_cleared": "Ξεκίνησε νέα συνομιλία με κενό πλαίσιο.",
   "common.channel_available_commands": "Διαθέσιμες εντολές:",
   "common.channel_command_processing_error": "⚠️ Παρουσιάστηκε σφάλμα κατά την επεξεργασία της εντολής. Δοκιμάστε ξανά αργότερα.",

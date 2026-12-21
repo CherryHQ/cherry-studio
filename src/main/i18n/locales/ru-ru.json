@@ -205,6 +205,8 @@
   "common.agent_compaction_reconnected": "Агент переподключился. Снова выполните /compact.",
   "common.agent_compaction_unavailable": "Этот агент не может сжать разговор.",
   "common.agent_compaction_unchanged": "Сводка не сохранена; разговор остался без изменений.",
+  "common.agent_context": "Контекст",
+  "common.agent_context_usage": "Использовано {{used}} / {{window}} ({{percent}}) · Зарезервировано для ответа {{output}} · Буфер сжатия {{buffer}} · Свободно {{free}}",
   "common.agent_session_cleared": "Начат новый разговор с пустым контекстом.",
   "common.channel_available_commands": "Доступные команды:",
   "common.channel_command_processing_error": "⚠️ При обработке команды произошла ошибка. Повторите попытку позже.",

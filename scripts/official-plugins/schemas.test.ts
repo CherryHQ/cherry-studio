@@ -98,25 +98,21 @@ describe('generated plugin schemas', () => {
       engines: { sdk: '^1', cherry: '^2' },
       capabilityDigest: 'd'.repeat(64),
       assetUrl: 'https://registry.npmjs.org/@cherrystudio/official-sample/-/official-sample-1.0.0.tgz',
-      length: 1024,
       integrity: 'sha512-' + Buffer.alloc(64).toString('base64'),
-      tarballLength: 900,
-      sha256: 'a'.repeat(64)
+      tarballLength: 900
     }
     const catalog = {
       sequence: 1,
       expiresAt: 1900000000,
       releases: [release],
       minimumSafeVersions: { 'cherry.sample': '1.0.0' },
-      revocations: [{ pluginId: 'cherry.sample', sha256: 'b'.repeat(64) }]
+      revocations: [{ pluginId: 'cherry.sample', integrity: release.integrity }]
     }
     expect(validateCatalog(catalog)).toBe(true)
     for (const change of [
-      { sha256: 'invalid' },
       { integrity: 'invalid' },
       { tarballLength: 0 },
-      { length: 0 },
-      { assetUrl: 'https://example.org/pkg.cherry' },
+      { assetUrl: 'https://example.org/pkg.tgz' },
       { pluginId: 'builtin.sample' }
     ]) {
       expect(validateCatalog({ ...catalog, releases: [{ ...release, ...change }] })).toBe(false)
