@@ -17,6 +17,7 @@ export function genUiPlaceholders(message: string): string[] {
 /** The text a field value contributes to a message; undefined when empty. CheckboxGroup joins its picks. */
 export function formatGenUiFieldValue(value: unknown): string | undefined {
   if (Array.isArray(value)) return value.length > 0 ? value.join(', ') : undefined
+  if (typeof value === 'number') return String(value)
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 

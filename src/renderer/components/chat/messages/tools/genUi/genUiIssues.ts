@@ -65,6 +65,9 @@ function formatIssue(issue: GenUiIssue, t: TFunction): string {
       return t('chat.genUi.error.elementCycle', issue)
     case 'image_file_path_unsupported':
       return t('chat.genUi.error.imageFilePathUnsupported', issue)
+    // PROTOTYPE: state issues stay in English.
+    case 'state':
+      return issue.message
   }
 }
 

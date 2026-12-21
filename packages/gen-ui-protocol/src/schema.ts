@@ -13,25 +13,55 @@ export type GenUiInputElement = {
   [T in GenUiComponentName]: {
     id: string
     type: T
+    when?: string
     props: GenUiInputProps<T>
   } & (GenUiCatalog[T]['container'] extends true ? { children?: string[] } : unknown)
 }[GenUiComponentName]
 
 export interface GenUiInput {
+  state?: Record<string, unknown>
   elements: GenUiInputElement[]
+}
+
+// PROTOTYPE: with state declared, any number may be written as "{expression}" instead.
+const numberExpression = z.string().regex(/^\{[^{}]+\}$/)
+
+function loosenNumbers(schema: z.ZodType): z.ZodType {
+  if (schema instanceof z.ZodNumber) return z.union([schema, numberExpression])
+  if (schema instanceof z.ZodOptional) return loosenNumbers(schema.unwrap() as z.ZodType).optional()
+  if (schema instanceof z.ZodArray)
+    return schema.clone({ ...schema.def, element: loosenNumbers(schema.element as z.ZodType) })
+  if (schema instanceof z.ZodObject) {
+    const shape = Object.fromEntries(
+      Object.entries(schema.shape).map(([key, item]) => [key, loosenNumbers(item as z.ZodType)])
+    )
+    return schema.clone({ ...schema.def, shape })
+  }
+  if (schema instanceof z.ZodRecord)
+    return schema.clone({ ...schema.def, valueType: loosenNumbers(schema.valueType as z.ZodType) })
+  if (schema instanceof z.ZodUnion) {
+    return schema.clone({ ...schema.def, options: schema.options.map((item) => loosenNumbers(item as z.ZodType)) })
+  }
+  return schema
 }
 
 // Defaults stay out of the written schema, so the stored input is exactly what the model sent.
 function writtenProps(props: z.ZodObject): z.ZodObject {
   const shape = Object.entries(props.shape).map(([key, schema]) => [
     key,
-    schema instanceof z.ZodDefault ? (schema.unwrap() as z.ZodType).optional() : schema
+    loosenNumbers(schema instanceof z.ZodDefault ? (schema.unwrap() as z.ZodType).optional() : schema)
   ])
   return z.strictObject(Object.fromEntries(shape))
 }
 
+const when = z
+  .string()
+  .min(1)
+  .optional()
+  .describe('Expression over state; the element and its children show only while it is true.')
+
 function writtenElement(type: string, { container, description, props }: GenUiComponentDefinition) {
-  const shape = { id: z.string().min(1), type: z.literal(type), props: writtenProps(props) }
+  const shape = { id: z.string().min(1), type: z.literal(type), when, props: writtenProps(props) }
   const children = z.array(z.string()).optional().describe('IDs of child elements, in display order.')
   return z.strictObject(container ? { ...shape, children } : shape).describe(`${type}: ${description}`)
 }
@@ -46,6 +76,13 @@ export const genUiElementSchema = z.discriminatedUnion(
 
 /** The `render_ui` tool input. Writes are strict, so a model mistake comes back as an error it can fix. */
 export const genUiInputSchema = z.strictObject({
+  state: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe(
+      'Initial values of local UI state, written before elements. Declaring it lets elements use `when`, ' +
+        '{expression} in any string or number prop, and Button `set`, so the UI responds without a new message.'
+    ),
   elements: z
     .array(genUiElementSchema)
     .min(1)

@@ -18,7 +18,19 @@ export const GEN_UI_TOOL_DESCRIPTION =
   'offer; there is no way to set colors or CSS. Fields and Buttons form a lightweight form: ' +
   "clicking a Button sends its message as the user's next message, with each {name} replaced by that field's " +
   "value. The click may come several turns later, so write the message in the user's voice and make it clear on " +
-  "its own. After the call, do not repeat the UI's contents in text, and if the UI has Buttons, end your turn."
+  "its own. After the call, do not repeat the UI's contents in text, and if the UI has Buttons that send a " +
+  'message, end your turn.\n\n' +
+  // PROTOTYPE (eurfelux/gen-ui-state-prototype): local view state.
+  'Interactive UI: to let the user step through, switch, filter or adjust the UI and see it respond instantly, ' +
+  'without a new message, declare `state` before `elements` with initial values, e.g. {"step":0,"servings":3}. ' +
+  'Expressions are short JavaScript expressions over state names: arithmetic, comparisons, && || !, ?:, ' +
+  'a[i], a.length, a.b, and round(x,digits) floor ceil min max abs sqrt pow fixed(x,digits) sum join. ' +
+  '`when` on any element shows it (with its children) only while its expression is true. Any string prop may ' +
+  'embed {expression}; a prop written entirely as "{expression}" takes the value itself, so numbers such as ' +
+  'Progress value or Chart values can be computed. A Button with `set` updates state on click, e.g. ' +
+  '{"step":"step + 1"}, and needs no message. A field whose name is declared in state edits that value live; ' +
+  'use a Slider for numbers. Put data that varies, such as the text of each step, in state once and index it ' +
+  '({steps[step]}) rather than writing an element for every variant.'
 
 /** Why a subagent's call is denied: its parent agent reads only the subagent's final text, never a drawn UI. */
 export const GEN_UI_SUBAGENT_DENIAL =
@@ -26,8 +38,8 @@ export const GEN_UI_SUBAGENT_DENIAL =
 
 /** What the model reads after a call that rendered. */
 export const GEN_UI_RENDERED_NOTE =
-  'The UI is now visible to the user. Do not repeat its contents in text. If it has Buttons, end your turn: a ' +
-  'click arrives as a message from the user, now or later in the conversation.'
+  'The UI is now visible to the user. Do not repeat its contents in text. If it has Buttons that send a message, ' +
+  'end your turn: a click arrives as a message from the user, now or later in the conversation.'
 
 /**
  * The tool error for a structurally invalid UI, or undefined when it renders as written.
@@ -50,6 +62,9 @@ export function buildGenUiGuidance(tool: string, askTool?: string): string {
     'a status overview made of several parts, such as the state and progress of each workstream',
     'a comparison or recommendation of a few options: a Card for each, with what sets it apart as Badges or Metrics',
     'a plan, itinerary or summary of results made of several parts: Cards or Tabs that set the parts apart',
+    'something the user would explore or adjust: steps to click through, an amount to drag and see results ' +
+      'recompute, options or views to switch between, a detail to pick from several items: interactive UI with ' +
+      'state, which responds instantly without a new message',
     'several items that each have a picture and details, such as places, dishes or products: a Grid with a Card for ' +
       'each, its picture in the Card as an Image instead of a Markdown image in the text; a single picture stays in Markdown',
     ...(askTool ? [] : ['choices or details you need from the user before you can go on: fields and Buttons in a Card'])

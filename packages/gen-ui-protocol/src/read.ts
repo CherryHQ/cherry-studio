@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
 import { genUiCatalog, type GenUiComponentName, type GenUiProps } from './catalog'
+import { format } from './expression'
 
 /** An element as readers render it: defaults filled in and children always listed. */
 export type GenUiElement = {
@@ -32,6 +33,8 @@ function checked(schema: z.ZodType, value: unknown): Read {
  * falls back to its default, and invalid array items or record entries are skipped.
  */
 function readValue(schema: z.ZodType, value: unknown): Read {
+  // PROTOTYPE: a whole "{expression}" yields its value; a text prop shows it as text.
+  if (schema instanceof z.ZodString && typeof value === 'number') return checked(schema, format(value))
   if (schema instanceof z.ZodDefault) {
     const read = value === undefined ? FAILED : readValue(schema.unwrap() as z.ZodType, value)
     return read.ok ? read : { ok: true, value: schema.def.defaultValue }

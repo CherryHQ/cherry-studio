@@ -4,7 +4,12 @@ const gap = z.enum(['none', 'xs', 'sm', 'md', 'lg'])
 const options = z.array(z.string()).min(1)
 const textTone = z.enum(['default', 'muted', 'info', 'success', 'warning', 'error'])
 const field = {
-  name: z.string().min(1).describe('Field name; a Button message references the value as {name}.'),
+  name: z
+    .string()
+    .min(1)
+    .describe(
+      'Field name; a Button message references the value as {name}. Declared in state, the field edits that value.'
+    ),
   label: z.string().optional(),
   required: z.boolean().optional()
 }
@@ -310,16 +315,32 @@ export const genUiCatalog = {
     description: 'Visible list of options; pick any number. The value is the picked options joined by commas.',
     props: z.strictObject({ ...field, options, defaultValue: z.array(z.string()).optional() })
   },
+  Slider: {
+    group: 'input',
+    container: false,
+    description:
+      'Pick a number by dragging. Declare its name in state so text and numbers recompute as the user drags.',
+    props: z.strictObject({
+      ...field,
+      min: z.number(),
+      max: z.number(),
+      step: z.number().optional(),
+      defaultValue: z.number().optional()
+    })
+  },
   Button: {
     group: 'input',
     container: false,
     description:
-      "Clicking sends `message` as a chat message from the user, with each {name} replaced by that field's value. " +
-      'The click may come several turns later, so the message must make sense on its own: name what is chosen ' +
-      "or asked instead of writing just 'this one' or 'confirm'. Disabled until every required field is filled.",
+      'With `set`, clicking updates state in place: each state name gets its expression, all computed from the ' +
+      'state before the click, such as {"step": "step + 1"}. With `message`, clicking sends it as a chat ' +
+      "message from the user, with each {name} replaced by that field's value. The click may come several turns " +
+      'later, so the message must make sense on its own: name what is chosen or asked instead of writing just ' +
+      "'this one' or 'confirm'. Disabled until every required field is filled.",
     props: z.strictObject({
       label: z.string(),
-      message: z.string().min(1),
+      set: z.record(z.string(), z.string()).optional(),
+      message: z.string().min(1).optional(),
       variant: z.enum(['primary', 'secondary', 'outline']).default('primary')
     }),
     // A Button from a newer catalog may carry an action this reader does not know; it renders disabled.
@@ -330,7 +351,7 @@ export const genUiCatalog = {
 export type GenUiCatalog = typeof genUiCatalog
 export type GenUiComponentName = keyof GenUiCatalog
 
-export const GEN_UI_FIELD_TYPES = ['Input', 'Select', 'RadioGroup', 'CheckboxGroup'] as const
+export const GEN_UI_FIELD_TYPES = ['Input', 'Select', 'RadioGroup', 'CheckboxGroup', 'Slider'] as const
 export type GenUiFieldType = (typeof GEN_UI_FIELD_TYPES)[number]
 
 type DegradedKeys<D> = D extends { degradesWithout: readonly (infer K extends string)[] } ? K : never

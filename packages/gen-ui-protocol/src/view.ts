@@ -17,7 +17,14 @@ export interface GenUiView {
 }
 
 /** Components too short to grow in place: half of one shows a wrong number or an unstyled label. */
-const DRAWN_WHOLE: ReadonlySet<string> = new Set<GenUiComponentName>(['Icon', 'Metric', 'Badge', 'Progress', 'Button'])
+const DRAWN_WHOLE: ReadonlySet<string> = new Set<GenUiComponentName>([
+  'Icon',
+  'Metric',
+  'Badge',
+  'Progress',
+  'Button',
+  'Slider'
+])
 
 function keysAfter<T extends object>(shape: T, key: keyof T & string) {
   const keys = Object.keys(shape)
@@ -78,6 +85,7 @@ function storedElements(input: unknown): unknown[] {
  */
 export function buildGenUiView(input: unknown, { streaming = false } = {}): GenUiView | undefined {
   const read = new Map<string, ReadElement>()
+  const hidden = new Set<string>()
   const waiting = streaming ? new Map<string, number>() : undefined
   let last: string | undefined
   const stored = storedElements(input)
@@ -85,6 +93,8 @@ export function buildGenUiView(input: unknown, { streaming = false } = {}): GenU
     const element = streaming && index === stored.length - 1 ? readUnfinished(raw) : readElement(raw)
     last = element?.id
     if (element && !read.has(element.id)) read.set(element.id, element)
+    // PROTOTYPE: marked by applyGenUiState for a `when` that is false.
+    if (element && (raw as { hidden?: unknown }).hidden === true) hidden.add(element.id)
   }
   const listed = new Set([...read.values()].flatMap((element) => element.children))
   const elements = new Map<string, GenUiElement>()
@@ -98,7 +108,7 @@ export function buildGenUiView(input: unknown, { streaming = false } = {}): GenU
   // The IDs that take a reference's place. Each element renders once, which also breaks cycles.
   const place = (id: string): string[] => {
     const entry = read.get(id)
-    if (!entry || placed.has(id)) return []
+    if (!entry || placed.has(id) || hidden.has(id)) return []
     placed.add(id)
     const slots = entry.children.map(place)
     const children = slots.flat()
@@ -125,8 +135,11 @@ export function buildGenUiView(input: unknown, { streaming = false } = {}): GenU
     if (isGenUiField(element) && !fields.has(element.props.name)) fields.set(element.props.name, element)
   }
   // A form the model left loose still reads as one unit; any Card means it grouped things itself.
-  const hasCard = [...elements.values()].some((element) => element.type === 'Card')
-  const wrapper = fields.size > 0 && !hasCard ? 'Card' : topLevel.length > 1 ? 'Stack' : undefined
+  // Judged over hidden elements too, so switching views never adds or drops the wrapper.
+  const all = [...read.values()].flatMap((entry) => (entry.element ? [entry.element] : []))
+  const hasCard = all.some((element) => element.type === 'Card')
+  const hasField = all.some(isGenUiField)
+  const wrapper = hasField && !hasCard ? 'Card' : topLevel.length > 1 ? 'Stack' : undefined
   if (!wrapper) return { root: topLevel[0], elements: Object.fromEntries(elements), fields, last, waiting }
 
   let root = '$root'

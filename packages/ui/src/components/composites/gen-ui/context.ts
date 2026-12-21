@@ -16,6 +16,9 @@ export interface GenUiContextValue {
   /** A field's current value; undefined until the user touches it. */
   valueOf: (name: string) => unknown
   setValue: (name: string, value: unknown) => void
+  /** PROTOTYPE: the current state when the input declares one; local controls stay live even while replying. */
+  scope?: Readonly<Record<string, unknown>>
+  setState: (updates: Record<string, unknown>) => void
   send: (message: string) => void
 }
 
@@ -25,6 +28,7 @@ export const GenUiContext = createContext<GenUiContextValue>({
   fields: new Map(),
   valueOf: () => undefined,
   setValue: () => {},
+  setState: () => {},
   send: () => {}
 })
 

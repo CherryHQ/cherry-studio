@@ -2,6 +2,7 @@ import { GEN_UI_FIELD_TYPES, type GenUiFieldType } from './catalog'
 import { genUiPlaceholders } from './form'
 import { genUiImageSource } from './image'
 import type { GenUiInput, GenUiInputElement } from './schema'
+import { collectGenUiStateIssues } from './state'
 
 const quoted = (values: readonly string[]) => values.map((value) => `"${value}"`).join(', ')
 
@@ -24,9 +25,11 @@ export type GenUiIssue =
   | { code: 'pie_negative_value'; id: string; seriesName: string; value: number; category?: string }
   | { code: 'element_cycle'; id: string }
   | { code: 'image_file_path_unsupported'; id: string }
+  | { code: 'state'; message: string }
 
 /** Structural problems the input schema cannot express, in model feedback order. */
-export function collectGenUiIssues({ elements }: GenUiInput, options?: { localImages?: boolean }): GenUiIssue[] {
+export function collectGenUiIssues(input: GenUiInput, options?: { localImages?: boolean }): GenUiIssue[] {
+  const { elements, state } = input
   const issues: GenUiIssue[] = []
   const types = new Map<string, string>()
   for (const element of elements) {
@@ -59,7 +62,9 @@ export function collectGenUiIssues({ elements }: GenUiInput, options?: { localIm
       issues.push({ code: 'tab_outside_tabs', id: element.id })
     }
     if (element.type === 'Button') {
-      for (const name of genUiPlaceholders(element.props.message)) {
+      for (const name of genUiPlaceholders(element.props.message ?? '')) {
+        // With state, a placeholder may be an expression; the state checks cover it.
+        if (state && (Object.hasOwn(state, name) || !/^[\w$]+$/.test(name))) continue
         if (!fields.has(name)) issues.push({ code: 'button_missing_field', id: element.id, fieldName: name })
       }
     }
@@ -121,6 +126,7 @@ export function collectGenUiIssues({ elements }: GenUiInput, options?: { localIm
       }
     }
   }
+  for (const message of collectGenUiStateIssues(input)) issues.push({ code: 'state', message })
   return issues
 }
 
@@ -157,6 +163,8 @@ export function formatGenUiIssue(issue: GenUiIssue): string {
       return `Chart "${issue.id}" is a pie with a negative value in series "${issue.seriesName}" (${issue.value}${issue.category === undefined ? '' : ` for "${issue.category}"`}). A pie shows parts of a positive total; use a bar chart for values below zero.`
     case 'element_cycle':
       return `Element "${issue.id}" is nested inside itself.`
+    case 'state':
+      return issue.message
     case 'image_file_path_unsupported':
       return `Image "${issue.id}" src is a file path, which this conversation cannot show; use an http(s) URL or leave the Image out.`
   }

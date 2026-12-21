@@ -7,6 +7,7 @@ import type * as z from 'zod'
 
 import {
   composeGenUiMessage,
+  evaluateGenUiSet,
   genUiCatalog,
   type GenUiComponentName,
   genUiMetricTone,
@@ -32,6 +33,7 @@ import {
 } from '@cherrystudio/ui/components/primitives/select'
 import { Separator } from '@cherrystudio/ui/components/primitives/separator'
 import { Skeleton } from '@cherrystudio/ui/components/primitives/skeleton'
+import { Slider } from '@cherrystudio/ui/components/primitives/slider'
 import {
   Table,
   TableBody,
@@ -166,7 +168,9 @@ const BUTTON_VARIANT = { primary: 'default', secondary: 'secondary', outline: 'o
 function useField<T>(field: { name: string; defaultValue?: T }) {
   const form = useGenUi()
   const value = (form.valueOf(field.name) as T | undefined) ?? field.defaultValue
-  return [value, (next: T) => form.setValue(field.name, next), form.interactive] as const
+  // PROTOTYPE: a field bound to state only changes the UI, so it stays live while a reply generates.
+  const live = form.interactive || (form.scope !== undefined && Object.hasOwn(form.scope, field.name))
+  return [value, (next: T) => form.setValue(field.name, next), live] as const
 }
 
 interface FieldShellProps {
@@ -490,22 +494,51 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         </FieldShell>
       )
     },
+    Slider: ({ props }) => {
+      const id = useId()
+      const [value = props.min, setValue, interactive] = useField(props)
+      return (
+        <FieldShell label={props.label} required={props.required} htmlFor={id}>
+          <div className="flex items-center gap-3">
+            <Slider
+              id={id}
+              className="min-w-0 flex-1"
+              min={props.min}
+              max={props.max}
+              step={props.step ?? 1}
+              value={[value]}
+              onValueChange={([next]) => next !== undefined && setValue(next)}
+              disabled={!interactive}
+              getThumbAriaLabel={() => props.label ?? props.name}
+            />
+            <span className="w-12 shrink-0 text-end text-sm tabular-nums">{value}</span>
+          </div>
+        </FieldShell>
+      )
+    },
     Button: ({ props }) => {
       const hintId = useId()
       const form = useGenUi()
       const message = composeGenUiMessage(props.message, form.fields, form.valueOf)
+      const { set } = props
+      const local = set !== undefined && form.scope !== undefined
       const showMissingFieldHint =
         !form.streaming &&
         message === undefined &&
         props.message !== undefined &&
         genUiPlaceholders(props.message).some((name) => !form.fields.has(name))
+      // PROTOTYPE: a Button that only sets state works while a reply generates; one that sends waits.
+      const disabled = props.message === undefined ? !local : !form.interactive || message === undefined
       const button = (
         <Button
           className="w-fit max-w-full min-w-0 shrink wrap-anywhere whitespace-normal"
           variant={BUTTON_VARIANT[props.variant]}
-          disabled={!form.interactive || message === undefined}
+          disabled={disabled}
           aria-describedby={showMissingFieldHint ? hintId : undefined}
-          onClick={() => message !== undefined && form.send(message)}>
+          onClick={() => {
+            if (local && form.scope) form.setState(evaluateGenUiSet(set, form.scope))
+            if (message !== undefined) form.send(message)
+          }}>
           {props.label}
         </Button>
       )

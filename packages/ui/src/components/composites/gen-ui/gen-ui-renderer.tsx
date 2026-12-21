@@ -1,7 +1,7 @@
 import { JSONUIProvider, Renderer } from '@json-render/react'
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 
-import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
+import { applyGenUiState, buildGenUiView, genUiDeclaredState } from '@cherrystudio/gen-ui-protocol'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { GenUiContext, type GenUiContextValue } from './context'
@@ -46,15 +46,34 @@ export function GenUiRenderer({
   fallback = null,
   className
 }: GenUiRendererProps) {
-  const view = useMemo(() => buildGenUiView(input, { streaming }), [input, streaming])
-  const spec = useMemo(() => view && toRenderSpec(view, streaming), [view, streaming])
-
   // A Map keeps model-chosen field names such as "constructor" from reading inherited properties.
   const [values, setValues] = useState(() => new Map(Object.entries(initialValues ?? {})))
   const valuesRef = useRef(values)
   const setValue = useCallback(
     (name: string, value: unknown) => {
       const next = new Map(valuesRef.current).set(name, value)
+      valuesRef.current = next
+      setValues(next)
+      onValuesChange?.(Object.fromEntries(next))
+    },
+    [onValuesChange]
+  )
+
+  // PROTOTYPE: declared state supplies defaults; user changes, field values included, override them.
+  const declared = genUiDeclaredState(input)
+  const scope = useMemo(
+    () => (declared ? Object.assign(Object.create(null), declared, Object.fromEntries(values)) : undefined),
+    [declared, values]
+  )
+  const view = useMemo(
+    () => buildGenUiView(scope ? applyGenUiState(input, scope, { streaming }) : input, { streaming }),
+    [input, scope, streaming]
+  )
+  const spec = useMemo(() => view && toRenderSpec(view, streaming), [view, streaming])
+  const setState = useCallback(
+    (updates: Record<string, unknown>) => {
+      const next = new Map(valuesRef.current)
+      for (const [name, value] of Object.entries(updates)) next.set(name, value)
       valuesRef.current = next
       setValues(next)
       onValuesChange?.(Object.fromEntries(next))
@@ -70,11 +89,25 @@ export function GenUiRenderer({
       imageComponent,
       resolveImagePath,
       fields: view?.fields ?? new Map(),
-      valueOf: (name) => values.get(name),
+      valueOf: (name) => (scope && Object.hasOwn(scope, name) ? scope[name] : values.get(name)),
       setValue,
+      scope,
+      setState,
       send: onSend
     }),
-    [interactive, streaming, missingFieldHint, imageComponent, resolveImagePath, view, values, setValue, onSend]
+    [
+      interactive,
+      streaming,
+      missingFieldHint,
+      imageComponent,
+      resolveImagePath,
+      view,
+      values,
+      scope,
+      setValue,
+      setState,
+      onSend
+    ]
   )
 
   if (!spec) return fallback
