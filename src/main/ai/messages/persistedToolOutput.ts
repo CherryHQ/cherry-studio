@@ -3,9 +3,11 @@ import { isToolUIPart } from 'ai'
 import { application } from '@application'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { resolveWorkTool } from '@data/services/assistantWorkProcess'
 import { isCoordinatedMessage } from '@data/services/coordinatedMessageVisibility'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { messageService } from '@data/services/MessageService'
+import { isWorkProcessTopic } from '@data/services/workProcessTopic'
 import { loggerService } from '@logger'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { inflateEntities, isToolOutputBlobEntry, reconstructOutput } from '@main/ai/contextBuild/toolOutputStore'
@@ -18,6 +20,7 @@ const logger = loggerService.withContext('ai:persistedToolOutput')
 
 /** Resolve the live value first, then locate the archive row by stable part identity. */
 export function resolveToolResultRead({ topicId, messageId, toolCallId, partId }: DeferredToolResultRef) {
+  if (isWorkProcessTopic(topicId)) return resolveWorkTool({ topicId, messageId, toolCallId, partId })
   const sessionId = isAgentSessionTopic(topicId) ? extractAgentSessionId(topicId) : undefined
   if (sessionId) {
     try {
@@ -32,11 +35,11 @@ export function resolveToolResultRead({ topicId, messageId, toolCallId, partId }
   const live = partId
     ? manager.getDeferredToolOutput(topicId, toolCallId, messageId, partId)
     : manager.getDeferredToolOutput(topicId, toolCallId, messageId)
-  if (live.found || !partId || !sessionId) return { live, messageId }
+  if (live.found || !partId || !sessionId) return { live, messageId, topicId }
   const child = childTimelines.toolResult(sessionId, partId, toolCallId)
-  if (child) return { live: child, messageId }
+  if (child) return { live: child, messageId, topicId }
   const owner = agentSessionMessageService.resolveToolResultMessageId(sessionId, partId, toolCallId)
-  return owner && !isCoordinatedMessage(sessionId, owner) ? { live, messageId: owner } : undefined
+  return owner && !isCoordinatedMessage(sessionId, owner) ? { live, messageId: owner, topicId } : undefined
 }
 
 export async function findPersistedToolOutput(

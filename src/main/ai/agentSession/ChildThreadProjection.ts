@@ -13,6 +13,7 @@ import {
   type Thread,
   type ThreadHandle
 } from '@cherrystudio/agent-runtime'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import type { AgentSessionContextRow, AgentSessionProjectionState } from '@data/db/schemas/agentSessionContext'
 import {
   compose,
@@ -27,6 +28,7 @@ import {
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
+import { isManagedSessionTx } from '@data/services/coordinatedMessageVisibility'
 import { loggerService } from '@logger'
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
 import { projectAgentNonTextPart, type PublishedPartPatch } from '@main/utils/messageOutputProjection'
@@ -642,6 +644,12 @@ export class ChildThreadProjection {
             checkpoint.composition
           )
       })
+      // A delegated child's tools can change without another message from its parent.
+      if (
+        (changed.length || reordered) &&
+        isManagedSessionTx(application.get('DbService').getDb(), this.context.sessionId)
+      )
+        notifyDataApiDataChange([{ endpoint: '/pa/works/:id/process' }])
       if (checkpointChanged) this.savedCheckpoint = checkpointOf(checkpoint)
       this.saved.clear()
       for (const [id, message] of next) this.saved.set(id, message)

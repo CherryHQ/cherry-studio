@@ -708,6 +708,8 @@ class AssistantPublicationService {
       if (workspaceId && (work.workspaceId !== workspaceId || !pa.isProjectUserInputTx(tx, owner, work.sourceId)))
         unavailable()
       works.verifyTx(tx, work, owner.mainSessionId, sessionId)
+      // At launch, route PA-created workers to work details so follow-ups stay in one conversation.
+      // Revisit direct worker chat based on how people use PA.
       return { kind: 'work-card', workRef: work.workRef, ...(workspaceId && { workspaceId }) }
     } catch (error) {
       if (!isDataApiError(error)) throw error

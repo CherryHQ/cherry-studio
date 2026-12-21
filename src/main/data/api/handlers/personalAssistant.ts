@@ -1,11 +1,13 @@
 import { application } from '@application'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { readWorkModelTx, updateWorkModel } from '@data/services/assistantWorkModel'
+import { readWorkProcess } from '@data/services/assistantWorkProcess'
 import { initializeCoordinatorModel } from '@data/services/coordinatorModel'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import {
   CoordinatorQuerySchema,
   WorkModelQuerySchema,
+  WorkProcessQuerySchema,
   UpdateWorkModelSchema,
   EnableProjectSchema,
   ProjectQuerySchema,
@@ -44,6 +46,9 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
       ...publications.conversation(CoordinatorQuerySchema.parse(query ?? {}).coordinatorWorkspaceId),
       ...scheduleAvailability()
     })
+  },
+  '/pa/works/:id/process': {
+    GET: async ({ params, query }) => readWorkProcess(params.id, WorkProcessQuerySchema.parse(query))
   },
   '/pa/works/:id/model': {
     GET: async ({ params, query }) =>

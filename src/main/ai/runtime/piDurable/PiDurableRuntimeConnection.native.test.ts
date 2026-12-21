@@ -1029,8 +1029,21 @@ describe('desktop Pi Durable connection', () => {
         assistantReply('Child done'),
         assistantReply('Worker finished')
       ])
-      const { settled } = await mainTurn(delivery, 'default', true)
+      const { settled, assistant } = await mainTurn(delivery, 'default', true)
+      messages.linkReply(input.sessionId, [delivery.id], assistant.id)
       const pending = await desktop.pending('worker-child-shell')
+      const { readWorkProcess } = await import('@data/services/assistantWorkProcess')
+      const [work] = dbh.db.select().from(assistantWorkTable).all()
+      const readChild = () =>
+        readWorkProcess(work.workRef, {
+          expectedRevision: work.revision,
+          workerRef: work.workRef,
+          childPath: ['spawn']
+        })
+      expect(
+        readWorkProcess(work.workRef, { expectedRevision: work.revision }).runs[0].messages[0].parts
+      ).toContainEqual(expect.objectContaining({ toolCallId: 'spawn' }))
+      expect(readChild().runs[0].title).toBe('Compare figures')
       expect(script.calls[1].sessionId).not.toBe(script.calls[0].sessionId)
       expect(pending).toMatchObject({
         source: { workTitle: 'Compare figures', agentName: 'Pi' },
@@ -1043,6 +1056,10 @@ describe('desktop Pi Durable connection', () => {
       expect(result, result && messageText(result)).toMatchObject({ isError: false })
       expect(readFileSync(file, 'utf8')).toBe('approved')
       await expect(desktop.list()).resolves.toEqual([])
+      const child = readChild()
+      expect(child.runs[0].messages.flatMap((message) => message.parts)).toContainEqual(
+        expect.objectContaining({ toolCallId: 'worker-child-shell' })
+      )
     })
 
     it('protects an ordinary-session PA delivery original after a real native read and saves only to a new path', async () => {

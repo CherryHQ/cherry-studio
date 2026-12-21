@@ -3047,11 +3047,13 @@ export class AgentSessionMessageService {
   }
 
   findStoredToolOwners(sessionId: string, toolCallId: string) {
+    return this.findStoredToolOwnersTx(application.get('DbService').getDb(), sessionId, toolCallId)
+  }
+
+  findStoredToolOwnersTx(tx: DbOrTx, sessionId: string, toolCallId: string) {
     const parts = sessionMessagePartsTable
-    return application
-      .get('DbService')
-      .getDb()
-      .selectDistinct({ messageId: parts.messageId })
+    return tx
+      .select({ messageId: parts.messageId })
       .from(parts)
       .where(
         and(
@@ -3060,6 +3062,7 @@ export class AgentSessionMessageService {
           sql`${parts.payload} ->> '$.toolCallId' = ${toolCallId}`
         )
       )
+      .groupBy(parts.messageId)
       .all()
   }
 

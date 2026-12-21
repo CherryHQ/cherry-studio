@@ -12,11 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { personalAssistantHandlers as api } from '@data/api/handlers/personalAssistant'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
@@ -25,10 +27,14 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
 import { cancelWork, dispatchWork, listWorkTargets, type WorkReceipt } from '@main/ai/agentSession/coordinatorDispatch'
 import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
+import { parseToolResultImageUrl, readToolResultImage } from '@main/ai/messages/toolResultImageResources'
+import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { isDeferredToolOutput } from '@shared/ai/transport'
 import { ErrorCode } from '@shared/data/api/errors'
 import type { WorkSelection } from '@shared/data/api/schemas/personalAssistant'
 import { type HandlerResult, isCustomStatusResult } from '@shared/data/api/types'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 function payload<T>(result: HandlerResult<T>): T {
   return isCustomStatusResult<T>(result) ? result.data : result
@@ -41,6 +47,8 @@ describe('Projects read models and work continuation', () => {
   const list = (workspaceId: string) => api['/pa/works'].GET({ query: { workspaceId } }).then(payload)
   const detail = (id: string, workspaceId?: string) =>
     api['/pa/works/:id'].GET({ params: { id }, query: workspaceId ? { workspaceId } : undefined }).then(payload)
+  const process = ({ workRef: id, revision: expectedRevision }: WorkReceipt, workspaceId?: string) =>
+    api['/pa/works/:id/process'].GET({ params: { id }, query: { workspaceId, expectedRevision } }).then(payload)
   const conversation = (coordinatorWorkspaceId?: string) =>
     api['/pa/conversation']
       .GET({ query: coordinatorWorkspaceId ? { coordinatorWorkspaceId } : undefined })
@@ -82,11 +90,26 @@ describe('Projects read models and work continuation', () => {
     )
   }
 
-  function finish(work: WorkReceipt) {
+  function tool(toolCallId: string, output = 'done'): CherryMessagePart {
+    return {
+      type: 'dynamic-tool',
+      toolName: 'read_file',
+      toolCallId,
+      input: { path: toolCallId },
+      state: 'output-available',
+      output
+    }
+  }
+
+  function finish(work: WorkReceipt, parts: CherryMessagePart[] = []) {
     const reply = messages.saveMessage({
       sessionId: work.sessionId,
       parentId: work.deliveryId,
-      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Worker draft' }] } }
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Worker draft' }, ...parts] }
+      }
     })
     messages.linkReply(work.sessionId, [work.deliveryId], reply.id)
     pa.assertWorkDeliveryTx(dbh.db, work.sessionId, work.deliveryId)
@@ -99,6 +122,282 @@ describe('Projects read models and work continuation', () => {
     })!
     return { reply, receipt }
   }
+
+  it('isolates the selected revision in a reused worker and keeps large results scoped to their part', async () => {
+    const host = seedCoordinatorTurn(dbh.db)
+    const first = await dispatchWork(request(host, 'first'), { message: instruction })
+    const previous = finish(first, [tool('old-private-tool')])
+    await publishToUser(host.receive(previous.receipt.id), { message: 'First report' })
+    expect((await process(first)).delivered).toBe(true)
+
+    const selection = { workRef: first.workRef, expectedRevision: first.revision }
+    const second = await dispatchWork(request(host, 'revision', instruction, selection), {
+      message: instruction,
+      ...selection
+    })
+    expect(second.sessionId).toBe(first.sessionId)
+    await expect(process(first)).rejects.toMatchObject(notFound)
+    await expect(process(second)).resolves.toMatchObject({
+      delivered: false,
+      runs: [{ status: 'accepted', messages: [] }]
+    })
+    const large = 'x'.repeat(40000)
+    const { reply } = finish(second, [
+      { type: 'reasoning', text: 'Private reasoning' },
+      tool('current'),
+      {
+        type: 'data-agent-plan',
+        id: 'plan',
+        data: { entries: [{ id: '1', content: 'Read file', status: 'completed' }] }
+      },
+      {
+        type: 'data-agent-task-event',
+        data: { event: 'notification', taskId: 'child', status: 'completed', toolUseId: 'current' }
+      },
+      tool('large', large),
+      {
+        type: 'dynamic-tool',
+        toolName: 'read_file',
+        toolCallId: 'error',
+        input: {},
+        state: 'output-error',
+        errorText: large
+      }
+    ])
+    const result = await process(second)
+    expect(result.delivered).toBe(false)
+    expect(result.runs).toHaveLength(1)
+    const [run] = result.runs
+    expect(run).toMatchObject({
+      workRef: second.workRef,
+      revision: 2,
+      status: 'completed',
+      messages: [{ id: reply.id, role: 'assistant' }]
+    })
+    const [{ parts, partIds }] = run.messages
+    expect(parts.map((p) => p.type)).toEqual([
+      'dynamic-tool',
+      'data-agent-plan',
+      'data-agent-task-event',
+      'dynamic-tool',
+      'dynamic-tool'
+    ])
+    expect(parts[0]).toMatchObject(tool('current'))
+    const stored = messages.getStoredMessageParts(second.sessionId, reply.id)
+    expect(partIds).toEqual(stored.slice(2).map((p) => p.partId))
+    const ref = (index: number, toolCallId: string) => ({
+      $deferredToolResult: { topicId: run.topicId, messageId: reply.id, partId: partIds![index], toolCallId }
+    })
+    expect(parts[3]).toMatchObject({ output: ref(3, 'large') })
+    expect(parts[4]).toMatchObject({ resultProviderMetadata: { cherry: { deferredToolOutput: ref(4, 'error') } } })
+    expect(JSON.stringify(result)).not.toContain(second.sessionId)
+    expect(JSON.stringify(result)).not.toContain(large)
+    const full = { ...ref(3, 'large').$deferredToolResult, purpose: 'full' as const }
+    await expect(readToolResult(full)).resolves.toEqual({ status: 'ready', purpose: 'full', output: large })
+    await expect(readToolResult({ ...full, messageId: previous.reply.id })).resolves.toEqual({ status: 'unavailable' })
+    messages.linkReply(first.sessionId, [first.deliveryId], reply.id)
+    await expect(process(second)).rejects.toMatchObject(notFound)
+    messages.linkReply(first.sessionId, [first.deliveryId], previous.reply.id)
+    const revise = { workRef: second.workRef, expectedRevision: second.revision }
+    await dispatchWork(request(host, 'third', instruction, revise), { message: instruction, ...revise })
+    await expect(readToolResult(full)).resolves.toEqual({ status: 'unavailable' })
+  })
+
+  it('reads only the image attached to the current work revision through its preview URL', async () => {
+    const host = seedCoordinatorTurn(dbh.db)
+    const work = await dispatchWork(request(host, 'image'), { message: instruction })
+    const image = { type: 'image', data: Buffer.from('png').toString('base64'), mimeType: 'image/png' }
+    finish(work, [
+      { ...tool('image'), output: { content: [image, { type: 'text', text: 'x'.repeat(40000) }] } } as CherryMessagePart
+    ])
+    const [part] = (await process(work)).runs[0].messages[0].parts
+    if (part.type !== 'dynamic-tool' || !isDeferredToolOutput(part.output)) throw Error('Expected a deferred image')
+    const preview = await readToolResult({ ...part.output.$deferredToolResult, purpose: 'preview' })
+    expect(preview).toMatchObject({ status: 'ready', purpose: 'preview' })
+    if (preview.status !== 'ready' || preview.purpose !== 'preview') throw Error('No preview')
+    const uri = (preview.output as { content: { uri: string }[] }).content[0].uri
+    const ref = parseToolResultImageUrl(new URL(uri))!
+    await expect(readToolResultImage(ref, 0)).resolves.toMatchObject({ data: Buffer.from('png') })
+    const selection = { workRef: work.workRef, expectedRevision: work.revision }
+    await dispatchWork(request(host, 'new-source', instruction, selection), { message: instruction, ...selection })
+    await expect(readToolResultImage(ref, 0)).resolves.toBeUndefined()
+  })
+
+  it('opens only the child spawned by this worker revision and scopes deferred reads to its archive', async () => {
+    const host = seedCoordinatorTurn(dbh.db)
+    const first = await dispatchWork(request(host, 'first'), { message: instruction })
+    const store = dbh.db
+      .insert(agentDurableStoreTable)
+      .values({ fileName: 'worker.sqlite', state: 'bound' })
+      .returning()
+      .get()
+    const root = contexts.reserveBranchTx(dbh.db, {
+      sessionId: first.sessionId,
+      runtimeKind: 'pi-durable',
+      durableStoreId: store.id,
+      nativeThreadId: 'worker',
+      status: 'active'
+    })
+    const spawn = (id: string): CherryMessagePart => ({
+      type: 'dynamic-tool',
+      toolName: 'Agent',
+      toolCallId: id,
+      input: { description: 'Research' },
+      state: 'output-available',
+      output: 'done'
+    })
+    finish(first, [spawn('previous')])
+    contexts.child(root.id, 'old-thread', 'previous', 'Previous agent')
+    const selection = { workRef: first.workRef, expectedRevision: first.revision }
+    const work = await dispatchWork(request(host, 'revision', instruction, selection), {
+      message: instruction,
+      ...selection
+    })
+    const { reply } = finish(work, [spawn('current')])
+    messages.stampMessageContextTx(dbh.db, work.sessionId, [reply.id], root.id)
+    const child = contexts.child(root.id, 'new-thread', 'current', 'Current agent')
+    const large = 'result'.repeat(7000)
+    const saved = messages.saveMessage({
+      sessionId: child.sessionId,
+      contextId: child.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Private transcript' }, tool('child-tool', large)] }
+      }
+    })
+    const read = (spawnId: string) =>
+      api['/pa/works/:id/process']
+        .GET({
+          params: { id: work.workRef },
+          query: { expectedRevision: work.revision, workerRef: work.workRef, childPath: [spawnId] }
+        })
+        .then(payload)
+    await expect(read('previous')).rejects.toMatchObject(notFound)
+    const result = await read('current')
+    expect(result.runs).toMatchObject([
+      { workRef: work.workRef, messages: [{ id: saved.id, parts: [{ toolCallId: 'child-tool' }] }] }
+    ])
+    expect(JSON.stringify(result)).not.toContain('Private transcript')
+    expect(JSON.stringify(result)).not.toContain(child.sessionId)
+    const [run] = result.runs
+    const [part] = run.messages[0].parts
+    if (part.type !== 'dynamic-tool' || !isDeferredToolOutput(part.output))
+      throw Error('Expected a deferred tool result')
+    const full = { ...part.output.$deferredToolResult, purpose: 'full' as const }
+    expect(full.topicId).toBe(run.topicId)
+    await expect(readToolResult(full)).resolves.toEqual({ status: 'ready', purpose: 'full', output: large })
+    const parent = await process(work)
+    await expect(readToolResult({ ...full, topicId: parent.runs[0].topicId })).resolves.toEqual({
+      status: 'unavailable'
+    })
+    const anotherRoot = contexts.reserveBranchTx(dbh.db, {
+      sessionId: work.sessionId,
+      runtimeKind: 'pi-durable',
+      durableStoreId: store.id,
+      nativeThreadId: 'another-root',
+      status: 'active'
+    })
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ contextId: anotherRoot.id })
+      .where(eq(agentSessionMessageTable.id, reply.id))
+      .run()
+    await expect(read('current')).rejects.toMatchObject(notFound)
+    await expect(readToolResult(full)).resolves.toEqual({ status: 'unavailable' })
+  })
+
+  it('shows the live reply only while the project worker owns that turn and retains committed tools on cancellation', async () => {
+    const workspaceId = await project('A')
+    const host = seedCoordinatorTurn(dbh.db, workspaceId)
+    const work = await dispatchWork(request(host, 'live'), { message: instruction })
+    const { sessionId, deliveryId } = work
+    const { id } = messages.saveMessage({
+      sessionId,
+      parentId: deliveryId,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    messages.linkReply(sessionId, [deliveryId], id)
+    messages.claimSessionDeliveryTx(dbh.db, sessionId, deliveryId, id)
+    messages.saveCompletedMessageParts(sessionId, id, {
+      order: ['committed'],
+      parts: new Map([['committed', tool('saved')]])
+    })
+    const live = vi.fn(() => ({
+      id,
+      role: 'assistant' as const,
+      partIds: ['text', 'active'],
+      parts: [{ type: 'text' as const, text: 'private' }, tool('running')]
+    }))
+    MockApplicationUtils.setService('AgentSessionRuntimeService', { readWorkActivity: live })
+    const read = async () => (await process(work, workspaceId)).runs[0]
+    expect(await read()).toMatchObject({
+      status: 'running',
+      messages: [{ partIds: ['active'], parts: [tool('running')] }]
+    })
+    expect(live).toHaveBeenCalledWith(sessionId, id)
+    messages.failSessionDelivery(messages.getSessionMessage(sessionId, deliveryId), {
+      code: 'CANCELLED',
+      message: 'Cancelled'
+    })
+    expect(await read()).toMatchObject({
+      status: 'cancelled',
+      messages: [{ partIds: ['committed'], parts: [tool('saved')] }]
+    })
+    expect(live).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts public joint delivery for both members only after a terminal declaration', async () => {
+    const host = seedCoordinatorTurn(dbh.db)
+    const origin = request(host, 'joint')
+    const group = { items: ['Report', 'Translation'] }
+    const first = await dispatchWork(origin, { message: instruction, item: 1, group })
+    const second = await dispatchWork(origin, { message: 'Translate', item: 2, group })
+    const { receipt } = finish(first)
+    finish(second)
+    const turn = host.receive(receipt.id)
+    await publishToUser(turn, { kind: 'progress', message: 'Almost ready' })
+    expect((await process(first)).delivered).toBe(false)
+    await publishToUser(turn, { message: 'Both results are ready' })
+    expect((await process(first)).delivered).toBe(true)
+    expect((await process(second)).delivered).toBe(true)
+  })
+
+  it('reads only verified children for the current handoff and never publishes the coordinator turn', async () => {
+    const workspaceId = await project('A')
+    const global = seedCoordinatorTurn(dbh.db)
+    const host = seedCoordinatorTurn(dbh.db, workspaceId)
+    const local = await dispatchWork(request(host, 'unrelated'), { message: instruction })
+    finish(local, [tool('unrelated')])
+    const parent = await coordinateProject(request(global, 'handoff'), {
+      project: workspaceId,
+      acceptance: instruction,
+      message: instruction
+    })
+    const turn = host.receive(parent.deliveryId)
+    const child = await dispatchWork(turn, { message: instruction })
+    const { reply } = finish(child, [tool('visible')])
+    messages.saveCompletedMessageParts(host.sessionId, turn.turnRef, {
+      order: ['mixed'],
+      parts: new Map([['mixed', tool('mixed-project-tool')]])
+    })
+    const result = await process(parent)
+    expect(result.runs).toMatchObject([
+      { workRef: child.workRef, messages: [{ id: reply.id, parts: [tool('visible')] }] }
+    ])
+    await expect(process(child)).rejects.toMatchObject(notFound)
+    await expect(process(child, workspaceId)).resolves.toMatchObject({
+      delivered: false,
+      runs: result.runs.map(({ workRef }) => ({ workRef }))
+    })
+    await expect(process(parent, await project('B'))).rejects.toMatchObject(notFound)
+    dbh.db
+      .update(agentSessionTable)
+      .set({ deletedAt: Date.now() })
+      .where(eq(agentSessionTable.id, child.sessionId))
+      .run()
+    await expect(process(parent)).resolves.toMatchObject({ runs: [] })
+  })
 
   it('changes only the selected private worker, rejects an old window and restores the current agent default', async () => {
     const workspaceId = await project('A')

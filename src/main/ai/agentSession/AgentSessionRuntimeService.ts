@@ -942,6 +942,22 @@ export class AgentSessionRuntimeService extends BaseService {
     return entry ? this.liveTurn(entry)?.runId : undefined
   }
 
+  readWorkActivity(sessionId: string, messageId: string): (CherryUIMessage & { contextId?: string }) | undefined {
+    const entry = this.entryForTurn(sessionId, (turn) => turn.runId === messageId)
+    const turn = entry && getAgentSessionRuntimeTurns(entry.runtimeState).find((item) => item.runId === messageId)
+    if (!entry || !turn?.userMessage.delivery?.coordinated || !this.isTurnLive(entry, turn)) return
+    const parts = turn.projection?.replyEntries(messageId)
+    if (!parts) return
+    return {
+      id: messageId,
+      contextId: turn.projection?.contextId,
+      role: 'assistant',
+      metadata: { status: 'pending' },
+      parts: parts.map((entry) => entry.payload),
+      partIds: parts.map((entry) => entry.partId)
+    }
+  }
+
   private assistantActivityTurn(sessionId: string, inputId: string, replyId: string) {
     const entry = this.entries.get(sessionId)
     if (!entry || entry.closing || entry.stopping || entry.agentType !== 'pi-durable') return
@@ -3939,6 +3955,13 @@ export class AgentSessionRuntimeService extends BaseService {
             if ((patch.type === 'part-put' || patch.type === 'part-add') && isToolUIPart(patch.part) && !completed)
               turn.activeToolIds.add(patch.part.toolCallId)
             turn.controller.part(patch)
+            if (
+              turn.userMessage.delivery?.coordinated &&
+              (patch.type === 'part-add' || patch.type === 'part-put') &&
+              isToolUIPart(patch.part) &&
+              patch.part.state === 'input-available'
+            )
+              notifyDataApiDataChange([{ endpoint: '/pa/works/:id/process' }])
             if (completed) {
               if ((patch.type === 'part-put' || patch.type === 'part-add') && isToolUIPart(patch.part))
                 turn.activeToolIds.delete(patch.part.toolCallId)
@@ -5548,6 +5571,7 @@ export class AgentSessionRuntimeService extends BaseService {
     try {
       if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed)) {
         projection.committed(turn.runId, completed.parts)
+        if (turn.userMessage.delivery?.coordinated) notifyDataApiDataChange([{ endpoint: '/pa/works/:id/process' }])
         if (hasInlineToolOutputMedia(completed.parts.values())) {
           void externalizePersistedAgentSessionToolMedia(entry.sessionId, turn.runId).catch((error) => {
             logger.warn('Failed to externalize completed agent reply tool media', {

@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
 import type { GenUiInput } from '@cherrystudio/gen-ui-protocol'
-import type { MessageSnapshot } from '@shared/data/types/message'
+import type { CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import { type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { AgentWorkspaceNameSchema } from './agentWorkspaces'
@@ -106,7 +106,26 @@ export type WorkModel = {
   canReset?: boolean
 }
 
+export const WorkProcessQuerySchema = WorkModelQuerySchema.extend({
+  workerRef: z.string().min(1).optional(),
+  childPath: z.array(z.string().min(1)).min(1).optional(),
+  before: z.string().min(1).optional()
+}).refine(({ childPath, workerRef, before }) => (childPath ? !!workerRef : !workerRef && !before))
+export type WorkProcessQuery = z.infer<typeof WorkProcessQuerySchema>
+export type WorkProcessRun = {
+  workRef: string
+  revision: number
+  title: string
+  status: WorkCardData['status']
+  topicId: string
+  messages: CherryUIMessage[]
+}
+export type WorkProcess = { delivered: boolean; runs: WorkProcessRun[]; olderCursor?: string }
+
 export type PersonalAssistantSchemas = {
+  '/pa/works/:id/process': {
+    GET: { params: { id: string }; query: WorkProcessQuery; response: WorkProcess }
+  }
   '/pa/works/:id/model': {
     GET: { params: { id: string }; query: z.infer<typeof WorkModelQuerySchema>; response: WorkModel }
     PUT: { params: { id: string }; body: UpdateWorkModel; response: void }

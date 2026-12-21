@@ -11,6 +11,7 @@ import {
   type ObservationSink,
   type ThreadHandle
 } from '@cherrystudio/agent-runtime'
+import * as changes from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { savedChildView } from '@data/services/agentSessionChildArchive'
@@ -38,7 +39,8 @@ afterEach(async () => {
 function fixture(
   beforeRead?: () => Promise<void>,
   decorate?: MessageDecorator,
-  decorateLive?: ConstructorParameters<typeof ChildThreadProjection>[5]
+  decorateLive?: ConstructorParameters<typeof ChildThreadProjection>[5],
+  purpose: 'worker' | 'ordinary' = 'ordinary'
 ) {
   const workspaceId = randomUUID()
   dbh.db
@@ -46,7 +48,7 @@ function fixture(
     .values({ id: workspaceId, name: 'Work', type: 'user', path: `/test/${workspaceId}`, orderKey: 'a0' })
     .run()
   const root = randomUUID()
-  dbh.db.insert(agentSessionTable).values({ id: root, workspaceId, name: 'Root', orderKey: 'a0' }).run()
+  dbh.db.insert(agentSessionTable).values({ id: root, workspaceId, name: 'Root', orderKey: 'a0', purpose }).run()
   const parent = prepareDurableBranch(root)
   const context = contexts.child(parent.id, 'child', 'spawn', 'Child')
   const thread = {
@@ -111,6 +113,30 @@ function fixture(
     }
   }
 }
+
+it.each(['ordinary', 'worker'] as const)(
+  'invalidates the work view only for a managed child when a %s tool settles',
+  async (purpose) => {
+    const f = fixture(undefined, undefined, undefined, purpose)
+    await f.projection.attach()
+    const notify = vi.spyOn(changes, 'notifyDataApiDataChange')
+    const tool = {
+      type: 'dynamic-tool' as const,
+      toolCallId: 'report',
+      toolName: 'Read',
+      input: {},
+      state: 'output-available' as const,
+      output: 'ready'
+    }
+    const message = { ...f.item('call', ''), parts: [tool] }
+    f.archive.messages.push(message)
+    await f.send({ type: 'message.reconcile', message })
+    await f.projection.flush()
+    expect(
+      notify.mock.calls.some(([effects]) => effects.some((change) => change.endpoint === '/pa/works/:id/process'))
+    ).toBe(purpose === 'worker')
+  }
+)
 
 it('schedules child message refreshes only for content or state changes', async () => {
   const f = fixture()

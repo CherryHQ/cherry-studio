@@ -20,6 +20,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { readCoordinatedMaterialDeliveryTx, recordCoordinatorArtifactsTx } from '@data/services/assistantMaterials'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { readWorkProcess } from '@data/services/assistantWorkProcess'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -332,12 +333,15 @@ describe('scoped project replies', () => {
     })
     const [projectResult] = listWorkTargets(global).visible.work
     expect(projectResult).toMatchObject({ outcome: 'partial', results: [{ name: 'approved.csv' }] })
+    const process = () => readWorkProcess(a.workRef, { expectedRevision: a.revision })
+    expect(process().delivered).toBe(false)
     await publishToUser(global, {
       message: 'Partial report',
       work_id: projectResult.work_id,
       expected_revision: projectResult.revision,
       attachments: [projectResult.results![0]]
     })
+    expect(process().delivered).toBe(true)
     expect(publications.conversation().entries.at(-1)).toMatchObject({
       kind: 'answer',
       attachments: [{ fileEntryId: file.id }]

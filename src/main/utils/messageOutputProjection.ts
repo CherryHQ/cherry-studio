@@ -7,6 +7,7 @@ import type { UIMessageChunk } from 'ai'
 import { isToolUIPart } from 'ai'
 
 import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
+import { isWorkProcessTopic } from '@data/services/workProcessTopic'
 import {
   CITATION_SNIPPET_MAX_CHARS,
   KB_READ_TOOL_NAME,
@@ -356,7 +357,7 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
     const output = projectToolOutputForRenderer(part.output, ref, serialized)
     const archiveMeta =
       resultMeta &&
-      ref.topicId.startsWith('agent-session:') &&
+      (ref.topicId.startsWith('agent-session:') || isWorkProcessTopic(ref.topicId)) &&
       exceedsToolOutputTransportLimit({ output, resultProviderMetadata: resultMeta })
     const nextOutput = archiveMeta
       ? {
@@ -417,7 +418,8 @@ export function projectMessagePartForRenderer(
   partId?: string
 ): CherryMessagePart {
   if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) return part
-  if (part.state === 'output-error' && !topicId.startsWith('agent-session:')) return part
+  if (part.state === 'output-error' && !topicId.startsWith('agent-session:') && !isWorkProcessTopic(topicId))
+    return part
   return projectResult(
     part,
     { topicId, messageId, toolCallId: part.toolCallId, ...(partId && { partId }) },

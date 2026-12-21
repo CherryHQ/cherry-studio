@@ -18,6 +18,11 @@ vi.mock('@application', () => ({
   }
 }))
 
+vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService: { getById: () => ({ id: 's1' }) } }))
+vi.mock('@data/services/coordinatedMessageVisibility', () => ({
+  isCoordinatedMessage: (_session: string, message: string) => message === 'delegated'
+}))
+
 vi.mock('@data/services/FileEntryService', () => ({
   fileEntryService: { findById: mocks.findById }
 }))
@@ -87,6 +92,14 @@ describe('tool result image resource projection', () => {
     ]) {
       expect(parseToolResultImageUrl(new URL(`cherry-media://tool-result/${suffix}`))).toBeUndefined()
     }
+  })
+
+  it('keeps delegated outputs out of ordinary image reads, including while streaming', async () => {
+    mocks.getDeferredToolOutput.mockClear()
+    await expect(
+      readToolResultImage({ ...ref, topicId: 'agent-session:s1', messageId: 'delegated' }, 0)
+    ).resolves.toBeUndefined()
+    expect(mocks.getDeferredToolOutput).not.toHaveBeenCalled()
   })
 
   it('reads image_ref bytes through FileManager only for internal auto-cleanup entries', async () => {
