@@ -22,18 +22,12 @@ import {
   type Thread
 } from '@cherrystudio/agent-runtime'
 
-import type { HistoryEntry } from './behavior/core/facts'
 import { subagentResults, type SubagentResults } from './behavior/core/subagents/subagentLedger'
+import type { HistoryFold } from './behavior/history'
 import { ContentProjection, entryMessageId, messagePart, previewToolOutput, withTask } from './content'
 import type { PreviewTextAppend } from './previewTextAppends'
 
 type AnswerPosition = { readonly inputId: InputId; readonly entryId: string }
-
-function currentTurnOrigin(history: readonly HistoryEntry[]): DurableObservation['turnOrigin'] {
-  const turn = history.findLast((entry) => entry.kind === 'user' || entry.kind === 'marker')
-  if (turn?.kind !== 'marker' || turn.marker.type !== 'goal-round') return undefined
-  return { kind: 'goal-round', round: turn.marker.round.round }
-}
 
 export interface DurableObservation {
   readonly events: ProjectionEvents
@@ -66,7 +60,6 @@ export class DurableProjection {
   private completion?: DurableObservation['completion']
   private readonly answers = new Map<InputId, string>()
   private answerChanges?: readonly AnswerPosition[]
-  private history: readonly HistoryEntry[] = []
   private turnOrigin?: DurableObservation['turnOrigin']
   private committed?: { readonly entries: readonly EntryRecord[]; readonly content: ContentProjection }
   private backgroundResults: DurableObservation['backgroundResults'] = immutable({
@@ -93,7 +86,6 @@ export class DurableProjection {
   close(reason: 'shutdown' | 'source-lost' = 'shutdown'): void {
     this.feed.close(reason)
     this.committed = undefined
-    this.history = []
     this.turnOrigin = undefined
     this.answers.clear()
   }
@@ -335,9 +327,13 @@ export class DurableProjection {
     return true
   }
 
-  update(view: ConversationView, publication?: InputPublication, history = this.history): void {
-    this.history = history
-    this.turnOrigin = currentTurnOrigin(history)
+  update(
+    view: ConversationView,
+    publication?: InputPublication,
+    fold?: Pick<HistoryFold, 'history' | 'currentGoalRound'>
+  ): void {
+    const round = fold?.currentGoalRound
+    this.turnOrigin = round && { kind: 'goal-round', round: round.round }
     const answers = (publication?.answers ?? []).filter((answer) => this.answers.get(answer.inputId) !== answer.entryId)
     for (const answer of answers) this.answers.set(answer.inputId, answer.entryId)
     const previousState = this.feed.state
@@ -363,7 +359,7 @@ export class DurableProjection {
         : undefined
     const visible = content.liveMessages(live, preview?.id)
     const previousResults = this.backgroundResults
-    const results = subagentResults(history, Boolean(live?.run))
+    const results = subagentResults(fold?.history ?? [], Boolean(live?.run))
     this.backgroundResults = immutable(
       results
         ? { status: 'confirmed', value: results }

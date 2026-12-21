@@ -18,7 +18,8 @@ import {
   type ObservationPayload
 } from '@cherrystudio/agent-runtime'
 
-import type { HistoryEntry } from '../src/behavior/core/facts'
+import { ENTRY_KINDS } from '../src/behavior/core/facts'
+import { HistoryFold } from '../src/behavior/history'
 import { previewTextAppends } from '../src/previewTextAppends'
 import { DurableProjection, type DurableObservation } from '../src/projection'
 
@@ -138,17 +139,19 @@ it('reports the goal round of the current turn and clears it on a new user turn'
   })
   await observation.drain()
   const round = { id: 'goal-round-1', goalId: 'goal-1', revision: 1, round: 1, kind: 'work' as const }
-  const goalTurn: HistoryEntry[] = [
-    { kind: 'user', id: runtimeId<'item'>('user-1'), text: 'Start' },
-    { kind: 'marker', id: runtimeId<'item'>('round-1'), marker: { type: 'goal-round', round }, text: '' }
-  ]
-  projection.update(view([], live()), undefined, goalTurn)
+  const fold = new HistoryFold(conversationId)
+  fold.addEntry({ id: 1 as EntryId, conversationId, kind: ENTRY_KINDS.goalRound, data: round })
+  fold.addEntry({ ...entry(2, 'Working'), data: { runId: taskId } })
+  projection.update(view([], live()), undefined, fold)
   await observation.drain()
   expect(observed.at(-1)?.turnOrigin).toEqual({ kind: 'goal-round', round: 1 })
-  projection.update(view([entry(1, 'Next answer')]), undefined, [
-    ...goalTurn,
-    { kind: 'user', id: runtimeId<'item'>('user-2'), text: 'Next' }
-  ])
+  fold.addEntry({
+    id: 3 as EntryId,
+    conversationId,
+    kind: 'pi.user',
+    model: [{ role: 'user', content: 'Next', timestamp: 1 }]
+  })
+  projection.update(view([entry(4, 'Next answer')]), undefined, fold)
   await observation.drain()
   expect(observed.at(-1)?.turnOrigin).toBeUndefined()
 })
