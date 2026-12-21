@@ -31,6 +31,7 @@ vi.mock('@renderer/hooks/useTimer', () => ({ useTimer: () => ({ setTimeoutTimer:
 vi.mock('@cherrystudio/ui', () => ({ Button: () => null, ScrollArea: () => null }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
+const TIMESTAMP_PATTERN = /\d{2}\/\d{2} \d{2}:\d{2}/
 const message: MessageListItem = {
   id: 'user-message',
   role: 'user',
@@ -43,11 +44,11 @@ beforeEach(() => {
   state.showUserAvatar = true
 })
 it('applies the Settings timestamp preference to Bubble messages while keeping footer actions', () => {
-  const { rerender, container } = render(<MessageFrame message={message} />)
-  expect(container.querySelector('.MessageFooter .shrink-0')).not.toBeNull()
+  const { rerender } = render(<MessageFrame message={message} />)
+  expect(screen.getByText(TIMESTAMP_PATTERN)).toBeInTheDocument()
   state.showUserTimestamp = false
   rerender(<MessageFrame message={{ ...message }} />)
-  expect(container.querySelector('.MessageFooter .shrink-0')).toBeNull()
+  expect(screen.queryByText(TIMESTAMP_PATTERN)).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Next version' })).toBeInTheDocument()
 })
@@ -63,7 +64,7 @@ it('keeps message content and actions when both user chrome preferences are disa
 it('keeps the system Bubble avatar and timestamp when user chrome is hidden', () => {
   state.showUserAvatar = false
   state.showUserTimestamp = false
-  const { container } = render(<MessageFrame message={{ ...message, id: 'system-message', role: 'system' }} />)
+  render(<MessageFrame message={{ ...message, id: 'system-message', role: 'system' }} />)
   expect(screen.getByTestId('user-avatar')).toBeInTheDocument()
-  expect(container.querySelector('.MessageFooter .shrink-0')).toHaveTextContent(/\d{2}\/\d{2} \d{2}:\d{2}/)
+  expect(screen.getByText(TIMESTAMP_PATTERN)).toBeInTheDocument()
 })
