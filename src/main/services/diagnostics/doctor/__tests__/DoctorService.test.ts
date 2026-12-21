@@ -1,10 +1,11 @@
 import { resolve } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { eq } from 'drizzle-orm'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { eq, inArray } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
@@ -12,11 +13,13 @@ import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { applyWrite, writeRisk } from '@main/ai/agents/doctor/doctorWrites'
 import { BaseService } from '@main/core/lifecycle'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
 import type { DoctorScopeKey } from '@shared/types/doctor'
 import { doctorStateCacheKey } from '@shared/utils/doctor'
 
+import type * as ProviderChecks from '../checks/provider'
 import type { DoctorContext } from '../types'
 
 const registryMocks = vi.hoisted(() => ({
@@ -37,6 +40,7 @@ const registryMocks = vi.hoisted(() => ({
 
 vi.mock('../registry', async () => {
   const { sharedProbe } = registryMocks
+  const { cherryProvidersEnabled } = await vi.importActual<typeof ProviderChecks>('../checks/provider')
   // Two network checks in different prerequisite layers that both read one shared probe.
   const sharing = async (ctx: DoctorContext) => {
     await ctx.share('network:diagnoses', sharedProbe)
@@ -66,6 +70,7 @@ vi.mock('../registry', async () => {
         fixes: { restart: registryMocks.mcpRestart }
       },
       'provider-model': { id: 'provider-model', run: async () => ({ status: 'pass' }), fixes: {} },
+      'provider-cherry-enabled': cherryProvidersEnabled,
       'provider-api-key-present': { id: 'provider-api-key-present', run: registryMocks.providerApiKeyRun, fixes: {} },
       'network-online': { id: 'network-online', run: sharing, fixes: {} },
       'network-dns-resolution': { id: 'network-dns-resolution', run: sharing, fixes: {} },
@@ -770,5 +775,77 @@ describe('DoctorService.fix', () => {
       fixId: 'repair'
     })
     expect(fixed).toMatchObject({ status: 'failed', message: 'disk is read-only', result: { status: 'pass' } })
+  })
+})
+
+describe('managed Cherry provider repair', () => {
+  const dbh = setupTestDatabase()
+  const PROVIDERS = ['cherryai', 'cherryai-subscription', 'deepseek'] as const
+
+  afterEach(() => MockApplicationUtils.resetServices())
+
+  function seedProviders(disabled: readonly (typeof PROVIDERS)[number][]) {
+    PROVIDERS.forEach((providerId, index) => {
+      dbh.db
+        .insert(userProviderTable)
+        .values({ providerId, name: providerId, orderKey: `a${index}`, isEnabled: !disabled.includes(providerId) })
+        .run()
+    })
+  }
+
+  function enabledById() {
+    const rows = dbh.db
+      .select({ providerId: userProviderTable.providerId, isEnabled: userProviderTable.isEnabled })
+      .from(userProviderTable)
+      .where(inArray(userProviderTable.providerId, [...PROVIDERS]))
+      .all()
+    return Object.fromEntries(rows.map((row) => [row.providerId, row.isEnabled]))
+  }
+
+  async function runCheck() {
+    const service = createReadyService()
+    const run = await service.run({ subject: { kind: 'global' }, tier: 'quick', checkIds: ['provider-cherry-enabled'] })
+    if (run.status !== 'completed') throw new Error('expected report')
+    return { service, report: run.report, result: run.report.results.find((r) => r.id === 'provider-cherry-enabled') }
+  }
+
+  it.each([
+    [['cherryai'], 'cherryai'],
+    [['cherryai-subscription'], 'cherryai-subscription'],
+    [['cherryai', 'cherryai-subscription'], 'cherryai, cherryai-subscription']
+  ] as const)('offers the in-app repair, not provider settings, when %j is disabled', async (disabled, ids) => {
+    seedProviders(disabled)
+    const { result } = await runCheck()
+    expect(result).toMatchObject({
+      status: 'fail',
+      attribution: 'app-bug',
+      detail: { variant: 'disabled' },
+      actions: [{ kind: 'fix', fixId: 'enable' }],
+      evidence: [{ key: 'providerIds', value: ids, dataClass: 'public' }]
+    })
+  })
+
+  it('passes when only a user provider is disabled', async () => {
+    seedProviders(['deepseek'])
+    const { result } = await runCheck()
+    expect(result).toMatchObject({ status: 'pass' })
+  })
+
+  it('re-enables both managed providers when the Doctor Agent applies doctor_fix, leaving user providers alone', async () => {
+    seedProviders(['cherryai', 'cherryai-subscription', 'deepseek'])
+    const { service, report } = await runCheck()
+    MockApplicationUtils.setService('DoctorService', service)
+    const write = {
+      kind: 'doctor_fix',
+      request: { scope: 'global', runId: report.runId, checkId: 'provider-cherry-enabled', fixId: 'enable' }
+    } as const
+
+    // Not reversible, so the Agent proposes it and the user's apply runs it.
+    expect(writeRisk(write)).toBe('confirm')
+    await expect(applyWrite(write)).resolves.toMatchObject({
+      undoable: false,
+      fix: { status: 'fixed', result: { id: 'provider-cherry-enabled', status: 'pass' } }
+    })
+    expect(enabledById()).toEqual({ cherryai: true, 'cherryai-subscription': true, deepseek: false })
   })
 })

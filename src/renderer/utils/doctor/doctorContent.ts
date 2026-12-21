@@ -57,6 +57,7 @@ const DOCTOR_FIX_LABEL_DECLARATIONS = {
   'permission-screen-capture': { request: 'settings.doctor.fixes.request_screen_capture' },
   'permission-accessibility': { request: 'settings.doctor.fixes.request_accessibility' },
   'config-boot-config-valid': { repair: 'settings.doctor.fixes.repair_boot_config' },
+  'provider-cherry-enabled': { enable: 'settings.doctor.fixes.enable_cherry_providers' },
   'mcp-servers-connected': {
     restart: (action, resolveTargetName) => {
       const name = action.target ? resolveTargetName(action.target) : undefined

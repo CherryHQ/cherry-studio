@@ -104,6 +104,19 @@ describe('provider-default-model', () => {
     expect(services.getByKey).not.toHaveBeenCalled()
   })
 
+  it.each(['cherryai', 'cherryai-subscription'])(
+    'sends a disabled managed %s provider to the Doctor repair, not the provider settings that hide it',
+    async (providerId) => {
+      services.getByProviderId.mockReturnValue(provider({ id: providerId, name: 'CherryAI', isEnabled: false }))
+      await expect(providerModel.run({ ...ctx, subject: { providerId, modelId: 'qwen' } })).resolves.toMatchObject({
+        status: 'fail',
+        attribution: 'app-bug',
+        detail: { variant: 'managed_provider_disabled' },
+        actions: []
+      })
+    }
+  )
+
   it('fails when the configured model no longer exists', async () => {
     services.getByKey.mockImplementation(() => {
       throw DataApiErrorFactory.notFound('Model', 'gpt-4o')

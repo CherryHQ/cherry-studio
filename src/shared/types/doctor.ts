@@ -93,6 +93,7 @@ export const DOCTOR_CHECK_IDS = [
   'provider-model',
   'provider-api-key-present',
   'provider-cherry-account',
+  'provider-cherry-enabled',
   'network-model-endpoint',
   'provider-model-list',
   'provider-model-conversation',
@@ -235,7 +236,14 @@ export const DOCTOR_CHECK_CATALOG = {
     tier: 'quick',
     scope: ['providerId', 'modelId'],
     fixes: [],
-    details: ['not_configured', 'invalid_id', 'provider_unavailable', 'provider_disabled', 'model_unavailable'],
+    details: [
+      'not_configured',
+      'invalid_id',
+      'provider_unavailable',
+      'provider_disabled',
+      'managed_provider_disabled',
+      'model_unavailable'
+    ],
     requires: []
   },
   'provider-api-key-present': {
@@ -252,6 +260,16 @@ export const DOCTOR_CHECK_CATALOG = {
     scope: 'global',
     fixes: [],
     details: ['signed_out'],
+    requires: []
+  },
+  'provider-cherry-enabled': {
+    domain: 'provider',
+    tier: 'quick',
+    scope: 'any',
+    // Not reversible: no app path disables a managed provider again, and that would recreate #28131.
+    // So the Doctor Agent's `doctor_fix` becomes a proposal the user applies.
+    fixes: [{ id: 'enable', reversible: false, relaunch: false }],
+    details: ['disabled'],
     requires: []
   },
   'network-online': { domain: 'network', tier: 'quick', scope: 'any', fixes: [], details: ['offline'], requires: [] },

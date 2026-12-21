@@ -123,6 +123,24 @@ describe('useProviders', () => {
     expect(result.current.error).toBe(error)
   })
 
+  it('refetches the list when main reports a provider change, unless the query is disabled', () => {
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    mockUseQuery.mockReturnValue({
+      data: mockProviderList,
+      isLoading: false,
+      isRefreshing: false,
+      error: undefined,
+      refetch,
+      mutate: vi.fn()
+    })
+    const { unmount } = renderHook(() => useProviders({ enabled: true }))
+    renderHook(() => useProviders(undefined, { enabled: false }))
+
+    MockUseDataApiUtils.emitDataChange([{ endpoint: '/providers', kind: 'membership', entityIds: ['cherryai'] }])
+    expect(refetch).toHaveBeenCalledOnce()
+    unmount()
+  })
+
   it('should call createTrigger when createProvider is invoked', async () => {
     const mockTrigger = vi.fn().mockResolvedValue({ id: 'new-provider' })
     mockUseMutation.mockImplementation(() => ({
@@ -190,6 +208,26 @@ describe('useProvider', () => {
 
     expect(result.current.provider).toEqual(mockProvider1)
     expect(result.current.isLoading).toBe(false)
+  })
+
+  it('refetches only when main reports a change to the same provider', () => {
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    mockUseQuery.mockReturnValue({
+      data: mockProvider1,
+      isLoading: false,
+      isRefreshing: false,
+      error: undefined,
+      refetch,
+      mutate: vi.fn()
+    })
+    renderHook(() => useProvider('openai'))
+
+    MockUseDataApiUtils.emitDataChange([
+      { endpoint: '/providers/:providerId', routeParams: { providerId: 'cherryai' } }
+    ])
+    expect(refetch).not.toHaveBeenCalled()
+    MockUseDataApiUtils.emitDataChange([{ endpoint: '/providers/:providerId', routeParams: { providerId: 'openai' } }])
+    expect(refetch).toHaveBeenCalledOnce()
   })
 })
 

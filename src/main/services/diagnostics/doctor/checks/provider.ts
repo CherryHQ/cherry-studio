@@ -3,7 +3,11 @@ import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
-import { isManagedCherryAiProviderId, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import {
+  isManagedCherryAiProviderId,
+  isManagedCherryCloudModel,
+  isManagedCherryProviderId
+} from '@shared/data/presets/cherryai'
 import { parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import { isLoginBasedProvider } from '@shared/utils/provider'
 
@@ -58,6 +62,18 @@ export const providerModel = defineDoctorCheck({
         actions: PROVIDER_SETTINGS_ACTION,
         devMessage: 'The model provider is unavailable',
         evidence: [{ key: 'providerId', value: providerId, dataClass: 'local_only' }]
+      }
+    }
+
+    // Settings hides managed Cherry providers; `provider-cherry-enabled` offers the repair instead.
+    if (!provider.isEnabled && isManagedCherryProviderId(provider.id)) {
+      return {
+        status: 'fail',
+        attribution: 'app-bug',
+        detail: { variant: 'managed_provider_disabled' },
+        actions: [],
+        devMessage: 'The managed Cherry provider is disabled',
+        evidence: [{ key: 'providerId', value: providerId, dataClass: 'public' }]
       }
     }
 
@@ -170,4 +186,27 @@ export const cherryAccount = defineDoctorCheck({
     }
   },
   fixes: {}
+})
+
+export const cherryProvidersEnabled = defineDoctorCheck({
+  id: 'provider-cherry-enabled',
+  async run() {
+    const disabled = providerService.listDisabledManagedCherryProviderIds()
+    if (disabled.length === 0) return { status: 'pass' }
+
+    return {
+      status: 'fail',
+      attribution: 'app-bug',
+      detail: { variant: 'disabled' },
+      actions: [{ kind: 'fix', fixId: 'enable' }],
+      devMessage: 'Managed Cherry providers are disabled, so their models are missing from the model selector',
+      evidence: [{ key: 'providerIds', value: disabled.join(', '), dataClass: 'public' }]
+    }
+  },
+  fixes: {
+    async enable() {
+      providerService.enableManagedCherryProviders()
+      return { status: 'fixed' }
+    }
+  }
 })
