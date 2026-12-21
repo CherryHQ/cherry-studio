@@ -29,6 +29,7 @@ import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
+import { isStandaloneSkillWrapperPlugin } from '@shared/utils/pluginClassification'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
 import { PluginInstallReviewBody, PluginInstallReviewHeader } from './PluginInstallReviewDialog'
@@ -544,6 +545,16 @@ export function InstallExtensionDialog({
         ) : (
           <ScrollArea
             key="review"
+            viewportProps={{
+              tabIndex: 0,
+              role: 'region',
+              'aria-label': isMissingRequiredSkills
+                ? t('settings.skills.title')
+                : isStandaloneSkillWrapperPlugin({ ...preview, id: preview.pluginId, builtin: false })
+                  ? t('extensions.install.skill.review_title')
+                  : t('settings.plugins.installReviewTitle'),
+              className: 'rounded-sm'
+            }}
             className="-m-1 mr-7 min-h-0 sm:my-0 sm:mr-0 sm:max-h-[55vh] [@media(max-height:320px)]:mr-7"
             contentProps={{
               className:
