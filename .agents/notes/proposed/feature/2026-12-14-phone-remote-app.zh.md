@@ -25,7 +25,15 @@ Status: proposed
 - 启动台显示“手机遥控电脑”图块，使用基于 `MonitorSmartphone` 造型的独立资源 `launchpad-phone-remote.svg`；点击打开该应用，并可像其他应用图块一样固定或取消固定。
 - 将当前设置页实现移入共享组件目录 `src/renderer/components/DeviceConnectionsPanel/`。新页面 `src/renderer/pages/phoneRemote/PhoneRemotePage.tsx` 和现有的 `DeviceConnectionsSettings` 页面都渲染该面板。页面之间互不导入，界面也不重复实现。
 - 两个入口读写同一个持久化的 `settings.device_connections.step`，因此引导进度共享。
-- 设置菜单项仍位于“自动化”分组，路由为 `/settings/device-connections`，使用 `MonitorSmartphone` 图标和新名称。
+- 每个已挂载的面板实例使用各自的 DOM id（`useId()`），因此一个实例中的保存按钮不会提交另一个实例的表单或其未保存的中继、端点草稿。
+
+### 单一配对槽位
+
+主进程只保存一个邀请和至多一个待确认的认领，创建邀请会同时替换两者。应用标签页、设置标签页和独立窗口都可能挂载面板，且外壳会用 React Activity 让隐藏的标签页保持挂载，因此面板明确体现这一槽位：
+
+- 面板只在用户开始扫码或点击“刷新二维码”时创建邀请。隐藏面板会结束其扫码，因此再次显示时回到空闲状态，不会创建邀请。
+- 每次创建邀请都会广播带有新邀请 id 的 `api_gateway.remote.invitation_created`。每个可见面板刷新其待确认认领；显示其他邀请的面板丢弃其二维码，显示“二维码已在其他标签页或窗口中重新生成”和“刷新二维码”按钮。
+- 设置菜单项仍位于显示为“效率”（Efficiency，键 `settings.menuGroups.automation`）的分组，路由为 `/settings/device-connections`，使用 `MonitorSmartphone` 图标和新名称。
 
 ### 默认固定与升级
 
@@ -51,11 +59,13 @@ Status: proposed
 - AC3 — 侧栏和启动台标签、设置菜单项、页面标题和标签页标题使用同一个 `deviceConnections.title` 键，显示为 手机遥控电脑、手機遙控電腦 和 Phone Remote，并在全部 18 个渲染进程语言中翻译；指向移动端界面的配对提示保持不变 (verification: renderer + i18n gate)
 - AC4 — 新安装的默认 `ui.sidebar_shortcut` 在现有默认项之后包含“手机遥控电脑”快捷方式 (verification: unit)
 - AC5 — 升级时填充器只追加一次“手机遥控电脑”快捷方式，不重排其他项；已固定的条目保持原位；用户取消固定后不会被重新加入 (verification: unit with the setupTestDatabase helper)
-- AC6 — 设置菜单在“自动化”分组中保留位于 `/settings/device-connections` 的“手机遥控电脑”入口，`/app/phone-remote` 是助手链接和生成的 Cherry Assistant 清单可识别的导航路由 (verification: renderer + unit + generator check)
+- AC6 — 设置菜单在显示为“效率”的分组中保留位于 `/settings/device-connections` 的“手机遥控电脑”入口，`/app/phone-remote` 是助手链接和生成的 Cherry Assistant 清单可识别的导航路由 (verification: renderer + unit + generator check)
+- AC7 — 创建邀请时广播带有其 id 的 `api_gateway.remote.invitation_created`；另一个显示不同邀请的已挂载面板丢弃其二维码并显示已替换状态；隐藏后再次显示的面板不创建邀请；在一个面板实例中保存自建中继地址只持久化该实例的草稿 (verification: unit + renderer)
 
 ## Risks
 
 - 为现有用户固定新条目是可见变化；它被追加到末尾、只应用一次且可以移除。
 - 较长的译名可能在启动台图块上被截断；译名保持简短的名词形式。
-- 在移动端采用新名称之前，桌面端名称与移动端“设备互联”界面不同；配对提示保留移动端标签，确保操作指引准确。
-- 应用标签页和设置标签页可能同时挂载面板；每个实例保留各自的内存配对状态，同时共享持久化偏好和引导步骤。
+- 在移动端采用新名称之前，桌面端名称与移动端“设备互联”界面不同；桌面端配对提示保留移动端标签，确保操作指引准确。
+- 移动端应用（`CherryHQ/cherry-studio-app`）仍提示用户在电脑上打开“设备互联”。在该仓库的后续改动把这段文案改为“手机遥控电脑”之前，这些用户可以通过未变的设置位置和 `MonitorSmartphone` 图标或侧栏找到入口。本仓库无法修改移动端文案。
+- 由于主进程只有一个配对槽位，在一个面板中开始扫码会使其他所有面板的二维码失效；AC7 让这一替换可见，而不是静默发生。
