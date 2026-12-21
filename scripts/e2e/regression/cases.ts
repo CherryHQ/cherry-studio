@@ -845,6 +845,13 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1220', 'daily-20261220'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-177',
+    title: 'Context management flags a saved compression model that no longer exists',
+    tasks: ['settings', 'daily-1221', 'daily-20261221'],
+    phase: 'settings',
+    capabilities: []
   }
 ] as const
 
