@@ -52,6 +52,10 @@ async function run() {
   await manager.refreshOfficialCatalog()
   const preview = await manager.previewOfficialInstall(pluginId, version, sender)
   await manager.confirmOfficialInstall(preview.previewId, sender, preview.capabilityDigest)
+  // Pin the signed-out fixture before any server setup or page can ask for the system CLI.
+  const registry = application.get('PluginRegistryService')
+  const { generation } = registry.getPluginSettings(pluginId)
+  registry.setPluginSetting(pluginId, 'gh.executablePath', join(folder, 'gh'), generation)
   const state = await manager.setEnabled(pluginId, true)
   if (state.builtin || state.runtimeState !== 'active' || manager.officialWindows.ref(pluginId)?.trial !== false)
     throw new Error('Official trial was not published')

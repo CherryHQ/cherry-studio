@@ -45,6 +45,9 @@ export default async function checkTrial({ page }) {
   const active = plugins.filter((plugin) => plugin.officialUi)
   expect(active).toHaveLength(1)
   const [{ id, generation }] = active
+  const settings = await page.evaluate((pluginId) => window.api.ipcApi.request('plugin.settings.get', { pluginId }), id)
+  expect(settings.ok).toBe(true)
+  expect(settings.data.values['gh.executablePath']).toMatch(/\/PluginTrial\.app\/Contents\/Resources\/trial\/gh$/)
   const tab = await open('settings', '/app/marketplace/plugins/' + id)
   const routes = [
     await open('pr-review', '/app/plugins/' + id + '/pr-review'),

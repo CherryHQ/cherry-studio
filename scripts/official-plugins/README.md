@@ -8,7 +8,7 @@ Run `node --import tsx scripts/official-plugins/cli.ts pack <build> <output>` (w
 
 ## Local packaged trial
 
-On Apple Silicon with Electron and `gh` installed, run these commands from the checkout root.
+On Apple Silicon with Electron installed, run these commands from the checkout root.
 
 ```bash
 pnpm install
@@ -20,7 +20,7 @@ bash scripts/official-plugins/trial.sh
 
 Run the printed `start` script with `--remote-debugging-port=<free-port>` for the [desktop verification workflow](../../.agents/skills/verification/references/desktop-verification.md). The trial uses an unpacked Electron app with workspace dependencies and resources linked from this checkout. Keep it local. The trial reports version 2.3.0 to exercise the manifest's minimum host version. The regular desktop build retains its own version and built-ins.
 
-The trial disables built-in Git before installing GitHub and verifies that it stays disabled. Each package has a fresh profile and a disposable catalog key. Its dedicated entry automatically confirms the local build through the manager and serves the signed catalog and npm tarball to the client without contacting the distribution repository. The trial clears GitHub token variables and uses a separate CLI configuration. Leave it signed out. Wait for `Official trial activated` and the main window, then use the verified PID, port and exact main URL.
+The trial disables built-in Git before installing GitHub and verifies that it stays disabled. Each package has a fresh profile and a disposable catalog key. Its dedicated entry automatically confirms the local build through the manager and serves the signed catalog and npm tarball to the client without contacting the distribution repository. Before enabling GitHub, the trial sets `gh.executablePath` to a local fixture that reports a signed-out account. The replay requires no system GitHub CLI or account changes. Wait for `Official trial activated` and the main window, then use the verified PID, port and exact main URL.
 
 ```bash
 node .agents/skills/verification/scripts/capture.mjs run scripts/official-plugins/trialCheck.mjs \

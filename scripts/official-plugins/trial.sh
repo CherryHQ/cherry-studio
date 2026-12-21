@@ -16,6 +16,17 @@ plutil -replace CFBundleShortVersionString -string 2.3.0 "$plist"
 resources="$host/Contents/Resources"
 app="$resources/app"
 mkdir -p "$app/out" "$resources/trial" "$run/profile"
+# A separate GH_CONFIG_DIR alone cannot isolate the desktop account.
+cat > "$resources/trial/gh" <<'SH'
+#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo 'gh version 2.80.0'
+  exit 0
+fi
+echo 'You are not logged into any GitHub hosts. Run gh auth login.' >&2
+exit 1
+SH
+chmod +x "$resources/trial/gh"
 node - "$app" <<'JS'
 const {mkdirSync,existsSync,symlinkSync}=require('node:fs')
 const {join,dirname,resolve}=require('node:path')
