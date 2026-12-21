@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   closeSync,
   fstatSync,
   linkSync,
@@ -47,15 +48,21 @@ export function inspectReleaseArchive(bytes: Uint8Array, integrity?: string) {
   return { ...archive, inventory }
 }
 
+function writePackFile(path: string, data: string | Buffer) {
+  writeFileSync(path, data)
+  // npm preserves file modes in tar headers. Set the final mode after the runner's umask is applied.
+  chmodSync(path, 0o644)
+}
+
 async function pack(files: Map<string, Buffer>, sourceSha?: string) {
   const manifest = validateFiles(files)
   const cwd = mkdtempSync(join(tmpdir(), 'cherry-npm-'))
   try {
-    writeFileSync(join(cwd, 'package.json'), JSON.stringify(npmMetadata(manifest, sourceSha)))
+    writePackFile(join(cwd, 'package.json'), JSON.stringify(npmMetadata(manifest, sourceSha)))
     for (const [path, data] of files) {
       const dest = join(cwd, path)
       mkdirSync(dirname(dest), { recursive: true })
-      writeFileSync(dest, data)
+      writePackFile(dest, data)
     }
     const bytes: Buffer & { integrity: string } = await packTarball(resolve(cwd), {
       ignoreScripts: true,
