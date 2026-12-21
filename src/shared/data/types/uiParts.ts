@@ -112,13 +112,7 @@ export interface KnowledgeScopePartData {
 /** Context boundary marker. Hidden from both the transcript and the model. */
 export type ClearPartData = Record<string, never>
 
-/** Realtime voice session timeline entry (started divider or stopped summary card). */
-export interface VoiceSessionTurnData {
-  role: 'user' | 'assistant'
-  text: string
-  interrupted?: boolean
-}
-
+/** Realtime voice session timeline divider (started or stopped). */
 export type VoiceSessionPartData =
   | {
       status: 'started'
@@ -129,9 +123,6 @@ export type VoiceSessionPartData =
       startedAt: number
       endedAt: number
       durationMs: number
-      summary?: string
-      modelName?: string
-      turns?: VoiceSessionTurnData[]
     }
 
 /** The runtime could not resume the prior CLI conversation and continued on a fresh one. */
@@ -229,16 +220,8 @@ export interface CherryTextMeta {
   subagentMessage?: CherrySubagentMessageMeta
   /** Marks a realtime voice user/assistant turn persisted in the timeline (never fed to pi-durable). */
   voiceTurn?: CherryVoiceTurnMeta
-  /** Half-open UTF-16 offsets into this part's text, excluding speaker labels (legacy voice rows). */
-  voiceTranscript?: {
-    durationMs: number
-    modelName?: string
-    turns: Array<{ role: 'user' | 'assistant'; start: number; end: number; interrupted?: boolean }>
-  }
   /** Hidden from UI message rendering while remaining available for model context. */
   hidden?: boolean
-  /** Marks a silent external-context record readable by session history. */
-  externalContext?: boolean
 }
 
 /** Cherry metadata on a ReasoningUIPart. */
@@ -414,24 +397,7 @@ export const CherryTextMetaSchema: z.ZodType<CherryTextMeta> = z.object({
   parentToolCallId: z.string().optional(),
   subagentMessage: CherrySubagentMessageMetaSchema.optional(),
   voiceTurn: CherryVoiceTurnMetaSchema.optional(),
-  voiceTranscript: z
-    .object({
-      durationMs: z.number().nonnegative(),
-      modelName: z.string().optional(),
-      turns: z.array(
-        z
-          .object({
-            role: z.enum(['user', 'assistant']),
-            start: z.number().int().nonnegative(),
-            end: z.number().int().nonnegative(),
-            interrupted: z.boolean().optional()
-          })
-          .refine(({ start, end }) => start < end)
-      )
-    })
-    .optional(),
   hidden: z.boolean().optional(),
-  externalContext: z.boolean().optional(),
   reasoning: z.boolean().optional()
 })
 
@@ -773,11 +739,5 @@ export function isVoiceTurnPart(part: CherryMessagePart): boolean {
 
 export function isVoiceOnlyMessageParts(parts: readonly CherryMessagePart[] | undefined): boolean {
   if (!parts?.length) return false
-  return parts.every(
-    (part) =>
-      part.type === 'data-voice-session' ||
-      isVoiceTurnPart(part) ||
-      (part.type === 'text' &&
-        Boolean((part.providerMetadata?.cherry as Record<string, unknown> | undefined)?.voiceTranscript))
-  )
+  return parts.every((part) => part.type === 'data-voice-session' || isVoiceTurnPart(part))
 }

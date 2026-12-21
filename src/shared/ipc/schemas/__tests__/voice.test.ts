@@ -134,7 +134,7 @@ describe('Realtime IPC boundary', () => {
 
     const endOutput = voiceRequestSchemas['ai.voice.realtime.end'].output
     expect(endOutput.safeParse({}).success).toBe(true)
-    expect(endOutput.safeParse({ persistedMessageId: 'msg-1', syncedToNative: true }).success).toBe(true)
+    expect(endOutput.safeParse({ persistedMessageId: 'msg-1' }).success).toBe(true)
     expect(endOutput.safeParse({ persistFailed: true }).success).toBe(true)
 
     const turnInput = voiceRequestSchemas['ai.voice.realtime.turn'].input

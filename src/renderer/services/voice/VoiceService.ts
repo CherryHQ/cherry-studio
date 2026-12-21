@@ -517,10 +517,6 @@ export class VoiceService {
     return this.invoke(() => this.ipc.request('ai.voice.realtime.audio', input))
   }
 
-  writeRealtimeText(input: InputFor<'ai.voice.realtime.text'>): Promise<void> {
-    return this.invoke(() => this.ipc.request('ai.voice.realtime.text', input))
-  }
-
   interruptRealtime(input: InputFor<'ai.voice.realtime.interrupt'>): Promise<void> {
     return this.invoke(() => this.ipc.request('ai.voice.realtime.interrupt', input))
   }

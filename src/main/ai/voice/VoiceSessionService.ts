@@ -325,10 +325,6 @@ export class VoiceSessionService extends BaseService {
     this.requireRealtime(owner, sessionId).sendAudio(pcm16)
   }
 
-  writeRealtimeText(owner: VoiceOwner, { sessionId, text }: InputFor<'ai.voice.realtime.text'>): void {
-    this.requireRealtime(owner, sessionId).sendText(text)
-  }
-
   interruptRealtime(
     owner: VoiceOwner,
     { sessionId, audioEndMs, truncateItemId }: InputFor<'ai.voice.realtime.interrupt'>

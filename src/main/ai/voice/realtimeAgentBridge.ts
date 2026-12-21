@@ -172,23 +172,6 @@ function recentSessionContext(sessionId: string): string | undefined {
     if (role === 'user') locallyHandled = data.locallyHandled === true
     if (locallyHandled || status !== 'success' || (deliveryStatus && deliveryStatus !== 'consumed')) continue
     const slice = boundary < 0 ? data.parts : data.parts.slice(boundary + 1)
-    if (role === 'system') {
-      const externalParts = slice.flatMap((part) => {
-        if (part.type === 'text' && part.providerMetadata?.cherry?.externalContext === true) return [part]
-        if (part.type === 'data-voice-session' && part.data.status === 'stopped') {
-          const text =
-            part.data.summary ??
-            part.data.turns
-              ?.slice(-4)
-              .map((t) => `${t.role}: ${t.text}`)
-              .join(' ')
-          if (text) return [{ type: 'text' as const, text }]
-        }
-        return []
-      })
-      if (externalParts.length) messages.push({ role: 'voice', parts: externalParts })
-      continue
-    }
     if (role !== 'user' && role !== 'assistant') continue
     messages.push({ role, parts: slice })
   }
@@ -304,7 +287,6 @@ export function createRealtimeAgentBridge(
     return binding
   }
   const isCurrent = () => runtime.isVoiceContextCurrent(activeSessionId, currentBinding())
-  const submittedInstructions: string[] = []
   const workReplies = new Set<string>()
   const workInputs = new Set<string>()
   let closed = false
@@ -421,7 +403,6 @@ export function createRealtimeAgentBridge(
           if (response.mode === 'started' && replyId) firstReplyId ??= replyId
           if (replyId) workReplies.add(replyId)
           else if (inputId) workInputs.add(inputId)
-          submittedInstructions.push(instruction)
           const status = response.mode === 'started' ? 'started' : followUp ? 'queued' : 'steered'
           emit({ type: 'work_update', status })
           return { ok: true, status }
@@ -466,7 +447,6 @@ export function createRealtimeAgentBridge(
     get botName() {
       return agentName
     },
-    submittedInstructions,
     recordStartMarker(startedAt: number) {
       const marker = runtime.recordVoiceSessionMarker({
         ...currentBinding(),

@@ -420,11 +420,6 @@ export function createRealtimeSession(
       if (!pcm16) return adapter?.endAudioStream?.()
       adapter?.sendAudio(target.vendorId === 'openai' ? resample(pcm16) : pcm16)
     },
-    sendText(text: string) {
-      if (!adapter) throw new VoiceRuntimeError('aborted')
-      adapter.sendText(text)
-      transcript.text(text)
-    },
     interrupt(audioEndMs?: number, truncateItemId?: string) {
       if (truncateItemId) {
         adapter?.truncate?.(truncateItemId, audioEndMs ?? 0)

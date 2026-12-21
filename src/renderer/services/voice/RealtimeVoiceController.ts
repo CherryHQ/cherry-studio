@@ -6,15 +6,14 @@ import {
   REALTIME_TURN_MAX_TEXT_LENGTH,
   type VoiceRealtimeEvent,
   type VoiceRealtimePhase,
-  type VoiceRealtimeTurn,
-  type VoiceRealtimeWorkState
+  type VoiceRealtimeTurn
 } from '@shared/ai/voice'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
 
 import { PcmCapture } from './PcmCapture'
 import { awaitWithSignal, createTimeoutAbort } from './realtimeAbort'
-import { encodePcm16, playReadyChime, RealtimeAudioOutput } from './realtimeAudio'
+import { createAnalyserLevelReader, encodePcm16, playReadyChime, RealtimeAudioOutput } from './realtimeAudio'
 import { RealtimeMicrophone } from './RealtimeMicrophone'
 import { toVoiceDomainError, VoiceDomainError, voiceService } from './VoiceService'
 import { WebRtcLink } from './WebRtcLink'
@@ -33,13 +32,8 @@ export interface RealtimeVoiceSnapshot {
   sessionId?: string
   phase: VoiceRealtimePhase
   transport?: 'ws' | 'webrtc'
-  supportsWork: boolean
-  workState?: VoiceRealtimeWorkState
   muted: boolean
   outputMuted: boolean
-  outputDeviceId: string | null
-  inputAnalyser?: AnalyserNode
-  outputAnalyser?: AnalyserNode
   getInputLevel?: () => number
   getOutputLevel?: () => number
   turns: readonly VoiceRealtimeTurn[]
@@ -50,13 +44,13 @@ export interface RealtimeVoiceSnapshot {
 
 type Link = {
   replaceMicrophone(stream: MediaStream, track: MediaStreamTrack): void | Promise<void>
-  sendText(text: string): void | Promise<void>
   announce(update: WorkAnnouncement): void
   interrupt(): void | Promise<void>
 }
 
 type Call = {
   input: StartInput
+  outputDeviceId: string | null
   abort: AbortController
   admitted: boolean
   mic: RealtimeMicrophone
@@ -95,10 +89,8 @@ function splitTurnForIpc(turn: VoiceRealtimeTurn): VoiceRealtimeTurn[] {
 
 const initialSnapshot: RealtimeVoiceSnapshot = {
   phase: 'idle',
-  supportsWork: false,
   muted: false,
   outputMuted: false,
-  outputDeviceId: null,
   turns: [],
   userTranscript: '',
   assistantTranscript: ''
@@ -127,6 +119,7 @@ export class RealtimeVoiceController {
     const abort = new AbortController()
     const call: Call = {
       input: { ...input, sessionId },
+      outputDeviceId: outputDeviceId ?? null,
       abort,
       admitted: false,
       recovering: false,
@@ -146,7 +139,7 @@ export class RealtimeVoiceController {
     }
     this.call = call
     this.snapshot = initialSnapshot
-    this.publish({ sessionId, phase: 'connecting', outputDeviceId: outputDeviceId ?? null })
+    this.publish({ sessionId, phase: 'connecting' })
     call.unsubscribe = voiceService.subscribeRealtime((payload) => {
       if (payload.sessionId === sessionId && this.call === call) this.receive(call, payload.event)
     })
@@ -262,62 +255,8 @@ export class RealtimeVoiceController {
     this.publish({ outputMuted })
   }
 
-  async setOutputDevice(deviceId: string | null): Promise<void> {
-    await this.call?.output?.setSink(deviceId)
-    this.publish({ outputDeviceId: deviceId })
-  }
-
-  async setMicrophoneDevice(deviceId: string | null): Promise<void> {
-    const call = this.call
-    if (!call) throw new VoiceDomainError('busy')
-    await call.mic.replace(deviceId)
-  }
-
   async interrupt(): Promise<void> {
     await this.call?.link?.interrupt()
-  }
-
-  async sendText(text: string): Promise<void> {
-    const task = text.trim()
-    if (!task) return
-    const call = this.call
-    if (!call?.link || task.length > 10_000) throw new VoiceDomainError('invalid_request')
-    await call.link.sendText(task)
-    if (this.call === call) {
-      this.commitUser()
-      this.addTurn(call.order.create('user', task))
-    }
-  }
-
-  async handOffToAgent(): Promise<boolean> {
-    const call = this.call
-    if (!call || !this.snapshot.supportsWork) return false
-    const entries = [
-      ...this.snapshot.turns.map((turn) => `${turn.role === 'user' ? 'User' : 'Assistant'}: ${turn.text.trim()}`),
-      ...(this.snapshot.userTranscript.trim() ? [`User: ${this.snapshot.userTranscript.trim()}`] : []),
-      ...(this.snapshot.assistantTranscript.trim() ? [`Assistant: ${this.snapshot.assistantTranscript.trim()}`] : [])
-    ].filter(Boolean)
-    if (!entries.length) return false
-    const body = entries.join('\n')
-    const header = 'Follow up on this voice conversation in the session:\n\n'
-    const maxBody = 10_000 - header.length
-    const instruction = header + (body.length > maxBody ? body.slice(body.length - maxBody) : body)
-    const result = await voiceService.controlRealtimeWork({
-      sessionId: call.input.sessionId,
-      action: 'submit',
-      mode: 'follow-up',
-      instruction
-    })
-    return result.ok
-  }
-
-  async stopWork(): Promise<void> {
-    const call = this.call
-    if (!call || !this.snapshot.supportsWork) return
-    await voiceService.controlRealtimeWork({
-      sessionId: call.input.sessionId,
-      action: 'stop'
-    })
   }
 
   private publish(patch: Partial<RealtimeVoiceSnapshot>): void {
@@ -428,7 +367,7 @@ export class RealtimeVoiceController {
     const startup = createTimeoutAbort(call.abort.signal, 12_000)
     try {
       await awaitWithSignal(
-        Promise.all([output.start(this.snapshot.outputDeviceId), capture.startWithStream(call.mic.stream)]),
+        Promise.all([output.start(call.outputDeviceId), capture.startWithStream(call.mic.stream)]),
         startup.signal
       )
     } finally {
@@ -438,7 +377,6 @@ export class RealtimeVoiceController {
     if (call.startupDisconnected) throw new VoiceDomainError('operation_failed')
     call.link = {
       replaceMicrophone: (stream) => capture.replaceInput(stream),
-      sendText: (text) => voiceService.writeRealtimeText({ sessionId, text }),
       announce: (update) => {
         void voiceService.controlRealtimeWork({ sessionId, action: 'announce', update }).catch(() => undefined)
       },
@@ -457,11 +395,8 @@ export class RealtimeVoiceController {
     this.publish({
       phase: 'listening',
       transport: 'ws',
-      supportsWork,
-      inputAnalyser: capture.analyser,
-      outputAnalyser: output.analyser,
-      getInputLevel: undefined,
-      getOutputLevel: undefined,
+      getInputLevel: createAnalyserLevelReader(capture.analyser),
+      getOutputLevel: createAnalyserLevelReader(output.analyser),
       error: undefined
     })
     logger.info('Realtime voice connected', { transport: 'ws', supportsWork })
@@ -478,7 +413,7 @@ export class RealtimeVoiceController {
       setup,
       call.mic.stream,
       track,
-      this.snapshot.outputDeviceId,
+      call.outputDeviceId,
       call.abort.signal,
       (event) => this.receive(call, event),
       () => call.generation,
@@ -494,9 +429,6 @@ export class RealtimeVoiceController {
     this.publish({
       phase: 'listening',
       transport: 'webrtc',
-      supportsWork: Boolean(setup.supportsWork),
-      inputAnalyser: undefined,
-      outputAnalyser: undefined,
       getInputLevel: rtc.getInputLevel,
       getOutputLevel: rtc.getOutputLevel,
       error: undefined
@@ -509,7 +441,7 @@ export class RealtimeVoiceController {
   private notifyReady(call: Call): void {
     if (call.chimePlayed) return
     call.chimePlayed = true
-    if (!this.snapshot.outputMuted) playReadyChime(this.snapshot.outputDeviceId)
+    if (!this.snapshot.outputMuted) playReadyChime(call.outputDeviceId)
   }
 
   private receive(call: Call, event: VoiceRealtimeEvent): void {
@@ -599,8 +531,6 @@ export class RealtimeVoiceController {
         break
       }
       case 'work_update': {
-        const workState = { status: event.status, ...(event.summary && { summary: event.summary }) }
-        this.publish({ workState })
         if (event.announce && (event.status === 'success' || event.status === 'error')) {
           call.pendingAnnouncement = { status: event.status, summary: event.summary }
         }
@@ -623,8 +553,6 @@ export class RealtimeVoiceController {
     call.generation = 0
     this.publish({
       phase: 'reconnecting',
-      inputAnalyser: undefined,
-      outputAnalyser: undefined,
       getInputLevel: undefined,
       getOutputLevel: undefined
     })
@@ -693,8 +621,6 @@ export class RealtimeVoiceController {
     this.closeLink(call)
     call.mic.close()
     this.publish({
-      inputAnalyser: undefined,
-      outputAnalyser: undefined,
       getInputLevel: undefined,
       getOutputLevel: undefined
     })

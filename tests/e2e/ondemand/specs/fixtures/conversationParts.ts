@@ -54,12 +54,7 @@ export function conversationParts(origin: string, attachment: string, forkSource
         status: 'stopped',
         startedAt: 1_700_000_000_000,
         endedAt: 1_700_000_045_000,
-        durationMs: 45_000,
-        modelName: 'GPT Realtime',
-        turns: [
-          { role: 'user', text: 'Summarize workspace status.' },
-          { role: 'assistant', text: 'All fixture packages are ready.' }
-        ]
+        durationMs: 45_000
       }
     },
     code: {

@@ -239,10 +239,6 @@ export const voiceRequestSchemas = {
     ]),
     output: z.void()
   }),
-  'ai.voice.realtime.text': defineRoute({
-    input: session.extend({ text: z.string().trim().min(1).max(10_000) }),
-    output: z.void()
-  }),
   'ai.voice.realtime.interrupt': defineRoute({
     input: session.extend({ audioEndMs: revision.optional(), truncateItemId: z.string().min(1).max(128).optional() }),
     output: z.void()
@@ -280,7 +276,6 @@ export const voiceRequestSchemas = {
     }),
     output: z.strictObject({
       persistedMessageId: z.string().optional(),
-      syncedToNative: z.boolean().optional(),
       persistFailed: z.boolean().optional()
     })
   }),

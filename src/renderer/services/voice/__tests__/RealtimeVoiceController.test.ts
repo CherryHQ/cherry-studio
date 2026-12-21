@@ -6,6 +6,7 @@ import type { SpeechPcmChunk, VoiceRealtimeEvent } from '@shared/ai/voice'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { voiceRequestSchemas } from '@shared/ipc/schemas/voice'
 
+import { createAnalyserLevelReader, rmsToNormalizedLevel } from '../realtimeAudio'
 import { RealtimeVoiceController } from '../RealtimeVoiceController'
 
 const mocks = vi.hoisted(() => ({
@@ -108,7 +109,7 @@ class Peer extends EventTarget {
 
 const modelId = createUniqueModelId('openai', 'gpt-realtime')
 const getUserMedia = vi.fn()
-const mic = new Stream('audio')
+let mic = new Stream('audio')
 let sessionId: string
 let handleEvent: (payload: { sessionId: string; event: VoiceRealtimeEvent }) => void
 let controller: RealtimeVoiceController
@@ -136,6 +137,7 @@ beforeEach(async () => {
   mocks.startWithStream.mockReset().mockResolvedValue(undefined)
   AudioGraph.count = 0
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
+  mic = new Stream('audio')
   getUserMedia.mockReset().mockResolvedValue(mic)
   mocks.request.mockReset().mockImplementation(async (name, input) => {
     if (name === 'ai.voice.realtime.start') {
@@ -290,7 +292,7 @@ describe('RealtimeVoiceController', () => {
       sessionId,
       pcm16: Uint8Array.of(0, 128, 0, 64)
     })
-    await controller.sendText('  Ask me  ')
+    emit({ type: 'user_transcript', text: 'Ask me', final: true })
     emit({ type: 'assistant_transcript', fullText: 'Partial reply', final: false })
     const audio = { type: 'audio', sampleRate: 24_000, samples: new Float32Array([0.5]) } as const
     emit({ ...audio, generation: 0 })
@@ -354,19 +356,15 @@ describe('RealtimeVoiceController', () => {
     expect(controller.getSnapshot().phase).toBe('listening')
   })
 
-  it('changes the PCM input without reopening the call and releases only the replaced microphone', async () => {
+  it('reacquires the PCM input when the active track ends and releases only the replaced microphone', async () => {
     await controller.start({ modelId })
     controller.setMuted(true)
     const replacement = new Stream('audio')
     getUserMedia.mockResolvedValueOnce(replacement)
-    await controller.setMicrophoneDevice('headset')
+    mic.track.readyState = 'ended'
+    mic.track.dispatchEvent(new Event('ended'))
 
-    expect(getUserMedia).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        audio: expect.objectContaining({ deviceId: { exact: 'headset' }, echoCancellation: true })
-      })
-    )
-    expect(mocks.replaceInput).toHaveBeenCalledWith(replacement)
+    await vi.waitFor(() => expect(mocks.replaceInput).toHaveBeenCalledWith(replacement))
     expect(mic.track.stop).toHaveBeenCalledOnce()
     expect(replacement.track.enabled).toBe(false)
     expect(mocks.request.mock.calls.filter(([route]) => route === 'ai.voice.realtime.start')).toHaveLength(1)
@@ -378,16 +376,17 @@ describe('RealtimeVoiceController', () => {
     await controller.start({ modelId })
     const capture = Promise.withResolvers<Stream>()
     getUserMedia.mockReturnValueOnce(capture.promise)
-    const switching = controller.setMicrophoneDevice('headset')
+    mic.track.readyState = 'ended'
+    mic.track.dispatchEvent(new Event('ended'))
+    await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2))
     await controller.end()
     const replacement = new Stream('audio')
     capture.resolve(replacement)
-    await expect(switching).rejects.toMatchObject({ reason: 'aborted' })
-    expect(replacement.track.stop).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(replacement.track.stop).toHaveBeenCalledOnce())
     expect(mocks.replaceInput).not.toHaveBeenCalled()
   })
 
-  it('negotiates OpenAI WebRTC, tracks turns and sends text over the data channel', async () => {
+  it('negotiates OpenAI WebRTC, tracks turns and interrupts over the data channel', async () => {
     const callsUrl = 'https://api.openai.com/v1/realtime/calls'
     mocks.request.mockImplementation(async (name, input) => {
       if (name === 'ai.voice.realtime.start') {
@@ -409,14 +408,13 @@ describe('RealtimeVoiceController', () => {
       })
     )
     expect(Peer.latest.setRemoteDescription).toHaveBeenCalledWith({ type: 'answer', sdp: 'remote-answer' })
-    const replacement = new Stream('audio')
-    getUserMedia.mockResolvedValueOnce(replacement)
-    await controller.setMicrophoneDevice('headset')
-    expect(Peer.latest.replaceTrack).toHaveBeenCalledWith(replacement.track)
-    expect(mic.track.stop).toHaveBeenCalledOnce()
 
-    await controller.sendText('A question')
     const channel = Peer.latest.channel
+    channel.receive({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'u-q',
+      transcript: 'A question'
+    })
     channel.receive({
       type: 'response.audio_transcript.done',
       transcript: 'A spoken answer'
@@ -425,6 +423,7 @@ describe('RealtimeVoiceController', () => {
       expect.objectContaining({ role: 'user', text: 'A question' }),
       expect.objectContaining({ role: 'assistant', text: 'A spoken answer' })
     ])
+    channel.receive({ type: 'output_audio_buffer.started', response_id: 'r-1' })
     await controller.interrupt()
     expect(channel.messages).toContainEqual({ type: 'output_audio_buffer.clear' })
   })
@@ -500,7 +499,7 @@ describe('RealtimeVoiceController', () => {
     expect(controller.getSnapshot().phase).toBe('error')
   })
 
-  it('bridges WebRTC tool calls, work updates, hand-off, and stop for agent sessions', async () => {
+  it('bridges WebRTC tool calls and announces completed work updates for agent sessions', async () => {
     const callsUrl = 'https://api.openai.com/v1/realtime/calls'
     mocks.request.mockImplementation(async (name, input) => {
       if (name === 'ai.voice.realtime.start') {
@@ -519,7 +518,7 @@ describe('RealtimeVoiceController', () => {
         return { ok: true, status: 'idle' }
       }
       if (name === 'ai.voice.realtime.end') {
-        return { persistedMessageId: 'msg-end-1', syncedToNative: true }
+        return { persistedMessageId: 'msg-end-1' }
       }
       return undefined
     })
@@ -529,7 +528,6 @@ describe('RealtimeVoiceController', () => {
     )
 
     await controller.start({ modelId, topicId: 'agent-session:sess-1' })
-    expect(controller.getSnapshot().supportsWork).toBe(true)
 
     const channel = Peer.latest.channel
     channel.receive({ type: 'input_audio_buffer.committed', item_id: 'u1' })
@@ -578,7 +576,6 @@ describe('RealtimeVoiceController', () => {
     const beforeUpdate = channel.messages.length
     emit({ type: 'work_update', status: 'success', summary: 'Earlier result', announce: true })
     emit({ type: 'work_update', status: 'success', summary: 'All tests pass', announce: true })
-    expect(controller.getSnapshot().workState).toEqual({ status: 'success', summary: 'All tests pass' })
     expect(channel.messages).toHaveLength(beforeUpdate)
     channel.receive({ type: 'input_audio_buffer.speech_started' })
     channel.receive({ type: 'output_audio_buffer.cleared', response_id: 'rtc-followup' })
@@ -597,31 +594,7 @@ describe('RealtimeVoiceController', () => {
       }
     })
 
-    await controller.sendText('Also check lint')
-    await vi.waitFor(() => {
-      expect(mocks.request).toHaveBeenCalledWith('ai.voice.realtime.turn', {
-        sessionId,
-        turn: expect.objectContaining({ role: 'user', text: 'Also check lint' })
-      })
-    })
-    await expect(controller.handOffToAgent()).resolves.toBe(true)
-    expect(mocks.request).toHaveBeenCalledWith(
-      'ai.voice.realtime.work',
-      expect.objectContaining({
-        sessionId,
-        action: 'submit',
-        mode: 'follow-up',
-        instruction: expect.stringContaining('User: Also check lint')
-      })
-    )
-
-    await controller.stopWork()
-    expect(mocks.request).toHaveBeenCalledWith('ai.voice.realtime.work', {
-      sessionId,
-      action: 'stop'
-    })
-
-    await expect(controller.end()).resolves.toEqual({ persistedMessageId: 'msg-end-1', syncedToNative: true })
+    await expect(controller.end()).resolves.toEqual({ persistedMessageId: 'msg-end-1' })
     expect(mocks.request).toHaveBeenCalledWith('ai.voice.realtime.end', { sessionId })
   })
 
@@ -666,7 +639,7 @@ describe('RealtimeVoiceController', () => {
     expect((endCall![1] as { turns: unknown[] }).turns).toHaveLength(200)
   })
 
-  it('skips AudioContext creation and redundant setSinkId on default WebRTC startup, and tracks output switches', async () => {
+  it('skips AudioContext creation and redundant setSinkId on default WebRTC startup', async () => {
     const callsUrl = 'https://api.openai.com/v1/realtime/calls'
     mocks.request.mockImplementation(async (name, input) => {
       if (name === 'ai.voice.realtime.start') {
@@ -683,11 +656,6 @@ describe('RealtimeVoiceController', () => {
     await controller.start({ modelId, outputDeviceId: null })
     expect(AudioGraph.count).toBe(0)
     expect(mocks.elementSetSinkId).not.toHaveBeenCalled()
-
-    await controller.setOutputDevice('speaker-2')
-    await controller.setOutputDevice('speaker-2')
-    await controller.setOutputDevice(null)
-    expect(mocks.elementSetSinkId.mock.calls).toEqual([['speaker-2'], ['']])
   })
 
   it('falls back to default output when a saved outputDeviceId fails setSinkId at startup', async () => {
@@ -1005,5 +973,21 @@ describe('RealtimeVoiceController', () => {
         'work:submit:Run git status in workspace'
       ])
     )
+  })
+
+  it('normalizes RMS levels and reads AnalyserNode levels without exposing raw nodes', () => {
+    expect(rmsToNormalizedLevel(0)).toBe(0)
+    expect(rmsToNormalizedLevel(Number.NaN)).toBe(0)
+    expect(rmsToNormalizedLevel(0.5)).toBeGreaterThan(0.5)
+
+    const fakeAnalyser = {
+      fftSize: 8,
+      getByteTimeDomainData(target: Uint8Array) {
+        target.fill(255)
+      }
+    } as unknown as AnalyserNode
+    const readLevel = createAnalyserLevelReader(fakeAnalyser)
+    expect(readLevel?.()).toBeGreaterThan(0.5)
+    expect(createAnalyserLevelReader(undefined)).toBeUndefined()
   })
 })
