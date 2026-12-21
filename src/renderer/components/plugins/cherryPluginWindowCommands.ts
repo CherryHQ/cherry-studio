@@ -1,5 +1,5 @@
 import i18n from 'i18next'
-import { createElement } from 'react'
+import { createElement, useEffect, useLayoutEffect, useState } from 'react'
 
 import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { dataApiService } from '@data/DataApiService'
@@ -66,40 +66,93 @@ function formatWorkspaceTarget(session: SessionTurnMeta | undefined) {
   return { label, path: path && path !== label ? path : undefined }
 }
 
-async function resolveUnopenedSessionTarget(sessionId: string): Promise<SessionTurnMeta | undefined> {
+async function readSessionTurnMeta(sessionId: string): Promise<SessionTurnMeta | undefined> {
   try {
     return await dataApiService.get(`/agent-sessions/${sessionId}`)
   } catch (error) {
-    logger.warn('Failed to read session name for plugin turn confirmation', error as Error, { sessionId })
+    logger.warn('Failed to read session destination for plugin turn confirmation', error as Error, { sessionId })
     return undefined
   }
 }
 
-function confirmPluginTurnSubmission(
+function PluginTurnConfirmationContent({
+  pluginDisplayName,
+  sessionId,
+  initialSession,
+  text,
+  displayed
+}: {
+  pluginDisplayName: string
+  sessionId: string
+  initialSession: SessionTurnMeta | undefined
+  text: string
+  displayed: { current: SessionTurnMeta | undefined }
+}) {
+  const [session, setSession] = useState(initialSession)
+  useLayoutEffect(() => {
+    displayed.current = session
+  }, [displayed, session])
+  useEffect(() => {
+    let revision = 0
+    const refresh = async () => {
+      const current = ++revision
+      const updated = await readSessionTurnMeta(sessionId)
+      if (current === revision) setSession(updated)
+    }
+    const unsubscribe = dataApiService.onDataChanged(
+      ['/agent-sessions/:sessionId', '/agent-workspaces'],
+      () => void refresh()
+    )
+    void refresh()
+    return () => {
+      revision++
+      unsubscribe()
+    }
+  }, [sessionId])
+  const workspace = formatWorkspaceTarget(session)
+  return createElement(
+    'div',
+    { className: 'space-y-2' },
+    createElement('div', null, `${i18n.t('settings.plugins.title')} · ${pluginDisplayName}`),
+    createElement('div', null, formatSessionLabel(session?.name)),
+    workspace &&
+      createElement(
+        'div',
+        { className: 'break-all' },
+        `${i18n.t('agent.session.display.workdir')} · ${workspace.label}`,
+        workspace.path && createElement('div', { className: 'text-xs text-muted-foreground' }, workspace.path)
+      ),
+    createElement('pre', { className: 'max-h-60 overflow-auto whitespace-pre-wrap' }, text)
+  )
+}
+
+function sessionDestination(session: SessionTurnMeta | undefined): string {
+  return JSON.stringify([session?.workspace?.id, session?.environment?.id, formatWorkspaceTarget(session)])
+}
+
+async function confirmPluginTurnSubmission(
   pluginDisplayName: string,
+  sessionId: string,
   session: SessionTurnMeta | undefined,
   text: string
 ): Promise<boolean> {
-  const workspace = formatWorkspaceTarget(session)
-  return popup.confirm({
+  const displayed = { current: session }
+  const confirmed = await popup.confirm({
     title: i18n.t('chat.input.send'),
-    content: createElement(
-      'div',
-      { className: 'space-y-2' },
-      createElement('div', null, `${i18n.t('settings.plugins.title')} · ${pluginDisplayName}`),
-      createElement('div', null, formatSessionLabel(session?.name)),
-      workspace &&
-        createElement(
-          'div',
-          { className: 'break-all' },
-          `${i18n.t('agent.session.display.workdir')} · ${workspace.label}`,
-          workspace.path && createElement('div', { className: 'text-xs text-muted-foreground' }, workspace.path)
-        ),
-      createElement('pre', { className: 'max-h-60 overflow-auto whitespace-pre-wrap' }, text)
-    ),
+    content: createElement(PluginTurnConfirmationContent, {
+      pluginDisplayName,
+      sessionId,
+      initialSession: session,
+      text,
+      displayed
+    }),
     okText: i18n.t('chat.input.send'),
     cancelText: i18n.t('common.cancel')
   })
+  if (!confirmed) return false
+  const approved = sessionDestination(displayed.current)
+  const latest = await readSessionTurnMeta(sessionId)
+  return !!latest && approved === sessionDestination(latest)
 }
 
 /**
@@ -132,7 +185,7 @@ export function createCherryPluginWindowCommands(
           let session: SessionTurnMeta | undefined
           if (lookup.state === 'none') {
             if (agentWorkspaceProvisioningService.getSnapshot(sessionId).pendingProvision !== null) return false
-            session = await resolveUnopenedSessionTarget(sessionId)
+            session = await readSessionTurnMeta(sessionId)
             if (signal?.aborted) return false
             lookup = findAgentSessionTurnTarget(sessionId)
           }
@@ -141,7 +194,12 @@ export function createCherryPluginWindowCommands(
           const pluginDisplayName = resolvePluginDisplayName(pluginId, registry)
           if (lookup.state === 'active') {
             if (!lookup.target.isEligible()) return false
-            const confirmed = await confirmPluginTurnSubmission(pluginDisplayName, lookup.target.getSessionMeta(), text)
+            const confirmed = await confirmPluginTurnSubmission(
+              pluginDisplayName,
+              sessionId,
+              lookup.target.getSessionMeta(),
+              text
+            )
             if (!confirmed || signal?.aborted) return false
             const recheck = findAgentSessionTurnTarget(sessionId)
             if (recheck.state !== 'active' || recheck.target !== lookup.target || !recheck.target.isEligible()) {
@@ -153,7 +211,7 @@ export function createCherryPluginWindowCommands(
           if (agentWorkspaceProvisioningService.getSnapshot(sessionId).pendingProvision !== null) {
             return false
           }
-          const confirmed = await confirmPluginTurnSubmission(pluginDisplayName, session, text)
+          const confirmed = await confirmPluginTurnSubmission(pluginDisplayName, sessionId, session, text)
           if (!confirmed || signal?.aborted) return false
           const recheck = findAgentSessionTurnTarget(sessionId)
           if (recheck.state === 'inactive') return false
