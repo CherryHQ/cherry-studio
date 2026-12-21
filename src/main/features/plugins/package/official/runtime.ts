@@ -1,9 +1,4 @@
-import * as child from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import * as fs from 'node:fs/promises'
-import * as path from 'node:path'
-import { StringDecoder } from 'node:string_decoder'
+import { createHash } from 'node:crypto'
 
 import { application } from '@application'
 import * as sdk from '@cherrystudio/plugin-sdk'
@@ -14,7 +9,7 @@ import * as agent from '@cherrystudio/plugin-sdk/server/agent'
 import { getBuiltinServerPlugins, officialServerBinding } from '@main/services/plugins/registerBuiltinPlugins'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 
-import { linkPluginEntry } from './link'
+import { linkPluginEntry, serverNodeModules } from './link'
 import type { PrepareOfficialPlugin } from './OfficialActivation'
 
 const modules = new Map(
@@ -23,12 +18,7 @@ const modules = new Map(
     '@cherrystudio/plugin-sdk/api': api,
     '@cherrystudio/plugin-sdk/server': server,
     '@cherrystudio/plugin-sdk/server/agent': agent,
-    'node:child_process': child,
-    'node:crypto': { randomUUID },
-    'node:fs': { existsSync },
-    'node:fs/promises': fs,
-    'node:string_decoder': { StringDecoder },
-    'node:path': path
+    ...serverNodeModules
   } satisfies HostModules<'server'>)
 )
 
