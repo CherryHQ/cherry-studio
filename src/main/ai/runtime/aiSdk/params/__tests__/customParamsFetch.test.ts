@@ -86,6 +86,34 @@ describe('createCustomParamsFetch', () => {
     })
   })
 
+  describe('Chat tool_choice', () => {
+    const lookup = { name: 'lookup', parameters: { type: 'object' } }
+    const tools = [{ type: 'function', function: lookup }]
+
+    async function post(custom: Record<string, unknown>, body: Record<string, unknown>) {
+      const innerFetch = createInnerFetch()
+      const fetch = createCustomParamsFetch(innerFetch, custom, true)
+      await fetch('https://example.com/v1/chat/completions', { method: 'POST', body: JSON.stringify(body) })
+      return JSON.parse(String(innerFetch.mock.calls[0][1]?.body))
+    }
+
+    it.each(['auto', 'none', 'required', { type: 'function', function: { name: 'lookup' } }])(
+      'omits custom %j only when the merged request has no tools or functions',
+      async (choice) => {
+        const custom = { tool_choice: choice }
+        expect(await post(custom, {})).toEqual({})
+        expect(await post(custom, { tools: [] })).toEqual({ tools: [] })
+        expect(await post(custom, { tools })).toEqual({ ...custom, tools })
+        expect(await post({ ...custom, tools }, {})).toEqual({ ...custom, tools })
+        expect(await post({ ...custom, functions: [lookup] }, {})).toEqual({ ...custom, functions: [lookup] })
+      }
+    )
+
+    it('preserves an SDK choice even without tools', async () => {
+      expect(await post({ tool_choice: 'auto' }, { tool_choice: 'none' })).toEqual({ tool_choice: 'none' })
+    })
+  })
+
   it.each([
     { custom: { max_tokens: 4096 }, sdk: { max_completion_tokens: 8192 } },
     { custom: { max_completion_tokens: 8192 }, sdk: { max_tokens: 4096 } },

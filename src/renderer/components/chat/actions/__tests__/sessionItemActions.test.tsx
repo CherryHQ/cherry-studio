@@ -160,4 +160,29 @@ describe('session item actions', () => {
     ])
     expect(copy({ supported: new Set() })).toBeUndefined()
   })
+
+  it('offers session.toggle-done in context menu and disables it while busy or deleting', () => {
+    const active = createSessionActionFixture({ canToggleDone: true, completed: false })
+    expect(resolveSessionMenuActions(active).find((item) => item.id === 'session.toggle-done')).toMatchObject({
+      label: 'agent.session.mark_done',
+      availability: { visible: true, enabled: true }
+    })
+    expect(resolveSessionCommand(active, 'session.toggle-done')?.command).toBe('session.toggle-done')
+
+    const completed = createSessionActionFixture({ canToggleDone: true, completed: true })
+    expect(resolveSessionMenuActions(completed).find((item) => item.id === 'session.toggle-done')).toMatchObject({
+      label: 'agent.session.mark_active',
+      availability: { visible: true, enabled: true }
+    })
+
+    for (const blocked of [
+      { ...active, isBusy: true },
+      { ...active, isDeleting: true }
+    ]) {
+      expect(resolveSessionMenuActions(blocked).find((item) => item.id === 'session.toggle-done')).toMatchObject({
+        availability: { visible: true, enabled: false }
+      })
+      expect(resolveSessionCommand(blocked, 'session.toggle-done')).toBeUndefined()
+    }
+  })
 })

@@ -11,7 +11,8 @@ import i18n from '@renderer/i18n/resolver'
 import {
   AgentConversationControls,
   type AgentConversationControlsProps,
-  AgentModelControl
+  AgentModelControl,
+  WorkspaceControl
 } from '../AgentConversationControls'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
@@ -94,10 +95,10 @@ describe('locked conversation workspace', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
-  it('labels a system workspace as no work directory without a user-folder opener', () => {
+  it('labels a system workspace as no project without a user-folder opener', () => {
     renderControls({ id: 'system-workspace', type: 'system', name: 'Internal workspace', path: '/internal/system' })
 
-    const noProject = screen.getByRole('button', { name: 'No work directory' })
+    const noProject = screen.getByRole('button', { name: 'No project' })
     expect(noProject).toBeDisabled()
     expect(noProject.querySelector('svg.lucide-circle-slash')).toBeInTheDocument()
     expect(noProject.querySelector('svg.lucide-folder')).not.toBeInTheDocument()
@@ -105,14 +106,14 @@ describe('locked conversation workspace', () => {
     expect(window.api.ipcApi.request).not.toHaveBeenCalled()
   })
 
-  it('labels a local agent system workspace as no work directory without a user-folder opener', () => {
+  it('labels a local agent system workspace as no project without a user-folder opener', () => {
     renderControls({ id: 'system-workspace', type: 'system', name: 'Internal workspace', path: '/internal/system' }, {
       id: 'local-agent-1',
       name: 'Claude Code',
       type: 'local'
     } as NonNullable<AgentConversationControlsProps['agent']>)
 
-    const noProject = screen.getByRole('button', { name: 'No work directory' })
+    const noProject = screen.getByRole('button', { name: 'No project' })
     expect(noProject).toBeDisabled()
     expect(noProject.querySelector('svg.lucide-circle-slash')).toBeInTheDocument()
     expect(noProject.querySelector('svg.lucide-folder')).not.toBeInTheDocument()
@@ -231,5 +232,47 @@ describe('locked conversation workspace', () => {
 
     expect(screen.queryByRole('button', { name: 'Helper' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Select Model' })).toBeInTheDocument()
+  })
+
+  it('sizes url and folder workspace icons identically at 16px in the top bar and 14px in compact mode', () => {
+    const urlWorkspace = {
+      ...workspace,
+      icon: 'url:https://avatars.githubusercontent.com/u/1?s=64'
+    }
+
+    const renderVariant = (targetWorkspace: typeof workspace | typeof urlWorkspace, compact: boolean) =>
+      render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <WorkspaceControl
+            workspace={targetWorkspace}
+            workspaceId={targetWorkspace.id}
+            selectWorkspaceLabel="Select workspace"
+            side={compact ? 'top' : 'bottom'}
+            compact={compact}
+            onWorkspaceChange={vi.fn()}
+          />
+        </SWRConfig>
+      )
+
+    // Top bar (compact=false): url image and folder icon share 16px dimensions.
+    const topUrlView = renderVariant(urlWorkspace, false)
+    const topUrlImg = screen.getByRole('button', { name: 'My workspace' }).querySelector('img')
+    expect(topUrlImg).toHaveStyle({ width: '16px', height: '16px' })
+    topUrlView.unmount()
+
+    const topFolderView = renderVariant(workspace, false)
+    const topFolderSvg = screen.getByRole('button', { name: 'My workspace' }).querySelector('svg.lucide-folder')
+    expect(topFolderSvg).toHaveStyle({ width: '16px', height: '16px' })
+    topFolderView.unmount()
+
+    // Compact bar (compact=true): url image and folder icon share 14px dimensions.
+    const compactUrlView = renderVariant(urlWorkspace, true)
+    const compactUrlImg = screen.getByRole('button', { name: 'My workspace' }).querySelector('img')
+    expect(compactUrlImg).toHaveStyle({ width: '14px', height: '14px' })
+    compactUrlView.unmount()
+
+    renderVariant(workspace, true)
+    const compactFolderSvg = screen.getByRole('button', { name: 'My workspace' }).querySelector('svg.lucide-folder')
+    expect(compactFolderSvg).toHaveStyle({ width: '14px', height: '14px' })
   })
 })

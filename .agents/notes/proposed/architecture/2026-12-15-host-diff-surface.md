@@ -54,7 +54,7 @@ As with the [Agent client](2026-12-17-agent-plugin-client.md), decide who contro
 |---|---|---|
 | Use the full host experience | Mount `AgentChatSlot` | Open the host `DiffReviewPanel` |
 | Keep a custom layout | Mount `AgentConversation` for an existing session | Mount `PluginDiffView` below a plugin toolbar |
-| Organize data independently | Submit or cancel work with `AgentClient` | Build file lists and statistics from public diff data |
+| Organize data independently | Submit or cancel work with `api.agent.turns` | Build file lists and statistics from public diff data |
 | Contribute to the host | Register a session slot or turn hook | Register a source with `agentDiffSourcePoint` |
 
 For example, Git can control target branch, staging, commits and turn selection. The host renders file content and shares themes, selection, annotations and workers. Disabling the plugin removes its contributions while the host can still display tool-call diffs.

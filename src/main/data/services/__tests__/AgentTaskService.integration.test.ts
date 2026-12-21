@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { agentHandlers } from '@data/api/handlers/agents'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
@@ -15,7 +17,7 @@ import {
   agentTaskRunOutcomeFromJob,
   agentTaskRunService
 } from '@data/services/AgentTaskRunService'
-import { agentTaskService } from '@data/services/AgentTaskService'
+import { agentTaskService, writeTaskSessionReuse } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
@@ -76,6 +78,159 @@ describe('AgentTaskService active-Agent read contract', () => {
       agentTaskRunService.recordOutcomeTx(tx, agentTaskRunFactsFromJob(job)!, agentTaskRunOutcomeFromJob(job))
     )
   }
+
+  // A conversation shows its task's state only while that task is bound to it and still reuses it.
+  it('lists only tasks that report to a bound conversation', async () => {
+    seedAgent('owner')
+    const bound = seedTask('bound', 'owner')
+    const unbound = seedTask('unbound', 'owner')
+    const reuseOff = seedTask('reuse off', 'owner')
+    for (const id of [bound, unbound])
+      jobScheduleService.update(id, { metadata: writeTaskSessionReuse({}, { enabled: true, revision: 0 }) })
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws', name: 'ws', type: 'system', path: '/tmp/ws', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values([
+        {
+          id: 'conv',
+          type: 'conversation',
+          agentId: 'owner',
+          workspaceId: 'ws',
+          name: 'c',
+          orderKey: 'a0'
+        },
+        {
+          id: 'old',
+          type: 'conversation',
+          agentId: 'owner',
+          workspaceId: 'ws',
+          name: 'o',
+          orderKey: 'a1'
+        }
+      ])
+      .run()
+    dbh.db
+      .insert(agentTaskConversationTable)
+      .values([
+        { taskId: bound, sessionId: 'conv', isBound: true, createdAt: 1, updatedAt: 1 },
+        { taskId: reuseOff, sessionId: 'old', isBound: true, createdAt: 1, updatedAt: 1 }
+      ])
+      .run()
+
+    await expect(agentHandlers['/agent-task-conversations'].GET({})).resolves.toEqual([
+      expect.objectContaining({ id: bound, reuseSessionId: 'conv' })
+    ])
+  })
+
+  // Background run sessions are hidden from session reads, so this is the only way to see a failed run's steps.
+  it('reads full retained replies and compact tool calls in order for a failed run', async () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws', name: 'ws', type: 'system', path: '/tmp/ws', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'run-session',
+        type: 'background',
+        agentId: 'owner',
+        workspaceId: 'ws',
+        name: 'run',
+        orderKey: 'a0'
+      })
+      .run()
+    seedJob(taskId, 'run', {
+      status: 'failed',
+      finishedAt: Date.UTC(2026, 11, 10, 8),
+      metadata: { sessionId: 'run-session', contextSource: 'fresh', contextReason: 'runtime-unsupported' }
+    })
+    seedJob(taskId, 'live', { status: 'running', startedAt: 2000, metadata: { sessionId: 'run-session' } })
+    seedJob(taskId, 'gone', { metadata: {} })
+    reconcileRuns()
+    const save = (role: 'user' | 'assistant', parts: unknown[]) =>
+      agentSessionMessageService.saveMessage({
+        sessionId: 'run-session',
+        message: { role, status: 'success', data: { parts } as never }
+      })
+    const reply = 'END-OF-REPLY'.padStart(671, 'x')
+    const input = { query: 'q'.repeat(200) }
+    save('user', [{ type: 'text', text: 'Run the audit' }])
+    save('assistant', [
+      { type: 'text', text: '  Checking dependencies.  ' },
+      { type: 'tool-bash', toolCallId: 'a', state: 'output-available', input: { command: 'npm audit' }, output: '' }
+    ])
+    save('assistant', [
+      { type: 'text', text: ' ' },
+      { type: 'dynamic-tool', toolName: 'fetch', toolCallId: 'b', state: 'output-error', input, errorText: '403' },
+      { type: 'text', text: reply }
+    ])
+
+    // Retention clears a settled run's process seven days after it finished; an active run has no date yet.
+    await expect(agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'run' } })).resolves.toEqual({
+      steps: [
+        { kind: 'text', text: 'Checking dependencies.' },
+        { kind: 'tool', name: 'bash', input: '{"command":"npm audit"}', failed: false },
+        { kind: 'tool', name: 'fetch', input: JSON.stringify(input).slice(0, 159) + '…', failed: true },
+        { kind: 'text', text: reply }
+      ],
+      clearsAt: '2026-12-17T08:00:00.000Z'
+    })
+    await expect(
+      agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'live' } })
+    ).resolves.toMatchObject({ clearsAt: null })
+    await expect(
+      agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'gone' } })
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  })
+
+  // Catches a forked run's process listing the conversation history it inherited as its own steps.
+  it("shows a forked run's steps after the history it inherited", async () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws', name: 'ws', type: 'system', path: '/tmp/ws', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'run-session',
+        type: 'background',
+        agentId: 'owner',
+        workspaceId: 'ws',
+        name: 'run',
+        orderKey: 'a0'
+      })
+      .run()
+    seedJob(taskId, 'run', { status: 'failed', metadata: { sessionId: 'run-session', contextSource: 'fork' } })
+    reconcileRuns()
+    const save = (role: 'user' | 'assistant', parts: unknown[]) =>
+      agentSessionMessageService.saveMessage({
+        sessionId: 'run-session',
+        message: { role, status: 'success', data: { parts } as never }
+      })
+    // More history than one 200-message page, so reading must stop at the marker, not at the page end.
+    for (let turn = 0; turn < 100; turn++) {
+      save('user', [{ type: 'text', text: `Earlier question ${turn}` }])
+      save('assistant', [{ type: 'text', text: `Earlier answer ${turn}` }])
+    }
+    save('user', [{ type: 'text', text: 'Another earlier question' }])
+    save('assistant', [
+      { type: 'text', text: 'Another earlier answer' },
+      { type: 'data-agent-session-fork', data: { sourceSessionId: 'conversation' } }
+    ])
+    save('user', [{ type: 'text', text: 'Run the audit' }])
+    save('assistant', [{ type: 'text', text: 'Checking dependencies.' }])
+
+    await expect(
+      agentHandlers['/agent-task-runs/:runId/process'].GET({ params: { runId: 'run' } })
+    ).resolves.toMatchObject({ steps: [{ kind: 'text', text: 'Checking dependencies.' }] })
+  })
 
   it('retains actual execution facts through queueing, cancellation request and terminal settlement', () => {
     seedAgent('owner')
@@ -363,6 +518,30 @@ describe('AgentTaskService active-Agent read contract', () => {
     )
   })
 
+  // Catches an earlier version's run, which ran in a conversation, offering a process view of that
+  // conversation's whole history and a retention date that never applies to it.
+  it('opens the conversation an earlier version ran a run in, not a process view', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    const conversation = agentSessionService.create({ agentId: 'owner', name: 'chat', workspace: { type: 'system' } })
+    seedJob(taskId, 'legacy', { finishedAt: 2000, metadata: { sessionId: conversation.id } })
+    reconcileRuns()
+    const shown = () => {
+      const [log] = agentTaskService.getTaskLogs(taskId).logs
+      return { sessionId: log.sessionId, reportSessionId: log.reportSessionId }
+    }
+
+    expect(shown()).toEqual({ sessionId: null, reportSessionId: conversation.id })
+    expect(() => agentTaskService.getRunProcess('legacy')).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }))
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.deleteWithImpact(conversation.id)
+    expect(shown()).toEqual({ sessionId: null, reportSessionId: null })
+    expect(notifyDataApiDataChangeMock.mock.calls.flatMap(([effects]) => effects)).toContainEqual(
+      expect.objectContaining({ endpoint: '/agent-task-runs' })
+    )
+  })
+
   it('shows a skipped run as skipped in the desktop summary and history', () => {
     seedAgent('owner')
     const taskId = seedTask('task', 'owner')
@@ -611,6 +790,85 @@ describe('AgentTaskService active-Agent read contract', () => {
     const page = agentTaskService.getTaskLogs(taskId, { limit: 50, offset: 100 })
     expect(page.total).toBe(105)
     expect(page.logs.map((log) => log.id)).toEqual(['run-4', 'run-3', 'run-2', 'run-1', 'run-0'])
+  })
+
+  it('opens the conversation an earlier version ran a run in, not a process view', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    const conversation = agentSessionService.create({ agentId: 'owner', name: 'old', workspace: { type: 'system' } })
+    seedJob(taskId, 'legacy', { metadata: { sessionId: conversation.id } })
+    reconcileRuns()
+    const run = () => agentTaskService.listAllRuns({ limit: 10 }).runs[0]
+    const logs = () => agentTaskService.getTaskLogs(taskId).logs[0]
+    const refreshed = () =>
+      notifyDataApiDataChangeMock.mock.calls
+        .flatMap(([effects]) => effects)
+        .filter((effect) => effect.endpoint === '/agent-task-runs' || effect.endpoint.endsWith('/logs'))
+
+    expect(() => agentTaskService.getRunProcess('legacy')).toThrow()
+    expect(run()).toMatchObject({ sessionId: null, reportSessionId: conversation.id })
+    expect(logs()).toMatchObject({ sessionId: null, reportSessionId: conversation.id })
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.deleteWithImpact(conversation.id)
+    expect(refreshed().length).toBeGreaterThan(0)
+    expect(run().reportSessionId).toBeNull()
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.restore(conversation.id)
+    expect(refreshed().length).toBeGreaterThan(0)
+    expect(run().reportSessionId).toBe(conversation.id)
+  })
+
+  it('sorts active tasks by earliest nextRun across pages when sortBy is nextRun', async () => {
+    seedAgent('owner')
+    const base = Date.now()
+    for (let i = 0; i < 55; i++) {
+      const id = seedTask(`created-${i}`, 'owner')
+      dbh.db
+        .update(jobScheduleTable)
+        .set({ createdAt: base + i, nextRun: base + 100_000 + i * 1000 })
+        .where(eq(jobScheduleTable.id, id))
+        .run()
+    }
+    const earliestOnSecondPage = seedTask('earliest-oldest-created', 'owner')
+    dbh.db
+      .update(jobScheduleTable)
+      .set({ createdAt: base - 10_000, nextRun: base + 1000 })
+      .where(eq(jobScheduleTable.id, earliestOnSecondPage))
+      .run()
+
+    const upcoming = await agentHandlers['/agent-tasks'].GET({
+      query: { status: 'active', sortBy: 'nextRun', limit: 3 }
+    })
+    expect('items' in upcoming && upcoming.items.map((task) => task.id)[0]).toBe(earliestOnSecondPage)
+    expect('items' in upcoming && upcoming.items).toHaveLength(3)
+  })
+
+  // Catches listBoundTasks() scanning all schedules/channels even when no task is bound to any conversation.
+  it('short-circuits listBoundTasks when no task is bound and returns only bound tasks when one is', () => {
+    seedAgent('owner')
+    seedTask('unbound', 'owner')
+    const boundTaskId = seedTask('bound', 'owner')
+    const session = agentSessionService.create({ agentId: 'owner', name: 'bound', workspace: { type: 'system' } })
+
+    const listAllSpy = vi.spyOn(jobScheduleService, 'listAll')
+    try {
+      expect(agentTaskService.listBoundTasks()).toEqual([])
+      expect(listAllSpy).not.toHaveBeenCalled()
+
+      jobScheduleService.update(boundTaskId, { metadata: writeTaskSessionReuse({}, { enabled: true, revision: 0 }) })
+      dbh.db
+        .insert(agentTaskConversationTable)
+        .values({ taskId: boundTaskId, sessionId: session.id, isBound: true, createdAt: 1, updatedAt: 1 })
+        .run()
+
+      expect(agentTaskService.listBoundTasks()).toEqual([
+        expect.objectContaining({ id: boundTaskId, reuseSessionId: session.id })
+      ])
+    } finally {
+      listAllSpy.mockRestore()
+    }
   })
 })
 

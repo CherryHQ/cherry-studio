@@ -458,6 +458,147 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(await inputSchema.validate!({ mode: 'auto', level: 2, count: 1 })).toMatchObject({ success: false })
     })
 
+    it('replaces nested const values in items.oneOf branches and preserves MCP validation and const property names', async () => {
+      const original: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          const: { type: 'string' },
+          entries: {
+            type: 'array',
+            items: {
+              oneOf: [
+                {
+                  type: 'object',
+                  properties: {
+                    kind: { type: 'string', const: 'text' },
+                    alias: { const: 'primary' },
+                    version: { type: 'integer', const: 2 },
+                    revision: { const: 3 },
+                    enabled: { const: true },
+                    empty: { const: null },
+                    meta: { const: { source: 'mcp' } },
+                    mismatch: { type: 'number', const: 'auto' },
+                    both: { type: 'string', enum: ['a', 'b'], const: 'a' }
+                  },
+                  required: ['kind', 'alias', 'version', 'revision', 'enabled', 'empty', 'meta', 'both']
+                }
+              ]
+            }
+          }
+        },
+        required: ['const', 'entries']
+      }
+      const before = JSON.parse(JSON.stringify(original))
+      const inputSchema = createMcpInputSchema(original)
+      const { requests, captureFetch } = captureChatRequest()
+      const model = wrapLanguageModel({
+        model: createModel(captureFetch, 'gemini-3.8-flash'),
+        middleware: await getMiddleware({
+          runtimeProviderId: provider,
+          endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          model: { ...GEMINI_MODEL, id: 'custom::gemini-3.8-flash', apiModelId: 'gemini-3.8-flash' }
+        })
+      })
+
+      await generateText({ model, prompt: 'Run tool', tools: { dispatch: tool({ inputSchema }) }, maxRetries: 0 })
+
+      const sent = requests[0].body.tools[0].function.parameters
+      expect(sent).toEqual({
+        type: 'object',
+        properties: {
+          const: { type: 'string' },
+          entries: {
+            type: 'array',
+            items: {
+              oneOf: [
+                {
+                  type: 'object',
+                  properties: {
+                    kind: { type: 'string', enum: ['text'] },
+                    alias: { enum: ['primary'] },
+                    version: { type: 'integer', description: 'Required value (JSON): 2.' },
+                    revision: { type: 'integer', description: 'Required value (JSON): 3.' },
+                    enabled: { type: 'boolean', description: 'Required value (JSON): true.' },
+                    empty: { type: 'null', description: 'Required value (JSON): null.' },
+                    meta: { type: 'object', description: 'Required value (JSON): {"source":"mcp"}.' },
+                    mismatch: { type: 'number', description: 'Required value (JSON): "auto".' },
+                    both: {
+                      type: 'string',
+                      description: 'Original enum values (JSON): ["a","b"]. Required value (JSON): "a".'
+                    }
+                  },
+                  required: ['kind', 'alias', 'version', 'revision', 'enabled', 'empty', 'meta', 'both']
+                }
+              ]
+            }
+          }
+        },
+        required: ['const', 'entries']
+      })
+      expect(original).toEqual(before)
+      expect(
+        await inputSchema.validate!({
+          const: 'value',
+          entries: [
+            {
+              kind: 'text',
+              alias: 'primary',
+              version: 2,
+              revision: 3,
+              enabled: true,
+              empty: null,
+              meta: { source: 'mcp' },
+              both: 'a'
+            }
+          ]
+        })
+      ).toMatchObject({ success: true })
+      expect(
+        await inputSchema.validate!({
+          const: 'value',
+          entries: [
+            {
+              kind: 'other',
+              alias: 'primary',
+              version: 2,
+              revision: 3,
+              enabled: true,
+              empty: null,
+              meta: { source: 'mcp' },
+              both: 'a'
+            }
+          ]
+        })
+      ).toMatchObject({ success: false })
+    })
+
+    it('retains const values for a non-Gemini model on the same adapter', async () => {
+      const original: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', const: 'text' }
+        },
+        required: ['kind']
+      }
+      const { requests, captureFetch } = captureChatRequest()
+      const model = wrapLanguageModel({
+        model: createModel(captureFetch, 'gpt-4o'),
+        middleware: await getMiddleware({
+          runtimeProviderId: provider,
+          endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+        })
+      })
+
+      await generateText({
+        model,
+        prompt: 'Run tool',
+        tools: { dispatch: tool({ inputSchema: createMcpInputSchema(original) }) },
+        maxRetries: 0
+      })
+
+      expect(requests[0].body.tools[0].function.parameters).toEqual(original)
+    })
+
     it.each([
       { variant: 'plain', key: z.string(), expectedKey: { type: 'string' } },
       { variant: 'regex', key: z.string().regex(/^[a-z]+$/), expectedKey: { type: 'string', pattern: '^[a-z]+$' } }
@@ -2328,6 +2469,133 @@ describe('toolSchemaCompatibilityFeature', () => {
         googleScope
       )
       expect(result.tools).toEqual([])
+    })
+
+    it.each(['inline', 'root reference', 'definition reference', 'required branch'])(
+      'keeps a %s tool whose large numeric enum is removed before Google conversion (#28310)',
+      async (location) => {
+        const { model, requests } = await captureGoogleTools()
+        mockNotificationService.publish.mockClear()
+        const choice: JSONSchema7 = { type: 'integer', enum: Array.from({ length: 10_000 }, (_, i) => i) }
+        const parameters: JSONSchema7 = { type: 'object', properties: { choice: { type: 'integer' } } }
+        let schema: JSONSchema7 = { type: 'object', properties: { choice } }
+        if (location === 'root reference') schema = { $ref: '#/$defs/params', $defs: { params: schema } }
+        if (location === 'definition reference') {
+          schema = { type: 'object', properties: { choice: { $ref: '#/$defs/choice' } }, $defs: { choice } }
+        }
+        if (location === 'required branch') {
+          schema.anyOf = [{ required: ['choice'] }]
+          parameters.anyOf = [{ type: 'object', properties: { choice: { type: 'integer' } }, required: ['choice'] }]
+        }
+        const result = await generateText({
+          model,
+          prompt: 'Use a tool',
+          tools: {
+            choices: tool({
+              inputSchema: jsonSchema(schema)
+            }),
+            working: tool({ inputSchema: jsonSchema({ type: 'object', properties: { x: number } }) })
+          }
+        })
+        expect(result.text).toBe('ok')
+        expect(requests).toHaveLength(1)
+        expect(requests[0].tools[0].functionDeclarations).toEqual([
+          {
+            name: 'choices',
+            description: '',
+            parameters
+          },
+          { name: 'working', description: '', parameters: { type: 'object', properties: { x: number } } }
+        ])
+        expect(mockNotificationService.publish).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each([8, 250])('keeps the turn usable with %i shared nested references (#28310)', async (count) => {
+      const definitions: Record<string, JSONSchema7> = { N0: string }
+      for (let i = 1; i <= 5; i++) {
+        definitions[`N${i}`] = { type: 'object', properties: { next: { $ref: `#/$defs/N${i - 1}` } } }
+      }
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: Object.fromEntries(Array.from({ length: count }, (_, i) => [`field${i}`, { $ref: '#/$defs/N5' }])),
+        $defs: definitions
+      }
+      const original = JSON.stringify(schema)
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const tools = {
+        shared: tool({ inputSchema: jsonSchema(schema) }),
+        working: tool({ inputSchema: jsonSchema({ type: 'object', properties: { x: number } }) })
+      }
+      expect((await generateText({ model, prompt: 'Use a tool', tools })).text).toBe('ok')
+      expect(await streamText({ model, prompt: 'Use a tool', tools }).text).toBe('ok')
+      expect(requests).toHaveLength(2)
+      for (const request of requests) {
+        expect(request.tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(
+          count === 8 ? ['shared', 'working'] : ['working']
+        )
+      }
+      expect(JSON.stringify(schema)).toBe(original)
+      if (count === 250) {
+        expect(mockNotificationService.publish).toHaveBeenCalledTimes(2)
+        expect(mockNotificationService.publish).toHaveBeenCalledWith(
+          expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'shared' }) }),
+          { source: 'assistant' }
+        )
+      } else {
+        expect(mockNotificationService.publish).not.toHaveBeenCalled()
+      }
+    })
+
+    it('checks the size of a complex const after it moves into the description', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          constant: tool({
+            inputSchema: jsonSchema({
+              type: 'object',
+              properties: { value: { const: { text: '\u0001'.repeat(30_000) } } }
+            })
+          }),
+          working: tool({ inputSchema: jsonSchema({ type: 'object', properties: { x: number } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests).toHaveLength(1)
+      expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working'])
+      expect(mockNotificationService.publish).toHaveBeenCalledWith(
+        expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'constant' }) }),
+        { source: 'assistant' }
+      )
+    })
+
+    it('omits a shared reference whose expanded metadata exceeds the size budget', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: { a: { $ref: '#/$defs/text' }, b: { $ref: '#/$defs/text' }, c: { $ref: '#/$defs/text' } },
+        $defs: { text: { type: 'string', description: 'x'.repeat(80_000) } }
+      }
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          large: tool({ inputSchema: jsonSchema(schema) }),
+          working: tool({ inputSchema: jsonSchema({ type: 'object', properties: { x: number } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests).toHaveLength(1)
+      expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working'])
+      expect(mockNotificationService.publish).toHaveBeenCalledWith(
+        expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'large' }) }),
+        { source: 'assistant' }
+      )
     })
 
     it('omits a shared schema that exceeds the Google expansion budget', async () => {
