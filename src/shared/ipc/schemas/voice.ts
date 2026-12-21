@@ -219,12 +219,10 @@ export const voiceRequestSchemas = {
       session.extend({
         transport: z.literal('webrtc'),
         clientSecret: z.string().min(1),
-        callsUrl: z.url(),
-        supportsWork: z.boolean().optional()
+        callsUrl: z.url()
       }),
       session.extend({
-        transport: z.literal('ws'),
-        supportsWork: z.boolean().optional()
+        transport: z.literal('ws')
       })
     ])
   }),
@@ -244,12 +242,18 @@ export const voiceRequestSchemas = {
     output: z.void()
   }),
   'ai.voice.realtime.work': defineRoute({
-    input: z.union([
+    input: z.discriminatedUnion('action', [
       session.extend({
-        action: z.enum(['submit', 'status', 'stop']),
-        instruction: z.string().trim().min(1).max(10_000).optional(),
+        action: z.literal('submit'),
+        instruction: z.string().trim().min(1).max(10_000),
         mode: z.enum(['follow-up', 'steer']).optional(),
         acknowledgment: z.string().trim().min(1).max(600).optional()
+      }),
+      session.extend({
+        action: z.literal('status')
+      }),
+      session.extend({
+        action: z.literal('stop')
       }),
       session.extend({
         action: z.literal('announce'),

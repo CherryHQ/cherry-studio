@@ -74,13 +74,12 @@ export class RealtimeMicrophone {
     })
   }
 
-  async replace(deviceId: string | null) {
-    if (this.replacing) throw new VoiceDomainError('busy')
+  private async recoverEndedTrack() {
     const initialLink = this.link()
     this.replacing = true
     const run = (async () => {
       try {
-        const { stream, track } = await this.openMicrophone(deviceId, this.signal)
+        const { stream, track } = await this.openMicrophone(null, this.signal)
         try {
           if (this.signal.aborted) throw new VoiceDomainError('aborted')
           track.enabled = !this.muted()
@@ -122,66 +121,59 @@ export class RealtimeMicrophone {
       'ended',
       () => {
         if (this.current !== stream || this.replacing) return
-        void this.replace(null).catch(() => {
+        void this.recoverEndedTrack().catch(() => {
           if (this.current === stream && !this.signal.aborted) this.failed()
         })
       },
       { signal: this.signal, once: true }
     )
   }
-  private async requestMicrophoneStream(
-    deviceId: string | null | undefined,
-    abortSignal: AbortSignal,
-    timeoutMs: number
-  ) {
-    const timeout = createTimeoutAbort(abortSignal, timeoutMs)
-    const { signal } = timeout
-    try {
-      const pending = navigator.mediaDevices
-        .getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            ...(deviceId && { deviceId: { exact: deviceId } })
-          },
-          video: false
-        })
-        .then(
-          (stream) => {
-            if (signal.aborted) stopMediaStream(stream)
-            return stream
-          },
-          (error: unknown) => {
-            throw new VoiceDomainError(microphoneErrorReason(error))
-          }
-        )
-      const stream = await awaitWithSignal(pending, signal)
-      const track = stream.getAudioTracks()[0]
-      if (!track || track.readyState === 'ended') {
-        stopMediaStream(stream)
-        throw new VoiceDomainError('microphone_unavailable')
-      }
-      return { stream, track }
-    } finally {
-      timeout.dispose()
-    }
-  }
 
-  private async openMicrophone(deviceId: string | null | undefined, abortSignal: AbortSignal) {
-    if (deviceId || typeof navigator.mediaDevices?.enumerateDevices !== 'function') {
-      return this.requestMicrophoneStream(deviceId, abortSignal, MIC_TOTAL_TIMEOUT_MS)
-    }
-    const totalTimeout = createTimeoutAbort(abortSignal, MIC_TOTAL_TIMEOUT_MS)
-    const probeTimeout = createTimeoutAbort(totalTimeout.signal, DEFAULT_MIC_FALLBACK_PROBE_MS)
-    const defaultPending = navigator.mediaDevices.getUserMedia({
+  private requestMediaStream(deviceId: string | null | undefined) {
+    return navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true
+        autoGainControl: true,
+        ...(deviceId && { deviceId: { exact: deviceId } })
       },
       video: false
     })
+  }
+
+  private extractLiveTrack(stream: MediaStream) {
+    const track = stream.getAudioTracks()[0]
+    if (!track || track.readyState === 'ended') {
+      stopMediaStream(stream)
+      throw new VoiceDomainError('microphone_unavailable')
+    }
+    return { stream, track }
+  }
+
+  private async requestMicrophoneStream(deviceId: string | null | undefined, signal: AbortSignal) {
+    const pending = this.requestMediaStream(deviceId).then(
+      (stream) => {
+        if (signal.aborted) stopMediaStream(stream)
+        return stream
+      },
+      (error: unknown) => {
+        throw new VoiceDomainError(microphoneErrorReason(error))
+      }
+    )
+    return this.extractLiveTrack(await awaitWithSignal(pending, signal))
+  }
+
+  private async openMicrophone(deviceId: string | null | undefined, abortSignal: AbortSignal) {
+    const totalTimeout = createTimeoutAbort(abortSignal, MIC_TOTAL_TIMEOUT_MS)
+    if (deviceId || typeof navigator.mediaDevices?.enumerateDevices !== 'function') {
+      try {
+        return await this.requestMicrophoneStream(deviceId, totalTimeout.signal)
+      } finally {
+        totalTimeout.dispose()
+      }
+    }
+    const probeTimeout = createTimeoutAbort(totalTimeout.signal, DEFAULT_MIC_FALLBACK_PROBE_MS)
+    const defaultPending = this.requestMediaStream(null)
     let defaultClaimed = false
     try {
       let stream: MediaStream
@@ -201,18 +193,13 @@ export class RealtimeMicrophone {
           logger.warn('Default microphone getUserMedia hung, switching to fallback input device', {
             label: fallback.label || 'fallback'
           })
-          return await this.requestMicrophoneStream(
-            fallback.deviceId,
-            totalTimeout.signal,
-            MIC_TOTAL_TIMEOUT_MS - DEFAULT_MIC_FALLBACK_PROBE_MS
-          )
+          return await this.requestMicrophoneStream(fallback.deviceId, totalTimeout.signal)
         }
         stream = await awaitWithSignal(defaultPending, totalTimeout.signal)
       }
-      const track = stream.getAudioTracks()[0]
-      if (!track || track.readyState === 'ended') throw new VoiceDomainError('microphone_unavailable')
+      const acquired = this.extractLiveTrack(stream)
       defaultClaimed = true
-      return { stream, track }
+      return acquired
     } catch (error) {
       if (error instanceof VoiceDomainError) throw error
       throw new VoiceDomainError(microphoneErrorReason(error))

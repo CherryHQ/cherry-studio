@@ -83,7 +83,6 @@ export async function primeAudioOutput(outputDeviceId?: string | null): Promise<
     if (outputDeviceId && typeof audio.setSinkId === 'function') {
       await audio.setSinkId(outputDeviceId).catch(() => undefined)
     }
-    if (disposed) return dispose
     await audio.play()
   } catch {
     dispose()
@@ -166,14 +165,10 @@ export class RealtimeAudioOutput {
     }
     const context: SinkAudioContext = new AudioContext()
     const analyser = context.createAnalyser()
-    if (typeof context.createGain === 'function') {
-      const gain = context.createGain()
-      analyser.connect(gain)
-      gain.connect(context.destination)
-      this.gain = gain
-    } else {
-      analyser.connect(context.destination)
-    }
+    const gain = context.createGain()
+    analyser.connect(gain)
+    gain.connect(context.destination)
+    this.gain = gain
     this.context = context
     this.analyser = analyser
   }

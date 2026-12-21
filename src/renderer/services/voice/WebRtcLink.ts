@@ -26,7 +26,6 @@ function bindOpenAiChannel(
   signal: AbortSignal,
   sessionId: string,
   receive: Receive,
-  generation: () => number,
   beforeSubmitWork?: () => Promise<void>
 ) {
   const driver = createOpenAiRealtimeProtocolDriver(
@@ -84,7 +83,7 @@ function bindOpenAiChannel(
         if (event.stage === 'confirmed')
           receive({
             type: 'barge_in',
-            generation: generation() + 1,
+            generation: 0,
             responseId: event.responseId,
             itemId: event.itemId
           })
@@ -176,14 +175,13 @@ export class WebRtcLink {
     outputDeviceId: string | null,
     parent: AbortSignal,
     receive: Receive,
-    generation: () => number,
     recover: () => void,
     beforeSubmitWork?: () => Promise<void>
   ) {
     const { peer, output } = this
     const { signal } = this.abort
     const channel = peer.createDataChannel('oai-events')
-    const driver = bindOpenAiChannel(channel, signal, setup.sessionId, receive, generation, beforeSubmitWork)
+    const driver = bindOpenAiChannel(channel, signal, setup.sessionId, receive, beforeSubmitWork)
     const sender = peer.addTrack(track, stream)
     let remoteReceiver: RTCRtpReceiver | undefined
     peer.addEventListener(

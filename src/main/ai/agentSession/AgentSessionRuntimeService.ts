@@ -2450,9 +2450,6 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!head) return expected.expectedHeadId === null && expected.expectedContextId === null
     const branch = childContexts.resolveBranchContextTx(db, sessionId, head, undefined, expected.expectedHeadId)
     return agentSessionMessageService.isReferenceContextCompatibleTx(
-      db,
-      sessionId,
-      head,
       expected.expectedHeadId,
       expected.expectedContextId,
       branch.branchContext?.row.id ?? null,
@@ -2492,7 +2489,6 @@ export class AgentSessionRuntimeService extends BaseService {
       sessionId,
       expectedContextId,
       expectedHeadId,
-      publish: true,
       message: {
         ...(requestId && { id: uuidv5(JSON.stringify([sessionId, requestId, data.status]), uuidv5.URL) }),
         role: 'system',
@@ -2542,7 +2538,6 @@ export class AgentSessionRuntimeService extends BaseService {
       sessionId: input.sessionId,
       expectedContextId: input.expectedContextId,
       expectedHeadId: input.expectedHeadId,
-      publish: true,
       upsert: true,
       message: {
         id: uuidv5(JSON.stringify([input.sessionId, 'cherry.voice.turn', input.callId, input.turnId]), uuidv5.URL),

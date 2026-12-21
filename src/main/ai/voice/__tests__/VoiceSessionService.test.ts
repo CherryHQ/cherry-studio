@@ -916,29 +916,42 @@ describe('VoiceSessionService file and admission contract', () => {
         turns: [{ id: 'turn-1', role: 'user', text: 'Summarize changes', timestamp: 1 }]
       })
     ).resolves.toEqual({ persistedMessageId: 'msg-voice-1' })
+    expect(runtime.recordVoiceTurn).toHaveBeenCalledTimes(1)
     expect(runtime.recordVoiceTurn).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId, callId: sessionId, turnId: 'turn-1', text: 'Summarize changes' })
     )
+    expect(runtime.recordVoiceSessionMarker).toHaveBeenCalledTimes(2)
     expect(runtime.recordVoiceSessionMarker).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId, status: 'stopped' })
     )
   })
 
-  it('revokes the call before awaiting storage and retries a failed archive cleanly', async () => {
+  it('revokes the call before persisting storage and retries a failed archive cleanly', async () => {
     mockRealtimeProvider()
     runtime.recordVoiceTurn.mockReset().mockReturnValue({ messageId: 'msg-turn-1' })
+    let revokedBeforePersist = false
+    let sleepClearedBeforePersist = false
+    const sessionId = randomUUID()
     runtime.recordVoiceSessionMarker
       .mockReset()
       .mockReturnValueOnce({ messageId: 'msg-start' })
-      .mockReturnValueOnce(null)
-    const sessionId = randomUUID()
+      .mockImplementationOnce(() => {
+        try {
+          void service.controlRealtimeWork(a, { sessionId, action: 'stop' })
+        } catch {
+          revokedBeforePersist = true
+        }
+        sleepClearedBeforePersist = runtime.sleepHolds.size === 0
+        return null
+      })
     await startRealtime(a, sessionId, `agent-session:${sessionId}`)
     const ending = service.endRealtime(a, {
       sessionId,
       turns: [{ id: 'u', role: 'user', text: 'hello', timestamp: 1 }]
     })
     await expect(ending).resolves.toMatchObject({ persistFailed: true })
-    expect(() => service.controlRealtimeWork(a, { sessionId, action: 'stop' })).toThrow()
+    expect(revokedBeforePersist).toBe(true)
+    expect(sleepClearedBeforePersist).toBe(true)
     const original = runtime.recordVoiceSessionMarker.mock.lastCall![0]
     await expect(service.endRealtime(owner(), { sessionId })).rejects.toMatchObject({ reason: 'forbidden_owner' })
     runtime.recordVoiceSessionMarker.mockReturnValueOnce({ messageId: 'msg-saved' })
@@ -952,7 +965,7 @@ describe('VoiceSessionService file and admission contract', () => {
     })
   })
 
-  it('keeps just five failed archives, coalesces retries and never reacquires a capture lease', async () => {
+  it('keeps just five failed archives, retries cleanly and never reacquires a capture lease', async () => {
     mockRealtimeProvider()
     runtime.recordVoiceTurn.mockReset().mockReturnValue({ messageId: 'msg-turn' })
     runtime.recordVoiceSessionMarker
@@ -973,9 +986,8 @@ describe('VoiceSessionService file and admission contract', () => {
     await expect(service.endRealtime(a, { sessionId: ids[0] })).rejects.toThrow()
     const sessionId = ids[1]
     runtime.recordVoiceSessionMarker.mockReturnValueOnce({ messageId: 'saved' })
-    const retries = [service.endRealtime(a, { sessionId }), service.endRealtime(a, { sessionId })]
-    const results = await Promise.allSettled(retries)
-    expect(results).toEqual(Array(2).fill({ status: 'fulfilled', value: { persistedMessageId: 'saved' } }))
+    await expect(service.endRealtime(a, { sessionId })).resolves.toEqual({ persistedMessageId: 'saved' })
+    await expect(service.endRealtime(a, { sessionId })).rejects.toMatchObject({ reason: 'invalid_request' })
     expect(runtime.sleepHolds.size).toBe(0)
   })
 

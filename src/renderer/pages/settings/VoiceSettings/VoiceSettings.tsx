@@ -326,10 +326,8 @@ function VoiceSettings() {
   const unavailableRealtimeModel = !!realtimeModel && !availableRealtimeModel && !cloudModelsLoading
   const [realtimeVoiceCatalog, setRealtimeVoiceCatalog] = useState<{
     modelId: Model['id']
-    voices?: ListedVoice[]
-    transientError?: boolean
+    voices: ListedVoice[]
   }>()
-  const [realtimeVoiceRetryTick, setRealtimeVoiceRetryTick] = useState(0)
   const realtimeVoices =
     realtimeVoiceCatalog?.modelId === availableRealtimeModel ? realtimeVoiceCatalog?.voices : undefined
   const asrInstallationStatus = useSharedCacheSelector([LOCAL_MODEL_STATUS_CACHE_KEY], ([snapshots]) =>
@@ -736,38 +734,23 @@ function VoiceSettings() {
   }, [configuredSpeechModel, queryRevision, speechModelAvailable])
 
   useEffect(() => {
-    if (speech.phase === 'idle' && realtimeVoiceCatalog?.transientError) {
-      setRealtimeVoiceRetryTick((tick) => tick + 1)
-    }
-  }, [speech.phase, realtimeVoiceCatalog?.transientError])
-
-  useEffect(() => {
     if (installingRecognitionLocaleRef.current) return
     setRealtimeVoiceCatalog(undefined)
     if (!availableRealtimeModel) return
     let current = true
-    const inspection = voiceService.listVoices(availableRealtimeModel)
-    trackSettingsInspection(pendingSettingsInspectionsRef.current, inspection)
-    void inspection
+    void voiceService
+      .listVoices(availableRealtimeModel)
       .then((voices) => {
         if (current) setRealtimeVoiceCatalog({ modelId: availableRealtimeModel, voices })
       })
       .catch((error) => {
         logger.warn('Realtime voice catalog query failed', { error })
-        const transientError =
-          error instanceof VoiceDomainError && (error.reason === 'busy' || error.reason === 'aborted')
-        if (current) {
-          setRealtimeVoiceCatalog(
-            transientError
-              ? { modelId: availableRealtimeModel, transientError: true }
-              : { modelId: availableRealtimeModel, voices: [] }
-          )
-        }
+        if (current) setRealtimeVoiceCatalog({ modelId: availableRealtimeModel, voices: [] })
       })
     return () => {
       current = false
     }
-  }, [availableRealtimeModel, queryRevision, realtimeVoiceRetryTick])
+  }, [availableRealtimeModel, queryRevision])
 
   useEffect(() => {
     let disposed = false

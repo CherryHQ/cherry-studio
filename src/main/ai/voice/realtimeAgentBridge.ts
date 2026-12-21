@@ -13,6 +13,7 @@ import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { isVoiceOnlyMessageParts } from '@shared/data/types/uiParts'
 import type { InputFor, OutputFor, WindowId } from '@shared/ipc/types'
 
 import { formatWorkspaceSnapshot, readWorkspaceSnapshot, type WorkspaceSnapshot } from './realtimeWorkspaceSnapshot'
@@ -246,7 +247,9 @@ function extractMessageSummary(sessionId: string, messageId?: string): string | 
       return summarizeParts(row?.data?.parts)
     }
     const page = agentSessionMessageService.listSessionMessages(sessionId, { limit: 10 })
-    const latestAssistant = page?.items?.find((row) => row.role === 'assistant')
+    const latestAssistant = page?.items?.find(
+      (row) => row.role === 'assistant' && !isVoiceOnlyMessageParts(row.data?.parts)
+    )
     return summarizeParts(latestAssistant?.data?.parts)
   } catch {
     return undefined
@@ -258,7 +261,7 @@ export function createRealtimeAgentBridge(
   emit: (event: VoiceRealtimeEvent) => void,
   announce: (text: string) => void,
   interactionWindowId?: WindowId,
-  beforeSubmitWork?: (acknowledgment?: string) => boolean
+  beforeSubmitWork?: (acknowledgment?: string) => void
 ) {
   const sessionId =
     input.topicId && isAgentSessionTopic(input.topicId) ? extractAgentSessionId(input.topicId) : undefined
@@ -340,7 +343,6 @@ export function createRealtimeAgentBridge(
     }
   }
 
-  refreshSessionMetadata()
   const subscription = runtime.onTurnTerminal((event) => {
     if (closed || event.sessionId !== sessionId || event.boundary !== 'turn' || !isCurrent()) return
     let owned = workReplies.delete(event.assistantMessageId)
@@ -404,7 +406,6 @@ export function createRealtimeAgentBridge(
           if (replyId) workReplies.add(replyId)
           else if (inputId) workInputs.add(inputId)
           const status = response.mode === 'started' ? 'started' : followUp ? 'queued' : 'steered'
-          emit({ type: 'work_update', status })
           return { ok: true, status }
         }
         case 'announce': {
@@ -448,6 +449,7 @@ export function createRealtimeAgentBridge(
       return agentName
     },
     recordStartMarker(startedAt: number) {
+      if (closed) return
       const marker = runtime.recordVoiceSessionMarker({
         ...currentBinding(),
         requestId: `cherry.voice:${input.sessionId}`,
@@ -461,6 +463,7 @@ export function createRealtimeAgentBridge(
       modelId?: UniqueModelId,
       modelName?: string
     ) {
+      if (closed) return null
       const saved = runtime.recordVoiceTurn({
         ...currentBinding(),
         callId: input.sessionId,

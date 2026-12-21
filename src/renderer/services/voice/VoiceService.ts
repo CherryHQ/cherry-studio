@@ -15,13 +15,16 @@ import { isCloudVoiceModelId, TranscriptionInputKind, TranscriptionOutputKind } 
 import type { TranscriptRevision, SpeechPcmChunk } from '@shared/ai/voice'
 import type { SpeechStreamEvent, SpeechStreamIdentity } from '@shared/ai/voice'
 import type { Model } from '@shared/data/types/model'
-import { IpcError } from '@shared/ipc/errors/IpcError'
-import { voiceErrorCodes, type VoiceErrorReason } from '@shared/ipc/errors/voice'
+import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 import type { voiceRequestSchemas, VoiceSessionEvent, VoiceSessionState } from '@shared/ipc/schemas/voice'
 import type { EventPayload, InputFor, OutputFor } from '@shared/ipc/types'
 
 import { enumerateMicrophones, microphoneErrorReason, type MicrophoneDevice } from './microphoneDevices'
+import { awaitWithSignal } from './realtimeAbort'
+import { toVoiceDomainError, VoiceDomainError } from './voiceDomainError'
 import { getDefaultVoiceLanguage } from './voiceLanguage'
+
+export { toVoiceDomainError, VoiceDomainError } from './voiceDomainError'
 
 type VoiceRoute = keyof typeof voiceRequestSchemas
 export type VoiceCommandEvent = Extract<VoiceSessionEvent, { type: 'command' }>
@@ -127,24 +130,6 @@ export interface SpeechPreferenceInput {
   readonly voice?: string
   readonly language?: string
   readonly speed: number
-}
-
-const reasonByCode = new Map<string, VoiceErrorReason>(
-  Object.entries(voiceErrorCodes).map(([reason, code]) => [code, reason as VoiceErrorReason])
-)
-
-export class VoiceDomainError extends Error {
-  constructor(readonly reason: VoiceErrorReason) {
-    super(reason)
-    this.name = 'VoiceDomainError'
-  }
-}
-
-export function toVoiceDomainError(error: unknown): VoiceDomainError {
-  if (error instanceof VoiceDomainError) return error
-  if (error instanceof Error && error.name === 'AbortError') return new VoiceDomainError('aborted')
-  if (error instanceof IpcError) return new VoiceDomainError(reasonByCode.get(error.code) ?? 'operation_failed')
-  return new VoiceDomainError('operation_failed')
 }
 
 export class VoiceService {
@@ -481,27 +466,7 @@ export class VoiceService {
         vadEagerness: 'feature.voice.realtime.vad_eagerness',
         noiseReduction: 'feature.voice.realtime.noise_reduction'
       })
-      const preferences = signal
-        ? await new Promise<Awaited<typeof preferencesPromise>>((resolve, reject) => {
-            if (signal.aborted) {
-              reject(new VoiceDomainError('aborted'))
-              return
-            }
-            const onAbort = () => reject(new VoiceDomainError('aborted'))
-            signal.addEventListener('abort', onAbort, { once: true })
-            void preferencesPromise.then(
-              (value) => {
-                signal.removeEventListener('abort', onAbort)
-                resolve(value)
-              },
-              (error) => {
-                signal.removeEventListener('abort', onAbort)
-                reject(error)
-              }
-            )
-          })
-        : await preferencesPromise
-      if (signal?.aborted) throw new VoiceDomainError('aborted')
+      const preferences = signal ? await awaitWithSignal(preferencesPromise, signal) : await preferencesPromise
       const language =
         input.language ?? (preferences.language || getDefaultVoiceLanguage(i18n.resolvedLanguage ?? i18n.language))
       return this.ipc.request('ai.voice.realtime.start', {

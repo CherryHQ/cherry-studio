@@ -157,6 +157,8 @@ describe('Realtime IPC boundary', () => {
     )
     expect(work.safeParse({ sessionId, action: 'status' }).success).toBe(true)
     expect(work.safeParse({ sessionId, action: 'stop' }).success).toBe(true)
+    expect(work.safeParse({ sessionId, action: 'submit' }).success).toBe(false)
     expect(work.safeParse({ sessionId, action: 'submit', instruction: '   ' }).success).toBe(false)
+    expect(work.safeParse({ sessionId, action: 'status', instruction: 'unexpected' }).success).toBe(false)
   })
 })

@@ -51,7 +51,6 @@ export interface VoiceVoiceDescriptor {
 export interface ChatAccountLinkRule {
   readonly presetProviderIds?: readonly string[]
   readonly hosts?: readonly string[]
-  readonly pathPrefixes?: readonly string[]
   readonly region?: VoiceRegion
 }
 

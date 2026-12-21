@@ -192,10 +192,10 @@ export function upsertRealtimeTurn(turns: VoiceRealtimeTurn[], turn: VoiceRealti
   return turn
 }
 
-export type VoiceRealtimeWorkStatus = 'started' | 'queued' | 'steered' | 'success' | 'paused' | 'error'
+export type VoiceRealtimeWorkStatus = 'success' | 'paused' | 'error'
 
 export interface VoiceRealtimeWorkState {
-  status: VoiceRealtimeWorkStatus
+  status: 'success' | 'error'
   summary?: string
 }
 

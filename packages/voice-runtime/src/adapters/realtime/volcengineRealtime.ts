@@ -34,16 +34,12 @@ export const VolcRealtimeEvent = {
   FINISH_CONNECTION: 2,
   CONNECTION_STARTED: 50,
   CONNECTION_FAILED: 51,
-  CONNECTION_FINISHED: 52,
   START_SESSION: 100,
   FINISH_SESSION: 102,
   SESSION_STARTED: 150,
-  SESSION_FINISHED: 152,
   SESSION_FAILED: 153,
   TASK_REQUEST: 200,
   CHAT_TEXT_QUERY: 501,
-  TTS_SENTENCE_START: 350,
-  TTS_SENTENCE_END: 351,
   TTS_RESPONSE: 352,
   TTS_ENDED: 359,
   ASR_INFO: 450,
@@ -70,7 +66,6 @@ function resolveVolcengineRealtimeModel(model?: string): string {
 
 interface VolcDialoguePayload {
   readonly content?: string
-  readonly text?: string
   readonly results?: readonly { readonly text?: string; readonly is_interim?: boolean }[]
   readonly error?: string
   readonly message?: string
