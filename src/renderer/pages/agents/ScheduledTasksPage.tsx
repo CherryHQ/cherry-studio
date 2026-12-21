@@ -108,9 +108,12 @@ export default function ScheduledTasksPage() {
     ? ([...recent.runs, ...taskRuns.runs].find((run) => run.id === clickedProcessRun.id) ?? clickedProcessRun)
     : null
   const isActiveTab = useIsActiveTab()
-  const [conversation, setConversation] = useState<{ sessionId: string; title: string; messageId?: string } | null>(
-    null
-  )
+  const [conversation, setConversation] = useState<{
+    sessionId: string
+    title: string
+    taskId?: string
+    messageId?: string
+  } | null>(null)
   useMarkConversationRead('agent', isActiveTab ? conversation?.sessionId : undefined)
   // A task notification can change the route while its conversation is open.
   useEffect(() => setConversation(null), [taskId, runId])
@@ -140,10 +143,12 @@ export default function ScheduledTasksPage() {
     setConversation(null)
     void navigate({ to: '/app/scheduled-tasks', search: { taskId: id }, replace: true })
   }
-  const openConversation = (sessionId: string, title: string, messageId?: string | null) =>
-    setConversation({ sessionId, title, messageId: messageId ?? undefined })
   const viewConversation = (run: AgentTaskRunListItem, conversationId: string) =>
-    openConversation(conversationId, run.taskName, conversationId === run.reportSessionId ? run.reportMessageId : null)
+    setConversation({
+      sessionId: conversationId,
+      title: run.taskName,
+      messageId: conversationId === run.reportSessionId ? (run.reportMessageId ?? undefined) : undefined
+    })
   const handleTaskDeleted = async (id: string) => {
     if (taskId === id) await navigate({ to: '/app/scheduled-tasks', search: {}, replace: true })
   }
@@ -265,7 +270,9 @@ export default function ScheduledTasksPage() {
         error={taskRuns.error}
         onRetry={() => void taskRuns.refetch()}
         onLoadMore={taskRuns.loadMore}
-        onOpenConversation={(conversationId) => openConversation(conversationId, selectedTask.name)}
+        onOpenConversation={(sessionId) =>
+          setConversation({ sessionId, title: selectedTask.name, taskId: selectedTask.id })
+        }
         {...listProps}
       />
     ) : (
@@ -296,7 +303,9 @@ export default function ScheduledTasksPage() {
             <div className={toolbarClass}>
               {toggle}
               <ConversationBackButton onClick={() => setConversation(null)} />
-              <h1 className="min-w-0 truncate text-sm font-medium">{conversation.title}</h1>
+              <h1 className="min-w-0 truncate text-sm font-medium">
+                {selectedTask && selectedTask.id === conversation.taskId ? selectedTask.name : conversation.title}
+              </h1>
               <span className="text-muted-foreground">/</span>
               <span className="text-sm text-muted-foreground">{t('agent.tasks.runMode.conversation.label')}</span>
             </div>

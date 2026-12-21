@@ -1,6 +1,6 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import type { ComponentProps } from 'react'
@@ -17,6 +17,7 @@ import ScheduledTasksPage from '../ScheduledTasksPage'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
+vi.mock('../AgentConversation', () => ({ default: () => null }))
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
   default: ({ pane, topBar, center }: ComponentProps<typeof ConversationShell>) => (
     <>
@@ -87,7 +88,8 @@ async function openPage({
   taskReadFails = false,
   running = [],
   unread = [],
-  recentOutcomes
+  recentOutcomes,
+  firstTask
 }: {
   withHistory?: boolean
   tasksPerStatus?: number
@@ -95,12 +97,14 @@ async function openPage({
   running?: string[]
   unread?: string[]
   recentOutcomes?: ScheduledTaskDetail['recentOutcomes']
+  firstTask?: ScheduledTaskDetail
 } = {}) {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   HTMLElement.prototype.scrollIntoView = () => {}
   const tasks = Array.from({ length: tasksPerStatus }, (_, index) =>
     statuses.map((status) => task(status, index))
   ).flat()
+  if (firstTask) tasks[0] = firstTask
   // Runs whose conversations are gone keep only their stored text.
   const runs = [
     run('recent', { result: 'recent stored result' }),
@@ -128,6 +132,9 @@ async function openPage({
     }
     if (path === '/agents')
       return { items: query?.ids?.slice(0, query.limit).map((id) => ({ id, name: `Owner ${id}` })) ?? [] } as never
+    if (path === '/agent-channels' || path === '/agent-workspaces') return [] as never
+    if (path === '/agent-sessions')
+      return { items: firstTask ? [{ id: firstTask.reuseSessionId, name: firstTask.name }] : [] } as never
     if (path === '/agent-task-runs') {
       const items = withHistory ? runs.filter((item) => !query?.taskId || item.scheduleId === query.taskId) : []
       return { items, total: items.length, page: 1 } as never
@@ -164,6 +171,49 @@ async function openPage({
   )
   return { router, tasks }
 }
+
+it('updates the open session heading when its task is renamed from the sidebar', async () => {
+  const user = userEvent.setup()
+  const original: ScheduledTaskDetail = {
+    ...task('active'),
+    name: 'Weekly product review with design feedback',
+    trigger: { kind: 'cron', expr: '0 9 * * *' },
+    reuseSession: true,
+    reuseSessionId: 'bound-session'
+  }
+  const newName = 'Daily notes and upcoming deadlines'
+  const { tasks } = await openPage({ firstTask: original })
+  const active = await screen.findByRole('region', { name: 'Active' })
+  await user.click(await within(active).findByRole('button', { name: new RegExp(`^${original.name}`) }))
+  await user.click(await screen.findByRole('button', { name: 'Open session' }))
+  const header = within(screen.getByRole('banner'))
+  expect(header.getByRole('heading', { name: original.name })).toBeVisible()
+  expect(header.getByRole('button', { name: 'Back' })).toBeVisible()
+
+  await user.click(within(active).getByRole('button', { name: `More ${original.name}` }))
+  await act(async () => {
+    await user.click(screen.getByRole('menuitem', { name: 'Edit' }))
+    await vi.dynamicImportSettled()
+  })
+  const dialog = within(await screen.findByRole('dialog', { name: 'Edit scheduled task' }))
+  const name = dialog.getByRole('textbox', { name: 'Name' })
+  await user.clear(name)
+  await user.type(name, newName)
+  const request = vi.spyOn(window.api.ipcApi, 'request').mockImplementationOnce(async () => {
+    tasks[0] = { ...original, name: newName }
+    return { ok: true, data: tasks[0] }
+  })
+  await act(async () => user.click(dialog.getByRole('button', { name: 'Save' })))
+
+  expect(request).toHaveBeenCalledWith('ai.agent.task.update', {
+    agentId: original.agentId,
+    taskId: original.id,
+    patch: { name: newName }
+  })
+  expect(await within(active).findByRole('button', { name: new RegExp(`^${newName}`) })).toBeVisible()
+  expect(header.getByRole('button', { name: 'Back' })).toBeVisible()
+  await waitFor(() => expect(header.getByRole('heading')).toHaveTextContent(newName))
+})
 
 it('combines paused and missed tasks into one paginated group while keeping other pages independent', async () => {
   const user = userEvent.setup()
