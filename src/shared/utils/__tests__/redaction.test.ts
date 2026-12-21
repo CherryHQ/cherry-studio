@@ -449,6 +449,23 @@ describe('maskSecretTokens', () => {
     expect(maskSecretTokens('GET https://alice:p;ass@api.example.test/ returned 401')).toBe(
       `GET https://${REDACTED}@api.example.test/ returned 401`
     )
+    expect(maskSecretTokens("http://alice:p'ass@proxy.example:8080")).toBe(`http://${REDACTED}@proxy.example:8080`)
+    expect(maskSecretTokens("It's proxy http://alice:p'ass@proxy.example:8080")).toBe(
+      `It's proxy http://${REDACTED}@proxy.example:8080`
+    )
+    expect(maskSecretTokens("http://alice:'pass',foo@proxy.example:8080")).toBe(`http://${REDACTED}@proxy.example:8080`)
+    expect(maskSecretTokens('http://alice:secret,account=foo@proxy.example:8080')).toBe(
+      `http://${REDACTED}@proxy.example:8080`
+    )
+    expect(maskSecretTokens('http://alice:secret;account=foo@proxy.example:8080')).toBe(
+      `http://${REDACTED}@proxy.example:8080`
+    )
+    expect(maskSecretTokens('origin=http://alice:secret,account=foo@proxy.example:8080,status=401')).toBe(
+      `origin=http://${REDACTED}@proxy.example:8080,status=401`
+    )
+    expect(maskSecretTokens('http://alice:p{ass}@proxy.example:8080')).toBe(`http://${REDACTED}@proxy.example:8080`)
+    expect(maskSecretTokens('http://alice:p"ass@proxy.example:8080')).toBe(`http://${REDACTED}@proxy.example:8080`)
+    expect(maskSecretTokens('http://alice:p@ss@proxy.example:8080')).toBe(`http://${REDACTED}@proxy.example:8080`)
   })
 
   it('does not span URL redaction across serialized JSON or delimited fields', () => {
@@ -459,6 +476,13 @@ describe('maskSecretTokens', () => {
       status: 401
     })
     expect(maskSecretTokens(clean)).toBe(clean)
+
+    const cleanWithPort = JSON.stringify({
+      origin: 'https://api.example.test:443',
+      account: 'user@example.test',
+      status: 401
+    })
+    expect(maskSecretTokens(cleanWithPort)).toBe(cleanWithPort)
 
     const withCreds = JSON.stringify({
       origin: `https://${cred}@api.example.test`,
@@ -473,14 +497,80 @@ describe('maskSecretTokens', () => {
       })
     )
 
+    const withPunctCreds = JSON.stringify({
+      origin: 'http://alice:p\'ass,account=foo"x@proxy.example:8080',
+      account: 'user@example.test',
+      status: 401
+    })
+    expect(maskSecretTokens(withPunctCreds)).toBe(
+      JSON.stringify({
+        origin: `http://${REDACTED}@proxy.example:8080`,
+        account: 'user@example.test',
+        status: 401
+      })
+    )
+
+    const embeddedInJsonMsg = JSON.stringify({
+      msg: 'GET https://api.example.test:443',
+      account: 'user@example.test'
+    })
+    expect(maskSecretTokens(embeddedInJsonMsg)).toBe(embeddedInJsonMsg)
+
+    const nestedJson = JSON.stringify({
+      payload: JSON.stringify({
+        origin: 'https://api.example.test',
+        account: 'user@example.test',
+        status: 401
+      })
+    })
+    expect(maskSecretTokens(nestedJson)).toBe(nestedJson)
+
     const singleQuoted = "{'origin':'https://api.example.test','account':'user@example.test','status':401}"
     expect(maskSecretTokens(singleQuoted)).toBe(singleQuoted)
 
-    const commaSeparated = 'origin=https://api.example.test:443,account=user@example.test,status=401'
-    expect(maskSecretTokens(commaSeparated)).toBe(commaSeparated)
+    const singleQuotedWithPort = "{'origin':'https://api.example.test:443','account':'user@example.test','status':401}"
+    expect(maskSecretTokens(singleQuotedWithPort)).toBe(singleQuotedWithPort)
 
-    const semicolonSeparated = 'origin=https://api.example.test:443;account=user@example.test'
-    expect(maskSecretTokens(semicolonSeparated)).toBe(semicolonSeparated)
+    const singleQuotedWithCreds = `{'origin':'https://${cred}@api.example.test','account':'user@example.test','status':401}`
+    expect(maskSecretTokens(singleQuotedWithCreds)).toBe(
+      `{'origin':'https://${REDACTED}@api.example.test','account':'user@example.test','status':401}`
+    )
+
+    const commaNoPort = 'origin=https://api.example.test,account=user@example.test,status=401'
+    expect(maskSecretTokens(commaNoPort)).toBe(commaNoPort)
+
+    const semicolonNoPort = 'origin=https://api.example.test;account=user@example.test'
+    expect(maskSecretTokens(semicolonNoPort)).toBe(semicolonNoPort)
+
+    const commaSpaced = 'origin=https://api.example.test:443, account=user@example.test, status=401'
+    expect(maskSecretTokens(commaSpaced)).toBe(commaSpaced)
+
+    const semicolonSpaced = 'origin=https://api.example.test:443; account=user@example.test'
+    expect(maskSecretTokens(semicolonSpaced)).toBe(semicolonSpaced)
+
+    const quotedDelimited = 'origin="https://api.example.test:443",account="user@example.test"'
+    expect(maskSecretTokens(quotedDelimited)).toBe(quotedDelimited)
+  })
+
+  it('fails closed on ambiguous quoted or unquoted delimited URL contexts', () => {
+    expect(maskSecretTokens("proxy 'http://alice:p'ass@proxy.example:8080'")).toBe(
+      `proxy 'http://${REDACTED}@proxy.example:8080'`
+    )
+    expect(maskSecretTokens("proxy 'http://alice:p',ass@proxy.example:8080'")).toBe(
+      `proxy 'http://${REDACTED}@proxy.example:8080'`
+    )
+    expect(maskSecretTokens("proxy 'http://alice:p','ass'@proxy.example:8080'")).toBe(
+      `proxy 'http://${REDACTED}@proxy.example:8080'`
+    )
+    expect(maskSecretTokens('proxy "http://alice:p",ass@proxy.example:8080"')).toBe(
+      `proxy "http://${REDACTED}@proxy.example:8080"`
+    )
+    expect(maskSecretTokens('origin=https://api.example.test:443,account=user@example.test,status=401')).toBe(
+      `origin=https://${REDACTED}@example.test,status=401`
+    )
+    expect(maskSecretTokens('origin=https://api.example.test:443;account=user@example.test')).toBe(
+      `origin=https://${REDACTED}@example.test`
+    )
   })
 
   it('masks a short recognized token entirely', () => {

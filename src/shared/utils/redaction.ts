@@ -189,9 +189,199 @@ const BASIC_UNPADDED_BASE64 =
   `(?!(?:[a-z]+|[A-Z]+|(?:[A-Z][a-z]+)+)${AUTH_TOKEN_BOUNDARY})` +
   '(?=(?:[A-Za-z0-9+/_-]{4})+O[i-n][A-Za-z0-9+/_-]{2}|(?:[A-Za-z0-9+/_-]{4})*(?:[A-Za-z0-9+/_-][DTjz][op][A-Za-z0-9+/_-]|[A-Za-z0-9+/_-]{2}[AEIMQUYcgkosw048]6))' +
   '(?:[A-Za-z0-9+/_-]{4})+(?:[A-Za-z0-9+/_-]{2,3})?'
-// Stop before delimiters outside URL userinfo while keeping RFC 3986 sub-delims such as `()` / `,` / `;`.
-const URL_BASIC_AUTH_PATTERN = /(\b[a-z][a-z\d+.-]*:\/\/)([^\s/\\?#@:"'<>`{}[\]|^]+):([^\s/\\?#@"'<>`{}[\]|^]+)@/gi
-const DELIMITED_FIELD_AFTER_SEPARATOR = /[,;][A-Za-z0-9_.-]+=/
+const URL_SCHEME_STICKY_RE = /[a-z][a-z\d+.-]*:\/\//iy
+const QUOTE_OPENER_PREV_RE = /[\s:=,;{[(]/
+const CONTAINER_OPENER_PREV_RE = /[:=,;{[]/
+const WORD_CHAR_RE = /[A-Za-z\d_]/
+const AUTHORITY_STOP_RE = /[\s/?#]/
+const DOUBLE_QUOTED_NEXT_FIELD_RE = /^[A-Za-z_$][\w$-]*\s*[:=]\s*"/
+const SINGLE_QUOTED_NEXT_FIELD_RE = /^[A-Za-z_$][\w$-]*\s*[:=]\s*'/
+
+// Stop only at URL authority delimiters so valid RFC 3986/WHATWG userinfo punctuation stays masked.
+function scanUrlAuthorityEnd(text: string, authStart: number, escapedQuote: '"' | "'" | null): number {
+  let k = authStart
+  while (k < text.length) {
+    const ch = text[k]
+    if (AUTHORITY_STOP_RE.test(ch)) break
+    if (ch === '\\') {
+      if (escapedQuote !== null && text[k + 1] === escapedQuote) {
+        k += 2
+        continue
+      }
+      break
+    }
+    k += 1
+  }
+  return k
+}
+
+function redactUrlAuthority(text: string, schemeStart: number, authStart: number, authEnd: number): string {
+  const authority = text.slice(authStart, authEnd)
+  const atIdx = authority.lastIndexOf('@')
+  if (atIdx === -1) return text.slice(schemeStart, authEnd)
+  const userinfo = authority.slice(0, atIdx)
+  const colonIdx = userinfo.indexOf(':')
+  if (colonIdx <= 0 || colonIdx >= userinfo.length - 1) return text.slice(schemeStart, authEnd)
+  return `${text.slice(schemeStart, authStart)}${REDACTED}@${authority.slice(atIdx + 1)}`
+}
+
+// Reject truncated `scheme://user:pass` spans so quotes inside a real password fail closed.
+function hasSuspiciousTruncatedUrl(segment: string, escapedQuote: '"' | "'" | null): boolean {
+  let i = 0
+  while (i < segment.length) {
+    if (i === 0 || !WORD_CHAR_RE.test(segment[i - 1])) {
+      URL_SCHEME_STICKY_RE.lastIndex = i
+      const match = URL_SCHEME_STICKY_RE.exec(segment)
+      if (match) {
+        const authStart = i + match[0].length
+        const authEnd = scanUrlAuthorityEnd(segment, authStart, escapedQuote)
+        if (authEnd === segment.length) {
+          const authority = segment.slice(authStart)
+          if (!authority.includes('@') && authority.includes(':')) {
+            if (authority.endsWith(':')) return true
+            try {
+              new URL(segment.slice(i))
+            } catch {
+              return true
+            }
+          }
+        }
+        i = authEnd
+        continue
+      }
+    }
+    i += 1
+  }
+  return false
+}
+
+function isValidQuoteCloser(text: string, openIdx: number, closeIdx: number, quote: '"' | "'"): boolean {
+  const next = text[closeIdx + 1]
+  if (next === undefined || /[\s}\]:]/.test(next)) return true
+  if (next === ')') return text[closeIdx + 2] === undefined || /[\s,;}\]):]/.test(text[closeIdx + 2])
+  if (next === ',' || next === ';') {
+    const afterSep = text[closeIdx + 2]
+    if (afterSep === undefined || /\s/.test(afterSep)) return true
+    const isContainerOpener = openIdx > 0 && CONTAINER_OPENER_PREV_RE.test(text[openIdx - 1])
+    if (!isContainerOpener) return false
+    if (afterSep === quote) return true
+    const nextFieldRe = quote === '"' ? DOUBLE_QUOTED_NEXT_FIELD_RE : SINGLE_QUOTED_NEXT_FIELD_RE
+    return nextFieldRe.test(text.slice(closeIdx + 2))
+  }
+  return false
+}
+
+function findClosedQuotedSpan(text: string, openIdx: number, quote: '"' | "'"): number {
+  if (openIdx > 0 && !QUOTE_OPENER_PREV_RE.test(text[openIdx - 1])) return -1
+  let k = openIdx + 1
+  while (k < text.length) {
+    const ch = text[k]
+    if (ch === '\r' || ch === '\n') return -1
+    if (ch === '\\') {
+      k += 2
+      if (k > text.length) return -1
+      continue
+    }
+    if (ch === quote) {
+      if (!isValidQuoteCloser(text, openIdx, k, quote)) return -1
+      if (hasSuspiciousTruncatedUrl(text.slice(openIdx + 1, k), quote)) return -1
+      return k
+    }
+    k += 1
+  }
+  return -1
+}
+
+// Keep double-serialized JSON strings bounded so inner URLs cannot bleed into adjacent escaped fields.
+function findClosedEscapedDoubleQuotedSpan(segment: string, openIdx: number): number {
+  if (segment[openIdx] !== '\\' || segment[openIdx + 1] !== '"') return -1
+  if (openIdx > 0 && !QUOTE_OPENER_PREV_RE.test(segment[openIdx - 1])) return -1
+  const isContainerOpener = openIdx > 0 && CONTAINER_OPENER_PREV_RE.test(segment[openIdx - 1])
+  let k = openIdx + 2
+  while (k < segment.length) {
+    const ch = segment[k]
+    if (ch === '\r' || ch === '\n') return -1
+    if (ch === '\\') {
+      if (segment[k + 1] === '"') {
+        const next = segment[k + 2]
+        const validCloser =
+          next === undefined ||
+          /[\s}\]:]/.test(next) ||
+          ((next === ',' || next === ';') &&
+            (segment[k + 3] === undefined ||
+              /\s/.test(segment[k + 3]) ||
+              (isContainerOpener && segment[k + 3] === '\\' && segment[k + 4] === '"')))
+        if (!validCloser) return -1
+        if (hasSuspiciousTruncatedUrl(segment.slice(openIdx + 2, k), null)) return -1
+        return k
+      }
+      k += 2
+      continue
+    }
+    k += 1
+  }
+  return -1
+}
+
+function maskUrlBasicAuthInSegment(segment: string, escapedQuote: '"' | "'" | null): string {
+  let out = ''
+  let i = 0
+  while (i < segment.length) {
+    if (escapedQuote === '"' && segment[i] === '\\' && segment[i + 1] === '"') {
+      const closeIdx = findClosedEscapedDoubleQuotedSpan(segment, i)
+      if (closeIdx !== -1) {
+        out += `\\"${maskUrlBasicAuthInSegment(segment.slice(i + 2, closeIdx), null)}\\"`
+        i = closeIdx + 2
+        continue
+      }
+    }
+    if (i === 0 || !WORD_CHAR_RE.test(segment[i - 1])) {
+      URL_SCHEME_STICKY_RE.lastIndex = i
+      const match = URL_SCHEME_STICKY_RE.exec(segment)
+      if (match) {
+        const authStart = i + match[0].length
+        const authEnd = scanUrlAuthorityEnd(segment, authStart, escapedQuote)
+        out += redactUrlAuthority(segment, i, authStart, authEnd)
+        i = authEnd
+        continue
+      }
+    }
+    out += segment[i]
+    i += 1
+  }
+  return out
+}
+
+function maskUrlBasicAuth(text: string): string {
+  if (!text.includes('://') || !text.includes('@')) return text
+  let out = ''
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]
+    if (ch === '"' || ch === "'") {
+      const closeIdx = findClosedQuotedSpan(text, i, ch)
+      if (closeIdx !== -1) {
+        out += `${ch}${maskUrlBasicAuthInSegment(text.slice(i + 1, closeIdx), ch)}${ch}`
+        i = closeIdx + 1
+        continue
+      }
+    }
+    if (i === 0 || !WORD_CHAR_RE.test(text[i - 1])) {
+      URL_SCHEME_STICKY_RE.lastIndex = i
+      const match = URL_SCHEME_STICKY_RE.exec(text)
+      if (match) {
+        const authStart = i + match[0].length
+        const authEnd = scanUrlAuthorityEnd(text, authStart, null)
+        out += redactUrlAuthority(text, i, authStart, authEnd)
+        i = authEnd
+        continue
+      }
+    }
+    out += ch
+    i += 1
+  }
+  return out
+}
 
 /** Well-known credential shapes that carry no key name, e.g. a bare `sk-…` inside an error body. */
 export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> = [
@@ -268,11 +458,7 @@ function maskRecognizedToken(match: string, value: string | undefined): string {
  * including keys under which a token sits, is left as written.
  */
 export function maskSecretTokens(text: string): string {
-  return redactSecretTokens(text, maskRecognizedToken).replace(
-    URL_BASIC_AUTH_PATTERN,
-    (match, scheme: string, _user: string, password: string) =>
-      DELIMITED_FIELD_AFTER_SEPARATOR.test(password) ? match : `${scheme}${REDACTED}@`
-  )
+  return maskUrlBasicAuth(redactSecretTokens(text, maskRecognizedToken))
 }
 
 /** Redact an exact runtime-known secret literal wherever it occurs. */
