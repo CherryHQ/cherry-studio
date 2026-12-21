@@ -65,7 +65,8 @@ describe('parseGitRemoteUrl & isValidGitBranchName', () => {
       segments: ['CherryHQ', 'cherry-studio'],
       repoName: 'cherry-studio',
       relativeTargetSegments: ['CherryHQ', 'cherry-studio'],
-      canonicalKey: 'github.com/cherryhq/cherry-studio'
+      canonicalKey: 'github.com/cherryhq/cherry-studio',
+      repositoryKey: 'github.com/cherryhq/cherry-studio.git'
     })
     expect(sshParsed?.relativeTargetSegments).toEqual(['CherryHQ', 'cherry-studio'])
     expect(sshParsed?.canonicalKey).toBe(httpsParsed?.canonicalKey)
@@ -79,8 +80,28 @@ describe('parseGitRemoteUrl & isValidGitBranchName', () => {
       segments: ['team', 'sub', 'app'],
       repoName: 'app',
       relativeTargetSegments: ['gitlab.example.com_2222', 'team', 'sub', 'app'],
-      canonicalKey: 'gitlab.example.com:2222/team/sub/app'
+      canonicalKey: 'gitlab.example.com:2222/team/sub/app',
+      repositoryKey: 'gitlab.example.com:2222/team/sub/app.git'
     })
+  })
+
+  it('preserves validated checkout paths while distinguishing full repository paths', () => {
+    const plain = parseGitRemoteUrl('https://git.example.com/team/repo')!
+    const suffixed = parseGitRemoteUrl('https://git.example.com/team/repo%2Egit/')!
+    const nested = parseGitRemoteUrl('https://git.example.com/team/repo/.git')!
+    expect([plain.relativeTargetSegments, suffixed.relativeTargetSegments, nested.relativeTargetSegments]).toEqual([
+      ['git.example.com', 'team', 'repo'],
+      ['git.example.com', 'team', 'repo'],
+      ['git.example.com', 'team', 'repo']
+    ])
+    expect([plain.repositoryKey, suffixed.repositoryKey, nested.repositoryKey]).toEqual([
+      'git.example.com/team/repo',
+      'git.example.com/team/repo.git',
+      'git.example.com/team/repo/.git'
+    ])
+    for (const url of ['https://git.example.com/team/..git', 'https://git.example.com/team/...git']) {
+      expect(parseGitRemoteUrl(url)).toBeNull()
+    }
   })
 
   it('rejects unsupported schemes, option injection, traversal segments, and windows drive paths', () => {
@@ -273,6 +294,19 @@ describe('cloneGitRepository', () => {
       reposRoot
     })
     expect(reused).toEqual({ path: expectedPath, reused: true, defaultName: 'demo' })
+
+    sh(expectedPath, 'remote', 'set-url', 'origin', 'mirror:acme/demo.git')
+    sh(expectedPath, 'config', 'url.https://github.com/acme/demo.git.insteadOf', 'mirror:acme/demo.git')
+    await expect(preflightGitClone(git, { url: 'https://github.com/acme/demo.git', reposRoot })).resolves.toMatchObject(
+      {
+        status: 'ready',
+        path: expectedPath,
+        reused: true
+      }
+    )
+    await expect(cloneGitRepository(git, { url: 'https://github.com/acme/demo.git', reposRoot })).resolves.toEqual(
+      reused
+    )
 
     const controller = new AbortController()
     controller.abort()
@@ -498,6 +532,53 @@ describe('cloneGitRepository', () => {
     ).rejects.toMatchObject({ code: PluginErrorCode.INVALID_ARGUMENT })
     expect(existsSync(path.join(outsideDir, 'keep.txt'))).toBe(true)
     expect(existsSync(path.join(outsideDir, 'secret'))).toBe(false)
+  })
+
+  it.each(
+    [false, true].flatMap((suffixFirst) => [
+      { suffixFirst, operation: 'preflight' },
+      { suffixFirst, operation: 'clone' }
+    ])
+  )('rejects a .git suffix collision ($operation, suffix first=$suffixFirst)', async ({ suffixFirst, operation }) => {
+    const firstRepo = await createBareRepo('vcs-clone-suffix-first-')
+    const secondRepo = await createBareRepo('vcs-clone-suffix-second-')
+    const plainUrl = 'https://git.example.com/team/warehouse'
+    const suffixedUrl = `${plainUrl}.git`
+    const git = makeGit({
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: `url.${firstRepo.bare}.insteadOf`,
+      GIT_CONFIG_VALUE_0: plainUrl,
+      GIT_CONFIG_KEY_1: `url.${secondRepo.bare}.insteadOf`,
+      GIT_CONFIG_VALUE_1: suffixedUrl
+    })
+    sh(secondRepo.bare, 'update-ref', 'refs/heads/main', 'refs/heads/feat/demo')
+    const firstUrl = suffixFirst ? suffixedUrl : plainUrl
+    const secondUrl = suffixFirst ? plainUrl : suffixedUrl
+    const input = { url: firstUrl, reposRoot: firstRepo.reposRoot, branch: 'main' }
+    const first = await cloneGitRepository(git, input)
+    const before = {
+      head: sh(first.path, 'rev-parse', 'HEAD'),
+      config: await readFile(path.join(first.path, '.git', 'config'), 'utf8'),
+      body: await readFile(path.join(first.path, 'hello.txt'), 'utf8')
+    }
+    expect(sh(secondRepo.bare, 'rev-parse', 'main')).not.toBe(sh(firstRepo.bare, 'rev-parse', 'main'))
+    const collision = { ...input, url: secondUrl }
+    const request = operation === 'preflight' ? preflightGitClone : cloneGitRepository
+    await expect(request(git, collision)).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT,
+      outcome: 'not-dispatched'
+    })
+    expect({
+      head: sh(first.path, 'rev-parse', 'HEAD'),
+      config: await readFile(path.join(first.path, '.git', 'config'), 'utf8'),
+      body: await readFile(path.join(first.path, 'hello.txt'), 'utf8')
+    }).toEqual(before)
+    await expect(preflightGitClone(git, input)).resolves.toMatchObject({
+      status: 'ready',
+      path: first.path,
+      reused: true
+    })
+    await expect(cloneGitRepository(git, input)).resolves.toEqual({ ...first, reused: true })
   })
 
   it('verifies checkout root, local origin, and requested branch before reusing an existing directory', async () => {
