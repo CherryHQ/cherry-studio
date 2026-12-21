@@ -111,6 +111,17 @@ describe('useAgentSessionStreamStatuses', () => {
       status: 'awaiting-approval'
     })
 
+    // Keep raw status fixed at 'streaming' so only isAwaitingApproval changes trigger updates.
+    act(() => {
+      cacheService.setShared(KEY, makeEntry('streaming', 1))
+    })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: true,
+      isAwaitingApproval: false,
+      status: 'streaming'
+    })
+
     act(() => {
       cacheService.setShared(KEY, {
         status: 'streaming',
@@ -123,6 +134,16 @@ describe('useAgentSessionStreamStatuses', () => {
       isPending: true,
       isStreaming: true,
       isAwaitingApproval: true,
+      status: 'streaming'
+    })
+
+    act(() => {
+      cacheService.setShared(KEY, makeEntry('streaming', 1))
+    })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: true,
+      isAwaitingApproval: false,
       status: 'streaming'
     })
   })

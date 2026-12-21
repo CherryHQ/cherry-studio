@@ -588,8 +588,8 @@ export class AgentSessionService {
       .set({
         lastActivityAt: sql`max(${sessionsTable.lastActivityAt}, ${timestamp})`,
         updatedAt: sql`max(${sessionsTable.updatedAt}, ${timestamp})`,
-        // New conversation activity automatically reopens explicitly completed sessions.
-        completedAt: null
+        // Reopen only when activity strictly advances past both lastActivityAt and completedAt.
+        completedAt: sql`case when ${timestamp} > ${sessionsTable.lastActivityAt} and (${sessionsTable.completedAt} is null or ${timestamp} > ${sessionsTable.completedAt}) then null else ${sessionsTable.completedAt} end`
       })
       .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
       .returning({ id: sessionsTable.id })

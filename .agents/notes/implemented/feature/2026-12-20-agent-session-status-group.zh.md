@@ -15,7 +15,7 @@ Agent 会话侧边栏此前仅支持按时间、项目和智能体分组，并�
 1. **持久化完成态（`completed_at`）**：
    - 通过追加迁移 `0064_agent_session_completed_at.sql` 在 `agent_session` 表新增可空整型列 `completed_at`（epoch ms）。历史会话默认为 `NULL`（归入 `Active`）。
    - `AgentSessionEntity` 暴露 `completedAt`，`PATCH /agent-sessions/:sessionId`（`UpdateAgentSessionSchema`）接收布尔意图 `completed`，由主进程统一写入 `Date.now()` 或 `null`，且不修改 `lastActivityAt`。
-   - 在 `AgentSessionService.advanceLastActivityAtTx` 中原子性清空 `completedAt`，因此发送新消息、发布暂存 follow-up 或定时任务复用会话写入时会自动将已完成会话重开为 `Active`。
+   - 在 `AgentSessionService.advanceLastActivityAtTx` 中原子性清空 `completedAt`，但仅当新活动时间戳严格大于 `lastActivityAt` 且大于 `completedAt` 时才重开，避免延迟或重复的 ACP `session_info_update` 悄悄将已完成会话退回 `Active`。
    - `reuseOrCreatePlaceholderWithImpact` 排除 `completedAt IS NOT NULL` 的空会话，避免新建任务时悄悄重开用户已标记完成的会话。
 2. **三态归类优先级**：
    - `resolveAgentSessionStatusBucket(session, streamState)` 按固定优先级判断：

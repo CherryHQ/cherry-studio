@@ -15,7 +15,7 @@ Add a fourth `Group by` mode, `status`, organizing unpinned and ungrouped sessio
 1. **Persisted completion state (`completed_at`)**:
    - Store `completedAt` (epoch ms, nullable) on `agent_session` via appended migration `0064_agent_session_completed_at.sql`. Historical sessions default to `NULL` (`Active`).
    - Expose `completedAt` on `AgentSessionEntity` and accept boolean intent `completed` on `PATCH /agent-sessions/:sessionId` (`UpdateAgentSessionSchema`), letting the main process write `Date.now()` or `null` without bumping `lastActivityAt`.
-   - Clear `completedAt` atomically inside `AgentSessionService.advanceLastActivityAtTx` so new messages, published staged follow-ups, and scheduled-task runs automatically reopen completed sessions.
+   - Clear `completedAt` atomically inside `AgentSessionService.advanceLastActivityAtTx` only when the incoming activity timestamp strictly advances past both `lastActivityAt` and `completedAt`, so new messages, published staged follow-ups, and scheduled-task runs reopen completed sessions while delayed or repeated ACP updates preserve `Done`.
    - Exclude completed empty placeholders from `reuseOrCreatePlaceholderWithImpact` so creating a new task does not silently reopen a session marked `Done`.
 2. **Three-state priority model**:
    - `resolveAgentSessionStatusBucket(session, streamState)` resolves sessions in strict order:

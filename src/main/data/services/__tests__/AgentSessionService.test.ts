@@ -2545,8 +2545,26 @@ describe('AgentSessionService', () => {
     expect(reopenedByUser.completedAt).toBeNull()
     expect(reopenedByUser.lastActivityAt).toBe(initialActivityAt)
 
-    agentSessionService.update(session.id, { completed: true })
-    const nextActivityMs = Date.parse(initialActivityAt) + 5_000
+    const completedBeforeActivity = agentSessionService.update(session.id, { completed: true })
+    const completedAtMs = Date.parse(completedBeforeActivity.completedAt!)
+    const earlierActivityMs = Date.parse(initialActivityAt) - 1_000
+    dbh.db.transaction((tx) => agentSessionService.advanceLastActivityAtTx(tx, session.id, earlierActivityMs))
+    expect(agentSessionService.getById(session.id).completedAt).toBe(completedBeforeActivity.completedAt)
+    expect(agentSessionService.getById(session.id).lastActivityAt).toBe(initialActivityAt)
+
+    // Delayed activity between lastActivityAt and completedAt advances lastActivityAt without reopening.
+    const delayedActivityMs = completedAtMs + 10_000
+    dbh.db
+      .update(agentSessionTable)
+      .set({ completedAt: delayedActivityMs + 10_000 })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
+    const pinnedCompletedAt = new Date(delayedActivityMs + 10_000).toISOString()
+    dbh.db.transaction((tx) => agentSessionService.advanceLastActivityAtTx(tx, session.id, delayedActivityMs))
+    expect(agentSessionService.getById(session.id).completedAt).toBe(pinnedCompletedAt)
+    expect(agentSessionService.getById(session.id).lastActivityAt).toBe(new Date(delayedActivityMs).toISOString())
+
+    const nextActivityMs = delayedActivityMs + 20_000
     dbh.db.transaction((tx) => agentSessionService.advanceLastActivityAtTx(tx, session.id, nextActivityMs))
     expect(agentSessionService.getById(session.id).completedAt).toBeNull()
     expect(agentSessionService.getById(session.id).lastActivityAt).toBe(new Date(nextActivityMs).toISOString())
