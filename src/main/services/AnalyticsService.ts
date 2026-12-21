@@ -10,6 +10,8 @@ import { isDataCollectionConsented } from '@main/utils/privacyConsent'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
 import { APP_NAME } from '@shared/utils/constants'
 
+import { getCommunityConfigs } from './communityConfig'
+import { ExperimentFiles } from './experiments/ExperimentFiles'
 import { LoginExperiment } from './LoginExperiment'
 
 const logger = loggerService.withContext('AnalyticsService')
@@ -36,11 +38,31 @@ function linkSignals(first: AbortSignal, second?: AbortSignal | null): AbortSign
   return controller.signal
 }
 
+// Keep 1.4 installations working until the 1.5 package is published.
+interface ExperimentModule {
+  init(options: {
+    project: string
+    notice: string
+    consented: () => boolean
+    storage: ExperimentFiles
+    attributes: { platform: string; version: string }
+    hints: () => Promise<unknown>
+  }): void
+  get(name: string): Promise<{ variant: 'A' | 'B' | 'outside'; payload: Record<string, unknown> }>
+  expose(name: string): Promise<void>
+  track(name: string, kind: string): Promise<void>
+}
+
 @Injectable('AnalyticsService')
 @ServicePhase(Phase.WhenReady)
 export class AnalyticsService extends BaseService implements Activatable {
   readonly loginExperiment = new LoginExperiment()
-  private client: AnalyticsClient | null = null
+  private client: (AnalyticsClient & { experiments?: ExperimentModule }) | null = null
+  private readonly files = new ExperimentFiles(() => application.getPath('app.userdata', 'experiments-v1.json'))
+
+  get experiments() {
+    return this.desiredEnabled && this.isActivated ? this.client?.experiments : undefined
+  }
   private revokeController: AbortController | null = null
   private hasTrackedAppLaunch = false
   /** Latest desired running state — requires both data collection and current policy consent. */
@@ -72,6 +94,9 @@ export class AnalyticsService extends BaseService implements Activatable {
       preferenceService.get('app.privacy.policy_version')
     )
     this.loginExperiment.syncConsent(this.desiredEnabled)
+    void this.files
+      .sync(this.desiredEnabled ? preferenceService.get('app.user.id') : null)
+      .catch(() => logger.warn('Could not sync experiment consent'))
     this.reconciler.request()
   }
 
@@ -103,6 +128,13 @@ export class AnalyticsService extends BaseService implements Activatable {
     this.revokeController = revokeController
     const revokedFetch: typeof fetch = async (input, init) => {
       if (revokeController.signal.aborted) throw new ConsentRevokedError()
+      if (
+        !app.isPackaged &&
+        typeof input === 'string' &&
+        input.startsWith('https://analytics.cherry-ai.com/api/experiments/')
+      ) {
+        input = input.replace('https://analytics.cherry-ai.com', 'http://127.0.0.1:39843')
+      }
       try {
         return await globalThis.fetch(input, {
           ...init,
@@ -127,6 +159,18 @@ export class AnalyticsService extends BaseService implements Activatable {
         'X-App-Edition': getPackageEdition(),
         OS: process.platform
       }
+    })
+
+    this.client.experiments?.init({
+      project: 'cherrystudio',
+      notice: 'usage-v1',
+      consented: () =>
+        this.desiredEnabled &&
+        !revokeController.signal.aborted &&
+        application.get('PreferenceService').get('app.user.id') === clientId,
+      storage: this.files,
+      attributes: { platform: process.platform, version: app.getVersion() },
+      hints: async () => (await getCommunityConfigs()).experiments
     })
 
     if (!this.hasTrackedAppLaunch) {

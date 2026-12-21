@@ -1,19 +1,11 @@
-import { randomUUID } from 'node:crypto'
-
-import * as z from 'zod'
+import type * as z from 'zod'
 
 import { type ExperimentRequest, requestExperiment } from '../experimentApi'
 import { recoverAssignment } from './ExperimentAssignment'
 import { ExperimentEvents } from './ExperimentEvents'
-import { assignment, ExperimentStorage, type Pending } from './ExperimentStorage'
+import { type assignment, ExperimentStorage, type Pending } from './ExperimentStorage'
 
 export const day = 86400000
-const decision = z.object({
-  arm: z.enum(['A', 'B', 'outside']),
-  serve: z.enum(['A', 'B', 'outside']),
-  assigned_at: z.iso.datetime({ offset: true })
-})
-
 export abstract class ExperimentSession {
   protected controller = new AbortController()
   protected readonly storage: ExperimentStorage
@@ -121,70 +113,5 @@ export abstract class ExperimentSession {
     } catch {
       /* Optional telemetry cannot block product actions. */
     }
-  }
-}
-
-export class ExperimentClient extends ExperimentSession {
-  override track(kind: string) {
-    if (['login_success', 'subscribed', 'recharged'].includes(kind)) return
-    super.track(kind)
-  }
-
-  // Generic client-access experiments. The backend owns serving and rollback.
-  async enroll(client: string, notice: string) {
-    try {
-      return await this.resolve(client, notice)
-    } catch {
-      return undefined
-    }
-  }
-  private async resolve(client: string, notice: string) {
-    const saved = this.load()
-    if (!this.enabled() || !this.authorized(client)) return
-    if (saved?.status === 'assigned') {
-      if (saved.client !== client) return
-      const existing = decision.parse(
-        await this.request('enroll', {
-          assignment_id: saved.assignment.assignment_id,
-          client_id: client,
-          usage_notice: notice,
-          revision: 0,
-          consented: true,
-          recover_only: true
-        })
-      )
-      return this.storage.read() === saved && this.authorized(client) ? existing : undefined
-    }
-    if (saved && saved.status !== 'pending') return
-    let p = saved
-    if (!p) {
-      const cfg = z
-        .object({ experiment: z.string(), revision: z.number().int(), state: z.literal('running') })
-        .parse(await this.request('config'))
-      if (this.storage.read()) return
-      p = {
-        status: 'pending',
-        started: Date.now(),
-        experiment: cfg.experiment,
-        body: {
-          client_id: client,
-          usage_notice: notice,
-          revision: cfg.revision,
-          consented: true,
-          assignment_id: randomUUID()
-        }
-      }
-    }
-    if (p.body.client_id !== client || p.body.usage_notice !== notice) {
-      this.withdraw()
-      return
-    }
-    const pending = p
-    let value: z.infer<typeof decision> | undefined
-    const result = await this.assign(p, !!saved, (raw) => {
-      value = decision.parse(raw)
-      return assignment.parse({ ...value, assignment_id: pending.body.assignment_id, experiment: pending.experiment })
-    })
-    return result ? value : undefined
   }
 }

@@ -13,12 +13,14 @@ import type { LoginDecision as Decision } from '@shared/ipc/schemas/app'
 import { getCommunityConfigs } from './communityConfig'
 import { desktopRegionService } from './DesktopRegionService'
 import { bucket as loginBucket } from './experiments/ExperimentAssignment'
-import { day, ExperimentSession } from './experiments/ExperimentClient'
+import { day, ExperimentSession } from './experiments/ExperimentSession'
 import type { Pending } from './experiments/ExperimentStorage'
 
 export { loginBucket }
 
-const experiment = z.enum(['login-aa-v1', 'login-ab-v1'])
+const loginKey = 'cherrystudio.onboarding-login'
+const phases = { calibration: 'login-aa-v1', treatment: 'login-ab-v1' } as const
+const experiment = z.enum([phases.calibration, phases.treatment])
 const config = z.object({
   experiment,
   revision: z.number().int().nonnegative(),
@@ -69,6 +71,13 @@ type LoginHint = z.infer<typeof publicExperiments>['onboarding_login']
 
 async function loadHint(): Promise<LoginHint> {
   const { experiments } = await getCommunityConfigs()
+  const entry = z.record(z.string(), z.unknown()).parse(experiments)[loginKey]
+  if (entry !== undefined) {
+    const { experiment: id, ...hint } = config
+      .extend({ variants: publicExperiments.shape.onboarding_login.shape.variants })
+      .parse(entry)
+    return { id, ...hint }
+  }
   return publicExperiments.parse(experiments).onboarding_login
 }
 
@@ -77,12 +86,7 @@ export class LoginExperiment extends ExperimentSession {
   private candidate?: Candidate
   private pending?: Promise<Decision>
   constructor() {
-    super(
-      'cherrystudio.onboarding-login',
-      () => application.getPath('app.userdata', 'login-experiment-v1.json'),
-      authorized,
-      enabled
-    )
+    super(loginKey, () => application.getPath('app.userdata', 'login-experiment-v1.json'), authorized, enabled)
   }
   // Start only the anonymous read alongside window startup. Do not decide eligibility
   // or persist an attempt until the welcome page actually requests a preview.
@@ -130,7 +134,7 @@ export class LoginExperiment extends ExperimentSession {
   }
   // A preview only chooses the button. No assignment ID or events exist until the user acts.
   private preview({ config, client }: Candidate): Decision {
-    return config.experiment === 'login-ab-v1' && loginBucket(config.experiment, 'arm', client) >= loginShare
+    return config.experiment === phases.treatment && loginBucket(config.experiment, 'arm', client) >= loginShare
       ? 'preview_cherryai'
       : 'preview_cherryin'
   }
@@ -156,7 +160,7 @@ export class LoginExperiment extends ExperimentSession {
     if (prefs.get('app.onboarding.provider_setup.status') !== 'pending') return 'outside'
     if (saved?.status === 'assigned') {
       if (!consented() || saved.client !== prefs.get('app.user.id')) return 'outside'
-      if (saved.assignment.experiment === 'login-ab-v1' && saved.assignment.arm === 'B') {
+      if (saved.assignment.experiment === phases.treatment && saved.assignment.arm === 'B') {
         try {
           const remote = config.parse(await this.request('config'))
           if (remote.experiment === saved.assignment.experiment && remote.state !== 'rollback' && consented())
@@ -216,7 +220,7 @@ export class LoginExperiment extends ExperimentSession {
       this.track('fallback', 'timeout')
       return 'cherryin'
     }
-    return result.value.experiment === 'login-ab-v1' && arm === 'B' ? 'cherryai' : 'cherryin'
+    return result.value.experiment === phases.treatment && arm === 'B' ? 'cherryai' : 'cherryin'
   }
   override track(kind: EventKind, route = '') {
     if (['exposure', 'click', 'authorized', 'ready'].includes(kind) && route !== 'cherryai' && route !== 'cherryin')
