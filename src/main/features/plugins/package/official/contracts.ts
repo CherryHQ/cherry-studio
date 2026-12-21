@@ -117,8 +117,10 @@ export const catalog = z.strictObject({
       assetUrl: z
         .string()
         .regex(
-          /^https:\/\/github\.com\/CherryHQ\/cherry-studio-plugins\/releases\/download\/cherry\.[a-z0-9.-]+-v[0-9][a-zA-Z0-9.-]*\/cherry\.[a-z0-9.-]+-[0-9][a-zA-Z0-9.-]*\.cherry$/
+          /^https:\/\/registry\.npmjs\.org\/@cherrystudio\/official-[a-z0-9.-]+\/-\/official-[a-zA-Z0-9.-]+\.tgz$/
         ),
+      integrity: z.string().regex(/^sha512-[a-zA-Z0-9+/]{86}==$/),
+      tarballLength: z.int().positive(),
       length: z.int().positive(),
       sha256: digest
     })

@@ -9,16 +9,15 @@ import type { Catalog, Release } from '../package/official/contracts'
 import {
   assetUrl,
   capabilityDigest,
-  headers,
-  nativePayload,
+  catalogHeader,
+  npmPackage,
   verifyCatalog,
   verifyOfficialRelease
 } from '../package/official/trust'
 
-const native = generateKeyPairSync('ed25519')
 const catalog = generateKeyPairSync('ed25519')
 const development = generateKeyPairSync('ed25519')
-const keys = { native: native.publicKey, catalog: catalog.publicKey }
+const key = catalog.publicKey
 const archive = packOfficialArchive(
   new Map([
     ['plugin.json', readFileSync('plugins/github/plugin.json')],
@@ -37,6 +36,8 @@ const release: Release = {
   engines: extension.engines,
   capabilityDigest: capabilityDigest(archive),
   assetUrl: assetUrl(archive.manifest),
+  integrity: 'sha512-' + Buffer.alloc(64).toString('base64'),
+  tarballLength: 1024,
   length: archive.bytes.length,
   sha256: archive.sha256
 }
@@ -56,21 +57,22 @@ const request = {
   cherry: '2.3.0'
 } as const
 async function sign(text: string, key = catalog.privateKey) {
-  const result = await new FlattenedSign(Buffer.from(text)).setProtectedHeader(headers.catalog).sign(key)
+  const result = await new FlattenedSign(Buffer.from(text)).setProtectedHeader(catalogHeader).sign(key)
   return Buffer.from(JSON.stringify(result))
 }
 function signed(changes: Partial<Catalog> = {}) {
   return sign(JSON.stringify({ ...current, ...changes }))
 }
-async function candidate(key = native.privateKey) {
-  const result = await new FlattenedSign(nativePayload(archive, release.sourceSha))
-    .setProtectedHeader(headers.native)
-    .sign(key)
-  const signature = Buffer.from(JSON.stringify({ protected: result.protected, signature: result.signature }))
-  return { keys, request, bytes: archive.bytes, catalog: await signed(), signature }
+async function candidate() {
+  return { key, request, bytes: archive.bytes, catalog: await signed() }
 }
 
-it('binds the package to its catalog, host engines and native signer before execution', async () => {
+it('derives the registry target from the manifest alone', () => {
+  expect(npmPackage(release)).toBe('@cherrystudio/official-github')
+  expect(release.assetUrl).toBe('https://registry.npmjs.org/@cherrystudio/official-github/-/official-github-1.0.0.tgz')
+})
+
+it('binds the package to its signed catalog and host engines before execution', async () => {
   const input = await candidate()
   expect((await verifyOfficialRelease(input)).sha256).toBe(release.sha256)
   const bytes = Buffer.from(input.bytes)
@@ -83,46 +85,50 @@ it('binds the package to its catalog, host engines and native signer before exec
   for (const change of [
     { channel: 'preview' as const },
     { platform: 'darwin-x64' as const },
-    { sourceSha: 'b'.repeat(40) },
+    { integrity: 'sha512-invalid' },
+    { tarballLength: 100_000_000 },
     { capabilityDigest: '0'.repeat(64) },
     { engines: { ...release.engines, sdk: '*' } },
-    { assetUrl: release.assetUrl.replace('v1.0.0', 'v1.0.1') }
+    { assetUrl: release.assetUrl.replace('1.0.0', '1.0.1') }
   ]) {
     const catalog = await signed({ releases: [{ ...release, ...change }] })
     await expect(verifyOfficialRelease({ ...input, catalog })).rejects.toThrow()
   }
 })
 
-it('rejects role substitution, unpinned development keys and duplicate JSON fields', async () => {
+it('rejects unpinned development keys and duplicate JSON fields', async () => {
   const input = await candidate()
-  for (const key of [catalog.privateKey, development.privateKey]) {
-    await expect(verifyOfficialRelease(await candidate(key))).rejects.toThrow('signature')
-  }
-  await expect(verifyCatalog(await sign(JSON.stringify(current), native.privateKey), keys)).rejects.toThrow('signature')
-  await expect(verifyCatalog(input.catalog, { ...keys, native: keys.catalog })).rejects.toThrow('distinct')
+  await expect(verifyCatalog(await sign(JSON.stringify(current), development.privateKey), key)).rejects.toThrow(
+    'signature'
+  )
   const duplicate = await sign('{"sequence":1,' + JSON.stringify(current).slice(1))
-  await expect(verifyCatalog(duplicate, keys)).rejects.toThrow('Duplicate key')
-  await expect(verifyCatalog(Buffer.from('{"payload":"x",' + input.catalog.toString().slice(1)), keys)).rejects.toThrow(
+  await expect(verifyCatalog(duplicate, key)).rejects.toThrow('Duplicate key')
+  await expect(verifyCatalog(Buffer.from('{"payload":"x",' + input.catalog.toString().slice(1)), key)).rejects.toThrow(
     'Duplicate key'
   )
 })
 
 it('retains immutable releases, monotonic floors and revocations beyond checkpoint expiry', async () => {
   const latest = await signed()
-  expect(await verifyCatalog(latest, keys, latest)).toEqual(current)
+  expect(await verifyCatalog(latest, key, latest)).toEqual(current)
   const expired = await signed({ expiresAt: 1 })
-  await expect(verifyCatalog(expired, keys)).rejects.toThrow('Expired')
-  await expect(verifyCatalog(latest, keys, expired)).rejects.toThrow('conflict')
-  await expect(verifyCatalog(latest, keys, await signed({ sequence: 6 }))).rejects.toThrow('rollback')
-  for (const releases of [[], [{ ...release, sha256: '0'.repeat(64) }]]) {
-    await expect(verifyCatalog(await signed({ sequence: 6, releases }), keys, expired)).rejects.toThrow('replaced')
+  await expect(verifyCatalog(expired, key)).rejects.toThrow('Expired')
+  await expect(verifyCatalog(latest, key, expired)).rejects.toThrow('conflict')
+  await expect(verifyCatalog(latest, key, await signed({ sequence: 6 }))).rejects.toThrow('rollback')
+  for (const releases of [
+    [],
+    [{ ...release, integrity: 'sha512-' + Buffer.alloc(64, 1).toString('base64') }],
+    [{ ...release, sourceSha: 'b'.repeat(40) }],
+    [{ ...release, sha256: '0'.repeat(64) }]
+  ]) {
+    await expect(verifyCatalog(await signed({ sequence: 6, releases }), key, expired)).rejects.toThrow('replaced')
   }
   for (const policy of [
     { minimumSafeVersions: { [pluginId]: '2.0.0' } },
     { revocations: [{ pluginId, sha256: archive.sha256 }] }
   ]) {
     const restricted = await signed({ ...policy, sequence: 4 })
-    await expect(verifyCatalog(latest, keys, restricted)).rejects.toThrow('rollback')
+    await expect(verifyCatalog(latest, key, restricted)).rejects.toThrow('rollback')
     await expect(verifyOfficialRelease({ ...(await candidate()), catalog: restricted })).rejects.toThrow('unavailable')
   }
 })
@@ -130,23 +136,10 @@ it('retains immutable releases, monotonic floors and revocations beyond checkpoi
 it('rejects numeric preview identifiers that can compare equal across different security floors', async () => {
   const version = '1.0.0-rc.9007199254740992'
   const preview = { ...release, channel: 'preview' as const, version, assetUrl: assetUrl({ pluginId, version }) }
-  await expect(verifyCatalog(await signed({ releases: [preview] }), keys)).rejects.toThrow('release target')
+  await expect(verifyCatalog(await signed({ releases: [preview] }), key)).rejects.toThrow('release target')
   await expect(
-    verifyCatalog(await signed({ minimumSafeVersions: { [pluginId]: '1.0.0-rc.9007199254740993' } }), keys)
+    verifyCatalog(await signed({ minimumSafeVersions: { [pluginId]: '1.0.0-rc.9007199254740993' } }), key)
   ).rejects.toThrow('security floor')
   const safe = { [pluginId]: '1.0.0-rc.9007199254740991' }
-  expect((await verifyCatalog(await signed({ minimumSafeVersions: safe }), keys)).minimumSafeVersions).toEqual(safe)
-})
-
-it('rejects a changed inventory even when the catalog authenticates the new archive', async () => {
-  const input = await candidate()
-  const changed = packOfficialArchive(
-    new Map([
-      ['plugin.json', readFileSync('plugins/github/plugin.json')],
-      ['com.cherryai.studio/server/index.mjs', Buffer.from('export const changed = true')],
-      ['com.cherryai.studio/ui/index.mjs', Buffer.from('throw new Error("never import")')]
-    ])
-  )
-  const catalog = await signed({ releases: [{ ...release, length: changed.bytes.length, sha256: changed.sha256 }] })
-  await expect(verifyOfficialRelease({ ...input, bytes: changed.bytes, catalog })).rejects.toThrow('signature')
+  expect((await verifyCatalog(await signed({ minimumSafeVersions: safe }), key)).minimumSafeVersions).toEqual(safe)
 })

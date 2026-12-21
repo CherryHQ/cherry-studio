@@ -11,36 +11,24 @@ import { type Catalog, catalogSchema, type Release } from './contracts'
 import { isReleaseVersion, type PluginTarget, readOfficialJson } from './manifest'
 
 export const maxCatalogBytes = 2 * 1024 * 1024
-export const maxSignatureBytes = 1024
+export const maxTarballBytes = maxArchiveBytes + 128 * 1024
 export const distributionRepo = 'CherryHQ/cherry-studio-plugins'
 export const catalogUrl = `https://raw.githubusercontent.com/${distributionRepo}/catalog/catalog.json`
 const validate = new Ajv2020({ ownProperties: true }).compile<Catalog>(catalogSchema)
-const header = { alg: 'Ed25519' }
-export const headers = {
-  native: { ...header, typ: 'cherry-native-v1' },
-  catalog: { ...header, typ: 'cherry-catalog-v1' }
-} as const
+export const catalogHeader = { alg: 'Ed25519', typ: 'cherry-catalog-v1' } as const
 const encoded = z.string().regex(/^[A-Za-z0-9_-]+$/)
-const detached = z.strictObject({ protected: encoded, signature: encoded })
-const envelope = detached.extend({ payload: encoded })
-
+const envelope = z.strictObject({ protected: encoded, signature: encoded, payload: encoded })
 type Archive = ReturnType<typeof inspectOfficialArchive>
-export interface ReleaseKeys {
-  readonly native: KeyObject
-  readonly catalog: KeyObject
+
+type Target = Pick<Release, 'pluginId' | 'version'>
+
+export function npmPackage({ pluginId }: Pick<Release, 'pluginId'>) {
+  return `@cherrystudio/official-${pluginId.slice('cherry.'.length)}`
 }
 
-export function releaseTag({ pluginId, version }: Pick<Release, 'pluginId' | 'version'>) {
-  return `${pluginId}-v${version}`
-}
-
-export function assetUrl(release: Pick<Release, 'pluginId' | 'version'>) {
-  return `https://github.com/${distributionRepo}/releases/download/${releaseTag(release)}/${release.pluginId}-${release.version}.cherry`
-}
-
-// The archive inspector orders paths and constructs each row with a fixed field order.
-export function nativePayload({ manifest: { pluginId, version }, inventory }: Archive, sourceSha: string) {
-  return Buffer.from(JSON.stringify({ pluginId, version, sourceSha, inventory }))
+export function assetUrl(target: Target) {
+  const name = npmPackage(target)
+  return `https://registry.npmjs.org/${name}/-/${name.split('/')[1]}-${target.version}.tgz`
 }
 
 export function capabilityDigest({ manifest: { extension } }: Archive) {
@@ -52,18 +40,15 @@ export function capabilityDigest({ manifest: { extension } }: Archive) {
   return createHash('sha256').update(JSON.stringify(access)).digest('hex')
 }
 
-async function authenticate(role: keyof ReleaseKeys, signed: z.infer<typeof envelope>, keys: ReleaseKeys) {
-  for (const key of [keys.native, keys.catalog]) {
-    if (key.type !== 'public' || key.asymmetricKeyType !== 'ed25519')
-      throw new Error('Expected pinned public Ed25519 keys')
-  }
-  if (keys.native.equals(keys.catalog)) throw new Error('Signing roles require distinct keys')
-  const expected = headers[role]
+async function authenticate(signed: z.infer<typeof envelope>, key: KeyObject) {
+  if (key.type !== 'public' || key.asymmetricKeyType !== 'ed25519')
+    throw new Error('Expected a pinned public Ed25519 key')
+  const expected = catalogHeader
   if (signed.protected !== Buffer.from(JSON.stringify(expected)).toString('base64url'))
     throw new Error('Unexpected signature header')
   if (Buffer.from(signed.signature, 'base64url').toString('base64url') !== signed.signature)
     throw new Error('Noncanonical signature')
-  const { payload } = await flattenedVerify(signed, keys[role], { algorithms: [expected.alg] })
+  const { payload } = await flattenedVerify(signed, key, { algorithms: [expected.alg] })
   return payload
 }
 
@@ -72,10 +57,11 @@ function checkCatalog(value: unknown) {
   const seen = new Set<string>()
   for (const release of value.releases) {
     const { version, pluginId, engines } = release
-    const tag = releaseTag(release)
+    const tag = assetUrl(release)
     if (
       seen.has(tag) ||
-      release.assetUrl !== assetUrl(release) ||
+      release.assetUrl !== tag ||
+      release.tarballLength > maxTarballBytes ||
       release.length > maxArchiveBytes ||
       !isReleaseVersion(version) ||
       !(pluginId in value.minimumSafeVersions) ||
@@ -97,9 +83,9 @@ function revoked(catalog: Catalog, item: Catalog['revocations'][number]) {
 }
 
 // A cached, expired catalog still constrains the next update. Never use it for admission.
-export async function readCatalogCheckpoint(raw: Uint8Array, keys: ReleaseKeys) {
+export async function readCatalogCheckpoint(raw: Uint8Array, key: KeyObject) {
   const signed = envelope.parse(readOfficialJson(raw, maxCatalogBytes))
-  const bytes = await authenticate('catalog', signed, keys)
+  const bytes = await authenticate(signed, key)
   return checkCatalog(readOfficialJson(bytes, maxCatalogBytes))
 }
 
@@ -116,27 +102,17 @@ function checkProgress(current: Catalog, previous: Catalog) {
   }
   if (previous.revocations.some((item) => !revoked(current, item))) throw new Error('Revocation rollback')
   // Retain old targets, including revoked versions, so deletion cannot reset the digest pin.
-  const targets = new Map(current.releases.map((r) => [releaseTag(r), r]))
+  const targets = new Map(current.releases.map((r) => [assetUrl(r), r]))
   for (const release of previous.releases) {
-    if (!isDeepStrictEqual(release, targets.get(releaseTag(release)))) throw new Error('Removed or replaced release')
+    if (!isDeepStrictEqual(release, targets.get(assetUrl(release)))) throw new Error('Removed or replaced release')
   }
 }
 
-export async function verifyCatalog(raw: Uint8Array, keys: ReleaseKeys, previous?: Uint8Array) {
-  const current = await readCatalogCheckpoint(raw, keys)
-  if (previous) checkProgress(current, await readCatalogCheckpoint(previous, keys))
+export async function verifyCatalog(raw: Uint8Array, key: KeyObject, previous?: Uint8Array) {
+  const current = await readCatalogCheckpoint(raw, key)
+  if (previous) checkProgress(current, await readCatalogCheckpoint(previous, key))
   if (current.expiresAt <= Date.now() / 1000) throw new Error('Expired catalog')
   return current
-}
-
-export async function verifyNativeSignature(
-  archive: Archive,
-  sourceSha: string,
-  signature: Uint8Array,
-  keys: ReleaseKeys
-) {
-  const signed = detached.parse(readOfficialJson(signature, maxSignatureBytes))
-  await authenticate('native', { ...signed, payload: nativePayload(archive, sourceSha).toString('base64url') }, keys)
 }
 
 export interface ReleaseRequest extends PluginTarget {
@@ -146,17 +122,16 @@ export interface ReleaseRequest extends PluginTarget {
   platform: Exclude<Release['platform'], 'universal'>
 }
 
-/** Verify a candidate before preview. Only host configuration supplies the keys and prior checkpoint. */
+/** Verify a candidate before preview. Only host configuration supplies the key and prior checkpoint. */
 export async function verifyOfficialRelease(input: {
-  keys: ReleaseKeys
+  key: KeyObject
   catalog: Uint8Array
   previous?: Uint8Array
   request: ReleaseRequest
   bytes: Uint8Array
-  signature: Uint8Array
 }) {
-  const { keys, request, bytes, signature } = input
-  const current = await verifyCatalog(input.catalog, keys, input.previous)
+  const { key, request, bytes } = input
+  const current = await verifyCatalog(input.catalog, key, input.previous)
   const release = current.releases.find((r) => r.pluginId === request.pluginId && r.version === request.version)
   if (
     !release ||
@@ -178,6 +153,5 @@ export async function verifyOfficialRelease(input: {
   ) {
     throw new Error('Release metadata mismatch')
   }
-  await verifyNativeSignature(archive, release.sourceSha, signature, keys)
   return archive
 }
