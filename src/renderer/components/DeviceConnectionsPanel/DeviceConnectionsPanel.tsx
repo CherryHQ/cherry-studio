@@ -581,7 +581,10 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
   const downloadDialog = (
     <Dialog>
       <DialogTrigger asChild>{downloadLink}</DialogTrigger>
-      <DialogContent size="sm" closeLabel={t('common.close')} className="gap-6">
+      <DialogContent
+        size="sm"
+        closeLabel={t('common.close')}
+        className="max-h-[calc(100dvh-1rem)] gap-6 overflow-y-auto overscroll-contain">
         <DialogHeader className="pe-6 text-start">
           <DialogTitle>{t('deviceConnections.downloadMobile')}</DialogTitle>
           <DialogDescription className="sr-only">{t('deviceConnections.downloadMobileHint')}</DialogDescription>
@@ -784,7 +787,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
       theme={theme}
       width={isOnboardingComplete ? 'form' : 'wide'}
       className="@container min-w-0"
-      viewportProps={{ ref: viewportRef }}
+      viewportProps={{ ref: viewportRef, className: '[container-type:size]' }}
       contentProps={{ className: 'pb-18' }}
       innerClassName="flex min-h-full flex-col">
       <SettingsPageHeader

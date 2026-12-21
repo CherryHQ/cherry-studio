@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { SWRConfig } from 'swr'
 import { describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
@@ -39,8 +40,31 @@ describe('DeviceDownloadStep', () => {
     }
     expect(screen.getByTitle('iOS · App Store').closest('svg')?.parentElement?.parentElement).toHaveClass(
       'aspect-square',
+      'w-[min(200px,calc(100cqh-8px))]',
       'max-w-full'
     )
+  })
+
+  it('allows the Android loading and retry content to grow beyond a short QR square', async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<string>()
+    request.mockReturnValueOnce(pending.promise)
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <DeviceDownloadStep onContinue={vi.fn()} />
+      </SWRConfig>
+    )
+    await user.click(screen.getByRole('tab', { name: 'Android' }))
+    const white = screen.getByRole('status').parentElement
+    const card = white?.parentElement
+    expect(card).not.toHaveClass('items-center')
+    expect(white).toHaveClass('w-full')
+    expect(white).not.toHaveClass('size-full')
+    expect(card).not.toHaveClass('aspect-square')
+    pending.reject(new Error('Offline'))
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expect(card).toContainElement(screen.getByRole('button', { name: 'Retry' }))
+    expect(card).not.toHaveClass('aspect-square')
   })
 
   it('opens the store, copies the selected Android link and continues to pairing', async () => {
