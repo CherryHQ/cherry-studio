@@ -30,6 +30,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
+import { getPluginInstallErrorMessage } from './pluginInstallError'
 import { PluginInstallReviewContent, PluginInstallReviewHeader } from './PluginInstallReviewDialog'
 
 export type InstallExtensionSourceTab = 'url' | 'local_dir' | 'zip'
@@ -153,7 +154,7 @@ export function InstallExtensionDialog({
                 })
                 setPreview(result)
               } catch (error) {
-                setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
+                setErrorMessage(getPluginInstallErrorMessage(error, t))
               } finally {
                 setLoading(false)
               }
@@ -182,7 +183,7 @@ export function InstallExtensionDialog({
         })
         setPreview(result)
       } catch (error) {
-        setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
+        setErrorMessage(getPluginInstallErrorMessage(error, t))
       } finally {
         setLoading(false)
       }
@@ -322,7 +323,7 @@ export function InstallExtensionDialog({
       })
       setPreview(result)
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : t('settings.plugins.installPreviewFailed'))
+      setErrorMessage(getPluginInstallErrorMessage(error, t))
     } finally {
       setLoading(false)
     }

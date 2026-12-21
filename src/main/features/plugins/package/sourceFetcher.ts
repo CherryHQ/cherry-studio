@@ -13,6 +13,8 @@ import {
 import { fetchRemoteFile } from '@main/utils/remoteFetch'
 import { getShellEnv } from '@main/utils/shellEnv'
 import { assertNoFoldedPathCollisions } from '@main/utils/zipSafety'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
 import { isValidGitRef } from '@shared/utils/skillMarketplace'
 
 import {
@@ -83,6 +85,14 @@ function parseGitHubUrl(rawInput: string): ParsedGitHubRepoUrl | null {
     const owner = shorthand[1]
     const repo = shorthand[2].replace(/\.git$/i, '')
     const subpath = shorthand[3]?.replace(/^\/+|\/+$/g, '') || undefined
+    if (
+      !repo ||
+      [owner, repo, ...(subpath?.split('/') ?? [])].some(
+        (segment) => segment === '.' || segment === '..' || segment.includes('\\')
+      )
+    ) {
+      return null
+    }
     return {
       owner,
       repo,
@@ -240,7 +250,9 @@ async function runBoundedGit(
     options?.signal?.addEventListener('abort', onAbort, { once: true })
 
     const timeoutId = setTimeout(() => {
-      terminate(new Error(`Git command timed out after ${GIT_CLONE_TIMEOUT_MS}ms`))
+      terminate(
+        new IpcError(pluginErrorCodes.SOURCE_FETCH_FAILED, `Git command timed out after ${GIT_CLONE_TIMEOUT_MS}ms`)
+      )
     }, GIT_CLONE_TIMEOUT_MS)
 
     const watchdogId =
@@ -329,6 +341,28 @@ async function resolveGitSubtreeOid(
   return oid
 }
 
+function isHttpNotAccessibleError(error: unknown): boolean {
+  return error instanceof Error && /^HTTP error:\s*(?:401|403|404)\b/.test(error.message)
+}
+
+const gitAccessErrors = [
+  /could not read (?:Username|Password) for\b/i,
+  /terminal prompts disabled/i,
+  /(?:repository|project)\b.*\bnot found/i,
+  /authentication failed/i,
+  /http basic:\s*access denied/i,
+  /permission denied\s*\(publickey\)/i,
+  /returned error:\s*(?:401|403|404)\b/i,
+  /not allowed to download/i
+]
+
+function isGitNotAccessibleError(error: unknown): boolean {
+  return (
+    error instanceof CommandFailedError &&
+    gitAccessErrors.some((pattern) => pattern.test(error.stderr || error.message))
+  )
+}
+
 export async function fetchViaGitClone(
   cloneUrl: string,
   ref: string | undefined,
@@ -377,6 +411,7 @@ export async function fetchViaGitClone(
     } catch (filterError) {
       if (
         signal?.aborted ||
+        isGitNotAccessibleError(filterError) ||
         (filterError instanceof Error && /staging.*exceeded|limit|cancelled/i.test(filterError.message))
       ) {
         throw filterError
@@ -499,9 +534,39 @@ export async function fetchViaGitClone(
       }
     }
     return commitSha
+  } catch (error) {
+    if (error instanceof CommandFailedError) {
+      logger.warn('Git fetch failed', { code: error.code, stderr: error.stderr.trim() })
+      if (isGitNotAccessibleError(error)) {
+        throw new IpcError(pluginErrorCodes.SOURCE_NOT_ACCESSIBLE, 'Repository not found or not accessible')
+      }
+      throw new IpcError(pluginErrorCodes.SOURCE_FETCH_FAILED, error.stderr.trim() || error.message)
+    }
+    throw error
   } finally {
     await fs.promises.rm(repoGitDir, { recursive: true, force: true }).catch(() => {})
   }
+}
+
+function parseSourceUrl(value: string): URL {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw new IpcError(pluginErrorCodes.INVALID_SOURCE_URL, 'Invalid plugin URL')
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new IpcError(pluginErrorCodes.INVALID_SOURCE_URL, 'Unsupported plugin URL protocol')
+  }
+  return url
+}
+
+function handleGitSpawnError(error: unknown, downloadError?: unknown): never {
+  if (!(error instanceof Error && 'syscall' in error && String(error.syscall).startsWith('spawn'))) throw error
+  if ('code' in error && error.code === 'ENOENT' && isHttpNotAccessibleError(downloadError)) {
+    throw new IpcError(pluginErrorCodes.SOURCE_NOT_ACCESSIBLE, 'Repository not found or not accessible')
+  }
+  throw new IpcError(pluginErrorCodes.SOURCE_FETCH_FAILED, error.message)
 }
 
 async function fetchRemoteUrl(
@@ -512,7 +577,7 @@ async function fetchRemoteUrl(
 ): Promise<FetchedPluginSource> {
   const trimmed = rawTarget.trim()
   if (!trimmed) {
-    throw new Error('Plugin source URL cannot be empty')
+    throw new IpcError(pluginErrorCodes.INVALID_SOURCE_URL, 'Plugin source URL cannot be empty')
   }
 
   const { maxBytes } = resolveLimits(limits)
@@ -521,18 +586,22 @@ async function fetchRemoteUrl(
 
   // Direct remote .zip download
   if (!github && /\.zip(?:[?#].*)?$/i.test(trimmed)) {
-    const parsed = new URL(trimmed)
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new Error(`Unsupported archive URL protocol: ${parsed.protocol}`)
-    }
+    const parsed = parseSourceUrl(trimmed)
     const zipPath = path.join(stagingDir, 'download.zip')
     const unpackDir = path.join(stagingDir, 'unpacked')
-    await fetchRemoteFile(trimmed, zipPath, {
-      maxRedirects: 5,
-      maxBytes: downloadLimit,
-      signal,
-      headers: { 'User-Agent': 'CherryStudio-PluginInstaller' }
-    })
+    try {
+      await fetchRemoteFile(trimmed, zipPath, {
+        maxRedirects: 5,
+        maxBytes: downloadLimit,
+        signal,
+        headers: { 'User-Agent': 'CherryStudio-PluginInstaller' }
+      })
+    } catch (error) {
+      if (isHttpNotAccessibleError(error)) {
+        throw new IpcError(pluginErrorCodes.SOURCE_NOT_ACCESSIBLE, 'Remote archive not found or not accessible')
+      }
+      throw error
+    }
     await extractPluginZip(zipPath, unpackDir)
     const packageRoot = await unwrapSingleTopLevelDir(unpackDir)
     await sanitizeStagedPackageTree(packageRoot)
@@ -603,7 +672,7 @@ async function fetchRemoteUrl(
       commitSha = await fetchViaGitClone(github.cloneUrl, github.ref, cloneDir, signal, {
         subpath: github.subpath,
         limits
-      })
+      }).catch((error: unknown) => handleGitSpawnError(error, downloadError))
       packageRoot = cloneDir
     }
 
@@ -618,20 +687,12 @@ async function fetchRemoteUrl(
   }
 
   // Generic HTTPS repository URL (or explicit URL) via bounded shallow git fetch
-  let parsedUrl: URL
-  try {
-    parsedUrl = new URL(trimmed)
-  } catch {
-    throw new Error(`Invalid plugin URL: ${trimmed}`)
-  }
-  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-    throw new Error(`Unsupported plugin URL protocol: ${parsedUrl.protocol}`)
-  }
-  if (parsedUrl.hostname.toLowerCase() === 'github.com') {
-    throw new Error(`Invalid GitHub plugin URL: ${trimmed}`)
+  const parsedUrl = parseSourceUrl(trimmed)
+  if (parsedUrl.hostname === 'github.com') {
+    throw new IpcError(pluginErrorCodes.INVALID_SOURCE_URL, 'Invalid GitHub plugin URL')
   }
   const cloneDir = path.join(stagingDir, 'clone')
-  const commitSha = await fetchViaGitClone(trimmed, undefined, cloneDir, signal, { limits })
+  const commitSha = await fetchViaGitClone(trimmed, undefined, cloneDir, signal, { limits }).catch(handleGitSpawnError)
   await assertPluginDirectoryWithinLimits(cloneDir, limits)
   return {
     sourceKind: 'remote',

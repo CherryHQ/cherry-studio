@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -9,8 +9,11 @@ import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
+import * as processRunner from '@main/utils/processRunner'
 import * as remoteFetch from '@main/utils/remoteFetch'
 import * as shellEnv from '@main/utils/shellEnv'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
 
 import { computeDirectoryDigest } from '../package/containment'
 import { parsePluginPackage } from '../package/parser'
@@ -58,6 +61,66 @@ describe('sourceFetcher hardening', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  function mockGitFetchFailure(stderr: string) {
+    return vi
+      .spyOn(processRunner, 'crossPlatformSpawn')
+      .mockImplementation((_, args) =>
+        spawn(process.execPath, [
+          '-e',
+          args.includes('fetch') ? 'console.error(process.argv[1]); process.exitCode = 128' : '',
+          stderr
+        ])
+      )
+  }
+
+  it.each([
+    'not a valid url',
+    'not a valid url.zip',
+    'ftp://example.com/plugin.git',
+    'https://github.com/only-owner',
+    './local-relative'
+  ])('rejects invalid source %s without echoing it', async (target) => {
+    vi.spyOn(remoteFetch, 'fetchRemoteFile').mockRejectedValue(new Error('Unexpected download'))
+    vi.spyOn(processRunner, 'crossPlatformSpawn').mockImplementation(() => {
+      throw new Error('Unexpected git')
+    })
+    const result = fetchPluginSource({ kind: 'url', target }, tempRoot)
+    await expect(result).rejects.toBeInstanceOf(IpcError)
+    await expect(result).rejects.toMatchObject({
+      code: pluginErrorCodes.INVALID_SOURCE_URL,
+      message: expect.not.stringContaining(target)
+    })
+  })
+
+  it.each([
+    "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    'remote: Repository not found.'
+  ])('stops after one inaccessible git fetch for %s', async (stderr) => {
+    vi.spyOn(remoteFetch, 'fetchRemoteFile').mockRejectedValue(new Error('HTTP error: 404'))
+    const gitSpawn = mockGitFetchFailure(stderr)
+    const result = fetchPluginSource({ kind: 'url', target: 'owner-nonexistent-qa/x' }, tempRoot)
+    await expect(result).rejects.toBeInstanceOf(IpcError)
+    await expect(result).rejects.toMatchObject({
+      code: pluginErrorCodes.SOURCE_NOT_ACCESSIBLE,
+      message: expect.not.stringMatching(/terminal prompts disabled|could not read Username|remote:/i)
+    })
+    expect(gitSpawn.mock.calls.filter(([, args]) => args.includes('fetch'))).toHaveLength(1)
+  })
+
+  it('classifies missing remote archives', async () => {
+    vi.spyOn(remoteFetch, 'fetchRemoteFile').mockRejectedValue(new Error('HTTP error: 404'))
+    await expect(
+      fetchPluginSource({ kind: 'url', target: 'https://example.com/plugin.zip' }, tempRoot)
+    ).rejects.toMatchObject({ code: pluginErrorCodes.SOURCE_NOT_ACCESSIBLE })
+  })
+
+  it('distinguishes git transport failures from inaccessible repositories', async () => {
+    mockGitFetchFailure('fatal: Could not resolve host')
+    await expect(
+      fetchPluginSource({ kind: 'url', target: 'https://example.com/plugin.git' }, tempRoot)
+    ).rejects.toMatchObject({ code: pluginErrorCodes.SOURCE_FETCH_FAILED })
   })
 
   it('rejects local_dir when source and staging directories overlap before copying', async () => {

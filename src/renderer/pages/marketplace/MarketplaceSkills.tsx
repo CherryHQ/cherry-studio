@@ -3,6 +3,7 @@ import { memo, type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog, Dialog, ScrollArea } from '@cherrystudio/ui'
+import { getPluginInstallErrorMessage } from '@renderer/components/extensions/pluginInstallError'
 import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -240,7 +241,7 @@ export function MarketplaceSkills({
         setPendingPluginReview({ skill, preview })
       } catch (error) {
         const name = localizeMarketplaceText(skill.name, i18n.language)
-        const message = error instanceof Error ? error.message : String(error)
+        const message = getPluginInstallErrorMessage(error, t)
         toast.error(`${t('settings.skills.installFailed', { name })}: ${message}`)
       } finally {
         previewInFlightRef.current = false
