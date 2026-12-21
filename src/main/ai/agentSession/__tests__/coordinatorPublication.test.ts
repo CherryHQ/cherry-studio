@@ -118,6 +118,30 @@ describe('Personal Assistant public conversation', () => {
     expect((await publishToUser(next, { message: 'It is noon.' })).messageId).not.toBe(first.messageId)
     expect(publications.conversation().entries.filter((e) => e.kind === 'answer')).toHaveLength(3)
   })
+  it('groups only answers for the same input and retains their original author across model changes', async () => {
+    const first = input('report', 'Write my report')
+    const second = input('also', 'What time is it?')
+    messages.linkReply(host.sessionId, [first.sourceRef], second.turnRef)
+    const report = createTrustedTurn({ ...second, headless: false, sourceRef: first.sourceRef, permission: {} })!
+    const original = { id: host.agentId, name: 'Original', model: { id: 'a', name: 'Model A', provider: 'local' } }
+    dbh.db.update(messageTable).set({ messageSnapshot: original }).where(eq(messageTable.id, second.turnRef)).run()
+    const start = await publishToUser(report, { message: 'Overview' })
+    const end = await publishToUser(report, { message: 'Next steps' })
+    const other = await publishToUser(second, { message: 'Noon' })
+
+    const later = input('later', 'Send it again')
+    const updated = { ...original, name: 'Updated', model: { ...original.model, id: 'b', name: 'Model B' } }
+    dbh.db.update(messageTable).set({ messageSnapshot: updated }).where(eq(messageTable.id, later.turnRef)).run()
+    const repeated = await publishToUser(later, { message: 'Overview' })
+    const answers = publications.conversation().entries.filter((entry) => entry.kind === 'answer')
+    expect(answers).toMatchObject([
+      { id: start.messageId, replyGroupId: start.messageId, messageSnapshot: original },
+      { id: end.messageId, replyGroupId: start.messageId, messageSnapshot: original },
+      { id: other.messageId, replyGroupId: other.messageId, messageSnapshot: original },
+      { id: repeated.messageId, replyGroupId: repeated.messageId, messageSnapshot: updated }
+    ])
+    expect(JSON.stringify(answers)).not.toContain(second.turnRef)
+  })
   it('resolves archived declarations by their exact part and displays the committed result once', () => {
     const origin = input('archived')
     const message = 'Complete'

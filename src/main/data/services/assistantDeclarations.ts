@@ -64,6 +64,7 @@ const navigation = z.object({ path: z.string(), query: z.record(z.string(), z.st
 type Presented = AssistantDeclaration &
   Pick<AssistantEntry, 'text' | 'genUi' | 'navigation' | 'workspaceId'> & {
     createdAt: number
+    reply?: Pick<AssistantEntry, 'messageSnapshot' | 'modelId'>
   }
 
 function content(part: CherryMessagePart) {
@@ -108,7 +109,14 @@ export function declarationsTx(tx: DbOrTx, sessionId: string, sources?: readonly
       )
     )
   const rows = tx
-    .select({ partId: parts.id, payload: parts.payload, reply: parts.messageId, createdAt: parts.createdAt })
+    .select({
+      partId: parts.id,
+      payload: parts.payload,
+      reply: parts.messageId,
+      createdAt: parts.createdAt,
+      messageSnapshot: messages.messageSnapshot,
+      modelId: messages.modelId
+    })
     .from(parts)
     .innerJoin(messages, and(eq(messages.sessionId, parts.sessionId), eq(messages.id, parts.messageId)))
     .where(
@@ -154,7 +162,14 @@ export function declarationsTx(tx: DbOrTx, sessionId: string, sources?: readonly
     const completedAt = item.createdAt ?? row.createdAt
     displayedAt = previousReply === row.reply ? Math.max(displayedAt, completedAt) : completedAt
     previousReply = row.reply
-    entries.push({ ...item, createdAt: displayedAt })
+    entries.push({
+      ...item,
+      createdAt: displayedAt,
+      reply: {
+        ...(row.messageSnapshot && { messageSnapshot: row.messageSnapshot }),
+        ...(row.modelId && { modelId: row.modelId })
+      }
+    })
   }
   const historical = tx
     .select({ id: messages.id, data: messages.data })

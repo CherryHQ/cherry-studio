@@ -542,6 +542,7 @@ class AssistantPublicationService {
       }
       entries.push(entry)
     }
+    let group: { sourceId: string; first: AssistantEntry } | undefined
     for (const row of declared) {
       const { id, kind, text, workRef, revision, sourceId, genUi, navigation } = row
       const own = bySource.get(sourceId)
@@ -563,17 +564,28 @@ class AssistantPublicationService {
       if (!text && !genUi && !navigation && !attachments.length) continue
       const workspaceId =
         own?.project?.workspaceId ?? row.workspaceId ?? work.find((w) => w.workRef === workRef)?.workspaceId
-      entries.push({
+      const entry: AssistantEntry = {
         id,
         kind,
         text,
         createdAt: row.createdAt,
         attachments,
+        ...row.reply,
         ...(workspaceId && { workspaceId }),
         ...(workRef && revision && { workRef, revision }),
         ...(genUi && { genUi }),
         ...(navigation && { navigation })
-      })
+      }
+      // Each validated input owns one reply. A single reply can answer several steered inputs.
+      if (kind === 'answer' && row.reply) {
+        if (group?.sourceId !== sourceId || group.first.workRef !== workRef || group.first.revision !== revision) {
+          group = { sourceId, first: entry }
+        }
+        entry.replyGroupId = group.first.id
+      } else {
+        group = undefined
+      }
+      entries.push(entry)
     }
     const notices = tx
       .select({ id: runs.localPublicationId, decision: runs.requestedDelivery, assistant: runs.assistantMessageId })

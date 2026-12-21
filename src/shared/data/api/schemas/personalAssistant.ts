@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
 import type { GenUiInput } from '@cherrystudio/gen-ui-protocol'
+import type { MessageSnapshot } from '@shared/data/types/message'
 import { type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { AgentWorkspaceNameSchema } from './agentWorkspaces'
@@ -60,6 +61,10 @@ export type WorkCardData = {
 
 export interface AssistantEntry {
   id: string
+  /** First public declaration of a contiguous answer. Only adjacent entries may share a display row. */
+  replyGroupId?: string
+  messageSnapshot?: MessageSnapshot
+  modelId?: string
   kind: 'input' | 'answer' | 'progress' | 'notice'
   text: string
   createdAt: number
