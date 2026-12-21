@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import type { RuntimeEffortControl, RuntimeModelOption } from '@cherrystudio/agent-runtime'
 import type { PermissionModeApplication, PermissionModeChoice } from '@cherrystudio/agent-runtime/cli'
-import { type AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import { type AgentEntity, type AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import {
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
@@ -27,6 +27,14 @@ export {
   type LocalCliAgentPreset,
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
+
+export function isSelectableAgent(agent: Pick<AgentEntity, 'type' | 'localRuntime'>): boolean {
+  if (agent.type !== 'local') return true
+  const runtime = agent.localRuntime
+  return (
+    !!runtime?.enabled && (!runtime.presetId || LOCAL_AGENT_PRESETS.some((preset) => preset.id === runtime.presetId))
+  )
+}
 
 export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {
   return LOCAL_AGENT_PRESETS.find(
@@ -349,6 +357,8 @@ export const LocalAgentInstallResultSchema = z.discriminatedUnion('ok', [
       'unsupported',
       'missing_runtime',
       'managed_runtime',
+      'package_resolution',
+      'incompatible_runtime',
       'failed',
       'not_detected',
       'stopping'
@@ -375,10 +385,13 @@ export const LocalAgentUninstallResultSchema = z.discriminatedUnion('ok', [
 export type LocalAgentUninstallResult = z.infer<typeof LocalAgentUninstallResultSchema>
 
 export const LocalAgentPlanEntrySchema = z.object({
+  id: z.string().optional(),
   content: z.string(),
-  priority: z.enum(['high', 'medium', 'low']),
-  status: z.enum(['pending', 'in_progress', 'completed'])
+  priority: z.enum(['high', 'medium', 'low']).optional(),
+  status: z.enum(['pending', 'in_progress', 'completed', 'error']),
+  activeForm: z.string().optional()
 })
+export type LocalAgentPlanEntry = z.infer<typeof LocalAgentPlanEntrySchema>
 
 export const LocalAgentPlanSchema = z.object({
   entries: z.array(LocalAgentPlanEntrySchema).optional(),

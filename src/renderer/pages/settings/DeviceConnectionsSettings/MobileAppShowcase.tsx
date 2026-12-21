@@ -2,9 +2,9 @@ import { useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import mobileAgent from '@renderer/assets/images/deviceConnections/mobile-agent.png'
-import mobileChat from '@renderer/assets/images/deviceConnections/mobile-chat.png'
-import mobileImage from '@renderer/assets/images/deviceConnections/mobile-image.png'
+import mobileAgent from '@renderer/assets/images/deviceConnections/mobile-agent.webp'
+import mobileChat from '@renderer/assets/images/deviceConnections/mobile-chat.webp'
+import mobileImage from '@renderer/assets/images/deviceConnections/mobile-image.webp'
 import scanEn from '@renderer/assets/images/deviceConnections/scan-en.webp'
 import scanZh from '@renderer/assets/images/deviceConnections/scan-zh.webp'
 import { cn } from '@renderer/utils/style'
@@ -15,7 +15,7 @@ const SLIDES = [
   { image: mobileImage, title: 'deviceConnections.showcase.image' }
 ] as const
 
-export function MobileAppShowcase({ isScanning }: { isScanning: boolean }) {
+export function MobileAppShowcase({ isScanning, className }: { isScanning: boolean; className?: string }) {
   const { t, i18n } = useTranslation()
   const [selected, setSelected] = useState(0)
   const [isHovered, setIsHovered] = useState(false)
@@ -31,7 +31,7 @@ export function MobileAppShowcase({ isScanning }: { isScanning: boolean }) {
   if (isScanning)
     return (
       <img
-        className="mx-auto w-full max-w-51 rounded-3xl border border-border"
+        className={cn('mx-auto w-full max-w-72 rounded-3xl border border-border', className)}
         width={828}
         height={1800}
         src={i18n?.language?.startsWith('zh') ? scanZh : scanEn}
@@ -47,7 +47,7 @@ export function MobileAppShowcase({ isScanning }: { isScanning: boolean }) {
       onMouseLeave={() => setIsHovered(false)}
       onFocus={() => setIsFocused(true)}
       onBlur={() => setIsFocused(false)}
-      className="relative mx-auto aspect-[828/1800] w-full max-w-51 min-w-0 rounded-3xl">
+      className={cn('relative mx-auto aspect-[828/1800] w-full max-w-72 min-w-0 rounded-3xl', className)}>
       <div className="absolute inset-0" aria-live="off">
         {SLIDES.map((slide, index) => (
           <img

@@ -3,7 +3,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
-import { useOptionalQuickPanel } from '@renderer/components/QuickPanel'
+import { useOptionalQuickPanelSession } from '@renderer/components/QuickPanel'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useIsActiveTab } from '@renderer/hooks/tab'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
@@ -35,14 +35,15 @@ export function useScreenshotChat({
 }) {
   const { t } = useTranslation()
   const isActiveTab = useIsActiveTab()
-  const closeQuickPanel = useOptionalQuickPanel()?.close
+  const getQuickPanel = useOptionalQuickPanelSession()?.getSnapshot
+  const closeQuickPanel = useCallback(() => getQuickPanel?.().close('screenshot'), [getQuickPanel])
   const [enabled] = usePreference('feature.screenshot.enabled')
   const target = useMemo(
     () => JSON.stringify([scopeKey, editingId, active, isActiveTab, crypto.randomUUID()]),
     [scopeKey, editingId, active, isActiveTab]
   )
   const startScreenshot = useCallback(() => {
-    closeQuickPanel?.('screenshot')
+    closeQuickPanel()
     void ipcApi.request('chat.screenshot.capture').catch((error) => {
       logger.error('Failed to start screenshot capture', error)
       toast.error(t('common.error'))
@@ -91,7 +92,7 @@ export function useScreenshotChat({
         if (blob.type !== 'image/png' || blob.size !== size || !current.actionsRef.current.appendText(text)) {
           return report(false)
         }
-        current.closeQuickPanel?.('screenshot')
+        current.closeQuickPanel()
         current.setFiles((previous) => [
           ...previous,
           {

@@ -4,6 +4,7 @@ import { DbService } from '@data/db/DbService'
 import { PreferenceService } from '@data/PreferenceService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { ArtifactBackfillService } from '@main/ai/agents/ArtifactBackfillService'
 import { AgentDelegationService } from '@main/ai/agentSession/AgentDelegationService'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
@@ -17,10 +18,12 @@ import { AsrInferenceService } from '@main/ai/localModel'
 import { EmbeddingInferenceService } from '@main/ai/localModel'
 import { LocalModelService } from '@main/ai/localModel'
 import { OcrInferenceService } from '@main/ai/localModel'
+import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
 import { LocalAgentMcpBridgeService } from '@main/ai/mcp/LocalAgentMcpBridgeService'
 import { McpAppViewService } from '@main/ai/mcp/McpAppViewService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
+import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { ClaudeCodeTraceBridgeService, NodeTraceService, TraceStorageService } from '@main/ai/observability'
 import {
   ClaudeCodeBinaryService,
@@ -87,6 +90,7 @@ import { OpenClawService } from '@main/services/OpenClawService'
 import { OvmsManager } from '@main/services/OvmsManager'
 import { PdfTranslationService } from '@main/services/PdfTranslationService'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { ProcessManager } from '@main/services/process'
 import { ProtocolService } from '@main/services/protocol/ProtocolService'
 import { ProviderRegistryUpdaterService } from '@main/services/ProviderRegistryUpdaterService'
 import { ProxyService } from '@main/services/proxy/ProxyService'
@@ -102,6 +106,7 @@ import { SelectionService } from '@main/services/selection/SelectionService'
 import { ShortcutService } from '@main/services/ShortcutService'
 import { StorageMonitorService } from '@main/services/StorageMonitorService'
 import { SubWindowService } from '@main/services/SubWindowService'
+import { TerminalService } from '@main/services/terminal/TerminalService'
 import { ThemeService } from '@main/services/ThemeService'
 import { TrashService } from '@main/services/trash'
 import { TrayService } from '@main/services/TrayService'
@@ -139,6 +144,8 @@ export const services = {
   MainNetworkDevtoolsService,
   WindowManager,
   UtilityProcessManager,
+  TerminalService,
+  AgentWorkspaceStorageService,
   DbService,
   ArtifactBackfillService,
   CacheService,
@@ -175,6 +182,7 @@ export const services = {
   FileObservationService,
   FileProcessingService,
   PowerService,
+  ProcessManager,
   RuntimeActivityService,
   RuntimeQuitConfirmationService,
   SelectionService,
@@ -208,6 +216,8 @@ export const services = {
   OfficialAnnouncementService,
   QuickAssistantService,
   McpRuntimeService,
+  McpTaskService,
+  McpEventSubscriptionService,
   McpCatalogService,
   McpAppViewService,
   BinaryManager,

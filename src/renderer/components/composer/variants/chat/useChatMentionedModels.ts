@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
-import type { ThinkingOption } from '@renderer/types/reasoning'
 import type { Model } from '@shared/data/types/model'
 
 interface UseMentionedModelSelectorParams {
@@ -17,13 +16,13 @@ interface UseMentionedModelSelectorParams {
   setMentionedModels: (models: Model[]) => void
   preserveExplicitSelectionOnRuntimeChange?: boolean
   /** Applies a single model to the assistant (the composer's `handleModelSelect`). */
-  onModelSelect: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void
+  onModelSelect: (model: Model | undefined) => void
 }
 
 interface UseMentionedModelSelectorResult {
   mentionedModelSelectorValue: Model[]
   mentionedModelMultiSelectMode: boolean
-  handleMentionedModelsSelect: (models: Model[], options?: { reasoningEffort?: ThinkingOption }) => void
+  handleMentionedModelsSelect: (models: Model[]) => void
   handleMentionedModelMultiSelectModeChange: (enabled: boolean) => void
   handleMentionedModelSelectorRestore: () => void
   restoreMentionedModelDraft: (models: Model[], multiSelectMode: boolean) => void
@@ -131,7 +130,7 @@ export function useChatMentionedModels({
   ])
 
   const handleMentionedModelsSelect = useCallback(
-    (nextModels: Model[], options?: { reasoningEffort?: ThinkingOption }) => {
+    (nextModels: Model[]) => {
       explicitSelectionScopeRef.current = `${topicId}:${selectedAssistantId ?? 'no-assistant'}`
       setMentionedModelSelectorValue(nextModels)
       if (mentionedModelMultiSelectModeRef.current) {
@@ -141,7 +140,7 @@ export function useChatMentionedModels({
 
       setMentionedModels(nextModels)
       const [nextModel] = nextModels
-      if (nextModel) onModelSelect(nextModel, options?.reasoningEffort)
+      if (nextModel) onModelSelect(nextModel)
     },
     [onModelSelect, setMentionedModels, topicId, selectedAssistantId]
   )
