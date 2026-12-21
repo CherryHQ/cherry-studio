@@ -18,6 +18,7 @@ import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from 
 import { isDev, isLinux, isMac, isPortable, isWin } from '@main/core/platform'
 import { bootConfigService } from '@main/data/bootConfig'
 
+import { relaunchOnLinux } from './linuxRelaunch'
 import type { ServiceRegistry } from './serviceRegistry'
 
 const logger = loggerService.withContext('Lifecycle')
@@ -436,6 +437,14 @@ export class Application {
       return
     }
 
+    this.scheduleRelaunch(options)
+    app.exit(0)
+  }
+
+  /** Updaters schedule a restart before requesting their own graceful quit. */
+  public scheduleRelaunch(options?: Electron.RelaunchOptions): void {
+    if (isLinux && app.isPackaged && !isDev && !process.env.APPIMAGE && relaunchOnLinux(options)) return
+
     // Platform-specific fixes
     if (isLinux && process.env.APPIMAGE) {
       options = options || {}
@@ -451,7 +460,6 @@ export class Application {
     }
 
     app.relaunch(options)
-    app.exit(0)
   }
 
   /**

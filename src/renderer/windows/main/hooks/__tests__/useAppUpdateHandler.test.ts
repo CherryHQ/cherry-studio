@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   loggerError: vi.fn(),
   notificationSend: vi.fn(),
   popupConfirm: vi.fn(),
+  popupError: vi.fn(),
   popupInfo: vi.fn(),
   toastSuccess: vi.fn(),
   updateAppUpdateState: vi.fn(),
@@ -48,7 +49,7 @@ vi.mock('@renderer/services/notification', () => ({
 }))
 
 vi.mock('@renderer/services/popup', () => ({
-  popup: { confirm: mocks.popupConfirm, info: mocks.popupInfo }
+  popup: { error: mocks.popupError, confirm: mocks.popupConfirm, info: mocks.popupInfo }
 }))
 
 vi.mock('@renderer/services/toast', () => ({
@@ -96,6 +97,44 @@ function emit<E extends keyof AppEventSchemas>(event: E, payload: AppEventSchema
 }
 
 describe('useAppUpdateHandler', () => {
+  it('shows installation details after a background download and preserves retry state', () => {
+    renderHook(() => useAppUpdateHandler())
+    emit('app.updater.error', {
+      stage: 'install',
+      message: 'Command pkexec exited with code 127: pkexec must be setuid root'
+    })
+    expect(mocks.popupError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'update.installErrorTitle',
+        content: expect.stringContaining('pkexec must be setuid root')
+      })
+    )
+    const state = mocks.updateAppUpdateState.mock.calls.at(-1)?.[0]
+    for (const key of ['downloaded', 'available', 'info']) expect(state).not.toHaveProperty(key)
+  })
+  it.each([
+    ['dpkg: cannot configure <package>', 'cannot configure <package>'],
+    [undefined, 'EINSTALL'],
+    ['<body>private</body>', 'settings.about.updateError']
+  ] as const)('handles installation diagnostics with message %s', (message, detail) => {
+    renderHook(() => useAppUpdateHandler())
+    act(() => mocks.handlers.get('app.updater.error')?.({ stage: 'install', message, code: 'EINSTALL' }))
+    expect(mocks.popupError).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining(detail) }))
+  })
+  it('hides HTTP response bodies during installation', () => {
+    renderHook(() => useAppUpdateHandler())
+    emit('app.updater.error', { stage: 'install', message: 'HttpError: 503\n<html>private body</html>' })
+    expect(mocks.popupError).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.not.stringContaining('private body') })
+    )
+  })
+  it.each(['check', 'download'] as const)('keeps background %s failures silent', (stage) => {
+    renderHook(() => useAppUpdateHandler())
+    emit('app.updater.error', { stage, message: 'offline' })
+    expect(mocks.popupError).not.toHaveBeenCalled()
+    expect(mocks.popupInfo).not.toHaveBeenCalled()
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.handlers.clear()

@@ -32,7 +32,7 @@ vi.mock('@logger', () => ({
   }
 }))
 
-vi.mock('@main/core/platform', () => ({ isWin: false }))
+vi.mock('@main/core/platform', () => ({ isLinux: false, isWin: false }))
 
 vi.mock('@main/services/RegionService', () => ({
   regionService: { getCountry: vi.fn(async () => 'US') }
@@ -44,6 +44,7 @@ vi.mock('@main/utils/systemInfo', () => ({
 }))
 
 vi.mock('electron', () => ({
+  autoUpdater: { removeListener: vi.fn() },
   app: {
     isPackaged: true,
     getVersion: vi.fn(() => '1.0.0'),

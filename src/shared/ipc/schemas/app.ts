@@ -151,7 +151,7 @@ export type AppQuitConfirmationEndedPayload = { requestId: string }
 export type AppEventSchemas = {
   'app.quit_confirmation.requested': AppQuitConfirmationRequestPayload
   'app.quit_confirmation.ended': AppQuitConfirmationEndedPayload
-  'app.updater.error': Error
+  'app.updater.error': { message: string; code?: string; stage?: 'check' | 'download' | 'install' }
   'app.updater.available': UpdateInfo
   'app.edition_changed': AppEdition
   'app.updater.not_available': AppUpdaterNotAvailablePayload
