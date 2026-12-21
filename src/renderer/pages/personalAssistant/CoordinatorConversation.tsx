@@ -8,17 +8,14 @@ import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLay
 import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
 import ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
-import { DefaultModelSelector } from '@renderer/components/DefaultModelSelector'
+import { ConversationTopBarPortalHost } from '@renderer/components/chat/shell/ConversationTopBarPortal'
+import { NavbarHeader } from '@renderer/components/Navbar'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
-import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
-import { useModelById } from '@renderer/hooks/useModel'
-import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
-import { toast } from '@renderer/services/toast'
 import type { PersonalAssistantBinding, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
-import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId } from '@shared/data/types/model'
 
 import CoordinatorTimeline from './CoordinatorTimeline'
 import { usePersonalAssistantApprovals } from './PersonalAssistantApprovals'
@@ -28,35 +25,6 @@ import { ProjectScopePicker, ProjectSettings } from './ProjectSettings'
 import { useProjectScopes, workspaceLabel } from './useProjectScopes'
 import { WorkDetails, workStatusKeys } from './WorkCard'
 import { workReferences } from './workReference'
-
-function CoordinatorModelSelector({
-  modelId,
-  onSelect
-}: {
-  modelId: UniqueModelId | null
-  onSelect: (modelId: UniqueModelId) => Promise<void>
-}) {
-  const { t } = useTranslation()
-  const { model } = useModelById(modelId)
-  const { providers } = useProviders()
-  const filter = useAgentModelFilter('pi-durable')
-  return (
-    <div className="flex min-w-0 items-center gap-1.5">
-      <DefaultModelSelector
-        model={model}
-        providers={providers}
-        filter={filter}
-        placeholder={t('personal_assistant.select_model')}
-        includeAgentOnlyModels
-        className="max-w-60 rounded-full border-transparent bg-transparent"
-        onSelect={(next) => {
-          if (next) void onSelect(next.id).catch(() => toast.error(t('personal_assistant.model.failed')))
-        }}
-      />
-      <span className="truncate text-xs text-muted-foreground">{t('personal_assistant.model.all')}</span>
-    </div>
-  )
-}
 
 interface CoordinatorConversationProps {
   binding: PersonalAssistantBinding
@@ -256,9 +224,9 @@ export function CoordinatorConversation({
     )
   }
   const topBar = !isProject ? (
-    <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
-      <h1 className="truncate text-sm font-medium">{t('title.personal_assistant')}</h1>
-      <div className="flex min-w-0 items-center gap-1">
+    <NavbarHeader className="min-w-0 gap-2">
+      <ConversationTopBarPortalHost className="ml-0">
+        <h1 className="truncate text-sm font-medium">{t('title.personal_assistant')}</h1>
         <ProjectScopePicker
           projects={projects}
           workspaceId={workspaceId}
@@ -267,6 +235,8 @@ export function CoordinatorConversation({
             setSubmissionError(undefined)
           }}
         />
+      </ConversationTopBarPortalHost>
+      <div data-navbar-right-occupant className="flex shrink-0 items-center gap-0.5">
         <ProjectSettings
           open={settingsOpen}
           onOpenChange={setSettingsOpen}
@@ -305,7 +275,7 @@ export function CoordinatorConversation({
           </Popover>
         ) : null}
       </div>
-    </header>
+    </NavbarHeader>
   ) : null
   const main = empty ? (
     <ConversationGreeting
@@ -314,6 +284,7 @@ export function CoordinatorConversation({
     />
   ) : (
     <CoordinatorTimeline
+      agent={agent}
       sessionId={binding.mainSessionId}
       conversation={data}
       approvals={approvals}
@@ -332,10 +303,15 @@ export function CoordinatorConversation({
       ) : null}
       <PersonalAssistantComposer
         onSubmit={submit}
-        leftControls={<CoordinatorModelSelector modelId={modelId} onSelect={setSharedModel} />}
+        agentId={agentId}
+        sessionId={binding.mainSessionId}
+        entries={data.entries}
+        modelId={modelId}
+        onSelect={setSharedModel}
         disabled={continuationPending || !modelId || !!blocked}
-        focusKey={selected ? selected.workRef + selected.revision : undefined}
-        workspaceId={!isProject && data.schedulingEnabled === true && !selected && !blocked ? workspaceId : undefined}
+        focusKey={selected ? JSON.stringify([selected.workRef, selected.revision]) : undefined}
+        workspaceId={effectiveWorkspaceId}
+        canLinkWorkspaceFile={!isProject && data.schedulingEnabled === true && !selected && !blocked}
         topContent={
           <>
             {!modelId ? (

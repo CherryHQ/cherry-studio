@@ -86,6 +86,7 @@ async function openPage({
   configPreview?: Promise<AgentConfigChangePreview>
 } = {}) {
   MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::chat')
+  MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
   MockDataApiUtils.resetMocks()
   MockDataApiUtils.setCustomResponse('/pa/scopes/ensure', 'POST', { agentId: 'pa', mainSessionId: 'root' })
   const conversation = { entries, work }
@@ -727,3 +728,117 @@ it('opens the exact work named in a revision approval for two same-name, same-ve
   expect(within(dialog).getByText('#abc123ef')).toBeVisible()
   expect(send).not.toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', expect.anything())
 })
+
+it('copies and reads one public reply across a button with the recorded author and model', async () => {
+  const user = userEvent.setup()
+  const write = vi.spyOn(navigator.clipboard, 'writeText')
+  const speak = vi.spyOn(await import('@renderer/services/voice/manualPlayback'), 'readTextAloud').mockResolvedValue()
+  const save = vi.spyOn(await import('@renderer/services/ExportService'), 'exportMessageToNotes').mockResolvedValue()
+  const answer: AssistantEntry = {
+    id: 'intro',
+    kind: 'answer',
+    replyGroupId: 'intro',
+    text: 'Before',
+    attachments: [],
+    createdAt: 10,
+    messageSnapshot: {
+      id: 'pa',
+      name: 'Earlier coordinator',
+      model: { id: 'retired', name: 'Previous model', provider: 'p' }
+    }
+  }
+  await openPage({
+    work: [],
+    entries: [
+      answer,
+      {
+        ...answer,
+        id: 'choice',
+        text: '',
+        genUi: { elements: [{ id: 'go', type: 'Button', props: { label: 'Continue', message: 'send this' } }] }
+      },
+      { ...answer, id: 'end', text: 'After' }
+    ]
+  })
+  const log = await screen.findByRole('log')
+  expect(log).toHaveTextContent(/Earlier coordinator.*Previous model.*Before.*Continue.*After/)
+  const row = within(log)
+  expect(row.getByText('Earlier coordinator')).toBeVisible()
+  expect(row.queryByText('Agent model')).not.toBeInTheDocument()
+  await user.click(row.getByRole('button', { name: en['common.copy'] }))
+  await waitFor(() => expect(write).toHaveBeenCalledWith('Before\n\nAfter'))
+  await user.click(row.getByRole('button', { name: en['chat.message.read_aloud.label'] }))
+  await waitFor(() => expect(speak).toHaveBeenCalledWith(expect.objectContaining({ text: 'Before\n\nAfter' })))
+  await user.click(row.getByRole('button', { name: en['notes.save'] }))
+  await waitFor(() => expect(save).toHaveBeenCalled())
+  expect(save.mock.calls[0][1]).toMatch(/Before\s+After/)
+  expect(save.mock.calls[0][1]).not.toContain('send this')
+  expect(row.queryByRole('button', { name: en['common.regenerate'] })).not.toBeInTheDocument()
+  expect(row.queryByRole('button', { name: en['common.delete'] })).not.toBeInTheDocument()
+})
+
+it('keeps separate copy targets for replies split by work, different groups and legacy entries', async ({
+  onTestFinished
+}) => {
+  const edition = __APP_EDITION__
+  vi.stubGlobal('__APP_EDITION__', 'cn')
+  onTestFinished(() => {
+    vi.stubGlobal('__APP_EDITION__', edition)
+  })
+  const user = userEvent.setup()
+  const write = vi.spyOn(navigator.clipboard, 'writeText')
+  const answer: AssistantEntry = {
+    id: 'intro',
+    kind: 'answer',
+    replyGroupId: 'intro',
+    text: 'Before',
+    attachments: [],
+    createdAt: 100
+  }
+  await openPage({
+    entries: [
+      answer,
+      { ...answer, id: 'after', text: 'After', createdAt: 600 },
+      { ...answer, id: 'next', text: 'Next reply', replyGroupId: 'next', createdAt: 700 },
+      { ...answer, id: 'old', text: 'Old reply', replyGroupId: undefined, createdAt: 800 },
+      { ...answer, id: 'older', text: 'Older reply', replyGroupId: undefined, createdAt: 900 },
+      { id: 'reminder', kind: 'notice', text: 'Due today', attachments: [], createdAt: 1000 }
+    ],
+    work: [makeWork('first', 1)]
+  })
+  const log = await screen.findByRole('log')
+  expect(log).toHaveTextContent(/Before.*Weekly report.*After.*Next reply.*Old reply.*Older reply/)
+  const actions = within(log).getAllByRole('button', { name: en['common.copy'] })
+  expect(actions).toHaveLength(6)
+  const notice = within(log).getByText(en['chat.input.ai_disclaimer'])
+  expect(within(log).getByText('Older reply').closest('[data-ui~="chat.message"]')).toContainElement(notice)
+  await user.click(actions[1])
+  await waitFor(() => expect(write).toHaveBeenCalledWith('After'))
+  expect(within(log).queryByText('Agent model')).not.toBeInTheDocument()
+})
+
+it.each(['answer', 'input'] as const)(
+  'refuses an attachment when a later revision replaced the public %s',
+  async (kind) => {
+    const user = userEvent.setup()
+    const file = { fileEntryId: 'old', name: 'Forecast.pdf', mediaType: 'application/pdf' }
+    const entry: AssistantEntry = {
+      id: 'report',
+      kind,
+      text: '',
+      workRef: 'first',
+      revision: 1,
+      attachments: [file],
+      createdAt: 10
+    }
+    const { send, reads } = await openPage({ entries: [entry], work: [] })
+    const preview = await screen.findByRole('button', { name: file.name })
+    const log = within(screen.getByRole('log'))
+    expect(log.queryByRole('button', { name: en['common.copy'] })).not.toBeInTheDocument()
+    expect(log.queryByRole('button', { name: en['chat.message.more'] })).not.toBeInTheDocument()
+    reads['/pa/conversation'] = { entries: [{ ...entry, revision: 2 }], work: [] }
+    await user.click(preview)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(en['personal_assistant.file_unavailable']))
+    expect(send).not.toHaveBeenCalledWith('file.get_physical_path', expect.anything())
+  }
+)

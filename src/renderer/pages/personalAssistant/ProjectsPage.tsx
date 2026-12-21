@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import useSWRMutation from 'swr/mutation'
 
 import { Alert, Button } from '@cherrystudio/ui'
+import { NavbarHeader } from '@renderer/components/Navbar'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { ProjectScope, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
@@ -149,22 +150,22 @@ export default function ProjectsPage() {
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground" data-ui="projects.view">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4">
-        <h1 className="truncate text-sm font-medium">{t('title.projects')}</h1>
-        <ProjectSettings
-          open={manageOpen}
-          onOpenChange={setManageOpen}
-          trigger={
-            <Button variant="outline" size="sm">
-              {t('personal_assistant.projects.manage')}
-            </Button>
-          }
-        />
-      </header>
       <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[13rem_minmax(0,1fr)] md:grid-rows-1">
         <nav
           aria-label={t('title.projects')}
-          className="max-h-48 overflow-y-auto border-b p-2 md:max-h-none md:border-r md:border-b-0">
+          className="max-h-48 overflow-y-auto border-b px-2 pb-2 md:max-h-none md:border-r md:border-b-0">
+          <NavbarHeader className="gap-2 px-1">
+            <h1 className="truncate text-sm font-medium">{t('title.projects')}</h1>
+            <ProjectSettings
+              open={manageOpen}
+              onOpenChange={setManageOpen}
+              trigger={
+                <Button variant="ghost" size="icon-navbar" aria-label={t('personal_assistant.projects.manage')}>
+                  <FolderCog aria-hidden />
+                </Button>
+              }
+            />
+          </NavbarHeader>
           <Button
             size="sm"
             variant="ghost"
@@ -238,7 +239,7 @@ export default function ProjectsPage() {
             </div>
           ) : project && name ? (
             <>
-              <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
+              <NavbarHeader className="min-w-0 flex-none gap-1 max-md:max-h-none max-md:flex-wrap">
                 <h2 className="mr-auto min-w-0 truncate text-sm font-medium">{name}</h2>
                 <span className="text-xs text-muted-foreground">{t(stateKeys[project.state])}</span>
                 <Button asChild size="sm" variant={inConversation ? 'ghost' : 'secondary'}>
@@ -264,12 +265,12 @@ export default function ProjectsPage() {
                   open={editWorkspaceId === project.workspaceId}
                   onOpenChange={(open) => setEditWorkspaceId(open ? project.workspaceId : undefined)}
                   trigger={
-                    <Button size="icon-sm" variant="ghost" aria-label={t('personal_assistant.project.settings')}>
+                    <Button size="icon-navbar" variant="ghost" aria-label={t('personal_assistant.project.settings')}>
                       <FolderCog aria-hidden />
                     </Button>
                   }
                 />
-              </div>
+              </NavbarHeader>
               {project.binding === 'needs_repair' ? (
                 <div className="mx-4 mt-3">
                   <Alert type="warning" message={t('personal_assistant.project.binding_unavailable')} />

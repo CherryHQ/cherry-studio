@@ -280,7 +280,7 @@ it('keeps unavailable scheduling out of an unbound project overview', async () =
 const button = { elements: [{ id: 'go', type: 'Button', props: { label: 'Compare totals', message: 'Compare Q1' } }] }
 
 it('keeps the declared order, opens approved routes and sends a historical button to its original project', async () => {
-  const note = { kind: 'answer', createdAt: 10, text: '', attachments: [] }
+  const note = { kind: 'answer', replyGroupId: 'intro', createdAt: 10, text: '', attachments: [] }
   const report = { fileEntryId: 'report', name: 'Annual.pdf', mediaType: 'application/pdf' }
   const page = await startProjects('/app/personal-assistant', async (req) => {
     if (req.path !== '/pa/conversation') return
@@ -288,6 +288,7 @@ it('keeps the declared order, opens approved routes and sends a historical butto
       entries: [
         { ...note, id: 'intro', text: '**Summary**' },
         { ...note, id: 'chart', createdAt: 30, workspaceId: beta.workspaceId, genUi: button },
+        { ...note, id: 'repeated', createdAt: 20, text: '**Summary**' },
         { ...note, id: 'end', createdAt: 20, text: 'Final figures', attachments: [report] },
         { ...note, id: 'link', navigation: { path: '/settings/provider', query: { id: 'a & b' } } }
       ],
@@ -295,7 +296,7 @@ it('keeps the declared order, opens approved routes and sends a historical butto
     })
   })
   const log = await screen.findByRole('log')
-  expect(log).toHaveTextContent(/Summary.*Compare totals.*Final figures/)
+  expect(log).toHaveTextContent(/Summary\s*Compare totals\s*Summary.*Annual.pdf.*Final figures/)
   expect(within(log).getAllByRole('button', { name: /Annual.pdf/ })).toHaveLength(1)
   const navigate = vi.fn((event: Event) => event.preventDefault())
   window.addEventListener(OPEN_MAIN_ROUTE_EVENT, navigate, { once: true })

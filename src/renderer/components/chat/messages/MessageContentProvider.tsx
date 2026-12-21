@@ -6,7 +6,14 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageActivityState } from './hooks/useMessageActivityState'
 import { MessageListProvider } from './MessageListProvider'
-import type { MessageListActions, MessageListItem, MessageListProviderValue, MessageRenderConfig } from './types'
+import type {
+  MessageListActions,
+  MessageListItem,
+  MessageListMeta,
+  MessageListProviderValue,
+  MessageMenuConfig,
+  MessageRenderConfig
+} from './types'
 import { defaultMessageRenderConfig } from './types'
 
 const EMPTY_MESSAGE_ACTIONS: MessageListActions = {}
@@ -18,6 +25,8 @@ interface MessageContentProviderProps {
   topic?: Topic
   renderConfig?: Partial<MessageRenderConfig>
   actions?: MessageListActions
+  meta?: Omit<MessageListMeta, 'selectionLayer'>
+  menuConfig?: MessageMenuConfig
 }
 
 function createFallbackTopic(messages: MessageListItem[]): Topic {
@@ -41,6 +50,8 @@ export function MessageContentProvider({
   children,
   topic,
   renderConfig,
+  menuConfig,
+  meta,
   actions
 }: MessageContentProviderProps) {
   const resolvedActions = actions ?? EMPTY_MESSAGE_ACTIONS
@@ -66,6 +77,7 @@ export function MessageContentProvider({
         loadOlderDelayMs: 0,
         loadingResetDelayMs: 0,
         renderConfig: mergedRenderConfig,
+        menuConfig,
         selection: {
           enabled: false,
           isMultiSelectMode: false,
@@ -76,10 +88,11 @@ export function MessageContentProvider({
       },
       actions: resolvedActions,
       meta: {
+        ...meta,
         selectionLayer: false
       }
     }),
-    [mergedRenderConfig, messageActivity, messages, partsByMessageId, resolvedActions, resolvedTopic]
+    [mergedRenderConfig, menuConfig, meta, messageActivity, messages, partsByMessageId, resolvedActions, resolvedTopic]
   )
 
   return <MessageListProvider value={value}>{children}</MessageListProvider>

@@ -3,10 +3,12 @@ import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@cherrystudio/ui'
+import MessageAttachments from '@renderer/components/chat/messages/frame/MessageAttachments'
 import { useOpenFilePreviewTab } from '@renderer/components/FilePreview'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { getFileExtension } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import type { AssistantEntry, WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 
@@ -47,7 +49,13 @@ async function currentAttachments(source: AttachmentSource, workspaceId?: string
       workspaceId === undefined
         ? await dataApiService.get('/pa/conversation')
         : await dataApiService.get('/pa/conversation', { query: { coordinatorWorkspaceId: workspaceId } })
-    return current.entries.find((entry) => entry.id === source.id)?.attachments
+    return current.entries.find(
+      (entry) =>
+        entry.id === source.id &&
+        entry.workspaceId === source.workspaceId &&
+        entry.workRef === source.workRef &&
+        entry.revision === source.revision
+    )?.attachments
   }
   const path = `/pa/works/${encodeURIComponent(source.workRef)}` as const
   const current =
@@ -72,7 +80,7 @@ export function AttachmentButtons({ source, artifactScope }: { source: Attachmen
     return () => {
       scope.current = {}
     }
-  }, [artifactScope, revision, sourceId])
+  }, [artifactScope, revision, sourceId, source.workspaceId, source.workRef])
   const open = async (file: WorkArtifact) => {
     const requestScope = scope.current
     try {
@@ -92,11 +100,20 @@ export function AttachmentButtons({ source, artifactScope }: { source: Attachmen
     <ul className="flex flex-wrap gap-2" aria-label={t('personal_assistant.attachments')}>
       {files.map((file) => (
         <li key={file.position ?? file.fileEntryId} className="min-w-0 max-w-full">
-          <Button variant="outline" size="sm" className="max-w-full font-normal" onClick={() => void open(file)}>
-            <FileText aria-hidden />
-            {file.position ? <span className="font-mono text-muted-foreground">#{file.position}</span> : null}
-            <span className="truncate">{file.name}</span>
-          </Button>
+          {'kind' in source ? (
+            <MessageAttachments
+              name={file.name}
+              namePrefix={file.position ? `#${file.position}` : undefined}
+              ext={getFileExtension(file.name)}
+              onPreview={() => void open(file)}
+            />
+          ) : (
+            <Button variant="outline" size="sm" className="max-w-full font-normal" onClick={() => void open(file)}>
+              <FileText aria-hidden />
+              {file.position ? <span className="font-mono text-muted-foreground">#{file.position}</span> : null}
+              <span className="truncate">{file.name}</span>
+            </Button>
+          )}
         </li>
       ))}
     </ul>

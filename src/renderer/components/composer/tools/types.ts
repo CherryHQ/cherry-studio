@@ -19,7 +19,7 @@ import type { ComposerToolContextValue } from './ComposerToolProvider'
 
 export { TopicType }
 
-export type ComposerToolScope = TopicType | 'quick-assistant' | 'painting'
+export type ComposerToolScope = TopicType | 'quick-assistant' | 'painting' | 'personal-assistant'
 
 export interface ComposerToolScopeConfig {
   enableQuickPanel?: boolean

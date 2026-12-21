@@ -1,3 +1,5 @@
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -6,11 +8,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import enUs from '@renderer/i18n/locales/en-us.json'
+import { voiceTargetManager } from '@renderer/services/voice'
 import type { FileMetadata } from '@renderer/types/file'
 import { FILE_TYPE } from '@shared/types/file'
 
 import PersonalAssistantComposer from '../PersonalAssistantComposer'
 
+vi.unmock('@cherrystudio/ui')
+
+const context = {
+  sessionId: 'coordinator',
+  canLinkWorkspaceFile: true,
+  agentId: 'agent',
+  entries: [],
+  modelId: 'p::chat',
+  onSelect: async () => {}
+} as const
 const inputLabel = enUs['personal_assistant.input.placeholder']
 const template = '/tmp/template/report.txt'
 const unrelated = '/tmp/unrelated/report.txt'
@@ -81,7 +94,7 @@ function installFileBridge(
       ipcApi: { ...window.api.ipcApi, request }
     }
   })
-  return { request, write }
+  return { request, write, select }
 }
 
 async function getRichInput(user: ReturnType<typeof userEvent.setup>) {
@@ -99,6 +112,14 @@ const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundin
 
 beforeEach(async () => {
   await i18n.changeLanguage('en-US')
+  MockCacheUtils.resetMocks()
+  mockUseQuery.mockImplementation((path) => ({
+    data: path === '/models/p::chat' ? { id: 'p::chat', name: 'Chat', providerId: 'p', capabilities: [] } : undefined,
+    isLoading: false,
+    isRefreshing: false,
+    refetch: vi.fn(),
+    mutate: vi.fn()
+  }))
   MockUsePreferenceUtils.resetMocks()
   MockUsePreferenceUtils.setPreferenceValue('chat.message.font_size', 14)
   MockUsePreferenceUtils.setPreferenceValue('chat.input.send_message_shortcut', ['Enter'])
@@ -121,11 +142,134 @@ afterEach(() => {
 })
 
 describe('PersonalAssistantComposer', () => {
+  it('isolates unsent text, uploads and recalled user inputs by coordinator session', async () => {
+    const user = userEvent.setup()
+    installFileBridge([template])
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const composer = (sessionId: string) => (
+      <PersonalAssistantComposer
+        {...context}
+        sessionId={sessionId}
+        entries={[
+          { id: '1', kind: 'input', text: 'Earlier ' + sessionId, createdAt: 1, attachments: [] },
+          { id: '2', kind: 'answer', text: 'Private reply', createdAt: 2, attachments: [] }
+        ]}
+        onSubmit={onSubmit}
+      />
+    )
+    const view = render(composer('alpha'), { wrapper: QuickPanelProvider })
+    const first = await getRichInput(user)
+    act(() => first.focus())
+    await user.paste('Pending alpha')
+    await user.click(screen.getByRole('button', { name: 'Upload attachment' }))
+    await screen.findByText('report.txt')
+
+    view.rerender(composer('beta'))
+    const second = await getRichInput(user)
+    expect(second).not.toHaveTextContent('Pending alpha')
+    expect(screen.queryByText('report.txt')).not.toBeInTheDocument()
+    act(() => second.focus())
+    await user.keyboard('{ArrowUp}')
+    expect(second).toHaveTextContent('Earlier beta')
+
+    view.rerender(composer('alpha'))
+    const restored = await getRichInput(user)
+    expect(restored).toHaveTextContent('Pending alpha')
+    expect(screen.getByText('report.txt')).toBeInTheDocument()
+    act(() => restored.focus())
+    await user.keyboard('{Control>}a{/Control}{ArrowUp}')
+    expect(restored).toHaveTextContent('Earlier alpha')
+    expect(screen.queryByText('report.txt')).not.toBeInTheDocument()
+    await user.keyboard('{ArrowDown}')
+    expect(restored).toHaveTextContent('Pending alpha')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledExactlyOnceWith([
+        { type: 'text', text: expect.stringMatching(/^Pending alpha *$/) },
+        { type: 'file', fileEntryId: templateId }
+      ])
+    )
+  })
+
+  it('keeps a global draft when visiting an unrelated work link without typing', async () => {
+    const user = userEvent.setup()
+    installFileBridge([template])
+    const show = (focusKey?: string) =>
+      render(<PersonalAssistantComposer {...context} focusKey={focusKey} onSubmit={vi.fn()} />, {
+        wrapper: QuickPanelProvider
+      })
+    const global = show()
+    const editor = await getRichInput(user)
+    act(() => editor.focus())
+    await user.paste('Unsent report')
+    await user.click(screen.getByRole('button', { name: 'Upload attachment' }))
+    await screen.findByText('report.txt')
+    global.unmount()
+    const link = show('other-work')
+    expect(await getRichInput(user)).not.toHaveTextContent('Unsent report')
+    expect(screen.queryByText('report.txt')).not.toBeInTheDocument()
+    link.rerender(<PersonalAssistantComposer {...context} onSubmit={vi.fn()} />)
+    link.unmount()
+    show()
+    expect(await getRichInput(user)).toHaveTextContent('Unsent report')
+    expect(screen.getByText('report.txt')).toBeInTheDocument()
+  })
+
+  it('rejects a late transcript after switching coordinators and inserts dictation into the active draft', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const view = render(<PersonalAssistantComposer {...context} onSubmit={onSubmit} />, { wrapper: QuickPanelProvider })
+    const first = await getRichInput(user)
+    act(() => first.focus())
+    const captured = voiceTargetManager.captureCurrent()
+    expect(captured?.sourceEntityId).toBe(context.sessionId)
+    view.rerender(<PersonalAssistantComposer {...context} sessionId="project" onSubmit={onSubmit} />)
+    const next = await getRichInput(user)
+    act(() => next.focus())
+    const current = voiceTargetManager.captureCurrent()
+    expect(current?.sourceEntityId).toBe('project')
+    act(() => {
+      expect(voiceTargetManager.insert(captured!, 'late transcript')).toBe('unavailable')
+      expect(voiceTargetManager.insert(current!, 'new transcript')).toBe('inserted')
+    })
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'new transcript' }]))
+  })
+
+  it('holds submission while the file picker is open and allows a retry after a picker error', async () => {
+    const user = userEvent.setup()
+    const { select } = installFileBridge([template])
+    const pending = Promise.withResolvers<FileMetadata[]>()
+    select.mockReturnValueOnce(pending.promise)
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    render(<PersonalAssistantComposer {...context} onSubmit={onSubmit} />, { wrapper: QuickPanelProvider })
+    const input = await getRichInput(user)
+    act(() => input.focus())
+    await user.paste('Pending upload')
+    const upload = screen.getByRole('button', { name: 'Upload attachment' })
+    await user.click(upload)
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    expect(onSubmit).not.toHaveBeenCalled()
+    await act(async () => pending.reject(new Error('dialog closed')))
+    expect(input).toHaveTextContent('Pending upload')
+    await user.click(upload)
+    await screen.findByText('report.txt')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledExactlyOnceWith([
+        { type: 'text', text: expect.stringMatching(/^Pending upload *$/) },
+        { type: 'file', fileEntryId: templateId }
+      ])
+    )
+  })
+
   it('sends both same-name files by their managed IDs and omits a removed dropped file', async () => {
     const user = userEvent.setup()
     const { request } = installFileBridge()
     const onSubmit = vi.fn().mockResolvedValue(true)
-    render(<PersonalAssistantComposer onSubmit={onSubmit} focusKey="selected-work" />, { wrapper: QuickPanelProvider })
+    render(<PersonalAssistantComposer {...context} onSubmit={onSubmit} focusKey="selected-work" />, {
+      wrapper: QuickPanelProvider
+    })
     const input = await getRichInput(user)
     act(() => input.focus())
     await user.paste('Compare both reports')
@@ -176,13 +320,13 @@ describe('PersonalAssistantComposer', () => {
       .mockResolvedValueOnce(live)
     const { request } = installFileBridge([template], pick)
     const onSubmit = vi.fn().mockResolvedValue(true)
-    const view = render(<PersonalAssistantComposer onSubmit={onSubmit} workspaceId="first" />, {
+    const view = render(<PersonalAssistantComposer {...context} onSubmit={onSubmit} workspaceId="first" />, {
       wrapper: QuickPanelProvider
     })
     await getRichInput(user)
     const link = () => user.click(screen.getByRole('button', { name: 'Link workspace file' }))
     await link()
-    view.rerender(<PersonalAssistantComposer onSubmit={onSubmit} workspaceId="second" />)
+    view.rerender(<PersonalAssistantComposer {...context} onSubmit={onSubmit} workspaceId="second" />)
     await act(async () => late.resolve({ id: crypto.randomUUID(), filename: 'stale.txt' }))
     expect(screen.queryByText('stale.txt')).not.toBeInTheDocument()
 
@@ -216,7 +360,9 @@ describe('PersonalAssistantComposer', () => {
     const workspaceFile = { id: crypto.randomUUID(), filename: 'register.txt' }
     installFileBridge([template], async () => workspaceFile)
     const onSubmit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-    render(<PersonalAssistantComposer onSubmit={onSubmit} workspaceId="project" />, { wrapper: QuickPanelProvider })
+    render(<PersonalAssistantComposer {...context} onSubmit={onSubmit} workspaceId="project" />, {
+      wrapper: QuickPanelProvider
+    })
     const input = await getRichInput(user)
     const followUp = screen.getByRole('button', { name: 'Send next turn' })
     expect(followUp).toBeDisabled()
@@ -234,7 +380,7 @@ describe('PersonalAssistantComposer', () => {
       { type: 'workspace-file', id: workspaceFile.id }
     ]
     act(() => screen.getByRole('button', { name: 'Link workspace file' }).focus())
-    await user.tab()
+    for (let step = 0; step < 5 && document.activeElement !== followUp; step++) await user.tab()
     expect(followUp).toHaveFocus()
     await user.keyboard('{Enter}')
     await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith(parts, { followUp: true }))
@@ -258,7 +404,9 @@ describe('PersonalAssistantComposer', () => {
     installFileBridge([template])
     const pending = Promise.withResolvers<boolean>()
     const onSubmit = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(true)
-    render(<PersonalAssistantComposer onSubmit={onSubmit} focusKey="selected-work" />, { wrapper: QuickPanelProvider })
+    render(<PersonalAssistantComposer {...context} onSubmit={onSubmit} focusKey="selected-work" />, {
+      wrapper: QuickPanelProvider
+    })
     const input = await getRichInput(user)
     act(() => input.focus())
     await user.paste('Compare the report')
@@ -300,7 +448,9 @@ describe('PersonalAssistantComposer', () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.input.paste_long_text_threshold', 5)
     const { write } = installFileBridge()
     const onSubmit = vi.fn().mockResolvedValue(true)
-    render(<PersonalAssistantComposer onSubmit={onSubmit} focusKey="selected-work" />, { wrapper: QuickPanelProvider })
+    render(<PersonalAssistantComposer {...context} onSubmit={onSubmit} focusKey="selected-work" />, {
+      wrapper: QuickPanelProvider
+    })
     const input = await getRichInput(user)
     act(() => input.focus())
     await user.paste('Use these notes as source material.')

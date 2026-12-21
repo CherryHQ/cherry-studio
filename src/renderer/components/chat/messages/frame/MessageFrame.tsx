@@ -62,6 +62,8 @@ interface Props {
   aiDisclaimer?: string
   showModelIdentity?: boolean
   lockedMentionedModels?: Model[]
+  /** Override the displayed body while keeping the supplied parts for message actions. */
+  contentSlot?: React.ReactNode
   messageTail?: React.ReactNode
   messageFooter?: React.ReactNode
 }
@@ -79,6 +81,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   aiDisclaimer,
   showModelIdentity = false,
   lockedMentionedModels,
+  contentSlot,
   messageTail,
   messageFooter
 }) => {
@@ -237,11 +240,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
     fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',
     fontSize
   }
-  const messageBody = (
-    <MessageErrorBoundary>
-      <MessageContent message={message} />
-    </MessageErrorBoundary>
-  )
+  const messageBody = <MessageErrorBoundary>{contentSlot ?? <MessageContent message={message} />}</MessageErrorBoundary>
   const scheduledRun = getScheduledRunReport(message)
   if (message.presentation === 'marker' || message.presentation === 'interrupted')
     return (
@@ -376,13 +375,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       ) : isUserBubbleMessage ? (
         <UserBubbleMessage
           message={message}
+          contentSlot={contentSlot}
           isLastMessage={isLastMessage}
           isGrouped={isGrouped}
           isProcessing={isProcessing}
           messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
           onStartEditing={canStartEditing ? handleStartEditing : undefined}
           onSelectContext={onSelectContext}
-          isEditing={isEditing}
+          showFooter={!isEditing && !hideMenuBar}
         />
       ) : (
         <MessageHeader
@@ -581,22 +581,24 @@ const DeliveredAgentMessage = ({
 
 const UserBubbleMessage = ({
   message,
+  contentSlot,
   isLastMessage,
   isGrouped,
   isProcessing,
   messageContainerRef,
   onStartEditing,
   onSelectContext,
-  isEditing
+  showFooter
 }: {
   message: MessageListItem
+  contentSlot?: React.ReactNode
   isLastMessage: boolean
   isGrouped?: boolean
   isProcessing: boolean
   messageContainerRef: React.RefObject<HTMLDivElement>
   onStartEditing?: (messageId: string) => void
   onSelectContext?: (msgId: string) => void
-  isEditing: boolean
+  showFooter: boolean
 }) => {
   const messageParts = useMessageParts(message.id)
   const { openFile, previewFile, previewInputFile } = useMessageListActions()
@@ -625,12 +627,12 @@ const UserBubbleMessage = ({
         )}
         <MessageBody bubble>
           <MessageErrorBoundary>
-            <MessageContent message={message} hoistAttachments />
+            {contentSlot ?? <MessageContent message={message} hoistAttachments />}
           </MessageErrorBoundary>
         </MessageBody>
         <UserMessageNotice message={message} />
       </MessageUserLayout>
-      {!isEditing && (
+      {showFooter && (
         <div className="MessageFooter relative mt-1 mr-[30px] flex min-h-6.5 w-[calc(100%-30px)] max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary">
           <div className={cn(USER_MESSAGE_FOOTER_ACTIONS_CLASS, 'justify-end')}>
             <span className="shrink-0">{dayjs(message.updatedAt ?? message.createdAt).format('MM/DD HH:mm')}</span>

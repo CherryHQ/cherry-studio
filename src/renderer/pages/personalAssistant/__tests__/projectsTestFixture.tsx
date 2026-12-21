@@ -6,6 +6,7 @@ import {
   Outlet,
   RouterProvider
 } from '@tanstack/react-router'
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -40,6 +41,7 @@ beforeAll(async () => {
 const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
 const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
 beforeEach(() => {
+  MockCacheUtils.resetMocks()
   MockUsePreferenceUtils.resetMocks()
   MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::m')
   MockUsePreferenceUtils.setPreferenceValue('chat.message.font_size', 14)
@@ -177,6 +179,7 @@ export async function startProjects(url: string, customize?: (req: DataRequest) 
         model: 'p::m',
         configuration: {}
       })
+    if (path === '/providers/p') return dataReply(id, { id: 'p', name: 'Test provider' })
     if (path === '/models/p::m')
       return dataReply(id, {
         id: 'p::m',

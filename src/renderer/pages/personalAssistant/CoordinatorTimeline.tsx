@@ -1,6 +1,6 @@
 import { isEqual } from 'es-toolkit'
 import { FileSymlink } from 'lucide-react'
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -8,28 +8,41 @@ import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutMo
 import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/ChatViewportInsetContext'
 import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import MainTextBlock from '@renderer/components/chat/messages/blocks/MainTextBlock'
-import MessageErrorBoundary from '@renderer/components/chat/messages/frame/MessageErrorBoundary'
-import { MessageUserLayout } from '@renderer/components/chat/messages/frame/MessageUserLayout'
-import { useMessageDisclosureState } from '@renderer/components/chat/messages/hooks/useMessageDisclosureState'
+import MessageContent from '@renderer/components/chat/messages/frame/MessageContent'
+import MessageFrame from '@renderer/components/chat/messages/frame/MessageFrame'
+import { useMessageAuthorAvatarSources } from '@renderer/components/chat/messages/hooks/useMessageAuthorAvatarSources'
+import { useMessageExportActions } from '@renderer/components/chat/messages/hooks/useMessageExportActions'
+import { useMessageHeaderCapabilities } from '@renderer/components/chat/messages/hooks/useMessageHeaderCapabilities'
 import { useMessageListRenderConfig } from '@renderer/components/chat/messages/hooks/useMessageListRenderConfig'
-import { MessageBody, MessagesContainer } from '@renderer/components/chat/messages/layout/shared'
+import { useMessageMenuConfig } from '@renderer/components/chat/messages/hooks/useMessageMenuConfig'
+import { useMessagePlatformActions } from '@renderer/components/chat/messages/hooks/useMessagePlatformActions'
+import { MessagesContainer } from '@renderer/components/chat/messages/layout/shared'
 import { useMessageMountLeases } from '@renderer/components/chat/messages/list/MessageMountLeaseContext'
 import { MessageVirtualList } from '@renderer/components/chat/messages/list/MessageVirtualList'
-import {
-  MessageListRenderConfigContext,
-  useMessageRenderConfig
-} from '@renderer/components/chat/messages/MessageListProvider'
+import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
 import { MessageGenUiContent } from '@renderer/components/chat/messages/tools/genUi/MessageGenUi'
 import { isKnownNavigationPath, NavigateToolInline } from '@renderer/components/chat/messages/tools/NavigateTool'
+import type { MessageListItem } from '@renderer/components/chat/messages/types'
+import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import { StreamWait } from '@renderer/components/StreamText'
 import { dataApiService } from '@renderer/data/DataApiService'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
+import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AssistantConversation, AssistantEntry, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { ApprovalCard, type usePersonalAssistantApprovals } from './PersonalAssistantApprovals'
 import { AttachmentButtons, WorkCard } from './WorkCard'
+
+const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
+  const { default: popup } = await import('@renderer/components/ObsidianExportPopup')
+  return popup.show({ title, messages, processingMethod: '1' })
+}
 
 function AssistantWait({ activity }: { activity?: string }) {
   const { t } = useTranslation()
@@ -78,11 +91,12 @@ type MessageScope = {
 
 function PublicGenUi({
   entry,
+  rowId,
   sessionId,
   acquireLease,
   artifactScope,
   onRefresh
-}: { entry: AssistantEntry } & MessageScope) {
+}: { entry: AssistantEntry; rowId: string } & MessageScope) {
   const { t } = useTranslation()
   const [sending, setSending] = useState(false)
   const container = useRef<HTMLDivElement>(null)
@@ -90,7 +104,7 @@ function PublicGenUi({
   const interactive = inScope && !sending && !!onRefresh
   const send = async (text: string) => {
     if (!interactive) return
-    const release = acquireLease(entry.id)
+    const release = acquireLease(rowId)
     setSending(true)
     try {
       const current =
@@ -99,7 +113,13 @@ function PublicGenUi({
           : await dataApiService.get('/pa/conversation', { query: { coordinatorWorkspaceId: artifactScope } })
       if (!container.current) return
       const source = current.entries.find(({ id }) => id === entry.id)
-      if (!source || source.workspaceId !== entry.workspaceId || !isEqual(source.genUi, entry.genUi)) {
+      if (
+        !source ||
+        source.workspaceId !== entry.workspaceId ||
+        source.workRef !== entry.workRef ||
+        source.revision !== entry.revision ||
+        !isEqual(source.genUi, entry.genUi)
+      ) {
         toast.error(t('personal_assistant.send_error'))
         return
       }
@@ -131,57 +151,70 @@ function PublicGenUi({
   )
 }
 
-const PublicMessage = memo(function PublicMessage({ entry, ...scope }: { entry: AssistantEntry } & MessageScope) {
+type PublicRow = { message: MessageListItem; entries: AssistantEntry[] }
+
+const PublicMessage = memo(function PublicMessage({
+  message,
+  entries,
+  latest,
+  aiDisclaimer,
+  ...scope
+}: PublicRow & MessageScope & { latest: boolean; aiDisclaimer?: string }) {
   const { t } = useTranslation()
-  const { messageStyle, userMessageDefaultExpanded } = useMessageRenderConfig()
-  const input = entry.kind === 'input'
-  const [expanded, setExpanded] = useMessageDisclosureState(
-    input ? 'text' : undefined,
-    userMessageDefaultExpanded,
-    `pa:${scope.sessionId}:${entry.id}`
-  )
-  const body = (
-    <div data-ui="chat.message" data-message-id={entry.id} className="flex w-full min-w-0 flex-col gap-2">
-      {entry.attachments.length ? <AttachmentButtons source={entry} artifactScope={scope.artifactScope} /> : null}
-      {entry.workspaceFiles?.map((filename, index) => (
-        <span key={index} className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <FileSymlink aria-hidden className="size-4" />
-          {filename}
-        </span>
+  const first = entries[0]
+  const custom =
+    entries.length > 1 || first.attachments.length || first.workspaceFiles?.length || first.genUi || first.navigation
+  const content = custom ? (
+    <div className="flex w-full min-w-0 flex-col gap-2">
+      {entries.map((entry) => (
+        <Fragment key={entry.id}>
+          {entry.attachments.length ? <AttachmentButtons source={entry} artifactScope={scope.artifactScope} /> : null}
+          {entry.workspaceFiles?.map((filename, index) => (
+            <span key={index} className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              <FileSymlink aria-hidden className="size-4 shrink-0" />
+              <span className="truncate" title={filename}>
+                {filename}
+              </span>
+            </span>
+          ))}
+          {entry.text ? (
+            entries.length === 1 ? (
+              <MessageContent message={message} />
+            ) : (
+              <MainTextBlock id={entry.id} content={entry.text} role="assistant" isStreaming={false} />
+            )
+          ) : null}
+          {entry.genUi ? <PublicGenUi entry={entry} rowId={first.id} {...scope} /> : null}
+          {entry.navigation && isKnownNavigationPath(entry.navigation.path) ? (
+            <NavigateToolInline input={entry.navigation} onNavigate={({ path, query }) => openRoute(path, query)} />
+          ) : null}
+        </Fragment>
       ))}
-      {entry.text ? (
-        <MessageBody bubble={input && messageStyle === 'bubble'}>
-          <MainTextBlock
-            id={entry.id}
-            content={entry.text}
-            role={input ? 'user' : 'assistant'}
-            isStreaming={false}
-            userContentExpanded={input ? expanded : undefined}
-            onUserContentExpandedChange={input ? setExpanded : undefined}
-          />
-        </MessageBody>
-      ) : null}
-      {entry.genUi ? <PublicGenUi entry={entry} {...scope} /> : null}
-      {entry.navigation && isKnownNavigationPath(entry.navigation.path) ? (
-        <NavigateToolInline input={entry.navigation} onNavigate={({ path, query }) => openRoute(path, query)} />
-      ) : null}
     </div>
-  )
+  ) : undefined
   return (
-    <MessageErrorBoundary>
-      {input ? <MessageUserLayout>{body}</MessageUserLayout> : body}
-      {input && entry.state === 'processing' ? <AssistantWait activity={entry.activity} /> : null}
-      {entry.state === 'retry' ? (
+    <div data-ui="chat.message" data-message-id={first.id}>
+      <MessageFrame
+        message={message}
+        showModelIdentity
+        isLatestAssistantMessage={latest}
+        aiDisclaimer={aiDisclaimer}
+        hideMenuBar={!entries.some((entry) => entry.text.trim())}
+        contentSlot={content}
+      />
+      {first.kind === 'input' && first.state === 'processing' ? <AssistantWait activity={first.activity} /> : null}
+      {first.state === 'retry' ? (
         <span className="text-xs text-muted-foreground" role="status">
           {t('personal_assistant.retry_hint')}
         </span>
       ) : null}
-    </MessageErrorBoundary>
+    </div>
   )
 })
 
 export default function CoordinatorTimeline({
   sessionId,
+  agent,
   references,
   conversation,
   approvals,
@@ -191,6 +224,7 @@ export default function CoordinatorTimeline({
   onContinue,
   onPreview
 }: {
+  agent: AgentEntity
   references: ReadonlyMap<string, string>
   conversation: AssistantConversation
   approvals: ReturnType<typeof usePersonalAssistantApprovals>
@@ -203,7 +237,8 @@ export default function CoordinatorTimeline({
   const { forceWideLayout } = useChatLayoutMode()
   const insets = useChatBottomOverlayInset()
   const { leasedMessageIds, acquireMessageMountLease } = useMessageMountLeases()
-  const items = useMemo(() => {
+  const topicId = `pa:${sessionId}`
+  const { items, messages, partsByMessageId } = useMemo(() => {
     const { entries, work } = conversation
     const delivered = new Set(
       entries.flatMap((entry) => (entry.kind === 'answer' ? entry.attachments.map((file) => file.fileEntryId) : []))
@@ -219,14 +254,61 @@ export default function CoordinatorTimeline({
       }))
     ].sort((a, b) => a.createdAt - b.createdAt)
     // Entries already follow declaration order. A later completion time must not move a block.
-    const timeline: (AssistantEntry | (typeof cards)[number])[] = []
+    const timeline: (AssistantEntry[] | (typeof cards)[number])[] = []
     let next = 0
     for (const entry of entries) {
       while (next < cards.length && cards[next].createdAt < entry.createdAt) timeline.push(cards[next++])
-      timeline.push(entry)
+      const previous = timeline.at(-1)
+      if (
+        entry.kind === 'answer' &&
+        entry.replyGroupId &&
+        Array.isArray(previous) &&
+        previous[0].kind === 'answer' &&
+        previous[0].replyGroupId === entry.replyGroupId
+      ) {
+        previous.push(entry)
+      } else {
+        timeline.push([entry])
+      }
     }
-    return timeline.concat(cards.slice(next))
-  }, [conversation, approvals.pending])
+    const messages: MessageListItem[] = []
+    const partsByMessageId: Record<string, CherryMessagePart[]> = {}
+    const items = timeline.concat(cards.slice(next)).map((group) => {
+      if (!Array.isArray(group)) return group
+      const first = group[0]
+      const id = `${topicId}:${first.id}`
+      const parts: CherryMessagePart[] = group
+        .filter((entry) => entry.text)
+        .map((entry) => ({ type: 'text', text: entry.text }))
+      const message = toMessageListItem(
+        {
+          id,
+          role: first.kind === 'input' ? 'user' : 'assistant',
+          parts,
+          metadata: {
+            createdAt: new Date(first.createdAt).toISOString(),
+            status: 'success',
+            messageSnapshot: first.messageSnapshot,
+            modelId: first.modelId
+          }
+        },
+        { topicId, assistantId: agent.id }
+      )
+      messages.push(message)
+      partsByMessageId[id] = parts
+      return { message, entries: group }
+    })
+    return { items, messages, partsByMessageId }
+  }, [conversation, approvals.pending, topicId, agent.id])
+
+  const latest = items.findLast((item) => 'message' in item && item.entries[0].kind === 'answer')
+  const edition = useAppEdition()
+  const { userProfile, openUserProfile } = useMessageHeaderCapabilities()
+  const assistantAvatarSources = useMessageAuthorAvatarSources(messages, topicId)
+  const avatar = getAgentAvatarFromConfiguration(agent.configuration, agent.avatarSrc)
+  const menuConfig = useMessageMenuConfig()
+  const { copyText, notifyError, notifySuccess, exportTableAsExcel } = useMessagePlatformActions()
+  const { exportToNotes, exportMessageAsMarkdown, exportToWord } = useMessageExportActions({ exportToObsidian })
 
   type Row = (typeof items)[number]
   const keepMountedKeys = useMemo(
@@ -237,10 +319,12 @@ export default function CoordinatorTimeline({
     [approvals.pending, leasedMessageIds]
   )
   const row = (item: Row) => {
-    if ('kind' in item) {
+    if ('message' in item) {
       return (
         <PublicMessage
-          entry={item}
+          {...item}
+          latest={item === latest}
+          aiDisclaimer={item === latest && edition === 'cn' ? t('chat.input.ai_disclaimer') : undefined}
           sessionId={sessionId}
           acquireLease={acquireMessageMountLease}
           artifactScope={artifactScope}
@@ -275,7 +359,27 @@ export default function CoordinatorTimeline({
   }
 
   return (
-    <MessageListRenderConfigContext value={renderConfig}>
+    <MessageContentProvider
+      messages={messages}
+      partsByMessageId={partsByMessageId}
+      renderConfig={renderConfig}
+      menuConfig={{ ...menuConfig, exportMenuOptions: { ...menuConfig.exportMenuOptions, markdown_reason: false } }}
+      meta={{
+        userProfile,
+        assistantProfile: { id: agent.id, name: agent.name, avatar },
+        authorAvatars: new Map([[agent.id, avatar]]),
+        assistantAvatarSources
+      }}
+      actions={{
+        copyText,
+        notifyError,
+        notifySuccess,
+        exportTableAsExcel,
+        openUserProfile,
+        exportToNotes,
+        exportMessageAsMarkdown,
+        exportToWord
+      }}>
       <MessagesContainer role="log" aria-label={t('personal_assistant.conversation')} className="min-h-0 flex-1">
         {approvals.error ? (
           <div role="alert" className="mx-auto flex shrink-0 items-center gap-2 px-6 text-sm text-muted-foreground">
@@ -286,11 +390,11 @@ export default function CoordinatorTimeline({
           </div>
         ) : null}
         <MessageVirtualList
-          topicId={`pa:${sessionId}`}
+          topicId={topicId}
           items={items}
           getItemKey={(item) =>
-            'kind' in item
-              ? `message:${item.id}`
+            'message' in item
+              ? `message:${item.entries[0].id}`
               : 'approvalId' in item
                 ? `request:${item.approvalId}`
                 : `work:${item.workRef}`
@@ -300,12 +404,15 @@ export default function CoordinatorTimeline({
           showScrollToBottomButton
           style={{ flex: 1, minHeight: 0, marginBottom: insets?.scrollerBottomMargin }}
           renderItem={(item) => (
-            <NarrowLayout narrowMode={renderConfig.narrowMode && !forceWideLayout} withSidePadding className="py-2.5">
+            <NarrowLayout
+              narrowMode={renderConfig.narrowMode && !forceWideLayout}
+              withSidePadding
+              className={'message' in item ? undefined : 'py-2.5'}>
               {row(item)}
             </NarrowLayout>
           )}
         />
       </MessagesContainer>
-    </MessageListRenderConfigContext>
+    </MessageContentProvider>
   )
 }

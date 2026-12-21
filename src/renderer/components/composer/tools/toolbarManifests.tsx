@@ -21,7 +21,7 @@ export const ATTACHMENT_TOOLBAR_MANIFEST: ComposerToolbarManifestDefinition = {
     icon: <Paperclip />
   },
   label: (t) => t('chat.input.upload.attachment'),
-  visibleInScopes: [TopicType.Chat, TopicType.Session, 'quick-assistant', 'painting']
+  visibleInScopes: [TopicType.Chat, TopicType.Session, 'quick-assistant', 'painting', 'personal-assistant']
 }
 
 export const DICTATION_TOOLBAR_MANIFEST: ComposerToolbarManifestDefinition = {
@@ -77,7 +77,7 @@ export const QUICK_PHRASES_TOOLBAR_MANIFEST: ComposerToolbarManifestDefinition =
     icon: <Zap />
   },
   label: (t) => t('settings.prompts.title'),
-  visibleInScopes: [TopicType.Chat, TopicType.Session, 'quick-assistant', 'painting']
+  visibleInScopes: [TopicType.Chat, TopicType.Session, 'quick-assistant', 'painting', 'personal-assistant']
 }
 
 export const PERMISSION_MODE_TOOLBAR_MANIFEST: ComposerToolbarManifestDefinition = {

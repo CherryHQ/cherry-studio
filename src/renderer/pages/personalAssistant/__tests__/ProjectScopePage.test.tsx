@@ -1,4 +1,5 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -46,6 +47,7 @@ const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRe
 const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
 
 beforeEach(() => {
+  MockCacheUtils.resetMocks()
   MockUsePreferenceUtils.resetMocks()
   MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::chat')
   MockUsePreferenceUtils.setPreferenceValue('chat.message.font_size', 14)
@@ -101,6 +103,7 @@ async function openPage({ work = [] }: { work?: WorkCardData[] } = {}) {
       work
     },
     '/agent-workspaces': [{ id: ordinaryWorkspace, name: 'Ordinary workspace' }],
+    '/providers/p': { id: 'p', name: 'Test provider' },
     '/agents/pa': { id: 'pa', type: 'pi-durable', name: 'Personal Assistant', model: 'p::chat', configuration: {} },
     '/models/p::chat': {
       id: 'p::chat',
@@ -199,6 +202,19 @@ it('keeps the global conversation and submits the selected same-name workspace o
   await pa.type('Summarize')
   await pa.send()
   expect(pa.sends().at(-1)).toEqual({ userMessageParts: [{ type: 'text', text: 'Summarize' }] })
+})
+
+it('does not restore project text in an unscoped composer when workspace files are unavailable', async () => {
+  const scoped = await openPage()
+  await scoped.select('Reports · #12345678')
+  await scoped.type('Project-only notes')
+  expect(screen.getByRole('textbox')).toHaveTextContent('Project-only notes')
+  cleanup()
+
+  const unscoped = await openPage()
+  await unscoped.type('New request')
+  await unscoped.send()
+  expect(unscoped.sends()).toEqual([{ userMessageParts: [{ type: 'text', text: 'New request' }] }])
 })
 
 it('keeps the draft and scope after a main-process rejection and an archive notification', async () => {
