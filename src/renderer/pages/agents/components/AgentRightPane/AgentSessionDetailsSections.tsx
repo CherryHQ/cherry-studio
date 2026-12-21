@@ -1,7 +1,6 @@
 import {
   Bot,
   Check,
-  CheckCircle,
   Circle,
   CircleStop,
   FolderOpen,
@@ -21,6 +20,8 @@ import { useTranslation } from 'react-i18next'
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@cherrystudio/ui'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import type { AgentRightPaneStatus, AgentRunTask } from '@renderer/components/chat/messages/tools/model/agentTaskStatus'
+import { TaskStatusIcon } from '@renderer/components/chat/messages/tools/shared/TaskStatusIcon'
 import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -39,12 +40,7 @@ import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
 import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 import { AgentDetailsCustomize } from './AgentDetailsCustomize'
-import type {
-  AgentRightPaneStatus,
-  AgentRunTask,
-  AgentStatusTask,
-  AgentToolFlowOpenInput
-} from './agentRightPaneProjection'
+import type { AgentToolFlowOpenInput } from './agentRightPaneProjection'
 import { getAutomationsSummary, hasActiveAutomations, SessionAutomationsList } from './SessionAutomationsSection'
 import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
 
@@ -244,54 +240,6 @@ function formatRunTaskUsage(
   if (typeof usage.toolUses === 'number' && formatToolUses) parts.push(formatToolUses(usage.toolUses))
   if (typeof usage.durationMs === 'number') parts.push(`${Math.round(usage.durationMs / 1000)}s`)
   return parts.length > 0 ? parts.join(' · ') : undefined
-}
-
-export function TaskStatusIcon({ status }: { status: AgentStatusTask['status'] | AgentRunTask['status'] }) {
-  const { t } = useTranslation()
-  const label = {
-    pending: t('message.tools.pending'),
-    in_progress: t('message.tools.status.running'),
-    completed: t('common.completed'),
-    error: t('message.tools.status.error'),
-    stopped: t('message.tools.cancelled')
-  }[status]
-  let icon: ReactNode
-
-  switch (status) {
-    case 'completed':
-      icon = <CheckCircle className="size-3.5" />
-      break
-    case 'in_progress':
-      icon = <Loader2 className="size-3.5 animate-spin" />
-      break
-    case 'error':
-      icon = <Circle className="size-3.5" />
-      break
-    case 'stopped':
-      icon = <CircleStop className="size-3.5" />
-      break
-    case 'pending':
-    default:
-      icon = <Circle className="size-3.5" />
-  }
-
-  return (
-    <span
-      role="img"
-      aria-label={label}
-      className={cn(
-        'flex size-5 shrink-0 items-center justify-center',
-        {
-          completed: 'text-success',
-          in_progress: 'text-info',
-          error: 'text-error',
-          pending: 'text-muted-foreground',
-          stopped: 'text-muted-foreground'
-        }[status]
-      )}>
-      {icon}
-    </span>
-  )
 }
 
 function OverviewSection({

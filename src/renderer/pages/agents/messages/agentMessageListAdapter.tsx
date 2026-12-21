@@ -10,6 +10,7 @@ import {
   pickMessageLeafActions,
   pickMessageLeafState
 } from '@renderer/components/chat/messages/messageListProviderBuilder'
+import { buildAgentSessionTurnDiffModel } from '@renderer/components/chat/messages/tools/model/agentTurnDiffModel'
 import { hasPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
 import {
   DEFAULT_MESSAGE_LIST_CONFIG,
@@ -55,7 +56,6 @@ import { createFilePathHandle } from '@shared/utils/file'
 
 import type { ForkSource } from '../contributions/forkSession'
 import { useForkTargets } from '../contributions/forkTargets'
-import { buildAgentSessionTurnDiffModel } from '../diff/agentTurnDiffModel'
 import { AgentErrorUpgrade } from './AgentErrorUpgrade'
 import AgentSessionApiRetryStatus from './AgentSessionApiRetryStatus'
 import { agentSessionForkAvailability, agentSessionForkReasonLabel } from './agentSessionFork'

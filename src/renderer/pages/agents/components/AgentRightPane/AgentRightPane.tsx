@@ -40,6 +40,18 @@ import { AgentContextUsageSummary } from '@renderer/components/chat/agent/AgentC
 import { KeyedMessageActivityStore } from '@renderer/components/chat/messages/hooks/useMessageActivityState'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
+import {
+  type AgentRightPaneStatus,
+  type AgentRunLiveness,
+  buildAgentRightPaneStatus,
+  isAgentStatusPart
+} from '@renderer/components/chat/messages/tools/model/agentTaskStatus'
+import {
+  buildAgentSessionTurnDiffModel,
+  createBuiltInSessionDiffSource,
+  isAgentDiffToolPart
+} from '@renderer/components/chat/messages/tools/model/agentTurnDiffModel'
+import { TaskStatusIcon } from '@renderer/components/chat/messages/tools/shared/TaskStatusIcon'
 import type { MessageInputFilePreview, MessageStreamingLayers } from '@renderer/components/chat/messages/types'
 import {
   type ArtifactPaneFileSelection,
@@ -136,11 +148,6 @@ import { createFilePathHandle, toSafeFileUrl, type TreeDirRoot } from '@shared/u
 import { formatAgentWebviewAnnotationPrompt } from '@shared/utils/webviewAnnotations'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
-import {
-  buildAgentSessionTurnDiffModel,
-  createBuiltInSessionDiffSource,
-  isAgentDiffToolPart
-} from '../../diff/agentTurnDiffModel'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBrowserView } from './AgentBrowserView'
 import { AgentOverviewQuickNav } from './AgentOverviewQuickNav'
@@ -148,21 +155,17 @@ import { AgentResourceHeaderControls, AgentResourceHeaderMenu, useResourceTabPre
 import {
   type AgentPreviewUrlCandidate,
   type AgentPreviewUrlFrontier,
-  type AgentRightPaneStatus,
-  type AgentRunLiveness,
   type AgentToolFlowOpenInput,
   type AgentToolFlowProjection,
-  buildAgentRightPaneStatus,
   buildAgentToolFlowProjection,
   findAgentPreviewUrlCandidates,
   getAgentPreviewUrlFrontier,
   isAgentFlowPart,
   isAgentPreviewPart,
-  isAgentStatusPart,
   isAgentPreviewUrlSourceAfterFrontier
 } from './agentRightPaneProjection'
 import { AgentSessionDetailsProvider } from './AgentSessionDetails'
-import { AgentRunTaskStopsProvider, AgentSessionDetailsSections, TaskStatusIcon } from './AgentSessionDetailsSections'
+import { AgentRunTaskStopsProvider, AgentSessionDetailsSections } from './AgentSessionDetailsSections'
 import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import {
   type AgentWorkbenchContextValue,

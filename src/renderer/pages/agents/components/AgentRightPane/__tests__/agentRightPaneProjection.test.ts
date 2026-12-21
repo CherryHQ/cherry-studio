@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
+import {
+  buildAgentRightPaneStatus,
+  isAgentStatusPart
+} from '@renderer/components/chat/messages/tools/model/agentTaskStatus'
 import { getPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
-import {
-  buildAgentRightPaneStatus,
-  buildAgentToolFlowProjection,
-  findAgentPreviewUrlCandidates,
-  isAgentStatusPart
-} from '../agentRightPaneProjection'
+import { buildAgentToolFlowProjection, findAgentPreviewUrlCandidates } from '../agentRightPaneProjection'
 
 const message = (id: string, parts: CherryMessagePart[]): CherryUIMessage =>
   ({

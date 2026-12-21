@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { computeHunkLineStats, getCanonicalDiffBlocks } from '@renderer/components/chat/messages/tools/model/fileEdits'
-import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
-import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
-import { withCherryCallMeta } from '@shared/data/types/uiParts'
-
 import {
   buildAgentSessionTurnDiffModel,
   createBuiltInSessionDiffSource,
@@ -14,7 +9,11 @@ import {
   SESSION_ALL_SCOPE_ID,
   TOOL_CALL_SCOPE_PREFIX,
   TURN_SCOPE_PREFIX
-} from '../agentTurnDiffModel'
+} from '@renderer/components/chat/messages/tools/model/agentTurnDiffModel'
+import { computeHunkLineStats, getCanonicalDiffBlocks } from '@renderer/components/chat/messages/tools/model/fileEdits'
+import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { withCherryCallMeta } from '@shared/data/types/uiParts'
 
 function makeToolPart({
   toolCallId,

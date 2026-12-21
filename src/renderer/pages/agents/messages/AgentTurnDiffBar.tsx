@@ -4,9 +4,8 @@ import { useTranslation } from 'react-i18next'
 
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import { Button } from '@cherrystudio/ui'
+import type { AgentTurnDiffSummary } from '@renderer/components/chat/messages/tools/model/agentTurnDiffModel'
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
-
-import type { AgentTurnDiffSummary } from '../diff/agentTurnDiffModel'
 
 const MAX_VISIBLE_FILE_CHIPS = 3
 
