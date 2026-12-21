@@ -240,7 +240,9 @@ top-level `AgentOptions` (AI SDK forwards them to the model), provider
 params merge into `providerOptions[aiSdkProviderId]` (after a
 `mergeCustomProviderParameters` pass that respects existing capability
 options). The selected provider-model row supplies this list for each AI SDK
-request, including requests without an Assistant.
+request, including requests without an Assistant. OpenRouter per-call reasoning
+overrides replace matching reasoning fields while preserving other custom fields,
+such as `exclude`.
 
 Standard sampling params are assembled directly in `buildAgentOptions`;
 they are not contributed by a `RequestFeature`. Assistant `temperature`

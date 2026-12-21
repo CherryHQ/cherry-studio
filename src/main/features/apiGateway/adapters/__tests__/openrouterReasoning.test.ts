@@ -3,17 +3,16 @@ import type { AddressInfo } from 'node:net'
 
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
-import type { JSONValue } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { makeProvider } from '@main/ai/__tests__/fixtures/provider'
+import { resolveAiSdkProviderId, resolveEndpointProviderOptionsKey } from '@main/ai/provider/endpoint'
+import { applyCallOverrides } from '@main/ai/runtime/aiSdk/params/buildAgentParams'
+import { buildCapabilityProviderOptions } from '@main/ai/utils/options'
+import { resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
 import { mapReasoningEffortToProviderOptions } from '@main/features/apiGateway/adapters/converters/providerOptionsMapper'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
-
-import { makeProvider } from '../../__tests__/fixtures/provider'
-import { buildCapabilityProviderOptions, mergeCustomProviderParameters } from '../../utils/options'
-import { resolveReasoningInvocation } from '../../utils/reasoningSerializers'
-import { resolveAiSdkProviderId, resolveEndpointProviderOptionsKey } from '../endpoint'
 
 const endpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
 const provider = makeProvider({
@@ -101,21 +100,20 @@ describe('custom OpenRouter reasoning request serialization', () => {
     }
   )
 
-  it('keeps explicit custom reasoning ahead of the generated effort', async () => {
-    const generated = mapReasoningEffortToProviderOptions(provider, model, 'xhigh') as Record<
-      string,
-      Record<string, JSONValue>
-    >
-    const options = mergeCustomProviderParameters(
-      generated,
+  it('keeps custom reasoning fields when the gateway effort takes precedence', async () => {
+    const generated = mapReasoningEffortToProviderOptions(provider, model, 'high')
+    const { providerOptions } = applyCallOverrides(
       {
-        openrouter: { reasoning: { effort: 'low', exclude: true }, customFlag: true }
+        standardParams: {},
+        providerOptions: {
+          openrouter: { reasoning: { effort: 'low', exclude: true }, customFlag: true }
+        }
       },
-      provider.id,
-      'openrouter'
+      { providerOptions: generated },
+      model
     )
-    const { body } = await captureRequest(options)
-    expect(body.reasoning).toEqual({ effort: 'low', exclude: true })
+    const { body } = await captureRequest(providerOptions)
+    expect(body.reasoning).toEqual({ effort: 'high', exclude: true })
     expect(body.customFlag).toBe(true)
     expect(body).not.toHaveProperty('reasoningEffort')
   })

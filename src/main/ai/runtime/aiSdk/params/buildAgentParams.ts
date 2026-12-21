@@ -1005,7 +1005,14 @@ export function applyCallOverrides(
   if (callOverrides.providerOptions) {
     const merged: ProviderOptions = { ...providerOptions }
     for (const [pid, opts] of Object.entries(callOverrides.providerOptions)) {
-      merged[pid] = { ...merged[pid], ...opts }
+      const previous = merged[pid]
+      merged[pid] = {
+        ...previous,
+        ...opts,
+        ...(pid === 'openrouter' && isPlainObject(previous?.reasoning) && isPlainObject(opts.reasoning)
+          ? { reasoning: { ...previous.reasoning, ...opts.reasoning } }
+          : {})
+      }
     }
     providerOptions = merged
   }
