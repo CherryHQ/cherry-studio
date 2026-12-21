@@ -51,6 +51,8 @@ export interface InstallExtensionDialogProps {
   readonly onOpenSkillRegistries?: () => void
 }
 
+const sourceTabTriggerClassName = 'max-w-full min-w-0 justify-start gap-1.5 text-start whitespace-normal wrap-anywhere'
+
 export function InstallExtensionDialog({
   open,
   onOpenChange,
@@ -383,19 +385,21 @@ export function InstallExtensionDialog({
                 {isSkillScope ? t('extensions.install.skill.description') : t('extensions.install.description')}
               </DialogDescription>
             </DialogHeader>
-            <Tabs variant="line" value={sourceTab} onValueChange={handleTabChange}>
-              <TabsList className="w-full flex-wrap border-b border-border-subtle">
-                <TabsTrigger value="url" className="gap-1.5">
+            <Tabs variant="line" className="min-w-0" value={sourceTab} onValueChange={handleTabChange}>
+              <TabsList className="w-full min-w-0 flex-wrap gap-y-0 border-b border-border-subtle">
+                <TabsTrigger value="url" className={sourceTabTriggerClassName}>
                   <Globe className="size-3.5" />
-                  <span>{t('settings.plugins.sourceUrl')}</span>
+                  <span className="min-w-0">{t('settings.plugins.sourceUrl')}</span>
                 </TabsTrigger>
-                <TabsTrigger value="local_dir" className="gap-1.5">
+                <TabsTrigger value="local_dir" className={sourceTabTriggerClassName}>
                   <FolderOpen className="size-3.5" />
-                  <span>{t('settings.plugins.sourceLocalFolder')}</span>
+                  <span className="min-w-0">{t('settings.plugins.sourceLocalFolder')}</span>
                 </TabsTrigger>
-                <TabsTrigger value="zip" className="gap-1.5">
+                <TabsTrigger value="zip" className={sourceTabTriggerClassName}>
                   <Package className="size-3.5" />
-                  <span>{isSkillScope ? t('settings.plugins.sourceZip') : t('extensions.install.source_file')}</span>
+                  <span className="min-w-0">
+                    {isSkillScope ? t('settings.plugins.sourceZip') : t('extensions.install.source_file')}
+                  </span>
                 </TabsTrigger>
               </TabsList>
 

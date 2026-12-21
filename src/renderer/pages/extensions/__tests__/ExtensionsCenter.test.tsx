@@ -683,6 +683,38 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it.each([
+    { locale: 'pl-pl', scope: 'all', folder: 'Folder lokalny', archive: 'Archiwum / JSON' },
+    { locale: 'pl-pl', scope: 'skill', folder: 'Folder lokalny', archive: 'Archiwum ZIP' },
+    { locale: 'ja-jp', scope: 'all', folder: 'ローカルフォルダー', archive: 'アーカイブ / JSON' },
+    { locale: 'ja-jp', scope: 'skill', folder: 'ローカルフォルダー', archive: 'ZIP アーカイブ' }
+  ] as const)(
+    'lets $locale source tabs wrap and switch in the $scope dialog',
+    async ({ locale, scope, folder, archive }) => {
+      const user = userEvent.setup()
+      await i18next.changeLanguage(locale)
+      try {
+        render(<InstallExtensionDialog open scope={scope} onOpenChange={vi.fn()} />)
+        const list = screen.getByRole('tablist')
+        expect(list.closest('[data-slot="scroll-area-viewport"]')).not.toBeNull()
+        const tabs = within(list).getAllByRole('tab')
+        const labels = ['URL', folder, archive]
+        expect(tabs).toHaveLength(labels.length)
+        for (const [index, tab] of tabs.entries()) {
+          expect(tab).toHaveAccessibleName(labels[index])
+          expect(tab).not.toHaveClass('whitespace-nowrap')
+          expect(tab).toHaveClass('whitespace-normal', 'wrap-anywhere', 'max-w-full', 'min-w-0')
+          expect(within(tab).getByText(labels[index])).toHaveClass('min-w-0')
+          await user.click(tab)
+          expect(tab).toHaveAttribute('aria-selected', 'true')
+        }
+        expect(list).toHaveClass('w-full', 'min-w-0', 'flex-wrap')
+      } finally {
+        await act(() => i18next.changeLanguage('en-us'))
+      }
+    }
+  )
+
   it('lets the skill registries button wrap in narrow install windows and opens the registries', async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
