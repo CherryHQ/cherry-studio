@@ -26,10 +26,10 @@ import { application } from '@application'
 
 const scheduler = application.get('SchedulerService')
 
-// Cron — backed by croner; supports pause/resume/triggerNow
+// Cron — one or more expressions; supports pause/resume/triggerNow
 const disp = scheduler.registerSchedule(
   'my.cleanup',
-  { kind: 'cron', expr: '0 3 * * *', timezone: 'Asia/Shanghai' },
+  { kind: 'cron', exprs: ['0 3 * * *'], timezone: 'Asia/Shanghai' },
   () => runCleanup()
 )
 

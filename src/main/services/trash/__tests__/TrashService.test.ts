@@ -74,7 +74,7 @@ describe('TrashService', () => {
 
     expect(jobManager.registerJobSchedule).toHaveBeenCalledExactlyOnceWith({
       type: 'trash.purge',
-      trigger: { kind: 'cron', expr: '0 3 * * *' },
+      trigger: { kind: 'cron', exprs: ['0 3 * * *'] },
       jobInputTemplate: {},
       catchUpPolicy: { kind: 'after-startup', minutes: 3 }
     })

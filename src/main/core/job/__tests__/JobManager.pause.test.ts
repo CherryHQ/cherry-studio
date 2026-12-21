@@ -526,7 +526,7 @@ describe('JobManager pause / drainInFlight', () => {
 
       const { id } = jobManager.registerJobSchedule({
         type: 'pause.trigger',
-        trigger: { kind: 'cron', expr: '0 * * * *' },
+        trigger: { kind: 'cron', exprs: ['0 * * * *'] },
         jobInputTemplate: { message: 'manual' },
         catchUpPolicy: { kind: 'skip-missed' }
       } as never)
@@ -715,7 +715,7 @@ describe('JobManager pause / drainInFlight', () => {
       .values({
         type,
         name,
-        trigger: { kind: 'cron', expr: '0 * * * *' },
+        trigger: { kind: 'cron', exprs: ['0 * * * *'] },
         jobInputTemplate: { message: `overdue-${name}` },
         enabled: true,
         lastRun: now - 7_200_000,
@@ -1388,7 +1388,7 @@ describe('JobManager pause / drainInFlight', () => {
 
     it.each([
       { label: 'interval', trigger: { kind: 'interval', ms: 1000 } },
-      { label: 'cron', trigger: { kind: 'cron', expr: '* * * * * *' } }
+      { label: 'cron', trigger: { kind: 'cron', exprs: ['* * * * * *'] } }
     ] as const)('refreshes persisted nextRun for an armed $label schedule on release', async ({ label, trigger }) => {
       const type = `pause.next-run.${label}`
       const { scheduler, jobManager } = await bootstrapManager({
@@ -1427,7 +1427,7 @@ describe('JobManager pause / drainInFlight', () => {
 
       jobManager.registerJobSchedule({
         type: 'pause.cronq',
-        trigger: { kind: 'cron', expr: '* * * * * *', limit: 1 },
+        trigger: { kind: 'cron', exprs: ['* * * * * *'], limit: 1 },
         jobInputTemplate: { message: 'quota' },
         catchUpPolicy: { kind: 'skip-missed' }
       } as never)
@@ -1462,7 +1462,7 @@ describe('JobManager pause / drainInFlight', () => {
       const hold = jobManager.pause('test: cron registered while paused')
       const { id } = jobManager.registerJobSchedule({
         type: 'pause.cronreg',
-        trigger: { kind: 'cron', expr: '* * * * * *' },
+        trigger: { kind: 'cron', exprs: ['* * * * * *'] },
         jobInputTemplate: { message: 'late-reg' },
         catchUpPolicy: { kind: 'skip-missed' }
       } as never)
@@ -1490,7 +1490,7 @@ describe('JobManager pause / drainInFlight', () => {
 
       const { id } = jobManager.registerJobSchedule({
         type: 'pause.cronrm',
-        trigger: { kind: 'cron', expr: '* * * * * *' },
+        trigger: { kind: 'cron', exprs: ['* * * * * *'] },
         jobInputTemplate: { message: 'removed' },
         catchUpPolicy: { kind: 'skip-missed' }
       } as never)

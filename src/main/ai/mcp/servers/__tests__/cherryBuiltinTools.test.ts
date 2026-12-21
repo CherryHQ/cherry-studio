@@ -785,6 +785,9 @@ describe('createCherryToolsServer tool registration', () => {
 
     expect(properties.timeout_minutes).toMatchObject({ type: 'number' })
     expect(properties.timeout_minutes).not.toHaveProperty('anyOf')
+    // Some providers reject a string/array union, so cron advertises the list form only.
+    expect(properties.cron).toMatchObject({ type: 'array', items: { type: 'string' } })
+    expect(properties.cron).not.toHaveProperty('anyOf')
   })
 
   it('rejects a previously bound base after the live scope narrows', async () => {

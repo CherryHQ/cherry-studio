@@ -24,7 +24,7 @@ function task(id: string, status: ScheduledTaskEntity['status'], reuseSessionId:
     agentId: 'agent',
     name: `Task ${id}`,
     prompt: 'Report',
-    trigger: { kind: 'cron', expr: '0 9 * * *' },
+    trigger: { kind: 'cron', exprs: ['0 9 * * *'] },
     timeoutMinutes: 10,
     workspace: { type: 'system' },
     reuseSession: true,

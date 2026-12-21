@@ -171,9 +171,12 @@ describe('remote task queries', () => {
   it('exposes the current schedule and business update time in both list and detail', () => {
     const source = task('schedule')
     expect(listTasks({}).items[0].trigger).toEqual({ kind: 'interval', ms: 60_000 })
-    const trigger = { kind: 'cron', expr: '0 9 * * *', timezone: 'Asia/Shanghai', limit: 3 } as const
-    jobScheduleService.update(source.id, { trigger })
+    jobScheduleService.update(source.id, {
+      trigger: { kind: 'cron', exprs: ['0 9 * * *', '30 18 * * *'], timezone: 'Asia/Shanghai', limit: 3 }
+    })
     dbh.db.update(jobScheduleTable).set({ updatedAt: 2000 }).where(eq(jobScheduleTable.id, source.id)).run()
+    // The wire format holds one expression: a multi-rule task projects its first rule.
+    const trigger = { kind: 'cron', expr: '0 9 * * *', timezone: 'Asia/Shanghai', limit: 3 }
     const expected = { taskId: source.id, trigger, updatedAt: '1970-01-01T00:00:02.000Z' }
     expect(listTasks({}).items[0]).toMatchObject(expected)
     expect(getTask(source.id)).toMatchObject(expected)

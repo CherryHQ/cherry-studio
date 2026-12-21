@@ -273,6 +273,54 @@ describe('JobScheduleService', () => {
     })
   })
 
+  describe('cron trigger storage', () => {
+    const storedTrigger = (id: string) =>
+      dbh.db
+        .select({ trigger: jobScheduleTable.trigger })
+        .from(jobScheduleTable)
+        .where(eq(jobScheduleTable.id, id))
+        .get()?.trigger
+
+    it('stores a one-rule cron as a list', () => {
+      const schedule = jobScheduleService.create({
+        type: 'agent.task',
+        name: 'one-rule',
+        trigger: { kind: 'cron', exprs: ['0 9 * * *'] },
+        jobInputTemplate: {},
+        catchUpPolicy: { kind: 'skip-missed' }
+      })
+
+      expect(storedTrigger(schedule.id)).toEqual({ kind: 'cron', exprs: ['0 9 * * *'] })
+    })
+
+    it('loads a single-expression cron row as a one-item list and stores a list on the next trigger save', () => {
+      const schedule = jobScheduleService.create({
+        type: 'agent.task',
+        name: 'legacy-cron',
+        trigger: baseTrigger,
+        jobInputTemplate: {},
+        catchUpPolicy: { kind: 'skip-missed' }
+      })
+      // Simulate a row written before cron rule lists.
+      dbh.db
+        .update(jobScheduleTable)
+        .set({ trigger: { kind: 'cron', expr: '0 9 * * *', timezone: 'Asia/Shanghai', limit: 3 } })
+        .where(eq(jobScheduleTable.id, schedule.id))
+        .run()
+
+      expect(jobScheduleService.getById(schedule.id)?.trigger).toEqual({
+        kind: 'cron',
+        exprs: ['0 9 * * *'],
+        timezone: 'Asia/Shanghai',
+        limit: 3
+      })
+
+      const trigger: Trigger = { kind: 'cron', exprs: ['0 9 * * *', '30 18 * * *'], timezone: 'Asia/Shanghai' }
+      jobScheduleService.update(schedule.id, { trigger })
+      expect(storedTrigger(schedule.id)).toEqual(trigger)
+    })
+  })
+
   describe('nextRun invariants', () => {
     it('clears a due time when the trigger is replaced', () => {
       const schedule = jobScheduleService.create({

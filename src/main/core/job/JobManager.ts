@@ -240,20 +240,20 @@ export class JobManager extends BaseService {
    */
   private readonly suppressedOnceScheduleIds = new Set<string>()
   /**
-   * Schedule ids whose cron was paused at the croner layer for the current
-   * pause window. The gate must sit below the callback: croner's
-   * `_checkTrigger` decrements `maxRuns` BEFORE invoking the callback, so a
+   * Schedule ids whose cron was paused in SchedulerService for the current
+   * pause window. The gate must sit below the callback: the scheduler counts
+   * a fire toward `limit` BEFORE invoking the callback, so a
    * callback-body-only gate would burn a `limit` cron's quota on suppressed
-   * fires (a `limit: 1` cron would die without ever running). Croner's native
-   * pause short-circuits before the decrement. Release resumes each id after
+   * fires (a `limit: 1` cron would die without ever running). A paused cron
+   * skips its due times without counting them. Release resumes each id after
    * re-checking it is still armed (unregister / pauseJobScheduleById dispose
    * the entry mid-window).
    */
   private readonly pausedCronScheduleIds = new Set<string>()
   /**
-   * Cron schedule ids being run by `triggerJobScheduleNowById`. Croner's
-   * `trigger()` invokes the armed fire callback, which reads this set so an
-   * explicit run is never dropped as a late fire.
+   * Cron schedule ids being run by `triggerJobScheduleNowById`.
+   * `SchedulerService.triggerNow` invokes the armed fire callback, which reads
+   * this set so an explicit run is never dropped as a late fire.
    */
   private readonly manualCronFireIds = new Set<string>()
   /**
@@ -481,11 +481,11 @@ export class JobManager extends BaseService {
    *        a. `detectAndDispatchOverdue` reads `lastRun` / `nextRun` from the
    *           DB and is independent of in-process scheduler state — arming
    *           order cannot change its decisions.
-   *        b. If we armed first, a cron schedule with `protect: true` could
-   *           still fire its natural calendar concurrently with our catch-up
-   *           enqueue (`protect` only blocks overlapping callbacks, not
+   *        b. If we armed first, a cron schedule could still fire its
+   *           natural calendar concurrently with our catch-up enqueue (the
+   *           scheduler only skips fires that overlap its own callbacks, not
    *           external callers). Sequencing catch-up before arm guarantees
-   *           the make-up enqueue lands before croner's first natural fire.
+   *           the make-up enqueue lands before the first natural cron fire.
    *
    *   4. `dispatchAll` kicks per-queue pumps so pending rows reset by step 1
    *      start running immediately rather than waiting on the next enqueue.
@@ -825,7 +825,7 @@ export class JobManager extends BaseService {
   }
 
   /**
-   * First-hold bookkeeping: pause every armed cron at the croner layer.
+   * First-hold bookkeeping: pause every armed cron in SchedulerService.
    * Filtered to `trigger.kind === 'cron'` — SchedulerService.pause is a warn
    * no-op for interval/once (their fires are gated in the callback body
    * instead), and calling it anyway would spam the log per pause.
@@ -852,7 +852,7 @@ export class JobManager extends BaseService {
    * kicks chain after the replay; without debt they run inline.
    *
    * Deferring the explicit kicks alone is not enough for the second race:
-   * the moment the last hold is gone, interval chains, croner timers and
+   * the moment the last hold is gone, interval chains, cron timers and
    * job-completion dispatches resume on their own. Both async branches
    * therefore hold `releaseBarrierHeld` (set synchronously here — no timer
    * callback can interleave before it is up), which keeps every
@@ -944,10 +944,10 @@ export class JobManager extends BaseService {
     }
     this.suppressedOnceScheduleIds.clear()
 
-    // 3. Resume croner-level pauses, skipping ids whose entry was removed
-    //    during the window (unregister / pauseJobScheduleById / disable all
-    //    dispose the scheduler entry — resuming those would be wrong).
-    //    Missed fires stay skipped: croner does not catch up.
+    // 3. Resume scheduler-level cron pauses, skipping ids whose entry was
+    //    removed during the window (unregister / pauseJobScheduleById /
+    //    disable all dispose the scheduler entry — resuming those would be
+    //    wrong). Missed fires stay skipped: a paused cron does not catch up.
     const scheduler = application.get('SchedulerService')
     for (const id of this.pausedCronScheduleIds) {
       if (this.scheduleDisposables.has(id)) scheduler.resume(`schedule:${id}`)
@@ -1528,7 +1528,7 @@ export class JobManager extends BaseService {
 
   /**
    * Fire a schedule immediately (extra one-shot — does not affect the natural
-   * fire calendar). For cron triggers calls croner's `.trigger()` (the armed
+   * fire calendar). For cron triggers calls SchedulerService.triggerNow (the armed
    * callback handles `markFired`). For interval / once triggers or when the
    * SchedulerService entry is missing (e.g. not yet re-armed after restart),
    * enqueues directly using `jobInputTemplate` and writes only `lastRun` so
@@ -1545,8 +1545,8 @@ export class JobManager extends BaseService {
   async triggerJobScheduleNowById(id: string): Promise<boolean> {
     const schedule = jobScheduleService.getById(id)
     if (!schedule || schedule.trigger.kind === 'external' || isSpentOnce(schedule)) return false
-    // While paused, force the fallback: croner's .trigger() bypasses its own
-    // pause AND the armed callback's gate suppresses the enqueue — the cron
+    // While paused, force the fallback: SchedulerService.triggerNow bypasses
+    // the cron pause AND the armed callback's gate suppresses the enqueue — the cron
     // path would return true having persisted nothing, silently dropping an
     // explicit request (pause-window callers include an AI turn settling
     // through cherryAutonomyTools). The fallback row lands `pending` at rest
@@ -2249,10 +2249,11 @@ export class JobManager extends BaseService {
 
   /**
    * How `skip-missed` handles a natural cron fire arriving more than
-   * `LATE_CRON_FIRE_MS` after the persisted `nextRun`. Croner delivers one within
-   * 30 s of a wake from system sleep for every due time the sleep passed, so the
-   * fire runs when one of those due times lies within `LATE_CRON_FIRE_MS` of it
-   * and is skipped otherwise. `null` for every other fire; manual runs are never late.
+   * `LATE_CRON_FIRE_MS` after the persisted `nextRun`. SchedulerService delivers
+   * one within 30 s of a wake from system sleep for every due time the sleep
+   * passed, so the fire runs when one of those due times lies within
+   * `LATE_CRON_FIRE_MS` of it and is skipped otherwise. `null` for every other
+   * fire; manual runs are never late.
    */
   private lateCronFire(schedule: JobScheduleSnapshot, firedAt: number): 'run' | 'skip' | null {
     if (schedule.trigger.kind !== 'cron' || schedule.catchUpPolicy.kind !== 'skip-missed') return null
@@ -2341,7 +2342,7 @@ export class JobManager extends BaseService {
       // markFired. Interval chains re-arm in the scheduler wrapper (gating
       // the fire layer would break the chain); a suppressed once has no
       // timer left, so its id is recorded FIRST (Set.add cannot throw) for
-      // the release rebuild. Crons are paused at the croner layer (quota
+      // the release rebuild. Crons are paused in SchedulerService (quota
       // safety) — this branch is their defense-in-depth backstop.
       if (this.isAutonomySuspended) {
         if (trigger.kind === 'once') this.suppressedOnceScheduleIds.add(schedule.id)
@@ -2417,7 +2418,7 @@ export class JobManager extends BaseService {
       })
     }
     // Crons registered (or re-armed) while autonomy is suspended (pause hold
-    // or post-release barrier) are paused at the croner layer in the same
+    // or post-release barrier) are paused in SchedulerService in the same
     // synchronous section — a timer callback cannot interleave, so there is
     // no fire window. Non-cron re-arms drop any stale paused-cron marker
     // (e.g. a trigger updated cron → interval mid-window).

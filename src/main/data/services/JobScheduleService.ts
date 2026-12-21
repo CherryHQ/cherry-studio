@@ -1,4 +1,5 @@
 import { and, asc, eq, type SQL, sql } from 'drizzle-orm'
+import * as z from 'zod'
 
 import { application } from '@application'
 import { type InsertJobScheduleRow, type JobScheduleRow, jobScheduleTable } from '@data/db/schemas/job'
@@ -11,6 +12,7 @@ import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
 import {
   type CatchUpPolicy,
   CatchUpPolicySchema,
+  CronTriggerSchema,
   type CreateJobScheduleDto,
   JobScheduleNameAtomSchema,
   type JobScheduleSnapshot,
@@ -20,6 +22,12 @@ import {
 } from '@shared/data/api/schemas/jobs'
 
 const logger = loggerService.withContext('JobScheduleService')
+
+/** Cron JSON written before rule lists: one `expr`, read as a one-item `exprs`. */
+const LegacyCronTriggerSchema = CronTriggerSchema.omit({ exprs: true })
+  .extend({ expr: z.string().min(1) })
+  .transform(({ expr, ...rest }): Trigger => ({ ...rest, exprs: [expr] }))
+const StoredTriggerSchema = z.union([TriggerSchema, LegacyCronTriggerSchema])
 
 export interface JobScheduleListFilter {
   type?: string
@@ -331,14 +339,15 @@ export class JobScheduleService {
   }
 
   /**
-   * Best-effort validate a row's trigger shape. A row that fails validation
+   * Best-effort validate a row's trigger shape, reading a legacy one-`expr`
+   * cron as a one-item `exprs`. A row that fails validation
    * (schema drift across app versions, manual DB edit) logs a warn and falls
    * back to a sentinel `once`-at-epoch trigger so SchedulerService does not
    * silently default to `interval` with `ms: undefined` (its else branch).
    * The sentinel will fire immediately on next arm — visible.
    */
   private validateTrigger(id: string, parsed: unknown): Trigger {
-    const result = TriggerSchema.safeParse(parsed)
+    const result = StoredTriggerSchema.safeParse(parsed)
     if (result.success) return result.data
     logger.warn('JobSchedule trigger failed schema validation — using once-at-epoch sentinel', {
       id,

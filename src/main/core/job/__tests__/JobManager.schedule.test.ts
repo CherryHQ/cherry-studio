@@ -147,7 +147,7 @@ describe('JobManager schedule control APIs', () => {
       const cron = jobManager.registerJobSchedule({
         type: DUMMY_TYPE,
         name: 'next-cron',
-        trigger: { kind: 'cron', expr: '0 0 1 1 *' },
+        trigger: { kind: 'cron', exprs: ['0 0 1 1 *'] },
         jobInputTemplate: {},
         catchUpPolicy: { kind: 'skip-missed' }
       })
@@ -173,6 +173,31 @@ describe('JobManager schedule control APIs', () => {
       expect(intervalNextRun).not.toBeNull()
       expect(Date.parse(intervalNextRun ?? '')).toBeGreaterThanOrEqual(beforeInterval + 60_000)
       expect(jobScheduleService.getById(once.id)?.nextRun).toBe(new Date(onceAt).toISOString())
+    })
+
+    it('arms a multi-rule cron as one schedule: earliest next run, one job per run', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      vi.setSystemTime(new Date('2030-01-01T08:00:00Z'))
+      try {
+        const { id } = jobManager.registerJobSchedule({
+          type: DUMMY_TYPE,
+          name: 'twice-daily',
+          trigger: { kind: 'cron', exprs: ['30 18 * * *', '0 9 * * *'], timezone: 'UTC' },
+          jobInputTemplate: {},
+          catchUpPolicy: { kind: 'skip-missed' }
+        })
+        // Startup catch-up reads this persisted value, so it must be the earliest rule.
+        expect(jobScheduleService.getById(id)?.nextRun).toBe('2030-01-01T09:00:00.000Z')
+
+        expect(await jobManager.triggerJobScheduleNowById(id)).toBe(true)
+        expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+
+        await vi.advanceTimersByTimeAsync(Date.parse('2030-01-01T09:00:00Z') - Date.now())
+        expect(jobService.list({ scheduleId: id })).toHaveLength(2)
+        expect(jobScheduleService.getById(id)?.nextRun).toBe('2030-01-01T18:30:00.000Z')
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('pauseJobScheduleById returns true for existing, false for missing', async () => {
@@ -249,7 +274,7 @@ describe('JobManager schedule control APIs', () => {
       return jobManager.registerJobSchedule({
         type: DUMMY_TYPE,
         name,
-        trigger: { kind: 'cron', expr, timezone: 'UTC' },
+        trigger: { kind: 'cron', exprs: [expr], timezone: 'UTC' },
         jobInputTemplate: {},
         catchUpPolicy
       })
@@ -555,7 +580,7 @@ describe('JobManager schedule control APIs', () => {
       const snap = jobManager.registerJobSchedule({
         type: DUMMY_TYPE,
         name: 'case-e',
-        trigger: { kind: 'cron', expr: '0 0 1 1 *' },
+        trigger: { kind: 'cron', exprs: ['0 0 1 1 *'] },
         jobInputTemplate: { prompt: 'old prompt', workspace: 'old workspace' },
         catchUpPolicy: { kind: 'skip-missed' }
       })
@@ -779,7 +804,7 @@ describe('JobManager schedule control APIs', () => {
           jobManager.registerJobScheduleTx(tx, {
             ...baseInput,
             name: 'bad-cron',
-            trigger: { kind: 'cron', expr: 'not a cron' }
+            trigger: { kind: 'cron', exprs: ['not a cron'] }
           })
         )
       ).toThrow(JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID)
@@ -793,7 +818,7 @@ describe('JobManager schedule control APIs', () => {
           jobManager.registerJobScheduleTx(tx, {
             ...baseInput,
             name: 'bad-tz',
-            trigger: { kind: 'cron', expr: '0 0 * * *', timezone: 'Not/AZone' }
+            trigger: { kind: 'cron', exprs: ['0 0 * * *'], timezone: 'Not/AZone' }
           })
         )
       ).toThrow(JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID)
@@ -830,7 +855,7 @@ describe('JobManager schedule control APIs', () => {
 
       expect(() =>
         dbh.db.transaction((tx) =>
-          jobManager.updateJobScheduleTx(tx, snap.id, { trigger: { kind: 'cron', expr: '61 61 * * *' } })
+          jobManager.updateJobScheduleTx(tx, snap.id, { trigger: { kind: 'cron', exprs: ['61 61 * * *'] } })
         )
       ).toThrow(JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID)
 
