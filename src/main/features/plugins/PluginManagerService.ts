@@ -403,6 +403,14 @@ export class PluginManagerService extends BaseService {
   protected async onReady(): Promise<void> {
     await this.recoverPendingUninstalls()
     initializeBuiltinPlugins(getBuiltinServerPlugins().map((mod) => mod.id))
+    this.registerDisposable(
+      agentGlobalSkillService.onGlobalEnabledChanged(({ pluginId }) => {
+        if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed) return
+        if (pluginId && findBuiltin(pluginId)) {
+          application.get('IpcApiService').broadcast('plugin.access_changed', { pluginId })
+        }
+      })
+    )
     const builtins = availableBuiltins()
     for (const mod of builtins) {
       await this.mountBuiltin(mod)
