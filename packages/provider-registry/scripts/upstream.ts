@@ -235,6 +235,30 @@ export function mergeOpenRouterReasoningContracts(
   }
 }
 
+/** An observed token quote distinguishes an unavailable rate from an older catalog's missing field. */
+export function parseOrCacheWrite(
+  raw: unknown
+): NonNullable<NonNullable<CherryMeta['pricing']>['cacheWrite']> | undefined {
+  const quote = z
+    .object({
+      pricing: z.object({
+        prompt: z.string().trim().min(1),
+        completion: z.string().trim().min(1),
+        input_cache_write: z.string().trim().min(1).optional()
+      })
+    })
+    .safeParse(raw)
+  if (!quote.success) return
+  const { prompt, completion, input_cache_write } = quote.data.pricing
+  if (
+    ![prompt, completion, ...(input_cache_write === undefined ? [] : [input_cache_write])].every(
+      (value) => Number.isFinite(Number(value)) && Number(value) >= 0
+    )
+  )
+    return
+  return { currency: 'USD', perMillionTokens: input_cache_write === undefined ? null : Number(input_cache_write) * 1e6 }
+}
+
 export function parseOrEntry(raw: unknown): CherryMeta | null {
   const p = OrEntry.safeParse(raw)
   if (!p.success) return null

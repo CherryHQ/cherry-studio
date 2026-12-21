@@ -277,11 +277,11 @@ currency, the desktop uses that offer's prices without inheriting cache rates
 or tiers from the base model. The effective input limit cannot exceed the
 offer's context window.
 
-When merging a paid OpenRouter offer with a base model in the same currency,
-the desktop leaves the base model’s cache write price out of the unit price
-preview if the exact API offer quotes input and output but omits cache writes.
-The preview marks that inherited rate as unknown. User-defined model prices
-and explicit pricing periods retain their own fallback rules.
+The generator reads cache-write pricing from the exact OpenRouter token quote.
+A complete observed quote without a cache-write rate records an explicit unknown
+price. Older offline overrides that merely omit the field retain the existing
+inheritance rules. The unit price preview respects explicit unknown values.
+User-defined prices and explicit periods retain their fallback rules.
 
 CherryIN catalog prices apply to the exact API model ID. Its published price
 replaces the base model price. The catalog leaves flat rates blank for routes

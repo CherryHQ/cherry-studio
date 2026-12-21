@@ -51,6 +51,7 @@ import {
   parseMdEntry,
   parseOpenRouterReasoning,
   parseOrEntry,
+  parseOrCacheWrite,
   parseOrImageGeneration,
   readModelsDevSdk
 } from './upstream'
@@ -618,7 +619,9 @@ function buildProviderModels(
   // provider-model row; creator metadata remains provider-neutral.
   for (const entry of orModels.data ?? []) {
     const support = parseOpenRouterReasoning(entry)
-    if (!support) continue
+    const meta = parseOrEntry(entry)
+    const cacheWrite = meta?.pricing && parseOrCacheWrite(entry)
+    if (!support && !cacheWrite) continue
     const modelId = canonOf(entry.id)
     if (!modelId) continue
 
@@ -626,18 +629,19 @@ function buildProviderModels(
       rows.find((row) => row.providerId === 'openrouter' && row.apiModelId === entry.id) ??
       rows.find((row) => row.providerId === 'openrouter' && row.modelId === modelId && !row.apiModelId)
     if (exact) {
-      exact.reasoningContracts = mergeOpenRouterReasoningContracts(support, exact.reasoningContracts)
+      if (cacheWrite) exact.pricing = { ...(exact.pricing ?? meta?.pricing), cacheWrite }
+      if (support) exact.reasoningContracts = mergeOpenRouterReasoningContracts(support, exact.reasoningContracts)
       continue
     }
 
-    const meta = parseOrEntry(entry)
     if (!baseIds.has(modelId) && !meta?.name) continue
     addOverride({
       providerId: 'openrouter',
       modelId,
       apiModelId: entry.id,
       ...(!baseIds.has(modelId) ? { name: meta?.name } : {}),
-      reasoningContracts: mergeOpenRouterReasoningContracts(support, undefined)
+      ...(cacheWrite ? { pricing: { ...meta?.pricing, cacheWrite } } : {}),
+      ...(support ? { reasoningContracts: mergeOpenRouterReasoningContracts(support, undefined) } : {})
     })
   }
   // OpenRouter's dedicated image catalog publishes typed, per-model parameter descriptors. Keep

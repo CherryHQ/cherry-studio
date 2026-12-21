@@ -557,17 +557,6 @@ function mergeCatalogPricing(base: ProtoModelConfig['pricing'], override: ProtoP
   const currencyChanged = offer.input?.currency && base.input.currency && offer.input.currency !== base.input.currency
   if (free || currencyChanged) return offer
 
-  // An exact OpenRouter token quote can omit the creator's cache write rate.
-  if (
-    override.apiModelId &&
-    override.providerId === 'openrouter' &&
-    offer.input &&
-    offer.output &&
-    !offer.cacheWrite &&
-    base.cacheWrite
-  ) {
-    return { ...base, ...offer, cacheWrite: { currency: offer.input.currency, perMillionTokens: null } }
-  }
   return { ...base, ...offer }
 }
 
