@@ -38,7 +38,7 @@ import {
   isSerializedAiSdkUnsupportedFunctionalityError,
   isSerializedError
 } from '@renderer/types/error'
-import { formatAiSdkError, formatError, getErrorDetailStatusCode, safeToString } from '@renderer/utils/error'
+import { formatAiSdkError, formatError, safeToString } from '@renderer/utils/error'
 import type { DiagnosisContext } from '@renderer/utils/errorDiagnosis'
 import type { DoctorNavigateTarget, DoctorSubjectRef } from '@shared/types/doctor'
 import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
@@ -151,19 +151,6 @@ const TruncatedBadge = ({ className, style, ...props }: React.HTMLAttributes<HTM
 )
 
 // --- Sub-Components ---
-
-const ErrorStatusCode = ({ error }: { error: SerializedError }) => {
-  const { t } = useTranslation()
-  const statusCode = getErrorDetailStatusCode(error)
-  if (statusCode === undefined) return null
-
-  return (
-    <ErrorDetailItem>
-      <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
-      <ErrorDetailValue className="selectable">{statusCode}</ErrorDetailValue>
-    </ErrorDetailItem>
-  )
-}
 
 const BuiltinError = memo(({ error }: { error: SerializedError }) => {
   const { t, i18n } = useTranslation()
@@ -571,7 +558,6 @@ const ErrorDetailContent: React.FC<ErrorDetailContentInternalProps> = ({
 
     return (
       <ErrorDetailList>
-        <ErrorStatusCode error={error} />
         <BuiltinError error={error} />
       </ErrorDetailList>
     )
