@@ -16,7 +16,8 @@ download() {
 schema_files=(extension.schema.json plugin.schema.json catalog.schema.json)
 examples=(examples/minimal.json examples/github.json)
 remote="https://github.com/$repo.git"
-schema_base="https://raw.githubusercontent.com/$repo/$schema_tag"
+schema_ref="refs/tags/$schema_tag"
+schema_base="https://raw.githubusercontent.com/$repo/$schema_ref"
 
 verify_schemas() {
   local file source
@@ -32,8 +33,8 @@ verify_schemas() {
 
 # Use a fresh index. Never check out files from the distribution repository in a credentialed job.
 publish_schemas() {
-  local snapshot="$work/schema-snapshot" tag="refs/tags/$schema_tag" refs tree commit file seed
-  local updates=() leases=(--force-with-lease="$tag:")
+  local snapshot="$work/schema-snapshot" refs tree commit file seed
+  local updates=() leases=(--force-with-lease="$schema_ref:")
   refs=$(git ls-remote --refs "$remote" | cut -f2)
   if grep -Fqx "refs/heads/$schema_tag" <<<"$refs"; then
     echo "A branch shadows $schema_tag" >&2
@@ -67,15 +68,15 @@ publish_schemas() {
   done
   git -C "$snapshot" add --force --chmod=-x -- "${schema_files[@]}" "${examples[@]}"
   tree=$(git -C "$snapshot" write-tree)
-  if grep -Fqx "$tag" <<<"$refs"; then
-    git -C "$snapshot" fetch -q --depth=1 --no-tags "$remote" "$tag"
+  if grep -Fqx "$schema_ref" <<<"$refs"; then
+    git -C "$snapshot" fetch -q --depth=1 --no-tags "$remote" "$schema_ref"
     [[ $(git -C "$snapshot" rev-parse 'FETCH_HEAD^{tree}') == "$tree" ]] || {
       echo "Published $schema_tag differs. Bump the schema version." >&2
       exit 1
     }
   else
     commit=$(git -C "$snapshot" commit-tree "$tree" -m "chore(plugins): $schema_tag from $GITHUB_SHA")
-    updates+=("$commit:$tag")
+    updates+=("$commit:$schema_ref")
     git -C "$snapshot" -c credential.helper='!gh auth git-credential' push --atomic "${leases[@]}" \
       "$remote" "${updates[@]}"
   fi

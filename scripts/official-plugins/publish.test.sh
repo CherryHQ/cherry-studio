@@ -29,7 +29,14 @@ case "$url" in
     git -C "$fixture/remote" show "$(basename "$(dirname "$url")"):catalog.json" > "$2" ;;
   https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/*)
     resource=${url#https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/}
-    git -C "$fixture/remote" show "${resource%%/*}:${resource#*/}" > "$2"
+    ref=${resource%%/*}
+    if [[ $resource == refs/tags/* ]]; then
+      resource=${resource#refs/tags/}
+      ref="refs/tags/${resource%%/*}"
+    elif git -C "$fixture/remote" show-ref --verify --quiet "refs/heads/$ref"; then
+      ref="refs/heads/$ref"
+    fi
+    git -C "$fixture/remote" show "$ref:${resource#*/}" > "$2"
     if [[ -f $fixture/corrupt && $resource == */examples/github.json ]]; then echo broken >> "$2"; fi
     ;;
   https://registry.npmjs.org/@cherrystudio/official-*/-/*.tgz)
@@ -57,7 +64,7 @@ NODE
 export PLUGIN_CATALOG_PUBLIC_KEY GITHUB_SHA PLUGIN_ID
 : "${PLUGIN_ID:?Set PLUGIN_ID to the selected manifest name}"
 PLUGIN_CATALOG_PUBLIC_KEY=$(cat "$fixture/catalog.pub")
-GITHUB_SHA=$(git rev-parse refs/heads/catalog)
+GITHUB_SHA=$(git rev-parse HEAD)
 package="$fixture/${1##*/}"
 cp "$1" "$package"
 run_step() { bash scripts/official-plugins/publish.sh "$@"; }
@@ -110,6 +117,10 @@ echo ' ' >> "$RUNNER_TEMP/schemas/extension.schema.json"
 expect_failure run_step schemas
 [[ $(git -C "$fixture/remote" rev-parse "refs/tags/$tag") == "$published" ]]
 git -C "$fixture/remote" branch "$tag" main
+# Consumers follow the URL already published in the manifest, without a new publisher preflight.
+schema_url=$(jq -er '.extensions["com.cherryai.studio"]["$schema"]' "$fixture/generated/examples/github.json")
+curl -o "$fixture/extension.json" "$schema_url"
+cmp "$fixture/extension.json" "$fixture/generated/extension.schema.json"
 snapshot shadow
 expect_failure run_step schemas
 git -C "$fixture/remote" branch -D "$tag"

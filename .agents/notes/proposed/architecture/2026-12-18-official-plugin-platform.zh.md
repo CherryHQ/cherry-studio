@@ -80,7 +80,7 @@ Calls
   "displayName": "GitHub",
   "extensions": {
     "com.cherryai.studio": {
-      "$schema": "https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0/extension.schema.json",
+      "$schema": "https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json",
       "engines": { "sdk": "^1.0.0", "cherry": ">=2.3.0 <3" },
       "native": {
         "server": "./com.cherryai.studio/server/index.mjs",
@@ -119,7 +119,7 @@ Calls
 
 | 顺序 | 发布契约 |
 | --- | --- |
-| Schema | CI 提交生成文件快照，打 `schema-v1.0.0` 标签，匿名回读 raw 文件并验证引用和摘要。不得覆盖已发布标签。单独上传 Actions 产物无法提供稳定 raw 地址。 |
+| Schema | CI 提交生成文件快照，打 `schema-v1.0.0` 标签，匿名回读 raw 文件并验证引用和摘要。Schema 地址显式使用 `refs/tags/` 路径，避免后来创建的同名分支改变引用目标。不得覆盖已发布标签。单独上传 Actions 产物无法提供稳定 raw 地址。 |
 | 包 | 由 `cherry.github` 和版本推导出 `@cherrystudio/official-github@1.0.0`。原样发布已通过测试的 `.tgz`，其中直接包含 `package.json`、`plugin.json` 和声明的插件文件。SDK 与契约导出另行维护。受保护的作业通过 [npm 可信发布](https://docs.npmjs.com/trusted-publishers/) 发布并生成来源证明。收录前回读公开的压缩包并与本地产物比较，只有字节一致才可复用已发布版本。 |
 | 目录 | 最后在受保护的 `catalog` 分支签署并发布 `catalog.json`。按最新目录串行更新。绑定序号、有效期、渠道、源码 SHA、平台、兼容范围、能力摘要、npm SHA-512 完整性值、压缩包长度、最低安全版本与撤销项。由 ID 和精确版本推导下载地址。发布失败时旧目录可用至过期。 |
 

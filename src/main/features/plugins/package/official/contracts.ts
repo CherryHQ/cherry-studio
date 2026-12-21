@@ -5,7 +5,7 @@ import distribution from './distribution.json'
 
 export const namespace = 'com.cherryai.studio'
 export const distributionRepo = distribution.repository
-export const schemaBase = `https://raw.githubusercontent.com/${distributionRepo}/${distribution.schemaTag}`
+export const schemaBase = `https://raw.githubusercontent.com/${distributionRepo}/refs/tags/${distribution.schemaTag}`
 export const extensionId = `${schemaBase}/extension.schema.json`
 
 // Requests only. The host must still check grants and activation at each call.

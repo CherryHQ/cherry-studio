@@ -7,7 +7,8 @@ import { parseOfficialManifest } from '../package/official/manifest'
 
 const key = 'com.cherryai.studio'
 const extension = {
-  $schema: 'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0/extension.schema.json',
+  $schema:
+    'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json',
   engines: { sdk: '^1.0.0', cherry: '>=2.3.0 <3' },
   native: { ui: './com.cherryai.studio/ui/index.mjs' },
   hostAccess: ['agent.context.provide']

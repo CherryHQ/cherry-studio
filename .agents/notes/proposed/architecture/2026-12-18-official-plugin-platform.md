@@ -80,7 +80,7 @@ Use the [Agent Plugins 1.1.0 root](https://agent-plugins.org/specification) for 
   "displayName": "GitHub",
   "extensions": {
     "com.cherryai.studio": {
-      "$schema": "https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0/extension.schema.json",
+      "$schema": "https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json",
       "engines": { "sdk": "^1.0.0", "cherry": ">=2.3.0 <3" },
       "native": {
         "server": "./com.cherryai.studio/server/index.mjs",
@@ -119,7 +119,7 @@ Select exactly one checked-in `plugins/*/plugin.json` by ID. Run its reviewed bu
 
 | Order | Publication contract |
 | --- | --- |
-| Schema | CI commits generated files to a snapshot, tags `schema-v1.0.0` and verifies anonymous raw downloads, references and hashes. Never overwrite published tags. An Actions artifact alone has no stable raw address. |
+| Schema | CI commits generated files to a snapshot, tags `schema-v1.0.0` and verifies anonymous raw downloads, references and hashes. Use explicit `refs/tags/` paths in schema URLs so a later branch with the same name cannot change the reference. Never overwrite published tags. An Actions artifact alone has no stable raw address. |
 | Package | Derive `@cherrystudio/official-github@1.0.0` from `cherry.github` and its version. Publish the exact tested `.tgz` containing `package.json`, `plugin.json` and the declared plugin tree. Keep SDK and contract exports separate. Publish via [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) with provenance in a protected job. Verify the public tarball against the local bytes before admission. Only identical bytes permit retry. |
 | Catalog | Sign and publish `catalog.json` on the protected `catalog` branch last. Serialize updates against the latest catalog. Bind sequence, expiry, channel, source SHA, platform, compatibility, capability digest, npm SHA-512 integrity and tarball length, minimum safe version and revocations. Derive the registry URL from the ID and exact version. Failed publication leaves the previous catalog usable until expiry. |
 
