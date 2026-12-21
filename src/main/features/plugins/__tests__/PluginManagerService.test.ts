@@ -358,6 +358,45 @@ describe('PluginManagerService (SQLite integration)', () => {
     await registry.registerPlugin(defineServerPlugin({ id }))
   })
 
+  it('finishes a committed uninstall after the workspace provider registers during boot', async () => {
+    const id = 'cherry.github'
+    const pending = application.getPath('feature.plugins.uninstalls', id)
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'retained')
+    writeFile(pending, 'prune-data', '')
+    writeFile(workspace, 'notes.txt', 'mine')
+    writeFile(data, 'private.txt', 'discard')
+
+    await manager._doInit()
+    try {
+      expect(fs.existsSync(pending)).toBe(true)
+      expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+      registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+      await manager._doAllReady()
+      expect(fs.existsSync(pending)).toBe(false)
+      expect(fs.existsSync(path.join(data, 'private.txt'))).toBe(false)
+      expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('allows reinstall after a released workspace no longer exists on disk', async () => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    const data = application.getPath('feature.plugins.data', id)
+    writeFile(data, 'workspaces/released/notes.txt', 'released')
+    const workspace = fs.realpathSync(path.join(data, 'workspaces', 'released'))
+    fs.rmSync(workspace, { recursive: true })
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    writeFile(data, 'workspaces/disposable.txt', 'discard')
+    await manager.uninstall(id)
+    expect(fs.existsSync(data)).toBe(false)
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+  })
+
   it('keeps protected workspace files through uninstall rollback and cleanup retry', async () => {
     const { id, confirm } = await officialInstall()
     await confirm()

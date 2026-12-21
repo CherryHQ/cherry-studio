@@ -401,6 +401,8 @@ export class PluginManagerService extends BaseService {
     { selection: string; task: Promise<MarketplaceInstallResult> }
   >()
 
+  private startupPrunes: Set<string> | undefined = new Set()
+
   private async mountBuiltin(mod: ServerPluginModule): Promise<void> {
     const registry = application.get('PluginRegistryService')
     await registry.registerPlugin(mod, { activate: isBuiltinEnabled(mod.id) })
@@ -464,6 +466,18 @@ export class PluginManagerService extends BaseService {
       this.marketplacePreview.expire()
       void this.expirePendingPreviews()
     }, PREVIEW_SWEEP_INTERVAL_MS)
+  }
+
+  protected override async onAllReady(): Promise<void> {
+    const pending = this.startupPrunes
+    this.startupPrunes = undefined
+    for (const pluginId of pending ?? []) {
+      try {
+        await this.uninstall(pluginId, { cleanupOnly: true })
+      } catch (error) {
+        logger.warn('Plugin uninstall recovery pending', { pluginId, error })
+      }
+    }
   }
 
   protected async onStop(): Promise<void> {
@@ -1472,7 +1486,7 @@ export class PluginManagerService extends BaseService {
       if (!PLUGIN_ID_PATTERN.test(id) || id.includes('..')) continue
       try {
         await this.getPluginLock(id).runExclusive(async () => {
-          if (this.recoverUninstall(id) && pluginInstallationService.getById(id)) {
+          if (this.recoverUninstall(id, this.startupPrunes) && pluginInstallationService.getById(id)) {
             await skillService.relinkPluginSkillMirrors(id)
             await application.get('McpRuntimeService').reconcilePluginServers(id)
           }
@@ -1524,7 +1538,7 @@ export class PluginManagerService extends BaseService {
   }
 
   // The installation row is the commit marker, including after a crash between renames.
-  private recoverUninstall(pluginId: string): boolean {
+  private recoverUninstall(pluginId: string, deferPrunes?: Set<string>): boolean {
     const dir = this.uninstallDir(pluginId)
     const stat = fs.lstatSync(dir, { throwIfNoEntry: false })
     if (!stat) return false
@@ -1536,6 +1550,11 @@ export class PluginManagerService extends BaseService {
       )
     } else {
       if (fs.existsSync(path.join(dir, 'prune-data'))) {
+        // Only committed prunes need to wait for workspace providers to register.
+        if (deferPrunes) {
+          deferPrunes.add(pluginId)
+          return false
+        }
         application.get('PluginRegistryService').purgePluginDataDirectory(pluginId, { requireProtectedPaths: true })
       }
       fs.rmSync(dir, { recursive: true, force: true })
