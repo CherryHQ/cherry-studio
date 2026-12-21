@@ -386,7 +386,15 @@ export async function agentMemoryRecall(app: RegressionApp, page: Page, testInfo
       arguments: { query: MEMORY_SEARCH_QUERY, limit: 8 }
     })
     request = await requestFor(disabledMarker, 60_000)
-    const searchResult = toolResults(request)['mp57-search-disabled'] ?? ''
+    const results = toolResults(request)
+    expect('mp57-search-disabled' in results, 'tool_search returned no result while enumerating deferred tools').toBe(
+      true
+    )
+    const searchResult = results['mp57-search-disabled']
+    expect(
+      searchResult.trim(),
+      'tool_search must enumerate deferred tools successfully without an error diagnostic'
+    ).toMatch(/^(No matching tools found\.$|Loaded \d+ tools?\. They are available from your next call:\n)/)
     expect(offeredTools(request), 'A disabled memory tool must not be loadable').not.toContain(MEMORY_TOOL)
     expect(searchResult, 'tool_search must not offer the disabled memory tool').not.toContain(MEMORY_TOOL)
     await testInfo.attach('MP-57 model request after disabling the memory tool', {

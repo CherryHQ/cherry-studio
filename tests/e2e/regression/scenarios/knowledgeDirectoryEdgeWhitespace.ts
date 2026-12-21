@@ -86,6 +86,7 @@ export async function knowledgeDirectoryEdgeWhitespace(
   if (!baseResponse.ok) throw new Error(baseResponse.error.message)
   const base = KnowledgeBaseSchema.parse(baseResponse.data)
 
+  let bodyCompleted = false
   try {
     await page.reload()
     await selectSidebarApp(page, 'Knowledge Base')
@@ -188,9 +189,27 @@ export async function knowledgeDirectoryEdgeWhitespace(
       for (const text of visibleTitles) expect(text?.trim(), 'No subdirectory may render as a blank row').toBeTruthy()
       await screenshot('MP-178 subdirectory titles inside the folder')
     })
+    bodyCompleted = true
   } finally {
-    await page.evaluate((baseId) => window.api.ipcApi.request('knowledge.delete_base', { baseId }), base.id)
-    // The generated tree is not evidence; whitespace-only names must not reach the uploaded fixtures.
-    await rm(fixtureRoot, { recursive: true, force: true }).catch(() => undefined)
+    try {
+      const deleted = (await page.evaluate(
+        (baseId) => window.api.ipcApi.request('knowledge.delete_base', { baseId }),
+        base.id
+      )) as IpcResult<void>
+      const message = deleted.ok
+        ? 'MP-178 deletes its knowledge base'
+        : `MP-178 could not delete its knowledge base (${deleted.error.code}: ${deleted.error.message})`
+      if (bodyCompleted) expect(deleted.ok, message).toBe(true)
+      else if (!deleted.ok) testInfo.annotations.push({ type: 'cleanup-error', description: message })
+    } catch (error) {
+      if (bodyCompleted) throw error
+      testInfo.annotations.push({
+        type: 'cleanup-error',
+        description: `MP-178 knowledge base deletion failed: ${String(error)}`
+      })
+    } finally {
+      // The generated tree is not evidence; whitespace-only names must not reach the uploaded fixtures.
+      await rm(fixtureRoot, { recursive: true, force: true }).catch(() => undefined)
+    }
   }
 }

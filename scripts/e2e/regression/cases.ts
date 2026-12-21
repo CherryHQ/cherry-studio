@@ -877,7 +877,7 @@ export const REGRESSION_CASES = [
   {
     id: 'MP-57',
     title:
-      'Agent memory written by the Memory tool is refreshed on the Memory page, injected into new sessions, listed under context categories and removed once disabled',
+      'Agent memory written by the Memory tool is refreshed on the Memory page, injected into new sessions and listed under context categories, and the tool is no longer discoverable once disabled',
     tasks: ['agents', 'daily-1221', 'daily-20261221'],
     phase: 'agentRuntimes',
     capabilities: []
