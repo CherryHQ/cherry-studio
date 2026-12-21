@@ -16,7 +16,6 @@ import * as ui from '@cherrystudio/ui'
 import { Button } from '@cherrystudio/ui/components/primitives/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
 import { RadioGroup, RadioGroupItem } from '@cherrystudio/ui/components/primitives/radio-group'
-import { Slider } from '@cherrystudio/ui/components/primitives/slider'
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
@@ -26,6 +25,7 @@ import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQ
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
@@ -782,7 +782,8 @@ vi.mock('@renderer/components/composer/composerDraft', async (importOriginal) =>
 
 // AgentComposer reads the quick panel to refresh an open skills submenu; drive it from the mock.
 vi.mock('@renderer/components/QuickPanel/useQuickPanel', () => ({
-  useOptionalQuickPanel: () => mocks.optionalQuickPanel,
+  useOptionalQuickPanelSession: () =>
+    mocks.optionalQuickPanel && { ...mocks.optionalQuickPanel, getSnapshot: () => mocks.optionalQuickPanel },
   useQuickPanel: () => mocks.optionalQuickPanel
 }))
 
@@ -1574,8 +1575,7 @@ describe('AgentComposer', () => {
       vi.spyOn(ui, 'PopoverContent').mockImplementation(PopoverContent),
       vi.spyOn(ui, 'PopoverTrigger').mockImplementation(PopoverTrigger),
       vi.spyOn(ui, 'RadioGroup').mockImplementation(RadioGroup),
-      vi.spyOn(ui, 'RadioGroupItem').mockImplementation(RadioGroupItem),
-      vi.spyOn(ui, 'Slider').mockImplementation(Slider)
+      vi.spyOn(ui, 'RadioGroupItem').mockImplementation(RadioGroupItem)
     ]
     mocks.useRealSpeedControl = true
     mocks.agentConfiguration = { reasoning_effort: 'low' }
@@ -1606,12 +1606,11 @@ describe('AgentComposer', () => {
     try {
       expect(screen.getByRole('button', { name: /Claude Sonnet 4\.5/ })).toBeDisabled()
       await user.click(screen.getByRole('button', { name: 'agent.speed.title' }))
-      await user.click(screen.getByRole('button', { name: 'assistants.settings.reasoning_effort.high' }))
-      await user.click(screen.getByRole('button', { name: 'agent.speed.service_tier.label' }))
+      await user.click(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' }))
       await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
       // Publish the saved Agent configuration as the owning page would.
       view.rerender(<AgentComposer {...props} />)
-      await user.click(screen.getByRole('button', { name: 'agent.speed.fast' }))
+      await user.click(screen.getByRole('radio', { name: 'agent.speed.fast' }))
       await user.click(screen.getByRole('button', { name: 'send' }))
 
       expect(mocks.sendMessage).toHaveBeenCalledWith(
@@ -3030,10 +3029,49 @@ describe('AgentComposer', () => {
       />
     )
 
+    expect(mocks.runtimeHostProps?.session).toMatchObject({ mcpServerIds: ['server-1'] })
     expect(within(screen.getByTestId('composer-left-controls')).getByRole('button', { name: 'MCP' })).toHaveAttribute(
       'data-active',
       'true'
     )
+  })
+
+  it('keeps the editor usable during workspace creation and restores the cancelled turn alongside new edits', async () => {
+    const acceptance = createDeferred<boolean>()
+    mocks.sendMessage.mockImplementationOnce(() => acceptance.promise)
+    agentWorkspaceProvisioningService.setPendingProvision('session-1', 'workspace-1', {
+      pluginId: 'example',
+      provisionerId: 'example',
+      labelKey: 'label',
+      options: {}
+    })
+    try {
+      render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+      mocks.getDraft.mockReturnValue({ text: 'first', tokens: [] })
+      let submitted!: Promise<void>
+      act(() => {
+        submitted = mocks.surfaceProps!.onSendDraft({ text: 'first', tokens: [] }) as Promise<void>
+      })
+      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce())
+      expect(mocks.surfaceProps?.editable).toBe(true)
+      expect(mocks.surfaceProps?.text).toBe('')
+      mocks.getDraft.mockReturnValue({ text: 'new edits', tokens: [] })
+      await act(async () => {
+        acceptance.resolve(false)
+        await submitted
+      })
+      expect(mocks.replaceDraft).toHaveBeenCalledWith({ text: 'new edits\nfirst', tokens: [] })
+    } finally {
+      agentWorkspaceProvisioningService.reset()
+    }
   })
 
   it('wires input history navigation into the composer surface', async () => {

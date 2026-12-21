@@ -271,6 +271,31 @@ describe('Agent message tree', () => {
     return { ...createTask(subject), output: { task: { id: '12', subject, description: 'y'.repeat(40 * 1024) } } }
   }
 
+  it.each(['no output', 'success', 'archived', 'invalid status', 'input-available'])(
+    'preserves TodoWrite across history reads after a no-op TaskUpdate (%s)',
+    (mode) => {
+      const todo = { content: 'Review deployment checklist', status: 'in_progress' }
+      const input = { taskId: '91', ...(mode === 'invalid status' && { status: 'bogus' }) }
+      const receipt =
+        mode === 'archived' ? { success: true, updatedFields: [], padding: 'x'.repeat(40 * 1024) } : { success: true }
+      const update: CherryMessagePart =
+        mode === 'input-available'
+          ? { type: 'dynamic-tool', toolName: 'TaskUpdate', toolCallId: 'update', state: 'input-available', input }
+          : tool('TaskUpdate', 'update', input, mode === 'no output' ? undefined : receipt)
+      const { lastId } = saveTaskHistory([tool('TodoWrite', 'write', { todos: [todo] }, 'ok')], [update])
+      for (const deferToolOutputs of [false, true]) {
+        const { items } = service.listSessionMessages(sessionId, { deferToolOutputs })
+        expect(items[0].id).toBe(lastId)
+        if (deferToolOutputs && mode === 'archived') expectDeferred(items[0].data.parts?.[0])
+        expect(items.flatMap(plans)).toMatchObject([{ data: { entries: [todo] } }])
+        const page = service.listSessionMessages(sessionId, { limit: 2, deferToolOutputs })
+        expect(page.items[0].id).toBe(lastId)
+        expect(plans(page.items[0])).toEqual([])
+      }
+      expect(plans(service.getSessionMessage(sessionId, lastId, { deferToolOutputs: true }))).toEqual([])
+    }
+  )
+
   it.each(['metadata', 'output'])('projects the original creation across pages with archived %s', (trigger) => {
     const title = 'MCV Original Task Title'
     const creation =

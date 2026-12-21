@@ -35,7 +35,11 @@ import {
 } from '@renderer/utils/input'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
-import type { ComposerShortcut, ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
+import type {
+  ComposerShortcut,
+  ContextUsageDisplayFormat,
+  HtmlArtifactDefaultView
+} from '@shared/data/preference/preferenceTypes'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
 import { SettingRowTitleSmall, SettingSwitch } from './settingsPanelPrimitives'
@@ -115,6 +119,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
     themeLight: 'chat.code.viewer.theme_light',
     themeDark: 'chat.code.viewer.theme_dark'
   })
+  const [htmlDefaultView, setHtmlDefaultView] = usePreference('chat.code.html_artifact.default_view')
   const [codeFancyBlock, setCodeFancyBlock] = usePreference('chat.code.fancy_block')
   const wideMode = !narrowMode
   const setWideMode = (checked: boolean) => setNarrowMode(!checked)
@@ -564,6 +569,29 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               label={t('chat.settings.code_fancy_block.label')}
               hint={t('chat.settings.code_fancy_block.tip')}
             />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow id="setting-appearance-html-artifact-default-view" className="scroll-mt-6">
+            <SettingRowTitleSmall
+              className={codeFancyBlock ? undefined : 'text-muted-foreground'}
+              hint={t('chat.settings.html_artifact_default_view.tip')}>
+              {t('chat.settings.html_artifact_default_view.label')}
+            </SettingRowTitleSmall>
+            <Select
+              value={htmlDefaultView}
+              onValueChange={(value) => void setHtmlDefaultView(value as HtmlArtifactDefaultView)}>
+              <SelectTrigger
+                disabled={!codeFancyBlock}
+                aria-label={t('chat.settings.html_artifact_default_view.label')}
+                size="sm"
+                className={settingsFlatFieldClassName}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="text-sm">
+                <SelectItem value="preview">{t('html_artifacts.preview')}</SelectItem>
+                <SelectItem value="code">{t('html_artifacts.code')}</SelectItem>
+              </SelectContent>
+            </Select>
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-code-editor-enabled" className="scroll-mt-6">

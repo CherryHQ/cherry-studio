@@ -25,12 +25,19 @@ import {
 } from '@shared/ai/toolMediaRef'
 
 import { isSignedGeminiWhitespace } from './geminiTextSignature'
-import { ALL_MEDIA, type MediaCapabilities, routeToolResultMedia, stripUnsupportedMedia } from './messageCapabilities'
+import {
+  ALL_MEDIA,
+  type MediaCapabilities,
+  normalizeUnformattedToolMediaOutputs,
+  routeToolResultMedia,
+  stripUnsupportedMedia
+} from './messageCapabilities'
 import {
   compactOutboundImageBase64,
   computeBudgetOmissionTargets,
   currentTurnMaxImageBytesFor,
   formatBudgetOmittedMediaPlaceholder,
+  formatUnavailableMediaPlaceholder,
   HISTORICAL_IMAGE_COMPACT_THRESHOLD,
   inlineMediaWireBytes,
   isInlineImagePart,
@@ -433,13 +440,14 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
   messages: T[],
   toolResultCaps: MediaCapabilities,
   mediaBudget?: { bodyLimit: number; budget: OutboundMediaBudget }
-): Promise<T[]> {
+): Promise<{ messages: T[]; transformedToolCallIds: Set<string> }> {
+  const transformedToolCallIds = new Set<string>()
   const hasAnyRef = messages.some((message) =>
     message.parts.some(
       (part) => isToolUIPart(part) && part.state === 'output-available' && hasHydratableMediaRef(part.output)
     )
   )
-  if (!hasAnyRef) return messages
+  if (!hasAnyRef) return { messages, transformedToolCallIds }
 
   const protectedIndex = resolveProtectedMessageIndex(messages)
   let totalBytes = 0
@@ -544,12 +552,25 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
             mimeType
           }
         } catch {
-          // Entry already cleaned up or unreadable; fall back to mcpResultToTextSummary unseen text.
-          return block
+          // Persisted media file is missing or unreadable; emit an unavailable notice
+          // instead of falling back to a non-vision placeholder or raw ref JSON.
+          const modality = ref.type === 'image_ref' ? 'image' : ref.type === 'audio_ref' ? 'audio' : 'video'
+          return {
+            type: 'text',
+            text: formatUnavailableMediaPlaceholder({
+              modality,
+              name: ref.sourcePath ? path.basename(ref.sourcePath) : undefined,
+              mimeType: ref.mimeType,
+              width: ref.type === 'image_ref' ? ref.width : undefined,
+              height: ref.type === 'image_ref' ? ref.height : undefined,
+              sourcePath: ref.sourcePath
+            })
+          }
         }
       })
 
       if (changed) {
+        transformedToolCallIds.add(part.toolCallId)
         parts ??= [...message.parts]
         parts[partIndex] = { ...part, output: nextOutput }
       }
@@ -561,7 +582,7 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
     }
   }
 
-  return out ?? messages
+  return { messages: out ?? messages, transformedToolCallIds }
 }
 
 /**
@@ -620,16 +641,24 @@ export async function toModelMessages(
     })
     return parts.length === message.parts.length ? message : { ...message, parts }
   })
-  const effectiveToolCaps = toolResultCaps ?? caps ?? ALL_MEDIA
-  const prepared = await hydratePersistedToolMediaForModel(
+  const modelCaps = caps ?? ALL_MEDIA
+  const effectiveToolCaps = toolResultCaps ?? modelCaps
+  // routeToolResultMedia lifts image-data into a user message when the model supports vision
+  // even on wires (e.g. OpenAI/Ollama) whose tool messages cannot carry images directly.
+  const hydrationCaps: MediaCapabilities = {
+    ...effectiveToolCaps,
+    image: effectiveToolCaps.image || modelCaps.image
+  }
+  const { messages: prepared, transformedToolCallIds } = await hydratePersistedToolMediaForModel(
     renderEditedReasoningAsThinkText(replayable),
-    effectiveToolCaps,
+    hydrationCaps,
     options.mediaBudget
   )
   const model = await convertToModelMessages(prepared, {
     ignoreIncompleteToolCalls: true,
     tools
   })
-  const gated = routeToolResultMedia(model, caps ?? ALL_MEDIA, effectiveToolCaps)
+  const normalized = normalizeUnformattedToolMediaOutputs(model, transformedToolCallIds)
+  const gated = routeToolResultMedia(normalized, modelCaps, effectiveToolCaps)
   return ensureNonEmptyAssistantContent(coalesceConsecutiveSameRole(gated))
 }

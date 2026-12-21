@@ -132,10 +132,9 @@ function findMatchingFile(files: readonly DiffFileSummary[], targetPath: string 
   const exact = files.find((file) => file.path === targetPath)
   if (exact) return exact
   const normalizedTarget = targetPath.replace(/\\/g, '/')
-  const normalizedMatch = files.find(
-    (file) => file.path === normalizedTarget || normalizedTarget.endsWith(`/${file.path}`)
-  )
-  return normalizedMatch ?? files[0]
+  const matches = files.filter((file) => file.path === normalizedTarget || normalizedTarget.endsWith('/' + file.path))
+  // A workspace can contain both tool.ts and src/tool.ts.
+  return matches.sort((a, b) => b.path.length - a.path.length)[0] ?? files[0]
 }
 
 export default function DiffReviewPanel(props: DiffReviewPanelProps) {
@@ -696,7 +695,9 @@ function SessionDiffReviewPanel({
             <span className="min-w-0 flex-1 truncate font-mono font-medium text-foreground" title={selectedFile.path}>
               {selectedFile.previousPath ? `${selectedFile.previousPath} → ${selectedFile.path}` : selectedFile.path}
             </span>
-            {!selectedFile.binary ? (
+            {selectedFile.partial ? (
+              <span className="text-muted-foreground">{t('agent.diff.partial')}</span>
+            ) : !selectedFile.binary ? (
               <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
                 <span className="text-success">+{selectedFile.additions}</span>
                 <span className="text-destructive">-{selectedFile.deletions}</span>

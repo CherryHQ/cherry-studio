@@ -28,11 +28,16 @@ vi.mock('@renderer/components/QuickPanel', () => {
     open: vi.fn(),
     updateList: vi.fn()
   }
-  return { QuickPanelView: () => null, useQuickPanel: () => panel }
+  return {
+    QuickPanelView: () => null,
+    useQuickPanel: () => panel,
+    useQuickPanelSession: () => ({ ...panel, getSnapshot: () => panel })
+  }
 })
 
 vi.mock('../ComposerToolRuntime', () => ({
   ComposerToolFooterActionsSync: () => null,
+  useComposerToolDispatch: () => ({ triggers: { getFooterActions: () => [] } }),
   ComposerToolMenu: () => null,
   useComposerPinnedTools: () => []
 }))

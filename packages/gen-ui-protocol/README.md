@@ -25,8 +25,10 @@ enter through the package exports.
   Pass `{ localImages: false }` to append unsupported file paths. `formatGenUiIssue` turns each
   record into an English sentence for the model.
 - `buildGenUiView` decodes a JSON-encoded `elements` array and reads stored or still-streaming input
-  leniently without changing the original. Its `last` names the element written last. While input
-  streams, wait for that element to be complete before loading its Image.
+  leniently without changing the original. Its `last` names the element written last. Pass
+  `{ streaming: true }` while input streams: a Metric, Progress, Badge, Button or Icon then appears only
+  once it is complete, and the view stays `undefined` until something other than a Stack can render. Show a
+  placeholder for an Image or Chart while it is `last`, and for the Grid children counted in `waiting`.
 - `genUiImageSource` tells an Image's http(s) URL from a file path, and refuses other schemes and network
   paths. A reader shows the `alt` for a source it refuses or cannot load, such as a file on another device.
 - `composeGenUiMessage`, `formatGenUiFieldValue` and `isGenUiField` implement Button messages.
@@ -45,6 +47,8 @@ old inputs and installed apps cannot all update together.
 
 - The catalog grows only by addition. A new prop is optional and its default reproduces the old
   behavior. An incompatible change needs a new component name. There is no version field.
+- Within a component, tokens come before content. Models mostly write props in catalog order, and a token
+  that arrives after its text restyles what the user is already reading. Stored inputs keep their own order.
 - Reading is lenient. Unknown props are ignored; an unknown or invalid optional value falls back to
   its default; invalid array items and record entries are skipped. An element this reader cannot
   render gives way to its children, and one without children is skipped. A Button without a message

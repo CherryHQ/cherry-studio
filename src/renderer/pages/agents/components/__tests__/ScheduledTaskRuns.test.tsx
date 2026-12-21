@@ -1,5 +1,5 @@
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -16,7 +16,8 @@ vi.mock('@cherrystudio/ui', async () => {
   const { MockCherrystudioUI } = await import('@test-mocks/renderer/CherrystudioUI')
   const button = await import('@cherrystudio/ui/components/primitives/button')
   const dialog = await import('@cherrystudio/ui/components/primitives/dialog')
-  return { ...MockCherrystudioUI, ...button, ...dialog }
+  const tooltip = await import('@cherrystudio/ui/components/primitives/tooltip')
+  return { ...MockCherrystudioUI, ...button, ...dialog, ...tooltip }
 })
 const i18n = createInstance()
 beforeAll(async () => {
@@ -139,6 +140,53 @@ it('tells a report that never arrived from one its Agent could not reply to', ()
   expect(screen.getByText(en['scheduledTasks.run.relayFailed'])).toBeInTheDocument()
 })
 
+it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus and hover', async (kind) => {
+  const user = userEvent.setup()
+  const summary = 'Checked all scheduled reports and archived the completed items. '.repeat(8) + 'All done.'
+  const item = run(kind, {
+    result: summary,
+    ...(kind === 'relayed' && { report: 'relayed', reportSessionId: 'conv' })
+  })
+  const onViewConversation = vi.fn()
+  using height = vi.spyOn(Element.prototype, 'clientHeight', 'get')
+  using scroll = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+  height.mockReturnValue(40)
+  scroll.mockImplementation(function (this: Element) {
+    return this.textContent === summary ? 100 : 20
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <TaskRunList
+        runs={[run('short', { result: 'Done.', startedAt: '2026-01-02T00:01:00Z' }), item]}
+        showTask={false}
+        tasks={new Map()}
+        agentLabels={new Map()}
+        hasMore
+        loading={false}
+        onRetry={vi.fn()}
+        onLoadMore={vi.fn()}
+        onViewConversation={onViewConversation}
+        onViewProcess={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+
+  const detail = screen.getByText(summary)
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  await user.tab()
+  expect((await screen.findByRole('tooltip')).textContent).toBe(summary)
+  await user.tab()
+  expect(screen.getByRole('button', { name: en['scheduledTasks.recent.more'] })).toHaveFocus()
+  await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+  await user.hover(detail)
+  expect((await screen.findByRole('tooltip')).textContent).toBe(summary)
+  await user.click(detail)
+  if (kind === 'relayed') expect(onViewConversation).toHaveBeenCalledWith(item, 'conv')
+  else expect(onViewConversation).not.toHaveBeenCalled()
+  expect(item.result).toBe(summary)
+})
+
 // Tabbing through up to 500 rows to reach Load more was the failure this guards against.
 it('takes one tab stop and moves between the runs that open something with arrow keys', async () => {
   const user = userEvent.setup()
@@ -184,6 +232,41 @@ it('takes one tab stop and moves between the runs that open something with arrow
   expect(onViewConversation).not.toHaveBeenCalled()
 })
 
+it('shows the full retained reply between the tool call and the run error', () => {
+  const reply = 'END-OF-REPLY'.padStart(671, 'x')
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
+    data: {
+      steps: [
+        { kind: 'text', text: 'Checking dependencies.' },
+        { kind: 'tool', name: 'bash', input: '{"command":"npm audit"}', failed: false },
+        { kind: 'text', text: reply }
+      ],
+      clearsAt: null
+    }
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog
+        run={run('failed', { status: 'failed', sessionId: 'run-session', error: 'Timed out' })}
+        onClose={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+
+  const list = screen.getByRole('list')
+  const items = screen.getAllByRole('listitem')
+  expect(items.map((item) => item.textContent)).toEqual([
+    'Checking dependencies.',
+    'bash {"command":"npm audit"}',
+    reply,
+    'Timed out'
+  ])
+  expect(items[2]).toBeVisible()
+  // Long unbroken replies must wrap inside the scrollable list so their ends can be selected.
+  expect(list).toHaveClass('overflow-y-auto', 'select-text')
+  expect(items[2]).toHaveClass('wrap-anywhere', 'whitespace-pre-wrap')
+})
+
 it('refreshes the run process once when an open running run settles', () => {
   const refetch = vi.fn().mockResolvedValue(undefined)
   MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
@@ -203,4 +286,75 @@ it('refreshes the run process once when an open running run settles', () => {
     </I18nextProvider>
   )
   expect(refetch).toHaveBeenCalledOnce()
+})
+
+it('reveals the full clipped run process task name on hover and keyboard focus', async () => {
+  const user = userEvent.setup()
+  const taskName = 'Daily digest ' + 'archive-'.repeat(40) + 'west-7391'
+  const startedAt = new Date()
+  startedAt.setHours(14, 35, 0, 0)
+  const item = run('failed', { taskName, startedAt: startedAt.toISOString(), status: 'failed', error: 'Timed out' })
+  const reply = 'Gathering results. '.repeat(30) + 'Last result.'
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
+    data: {
+      steps: [
+        { kind: 'text', text: reply },
+        { kind: 'tool', name: 'web_search', input: '{"query":"news"}', failed: true }
+      ],
+      clearsAt: null
+    }
+  })
+  using width = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+  using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+  width.mockReturnValue(200)
+  scroll.mockImplementation(function (this: Element) {
+    return this.textContent === taskName ? 1200 : 200
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={item} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+
+  const heading = screen.getByRole('heading')
+  expect(heading).toHaveTextContent(en['scheduledTasks.process.title'])
+  expect(heading).toHaveTextContent('14:35')
+  const name = screen.getByText(taskName)
+  expect(heading).toContainElement(name)
+  expect(screen.getByText(en['scheduledTasks.process.retention'])).toBeVisible()
+  expect(screen.getAllByRole('listitem').map((step) => step.textContent)).toEqual([
+    reply,
+    'web_search {"query":"news"}',
+    'Timed out'
+  ])
+  expect(screen.getByText(en['common.close'])).toHaveFocus()
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+  await user.hover(name)
+  expect((await screen.findByRole('tooltip')).textContent).toBe(taskName)
+  await user.hover(heading)
+  await user.pointer({ target: heading, coords: { clientX: 100, clientY: 100 } })
+  await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+  await user.tab({ shift: true })
+  expect(name).toHaveFocus()
+  expect((await screen.findByRole('tooltip')).textContent).toBe(taskName)
+})
+
+it('keeps a fitting run process task name out of the tab order and skips the tooltip', async () => {
+  const user = userEvent.setup()
+  const item = run('short', { taskName: 'Digest' })
+  using width = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+  using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+  width.mockReturnValue(200)
+  scroll.mockReturnValue(200)
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={item} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+
+  const name = screen.getByText(item.taskName)
+  expect(name).not.toHaveAttribute('tabindex')
+  await user.hover(name)
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
 })

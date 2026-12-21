@@ -49,6 +49,7 @@ import {
   type OutboundImageVariantMode,
   type OutboundMediaBudget,
   outboundMediaBudgetFor,
+  resolveProtectedMessageIndex,
   upstreamBodyLimit
 } from '@main/ai/messages/outboundMediaBudget'
 import type { Model } from '@shared/data/types/model'
@@ -265,13 +266,6 @@ export function planPiDurableImageOffloadEdits(
   return plannedEdits
 }
 
-function resolvePiProtectedMessageIndex(messages: readonly Message[]): number {
-  if (messages.length === 0) return 0
-  const lastUser = messages.findLastIndex((message) => message.role === 'user')
-  const lastAssistant = messages.findLastIndex((message) => message.role === 'assistant')
-  return Math.min(lastAssistant + 1, lastUser >= 0 ? lastUser : messages.length - 1)
-}
-
 export async function projectPiDurableRequestMessages(
   messages: readonly Message[],
   policy: PiDurableMediaPolicy
@@ -303,7 +297,7 @@ export async function projectPiDurableRequestMessages(
     return changed ? downgraded : messages
   }
 
-  const protectedIndex = resolvePiProtectedMessageIndex(messages)
+  const protectedIndex = resolveProtectedMessageIndex(messages)
   const currentThreshold = currentTurnMaxImageBytesFor(policy.bodyLimit)
   let compactedAny = false
   const compacted: Message[] = []
