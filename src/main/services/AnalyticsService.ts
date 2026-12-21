@@ -91,6 +91,7 @@ export class AnalyticsService extends BaseService implements Activatable {
 
   protected async onReady() {
     this.refreshDesiredEnabled()
+    this.loginExperiment.prefetch()
     await this.reconciler.flush()
   }
 

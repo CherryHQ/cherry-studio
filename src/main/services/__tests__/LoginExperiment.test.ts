@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
+import { desktopRegionService } from '../DesktopRegionService'
 import { LoginExperiment, loginBucket } from '../LoginExperiment'
 
 const ctx = vi.hoisted(() => ({
@@ -37,6 +38,7 @@ vi.mock('@application', async () => {
   mocked.application.getPath.mockImplementation(() => ctx.file)
   return mocked
 })
+vi.mock('../DesktopRegionService', () => ({ desktopRegionService: { getEdition: vi.fn(() => 'cn') } }))
 vi.mock('@main/utils/systemInfo', () => ({ getClientId: () => ctx.client }))
 const remote = { experiment: 'login-ab-v1', revision: 4, enrollment_bps: 7000, state: 'running' }
 const server = vi.fn(async (url: string, init: RequestInit) => {
@@ -76,12 +78,70 @@ beforeEach(() => {
   vi.stubGlobal('fetch', server)
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   rmSync(dir, { recursive: true, force: true })
 })
 describe('login experiment', () => {
+  it('warms an anonymous hint without committing an attempt or sending an identifier', async () => {
+    vi.useFakeTimers()
+    const client = new LoginExperiment()
+    client.prefetch()
+    client.prefetch()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(server).toHaveBeenCalledTimes(1)
+    expect(existsSync(ctx.file)).toBe(false)
+    expect(server.mock.calls[0][1].body).toBeUndefined()
+    expect(await client.decide('prepare')).toBe('preview_cherryin')
+    expect(server).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not prefetch for the global edition, upgrades or disabled builds', () => {
+    const client = new LoginExperiment()
+    vi.mocked(desktopRegionService.getEdition).mockReturnValueOnce('global')
+    client.prefetch()
+    ctx.fresh = false
+    client.prefetch()
+    ctx.fresh = true
+    vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT', 'false')
+    client.prefetch()
+    expect(server).not.toHaveBeenCalled()
+  })
+
+  it('refreshes a stale startup hint when the window opens late', async () => {
+    vi.useFakeTimers()
+    const client = new LoginExperiment()
+    client.prefetch()
+    await vi.advanceTimersByTimeAsync(30_001)
+    remote.state = 'paused'
+    expect(await client.decide('prepare')).toBe('outside')
+    expect(server).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops waiting at 500 ms and ignores late configuration even if fetch never aborts', async () => {
+    vi.useFakeTimers()
+    const delayed = Promise.withResolvers<Response>()
+    const respond = server.getMockImplementation()!
+    server.mockReturnValueOnce(delayed.promise)
+    const client = new LoginExperiment()
+    client.prefetch()
+    const done = vi.fn()
+    const decision = client.decide('prepare').then(done)
+    await vi.advanceTimersByTimeAsync(499)
+    expect(done).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(done).toHaveBeenCalledWith('outside')
+    await decision
+    delayed.resolve(await respond(...server.mock.calls[0]))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await client.decide('prepare')).toBe('outside')
+    ctx.consent = true
+    expect(await client.decide('accept')).toBe('outside')
+    expect(server).toHaveBeenCalledTimes(1)
+  })
+
   it('recovers a lost ticket response and a transient binding failure without another prompt', async () => {
     ctx.attribution = true
     const prompt = vi.spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 1, checkboxChecked: false })
@@ -168,7 +228,7 @@ describe('login experiment', () => {
   })
   it('recovers a lost acknowledgement without creating a new assignment', async () => {
     const first = new LoginExperiment()
-    expect(await first.decide('prepare')).toBe('consent')
+    expect(await first.decide('prepare')).toBe('preview_cherryin')
     ctx.consent = true
     server.mockRejectedValueOnce(new Error('timeout'))
     expect(await first.decide('accept')).toBe('cherryin')
@@ -222,7 +282,10 @@ describe('login experiment', () => {
   })
   it('sends no identifier or event before consent, even under double mount', async () => {
     const client = new LoginExperiment()
-    expect(await Promise.all([client.decide('prepare'), client.decide('prepare')])).toEqual(['consent', 'consent'])
+    expect(await Promise.all([client.decide('prepare'), client.decide('prepare')])).toEqual([
+      'preview_cherryin',
+      'preview_cherryin'
+    ])
     expect(await client.decide('accept')).toBe('outside')
     client.track('activated')
     expect(server).toHaveBeenCalledTimes(1)
@@ -263,7 +326,7 @@ describe('login experiment', () => {
   it('uses the simulator only in lab mode and sends the admission revision to Analytics', async () => {
     vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT_LAB', 'true')
     const client = new LoginExperiment()
-    expect(await client.decide('prepare')).toBe('consent')
+    expect(await client.decide('prepare')).toBe('preview_cherryin')
     expect(server.mock.calls[0][0]).toBe('http://127.0.0.1:39843/api/configs?product=community')
     ctx.consent = true
     expect(await client.decide('accept')).toBe('cherryin')
@@ -277,7 +340,11 @@ describe('login experiment', () => {
     remote.enrollment_bps = 10000
     while (loginBucket(remote.experiment, 'arm', ctx.client) < 5000) ctx.client = crypto.randomUUID()
     const first = new LoginExperiment()
-    expect(await first.decide('prepare')).toBe('consent')
+    expect(await first.decide('prepare')).toBe('preview_cherryai')
+    expect(await first.decide('prepare')).toBe('preview_cherryai')
+    first.track('exposure', 'cherryai')
+    expect(server).toHaveBeenCalledTimes(1)
+    expect(server.mock.calls[0][1].body).toBeUndefined()
     ctx.consent = true
     expect(await first.decide('accept')).toBe('cherryai')
     remote.state = 'paused'
@@ -302,8 +369,9 @@ describe('login experiment', () => {
   it('uses CherryIN in AA, retries a failed event after restart and deduplicates activation', async () => {
     remote.experiment = 'login-aa-v1'
     remote.enrollment_bps = 10000
+    while (loginBucket(remote.experiment, 'arm', ctx.client) < 5000) ctx.client = crypto.randomUUID()
     const first = new LoginExperiment()
-    expect(await first.decide('prepare')).toBe('consent')
+    expect(await first.decide('prepare')).toBe('preview_cherryin')
     ctx.consent = true
     expect(await first.decide('accept')).toBe('cherryin')
     server.mockRejectedValueOnce(new Error('offline'))

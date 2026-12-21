@@ -32,10 +32,13 @@ const cacheCleanupGroupsInputSchema = z
     path: ['groups']
   })
 
+const loginDecision = z.enum(['preview_cherryin', 'preview_cherryai', 'outside', 'cherryai', 'cherryin'])
+export type LoginDecision = z.infer<typeof loginDecision>
+
 export const appRequestSchemas = {
   'app.login_experiment.decide': defineRoute({
     input: z.enum(['prepare', 'accept', 'decline', 'check']),
-    output: z.enum(['consent', 'outside', 'cherryai', 'cherryin'])
+    output: loginDecision
   }),
   'app.login_experiment.event': defineRoute({
     input: z.object({

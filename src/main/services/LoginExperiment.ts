@@ -8,8 +8,10 @@ import { application } from '@application'
 import { t } from '@main/i18n'
 import { isDataCollectionConsented } from '@main/utils/privacyConsent'
 import { getClientId } from '@main/utils/systemInfo'
+import type { LoginDecision as Decision } from '@shared/ipc/schemas/app'
 
 import { getCommunityConfigs } from './communityConfig'
+import { desktopRegionService } from './DesktopRegionService'
 import { bucket as loginBucket } from './experiments/ExperimentAssignment'
 import { day, ExperimentSession } from './experiments/ExperimentClient'
 import type { Pending } from './experiments/ExperimentStorage'
@@ -23,6 +25,8 @@ const config = z.object({
   state: z.enum(['running', 'paused', 'rollback']),
   enrollment_bps: z.number().int().min(0).max(10000)
 })
+const PREVIEW_WAIT_MS = 500
+const PREFETCH_TTL_MS = 30_000
 const loginShare = 5000
 const publicExperiments = z.object({
   onboarding_login: config.omit({ experiment: true }).extend({
@@ -38,7 +42,6 @@ const assignment = z.object({
   assignment_id: z.uuidv4()
 })
 type Action = 'prepare' | 'accept' | 'decline' | 'check'
-type Decision = 'consent' | 'outside' | 'cherryin' | 'cherryai'
 type EventKind =
   | 'exposure'
   | 'click'
@@ -60,8 +63,18 @@ function consented() {
 const enabled = () => import.meta.env.MAIN_VITE_LOGIN_EXPERIMENT === 'true'
 const authorized = (client: string) => consented() && client === application.get('PreferenceService').get('app.user.id')
 
+type Candidate = { config: z.infer<typeof config>; client: string }
+
+type LoginHint = z.infer<typeof publicExperiments>['onboarding_login']
+
+async function loadHint(): Promise<LoginHint> {
+  const { experiments } = await getCommunityConfigs()
+  return publicExperiments.parse(experiments).onboarding_login
+}
+
 export class LoginExperiment extends ExperimentSession {
-  private candidate?: { config: z.infer<typeof config>; client: string }
+  private prefetched?: { expires: number; hint: Promise<LoginHint | undefined> }
+  private candidate?: Candidate
   private pending?: Promise<Decision>
   constructor() {
     super(
@@ -71,6 +84,42 @@ export class LoginExperiment extends ExperimentSession {
       enabled
     )
   }
+  // Start only the anonymous read alongside window startup. Do not decide eligibility
+  // or persist an attempt until the welcome page actually requests a preview.
+  prefetch() {
+    if (!enabled()) return
+    try {
+      if (
+        !application.get('DbService').createdProfile ||
+        application.get('PreferenceService').get('app.onboarding.provider_setup.status') !== 'pending' ||
+        desktopRegionService.getEdition() !== 'cn' ||
+        this.load() ||
+        this.prefetched
+      )
+        return
+      this.prefetched = { expires: Date.now() + PREFETCH_TTL_MS, hint: loadHint().catch(() => undefined) }
+    } catch {
+      // A startup optimization must never block launch.
+    }
+  }
+
+  private async readHint() {
+    const warm = this.prefetched
+    this.prefetched = undefined
+    const hint = warm && Date.now() < warm.expires ? warm.hint : loadHint()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        hint,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), PREVIEW_WAIT_MS)
+        })
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   decide(action: Action): Promise<Decision> {
     if (!enabled()) return Promise.resolve('outside')
     return (this.pending ??= this.resolve(action)
@@ -78,6 +127,12 @@ export class LoginExperiment extends ExperimentSession {
       .finally(() => {
         this.pending = undefined
       }))
+  }
+  // A preview only chooses the button. No assignment ID or events exist until the user acts.
+  private preview({ config, client }: Candidate): Decision {
+    return config.experiment === 'login-ab-v1' && loginBucket(config.experiment, 'arm', client) >= loginShare
+      ? 'preview_cherryai'
+      : 'preview_cherryin'
   }
   private async resolve(action: Action): Promise<Decision> {
     const saved = this.load()
@@ -114,18 +169,19 @@ export class LoginExperiment extends ExperimentSession {
       return 'cherryin'
     }
     if (action === 'prepare') {
-      if (this.candidate) return 'consent'
+      if (this.candidate) return this.preview(this.candidate)
       if (saved || !application.get('DbService').createdProfile) return 'outside'
       // Fail closed on disconnect, process death or a later ramp.
       this.storage.save({ status: 'outside' })
-      const { experiments } = await getCommunityConfigs()
-      const { id, revision, state, enrollment_bps } = publicExperiments.parse(experiments).onboarding_login
+      const hint = await this.readHint()
+      if (!hint || prefs.get('app.onboarding.provider_setup.status') !== 'pending') return 'outside'
+      const { id, revision, state, enrollment_bps } = hint
       const remote = { experiment: id, revision, state, enrollment_bps }
       if (remote.state !== 'running' || !remote.enrollment_bps) return 'outside'
       const client = getClientId()
       if (loginBucket(remote.experiment, 'admission', client) >= remote.enrollment_bps) return 'outside'
       this.candidate = { config: remote, client }
-      return 'consent'
+      return this.preview(this.candidate)
     }
     const candidate = this.candidate
     this.candidate = undefined
