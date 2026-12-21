@@ -7,6 +7,8 @@ import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
@@ -519,6 +521,46 @@ describe('ExtensionsAddMenu', () => {
 })
 
 describe('Modal A / Modal B handoffs and skill URL detection', () => {
+  it.each([
+    [
+      'not a valid url',
+      pluginErrorCodes.INVALID_SOURCE_URL,
+      'Invalid plugin URL',
+      'extensions.install.error.invalid_url',
+      '不是有效的扩展地址'
+    ],
+    [
+      'owner-nonexistent-qa/x',
+      pluginErrorCodes.SOURCE_NOT_ACCESSIBLE,
+      'Repository not found or not accessible',
+      'extensions.install.error.source_not_accessible',
+      '仓库或压缩包不存在'
+    ],
+    [
+      'owner/repo',
+      pluginErrorCodes.SOURCE_FETCH_FAILED,
+      'fatal: Could not resolve host',
+      'extensions.install.error.source_fetch_failed',
+      '拉取远程来源失败'
+    ]
+  ] as const)('localizes preview errors for %s', async (target, code, diagnostic, key, chinese) => {
+    await i18next.changeLanguage('zh-cn')
+    try {
+      const user = userEvent.setup()
+      render(<InstallExtensionDialog open onOpenChange={vi.fn()} />)
+      await user.type(screen.getByPlaceholderText(/粘贴 Git URL/), target)
+      mocks.ipcRequest.mockRejectedValueOnce(new IpcError(code, diagnostic))
+      await user.click(screen.getByRole('button', { name: '预览' }))
+      const dialog = screen.getByTestId('install-extension-dialog')
+      expect(dialog).not.toHaveTextContent(
+        /Invalid plugin URL|Repository not found|fatal:|Username|terminal prompts disabled/
+      )
+      expect(await within(dialog).findByText(i18next.t(key))).toHaveTextContent(chinese)
+    } finally {
+      await act(() => i18next.changeLanguage('en-us'))
+    }
+  })
+
   it('detects a clawhub.ai skill link in InstallExtensionDialog and installs via useSkillInstall', async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
