@@ -59,7 +59,7 @@ export interface RealtimeVoiceDockProps {
 }
 
 /**
- * Codex-aligned floating voice orb directly above the text composer.
+ * Codex-aligned flat blue-sky voice disc directly above the text composer.
  * Conversation turns live in the main message list; audio toggles and end-call live inline in the composer toolbar.
  */
 export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
@@ -131,7 +131,7 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
       <div
         role="region"
         aria-label={t('settings.voice.realtime.title')}
-        className={cn('relative flex flex-col items-center justify-center pb-4', className)}>
+        className={cn('relative flex flex-col items-center justify-center pb-2.5', className)}>
         {primer ? (
           <motion.div
             initial={reducedMotion ? false : { opacity: 0, y: 8 }}
@@ -194,9 +194,9 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
           </motion.div>
         ) : (
           <motion.div
-            initial={reducedMotion ? false : { opacity: 0, scale: 0.86, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 420, damping: 30, mass: 0.85 }}
+            initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 420, damping: 32, mass: 0.85 }}
             className="pointer-events-auto flex flex-col items-center">
             <Tooltip asChild content={canInterrupt ? t('voice.realtime.interrupt') : phaseLabel}>
               <button
@@ -207,14 +207,16 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
                   if (canInterrupt) void perform(() => controller.interrupt())
                 }}
                 className={cn(
-                  'rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-                  canInterrupt ? 'cursor-pointer active:scale-95' : 'cursor-default'
+                  'rounded-full transition-opacity',
+                  canInterrupt ? 'cursor-pointer hover:opacity-85 active:scale-95' : 'cursor-default'
                 )}>
                 <RealtimeVoiceOrb
                   phase={displayPhase === 'ready' ? 'idle' : displayPhase}
                   muted={muted}
                   inputAnalyser={snapshot.inputAnalyser}
                   outputAnalyser={snapshot.outputAnalyser}
+                  getInputLevel={snapshot.getInputLevel}
+                  getOutputLevel={snapshot.getOutputLevel}
                 />
               </button>
             </Tooltip>

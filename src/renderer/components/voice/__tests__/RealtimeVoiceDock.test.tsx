@@ -14,7 +14,7 @@ import type * as VoiceServiceModule from '@renderer/services/voice/VoiceService'
 
 import { RealtimeVoiceDock } from '../RealtimeVoiceDock'
 import { RealtimeVoiceFloatingPill } from '../RealtimeVoiceFloatingPill'
-import { advanceVoiceEnvelope, sampleAnalyserLevel, voiceBarScale } from '../voiceAudioEnvelope'
+import { advanceVoiceEnvelope, gateVoiceEnergy, sampleAnalyserLevel } from '../voiceAudioEnvelope'
 import { formatCompactDuration, VoiceSessionMarker } from '../VoiceTranscriptCard'
 
 vi.unmock('@cherrystudio/ui')
@@ -169,15 +169,16 @@ async function openDockSession(callTopicId = topicId) {
 }
 
 describe('voiceAudioEnvelope', () => {
-  it('responds to input levels with a quicker attack than release and a stronger center', () => {
+  it('responds to input levels with a quicker attack than release and gates ambient silence', () => {
     const idle = { level: 0, peak: 0, time: 0 }
     const attack = advanceVoiceEnvelope(idle, 0.05, 1)
     const release = advanceVoiceEnvelope(attack, 0.05, 0)
     expect(attack.level).toBeGreaterThan(0.5)
     expect(release.level).toBeGreaterThan(0.4)
     expect(release.peak).toBeGreaterThanOrEqual(release.level)
-    expect(voiceBarScale('listening', attack, 4, 9)).toBeGreaterThan(voiceBarScale('listening', attack, 0, 9))
-    expect(voiceBarScale('speaking', idle, 4, 9)).toBeGreaterThan(voiceBarScale('listening', idle, 4, 9))
+
+    expect(gateVoiceEnergy(0.02)).toBe(0)
+    expect(gateVoiceEnergy(0.5)).toBeGreaterThan(0.4)
 
     const fakeAnalyser = {
       fftSize: 8,
@@ -217,6 +218,19 @@ describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
     update({ phase: 'speaking', muted: true })
     await waitFor(() => expect(output.getByteTimeDomainData).toHaveBeenCalled())
     expect(input.getByteTimeDomainData).not.toHaveBeenCalled()
+  })
+
+  it('reads WebRTC audio levels for the active speaker when AnalyserNode is unavailable', async () => {
+    await openDockSession()
+    const getInputLevel = vi.fn(() => 0.6)
+    const getOutputLevel = vi.fn(() => 0.7)
+    update({ inputAnalyser: undefined, outputAnalyser: undefined, getInputLevel, getOutputLevel })
+    await waitFor(() => expect(getInputLevel).toHaveBeenCalled())
+    expect(getOutputLevel).not.toHaveBeenCalled()
+    getInputLevel.mockClear()
+    update({ phase: 'speaking', muted: true })
+    await waitFor(() => expect(getOutputLevel).toHaveBeenCalled())
+    expect(getInputLevel).not.toHaveBeenCalled()
   })
 
   it('supports Alt+M mute shortcut while connecting, reconnecting, and listening, and never hangs up on Escape', async () => {

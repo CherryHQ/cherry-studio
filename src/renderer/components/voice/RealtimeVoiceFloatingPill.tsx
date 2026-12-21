@@ -186,13 +186,15 @@ function FloatingVoicePillContent({ call }: { call: ActiveRealtimeVoiceCall }) {
           type="button"
           aria-label={returnLabel}
           onClick={returnToSession}
-          className="relative flex size-8 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          className="relative flex size-8 items-center justify-center rounded-full">
           <RealtimeVoiceOrb
             size="sm"
             phase={phase === 'idle' ? (call.startError ? 'error' : 'connecting') : phase}
             muted={muted}
             inputAnalyser={snapshot.inputAnalyser}
             outputAnalyser={snapshot.outputAnalyser}
+            getInputLevel={snapshot.getInputLevel}
+            getOutputLevel={snapshot.getOutputLevel}
           />
         </button>
       </Tooltip>
