@@ -28,12 +28,18 @@ function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): strin
   return 'border-0 bg-muted text-muted-foreground'
 }
 
-export function PluginInstallReviewHeader({ preview }: { preview: PluginInstallPreview }) {
+export function PluginInstallReviewHeader({
+  preview,
+  className
+}: {
+  preview: PluginInstallPreview
+  className?: string
+}) {
   const { t } = useTranslation()
   const standalone = isStandaloneSkillWrapperPlugin({ ...preview, id: preview.pluginId, builtin: false })
 
   return (
-    <DialogHeader>
+    <DialogHeader className={className}>
       <DialogTitle>
         {standalone ? t('extensions.install.skill.review_title') : t('settings.plugins.installReviewTitle')}
       </DialogTitle>
@@ -50,12 +56,20 @@ export interface PluginInstallReviewContentProps {
 }
 
 /** Shared summary of skills, MCP servers, stdio command warnings, and diagnostics for a staged plugin preview. */
-export function PluginInstallReviewContent({ preview, errorMessage }: PluginInstallReviewContentProps) {
+export function PluginInstallReviewContent(props: PluginInstallReviewContentProps) {
+  return (
+    <ScrollArea className="-mx-1 max-h-[55vh]" contentProps={{ className: 'flex flex-col gap-4 px-1 py-0.5' }}>
+      <PluginInstallReviewBody {...props} />
+    </ScrollArea>
+  )
+}
+
+export function PluginInstallReviewBody({ preview, errorMessage }: PluginInstallReviewContentProps) {
   const { t } = useTranslation()
   const hasStdioServer = preview.mcpServers.some((server) => server.type === 'stdio')
 
   return (
-    <ScrollArea className="-mx-1 max-h-[55vh]" contentProps={{ className: 'flex flex-col gap-4 px-1 py-0.5' }}>
+    <>
       <div className="flex items-start gap-3">
         {preview.display.logoDataUrl && (
           <img
@@ -183,7 +197,7 @@ export function PluginInstallReviewContent({ preview, errorMessage }: PluginInst
       )}
 
       {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
-    </ScrollArea>
+    </>
   )
 }
 

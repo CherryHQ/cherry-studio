@@ -25,12 +25,16 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { formatZodError } from '@renderer/utils/error'
+import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
-import { PluginInstallReviewContent, PluginInstallReviewHeader } from './PluginInstallReviewDialog'
+import { PluginInstallReviewBody, PluginInstallReviewHeader } from './PluginInstallReviewDialog'
+
+const reviewHeaderClassName = 'pr-0 sm:mb-0.5 sm:pr-[var(--dialog-close-space,0px)] [@media(max-height:320px)]:pr-0'
+const reviewButtonClassName = 'h-auto min-h-7 px-1.5 py-1 sm:h-8 sm:px-2.5 sm:py-0'
 
 export type InstallExtensionSourceTab = 'url' | 'local_dir' | 'zip'
 export type InstallExtensionScope = 'all' | 'skill'
@@ -365,23 +369,10 @@ export function InstallExtensionDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         size="lg"
-        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-3 p-3 sm:gap-4 sm:p-5"
+        className={cn('flex max-h-[calc(100dvh-2rem)] flex-col sm:gap-4 sm:p-5', preview ? 'gap-2 p-2.5' : 'gap-3 p-3')}
         closeLabel={t('common.close')}
         closeOnOverlayClick={!installing && !loading}
         data-testid="install-extension-dialog">
-        {isMissingRequiredSkills ? (
-          <DialogHeader>
-            <DialogTitle>{t('settings.skills.title')}</DialogTitle>
-            <DialogDescription role="alert" className="text-destructive">
-              {preview.mcpServers.length > 0
-                ? t('extensions.install.skill.no_skills_mcp_only')
-                : t('extensions.install.skill.no_skills')}
-            </DialogDescription>
-          </DialogHeader>
-        ) : preview ? (
-          <PluginInstallReviewHeader preview={preview} />
-        ) : null}
-
         {!preview ? (
           <ScrollArea className="-m-1 mr-6 min-h-0" contentProps={{ className: 'flex flex-col gap-4 p-1 pr-3' }}>
             <DialogHeader>
@@ -551,10 +542,34 @@ export function InstallExtensionDialog({
             )}
           </ScrollArea>
         ) : (
-          <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
+          <ScrollArea
+            key="review"
+            className="-m-1 mr-7 min-h-0 sm:my-0 sm:mr-0 sm:max-h-[55vh] [@media(max-height:320px)]:mr-7"
+            contentProps={{
+              className:
+                'flex flex-col gap-3 p-1 pr-2 sm:gap-4 sm:pt-0 sm:pr-0 sm:pb-0.5 [@media(max-height:320px)]:pr-2'
+            }}>
+            {isMissingRequiredSkills ? (
+              <DialogHeader className={reviewHeaderClassName}>
+                <DialogTitle>{t('settings.skills.title')}</DialogTitle>
+                <DialogDescription role="alert" className="text-destructive">
+                  {preview.mcpServers.length > 0
+                    ? t('extensions.install.skill.no_skills_mcp_only')
+                    : t('extensions.install.skill.no_skills')}
+                </DialogDescription>
+              </DialogHeader>
+            ) : (
+              <PluginInstallReviewHeader preview={preview} className={reviewHeaderClassName} />
+            )}
+
+            <PluginInstallReviewBody preview={preview} errorMessage={errorMessage} />
+          </ScrollArea>
         )}
 
-        <DialogFooter>
+        <DialogFooter
+          className={cn(
+            preview && 'gap-1 sm:gap-2 [&>button:not([aria-label])]:min-w-0 sm:[&>button:not([aria-label])]:min-w-16'
+          )}>
           {!preview ? (
             <>
               <Button
@@ -587,7 +602,7 @@ export function InstallExtensionDialog({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="mr-auto h-8"
+                className={cn('mr-auto', reviewButtonClassName)}
                 disabled={installing}
                 onClick={handleBackToSource}>
                 {t('common.back')}
@@ -596,7 +611,7 @@ export function InstallExtensionDialog({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-8"
+                className={reviewButtonClassName}
                 disabled={installing}
                 onClick={() => handleOpenChange(false)}>
                 {t('common.cancel')}
@@ -604,7 +619,7 @@ export function InstallExtensionDialog({
               <Button
                 type="button"
                 size="sm"
-                className="h-8"
+                className={reviewButtonClassName}
                 disabled={installing || isMissingRequiredSkills}
                 onClick={() => void handleConfirm()}>
                 {installing
