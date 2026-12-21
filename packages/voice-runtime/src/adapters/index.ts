@@ -8,11 +8,7 @@ export {
   type OpenAiRealtimeProtocolDriver,
   type OpenAiRealtimeSessionOptions
 } from './realtime/openaiRealtime'
-export {
-  createVolcengineRealtimeSession,
-  VolcRealtimeEvent,
-  type VolcengineRealtimeSessionOptions
-} from './realtime/volcengineRealtime'
+export { createVolcengineRealtimeSession, type VolcengineRealtimeSessionOptions } from './realtime/volcengineRealtime'
 export { createOpenAiSttBatchAdapter } from './stt/openaiStt'
 export { createElevenLabsTtsAdapter } from './tts/elevenlabsTts'
 export { createMiniMaxTtsAdapter } from './tts/minimaxTts'

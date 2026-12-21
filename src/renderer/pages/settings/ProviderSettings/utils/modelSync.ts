@@ -52,7 +52,7 @@ export function resolveCreateModelEndpointTypes(
   return provider.defaultChatEndpoint ? [provider.defaultChatEndpoint] : undefined
 }
 
-export function hasVoiceClassification(model: Model): boolean {
+function hasVoiceClassification(model: Model): boolean {
   return (
     Boolean(model.capabilities?.length) &&
     (isRealtimeModel(model) ||

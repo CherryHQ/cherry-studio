@@ -4,6 +4,30 @@ import type { VoiceCredential, VoiceVendorId } from '../contracts/vendors'
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 
+export function isLoopbackHost(hostname: string): boolean {
+  return LOOPBACK_HOSTS.has(hostname.toLowerCase())
+}
+
+export function parseSafeBaseUrl(rawUrl: string): URL | null {
+  const candidate = rawUrl.trim().replace(/\/+$/, '')
+  if (!candidate) return null
+  let parsed: URL
+  try {
+    parsed = new URL(candidate)
+  } catch {
+    return null
+  }
+  if (parsed.username || parsed.password || candidate.includes('?') || candidate.includes('#')) {
+    return null
+  }
+  const allowed = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname))
+  return allowed ? parsed : null
+}
+
+export function stripV1Suffix(baseUrl: string): string {
+  return baseUrl.replace(/\/v1$/, '')
+}
+
 export function resolveFetch(fetchImpl?: FetchLike): FetchLike {
   const fn = fetchImpl ?? globalThis.fetch
   if (typeof fn !== 'function') {
@@ -30,8 +54,7 @@ export function normalizeBaseUrl(rawUrl: string | undefined, fallbackUrl: string
       { vendorId }
     )
   }
-  const host = parsed.hostname.toLowerCase()
-  const allowed = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(host))
+  const allowed = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname))
   if (!allowed) {
     throw new VoiceRuntimeError('invalid-config', 'Voice base URL must use HTTPS (or HTTP on localhost).', { vendorId })
   }
@@ -75,40 +98,17 @@ export async function requestJson<T>(
   },
   fetchImpl?: FetchLike
 ): Promise<T> {
-  const fn = resolveFetch(fetchImpl)
-  if (input.signal?.aborted) {
-    throw new VoiceRuntimeError('aborted', 'Voice request aborted.', { vendorId: input.vendorId })
-  }
-  let response: Response
-  try {
-    response = await fn(input.url, {
+  const response = await requestStreamResponse(
+    {
+      url: input.url,
       method: input.method ?? 'GET',
       headers: input.headers,
       body: input.body !== undefined ? JSON.stringify(input.body) : undefined,
-      redirect: 'error',
-      signal: input.signal
-    })
-  } catch (error) {
-    if (isAbortError(error) || input.signal?.aborted) {
-      throw new VoiceRuntimeError('aborted', 'Voice request aborted.', {
-        vendorId: input.vendorId,
-        cause: error
-      })
-    }
-    throw new VoiceRuntimeError('network', `Network error calling ${input.vendorId}.`, {
       vendorId: input.vendorId,
-      cause: error
-    })
-  }
-
-  if (!response.ok) {
-    const note = await readErrorNote(response)
-    throw new VoiceRuntimeError(
-      mapHttpStatusToVoiceErrorCode(response.status),
-      note || `${input.vendorId} returned HTTP ${response.status}`,
-      { statusCode: response.status, vendorId: input.vendorId }
-    )
-  }
+      signal: input.signal
+    },
+    fetchImpl
+  )
 
   try {
     return (await response.json()) as T
@@ -169,21 +169,17 @@ export async function requestStreamResponse(
   return response
 }
 
-export async function* parseSseDataStream(response: Response, signal?: AbortSignal): AsyncIterable<string> {
-  const decoder = new TextDecoder()
-  let buffer = ''
-
+async function* readLines(response: Response, signal?: AbortSignal): AsyncIterable<string> {
   if (!response.body) {
     const fullText = await response.text()
     for (const line of fullText.split(/\r?\n/)) {
-      if (line.startsWith('data:')) {
-        const data = line.slice(5).trim()
-        if (data && data !== '[DONE]') yield data
-      }
+      yield line
     }
     return
   }
 
+  const decoder = new TextDecoder()
+  let buffer = ''
   const reader = response.body.getReader()
   try {
     while (true) {
@@ -193,60 +189,32 @@ export async function* parseSseDataStream(response: Response, signal?: AbortSign
       buffer += decoder.decode(value, { stream: true })
       let newlineIndex = buffer.indexOf('\n')
       while (newlineIndex >= 0) {
-        const line = buffer.slice(0, newlineIndex).trimEnd()
+        yield buffer.slice(0, newlineIndex).trimEnd()
         buffer = buffer.slice(newlineIndex + 1)
-        if (line.startsWith('data:')) {
-          const data = line.slice(5).trim()
-          if (data && data !== '[DONE]') yield data
-        }
         newlineIndex = buffer.indexOf('\n')
       }
     }
     buffer += decoder.decode()
     for (const line of buffer.split(/\r?\n/)) {
-      const trimmed = line.trimEnd()
-      if (trimmed.startsWith('data:')) {
-        const data = trimmed.slice(5).trim()
-        if (data && data !== '[DONE]') yield data
-      }
+      yield line.trimEnd()
     }
   } finally {
     reader.releaseLock()
   }
 }
 
-export async function* parseNdjsonStream(response: Response, signal?: AbortSignal): AsyncIterable<string> {
-  const decoder = new TextDecoder()
-  let buffer = ''
-
-  if (!response.body) {
-    const fullText = await response.text()
-    for (const line of fullText.split(/\r?\n/)) {
-      const trimmed = line.trim()
-      if (trimmed) yield trimmed
+export async function* parseSseDataStream(response: Response, signal?: AbortSignal): AsyncIterable<string> {
+  for await (const line of readLines(response, signal)) {
+    if (line.startsWith('data:')) {
+      const data = line.slice(5).trim()
+      if (data && data !== '[DONE]') yield data
     }
-    return
   }
+}
 
-  const reader = response.body.getReader()
-  try {
-    while (true) {
-      if (signal?.aborted) break
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let newlineIndex = buffer.indexOf('\n')
-      while (newlineIndex >= 0) {
-        const line = buffer.slice(0, newlineIndex).trim()
-        buffer = buffer.slice(newlineIndex + 1)
-        if (line) yield line
-        newlineIndex = buffer.indexOf('\n')
-      }
-    }
-    buffer += decoder.decode()
-    const tail = buffer.trim()
-    if (tail) yield tail
-  } finally {
-    reader.releaseLock()
+export async function* parseNdjsonStream(response: Response, signal?: AbortSignal): AsyncIterable<string> {
+  for await (const line of readLines(response, signal)) {
+    const trimmed = line.trim()
+    if (trimmed) yield trimmed
   }
 }

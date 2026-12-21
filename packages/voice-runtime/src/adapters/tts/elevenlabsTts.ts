@@ -3,12 +3,18 @@ import type { AudioChunk, PcmSampleRate } from '../../contracts/audio'
 import { VoiceRuntimeError } from '../../contracts/errors'
 import type { TtsStreamAdapter, TtsSynthesizeOptions, VoiceTransportDeps } from '../../contracts/sessions'
 import type { VoiceCredential } from '../../contracts/vendors'
-import { buildHeaders, normalizeBaseUrl, requestStreamResponse, requireApiKey } from '../../internal/http'
+import {
+  buildHeaders,
+  normalizeBaseUrl,
+  requestStreamResponse,
+  requireApiKey,
+  stripV1Suffix
+} from '../../internal/http'
 import { streamResponseAudioChunks } from './openaiTts'
 
 export function createElevenLabsTtsAdapter(credential: VoiceCredential, deps?: VoiceTransportDeps): TtsStreamAdapter {
   const vendor = getVoiceVendor('elevenlabs')
-  const baseUrl = normalizeBaseUrl(credential.baseUrl, vendor.defaultBaseUrl, 'elevenlabs')
+  const baseUrl = stripV1Suffix(normalizeBaseUrl(credential.baseUrl, vendor.defaultBaseUrl, 'elevenlabs'))
 
   return {
     async *synthesizeStream(options: TtsSynthesizeOptions): AsyncIterable<AudioChunk> {

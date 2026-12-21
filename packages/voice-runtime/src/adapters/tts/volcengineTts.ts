@@ -124,7 +124,7 @@ export function createVolcengineTtsAdapter(credential: VoiceCredential, deps?: V
           method: 'POST',
           headers,
           body: JSON.stringify({
-            user: { uid: 'cherry-mobile' },
+            user: { uid: 'cherry-studio' },
             req_params: {
               text,
               speaker: options.voiceId,

@@ -2,7 +2,7 @@ import { getVoiceVendor } from '../catalog/vendors'
 import { VoiceRuntimeError } from '../contracts/errors'
 import type { VoiceTransportDeps } from '../contracts/sessions'
 import type { VoiceCredential, VoiceVendorId, VoiceVoiceDescriptor } from '../contracts/vendors'
-import { buildHeaders, normalizeBaseUrl, requestJson, requireApiKey } from '../internal/http'
+import { buildHeaders, normalizeBaseUrl, requestJson, requireApiKey, stripV1Suffix } from '../internal/http'
 
 export interface DiscoverVoiceVoicesInput {
   readonly vendorId: VoiceVendorId
@@ -56,7 +56,7 @@ async function discoverElevenLabsVoices(
 ): Promise<VoiceVoiceDescriptor[]> {
   const vendor = getVoiceVendor('elevenlabs')
   const apiKey = requireApiKey(credential, 'elevenlabs')
-  const baseUrl = normalizeBaseUrl(credential.baseUrl, vendor.defaultBaseUrl, 'elevenlabs')
+  const baseUrl = stripV1Suffix(normalizeBaseUrl(credential.baseUrl, vendor.defaultBaseUrl, 'elevenlabs'))
   const headers = buildHeaders({ 'xi-api-key': apiKey }, credential.headers)
   const response = await requestJson<ElevenLabsVoicesResponse>(
     {
@@ -115,7 +115,7 @@ async function discoverMiniMaxVoices(
   const vendor = getVoiceVendor('minimax')
   const apiKey = requireApiKey(credential, 'minimax')
   const fallbackBase = (credential.region && vendor.regionalBaseUrls?.[credential.region]) ?? vendor.defaultBaseUrl
-  const baseUrl = normalizeBaseUrl(credential.baseUrl, fallbackBase, 'minimax')
+  const baseUrl = stripV1Suffix(normalizeBaseUrl(credential.baseUrl, fallbackBase, 'minimax'))
   const headers = buildHeaders(
     {
       Authorization: `Bearer ${apiKey}`,
