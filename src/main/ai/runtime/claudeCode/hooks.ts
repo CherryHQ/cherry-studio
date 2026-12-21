@@ -21,12 +21,12 @@ import {
   resolveDelegationApproval,
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
-import { evaluateToolGuards, runsInSandbox } from '@main/ai/toolApproval/toolGuards'
+import { runsInSandbox } from '@main/ai/toolApproval/toolGuards'
 import { MOVE_TO_TRASH_TOOL_NAME } from '@main/ai/tools/moveToTrash'
 import { SAVE_ATTACHMENT_TOOL_NAME } from '@main/ai/tools/saveAttachment'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD, BASH_NO_PROGRESS_THRESHOLD, BASH_RUN_BREAK_TOOLS } from './bashNoProgress'
-import { CLAUDE_TOOL_GUARD_RULES } from './guardRules'
+import { evaluateClaudeToolGuards } from './guardRules'
 import { createClaudeCodeIdentityHooks } from './identityHooks'
 import { sandboxEscapeGuidance } from './sandboxSettings'
 import { checkSkillRuntimeDependencies, SKILL_TOOL_NAME } from './skillDependencies'
@@ -80,36 +80,66 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
   // PreToolUse hook (not in canUseTool) because hooks fire under every permission mode, while the
   // SDK skips canUseTool on auto-approved paths.
   const toolGuardHook: HookCallback = async (input, toolUseId, options): Promise<HookJSONOutput> => {
-    if (!input || input.hook_event_name !== 'PreToolUse') return {}
+    if (input.hook_event_name !== 'PreToolUse' && input.hook_event_name !== 'PreSkillShellCommand') return {}
     const toolName = input.tool_name
-    if (!toolName) return {}
     const toolInput = input.tool_input as Record<string, unknown> | undefined
     surfaceExitPlanModeInput(sessionId, toolName, toolInput, toolUseId)
-    // Live state by id at fire-time: mode and disabled-set follow mid-session agent updates on warm
-    // connections; a missing snapshot means no disabled set yet (canUseTool separately fails closed).
     const snapshot = sessionState().getToolPolicySnapshot(sessionId)
+    if (!snapshot || snapshot.permissionModePending) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: input.hook_event_name,
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Tool policy not ready'
+        }
+      }
+    }
+    const permissionMode = snapshot.getPermissionMode()
     const interaction = application.get('AgentSessionRuntimeService').getInteractionState(sessionId)
-    const decision = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
-      toolName,
-      input: toolInput,
-      permissionMode: snapshot?.getPermissionMode(),
-      builtinRole: ctx.builtinRole,
-      mountedServers: ctx.mountedServers,
-      pluginDirectories: ctx.pluginDirectories,
-      cwd,
-      agentDataPath,
-      skillRoots: ctx.skillRoots,
-      signal: options?.signal,
-      supportsImages: ctx.supportsImages,
-      interaction,
-      fromSubagent: input.agent_id !== undefined,
-      sandboxed: ctx.sandboxed,
-      isDisabled: (name) => snapshot?.isDisabled(name) ?? false,
-      bashNoProgressRun: (command) => sessionState().getBashNoProgressRun(sessionId, command, input.agent_id)
-    })
+    const decision = await evaluateClaudeToolGuards(
+      {
+        toolName,
+        input: toolInput,
+        permissionMode,
+        builtinRole: ctx.builtinRole,
+        mountedServers: ctx.mountedServers,
+        pluginDirectories: ctx.pluginDirectories,
+        cwd,
+        agentDataPath,
+        skillRoots: ctx.skillRoots,
+        signal: options?.signal,
+        supportsImages: ctx.supportsImages,
+        interaction,
+        fromSubagent: input.agent_id !== undefined,
+        sandboxed: ctx.sandboxed,
+        isDisabled: (name) => snapshot.isDisabled(name),
+        bashNoProgressRun: (command) => sessionState().getBashNoProgressRun(sessionId, command, input.agent_id)
+      },
+      (name) => snapshot.resolve(name)
+    )
+    if (snapshot.permissionModePending || snapshot.getPermissionMode() !== permissionMode) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: input.hook_event_name,
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Tool policy changed during approval'
+        }
+      }
+    }
+    if (input.hook_event_name === 'PreSkillShellCommand') {
+      // Inline commands have no interactive approval surface.
+      return decision
+        ? {
+            hookSpecificOutput: {
+              hookEventName: input.hook_event_name,
+              permissionDecision: 'deny',
+              permissionDecisionReason: decision.reason
+            }
+          }
+        : {}
+    }
     if (!decision) {
       if (
-        snapshot &&
         findBuiltinToolPolicy(toolName, ctx.mountedServers)?.approval === 'delegation' &&
         resolveDelegationApproval(snapshot.getPermissionMode(), interaction) === 'allow'
       ) {
@@ -129,7 +159,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
           }
         }
       }
-      if ((toolName === 'Bash' || toolName === 'PowerShell') && snapshot?.getPermissionMode() === 'auto')
+      if ((toolName === 'Bash' || toolName === 'PowerShell') && permissionMode === 'auto')
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } }
       return {}
     }
@@ -255,7 +285,8 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
 
   return {
     ...createClaudeCodeIdentityHooks(agentDataPath),
-    PreToolUse: [{ hooks: [toolGuardHook, skillDependencyAdvisoryHook] }],
+    PreSkillShellCommand: [{ hooks: [toolGuardHook], onFailure: 'block' }],
+    PreToolUse: [{ hooks: [toolGuardHook], onFailure: 'block' }, { hooks: [skillDependencyAdvisoryHook] }],
     PostToolUse: [{ hooks: [postToolTimingHook, bashOutcomeHook, sandboxEscapeGuidanceHook] }],
     PostToolUseFailure: [{ hooks: [postToolTimingHook, bashOutcomeHook, sandboxEscapeGuidanceHook] }],
     SubagentStop: [{ hooks: [subagentStopHook] }]

@@ -27,6 +27,7 @@ vi.mock('@data/dataApiDataChange', () => ({
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { CreateMessageSchema } from '@shared/data/api/schemas/messages'
 import {
+  type CherryMessagePart,
   type MessageData,
   type MessageRole,
   toContentRole,
@@ -930,6 +931,39 @@ describe('MessageService', () => {
       expect(await statusOf('m-b')).toBe('error')
       expect(await statusOf('m-keep')).toBe('success')
       expect(topicService.getById('topic-e').lastActivityAt).toBe('1970-01-01T00:00:00.120Z')
+
+      expect(messageService.getById('m-a').data.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.orphaned_by_restart', errorSource: 'local' })
+          })
+        ])
+      )
+      // Calling again must not append a duplicate sentinel.
+      messageService.markMessagesError(['m-a'])
+      expect(messageService.getById('m-a').data.parts?.filter((p) => p.type === 'data-error')).toHaveLength(1)
+    })
+
+    it('attaches turn.persist_failed sentinel in markAssistantMessageTerminalError and allows retry reset', async () => {
+      await seedStatuses()
+
+      messageService.markAssistantMessageTerminalError('m-a')
+
+      const marked = messageService.getById('m-a')
+      expect(marked.status).toBe('error')
+      expect(marked.data.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.persist_failed', errorSource: 'local' })
+          })
+        ])
+      )
+      // A downgraded/terminalized error row remains eligible for in-place retry.
+      const reset = messageService.resetAssistantForRetry('m-a')
+      expect(reset.status).toBe('pending')
+      expect(reset.data.parts).toEqual([])
     })
 
     it('is a no-op for an empty id list', async () => {
@@ -2638,6 +2672,41 @@ describe('MessageService', () => {
       expect(copiedLeaf[0].parentId).toBe(targetContent[0].id)
       expect(copiedLeaf[0].data.parts?.[0]).toEqual({ type: 'text', text: 'child' })
       expect(copiedLeaf[0].stats).toEqual({ timeCompletionMs: 250 })
+    })
+
+    it('attaches turn.interrupted sentinel when terminalizing a copied pending row', async () => {
+      await dbh.db.insert(topicTable).values([
+        { id: 'source-pending', orderKey: 'a2' },
+        { id: 'target-pending', orderKey: 'a3' }
+      ])
+      await dbh.db.insert(messageTable).values(
+        withRoot('source-pending', [
+          {
+            id: 'pending-assistant',
+            parentId: null,
+            topicId: 'source-pending',
+            role: 'assistant',
+            data: { parts: [] },
+            status: 'pending',
+            siblingsGroupId: 0
+          }
+        ])
+      )
+      messageService.createRootMessageTx(dbh.db, 'target-pending')
+      const pathRows = messageService.getPathRowsToNodeTx(dbh.db, 'pending-assistant', { topicId: 'source-pending' })
+
+      const { copiedActiveNodeId } = dbh.db.transaction((tx) =>
+        messageService.copyPathRowsTx(tx, pathRows, { topicId: 'target-pending' })
+      )
+
+      const copied = messageService.getById(copiedActiveNodeId)
+      expect(copied.status).toBe('error')
+      expect(copied.data.parts).toEqual([
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.interrupted', errorSource: 'local' })
+        })
+      ])
     })
   })
 
@@ -4519,5 +4588,121 @@ describe('MessageService', () => {
     expect(messageService.getById(id).messageSnapshot).toEqual(snapshot)
     messageService.delete(id)
     expect(readRefs(id)).toEqual([])
+  })
+
+  it('preserves searchable_text bucket ordering across mixed text and code parts', async () => {
+    const topicId = 'fts-bucket-order'
+    await seedTopicWithRoot(topicId)
+    const msg = messageService.create(topicId, {
+      role: 'assistant',
+      data: {
+        parts: [
+          { type: 'text', text: 'alpha' },
+          { type: 'data-code', data: { content: 'code123', language: 'ts' } },
+          { type: 'text', text: 'omega' }
+        ]
+      }
+    })
+    const row = dbh.sqlite.prepare('SELECT searchable_text FROM message WHERE id = ?').get(msg.id) as {
+      searchable_text: string
+    }
+    expect(row.searchable_text).toBe('alpha omega code123')
+  })
+
+  it.each([
+    'QA BEFORE\u0000QA AFTER visible text',
+    '\n  \u0000QA AFTER visible text \u3000',
+    'a'.repeat(49) + '\u0000',
+    'a'.repeat(50) + '\u0000after',
+    '\u0000' + '中'.repeat(70),
+    'a\u0000' + '😀'.repeat(52)
+  ])('preserves NUL and applies the tree preview limit to %j', async (text) => {
+    const topicId = 'tree-nul'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, { role: 'user', data: mainText(text) })
+
+    const trimmed = text.trim()
+    expect(messageService.getTree(topicId).nodes[0].preview).toBe(
+      trimmed.length > 50 ? trimmed.slice(0, 50) + '...' : trimmed
+    )
+  })
+
+  it.each<CherryMessagePart>([
+    { type: 'text', text: 'first\u0000visible' },
+    { type: 'data-code', data: { content: 'first\u0000visible', language: 'ts' } },
+    { type: 'data-translation', data: { content: 'first\u0000visible', targetLanguage: 'en' } },
+    { type: 'data-compact', data: { content: 'first\u0000visible', compactedContent: 'secondary' } },
+    { type: 'data-compact', data: { compactedContent: 'first\u0000visible' } } as CherryMessagePart,
+    { type: 'data-error', data: { message: 'first\u0000visible' } }
+  ])('preserves NUL in the first nonblank $type preview ($#)', async (part) => {
+    const topicId = 'tree-fallback'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, {
+      role: 'assistant',
+      data: { parts: [{ type: 'text', text: '\n\t' }, part, { type: 'text', text: 'later' }] }
+    })
+
+    expect(messageService.getTree(topicId).nodes[0].preview).toBe('first\u0000visible')
+  })
+
+  it.each([
+    { data: mainText(' \t\n'), awaiting: undefined },
+    { data: { parts: [] }, awaiting: true }
+  ])('keeps empty previews with awaiting input set to $awaiting', async ({ data, awaiting }) => {
+    const topicId = 'tree-empty'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, { role: 'user', status: 'success', data })
+
+    expect(messageService.getTree(topicId).nodes[0]).toMatchObject({ preview: '', isAwaitingInput: awaiting })
+  })
+
+  it('skips JS whitespace-only parts when computing getTree previews', async () => {
+    const topicId = 'tree-whitespace-preview'
+    await seedTopicWithRoot(topicId)
+    const msg = messageService.create(topicId, {
+      role: 'assistant',
+      data: {
+        parts: [
+          { type: 'text', text: '\n\t  \u00a0' },
+          { type: 'text', text: '\n  Actual message  ' }
+        ]
+      }
+    })
+    const tree = messageService.getTree(topicId)
+    expect(tree.nodes.find((node) => node.id === msg.id)?.preview).toBe('Actual message')
+  })
+
+  it('getBranchMessages excludes unrelated sibling groups under the same parent', async () => {
+    const topicId = 'branch-siblings-filter'
+    const rootId = await seedTopicWithRoot(topicId)
+    const userMsg = messageService.create(topicId, {
+      parentId: rootId,
+      role: 'user',
+      data: mainText('Prompt')
+    })
+    const group1a = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 1,
+      data: mainText('Group 1 A')
+    })
+    const group1b = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 1,
+      data: mainText('Group 1 B')
+    })
+    const unrelated = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 2,
+      data: mainText('Unrelated Group 2')
+    })
+    topicService.setActiveNode(topicId, group1a.id)
+
+    const result = messageService.getBranchMessages(topicId, { includeSiblings: true })
+    const entry = result.items.find((item) => item.message.id === group1a.id)
+    expect(entry?.siblingsGroup?.map((s) => s.id)).toEqual([group1b.id])
+    expect(entry?.siblingsGroup?.some((s) => s.id === unrelated.id)).toBe(false)
   })
 })

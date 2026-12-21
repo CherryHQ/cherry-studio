@@ -38,7 +38,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePersistCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { EmptyState, LoadingState } from '@renderer/components/chat/primitives'
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import type { MenuAction } from '@renderer/components/command'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import type { LineComment } from '@renderer/components/FileEditor'
 import { canProduceSelectionReference, FilePreview, hasRenderedFilePreview } from '@renderer/components/FilePreview'
@@ -525,7 +525,7 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
   }, [copyFileContent])
 
   const getFileTreeMenuItems = useCallback(
-    async (node: FileTreeNode): Promise<readonly CommandContextMenuExtraItem[]> => {
+    async (node: FileTreeNode): Promise<readonly MenuAction[]> => {
       const targetPath = getFileTreeNodeTargetPath(workspacePath, node)
       if (!targetPath) return []
 
@@ -663,14 +663,14 @@ export function ArtifactPaneView(props: ArtifactPaneViewProps) {
     if (key === activeTabKey) onPreviewClose()
     else onCloseFileTab?.(tab)
   }
-  const getTabMenuItems = async (key: string): Promise<readonly CommandContextMenuExtraItem[]> => {
+  const getTabMenuItems = async (key: string): Promise<readonly MenuAction[]> => {
     const tab = findTab(key)
     if (!tab) return []
-    const closeItem = (id: string, label: string, onSelect: () => void): CommandContextMenuExtraItem => ({
-      type: 'item',
+    const closeItem = (id: string, label: string, onSelect: () => void): MenuAction => ({
+      type: 'command',
       id: `artifact-pane.tab.${id}`,
       label,
-      onSelect
+      run: onSelect
     })
     return [
       ...(await fileMenus.getTabMenuItems({ selection: tab, active: key === activeTabKey })),
