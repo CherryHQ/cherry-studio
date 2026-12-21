@@ -37,3 +37,34 @@ describe('context overflow classification', () => {
     expect(isContextOverflowError({ ...payload, error: { code: 'context_length_exceeded' } })).toBe(true)
   })
 })
+
+it.each(['', null, 'input', 'prompt', 'messages', 'name', 'model'])(
+  'checks the input length rejection against param %s',
+  (param) => {
+    const message = 'Input is too long.'
+    const data = { error: { message, param, code: 'validation_error' } }
+    const overflow = param !== 'name' && param !== 'model'
+    expect(
+      isContextOverflowError(new APICallError({ message, data, statusCode: 400, url: 'test', requestBodyValues: {} }))
+    ).toBe(overflow)
+    expect(isContextOverflowError(data)).toBe(overflow)
+  }
+)
+
+it.each(['name', '', null, 'input', 'prompt', 'messages'])(
+  'checks the rejected Responses field %j inside SDK data',
+  (param) => {
+    const error = { message: 'Input is too long.', type: 'invalid_request_error', code: 'validation_error', param }
+    for (const data of [
+      { type: 'error', error },
+      { ...error, type: 'error' },
+      { type: 'response.failed', response: { error } },
+      { detail: { error } },
+      { detail: error }
+    ]) {
+      expect(
+        isContextOverflowError({ message: error.message, statusCode: 400, code: error.code, isRetryable: false, data })
+      ).toBe(param !== 'name')
+    }
+  }
+)

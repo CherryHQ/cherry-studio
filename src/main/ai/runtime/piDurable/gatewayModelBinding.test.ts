@@ -301,6 +301,13 @@ it.each([{ capabilities: ['image-recognition'] }, { capabilities: [], inputModal
     })
     const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
     expect(binding.model).toMatchObject({ input: ['text', 'image'], contextWindow: 200_000, maxTokens: 32_768 })
+    const capped = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, {
+      ...model,
+      contextWindow: 1_050_000,
+      maxInputTokens: 922_000,
+      maxOutputTokens: 128_000
+    })
+    expect(capped.model).toMatchObject({ contextWindow: 1_050_000, maxTokens: 128_000 })
     // The read tool and fit-images hook size transcript images from these limits, not pi's 2000 px / 4.5 MiB default.
     expect(imageLimits(binding.model)).toEqual(PI_TOOL_IMAGE_RESIZE)
   }

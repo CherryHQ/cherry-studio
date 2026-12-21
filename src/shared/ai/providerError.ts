@@ -3,7 +3,12 @@ import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, Retry
 
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
-import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
+import {
+  classifyErrorCategory,
+  type ErrorCategory,
+  extractProviderRequestStatus,
+  isDashScopeModerationError
+} from '../utils/errorCategory'
 import { redactSecretText, redactSecretTokens } from '../utils/redaction'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
@@ -64,8 +69,12 @@ function containsEncodedContainer(text: string): boolean {
   return JSON_CONTAINER_PATTERN.test(candidate) || HTML_DOCUMENT_PATTERN.test(candidate)
 }
 
-function providerPayloadText(value: unknown): string {
+const INPUT_TOO_LONG = /^input is too long[.!]?$/i
+
+function providerPayloadText(value: unknown, includeParam = false): string {
   if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return ''
+  const body = includeParam ? prefixedPayload(value) : undefined
+  if (body?.trimStart().startsWith('{')) return payloadText(body, 0, includeParam)
   let parsed: unknown = value
   for (let depth = 0; depth < MAX_PROVIDER_ERROR_DECODE_DEPTH && typeof parsed === 'string'; depth += 1) {
     const text = parsed
@@ -78,7 +87,9 @@ function providerPayloadText(value: unknown): string {
     }
   }
   if (typeof parsed === 'string') return ''
-  if (typeof parsed === 'object' && parsed !== null) return ''
+  if (typeof parsed === 'object' && parsed !== null) {
+    return isInputLengthPayload(parsed) ? payloadText(parsed, 0, includeParam) : ''
+  }
   return actionableText(value)
 }
 
@@ -119,6 +130,11 @@ function pickCurrentErrorFields(entry: Record<string, unknown> | null): Record<s
   return Object.keys(picked).length > 0 ? picked : undefined
 }
 
+function isInputLengthPayload(value: object): boolean {
+  const message = providerPayloadFields(value).messages.find((candidate) => typeof candidate === 'string')
+  return typeof message === 'string' && INPUT_TOO_LONG.test(message)
+}
+
 function parseProviderJson(value: string): unknown {
   const prefix = DATA_OBJECT_PREFIX.exec(value)
   if (!prefix) return JSON.parse(value)
@@ -141,18 +157,32 @@ function parseProviderJson(value: string): unknown {
     ...(pickedError ? { error: pickedError } : {}),
     ...(pickedDetail ? { detail: pickedDetail } : {})
   }
-  return isDashScopeModerationError(JSON.stringify(currentFields).toLowerCase()) ? parsed : null
+  return isInputLengthPayload(parsed) || isDashScopeModerationError(JSON.stringify(currentFields).toLowerCase())
+    ? parsed
+    : null
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
 }
 
 function providerPayloadFields(value: object) {
   const payload = value as Record<string, unknown>
-  const error = payload.error && typeof payload.error === 'object' ? (payload.error as Record<string, unknown>) : null
-  const detail =
-    payload.detail && typeof payload.detail === 'object' ? (payload.detail as Record<string, unknown>) : null
-  const detailError =
-    detail?.error && typeof detail.error === 'object' ? (detail.error as Record<string, unknown>) : null
+  const error = asRecord(payload.error)
+  const detail = asRecord(payload.detail)
+  const detailError = asRecord(detail?.error)
+  const data = asRecord(payload.data)
+  const dataDetail = asRecord(data?.detail)
+  const streamFields = [
+    asRecord(data?.error),
+    data,
+    asRecord(dataDetail?.error),
+    dataDetail,
+    asRecord(asRecord(data?.response)?.error)
+  ]
 
   return {
+    streamFields,
     error,
     payload,
     detailError,
@@ -169,29 +199,39 @@ function providerPayloadFields(value: object) {
   }
 }
 
-function payloadText(value: unknown, decodeDepth = 0): string {
+function payloadText(value: unknown, decodeDepth = 0, includeParam = false): string {
   if (typeof value === 'string') {
     if (value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH || decodeDepth >= MAX_PROVIDER_ERROR_DECODE_DEPTH) return ''
     try {
-      return payloadText(parseProviderJson(value), decodeDepth + 1)
+      return payloadText(parseProviderJson(value), decodeDepth + 1, includeParam)
     } catch {
       return ''
     }
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
 
-  const { error, payload, detailError, detail, messages } = providerPayloadFields(value)
+  const { error, payload, detailError, detail, messages, streamFields } = providerPayloadFields(value)
   const issueText = validationIssueText(error, payload, detailError, detail)
   if (issueText) return issueText
-  return (
+  const text =
     messages
       .map((candidate) =>
         typeof candidate === 'string' && DATA_OBJECT_PREFIX.test(candidate)
-          ? payloadText(candidate, decodeDepth)
-          : providerPayloadText(candidate)
+          ? payloadText(candidate, decodeDepth, includeParam)
+          : providerPayloadText(candidate, includeParam)
       )
       .find(Boolean) ?? ''
-  )
+  // Keep field validation distinct from input overflow without exposing param in the displayed message.
+  if (!includeParam || !INPUT_TOO_LONG.test(text)) return text
+  const fields = [error, payload, detailError, detail, ...streamFields]
+  return [
+    text,
+    ...fields.flatMap((field) => (typeof field?.param === 'string' ? [JSON.stringify({ param: field.param })] : []))
+  ].join('\n')
+}
+
+export function getProviderErrorClassificationText(payload: object): string {
+  return payloadText(payload, 0, true)
 }
 
 function providerErrorCodes(value: unknown, decodeDepth = 0): string {
@@ -204,9 +244,9 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
     }
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
-  const { payload, error, detail, detailError, messages } = providerPayloadFields(value)
+  const { payload, error, detail, detailError, messages, streamFields } = providerPayloadFields(value)
   const nestedCodes = messages.map((candidate) => providerErrorCodes(framedMessagePayload(candidate), decodeDepth))
-  return [payload, error, detail, detailError]
+  return [payload, error, detail, detailError, ...streamFields]
     .flatMap((entry) => {
       if (!entry || Array.isArray(entry)) return []
       return [entry.code, entry.type].filter(
@@ -221,7 +261,7 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
 
 const CLAUDE_CODE_REJECTION_PREFIX = /^API Error: Request rejected \(\d{3}\) \u00b7 /
 const HTTP_STATUS_JSON_PREFIX =
-  /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
+  /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|(?:[\w./-]+ )?API error \([45]\d{2}\):\s*|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
 
 /** Drops the `API Error: Request rejected (429) · ` prefix Claude Code puts before a provider's own rejection text. */
 export function stripClaudeCodeRejectionPrefix(text: string): string {
@@ -251,7 +291,15 @@ export function getProviderErrorCodes(source: ProviderErrorSource): string {
   return [
     providerErrorCodes(source.responseBody),
     providerErrorCodes(source.data),
-    providerErrorCodes(prefixedPayload(source.message) ?? framedMessagePayload(source.message))
+    providerErrorCodes(
+      prefixedPayload(source.message) ??
+        framedMessagePayload(source.message) ??
+        (typeof source.message === 'string' &&
+        source.message.trimStart().startsWith('{') &&
+        INPUT_TOO_LONG.test(providerPayloadText(source.message))
+          ? source.message
+          : undefined)
+    )
   ]
     .filter(Boolean)
     .join('\n')
@@ -356,8 +404,13 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
     }
   }
 
+  const param = errorRecord.param ?? payload.param
+  const classificationMessage =
+    typeof param === 'string' && INPUT_TOO_LONG.test(rawMessage)
+      ? JSON.stringify({ message: rawMessage, param })
+      : rawMessage
   const classified = classifyErrorCategory({
-    text: [rawMessage, type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
+    text: [classificationMessage, type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
     status
   })
   // A structured provider error payload arrived over a completed HTTP exchange, never a local network error.
@@ -485,17 +538,15 @@ function serializeNestedProviderErrorAtDepth(
         ? value.providerErrorCategory
         : classifyErrorCategory({
             text: [
-              payloadText(value.responseBody),
-              payloadText(value.data),
-              providerPayloadText(value.message),
-              payloadText(frame)
+              payloadText(value.responseBody, 0, true),
+              payloadText(value.data, 0, true),
+              providerPayloadText(value.message, true),
+              payloadText(frame, 0, true)
             ]
               .filter(Boolean)
               .join('\n'),
-            codes: [providerErrorCodes(value.responseBody), providerErrorCodes(value.data), providerErrorCodes(frame)]
-              .filter(Boolean)
-              .join('\n'),
-            status: value.statusCode
+            codes: getProviderErrorCodes(value),
+            status: value.statusCode ?? extractProviderRequestStatus(value.message)
           })
     const structuredCodeCategory = classifyProviderErrorCodes(value)
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code

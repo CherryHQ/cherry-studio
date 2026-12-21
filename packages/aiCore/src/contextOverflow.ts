@@ -10,7 +10,10 @@ export function isContextOverflowMessage(message: string): boolean {
     /prompt (?:is )?too long/.test(msg) ||
     msg.includes('input exceeds the context limit') ||
     msg.includes('exceeds the available context size') ||
-    (msg.includes('input is too long') && /model|context|token/.test(msg)) ||
+    (msg.includes('input is too long') &&
+      !/"param"\s*:\s*"(?!(?:input|prompt|messages)?")/.test(msg) &&
+      (/(?:^|["':]\s*|\b400\s+)input is too long[.!]?(?=$|["'\r\n},)])/m.test(msg) ||
+        (/model|context|token/.test(msg) && !msg.includes('input is too long for field')))) ||
     /input.{0,80}(?:longer than|exceeds).{0,80}context length/.test(msg) ||
     /input token count.*exceeds the maximum/.test(msg) ||
     /input length.{0,40}exceeds the maximum length/.test(msg) ||

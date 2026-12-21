@@ -2,6 +2,7 @@ import { GatewayInternalServerError } from '@ai-sdk/gateway'
 import { APICallError, EmptyResponseBodyError, JSONParseError, RetryError, TypeValidationError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
+import { serializeError } from '../../../main/ai/utils/serializeError'
 import type { SerializedError } from '../../types/error'
 import { toExecutionFailure } from '../executionFailure'
 import {
@@ -1026,4 +1027,59 @@ describe('TypeValidationError carrying a provider error object (#27974)', () => 
     })
     expect(JSON.stringify(serialized)).not.toContain('PRIVATE_MODEL_OUTPUT')
   })
+})
+
+it.each(['cherry-gateway', `cherry-gateway/${'a'.repeat(64)}`])(
+  'extracts only the safe rejection message from %s',
+  (provider) => {
+    expect(
+      getSafeProviderErrorMessage({
+        message: `${provider} API error (400): {"error":{"message":"Input is too long.","type":"invalid_request_error","param":"","code":"validation_error"}}`
+      })
+    ).toBe('Input is too long.')
+  }
+)
+
+describe.each([
+  'cherry-gateway API error (400): ',
+  `cherry-gateway/${'a'.repeat(64)} API error (400): `,
+  'API Error: 400 ',
+  ''
+])('serialized input validation with prefix "%s"', (prefix) => {
+  it.each([
+    ['', 'context_length'],
+    ['name', 'bad_request'],
+    ['model', 'bad_request']
+  ])('classifies param "%s" as %s', (param, category) => {
+    const message =
+      prefix +
+      JSON.stringify({
+        error: { message: 'Input is too long.', type: 'invalid_request_error', param, code: 'validation_error' }
+      })
+    expect(serializeError(new Error(message)).providerErrorCategory).toBe(category)
+    expect(getSafeProviderErrorMessage({ message })).toBe('Input is too long.')
+  })
+})
+
+it.each([
+  'cherry-gateway API error (400): {"error":{"message":"Input is too long.","param":"name"}}',
+  'data: {"detail":{"error":{"message":"Input is too long.","param":"model","code":"validation_error"}}}',
+  '{"detail":{"message":"Input is too long.","param":"name","code":"validation_error"}}'
+])('preserves field evidence in SDK message %s', (message) => {
+  const error = new APICallError({ message, url: 'https://provider.invalid', requestBodyValues: {} })
+  expect(serializeError(error)).toMatchObject({ providerErrorCategory: 'bad_request', message: 'Input is too long.' })
+})
+
+it.each(['name', ''])('classifies validation failures without displaying param %j', (param) => {
+  const message = 'Input is too long.'
+  const error = { message, type: 'invalid_request_error', code: 'validation_error' }
+  for (const value of [{ error: { ...error, param } }, { error, param }]) {
+    const result = serializeNestedProviderError(
+      new TypeValidationError({ value, cause: new Error('Invalid response') })
+    )
+    expect(result).toMatchObject({
+      message,
+      providerErrorCategory: param === '' ? 'context_length' : expect.not.stringMatching(/^context_length$/)
+    })
+  }
 })

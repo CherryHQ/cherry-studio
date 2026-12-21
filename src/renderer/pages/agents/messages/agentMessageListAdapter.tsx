@@ -174,6 +174,7 @@ interface AgentMessageListParams {
   openBrowserUrl?: MessageListActions['openBrowserUrl']
   openExternalUrl?: MessageListActions['openExternalUrl']
   previewInputFile?: MessageListActions['previewInputFile']
+  trimContext?: MessageListActions['trimContext']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
   sendMessage?: MessageListActions['sendMessage']
   diagnosticReport?: DiagnosticReportConfig
@@ -251,6 +252,7 @@ export function useAgentMessageListProviderValue({
   previewInputFile,
   openBrowserUrl,
   openExternalUrl,
+  trimContext,
   openDiagnosticReport,
   diagnosticReport,
   sendMessage,
@@ -803,6 +805,7 @@ export function useAgentMessageListProviderValue({
       openPath,
       openArtifactFile,
       previewInputFile,
+      trimContext: normalInteractionsEnabled ? trimContext : undefined,
       openDiagnosticReport: normalInteractionsEnabled ? openDiagnosticReport : undefined,
       sendMessage: normalInteractionsEnabled ? sendMessage : undefined,
       openCitationsPanel,
@@ -850,6 +853,7 @@ export function useAgentMessageListProviderValue({
       openCitationsPanel,
       openArtifactFile,
       previewInputFile,
+      trimContext,
       openDiagnosticReport,
       sendMessage,
       openBrowserUrl,

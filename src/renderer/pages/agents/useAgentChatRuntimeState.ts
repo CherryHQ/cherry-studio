@@ -223,6 +223,7 @@ export interface AgentChatRuntimeState {
   loadOlder?: () => void
   selectAllPagination?: MessageListSelectAllPagination
   isPending: boolean
+  trimContext?: () => Promise<boolean>
   stop: () => Promise<void>
   sendMessage: (message?: { text: string }, options?: AgentSendOptions) => Promise<boolean>
   deleteMessage: (messageId: string) => Promise<void>
@@ -637,19 +638,18 @@ export function useAgentChatRuntimeState({
 
   const providerQuotaExhausted = useMemo(() => endsWithProviderQuotaError(displayMessages), [displayMessages])
 
-  const errorToasts = useConversationErrorToasts(streamTopicId, {
-    trimContext: canCompact
-      ? async () => {
-          if (isPending || editBusy) return false
-          const result = await ipcApi.request('ai.agent.session.run_slash_command', { sessionId, text: '/compact' })
-          return result.accepted
-        }
-      : undefined
-  })
+  const compact = useCallback(async () => {
+    if (isPending || editBusy) return false
+    const result = await ipcApi.request('ai.agent.session.run_slash_command', { sessionId, text: '/compact' })
+    return result.accepted
+  }, [isPending, editBusy, sessionId])
+  const trimContext = canCompact ? compact : undefined
+  const errorToasts = useConversationErrorToasts(streamTopicId, { trimContext })
   errorToastsRef.current = errorToasts
 
   return {
     sessionId,
+    trimContext: isPending || editBusy ? undefined : trimContext,
     uiMessages: displayMessages,
     historyActions,
     getMessageSiblings,

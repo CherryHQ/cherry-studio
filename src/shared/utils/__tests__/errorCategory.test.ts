@@ -1261,3 +1261,31 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
     ).toBe('content')
   })
 })
+
+it.each(['cherry-gateway', `cherry-gateway/${'a'.repeat(64)}`])(
+  'classifies %s input limits without promoting field errors',
+  (provider) => {
+    const prefix = `${provider} API error (400): `
+    expect(extractProviderRequestStatus(prefix + 'invalid input')).toBe(400)
+    expect(
+      classifyErrorCategory({
+        text:
+          prefix +
+          '{"error":{"message":"Input is too long.","type":"invalid_request_error","param":"","code":"validation_error"}}'
+      })
+    ).toBe('context_length')
+    expect(
+      classifyErrorCategory({
+        text: prefix + '{"error":{"message":"Input is too long.","param":"name","code":"validation_error"}}'
+      })
+    ).toBe('bad_request')
+  }
+)
+
+it('keeps a field-specific validation envelope a bad request without an HTTP prefix', () => {
+  expect(
+    classifyErrorCategory({
+      text: '{"error":{"message":"Input is too long.","param":"name","code":"validation_error"}}'
+    })
+  ).toBe('bad_request')
+})

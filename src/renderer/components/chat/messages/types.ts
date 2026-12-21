@@ -442,6 +442,7 @@ export interface MessageListActions {
   exportToJoplin?: (message: MessageExportView) => void | Promise<void>
   exportToSiyuan?: (message: MessageExportView) => void | Promise<void>
   openArtifactFile?: (path: string, location?: FileLocation) => void | Promise<void>
+  trimContext?: () => Promise<boolean>
   openDiagnosticReport?: (description?: string) => void
   resolvePath?: (path: string) => string
   previewInputFile?: (input: MessageInputFilePreview) => void | Promise<void>

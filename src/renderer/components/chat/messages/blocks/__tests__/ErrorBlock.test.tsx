@@ -1572,6 +1572,48 @@ required service tier.`
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
 
+  it('keeps compact available on the Work input rejection card', async () => {
+    const trimContext = vi.fn().mockResolvedValue(true)
+    mocks.actions = { trimContext, navigateErrorTarget: vi.fn() }
+    for (const key of ['error.diagnosis.context_length', 'toast.error.trimContext'] as const)
+      mocks.translations.set(key, enUS[key])
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={serializeError(
+          new Error(
+            'cherry-gateway API error (400): {"error":{"message":"Input is too long.","type":"invalid_request_error","param":"","code":"validation_error"}}'
+          )
+        )}
+        message={message}
+      />
+    )
+    expect(screen.getByText(enUS['error.diagnosis.context_length'])).toBeInTheDocument()
+    expect(screen.getByText('Input is too long.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: enUS['toast.error.trimContext'] }))
+    expect(trimContext).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not offer compact for a Work field validation error', () => {
+    mocks.actions = { trimContext: vi.fn(), navigateErrorTarget: vi.fn() }
+    for (const key of [
+      'error.diagnosis.bad_request',
+      'error.diagnosis.context_length',
+      'toast.error.trimContext'
+    ] as const)
+      mocks.translations.set(key, enUS[key])
+    const error = serializeError(
+      new Error(
+        'cherry-gateway API error (400): {"error":{"message":"Input is too long.","type":"invalid_request_error","param":"name","code":"validation_error"}}'
+      )
+    )
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+    expect(screen.queryByText(enUS['error.diagnosis.context_length'])).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: enUS['toast.error.trimContext'] })).not.toBeInTheDocument()
+    expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeInTheDocument()
+  })
+
   describe('DashScope errors', () => {
     function renderRejection(detail: string, source: 'Work' | 'Chat' = 'Work') {
       mocks.actions = { navigateErrorTarget: vi.fn() }

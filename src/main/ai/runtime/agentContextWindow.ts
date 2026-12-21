@@ -9,9 +9,14 @@ import type { Model } from '@shared/data/types/model'
 /** Decimal 256K: a model whose real window is 256K never overflows this boundary. */
 export const DEFAULT_AGENT_CONTEXT_WINDOW = 256_000
 
-/** The model's declared context window, or the default when it declares none. */
 export function resolveAgentContextWindow(model: Model): number {
   return typeof model.contextWindow === 'number' && Number.isFinite(model.contextWindow) && model.contextWindow > 0
     ? model.contextWindow
     : DEFAULT_AGENT_CONTEXT_WINDOW
+}
+
+export function resolveAgentCompactionInputLimit(model: Model): number | undefined {
+  const { maxInputTokens } = model
+  if (typeof maxInputTokens !== 'number' || maxInputTokens < 1 || !Number.isFinite(maxInputTokens)) return undefined
+  return maxInputTokens < resolveAgentContextWindow(model) ? Math.floor(maxInputTokens) : undefined
 }

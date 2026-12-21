@@ -17,11 +17,30 @@ export function isContextOverflowError(error: unknown): boolean {
     const payload = error as Record<string, unknown>
     const status = payload.status ?? payload.statusCode
     if (status != null && status !== 400) return false
-    const nested = payload.error as Record<string, unknown> | undefined
-    text = [payload.code, nested?.code, payload.message, nested?.message]
+    const data = asRecord(payload.data)
+    const detail = asRecord(data?.detail)
+    const fields = [
+      payload,
+      asRecord(payload.error),
+      data,
+      asRecord(data?.error),
+      detail,
+      asRecord(detail?.error),
+      asRecord(asRecord(data?.response)?.error)
+    ]
+    text = fields
+      .flatMap((field) => [
+        field?.code,
+        field?.message,
+        typeof field?.param === 'string' && JSON.stringify({ param: field.param })
+      ])
       .filter((field): field is string => typeof field === 'string')
       .join('\n')
   }
   if (/rate[_ -]?limit|too many requests|quota|billing|invalid[_ ]api[_ ]key|authentication/i.test(text)) return false
   return isContextOverflowMessage(text)
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 }

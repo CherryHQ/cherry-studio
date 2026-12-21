@@ -1674,3 +1674,14 @@ it('does not classify local agent session message part invariant errors as strea
   expect(result.category).toBe('unknown')
   expect(result.i18nKey).toBe('error.diagnosis.unknown')
 })
+
+it('offers context recovery for the gateway input rejection', () => {
+  expect(
+    classifyError(
+      makeError({
+        message:
+          'cherry-gateway API error (400): {"error":{"message":"Input is too long.","type":"invalid_request_error","param":"","code":"validation_error"}}'
+      })
+    )
+  ).toMatchObject({ category: 'context_length', i18nKey: 'error.diagnosis.context_length', navTarget: null })
+})

@@ -195,3 +195,37 @@ it('reflects conversation compaction overrides without changing sibling policies
     await native.close(context)
   }
 })
+
+it('reports full capacity separately from the model input threshold', async () => {
+  const models = createModels()
+  models.setProvider(fauxProvider({ models: [{ id: 'faux-1', contextWindow: 1_050_000 }] }).provider)
+  const compaction: CompactionSettings = {
+    enabled: true,
+    reserveTokens: 16_384,
+    modelOverrides: { 'faux/faux-1': { maxInputTokens: 922_000 } }
+  }
+  const native = await Harness.open(
+    new MemoryStorage(),
+    {
+      models,
+      registry: createRegistry(),
+      settings: () => ({ compaction })
+    },
+    context
+  )
+  try {
+    const root = await native.createConversation(
+      {
+        ownership: { kind: 'ownerless' },
+        agent: { model: { provider: 'faux', modelId: 'faux-1' } }
+      },
+      context
+    )
+    expect(await root.contextUsage(context)).toMatchObject({
+      contextWindow: 1_050_000,
+      compactionThreshold: 922_000 - 16_384
+    })
+  } finally {
+    await native.close(context)
+  }
+})
