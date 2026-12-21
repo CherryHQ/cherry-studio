@@ -15,10 +15,10 @@ import { agentTaskService, writeCircuitBreakerPaused } from '@data/services/Agen
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
+import { registerSchedules } from '@main/ai/mcp/servers/registerSchedules'
 import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
-import { registerSchedules } from '@main/services/plugins/builtin/schedules/mcp'
 
 vi.mock('@main/ai/agents/runAgentTask', () => ({ runAgentTask: vi.fn(async () => ({})) }))
 

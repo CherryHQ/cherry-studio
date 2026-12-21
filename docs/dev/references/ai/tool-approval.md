@@ -25,8 +25,9 @@ sources:
   - src/main/ai/toolApproval/claudeGate.ts
   - src/main/ai/toolApproval/chatGate.ts
   - src/main/services/plugins/builtinPluginCatalog.ts
-  - src/main/data/services/BuiltinPluginService.ts
-  - src/main/data/services/McpAccessService.ts
+  - src/main/data/services/PluginService.ts
+  - src/main/services/plugins/builtinPluginAccess.ts
+  - src/main/services/plugins/builtinPluginState.ts
   - src/main/data/services/McpToolService.ts
   - src/main/ai/toolApproval/commandPolicy/index.ts
   - src/main/ai/toolApproval/commandPolicy/checkCommand.ts
@@ -452,8 +453,9 @@ even when the channel uses Full Access.
 
 ## Persistent decisions
 
-Plugins and MCP Settings update individual tools through
-`PATCH /mcp-access/:source/:id`. For built-in plugins, Main merges the
+Plugins update individual components and tools through `plugin.access.patch`
+(IpcApi), and MCP Settings updates external server tools through
+`PATCH /mcp-servers/:id/tool-access` (DataApi). For built-in plugins, Main merges the
 endpoint’s `promptTools` with SQLite overrides before selecting tools.
 For each switch the explicit user choice wins, followed by the current preset.
 Both switches default to on when neither supplies a value. Preset installation

@@ -1,10 +1,5 @@
-import {
-  allowsComponent,
-  builtinPluginService,
-  isBuiltinEnabled,
-  isSkillDisabled,
-  pluginToolSettings
-} from '@data/services/BuiltinPluginService'
+import { application } from '@application'
+import type { BuiltinPluginPreset, BuiltinPluginSkillPreset } from '@data/services/PluginService'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { buildCitationInstructions } from './builtin/citationInstructions'
@@ -13,14 +8,24 @@ import {
   type automationPlugins,
   browserPlugin,
   builtinAgentPlugins,
+  builtinPreference,
   builtinToolDefaults,
+  cliSkills,
+  codeMatePlugin,
   computerUsePlugin,
   knowledgeMcp,
   webPlugin,
   type BuiltinPlugin
 } from './builtinPluginCatalog'
+import {
+  allowsComponent,
+  builtinPluginState,
+  isBuiltinEnabled,
+  isSkillDisabled,
+  pluginToolSettings
+} from './builtinPluginState'
 
-export { allowsBuiltinSkill, allowsMcpTool, isBuiltinEnabled } from '@data/services/BuiltinPluginService'
+export { allowsBuiltinSkill, allowsMcpTool, builtinPluginState, isBuiltinEnabled } from './builtinPluginState'
 export {
   AGENT_LIST_TOOL_NAME,
   MEMORY_TOOL_NAME,
@@ -138,22 +143,35 @@ export function enabledRoleSkills(names: readonly string[] = []) {
 
 type PluginWithMcp = Exclude<BuiltinPlugin, { mcpServers: readonly [] }>
 
-function toBuiltinPreset(id: string) {
+function toBuiltinPreset(id: string): BuiltinPluginPreset {
   const plugin = builtinAgentPlugins.find((candidate) => candidate.id === id)
+  const preference = builtinPreference(id)
+  const skills: BuiltinPluginSkillPreset[] =
+    plugin === codeMatePlugin
+      ? cliSkills.map(({ folder, namespace }) => ({ key: folder, namespace }))
+      : plugin
+        ? [...plugin.skills, ...('roleSkills' in plugin ? plugin.roleSkills : [])].map((key) => ({
+            key,
+            namespace: null
+          }))
+        : []
   return {
     id,
-    enabled: id !== 'builtin.github' && id !== 'builtin.vcs',
-    skills: plugin ? [...plugin.skills, ...('roleSkills' in plugin ? plugin.roleSkills : [])] : [],
+    enabled: preference
+      ? application.get('PreferenceService').get(preference) === true
+      : id !== 'builtin.github' && id !== 'builtin.vcs',
+    syncEnabled: Boolean(preference),
+    skills,
     servers: plugin?.mcpServers.map(({ key, name }) => ({ key, name })) ?? []
   }
 }
 
 export function initializeBuiltinPlugins(ids: readonly string[]) {
-  builtinPluginService.initialize(ids.map(toBuiltinPreset))
+  builtinPluginState.initialize(ids.map(toBuiltinPreset))
 }
 
 export function restoreBuiltinPlugin(id: string): boolean {
-  return builtinPluginService.register(toBuiltinPreset(id))
+  return builtinPluginState.register(toBuiltinPreset(id))
 }
 
 export function isPluginToolEnabled(plugin: PluginWithMcp, tool: string) {

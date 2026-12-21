@@ -8,12 +8,15 @@ import { Mutex } from 'async-mutex'
 import { application } from '@application'
 import type { PluginComponentRow } from '@data/db/schemas/pluginComponent'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { agentService } from '@data/services/AgentService'
 import { normalizeComponentRelativePath, pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { loggerService } from '@logger'
 import { resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { isWin } from '@main/core/platform'
 import { runPathMutationExclusive } from '@main/services/file'
+import { allowsBuiltinSkill } from '@main/services/plugins/builtinAgentPlugins'
+import { builtinSkillOwner } from '@main/services/plugins/builtinPluginCatalog'
 import { isOutsidePath, isPathInside } from '@main/utils/file'
 import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
 import { getShellEnv } from '@main/utils/shellEnv'
@@ -116,10 +119,12 @@ export class SkillService {
   }
 
   async list(query: ListSkillsQuery = {}): Promise<InstalledSkill[]> {
-    return agentGlobalSkillService.list(
-      query,
-      (agent) => resolveAgentMcpToolExposure(agent, { channelLinked: false }).hostTools
-    )
+    const skills = agentGlobalSkillService.list(query)
+    if (!query.agentId) return skills
+    const agent = agentService.getAgent(query.agentId)
+    if (!agent) return skills
+    const hostTools = resolveAgentMcpToolExposure(agent, { channelLinked: false }).hostTools
+    return skills.filter((skill) => allowsBuiltinSkill(skill, agent.disabledTools, hostTools))
   }
 
   /** Enable or disable a skill for a specific agent. */
@@ -1841,18 +1846,21 @@ export class SkillService {
           namespace
         })
       } else {
-        agentGlobalSkillService.insert({
-          name: metadata.name,
-          description: metadata.description ?? null,
-          folderName: destFolderName,
-          source: 'builtin',
-          sourceUrl: null,
-          namespace,
-          author: metadata.author ?? null,
-          version: metadata.version ?? null,
-          tags,
-          contentHash: sourceHash
-        })
+        agentGlobalSkillService.insert(
+          {
+            name: metadata.name,
+            description: metadata.description ?? null,
+            folderName: destFolderName,
+            source: 'builtin',
+            sourceUrl: null,
+            namespace,
+            author: metadata.author ?? null,
+            version: metadata.version ?? null,
+            tags,
+            contentHash: sourceHash
+          },
+          { builtinPluginId: builtinSkillOwner({ source: 'builtin', folderName: destFolderName, namespace })?.id }
+        )
       }
 
       await this.linkMirror(destFolderName)

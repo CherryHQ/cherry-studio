@@ -26,8 +26,12 @@ Each bundled Agent plugin declares its tools, skills, instructions and adapter k
 [builtinPluginCatalog.ts](builtinPluginCatalog.ts). Keep bundled skill paths and tool names stable across upgrades.
 
 The catalog indexes declarations, shared owners and tool defaults without loading
-services. The data layer reads these declarations directly. `BuiltinPluginService`
-reads component state and resolves shared settings with `McpToolService`.
+services or AI runtime modules. [PluginService](../../data/services/PluginService.ts)
+owns pure SQLite persistence for built-in `plugin` rows and anchored components.
+[builtinPluginState.ts](builtinPluginState.ts) holds the synchronous in-memory
+snapshot and policy helpers resolved with `McpToolService`.
+[builtinPluginAccess.ts](builtinPluginAccess.ts) backs the `plugin.access.*`
+IpcApi routes for built-in component and tool switches.
 [builtinAgentPlugins.ts](builtinAgentPlugins.ts) uses those results to assemble
 session tools and guidance.
 
@@ -53,11 +57,11 @@ Only installed packages have a `plugin_installation` record. Its digest and
 source location describe the package. The parent owns enablement, and each
 component keeps its own switch when its parent is disabled.
 
-At registration, `BuiltinPluginService` resolves the preset keys and loads a
-snapshot for synchronous session filters. If a previously installed package
-occupies a new built-in ID, it keeps its components and remains removable.
-Startup skips that preset and registers the others. Uninstalling the package
-frees the ID for the next startup.
+At registration, `builtinPluginState` passes preset declarations to
+`PluginService` and loads a snapshot for synchronous session filters. If a
+previously installed package occupies a new built-in ID, it keeps its
+components and remains removable. Startup skips that preset and registers the
+others. Uninstalling the package frees the ID for the next startup.
 
 Each MCP component has a stable
 `mcp_server` ID even when two components use the same session transport.
@@ -80,14 +84,16 @@ external export) and `standaloneSkills` (kept available even when that domain's
 MCP server is disabled).
 
 Declare tools that ask by default in the endpoint’s `promptTools`. Main resolves
-these presets with sparse user changes. A reset deletes the override. Both
-settings pages patch one field through `/mcp-access/:source/:id`. External MCP
-servers retain their existing rows. Built-in session tools never enter the
-external connection pool.
+these presets with sparse user changes. A reset deletes the override. Built-in
+settings pages patch one field through `plugin.access.patch` (IpcApi), while
+external MCP servers patch through `/mcp-servers/:id/tool-access` (DataApi).
+External MCP servers retain their existing rows. Built-in session tools never
+enter the external connection pool.
 
-Keep executable factories separate from catalog imports. Bind AI SDK factories
-in [builtin/aiSdk.ts](builtin/aiSdk.ts) and mount per-domain MCP servers from
-`src/main/ai/mcp/servers/*Server.ts` through
+Keep executable factories separate from catalog imports. AI SDK factories live
+in [builtinPluginTools.ts](../../ai/tools/adapters/aiSdk/builtin/builtinPluginTools.ts),
+tool registration helpers live in `src/main/ai/mcp/servers/register*.ts`, and
+per-domain MCP servers mount from `src/main/ai/mcp/servers/*Server.ts` through
 [agentMcpServers.ts](../../ai/runtime/agentMcpServers.ts).
 Plugins that share a provider use the same key. The host still checks session scope,
 permissions and tool visibility. External manifests cannot supply these factories.

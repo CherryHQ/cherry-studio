@@ -491,11 +491,11 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     autoEnableProtocolServer()
   }, [navigate, search.autoEnable, server])
 
-  const { trigger: patchAccess } = useMutation('PATCH', '/mcp-access/:source/:id', { refresh: ['/mcp-servers'] })
+  const { trigger: patchAccess } = useMutation('PATCH', '/mcp-servers/:id/tool-access', { refresh: ['/mcp-servers'] })
   const changeAccess = async (tool: McpTool, field: 'enabled' | 'autoApprove', value: boolean | null) => {
     try {
       await patchAccess({
-        params: { source: 'server', id: server.id },
+        params: { id: server.id },
         body: { kind: 'tool', server: server.name, name: tool.name, field, value }
       })
     } catch {

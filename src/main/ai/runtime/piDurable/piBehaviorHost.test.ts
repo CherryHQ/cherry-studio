@@ -5,11 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
-import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { modelService } from '@data/services/ModelService'
 import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { initializeBuiltinPlugins } from '@main/services/plugins/builtinAgentPlugins'
+import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
 import type { AgentRuntimeEvent } from '../types'
@@ -290,8 +290,8 @@ describe('Pi MCP consent lifecycle', () => {
 
   it('revokes a pending call when a built-in plugin is disabled and enabled again', async () => {
     const gate = ports(() => {
-      builtinPluginService.update(id, { kind: 'plugin', enabled: false })
-      builtinPluginService.update(id, { kind: 'plugin', enabled: true })
+      builtinPluginState.update(id, { kind: 'plugin', enabled: false })
+      builtinPluginState.update(id, { kind: 'plugin', enabled: true })
     })
     const result = await gate.authorize(
       { ...call, signal: new AbortController().signal },

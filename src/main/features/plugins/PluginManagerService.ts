@@ -8,7 +8,6 @@ import { application } from '@application'
 import { PLUGIN_ID_PATTERN, type PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import type { ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
-import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
@@ -24,10 +23,13 @@ import {
   builtinPreference,
   isBuiltinEnabled
 } from '@main/services/plugins/builtinAgentPlugins'
+import { getBuiltinComponentAccess, patchBuiltinComponentAccess } from '@main/services/plugins/builtinPluginAccess'
+import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { getBuiltinServerPlugins, parseServerPluginManifest } from '@main/services/plugins/registerBuiltinPlugins'
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
 import { normalizeFolderKey, resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
+import type { ComponentChange, McpComponentAccess } from '@shared/data/types/mcpServer'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
 import type { PluginCatalogItem, PluginInstallPreview, PluginInstallSourceRequest } from '@shared/ipc/schemas/plugin'
@@ -251,7 +253,7 @@ function isReservedBuiltinPluginId(pluginId: string): boolean {
 }
 
 function availableBuiltins() {
-  return getBuiltinServerPlugins().filter((mod) => !builtinPluginService.isShadowed(mod.id))
+  return getBuiltinServerPlugins().filter((mod) => !builtinPluginState.isShadowed(mod.id))
 }
 
 function findBuiltin(pluginId: string) {
@@ -972,9 +974,25 @@ export class PluginManagerService extends BaseService {
     })
   }
 
+  getBuiltinAccess(pluginId: string): McpComponentAccess {
+    return getBuiltinComponentAccess(pluginId)
+  }
+
+  patchBuiltinAccess(pluginId: string, change: ComponentChange): McpComponentAccess {
+    const access = patchBuiltinComponentAccess(pluginId, change)
+    // Shared tool presets (e.g. automation REPL) can affect another plugin's effective settings.
+    application
+      .get('IpcApiService')
+      .broadcast('plugin.access_changed', { pluginId: change.kind === 'tool' ? undefined : pluginId })
+    return access
+  }
+
   private async syncBuiltin(mod: ServerPluginModule) {
     const registry = application.get('PluginRegistryService')
     const enabled = isBuiltinEnabled(mod.id)
+    if (builtinPreference(mod.id)) {
+      builtinPluginState.syncPreference(mod.id, enabled)
+    }
     if (enabled) await registry.activatePlugin(mod.id)
     else await registry.deactivatePlugin(mod.id)
     if (builtinAgentPlugins.some((plugin) => plugin.id === mod.id && plugin.skills.length)) {
@@ -992,7 +1010,7 @@ export class PluginManagerService extends BaseService {
         if (key) {
           if (preferences.get(key) !== enabled) await preferences.set(key, enabled)
         } else {
-          builtinPluginService.update(pluginId, { kind: 'plugin', enabled })
+          builtinPluginState.update(pluginId, { kind: 'plugin', enabled })
         }
         return this.syncBuiltin(builtin)
       }
@@ -1175,7 +1193,7 @@ export class PluginManagerService extends BaseService {
       runtimeState: 'disposed',
       generation: 0
     })
-    if (builtinPluginService.isShadowed(pluginId)) {
+    if (builtinPluginState.isShadowed(pluginId)) {
       const builtin = getBuiltinServerPlugins().find((mod) => mod.id === pluginId)
       if (builtin && restoreBuiltinPlugin(pluginId)) {
         await this.mountBuiltin(builtin)

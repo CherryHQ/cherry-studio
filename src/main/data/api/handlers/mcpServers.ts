@@ -11,26 +11,19 @@
 import { mcpServerService } from '@data/services/McpServerService'
 import type { McpServerSchemas } from '@shared/data/api/schemas/mcpServers'
 import {
-  ComponentChangeSchema,
   CreateMcpServerSchema,
   ImportMcpServersSchema,
   InstallMcpServerPresetSchema,
   ListMcpServersQuerySchema,
+  McpToolChangeSchema,
   ReorderMcpServersSchema,
   UpdateMcpServerSchema
 } from '@shared/data/api/schemas/mcpServers'
 import type { HandlersFor } from '@shared/data/api/types'
 
 export const mcpServerHandlers: HandlersFor<McpServerSchemas> = {
-  '/mcp-access/:source/:id': {
-    GET: async ({ params }) =>
-      (await import('@data/services/McpAccessService')).resolveMcpAccess(params.source, params.id),
-    PATCH: async ({ params, body }) =>
-      (await import('@data/services/McpAccessService')).resolveMcpAccess(
-        params.source,
-        params.id,
-        ComponentChangeSchema.parse(body)
-      )
+  '/mcp-servers/:id/tool-access': {
+    PATCH: async ({ params, body }) => mcpServerService.updateToolAccess(params.id, McpToolChangeSchema.parse(body))
   },
   '/mcp-servers': {
     GET: async ({ query }) => {

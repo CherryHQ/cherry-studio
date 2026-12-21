@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
 import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
 import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
@@ -38,7 +39,7 @@ import {
   Switch,
   Tooltip
 } from '@cherrystudio/ui'
-import { useDataChange, useQuery, useMutation } from '@data/hooks/useDataApi'
+import { useDataChange } from '@data/hooks/useDataApi'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import {
@@ -66,7 +67,7 @@ import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
-import type { ComponentChange } from '@shared/data/api/schemas/mcpServers'
+import type { ComponentChange, McpComponentAccess } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -618,24 +619,27 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     }
   }
 
-  const accessPath = '/mcp-access/:source/:id' as const
-  const accessParams = { source: 'builtin', id: pluginId }
   const hasBuiltinComponents = Boolean(
     catalogItem?.builtin && (catalogItem.skills.length || catalogItem.mcpServers.length)
   )
   const {
     data: access,
     isLoading: loadingAccess,
-    refetch: refetchAccess,
     mutate: mutateAccess
-  } = useQuery(accessPath, { params: accessParams, enabled: hasBuiltinComponents })
-  useDataChange(hasBuiltinComponents ? accessPath : [], () => void refetchAccess())
-  const { trigger: saveComponents } = useMutation('PATCH', accessPath)
+  } = useSWR<McpComponentAccess>(
+    hasBuiltinComponents ? ['plugin.access.get', pluginId] : null,
+    () => ipcApi.request('plugin.access.get', { pluginId }),
+    { revalidateOnFocus: false, shouldRetryOnError: false }
+  )
+  useIpcOn('plugin.access_changed', ({ pluginId: changed }) => {
+    if (hasBuiltinComponents && (!changed || changed === pluginId)) void mutateAccess()
+  })
+  useDataChange(hasBuiltinComponents ? '/skills' : [], () => void mutateAccess())
   const [savingComponent, setSavingComponent] = useState(false)
   const toggleComponent = async (body: ComponentChange) => {
     setSavingComponent(true)
     try {
-      await mutateAccess(await saveComponents({ params: accessParams, body }), false)
+      await mutateAccess(await ipcApi.request('plugin.access.patch', { pluginId, change: body }), false)
     } catch {
       toast.error({ title: t('common.save_failed') })
     } finally {

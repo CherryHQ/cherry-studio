@@ -23,6 +23,7 @@ export {
   appMcp,
   appPlugin,
   browserPlugin,
+  cliSkills,
   codeMatePlugin,
   computerUsePlugin,
   doctorInstructions,

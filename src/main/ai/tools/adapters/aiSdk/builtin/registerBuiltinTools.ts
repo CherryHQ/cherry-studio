@@ -1,6 +1,5 @@
-import { createBuiltinPluginTools } from '@main/services/plugins/builtin/aiSdk'
-
 import { registry, type ToolRegistry } from '../registry'
+import { createBuiltinPluginTools } from './builtinPluginTools'
 import { createFsReadToolEntry } from './FsReadTool'
 import { createMcpResourceListToolEntry } from './McpResourceListTool'
 import { createMcpResourceReadToolEntry } from './McpResourceReadTool'

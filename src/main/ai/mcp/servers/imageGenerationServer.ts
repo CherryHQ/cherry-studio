@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 
 import { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { getCherryBuiltinTaskStore } from '@main/ai/mcp/servers/builtinTaskStore'
-import { registerImageTool } from '@main/services/plugins/builtin/imageGeneration/mcp'
+import { registerImageTool } from '@main/ai/mcp/servers/registerImageGenerationTools'
 import { imagePlugin } from '@main/services/plugins/builtin/imageGeneration/plugin'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'

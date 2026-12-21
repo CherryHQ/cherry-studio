@@ -47,8 +47,8 @@ describe('McpServerService', () => {
         delete: { autoApprove: false }
       }
     })
-    const endpoint = mcpServerHandlers['/mcp-access/:source/:id']
-    const params = { source: 'server', id: row.id! }
+    const endpoint = mcpServerHandlers['/mcp-servers/:id/tool-access']
+    const params = { id: row.id! }
     await endpoint.PATCH({
       params,
       body: { kind: 'tool', server: row.name, name: 'write', field: 'autoApprove', value: true }

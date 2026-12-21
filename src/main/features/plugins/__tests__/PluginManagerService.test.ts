@@ -15,7 +15,6 @@ import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { pluginTable } from '@data/db/schemas/plugin'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
-import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
@@ -25,6 +24,7 @@ import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
+import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as registerBuiltinPlugins from '@main/services/plugins/registerBuiltinPlugins'
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
@@ -643,7 +643,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       folderName: 'cherry-schedules'
     })
     expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(true)
-    expect(agentGlobalSkillService.list({ agentId }).some((row) => row.id === skill.id)).toBe(false)
+    expect((await skillService.list({ agentId })).some((row) => row.id === skill.id)).toBe(false)
   })
 
   it('does not claim a Code Mate folder owned by a different CLI namespace', () => {
@@ -699,7 +699,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         mcpServers: [{ name: 'schedules', type: 'inMemory' }]
       })
       await manager.setEnabled(pluginId, false)
-      expect(agentGlobalSkillService.list({ agentId }).some((row) => row.id === skill.id)).toBe(false)
+      expect((await skillService.list({ agentId })).some((row) => row.id === skill.id)).toBe(false)
       const catalog = await manager.getCatalogItem(pluginId)
       expect(catalog?.skills.filter((entry) => entry.installedSkillId)).toMatchObject([{ installedSkillId: skill.id }])
       const expectedUninstalled =
@@ -735,7 +735,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   it('reserves a builtin ID and reports its persisted intent before runtime registration', async () => {
     const mod = defineServerPlugin({ id: 'acme-tools', version: '2.0.0' })
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([mod])
-    builtinPluginService.update(mod.id, { kind: 'plugin', enabled: false })
+    builtinPluginState.update(mod.id, { kind: 'plugin', enabled: false })
     const expected = {
       id: mod.id,
       version: mod.version,
@@ -1029,12 +1029,12 @@ describe('PluginManagerService (SQLite integration)', () => {
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(modules)
     await manager._doInit()
     try {
-      expect(builtinPluginService.isShadowed(id)).toBe(true)
+      expect(builtinPluginState.isShadowed(id)).toBe(true)
       expect(manager.listPlugins().filter((item) => item.id === id)).toMatchObject([{ builtin: false }])
       expect(await manager.getCatalogItem('builtin.knowledge')).toMatchObject({ builtin: true })
       await manager.uninstall(id)
       expect(pluginInstallationService.getById(id)).toBeNull()
-      expect(builtinPluginService.isShadowed(id)).toBe(false)
+      expect(builtinPluginState.isShadowed(id)).toBe(false)
       expect(manager.listPlugins().filter((item) => item.id === id)).toMatchObject([
         { id, builtin: true, installState: 'installed-enabled', runtimeState: 'active' }
       ])
@@ -1043,7 +1043,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     } finally {
       await manager._doDestroy()
       await registry._doDestroy()
-      builtinPluginService.initialize([])
+      builtinPluginState.initialize([])
     }
   })
 

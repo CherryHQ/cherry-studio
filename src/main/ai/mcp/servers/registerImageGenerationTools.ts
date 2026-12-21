@@ -1,5 +1,4 @@
-import type { ImageContent } from '@modelcontextprotocol/server'
-import type { McpServer } from '@modelcontextprotocol/server'
+import type { ImageContent, McpServer } from '@modelcontextprotocol/server'
 
 import { application } from '@application'
 import { loggerService } from '@logger'

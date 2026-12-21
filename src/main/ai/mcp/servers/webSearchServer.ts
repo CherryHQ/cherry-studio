@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/server'
 
+import { registerWebTools } from '@main/ai/mcp/servers/registerWebSearchTools'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
-import { registerWebTools } from '@main/services/plugins/builtin/webSearch/mcp'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 export interface WebSearchServerOptions {

@@ -19,7 +19,7 @@ import {
   uiPluginRegistry,
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
-import type { McpComponentAccess, ComponentChange } from '@shared/data/api/schemas/mcpServers'
+import type { McpComponentAccess, ComponentChange } from '@shared/data/types/mcpServer'
 
 import { ExtensionsLayout } from '../../ExtensionsLayout'
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
@@ -502,8 +502,20 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         }
       ]
     }
-    vi.mocked(ipcApi.request).mockImplementation((async (route: string) =>
-      route === 'plugin.get' ? item : route === 'plugin.catalog' ? [item] : undefined) as typeof ipcApi.request)
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: unknown) => {
+      if (route === 'plugin.get') return item
+      if (route === 'plugin.catalog') return [item]
+      if (route === 'plugin.access.get') {
+        return {
+          disabledSkills: [],
+          servers: { knowledge: { enabled: settings.enabled, toolSettings: { ...settings.toolSettings } } }
+        }
+      }
+      if (route === 'plugin.access.patch') {
+        return saveAccess({ body: (input as { change: ComponentChange }).change })
+      }
+      return undefined
+    }) as typeof ipcApi.request)
     render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
     const user = userEvent.setup()
     const server = await screen.findByRole('switch', { name: 'Knowledge Base · knowledge' })

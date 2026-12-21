@@ -9,8 +9,12 @@ import { createGenerateImageToolEntry } from '@main/ai/tools/adapters/aiSdk/buil
 import { createWebFetchToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/WebFetchTool'
 import { createWebSearchToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/WebSearchTool'
 import type { ToolApplyScope, ToolEntry } from '@main/ai/tools/adapters/aiSdk/types'
-
-import { builtinAgentPlugins, isPluginToolEnabled, browserPlugin, computerUsePlugin } from '../builtinAgentPlugins'
+import {
+  browserPlugin,
+  builtinAgentPlugins,
+  computerUsePlugin,
+  isPluginToolEnabled
+} from '@main/services/plugins/builtinAgentPlugins'
 
 // Keep executable adapters out of catalog imports. Each request still evaluates the entry's applies predicate.
 const factories = {

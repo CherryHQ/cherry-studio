@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server'
 
-import { registerGenUiTool } from '@main/services/plugins/builtin/genUi/mcp'
+import { registerGenUiTool } from '@main/ai/mcp/servers/registerGenUiTools'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 

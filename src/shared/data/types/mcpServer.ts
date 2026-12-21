@@ -50,6 +50,40 @@ export const McpToolSettingsSchema = z.record(
 )
 export type McpToolSettings = z.infer<typeof McpToolSettingsSchema>
 
+export const McpToolChangeSchema = z.object({
+  kind: z.literal('tool'),
+  server: z.string().min(1),
+  name: z.string().min(1),
+  field: z.enum(['enabled', 'autoApprove']),
+  value: z.boolean().nullable()
+})
+export type McpToolChange = z.infer<typeof McpToolChangeSchema>
+
+export const ComponentChangeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('skill'), name: z.string().min(1), enabled: z.boolean() }),
+  z.object({ kind: z.literal('server'), server: z.string().min(1), enabled: z.boolean() }),
+  McpToolChangeSchema
+])
+export type ComponentChange = z.infer<typeof ComponentChangeSchema>
+
+export type BuiltinComponentOverrides = {
+  disabledSkills?: string[]
+  disabledServers?: string[]
+  tools?: Record<string, McpToolSettings>
+}
+
+export const McpComponentAccessSchema = z.object({
+  disabledSkills: z.array(z.string()),
+  servers: z.record(
+    z.string(),
+    z.object({
+      enabled: z.boolean(),
+      toolSettings: McpToolSettingsSchema
+    })
+  )
+})
+export type McpComponentAccess = z.infer<typeof McpComponentAccessSchema>
+
 /**
  * Complete MCP Server entity as stored in database.
  *

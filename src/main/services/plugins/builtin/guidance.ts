@@ -1,9 +1,14 @@
-import type { BuildAgentPromptOptions } from '@main/ai/agents/prompt/buildAgentPrompt'
+import type { AgentPromptOverrides } from '@shared/ai/agentPromptSections'
 
-export type GuidanceContext = Pick<
-  BuildAgentPromptOptions,
-  'referenceTool' | 'toolCallHint' | 'includeToolSignatures' | 'overrides' | 'genUiTool' | 'channelLinked'
-> & {
+export type ToolReferenceResolver = (server: string, tool: string) => string | undefined
+
+export type GuidanceContext = {
+  referenceTool?: ToolReferenceResolver
+  toolCallHint?: string
+  includeToolSignatures?: boolean
+  overrides?: AgentPromptOverrides
+  genUiTool?: string
+  channelLinked?: boolean
   bootstrap?: string
   webSearchEnabled?: boolean
   includeKnowledgeCitations?: boolean

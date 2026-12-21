@@ -15,30 +15,18 @@ import { type PluginRow, pluginTable } from '@data/db/schemas/plugin'
 import { type PluginComponentRow, pluginComponentTable } from '@data/db/schemas/pluginComponent'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
-import {
-  allowsBuiltinSkill,
-  builtinPluginService,
-  isSkillDisabled,
-  isBuiltinEnabled
-} from '@data/services/BuiltinPluginService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { pluginComponentService } from '@data/services/PluginComponentService'
+import { pluginService } from '@data/services/PluginService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
-import { builtinAgentPlugins, builtinSkillOwner } from '@main/services/plugins/builtinPluginCatalog'
+import { Emitter } from '@main/core/lifecycle'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import type { AgentEntity, AgentSkillUpdateDto } from '@shared/data/api/schemas/agents'
+import type { AgentSkillUpdateDto } from '@shared/data/api/schemas/agents'
 import {
   type InstalledSkill,
   type ListSkillsQuery,
   SKILL_LIST_MEMBERSHIP_DIMENSIONS
 } from '@shared/data/api/schemas/skills'
-
-function isBuiltinPluginTx(tx: DbOrTx, id: string) {
-  return (
-    tx.select({ source: pluginTable.source }).from(pluginTable).where(eq(pluginTable.id, id)).get()?.source ===
-    'builtin'
-  )
-}
 
 /**
  * DataApi service for the `agent_global_skill` and `agent_skill` join tables.
@@ -48,6 +36,9 @@ function isBuiltinPluginTx(tx: DbOrTx, id: string) {
  * uninstall / toggle, owning all FS-side effects.
  */
 export class AgentGlobalSkillService {
+  private readonly globalEnabledChanged = new Emitter<{ skillId: string; pluginId: string | null }>()
+  readonly onGlobalEnabledChanged = this.globalEnabledChanged.event
+
   private get db() {
     return application.get('DbService').getDb()
   }
@@ -94,10 +85,7 @@ export class AgentGlobalSkillService {
    * disabled skills are excluded from the Agent capability catalog; remaining
    * rows project the `agent_skill` preference (with builtins enabled by default).
    */
-  list(
-    query: ListSkillsQuery = {},
-    resolveHostTools?: (agent: AgentEntity) => readonly string[] | undefined
-  ): InstalledSkill[] {
+  list(query: ListSkillsQuery = {}): InstalledSkill[] {
     const conditions: SQL[] = []
 
     const agent = query.agentId ? agentService.getAgent(query.agentId) : undefined
@@ -131,10 +119,9 @@ export class AgentGlobalSkillService {
     if (!query.agentId) return skills
 
     const enabledMap = this.loadEnabledMap(query.agentId)
-    const hostTools = agent ? resolveHostTools?.(agent) : undefined
     const isLocalAgent = agent?.type === 'local'
     return skills
-      .filter((skill) => skill.isGlobalEnabled && allowsBuiltinSkill(skill, agent?.disabledTools, hostTools))
+      .filter((skill) => skill.isGlobalEnabled)
       .map((s) => ({
         ...s,
         isEnabled: enabledMap.get(s.id) ?? (isLocalAgent || s.source === 'builtin')
@@ -148,21 +135,6 @@ export class AgentGlobalSkillService {
   }
 
   listBySourcePluginId(sourcePluginId: string): InstalledSkill[] {
-    const builtin = builtinAgentPlugins.find((plugin) => plugin.id === sourcePluginId)
-    if (builtin && !builtinPluginService.isShadowed(sourcePluginId)) {
-      if (!builtin.skills.length) return []
-      const rows = this.selectWithComponent(this.db)
-        .where(
-          and(
-            eq(agentGlobalSkillTable.source, 'builtin'),
-            inArray(sql`lower(${agentGlobalSkillTable.folderName})`, [...builtin.skills])
-          )
-        )
-        .all()
-      return rows
-        .map((row) => this.rowToInstalledSkill(row.skill, row.component, row.plugin))
-        .filter((skill) => skill.sourcePluginId === sourcePluginId)
-    }
     const targetIds = pluginComponentService
       .listByPluginAndKind(sourcePluginId, 'skill')
       .map((c) => c.targetId)
@@ -191,29 +163,22 @@ export class AgentGlobalSkillService {
       .all()
   }
 
-  insert(values: InsertAgentGlobalSkillRow): AgentGlobalSkillRow {
-    return application.get('DbService').withWriteTx((tx) => this.insertTx(tx, values))
+  insert(values: InsertAgentGlobalSkillRow, options?: { builtinPluginId?: string }): AgentGlobalSkillRow {
+    return application.get('DbService').withWriteTx((tx) => this.insertTx(tx, values, options))
   }
 
-  insertTx(tx: DbOrTx, values: InsertAgentGlobalSkillRow): AgentGlobalSkillRow {
+  insertTx(tx: DbOrTx, values: InsertAgentGlobalSkillRow, options?: { builtinPluginId?: string }): AgentGlobalSkillRow {
     const [inserted] = tx
       .insert(agentGlobalSkillTable)
       .values({ isEnabled: true, ...values })
       .returning()
       .all()
     if (!inserted) throw new Error(`Failed to insert agent_global_skill row: ${values.folderName}`)
-    const owner = builtinSkillOwner(inserted)
-    if (owner && isBuiltinPluginTx(tx, owner.id))
-      tx.update(pluginComponentTable)
-        .set({ targetId: inserted.id })
-        .where(
-          and(
-            eq(pluginComponentTable.pluginId, owner.id),
-            eq(pluginComponentTable.kind, 'skill'),
-            eq(pluginComponentTable.componentKey, inserted.folderName.toLowerCase())
-          )
-        )
-        .run()
+    if (options?.builtinPluginId) {
+      pluginService.attachBuiltinSkillTx(tx, inserted.id, inserted.folderName, options.builtinPluginId)
+    } else if (inserted.source === 'builtin' && inserted.namespace === null) {
+      pluginService.attachBuiltinSkillTx(tx, inserted.id, inserted.folderName)
+    }
     return inserted
   }
 
@@ -235,14 +200,7 @@ export class AgentGlobalSkillService {
     if (!updated) return null
 
     const component = pluginComponentService.getByTarget('skill', id)
-    if (
-      component &&
-      !builtinPluginService.isShadowed(component.pluginId) &&
-      builtinAgentPlugins.some((plugin) => plugin.id === component.pluginId)
-    ) {
-      builtinPluginService.refresh(component.pluginId)
-      notifyDataApiDataChange([{ endpoint: '/mcp-access/:source/:id' }])
-    }
+    this.globalEnabledChanged.fire({ skillId: id, pluginId: component?.pluginId ?? null })
     this.notifyGlobalEnabledChange(id)
     return this.getById(id)
   }
@@ -299,7 +257,7 @@ export class AgentGlobalSkillService {
 
   deleteByIdTx(tx: DbOrTx, id: string): void {
     const component = pluginComponentService.getByTargetTx(tx, 'skill', id)
-    if (component && isBuiltinPluginTx(tx, component.pluginId)) {
+    if (component && pluginService.isBuiltinTx(tx, component.pluginId)) {
       tx.update(pluginComponentTable).set({ targetId: null }).where(eq(pluginComponentTable.id, component.id)).run()
     } else if (component) pluginComponentService.deleteByTargetTx(tx, 'skill', id)
     tx.delete(agentGlobalSkillTable).where(eq(agentGlobalSkillTable.id, id)).run()
@@ -456,7 +414,6 @@ export class AgentGlobalSkillService {
     component: PluginComponentRow | null = null,
     plugin: PluginRow | null = null
   ): InstalledSkill {
-    const owner = builtinSkillOwner(row)
     return {
       id: row.id,
       name: row.name,
@@ -464,7 +421,7 @@ export class AgentGlobalSkillService {
       folderName: row.folderName,
       source: row.source,
       sourceUrl: row.sourceUrl,
-      sourcePluginId: component?.pluginId ?? (owner && !builtinPluginService.isShadowed(owner.id) ? owner.id : null),
+      sourcePluginId: component?.pluginId ?? null,
       sourcePluginSkillPath: component?.relativePath ?? null,
       namespace: row.namespace,
       author: row.author,
@@ -472,9 +429,7 @@ export class AgentGlobalSkillService {
       sourceTags: row.tags,
       contentHash: row.contentHash,
       isGlobalEnabled:
-        (component?.enabled ?? row.isEnabled) &&
-        (!owner || (isBuiltinEnabled(owner.id) && !isSkillDisabled(owner.id, row.folderName.toLowerCase()))) &&
-        (plugin !== null ? plugin.enabled : row.source !== 'plugin'),
+        (component?.enabled ?? row.isEnabled) && (plugin !== null ? plugin.enabled : row.source !== 'plugin'),
       mirrorEnabled: row.mirrorEnabled,
       isEnabled: false,
       createdAt: timestampToISO(row.createdAt),

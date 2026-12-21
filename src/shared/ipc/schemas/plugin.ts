@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { McpServerTypeSchema } from '@shared/data/types/mcpServer'
+import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
 
 import { defineRoute } from '../define'
 
@@ -207,6 +207,14 @@ export const pluginRequestSchemas = {
     input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
     output: pluginCatalogItemSchema.nullable()
   }),
+  'plugin.access.get': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
+    output: McpComponentAccessSchema
+  }),
+  'plugin.access.patch': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128), change: ComponentChangeSchema }).strict(),
+    output: McpComponentAccessSchema
+  }),
   'plugin.set_enabled': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128), enabled: z.boolean() }).strict(),
     output: pluginDescriptorSummarySchema
@@ -281,6 +289,7 @@ export type PluginEventSchemas = {
     readonly payload: unknown
     readonly scope?: Readonly<Record<string, string>>
   }
+  'plugin.access_changed': { readonly pluginId?: string }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent

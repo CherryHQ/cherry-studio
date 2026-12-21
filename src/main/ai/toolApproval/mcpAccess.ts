@@ -1,7 +1,7 @@
-import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import { builtinToolAccess } from '@main/services/plugins/builtinAgentPlugins'
+import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { MCP_TASK_TOOL_NAMES } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import {
@@ -69,7 +69,7 @@ export function watchMcpRevocation(
   const check = () => {
     if (!enabled()) revoke()
   }
-  const plugin = !externalId ? builtinPluginService.onChanged(check) : undefined
+  const plugin = !externalId ? builtinPluginState.onChanged(check) : undefined
   const id = externalId ?? sourceId
   const server =
     typeof id === 'string'

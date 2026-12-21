@@ -36,7 +36,7 @@ const mcpEntries = {
   },
   chatGate: {
     bindChatApprovals: ['ai/runtime/aiSdk/params/buildAgentParams'],
-    bindBuiltinChatTool: ['services/plugins/builtin/aiSdk'],
+    bindBuiltinChatTool: ['ai/tools/adapters/aiSdk/builtin/builtinPluginTools'],
     bindExternalChatTool: ['ai/tools/adapters/aiSdk/mcp/mcpTools'],
     chatTool: ['ai/tools/adapters/aiSdk/mcp/mcpTools', 'ai/tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'],
     chatResource: [
@@ -117,9 +117,7 @@ export const overrides = [
       'src/main/ai/runtime/**/*.{ts,tsx,js}',
       'src/main/ai/tools/adapters/**/*.{ts,tsx,js}',
       'packages/agent-runtime*/src/**/*.{ts,tsx,js}',
-      'src/main/ai/mcp/servers/**/*.ts',
-      'src/main/services/plugins/builtin/**/mcp.ts',
-      'src/main/services/plugins/builtin/aiSdk.ts'
+      'src/main/ai/mcp/servers/**/*.ts'
     ],
     excludeFiles: ['**/__tests__/**', '**/__mocks__/**', '**/*.test.*'],
     rules: {
@@ -128,7 +126,7 @@ export const overrides = [
         ...commonSelectors,
         {
           selector:
-            'Literal[value=/(^|[/])(McpToolService|BuiltinPluginService)(\\.[cm]?[jt]s)?$/], ImportSpecifier[imported.name=/^(builtinToolAccess|pluginToolSettings|resolveMcpSourceToolSettings|resolveMcpSourceToolAccess)$/]',
+            'Literal[value=/(^|[/])(McpToolService|PluginService|builtinPluginState)(\\.[cm]?[jt]s)?$/], ImportSpecifier[imported.name=/^(builtinToolAccess|pluginToolSettings|resolveMcpSourceToolSettings|resolveMcpSourceToolAccess)$/]',
           message: 'MCP adapters must use the bound Main gate.'
         },
         {
