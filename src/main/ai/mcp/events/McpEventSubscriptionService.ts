@@ -427,7 +427,7 @@ export class McpEventSubscriptionService extends BaseService {
       const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
       if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return null
       const meta = readMcpEventScheduleMetadata(schedule)
-      if (meta.status === 'completed') return null
+      if (meta.status !== 'active') return null
       const nextMeta: McpEventScheduleMetadata = {
         ...meta,
         status: 'paused',

@@ -38,7 +38,6 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { t } from '@main/i18n'
 import type { AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
-import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { LocalAgentNotice } from '@shared/ai/localAgent'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
@@ -150,7 +149,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   private stopGeneration = 0
   private admission: Promise<unknown> = Promise.resolve()
   private runEnded?: PromiseWithResolvers<void>
-  private nextOrigin: AutonomousTurnOrigin = { kind: 'background-work' }
   private providerSessionId?: string
   private readonly turnUsage = new PiTurnUsage()
   private reconcileChain: Promise<unknown> = Promise.resolve()
@@ -426,7 +424,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         this.queued.clear()
         this.placed.clear()
         this.releasedChildren.clear()
-        this.nextOrigin = { kind: 'background-work' }
 
         nextHost.context = boundary.context
         access.root = nextHost
@@ -823,6 +820,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
               }
               if (!placements.length)
                 this.beginAutonomous(
+                  batch.turnOrigin,
                   batch.backgroundResults.status === 'confirmed'
                     ? batch.backgroundResults.value.notification
                     : undefined,
@@ -897,7 +895,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
-  private beginAutonomous(sourceToolCallIds?: readonly string[], recoveredInputId?: string) {
+  private beginAutonomous(
+    turnOrigin: DurableObservation['turnOrigin'],
+    sourceToolCallIds?: readonly string[],
+    recoveredInputId?: string
+  ) {
     this.sending = true
     this.autonomous = true
     this.failure = undefined
@@ -905,11 +907,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.events.push({
       type: 'autonomous-turn-state',
       state: 'started',
-      origin: this.nextOrigin,
+      origin: turnOrigin ?? { kind: 'background-work' },
       sourceToolCallIds,
       recoveredInputId
     })
-    this.nextOrigin = { kind: 'background-work' }
   }
 
   private captureInput(input: InputState, placements?: string[]) {
@@ -976,7 +977,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (event.type === 'subagents') {
       this.childTasks.showSubagents(event.views, !this.handle || event.thread === this.handle.thread.id)
     } else if (!this.handle || event.thread === this.handle.thread.id) {
-      if (event.type === 'goal-round') this.nextOrigin = { kind: 'goal-round', round: event.round.round }
       if (event.type === 'goal-status') this.events.push({ type: 'goal-status', status: event.status })
       if (event.type === 'goal-notice') {
         if (!this.slashCommands.has(event.requestKey)) this.projection?.notice(event.notice.text)

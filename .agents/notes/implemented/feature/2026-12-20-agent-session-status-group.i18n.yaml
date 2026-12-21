@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-20-agent-session-status-group.md
+2026-12-20-agent-session-status-group.md: 5adc5fd50b1947835c091e1a1f4c4851155594a5
+2026-12-20-agent-session-status-group.zh.md: 2ca62e36f7066d0f747d246aa739bd7da5b9b622
