@@ -48,6 +48,7 @@ interface SessionListBodyProps {
   onOpenRenameDialog: (session: AgentSessionEntity) => void
   onRetry: () => Promise<unknown>
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
+  onToggleDone?: (session: AgentSessionEntity, completed: boolean) => void | Promise<void>
   onTogglePin: (id: string) => void | Promise<unknown>
   onToggleSidebar: (session: AgentSessionEntity) => void
   panePosition?: TopicTabPosition
@@ -83,6 +84,7 @@ export function SessionListBody({
   onOpenRenameDialog,
   onRetry,
   onSetPanePosition,
+  onToggleDone,
   onTogglePin,
   onToggleSidebar,
   panePosition,
@@ -135,6 +137,7 @@ export function SessionListBody({
           }
           onCreateCustomGroup={onCreateCustomGroup}
           onMoveToCustomGroup={onMoveToCustomGroup}
+          onToggleDone={onToggleDone}
           onTogglePin={onTogglePin}
           onToggleSidebar={onToggleSidebar}
           onDelete={onDeleteSession}
@@ -173,6 +176,7 @@ export function SessionListBody({
       onOpenInNewWindow,
       onOpenRenameDialog,
       onSetPanePosition,
+      onToggleDone,
       onTogglePin,
       onToggleSidebar,
       panePosition,
