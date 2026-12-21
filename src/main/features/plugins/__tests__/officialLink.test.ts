@@ -17,6 +17,17 @@ it('uses the host SDK and resolves all bindings before evaluating an entry', () 
   expect(() => instantiatePluginModule(missing, host)).toThrow('Missing host export')
 })
 
+it.each([
+  'import { createHash as hash } from "node:crypto"',
+  'import fs from "node:fs"',
+  'import { readFileSync } from "node:fs"',
+  'import { default as decoder } from "node:string_decoder"'
+])('rejects imports missing from the server facade before running plugin code: %s', (statement) => {
+  expect(() => linkPluginEntry(statement + '; throw Error("ran"); export default {}', 'server')).toThrow(
+    'Missing host export'
+  )
+})
+
 it.each(['node:net', 'react', '@cherrystudio/plugin-sdk/build', '@cherrystudio/plugin-cli/vite'])(
   'rejects unsupported server imports even when a build skips the Vite adapter: %s',
   (id) => {

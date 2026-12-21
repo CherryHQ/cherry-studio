@@ -36,7 +36,15 @@ function fixture() {
   writeFileSync(join(build, 'plugin.json'), generateSchemas().get('examples/github.json')!)
   for (const part of ['server', 'ui'])
     writeFileSync(join(root, part, 'index.mjs'), 'throw new Error("unexpected module execution"); export default {}')
-  return { build, out, root }
+  function independentArchive() {
+    const files = ['plugin.json', 'com.cherryai.studio/server/index.mjs', 'com.cherryai.studio/ui/index.mjs']
+    if (existsSync(join(root, 'ui/styles.css'))) files.push('com.cherryai.studio/ui/styles.css')
+    const archive = packFixture(new Map(files.map((name) => [name, readFileSync(join(build, name))])))
+    const path = join(dir, 'independent.tgz')
+    writeFileSync(path, archive.bytes)
+    return path
+  }
+  return { build, out, root, independentArchive }
 }
 
 describe('package directory', () => {
@@ -69,30 +77,39 @@ describe('package directory', () => {
     ['export default import("./lazy.mjs")', 'Unexpected dynamic import'],
     ['const x = 1; export {x}', 'Missing default plugin export']
   ])('rejects incompatible UI modules at both package boundaries (%s)', async (source, reason) => {
-    const { build, out, root } = fixture()
+    const { build, out, root, independentArchive } = fixture()
     writeFileSync(join(root, 'ui/index.mjs'), source)
     await expect(packageDirectory(build, out)).rejects.toThrow(reason)
     expect(existsSync(out)).toBe(false)
 
-    // Independently produced archives still need the same link checks.
-    const archive = packFixture(
-      new Map(
-        ['plugin.json', 'com.cherryai.studio/server/index.mjs', 'com.cherryai.studio/ui/index.mjs'].map((name) => [
-          name,
-          readFileSync(join(build, name))
-        ])
-      )
-    )
-    const path = join(build, 'invalid.tgz')
-    writeFileSync(path, archive.bytes)
+    const path = independentArchive()
     expect(() => verifyPackage(path)).toThrow(reason)
   })
 
-  it('rejects CSS scoped to another plugin before publishing the archive', async () => {
-    const { build, out, root } = fixture()
-    writeFileSync(join(root, 'ui/styles.css'), '@scope ([data-cherry-plugin="cherry.other"]) {\nbutton {}\n}')
+  const scope = '@scope ([data-cherry-plugin="cherry.github"])'
+  it.each([
+    '@scope ([data-cherry-plugin="cherry.other"]) {\nbutton {}\n}',
+    `${scope} {\n}\nbody { display: none }`,
+    `${scope} {\nbutton {}\n}\n@media print { body {} }`,
+    `${scope};`,
+    `${scope} {\nbutton {}`
+  ])('rejects an invalid stylesheet at both package boundaries: %s', async (css) => {
+    const { build, out, root, independentArchive } = fixture()
+    writeFileSync(join(root, 'ui/styles.css'), css)
+    const path = independentArchive()
+    expect.soft(() => verifyPackage(path)).toThrow('Expected scoped plugin CSS')
     await expect(packageDirectory(build, out)).rejects.toThrow('Expected scoped plugin CSS')
     expect(existsSync(out)).toBe(false)
+  })
+
+  it('accepts a complete scope with nested rules, comments and literal braces', async () => {
+    const { build, out, root } = fixture()
+    const css = `${scope} {\n/* } */ @media print { button::after { content: "}" } }\n}\n`
+    writeFileSync(join(root, 'ui/styles.css'), css)
+    const { path, integrity } = await packageDirectory(build, out)
+    expect(verifyPackage(path, integrity).inventory.map((file) => file.path)).toContain(
+      'com.cherryai.studio/ui/styles.css'
+    )
   })
 
   it('returns a verified inventory, preserves existing releases and rejects a changed digest', async () => {
