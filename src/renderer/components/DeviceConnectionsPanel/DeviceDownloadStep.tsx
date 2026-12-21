@@ -74,30 +74,36 @@ export function DeviceDownloadStep({ onContinue }: DeviceDownloadStepProps) {
     <div className="min-w-0 px-4">
       <div className="flex flex-col gap-6 @md:flex-row @md:items-start @md:justify-between">
         <div className="flex min-w-0 flex-1 flex-col items-start">
-          <h2 className="m-0 text-[28px] leading-[1.25] font-bold tracking-tight text-foreground">
+          <h2 className="m-0 max-w-full wrap-break-word text-[28px] leading-[1.25] font-bold tracking-tight text-foreground">
             {t('deviceConnections.download.heading')}
           </h2>
-          <p className="mt-3 max-w-[304px] text-[13.5px] leading-[1.65] text-muted-foreground">
+          <p className="mt-3 w-full max-w-[304px] wrap-break-word text-[13.5px] leading-[1.65] text-muted-foreground">
             {t('deviceConnections.download.onboardingDescription')}
           </p>
 
-          <Tabs value={platform} onValueChange={handlePlatformChange} className="mt-5">
-            <TabsList className="h-10 rounded-xl bg-foreground/[0.06] p-1 dark:bg-foreground/[0.08]">
+          <Tabs value={platform} onValueChange={handlePlatformChange} className="mt-5 max-w-full">
+            <TabsList className="h-10 max-w-full rounded-xl bg-foreground/[0.06] p-1 dark:bg-foreground/[0.08]">
               <TabsTrigger
                 value="ios"
-                className="min-w-[76px] rounded-[9px] px-4 text-sm font-medium text-muted-foreground data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-xs">
+                className="min-w-0 rounded-[9px] px-3 @xs:min-w-[76px] @xs:px-4 text-sm font-medium text-muted-foreground data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-xs">
                 {t('deviceConnections.download.platform.ios')}
               </TabsTrigger>
               <TabsTrigger
                 value="android"
-                className="min-w-[92px] rounded-[9px] px-4 text-sm font-medium text-muted-foreground data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-xs">
+                className="min-w-0 rounded-[9px] px-3 @xs:min-w-[92px] @xs:px-4 text-sm font-medium text-muted-foreground data-[state=active]:bg-background data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-xs">
                 {t('deviceConnections.download.platform.android')}
               </TabsTrigger>
             </TabsList>
           </Tabs>
 
-          <div className="mt-5 flex flex-wrap items-center gap-3">
-            <Button type="button" variant="outline" size="lg" disabled={!currentUrl} onClick={handleOpenDownload}>
+          <div className="mt-5 flex max-w-full flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className="h-auto max-w-full shrink py-1.5 text-center whitespace-normal"
+              disabled={!currentUrl}
+              onClick={handleOpenDownload}>
               {platform === 'ios'
                 ? t('deviceConnections.download.openAppStore')
                 : t('deviceConnections.download.downloadApk')}
@@ -123,7 +129,7 @@ export function DeviceDownloadStep({ onContinue }: DeviceDownloadStepProps) {
               disabled={!currentUrl}
               onClick={() => void handleCopyLink()}
               className={cn(
-                'gap-1.5 px-2 font-normal text-muted-foreground hover:bg-transparent hover:text-foreground',
+                'h-auto max-w-full shrink py-1.5 text-start whitespace-normal gap-1.5 px-2 font-normal text-muted-foreground hover:bg-transparent hover:text-foreground',
                 copied && 'text-foreground'
               )}>
               {copied ? (
@@ -131,12 +137,12 @@ export function DeviceDownloadStep({ onContinue }: DeviceDownloadStepProps) {
               ) : (
                 <Copy className="size-4" />
               )}
-              <span>{t('deviceConnections.download.copyLink')}</span>
+              <span className="min-w-0 wrap-break-word">{t('deviceConnections.download.copyLink')}</span>
             </Button>
           </div>
         </div>
 
-        <div className="flex size-[200px] shrink-0 items-center justify-center rounded-[20px] bg-[#efefef] p-3.5 dark:bg-muted">
+        <div className="flex aspect-square w-[200px] max-w-full shrink-0 items-center justify-center rounded-[20px] bg-[#efefef] p-3.5 dark:bg-muted">
           <div className="flex size-full flex-col items-center justify-center rounded-[13px] bg-white p-2.5 text-center">
             {currentUrl ? (
               <QRCodeSVG value={currentUrl} size={152} className="size-full" title={qrTitle} />
@@ -163,10 +169,14 @@ export function DeviceDownloadStep({ onContinue }: DeviceDownloadStepProps) {
         </div>
       </div>
 
-      <div className="mt-9 flex justify-end">
-        <Button type="button" size="lg" onClick={onContinue}>
-          <span>{t('deviceConnections.guide.continue')}</span>
-          <ArrowRight className="size-4 rtl:rotate-180" />
+      <div className="mt-9 flex min-w-0 justify-end-safe">
+        <Button
+          type="button"
+          size="lg"
+          className="h-auto max-w-full shrink py-1.5 text-center whitespace-normal"
+          onClick={onContinue}>
+          <span className="min-w-0 wrap-break-word">{t('deviceConnections.guide.continue')}</span>
+          <ArrowRight className="size-4 shrink-0 rtl:rotate-180" />
         </Button>
       </div>
     </div>
