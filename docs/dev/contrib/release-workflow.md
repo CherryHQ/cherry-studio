@@ -133,9 +133,13 @@ The initial build and every rebuild after a release-branch change start automati
 
 1. Open **Actions** → **Release** → **Run workflow**.
 2. Select `main` in the branch selector. Set `tag=v<version>` and `expected_sha` to the full 40-character SHA of the current `release/v<version>` head.
-3. If **Update draft release** failed after **Validate complete draft inventory** succeeded and the tag already points to this SHA, choose `mode=finalize-only`, `platform=all` and set `run_id` to the failed all-platform build's numeric Actions run ID. Otherwise leave `mode=release`. Select `all` to retry the complete build, or `windows`, `mac`, or `linux` to replace only that platform's artifacts for the exact commit already referenced by the draft tag.
-4. Optionally enable `rebuild_bundle` to bypass the JS bundle unit cache and recompile every unit from scratch.
-5. Run the workflow and wait for every selected build job to finish.
+3. Choose the workflow mode and inputs:
+   - **Normal build retry (`mode=release`)**: Leave `mode=release`. Select `all` to retry the complete build, or `windows`, `mac`, or `linux` to replace only that platform's artifacts for the exact commit already referenced by the draft tag.
+   - **Draft finalization recovery (`mode=finalize-only`)**: Use this only if **Update draft release** failed after **Validate complete draft inventory** succeeded, the tag already points to this SHA, and the failed source build still owns the draft. Choose `mode=finalize-only`, `platform=all`, and set `run_id` to the failed all-platform build's numeric Actions run ID.
+4. For `mode=release` only, optionally enable `rebuild_bundle` to bypass the JS bundle unit cache and recompile every unit from scratch (`finalize-only` skips compilation and ignores `rebuild_bundle`).
+5. Run the workflow and follow the path for the selected mode:
+   - For `mode=release`, wait for every selected build job and **Update draft release** to finish.
+   - For `mode=finalize-only`, wait for **Update draft release** to finish (build and packaging jobs are skipped), approve the new run as usual, and use the new run ID for any later `sync-only` retry.
 
 With `finalize-only`, the source build must still own the draft. The workflow checks the existing GitHub attachments against the original COS inventories, skips compilation, signing and attachment uploads, then updates the notes and records the complete inventory under the new run ID. Approve the new run as usual. Use that new ID for any later `sync-only` retry. If a newer build has claimed the draft, follow that build instead.
 
