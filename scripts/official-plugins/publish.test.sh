@@ -26,7 +26,9 @@ set -eu
 while [[ $1 != -o ]]; do shift; done
 url=${!#}
 case "$url" in
-  https://raw.githubusercontent.com/*) git -C "$fixture/remote" show HEAD:catalog.json > "$2" ;;
+  https://raw.githubusercontent.com/*/catalog.json)
+    if [[ -f $fixture/unavailable ]]; then exit 22; fi
+    git -C "$fixture/remote" show "$(basename "$(dirname "$url")"):catalog.json" > "$2" ;;
   https://registry.npmjs.org/@cherrystudio/official-*/-/*.tgz)
     if [[ $2 == /dev/null ]]; then
       if [[ -f $fixture/registry.tgz ]]; then echo 200; else echo 404; fi
@@ -73,8 +75,17 @@ test ! -e "$fixture/registry.tgz"
 run_step npm "$package"
 run_step verify-npm "$package"
 sign_catalog
-run_step push
+touch "$fixture/unavailable"
+expect_failure run_step push
+rm "$fixture/unavailable"
 first=$(git -C "$fixture/remote" rev-parse HEAD)
+
+stage bootstrap-retry
+run_step verify-npm "$package"
+sign_catalog
+run_step push
+[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$first" ]]
+cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
 
 export BOOTSTRAP=false
 stage interrupted
@@ -86,7 +97,10 @@ cp "$fixture/package.tgz" "$fixture/registry.tgz"
 stage retry
 run_step npm "$package"
 run_step verify-npm "$package"
-expect_failure sign_catalog
+sign_catalog
+run_step push
+[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$first" ]]
+cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
 
 export ACTION=renew
 stage delayed

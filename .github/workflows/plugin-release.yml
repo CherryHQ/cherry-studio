@@ -60,9 +60,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-validation
+      - uses: actions/setup-node@v6
         with:
-          build-workspace: "false"
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v5
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@v8
         with:
           name: unsigned-plugin
@@ -87,9 +89,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-validation
+      - uses: actions/setup-node@v6
         with:
-          build-workspace: "false"
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v5
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Read the current public catalog at a fixed commit
         run: bash scripts/official-plugins/publish.sh prepare
       - uses: actions/download-artifact@v8

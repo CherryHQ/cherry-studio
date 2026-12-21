@@ -7,7 +7,7 @@ checkout="$work/distribution"
 cli=(node --import tsx scripts/official-plugins/release.ts)
 
 download() {
-  curl -q --proto '=https' --fail --silent --show-error --max-time 90 --retry 2 --max-filesize "$3" -o "$2" "$1"
+  curl -q --proto '=https' --fail --silent --show-error --max-time 90 --retry 2 --retry-all-errors --max-filesize "$3" -o "$2" "$1"
 }
 
 publish_npm() {
@@ -39,20 +39,20 @@ prepare_catalog() {
   # Each publication advances the signed sequence once. Count all reachable changes, including reverted ones.
   revisions=$(git -C "$checkout" rev-list --full-history --count HEAD -- catalog.json)
   if [[ ${BOOTSTRAP:-false} == true ]]; then
-    [[ $ACTION == append && $revisions == 0 ]] || exit 1
-  else
-    git -C "$checkout" show HEAD:catalog.json > "$work/previous.json"
-    sequence=$("${cli[@]}" sequence "$work/previous.json")
-    if [[ $sequence != "$revisions" ]]; then
-      echo "Signed catalog sequence $sequence disagrees with $revisions catalog revisions" >&2
-      exit 1
-    fi
+    [[ $ACTION == append && $revisions -le 1 ]] || exit 1
+    if [[ $revisions == 0 ]]; then return; fi
+  fi
+  git -C "$checkout" show HEAD:catalog.json > "$work/previous.json"
+  sequence=$("${cli[@]}" sequence "$work/previous.json")
+  if [[ $sequence != "$revisions" ]]; then
+    echo "Signed catalog sequence $sequence disagrees with $revisions catalog revisions" >&2
+    exit 1
   fi
 }
 
 sign_catalog() {
   local previous="$work/previous.json"
-  if [[ ${BOOTSTRAP:-false} == true ]]; then previous=-; fi
+  if [[ ${BOOTSTRAP:-false} == true && ! -f $previous ]]; then previous=-; fi
   set --
   case "$ACTION" in
     append) set -- "$work/readback/package.tgz" "$GITHUB_SHA" ;;
@@ -65,8 +65,12 @@ sign_catalog() {
 
 push_catalog() {
   git -C "$checkout" add --force -- catalog.json
-  git -C "$checkout" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-    commit -m "chore(plugins): $ACTION from $GITHUB_SHA"
+  if ! git -C "$checkout" diff --cached --quiet -- catalog.json; then
+    # Replaying bootstrap can only verify the original publication.
+    if [[ ${BOOTSTRAP:-false} == true && -f $work/previous.json ]]; then exit 1; fi
+    git -C "$checkout" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+      commit -m "chore(plugins): $ACTION from $GITHUB_SHA"
+  fi
   # A concurrent update rejects this fast-forward. Rebuild against the new checkpoint on retry.
   git -C "$checkout" -c credential.helper='!gh auth git-credential' push origin HEAD:refs/heads/catalog
   local commit
