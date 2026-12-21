@@ -911,15 +911,27 @@ private text stay in the execution history. After a commit, a DataApi change
 invites open windows to read the view again. Reopening after a lost event
 reads the committed entries directly.
 
-The global PA and project views use the Session shell, composer stage,
-virtual message list and message rendering preferences. The timeline takes
-public entries and work cards from the selected coordinator and interleaves
-live requests by registration time. It never opens ordinary Session history.
+Global and project PA share the Session shell, composer controls, virtual
+list and message frame. Input history comes from the current coordinator's
+public user entries. The timeline interleaves work cards and live requests
+with public entries. It never opens ordinary Session history.
+
+For answers from the same reply, input and work revision, `replyGroupId`
+identifies the first public declaration in the group. Only adjacent answers
+with the same group ID share a row. Each declaration keeps its own ID and
+position. Copy, read aloud, notes and document exports use the row's public
+text. The message header uses the recorded author and model when available.
+Changing the coordinator model does not relabel earlier answers. Archived
+entries without a group ID and scheduled notices stand alone.
+
 Each coordinator has its own reading position. Active questions and approvals
 stay mounted off screen. GenUI drafts are keyed by coordinator session and
 public entry, and submission rechecks the original entry before sending.
-Same-name work and plans display an ID suffix, expanding it to the full ID
-on a collision. Actions always use the original ID and revision.
+PA work and Subagent tasks share the same status row. Opening a PA row
+shows the work details, including its full ID and revision. The separate
+edit action continues that specific revision even when titles match.
+Opening a Subagent row still shows its execution flow. Same-name plans
+retain their ID suffixes, expanding them to full IDs on a collision.
 
 At a Pi yield, Main may claim one correction per unanswered user input or
 eligible work receipt by setting `paCorrected` on the source message.

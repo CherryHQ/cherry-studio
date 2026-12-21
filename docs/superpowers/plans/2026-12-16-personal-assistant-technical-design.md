@@ -1234,7 +1234,20 @@ flowchart LR
 - **输入。** 继续使用 Cherry 的编辑器和输入槽位。保留 PA 的模型配置、附件、工作引用和总管消息发送。Worker 的提问和审批随对话滚动，多个请求可同时处理。只有发起调用的 Worker 等待答案。
 - **验收。** 检查空会话到首条消息、长历史滚动、阅读旧消息时的新回复、回到底部、项目切换、离屏未提交答案、跨窗口处理和输入焦点。共享组件改动需要同时验证普通 Session。
 
-[总管对话列表](../../../src/renderer/pages/personalAssistant/CoordinatorTimeline.tsx)按固定主会话记忆阅读位置，沿用 Session 的正文渲染、宽度、字体与长消息展开偏好。待答和待审批请求在离屏时保持挂载。GenUI 草稿复用现有会话缓存，以总管主会话和公开条目标识区分。提交前再次核实原入口及条目。工作列表、预览和续改显示同名引用，实际操作仍使用完整工作标识和修订。
+#### 已确认 · 方案 C，共用 Session 消息行和输入控件
+
+[首版范围](2026-12-17-personal-assistant-roadmap.md)为 M1–M3，仅全局 PA 面向用户。项目总管按需参与协调，结果和待处理请求沿原委派返回。独立 Projects 对话属于 M4A。当前开发栈已包含该入口，三入口对照用于验证复用情况，不改变分期。
+
+普通 Session 经消息组渲染 [MessageFrame](../../../src/renderer/components/chat/messages/frame/MessageFrame.tsx)。全局与项目 PA 通过 [MessageContentProvider](../../../src/renderer/components/chat/messages/MessageContentProvider.tsx) 提供公开内容与可用操作，复用同一消息行、身份、时间、正文和菜单。工作卡、Worker 提问和权限审批保留独立列表键，按原顺序与消息混排。只有卡片时也必须能显示和作答。普通 Session 的选择、搜索、分支和滚动语义保持不变。
+
+- **一条可见答复。** 仅将同一回复、同一输入来源、同一工作版本下连续的公开答复合并展示。Main 从已验证的声明推导分组，提供执行时记录的作者和模型快照。每条声明保留原 ID、顺序及交互归属，无需新表。历史缺少出处时独立展示，缺少历史模型时留空。用户输入、进度、通知、工作和待处理请求均打断分组。保持文字、GenUI、附件和导航的相对顺序。不得用文本相似度、时间间隔或当前模型猜测归属。
+- **消息操作。** 同一展示行共用一组操作。复制、朗读、保存到笔记和导出只取该行可公开的内容。先后两段文字之间插入按钮时，两段文字都应可复制。附件预览沿用原入口、条目、文件及修订的复核。GenUI 提交仍须核实原声明。纯提醒可没有模型。无相应 PA 操作时不提供编辑历史、再生成、删除、分支、Fork 或内部用量详情。
+- **输入与导航。** 共用 Cherry 的编辑器、工具栏布局、模型与附件控件，沿用可独立使用的 Markdown、语音、输入历史和快捷键能力。全局及项目总管共用模型偏好。保留项目切换、工作续改、发到下一轮、文件上传和总管提交接口。卡片永不接管底部输入。草稿和历史按实际总管会话隔离。
+- **对照验收。** 同一开发构建、主题、窗口尺寸和脚本问答下并排检查普通 Session、全局 PA、项目 PA。核对头像、模型、消息操作、输入工具和项目入口。另测交错卡片、复制整段、草稿、切换作用域、附件撤权和重启后的顺序。
+
+[总管对话列表](../../../src/renderer/pages/personalAssistant/CoordinatorTimeline.tsx)按固定主会话记忆阅读位置，沿用 Session 的正文渲染、宽度、字体与长消息展开偏好。待答和待审批请求在离屏时保持挂载。GenUI 草稿复用现有会话缓存，以总管主会话和公开条目标识区分。提交前再次核实原入口及条目。
+
+**工作状态行。** PA 和普通 Subagent 共用 [TaskStatusRow](../../../src/renderer/components/chat/messages/tools/shared/TaskStatusRow.tsx)。对话保留工作标题、项目、执行状态和独立的继续编辑按钮。点击状态行打开工作详情，在这里查看完整工作 ID 和版本。普通 Subagent 点击后仍打开执行过程。工作列表、项目概览和输入框中的续改引用省略编号与版本。重名工作按原工作标识和修订操作，版本变化后阻止误投。审批保留操作核对所需的信息。
 
 ### 已确认 · Worker 向用户提问，总管按需查询
 
@@ -1581,7 +1594,7 @@ A draft or an attempted tool call alone does not establish delivery.
 | M1 总管与会话 | 保持现有结构。[普通派工自动放行](../../../src/main/ai/runtime/piDurable/piBehaviorHost.ts#L351)后，[旧审批文案](../../../src/renderer/pages/personalAssistant/PersonalAssistantApprovals.tsx#L89)仅作为清理候选。先通过生产入口确认哪些预览仍会出现 | 固定主会话、追加输入、后台回执与恢复。保留新工作树审批、Worker 工具审批冒泡、实际执行前的目标与内容复核 |
 | M2 递归委派 | 保持现有结构。[项目摘要查询](../../../src/main/ai/agentSession/coordinatorProjects.ts#L23)目前只找到测试调用。先核对[模型可查的工作](../../../src/main/ai/agentSession/coordinatorDispatch.ts#L575)与界面可见结果的范围，再决定是否移除这个辅助函数 | 直派与项目转派、项目固定会话、修订及跨轮责任。下级受理后上级可以结束本轮，[最终回执](../../../src/main/ai/agentSession/coordinatorReply.ts#L236)仍能返回原交办方 |
 | M3 定时工作 | 核对计划写入入口、文件观察、工具声明和结果交付。具体取舍见下文 | 按约定处理到期和错过的触发，不重复执行，投递到正确会话，区分已受理、已完成、无法判断与已通知 |
-| M4A 项目界面 | [项目概览](../../../src/renderer/pages/personalAssistant/ProjectOverview.tsx#L116)和[全局计划列表](../../../src/renderer/pages/personalAssistant/PlanCard.tsx)共用卡片、加载、空态和重试展示。同名工作和计划用[同一规则](../../../src/renderer/pages/personalAssistant/workReference.ts)显示末八位，碰撞时展示完整 ID | 保留项目过滤、工作聚合、详情跳转、续接目标、失效提示和手动执行重试标识。两处订阅是否引发重复请求需要实测 |
+| M4A 项目界面 | [项目概览](../../../src/renderer/pages/personalAssistant/ProjectOverview.tsx#L116)和[全局计划列表](../../../src/renderer/pages/personalAssistant/PlanCard.tsx)共用卡片、加载、空态和重试展示。工作详情显示完整工作 ID 与版本。同名计划[显示末八位](../../../src/renderer/pages/personalAssistant/workReference.ts)，碰撞时展示完整 ID | 保留项目过滤、工作聚合、详情跳转、续接目标、失效提示和手动执行重试标识。两处订阅是否引发重复请求需要实测 |
 | M4B 多目录 | [路线图](2026-12-17-personal-assistant-roadmap.md)中的后续工作，本分支没有相应实现可删 | 后续优先评估通用 Workspace 的能力 |
 
 <a id="pa-m3-review"></a>

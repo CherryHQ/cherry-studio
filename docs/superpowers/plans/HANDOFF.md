@@ -73,10 +73,10 @@
 | 路径 | 现有实现 |
 | --- | --- |
 | 普通 Agent Session | [AgentChatMain](../../../src/renderer/pages/agents/AgentChatMain.tsx) → [AgentSessionMessages](../../../src/renderer/pages/agents/components/AgentSessionMessages.tsx) → [消息适配器](../../../src/renderer/pages/agents/messages/agentMessageListAdapter.tsx) 与 [MessageList](../../../src/renderer/components/chat/messages/MessageList.tsx) → [MessageGroup](../../../src/renderer/components/chat/messages/list/MessageGroup.tsx) → [MessageFrame](../../../src/renderer/components/chat/messages/frame/MessageFrame.tsx)。输入经 [AgentComposerSlot](../../../src/renderer/pages/agents/AgentComposerSlot.tsx)。 |
-| PA 全局与项目 | [CoordinatorConversation](../../../src/renderer/pages/personalAssistant/CoordinatorConversation.tsx) 复用会话外壳、舞台与空状态。[CoordinatorTimeline](../../../src/renderer/pages/personalAssistant/CoordinatorTimeline.tsx) 用共享虚拟列表、宽度、正文、长文展开和 GenUI 组件，在自己的 `PublicMessage` 里渲染公开条目。[PA 输入框](../../../src/renderer/pages/personalAssistant/PersonalAssistantComposer.tsx) 共用编辑器，保留模型、项目、附件和工作续改操作。 |
-| 用户可见的差距 | PA 尚未接入完整的普通消息行。先比较 [MessageHeader](../../../src/renderer/components/chat/messages/frame/MessageHeader.tsx)、[MessageMenuBar](../../../src/renderer/components/chat/messages/frame/MessageMenuBar.tsx)、附件和输入区。每项操作都要核实公开条目是否具备相应数据及执行入口。 |
+| PA 全局与项目 | [CoordinatorConversation](../../../src/renderer/pages/personalAssistant/CoordinatorConversation.tsx) 共用会话外壳和输入槽位。[CoordinatorTimeline](../../../src/renderer/pages/personalAssistant/CoordinatorTimeline.tsx) 管理公开答复、工作和待处理请求的混排。 |
+| 已选方案 C | 共用 [MessageFrame](../../../src/renderer/components/chat/messages/frame/MessageFrame.tsx) 和普通 Session 的输入控件。公开内容、工作续接、项目范围与总管发送由 PA 提供。 |
 
-**待评审。** 一次答复可以有文字、GenUI、再一段文字等多条公开记录。先核实能可靠分组的来源，避免重复显示三次身份和操作栏。纯提醒可能没有模型身份。 对照两条路径，比较给普通消息列表增加 PA 适配器与直接共享消息行组件两种做法。画出同一条用户输入、文本答复、附件、交互视图和一张待答卡分别如何显示。列出能直接共享、需要适配、仅适用于普通会话的操作。尚未选定方案。不要因为复用组件而拼造工具历史或默认开放编辑、分支、Fork 等能力。
+分组、历史模型、公开操作和三入口对照要求见[对话界面方案 C](2026-12-16-personal-assistant-technical-design.md#pa-worker-questions)。交接快照中的早期截图只能作为改造前基线。
 
 **保留的数据边界。** PA 使用 [公开投影](../../../src/main/data/services/AssistantPublicationService.ts) 和 PA 的发送、作答及审批接口。受管会话的原始记录继续遵循[会话可见性](../../../src/main/data/services/__tests__/AgentSessionVisibility.test.ts)。工作卡、问题和审批随对话滚动。多个请求默认展开、各自折叠、保留草稿、不抢焦点。底部输入只发给当前总管，失效请求不能复用。
 
