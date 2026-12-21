@@ -12,7 +12,10 @@ import { SkillCatalogPicker } from '../SkillCatalogPicker'
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key })
+  useTranslation: () => ({
+    t: (key: string) =>
+      key === 'settings.skills.builtin.cherry_browser.description' ? 'ブラウザの設定が必要です。' : key
+  })
 }))
 
 vi.mock('../ImportSkillDialog', () => ({
@@ -108,12 +111,37 @@ describe('SkillCatalogPicker', () => {
     expect(onSelectedIdsChange).toHaveBeenCalledWith(['enabled-skill'])
   })
 
+  it('finds builtins by their translated description', async () => {
+    const skill = {
+      id: 'browser',
+      name: 'Browser',
+      source: 'builtin',
+      folderName: 'cherry-browser',
+      isGlobalEnabled: true,
+      description: 'Browser setting'
+    } as InstalledSkill
+    render(
+      <SkillCatalogPicker
+        mode="edit"
+        skills={[skill]}
+        loading={false}
+        selectedIds={[]}
+        onSelectedIdsChange={vi.fn()}
+        emptyLabel="No skills"
+        portalContainer={null}
+      />
+    )
+    await userEvent.setup().type(screen.getByRole('textbox'), '設定')
+    expect(screen.getByText('ブラウザの設定が必要です。')).toBeVisible()
+  })
+
   it('allows a saved builtin opt-out to be restored with the keyboard', async () => {
     const user = userEvent.setup()
     const builtinSkill = {
       id: 'builtin',
       name: 'Builtin Skill',
       source: 'builtin',
+      folderName: 'cherry-browser',
       isGlobalEnabled: true,
       isEnabled: false
     } as InstalledSkill

@@ -41,7 +41,12 @@ vi.mock('@renderer/hooks/useGroups', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => (key === 'agent.builtin.cherry_assistant.description' ? 'Advisor 诊断 helper' : key)
+    t: (key: string) =>
+      key === 'settings.skills.builtin.cherry_browser.description'
+        ? '需要浏览器设置'
+        : key === 'agent.builtin.cherry_assistant.description'
+          ? 'Advisor 诊断 helper'
+          : key
   })
 }))
 
@@ -197,6 +202,25 @@ describe('useResourceLibrary', () => {
     const { result } = renderResourceLibrary({ resourceType: 'agent' })
 
     expect(result.current.allResources[0]?.model).toBeUndefined()
+  })
+
+  it('merges localized builtin matches with backend results without duplicates', () => {
+    const builtin = {
+      ...skillListItem,
+      source: 'builtin',
+      folderName: 'cherry-browser',
+      name: 'Browser',
+      description: 'Needs the Browser setting.'
+    }
+    const local = { ...skillListItem, id: 'local', description: '浏览器设置' }
+    const other = { ...builtin, id: 'second' }
+    mocks.useSkillList.mockImplementation(({ search }) => listResult(search ? [local, other] : [builtin, other, local]))
+    const { result } = renderResourceLibrary({ resourceType: 'skill', search: ' 浏览器设置 ' })
+    expect(result.current.resources.map((item) => item.id).sort()).toEqual(['local', 'second', 'skill-1'])
+    expect(result.current.resources.find((item) => item.id === builtin.id)).toMatchObject({
+      description: '需要浏览器设置',
+      raw: { description: builtin.description }
+    })
   })
 
   it('passes skill search to the backend and ignores activeGroupId', () => {
