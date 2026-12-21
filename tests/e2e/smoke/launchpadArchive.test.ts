@@ -133,6 +133,69 @@ test('Archive opens from Launchpad in both themes and restores an archived assis
   await page.screenshot({ path: info.outputPath('restored.png') })
 })
 
+async function checkBatchToolbar(page: Page, count: 0 | 1) {
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const restore = button(uiLocale['settings.data.trash.restore.selected'].replace('{{count}}', String(count)))
+  const remove = button(uiLocale['settings.data.trash.permanent_delete.selected'].replace('{{count}}', String(count)))
+  const done = button(uiLocale['settings.data.trash.selection.done'])
+  const controls = [
+    page.getByRole('checkbox', { name: uiLocale['settings.data.trash.selection.select_all_visible'] }),
+    ...(count ? [button(uiLocale['settings.data.trash.selection.clear'])] : []),
+    restore,
+    remove,
+    done
+  ]
+  await expect(restore).toBeEnabled({ enabled: count > 0 })
+  await expect(remove).toBeEnabled({ enabled: count > 0 })
+  const bounds = await done.evaluate(async (el) => {
+    const toolbar = el.parentElement!
+    toolbar.scrollIntoView({ block: 'center' })
+    await Promise.allSettled(toolbar.getAnimations({ subtree: true }).map((animation) => animation.finished))
+    const { left, right } = toolbar.getBoundingClientRect()
+    return { left, right }
+  })
+  const width = await page.evaluate(() => innerWidth)
+  const boxes = await Promise.all(
+    controls.map((control) =>
+      control.evaluate((el) => {
+        const { left, right, top, bottom, width, height } = el.getBoundingClientRect()
+        return {
+          label: el.textContent || el.getAttribute('aria-label'),
+          left,
+          right,
+          top,
+          bottom,
+          width,
+          height,
+          overflow: el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight
+        }
+      })
+    )
+  )
+  for (const [index, box] of boxes.entries()) {
+    for (const previous of boxes.slice(0, index)) {
+      const overlap =
+        Math.max(0, Math.min(previous.right, box.right) - Math.max(previous.left, box.left)) *
+        Math.max(0, Math.min(previous.bottom, box.bottom) - Math.max(previous.top, box.top))
+      expect(overlap, JSON.stringify({ width, previous, box })).toBe(0)
+    }
+  }
+  for (const [index, box] of boxes.entries()) {
+    expect(box.width).toBeGreaterThan(0)
+    expect(box.height).toBeGreaterThan(0)
+    expect(box.left).toBeGreaterThanOrEqual(Math.max(0, bounds.left))
+    expect(box.right).toBeLessThanOrEqual(Math.min(width, bounds.right))
+    expect(box.overflow, box.label ?? '').toBe(false)
+    const previous = boxes[index - 1]
+    if (previous)
+      expect(box.top >= previous.bottom - 1 || (box.left >= previous.right && box.bottom > previous.top)).toBe(true)
+    const control = controls[index]
+    await expect(control).toBeVisible()
+    if (await control.isEnabled()) await control.click({ trial: true })
+  }
+  return { restore, remove, done }
+}
+
 test('a selected assistant keeps its name and actions reachable in a narrow detached Archive', async ({
   mainWindow: page,
   electronApp
@@ -157,13 +220,31 @@ test('a selected assistant keeps its name and actions reachable in a narrow deta
     .toBe(true)
   if (!detached) throw new Error('Detached Archive window did not open')
 
-  await detached.getByRole('button', { name: uiLocale['settings.data.trash.selection.manage'] }).click()
+  const manage = detached.getByRole('button', { name: uiLocale['settings.data.trash.selection.manage'] })
+  const win = await electronApp.browserWindow(detached)
+  await manage.click()
+  await checkBatchToolbar(detached, 0)
   const row = detached.getByRole('listitem').filter({ hasText: name })
   const selection = row.getByRole('checkbox')
   await selection.check()
 
-  // 200 CSS px is the effective viewport of a 400 px window at 200% zoom.
-  await detached.setViewportSize({ width: 200, height: 600 })
+  await checkBatchToolbar(detached, 1)
+  const resize = async (archiveWindow: Page, width: number) => {
+    await win.evaluate((window, width) => {
+      window.setContentSize(width * 2, 700)
+      window.webContents.setZoomFactor(2)
+    }, width)
+    await expect.poll(() => archiveWindow.evaluate(() => [innerWidth, innerHeight])).toEqual([width, 350])
+  }
+  for (const width of [200, 260, 360]) {
+    await resize(detached, width)
+    await checkBatchToolbar(detached, 1)
+    await selection.uncheck()
+    await checkBatchToolbar(detached, 0)
+    await selection.check()
+  }
+
+  await resize(detached, 200)
   await row.scrollIntoViewIfNeeded()
   await expect(selection).toBeChecked()
   const title = row.getByText(name, { exact: true })
@@ -174,4 +255,19 @@ test('a selected assistant keeps its name and actions reachable in a narrow deta
     await expect(action).toBeInViewport({ ratio: 1 })
     await action.click({ trial: true })
   }
+
+  const { remove, restore, done } = await checkBatchToolbar(detached, 1)
+  await remove.click()
+  const confirmation = detached.getByRole('dialog', {
+    name: uiLocale['settings.data.trash.permanent_delete.confirm_title'].replace('{{name}}', name)
+  })
+  await expect(confirmation).toBeVisible()
+  await detached.getByRole('button', { name: uiLocale['common.cancel'], exact: true }).click()
+  await expect(confirmation).toBeHidden()
+  await expect(selection).toBeChecked()
+  await restore.click()
+  await expect(row).toHaveCount(0)
+  await expect(detached.getByText(uiLocale['settings.data.trash.empty.section'])).toBeVisible()
+  await done.click()
+  await expect(manage).toBeVisible()
 })

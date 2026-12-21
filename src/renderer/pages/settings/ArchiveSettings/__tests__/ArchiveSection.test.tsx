@@ -188,6 +188,8 @@ describe('ArchiveSection selection and batch actions', () => {
 
     await user.click(screen.getByRole('button', { name: 'Clear selection' }))
     expect(screen.queryByText('2 selected')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Restore 0' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Delete Permanently 0' })).toBeDisabled()
   })
 
   it('drops selection ids when rows disappear from the loaded items', async () => {
