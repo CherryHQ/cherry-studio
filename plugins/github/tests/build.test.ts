@@ -17,7 +17,7 @@ it('builds the reviewed GitHub sources with local utilities and external host de
   const dir = tempDir()
   const output = join(dir, 'build')
   execSync('pnpm --dir plugins/github run build', {
-    env: { ...process.env, GITHUB_PLUGIN_OUT_DIR: output, NODE_ENV: 'production' }
+    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: output, NODE_ENV: 'production' }
   })
   const manifest = readFileSync('plugins/github/plugin.json')
   expect(readFileSync(join(output, 'plugin.json'))).toEqual(manifest)

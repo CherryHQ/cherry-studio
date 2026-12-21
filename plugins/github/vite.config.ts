@@ -35,8 +35,8 @@ export default defineConfig(({ mode }) => {
       }
     ],
     build: {
-      outDir: process.env.GITHUB_PLUGIN_OUT_DIR ?? 'dist',
-      emptyOutDir: !ui && !process.env.GITHUB_PLUGIN_OUT_DIR,
+      outDir: process.env.CHERRY_PLUGIN_OUT_DIR ?? 'dist',
+      emptyOutDir: !ui && !process.env.CHERRY_PLUGIN_OUT_DIR,
       target: 'es2022',
       minify: false,
       cssMinify: false,
