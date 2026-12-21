@@ -8,13 +8,12 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { TabsContext, type TabsContextValue } from '@renderer/hooks/tab'
 import { useActiveRealtimeVoice } from '@renderer/hooks/useRealtimeVoice'
-import type { RealtimeVoiceSnapshot } from '@renderer/services/voice'
-import { realtimeVoiceService } from '@renderer/services/voice'
+import { type RealtimeVoiceSnapshot, realtimeVoiceService, VoiceDomainError } from '@renderer/services/voice'
 import type * as VoiceServiceModule from '@renderer/services/voice/VoiceService'
 
 import { RealtimeVoiceDock } from '../RealtimeVoiceDock'
 import { RealtimeVoiceFloatingPill } from '../RealtimeVoiceFloatingPill'
-import { advanceVoiceEnvelope, gateVoiceEnergy } from '../voiceAudioEnvelope'
+import { advanceVoiceEnvelope, gateVoiceEnergy, voiceVisualMode } from '../voiceAudioEnvelope'
 import { formatCompactDuration, VoiceSessionMarker } from '../VoiceSessionMarker'
 
 vi.unmock('@cherrystudio/ui')
@@ -164,6 +163,14 @@ describe('voiceAudioEnvelope', () => {
     expect(gateVoiceEnergy(0.02)).toBe(0)
     expect(gateVoiceEnergy(0.5)).toBeGreaterThan(0.4)
   })
+
+  it('distinguishes connecting/reconnecting loader mode from thinking mode', () => {
+    expect(voiceVisualMode('connecting', false)).toBe('connecting')
+    expect(voiceVisualMode('reconnecting', false)).toBe('connecting')
+    expect(voiceVisualMode('thinking', false)).toBe('thinking')
+    expect(voiceVisualMode('listening', false)).toBe('listening')
+    expect(voiceVisualMode('listening', true)).toBe('muted')
+  })
 })
 
 describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
@@ -236,6 +243,18 @@ describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
     expect(media.openMicSettings).toHaveBeenCalledTimes(1)
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(runtime.start).toHaveBeenCalledTimes(1))
+  })
+
+  it('maps timeout start errors to the timeout status copy instead of generic failure', async () => {
+    runtime.start.mockRejectedValueOnce(new VoiceDomainError('timeout'))
+    await realtimeVoiceService.openCall({
+      topicId,
+      modelName: 'GPT Realtime',
+      options
+    })
+    render(<DockHost />)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(i18n.t('settings.voice.status.timeout'))
   })
 
   it('shows a minimal draggable floating pill only when viewing a different session, and returns or hangs up cleanly', async () => {

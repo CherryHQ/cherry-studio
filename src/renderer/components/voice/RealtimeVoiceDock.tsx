@@ -42,6 +42,8 @@ function realtimeErrorKey(reason?: VoiceErrorReason): string {
       return 'settings.voice.status.microphone_unreadable'
     case 'recording_failed':
       return 'settings.voice.status.recording_failed'
+    case 'timeout':
+      return 'settings.voice.status.timeout'
     default:
       return 'settings.voice.status.operation_failed'
   }
@@ -111,7 +113,7 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
       <div
         role="region"
         aria-label={t('settings.voice.realtime.title')}
-        className={cn('relative flex flex-col items-center justify-center pb-2.5', className)}>
+        className={cn('relative flex flex-col items-center justify-center pb-1', className)}>
         {primer ? (
           <motion.div
             initial={reducedMotion ? false : { opacity: 0, y: 8 }}
@@ -195,6 +197,7 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
                 <RealtimeVoiceOrb
                   phase={displayPhase === 'ready' ? 'idle' : displayPhase}
                   muted={muted}
+                  userSpeaking={snapshot.userSpeaking}
                   getInputLevel={snapshot.getInputLevel}
                   getOutputLevel={snapshot.getOutputLevel}
                 />
