@@ -223,6 +223,9 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
     expect(taskId).toMatch(UUID_PATTERN)
     const createdTaskId = taskId
 
+    // Rows written through DataApi reach SQLite without a change broadcast, and the renderer only loads
+    // assistants, providers and topics into memory on startup, so the seeded rows need a reload to show up.
+    await page.reload()
     await openTopic()
     const chatTabId = await strip.locator('[data-tab-id][data-active]').first().getAttribute('data-tab-id')
     if (!chatTabId) throw new Error('The conversation tab has no tab id')
