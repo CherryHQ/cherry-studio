@@ -10,7 +10,7 @@
   }
 
   to {
-    --resource-list-top-fade: 1.5rem;
+    --resource-list-top-fade: var(--resource-list-top-fade-size);
   }
 }
 
@@ -24,7 +24,7 @@
       animation-timing-function: linear;
       animation-fill-mode: both;
       animation-timeline: scroll(self);
-      animation-range: 0px 1.5rem;
+      animation-range: 0px var(--resource-list-top-fade-size);
     }
   }
 }

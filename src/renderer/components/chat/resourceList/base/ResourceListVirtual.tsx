@@ -34,6 +34,10 @@ import './ResourceListVirtual.css'
 
 const ITEM_ROW_BASE_CLASS = 'flex w-full items-center py-[2px]'
 const FIXED_ROW_CONTAINER_STYLE: CSSProperties = { height: RESOURCE_LIST_DEFAULT_ROW_LAYOUT.size }
+const RESOURCE_LIST_TOP_FADE_SIZE = 24
+const LIST_VIEWPORT_STYLE = { '--resource-list-top-fade-size': `${RESOURCE_LIST_TOP_FADE_SIZE}px` } as CSSProperties
+// Leave room for the focus halo beyond the viewport's fade when scrolling to an active row.
+const LIST_TOP_SCROLL_PADDING = RESOURCE_LIST_TOP_FADE_SIZE + 3
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
   if (!ref) return
@@ -545,6 +549,7 @@ export function VirtualItems<T extends ResourceListItemBase>({
       role="listbox"
       groups={groups}
       className={getListViewportClassName()}
+      scrollerStyle={LIST_VIEWPORT_STYLE}
       contentProps={{ className: cn('pt-0.5 pr-3 pb-1.5 pl-1.5', className) }}
       scrollerProps={{
         'aria-label': ariaLabel,
@@ -553,8 +558,7 @@ export function VirtualItems<T extends ResourceListItemBase>({
         tabIndex: 0
       }}
       scrollAreaClassName={listScrollAreaClassName}
-      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
-      scrollPaddingStart={3}
+      scrollPaddingStart={LIST_TOP_SCROLL_PADDING}
       scrollPaddingEnd={3}
       autoHideScrollbar
       scrollHideDelay={1200}
@@ -805,6 +809,7 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
       role="listbox"
       groups={groups}
       className={getListViewportClassName()}
+      scrollerStyle={LIST_VIEWPORT_STYLE}
       contentProps={{ className: cn('pt-0.5 pr-3 pb-1.5 pl-1.5', className) }}
       scrollerProps={{
         'aria-label': ariaLabel,
@@ -813,8 +818,7 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
         tabIndex: 0
       }}
       scrollAreaClassName={listScrollAreaClassName}
-      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
-      scrollPaddingStart={3}
+      scrollPaddingStart={LIST_TOP_SCROLL_PADDING}
       scrollPaddingEnd={3}
       autoHideScrollbar
       scrollHideDelay={1200}
