@@ -1923,14 +1923,22 @@ describe('buildAgentParams standard model parameters', () => {
 
   describe('DashScope serialized temperatures', () => {
     it.each([
-      { apiModelId: 'qwen-long', source: 'assistant', temperature: 2, expected: 1.9 },
-      { apiModelId: 'qwen-long', source: 'assistant', temperature: 1.5, expected: 1.5 },
-      { apiModelId: 'qwen-long', source: 'gateway', temperature: 2, expected: 1.9 },
-      { apiModelId: 'qwen-long', source: 'gateway namespace', temperature: 2, expected: 1.9 },
-      { apiModelId: 'deepseek-v3', source: 'assistant', temperature: 2, expected: 2 }
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'assistant', temperature: 2, expected: 1.9 },
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'assistant', temperature: 1.5, expected: 1.5 },
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'gateway', temperature: 2, expected: 1.9 },
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'gateway namespace', temperature: 2, expected: 1.9 },
+      { apiModelId: 'deepseek-v3', providerId: 'dashscope', source: 'assistant', temperature: 2, expected: 2 },
+      {
+        apiModelId: 'qwen-long',
+        providerId: 'copied-dashscope-uuid',
+        presetProviderId: 'dashscope',
+        source: 'assistant',
+        temperature: 2,
+        expected: 1.9
+      }
     ])(
-      'sends $expected for $apiModelId with $source temperature $temperature',
-      async ({ apiModelId, source, temperature, expected }) => {
+      'sends $expected for $apiModelId via $providerId with $source temperature $temperature',
+      async ({ apiModelId, providerId, presetProviderId, source, temperature, expected }) => {
         let serializedBody: string | undefined
         const providerSettings = {
           apiKey: 'sk-test',
@@ -1954,11 +1962,12 @@ describe('buildAgentParams standard model parameters', () => {
           },
           signal: undefined,
           provider: makeProvider({
-            id: 'dashscope',
+            id: providerId,
+            ...(presetProviderId && { presetProviderId }),
             defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
             endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai-compatible' } }
           }),
-          model: makeModel({ id: `dashscope::${apiModelId}`, providerId: 'dashscope', apiModelId }),
+          model: makeModel({ id: createUniqueModelId(providerId, apiModelId), providerId, apiModelId }),
           assistant: source.startsWith('gateway')
             ? undefined
             : makeAssistant({ settings: { enableTemperature: true, temperature } })
@@ -1988,10 +1997,18 @@ describe('buildAgentParams standard model parameters', () => {
       { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: -0.5, expected: 0 },
       { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: 2, expected: 1, storedMax: 2 },
       { providerId: 'zhipu', apiModelId: 'glm-4.7', temperature: 1.5, expected: 1.5, override: true },
-      { providerId: 'openrouter', apiModelId: 'glm-5.1', temperature: 1.5, expected: 1.5, override: true }
+      { providerId: 'openrouter', apiModelId: 'glm-5.1', temperature: 1.5, expected: 1.5, override: true },
+      {
+        providerId: 'copied-zhipu-uuid',
+        presetProviderId: 'zhipu',
+        apiModelId: 'glm-5.1',
+        temperature: 1.5,
+        expected: 1,
+        override: true
+      }
     ])(
       'sends $expected for $providerId:$apiModelId with temperature $temperature',
-      async ({ providerId, apiModelId, temperature, expected, override, storedMax }) => {
+      async ({ providerId, presetProviderId, apiModelId, temperature, expected, override, storedMax }) => {
         const fetch = vi.fn<typeof globalThis.fetch>(async () =>
           Response.json({
             choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
@@ -2004,7 +2021,11 @@ describe('buildAgentParams standard model parameters', () => {
         const { sdkConfig, options } = await buildAgentParams({
           request: { conversation: CONVERSATION, ...(override && { callOverrides: { temperature } }) },
           signal: undefined,
-          provider: makeProvider({ id: providerId, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }),
+          provider: makeProvider({
+            id: providerId,
+            ...(presetProviderId && { presetProviderId }),
+            defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+          }),
           model: makeModel({
             id: createUniqueModelId(providerId, apiModelId),
             providerId,

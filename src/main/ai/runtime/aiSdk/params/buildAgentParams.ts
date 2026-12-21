@@ -909,7 +909,8 @@ function buildAgentOptions(
 
   const sanitized = stripUnsupportedModelParams(
     { standardParams, providerOptions: effectiveProviderOptions, bodyParams },
-    model
+    model,
+    provider
   )
   const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
