@@ -193,6 +193,7 @@ export const SIDEBAR_FAVORITES = [
   'api_gateway',
   'phone_remote',
   'usage',
+  'archive',
   'openclaw'
 ] as const
 
