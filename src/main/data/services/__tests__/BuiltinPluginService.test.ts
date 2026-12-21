@@ -12,7 +12,8 @@ import { sessionToolAccess } from '@main/ai/toolApproval/mcpAccess'
 import {
   allowsBuiltinSkill,
   initializeBuiltinPlugins,
-  isBuiltinEnabled
+  isBuiltinEnabled,
+  restoreBuiltinPlugin
 } from '@main/services/plugins/builtinAgentPlugins'
 import type { ComponentChange, McpComponentAccess } from '@shared/data/api/schemas/mcpServers'
 
@@ -50,6 +51,12 @@ describe('built-in plugin presets', () => {
     await expect(read(installed)).rejects.toThrow()
     expect((await read()).servers[server].enabled).toBe(true)
     expect(pluginComponentService.getByPluginAndKey(id, 'mcp', 'mcp')).toBeDefined()
+    dbh.db.transaction((tx) => pluginInstallationService.deleteByIdTx(tx, installed))
+    expect(restoreBuiltinPlugin(installed)).toBe(true)
+    expect(builtinPluginService.isShadowed(installed)).toBe(false)
+    expect(isBuiltinEnabled(installed)).toBe(true)
+    expect(sessionToolAccess(server, 'to_markdown')?.enabled).toBe(true)
+    expect((await read(installed)).servers[server].enabled).toBe(true)
   })
 
   it('invalidates skill membership for server and tool availability changes only', async () => {

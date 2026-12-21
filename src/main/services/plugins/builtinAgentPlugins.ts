@@ -133,18 +133,22 @@ export function enabledRoleSkills(names: readonly string[] = []) {
 
 type PluginWithMcp = Exclude<BuiltinPlugin, { mcpServers: readonly [] }>
 
+function toBuiltinPreset(id: string) {
+  const plugin = builtinAgentPlugins.find((candidate) => candidate.id === id)
+  return {
+    id,
+    enabled: id !== 'builtin.github' && id !== 'builtin.vcs',
+    skills: plugin ? [...plugin.skills, ...('roleSkills' in plugin ? plugin.roleSkills : [])] : [],
+    servers: plugin?.mcpServers.map(({ key, name }) => ({ key, name })) ?? []
+  }
+}
+
 export function initializeBuiltinPlugins(ids: readonly string[]) {
-  builtinPluginService.initialize(
-    ids.map((id) => {
-      const plugin = builtinAgentPlugins.find((candidate) => candidate.id === id)
-      return {
-        id,
-        enabled: id !== 'builtin.github' && id !== 'builtin.vcs',
-        skills: plugin ? [...plugin.skills, ...('roleSkills' in plugin ? plugin.roleSkills : [])] : [],
-        servers: plugin?.mcpServers.map(({ key, name }) => ({ key, name })) ?? []
-      }
-    })
-  )
+  builtinPluginService.initialize(ids.map(toBuiltinPreset))
+}
+
+export function restoreBuiltinPlugin(id: string): boolean {
+  return builtinPluginService.register(toBuiltinPreset(id))
 }
 
 export function isPluginToolEnabled(plugin: PluginWithMcp, tool: string) {

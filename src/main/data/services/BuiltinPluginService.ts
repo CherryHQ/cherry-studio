@@ -100,6 +100,17 @@ function registerPreset(tx: DbOrTx, preset: Preset, skills: Map<string, { id: st
   }
 }
 
+function readBuiltinSkillsTx(tx: DbOrTx) {
+  return new Map(
+    tx
+      .select()
+      .from(agentGlobalSkillTable)
+      .where(eq(agentGlobalSkillTable.source, 'builtin'))
+      .all()
+      .map((row) => [row.folderName.toLowerCase(), { id: row.id, enabled: row.isEnabled }])
+  )
+}
+
 // Synchronous session filters consume a snapshot of the shared plugin and MCP rows.
 class BuiltinPluginService {
   private readonly changed = new Emitter<void>()
@@ -116,14 +127,7 @@ class BuiltinPluginService {
 
   initialize(presets: readonly Preset[]) {
     this.states = application.get('DbService').withWriteTx((tx) => {
-      const skills = new Map(
-        tx
-          .select()
-          .from(agentGlobalSkillTable)
-          .where(eq(agentGlobalSkillTable.source, 'builtin'))
-          .all()
-          .map((row) => [row.folderName.toLowerCase(), { id: row.id, enabled: row.isEnabled }])
-      )
+      const skills = readBuiltinSkillsTx(tx)
       for (const preset of presets) registerPreset(tx, preset, skills)
       return readStates(
         tx,
@@ -132,6 +136,18 @@ class BuiltinPluginService {
     })
     this.shadowed = new Set(presets.map((p) => p.id).filter((id) => !this.states.has(id)))
     this.changed.fire()
+  }
+
+  register(preset: Preset): boolean {
+    const state = application.get('DbService').withWriteTx((tx) => {
+      registerPreset(tx, preset, readBuiltinSkillsTx(tx))
+      return readStates(tx, [preset.id]).get(preset.id)
+    })
+    if (!state) return false
+    this.states.set(preset.id, state)
+    this.shadowed.delete(preset.id)
+    this.changed.fire()
+    return true
   }
 
   refresh(id: string) {

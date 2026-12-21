@@ -20,6 +20,7 @@ import {
   codeMatePlugin,
   builtinAgentPlugins,
   initializeBuiltinPlugins,
+  restoreBuiltinPlugin,
   builtinPreference,
   isBuiltinEnabled
 } from '@main/services/plugins/builtinAgentPlugins'
@@ -245,6 +246,10 @@ function rowToDescriptorSummary(row: InstalledPlugin): PluginDescriptorSummary {
   }
 }
 
+function isReservedBuiltinPluginId(pluginId: string): boolean {
+  return pluginId.startsWith('builtin.') || getBuiltinServerPlugins().some((mod) => mod.id === pluginId)
+}
+
 function availableBuiltins() {
   return getBuiltinServerPlugins().filter((mod) => !builtinPluginService.isShadowed(mod.id))
 }
@@ -372,29 +377,33 @@ export class PluginManagerService extends BaseService {
     { selection: string; task: Promise<MarketplaceInstallResult> }
   >()
 
+  private async mountBuiltin(mod: ServerPluginModule): Promise<void> {
+    const registry = application.get('PluginRegistryService')
+    await registry.registerPlugin(mod, { activate: isBuiltinEnabled(mod.id) })
+    const key = builtinPreference(mod.id)
+    if (key) {
+      this.registerDisposable(
+        application.get('PreferenceService').subscribeChange(key, () => {
+          if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed) return
+          // A plugin-page write also triggers this callback. Check the live state after that write releases its lock.
+          void this.getPluginLock(mod.id)
+            .runExclusive(async () => {
+              if ((registry.getRuntime(mod.id).runtimeState === 'active') !== isBuiltinEnabled(mod.id)) {
+                await this.syncBuiltin(mod)
+              }
+            })
+            .catch((error) => logger.error('Failed to synchronize built-in plugin', { pluginId: mod.id, error }))
+        })
+      )
+    }
+  }
+
   protected async onReady(): Promise<void> {
     await this.recoverPendingUninstalls()
-    const registry = application.get('PluginRegistryService')
     initializeBuiltinPlugins(getBuiltinServerPlugins().map((mod) => mod.id))
     const builtins = availableBuiltins()
     for (const mod of builtins) {
-      await registry.registerPlugin(mod, { activate: isBuiltinEnabled(mod.id) })
-      const key = builtinPreference(mod.id)
-      if (key) {
-        this.registerDisposable(
-          application.get('PreferenceService').subscribeChange(key, () => {
-            if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed) return
-            // A plugin-page write also triggers this callback. Check the live state after that write releases its lock.
-            void this.getPluginLock(mod.id)
-              .runExclusive(async () => {
-                if ((registry.getRuntime(mod.id).runtimeState === 'active') !== isBuiltinEnabled(mod.id)) {
-                  await this.syncBuiltin(mod)
-                }
-              })
-              .catch((error) => logger.error('Failed to synchronize built-in plugin', { pluginId: mod.id, error }))
-          })
-        )
-      }
+      await this.mountBuiltin(mod)
     }
     for (const row of pluginInstallationService.listAll()) {
       if (row.installState === 'installed-enabled') continue
@@ -520,7 +529,7 @@ export class PluginManagerService extends BaseService {
   ): Promise<PluginInstallPreview> {
     const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
 
-    if (getBuiltinServerPlugins().some((mod) => mod.id === parsed.id)) {
+    if (isReservedBuiltinPluginId(parsed.id)) {
       throw new IpcError(
         IpcErrorCode.VALIDATION_FAILED,
         `Plugin "${parsed.id}" conflicts with a built-in plugin and cannot be overridden`
@@ -784,7 +793,7 @@ export class PluginManagerService extends BaseService {
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const pluginId = params.parsed.id
     return this.getPluginLock(pluginId).runExclusive(async () => {
-      if (getBuiltinServerPlugins().some((mod) => mod.id === pluginId)) {
+      if (isReservedBuiltinPluginId(pluginId)) {
         throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Plugin "${pluginId}" conflicts with a built-in plugin`)
       }
 
@@ -1166,6 +1175,13 @@ export class PluginManagerService extends BaseService {
       runtimeState: 'disposed',
       generation: 0
     })
+    if (builtinPluginService.isShadowed(pluginId)) {
+      const builtin = getBuiltinServerPlugins().find((mod) => mod.id === pluginId)
+      if (builtin && restoreBuiltinPlugin(pluginId)) {
+        await this.mountBuiltin(builtin)
+        this.broadcastStateChanged(builtinSummary(builtin))
+      }
+    }
     this.finishUninstall(pluginId)
     logger.info('Uninstalled plugin package', { pluginId })
   }

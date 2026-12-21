@@ -974,11 +974,24 @@ describe('PluginManagerService (SQLite integration)', () => {
   })
 
   it('keeps an older colliding package manageable while starting the other builtins', async () => {
+    const reserved = path.join(tempRoot, 'reserved-prefix')
+    createSamplePackage(reserved, { name: 'builtin.future-plugin' })
+    await expect(manager.previewInstall({ kind: 'local_dir', target: reserved }, 'win-1')).rejects.toThrow(
+      /conflicts with a built-in/
+    )
+
     const id = 'builtin.office'
-    const root = path.join(tempRoot, 'earlier-package')
-    createSamplePackage(root, { name: id })
-    const preview = await manager.previewInstall({ kind: 'local_dir', target: root }, 'win-1')
-    await manager.confirmInstall(preview.previewId, 'win-1')
+    const packageDir = path.join(tempRoot, 'packages', id)
+    createSamplePackage(packageDir, { name: id })
+    application.get('DbService').withWriteTx((tx) =>
+      pluginInstallationService.upsertTx(tx, {
+        id,
+        source: 'local',
+        sourceUrl: packageDir,
+        version: '1.0.0',
+        digest: 'legacy-digest'
+      })
+    )
     vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
     const modules = registerBuiltinPlugins
       .getBuiltinServerPlugins()
@@ -986,10 +999,17 @@ describe('PluginManagerService (SQLite integration)', () => {
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(modules)
     await manager._doInit()
     try {
+      expect(builtinPluginService.isShadowed(id)).toBe(true)
       expect(manager.listPlugins().filter((item) => item.id === id)).toMatchObject([{ builtin: false }])
       expect(await manager.getCatalogItem('builtin.knowledge-base')).toMatchObject({ builtin: true })
       await manager.uninstall(id)
       expect(pluginInstallationService.getById(id)).toBeNull()
+      expect(builtinPluginService.isShadowed(id)).toBe(false)
+      expect(manager.listPlugins().filter((item) => item.id === id)).toMatchObject([
+        { id, builtin: true, installState: 'installed-enabled', runtimeState: 'active' }
+      ])
+      expect(await manager.getCatalogItem(id)).toMatchObject({ id, builtin: true })
+      expect(registry.getRuntime(id).runtimeState).toBe('active')
     } finally {
       await manager._doDestroy()
       await registry._doDestroy()
