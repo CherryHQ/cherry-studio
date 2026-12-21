@@ -259,9 +259,9 @@ Publishing triggers **Post Release** automatically. The GitCode job reads the co
 ### Retry GitCode Synchronization
 
 1. Open **Actions** → **Release** → **Run workflow**, selecting `main` for current synchronization scripts.
-2. Set `mode=sync-only`, `tag=v<version>`, and `run_id` to the original all-platform release run ID.
+2. Set `mode=sync-only` and `tag=v<version>`. Set `run_id` to the numeric Actions run ID whose **Publish approved release** job succeeded. If a `finalize-only` run published the release, use that new run ID.
 3. Optionally set `dry_run=true` to validate and preview the payload and files without GitCode writes or Feishu notifications.
-4. Run synchronization. It requires an already published GitHub Release and a retained complete COS inventory for the original all-platform run. Historical runs continue to sync every asset recorded in that inventory, including CN packages. An existing GitCode Release is updated and files are uploaded again, with package files before update manifests.
+4. Run synchronization. It requires an already published GitHub Release and a retained complete COS inventory for the run identified by `run_id`. Historical runs continue to sync every asset recorded in that inventory, including CN packages. An existing GitCode Release is updated and files are uploaded again, with package files before update manifests.
 
 The COS lifecycle controls retention. Keep referenced objects available for the supported retry window, including objects reused by newer partial builds. Builds created before the COS cutover need separate migration to use this sync path. Use **Re-run failed jobs** to retry a failed sync in the original run. The `clean` input removes signing-runner dependencies before a normal Windows build.
 

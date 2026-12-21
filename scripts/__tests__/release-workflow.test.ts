@@ -1303,6 +1303,19 @@ describe('release publication state', () => {
   })
 })
 
+it('documents the publishing run ID for GitCode retries after finalize-only recovery', () => {
+  const guide = fs.readFileSync(new URL('../../docs/dev/contrib/release-workflow.md', import.meta.url), 'utf8')
+  const retrySteps =
+    guide
+      .split('### Retry GitCode Synchronization')[1]
+      ?.trim()
+      .split(/\r?\n\r?\n/)[0] ?? ''
+
+  expect(retrySteps).toMatch(/^2\. .*`run_id`.*\*\*Publish approved release\*\* job succeeded/m)
+  expect(retrySteps).toMatch(/^2\. .*`finalize-only` run published the release, use that new run ID/m)
+  expect(retrySteps).toMatch(/^4\. .*complete COS inventory for the run identified by `run_id`/m)
+})
+
 describe('release workflow gates', () => {
   const workflowRoot = path.resolve(import.meta.dirname, '../..', '.github/workflows')
 
