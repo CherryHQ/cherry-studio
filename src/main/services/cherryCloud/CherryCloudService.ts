@@ -316,6 +316,7 @@ export class CherryCloudService extends BaseService {
   private autoPolicySeq = 0
   // Reads numbered at or below this never replace the cache: a newer read finished first, or entitlements changed.
   private autoPolicyCommittedSeq = 0
+  private autoPolicyEpoch = 0
   private sessionGeneration = 0
   private quotaRefusalRefresh: { scopeId: string; promise: Promise<void> } | null = null
   private loopbackCallback: CherryCloudLoopbackCallback | null = null
@@ -1072,6 +1073,14 @@ export class CherryCloudService extends BaseService {
     this.autoPolicyCommittedSeq = this.autoPolicySeq
   }
 
+  /**
+   * Counts the Auto policy withdrawals this process has read. Per-conversation Auto memory recorded before a
+   * withdrawal is not reused, even when the policy is enabled again before the next turn.
+   */
+  public getAutoPolicyEpoch(): number {
+    return this.autoPolicyEpoch
+  }
+
   /** The current identity's last known Auto policy, without a network read. */
   private cachedAutoPolicy(generation = this.sessionGeneration): CherryCloudAutoPolicy | null {
     const cache = this.autoPolicyCache
@@ -1147,6 +1156,7 @@ export class CherryCloudService extends BaseService {
     }
     if (isCurrent() && seq > this.autoPolicyCommittedSeq) {
       this.autoPolicyCommittedSeq = seq
+      if (parsed.policy === null && this.cachedAutoPolicy(generation) !== null) this.autoPolicyEpoch += 1
       this.autoPolicyCache = { generation, origin, fetchedAt: performance.now(), ...parsed }
       // An older read that answers late keeps the backoff a newer read was told to honour.
       if (this.autoPolicyRetry && this.autoPolicyRetry.seq < seq) this.autoPolicyRetry = null
