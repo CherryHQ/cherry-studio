@@ -26,7 +26,7 @@ export function FilePreviewPage({ filePath }: FilePreviewPageProps) {
     )
 
   return (
-    <div className="flex h-full min-h-0 w-full bg-background text-foreground">
+    <div className="flex h-full min-h-0 w-full text-foreground">
       <EmptyState
         icon={FileX2}
         title={t('file_preview.invalid_path.title')}

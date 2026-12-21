@@ -32,7 +32,7 @@ export function BrowserHistoryDialog({ onOpenPage }: { onOpenPage: () => void })
     <DialogContent
       size="xl"
       closeLabel={t('common.close')}
-      className="flex h-[min(40rem,85dvh)] flex-col gap-0 overflow-hidden border border-border bg-popover p-0 text-popover-foreground">
+      className="flex h-[min(40rem,85dvh)] flex-col gap-0 overflow-hidden p-0">
       <BrowserHistoryContent onOpenPage={onOpenPage} />
     </DialogContent>
   )
@@ -127,17 +127,17 @@ function BrowserHistoryContent({ onOpenPage }: { onOpenPage: () => void }) {
 
   return (
     <>
-      {isRefreshing && (
-        <p role="status" className="absolute top-6 right-14 flex items-center gap-2 text-muted-foreground text-xs">
-          <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
-          {t('common.loading')}
-        </p>
-      )}
-      <DialogHeader className="shrink-0 px-6 pt-6 pb-4 text-start">
+      <DialogHeader className="flex-row flex-wrap items-center justify-between gap-2 pt-5 pr-14 pb-4 pl-5">
         <DialogTitle>{t('settings.browser.history')}</DialogTitle>
+        {isRefreshing && (
+          <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+            <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+            {t('common.loading')}
+          </p>
+        )}
         <DialogDescription className="sr-only">{t('settings.browser.historyHelp')}</DialogDescription>
       </DialogHeader>
-      <div className="shrink-0 space-y-3 px-6 pb-4">
+      <div className="shrink-0 space-y-3 px-5 pb-4">
         <div className="relative">
           <Search
             aria-hidden="true"
