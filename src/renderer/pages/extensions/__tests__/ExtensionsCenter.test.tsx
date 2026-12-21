@@ -578,7 +578,11 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
       const dialog = screen.getByTestId('install-extension-dialog')
       expect(dialog).toHaveAccessibleName('Skills')
       expect(dialog).toHaveAccessibleDescription(/does not contain any skills.*SKILL.md/i)
-      expect(within(dialog).getByRole('alert')).toHaveTextContent(/does not contain any skills/i)
+      const viewport = dialog.querySelector('[data-slot="scroll-area-viewport"]')
+      expect(viewport).toContainElement(within(dialog).getByRole('heading', { name: 'Skills' }))
+      const alert = within(dialog).getByRole('alert')
+      expect(viewport).toContainElement(alert)
+      expect(alert).toHaveTextContent(/does not contain any skills/i)
       expect(within(dialog).queryByText('Review Plugin')).not.toBeInTheDocument()
       expect(
         within(dialog).queryByText(/components this plugin package will add before installing/i)
@@ -600,6 +604,52 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'no-skills' })
     }
   )
+
+  it('scrolls the skill review together and keeps compact actions outside the viewport', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const item = {
+      ...mocks.pluginsCatalog[0],
+      manifestSource: 'SKILL.md',
+      display: { displayName: 'Pocket', shortDescription: 'Summarize notes' },
+      skills: [{ ...previewSkill, name: 'pocket' }],
+      mcpServers: []
+    }
+    mocks.ipcRequest.mockResolvedValueOnce({ ...item, previewId: 'pocket' }).mockResolvedValueOnce(item)
+    render(
+      <InstallExtensionDialog
+        open
+        scope="skill"
+        initialTab="local_dir"
+        initialTarget="/skills/pocket"
+        onOpenChange={onOpenChange}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    const title = await screen.findByRole('heading', { name: 'Review skill' })
+    const dialog = screen.getByTestId('install-extension-dialog')
+    expect(dialog).toHaveClass('flex', 'flex-col', 'max-h-[calc(100dvh-2rem)]')
+    const viewport = dialog.querySelector('[data-slot="scroll-area-viewport"]')
+    expect(viewport).toContainElement(title)
+    expect(viewport).toContainElement(screen.getByText('Review this skill before installing it.'))
+    expect(viewport).toContainElement(screen.getByText('Pocket'))
+    expect(viewport).toContainElement(screen.getByText('Summarize notes'))
+    expect(viewport?.closest('[data-slot="scroll-area"]')).toHaveClass('min-h-0', 'mr-7')
+
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]')
+    expect(footer?.parentElement).toBe(dialog)
+    expect(footer).toHaveClass('[&>button:not([aria-label])]:min-w-0', 'sm:[&>button:not([aria-label])]:min-w-16')
+    const install = screen.getByRole('button', { name: 'Install' })
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Back' }))
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Cancel' }))
+    expect(footer).toContainElement(install)
+    await user.click(install)
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.confirm', {
+      previewId: 'pocket',
+      requireSkills: true
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
 
   it.each([
     { scope: 'skill', skills: [previewSkill], mcpServers: [] },
