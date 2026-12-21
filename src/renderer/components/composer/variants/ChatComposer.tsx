@@ -75,7 +75,7 @@ import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/da
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { imageExts, videoExts } from '@shared/utils/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
-import { isVisionModel } from '@shared/utils/model'
+import { isNonChatModel, isVisionModel } from '@shared/utils/model'
 import { resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
 
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
@@ -83,6 +83,7 @@ import { createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } f
 import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
+import { SubscriptionModelNotice } from '../SubscriptionModelNotice'
 import {
   isSameComposerSerializedDraft,
   type ComposerDraftToken,
@@ -139,6 +140,7 @@ const CHAT_MANAGED_TOKEN_KINDS_BEFORE_KNOWLEDGE_RESTORE = [
 const CHAT_NEW_CONVERSATION_TOOL_ID = 'composer:new-conversation'
 const CHAT_CLEAR_CONTEXT_TOOL_ID = 'composer:clear-context'
 const EMPTY_MODELS: Model[] = []
+const isChatModel = (model: Model) => !isNonChatModel(model)
 const openChatMcpStatusPanel = ({
   unifiedPanelControl
 }: {
@@ -205,6 +207,8 @@ export interface ChatComposerProps {
   onNewTopic?: (payload?: AddNewTopicPayload) => void | Promise<void>
   onCreateEmptyTopic?: (payload?: AddNewTopicPayload) => void | Promise<void>
   previewInputFile?: ComposerInputFilePreviewAction
+  /** The latest reply failed at another provider in a way a subscription model can get past. */
+  suggestSubscriptionModel?: boolean
 }
 
 interface SavedComposerDraft {
@@ -304,6 +308,7 @@ const ChatComposerRoot = ({
   onNewTopic,
   onCreateEmptyTopic,
   previewInputFile,
+  suggestSubscriptionModel,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false
@@ -367,6 +372,7 @@ const ChatComposerRoot = ({
             onNewTopic={onNewTopic}
             onCreateEmptyTopic={onCreateEmptyTopic}
             previewInputFile={previewInputFile}
+            suggestSubscriptionModel={suggestSubscriptionModel}
             renderControls={renderControls}
             forceNarrowLayout={forceNarrowLayout}
             deferQuickPanel={deferQuickPanel}
@@ -412,6 +418,7 @@ const ChatComposerInner = ({
   onNewTopic,
   onCreateEmptyTopic,
   previewInputFile,
+  suggestSubscriptionModel = false,
   renderControls,
   forceNarrowLayout = false,
   deferQuickPanel = false
@@ -795,6 +802,23 @@ const ChatComposerInner = ({
     },
     [exitInputHistoryPreviewForModelChange, selectMentionedModels]
   )
+  // Go through the composer's own picker path so the visible model selection follows the switch.
+  const selectSubscriptionModel = useCallback(
+    (nextModel: Model | undefined) => {
+      if (!nextModel) return
+      if (!useMentionedModelSelector) return void handleModelSelect(nextModel)
+      // Multi-select only mentions models per turn; leave it so the switch reaches the assistant model.
+      if (mentionedModelMultiSelectModeRef.current) changeMentionedModelMultiSelectMode(false)
+      handleMentionedModelsSelect([nextModel])
+    },
+    [
+      changeMentionedModelMultiSelectMode,
+      handleMentionedModelsSelect,
+      handleModelSelect,
+      mentionedModelMultiSelectModeRef,
+      useMentionedModelSelector
+    ]
+  )
   const handleMentionedModelMultiSelectModeChange = useCallback(
     (enabled: boolean) => {
       changeMentionedModelMultiSelectMode(enabled)
@@ -1012,9 +1036,11 @@ const ChatComposerInner = ({
   // follow-up rather than blocked — the main process persists it and yields/chains a continuation.
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
+  // forkAndResend uses inherited models or the runtime default, regardless of the current selector.
+  const isEditingUserMessage = editingMessageForCurrentTopic?.message.role === 'user'
   const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
-    models: inheritedModel ? EMPTY_MODELS : effectiveSubmittedModels,
-    fallbackModel: resolvedInheritedModel ?? inheritedModel ?? runtimeModel
+    models: isEditingUserMessage ? lockedMentionedModels : effectiveSubmittedModels,
+    fallbackModel: isEditingUserMessage ? (resolvedInheritedModel ?? inheritedModel ?? runtimeModel) : runtimeModel
   })
 
   // Single owner of the topic draft cache. Runs after ComposerSurface's effects have synced the
@@ -1783,7 +1809,7 @@ const ChatComposerInner = ({
   )
 
   const buildEditedMessageParts = useCallback(
-    async (draft: ComposerSerializedDraft) => {
+    async (draft: ComposerSerializedDraft, validateRetained: boolean) => {
       const normalizedDraft = trimComposerDraftBoundaryBlankLines(draft)
       const tokenIds = getComposerTokenIds(normalizedDraft.tokens)
       const payloadFiles = files.filter((file) => tokenIds.has(chatComposerTokenId.file(file)))
@@ -1792,7 +1818,7 @@ const ChatComposerInner = ({
       const originalFilePartsByTokenId = editingOriginalFilePartsByTokenIdRef.current
 
       const newFiles = payloadFiles.filter((file) => !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)))
-      if (!validateAttachments(newFiles)) return null
+      if (!validateAttachments(validateRetained ? payloadFiles : newFiles)) return null
       const [textPart] = createComposerUserMessageParts(normalizedDraft)
       const newFileParts = await buildFilePartsForAttachments(newFiles)
       const rebuiltFileParts = new Map<string, CherryMessagePart>()
@@ -1842,7 +1868,7 @@ const ChatComposerInner = ({
       editSaveInFlightSessionIdRef.current = editingSessionId
       setSavingEditingSessionId(editingSessionId)
       try {
-        const edited = await buildEditedMessageParts(draft)
+        const edited = await buildEditedMessageParts(draft, resend && !isAssistantReply)
         if (!edited) return
 
         // Compare and persist the raw text: trimming would rewrite Markdown
@@ -2304,6 +2330,12 @@ const ChatComposerInner = ({
               ) : showProviderQuotaNotice ? (
                 <ProviderQuotaNotice />
               ) : null}
+              <SubscriptionModelNotice
+                providerFailed={suggestSubscriptionModel && !isMentionedModelSelectorLocked}
+                currentModel={effectiveSubmittedModel}
+                filter={isChatModel}
+                onSelect={selectSubscriptionModel}
+              />
               {followupsDock}
               {codexSignInNotice}
             </>

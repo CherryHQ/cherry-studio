@@ -960,6 +960,39 @@ describe('release publication state', () => {
     expect(bodyWithoutChanges).toContain('<summary>Release Notes</summary>\n\nEnglish notes\n\n</details>')
   })
 
+  it('keeps downloads, curated notes and contributor credits when generated changes overflow the draft', () => {
+    const contributors = '## New Contributors\n* @new made their first contribution'
+    const link = '**Full Changelog**: https://github.com/CherryHQ/cherry-studio/compare/v1.1.0...v1.2.0'
+    const body = composeReleaseBody({
+      previousTag: 'v1.1.0',
+      builderContent: builderYaml(releaseNotes('1.2.0', 'Curated fix')),
+      generatedNotes: `## What's Changed\n${'* Fix by @author\n'.repeat(8000)}\n${contributors}\n\n${link}`,
+      productName: 'Cherry Studio',
+      repository: 'CherryHQ/cherry-studio',
+      tag: 'v1.2.0'
+    })
+
+    expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThanOrEqual(64 * 1024)
+    expect(body).toContain('## Downloads (v1.2.0)')
+    expect(body).toContain('Curated fix')
+    expect(body).toContain(contributors)
+    expect(body).toContain(link)
+  })
+
+  it('links the selected release range when contributor credits alone exceed the byte budget', () => {
+    const body = composeReleaseBody({
+      builderContent: builderYaml(releaseNotes('1.2.0', 'Curated fix')),
+      generatedNotes: `## New Contributors\n${'贡献者'.repeat(8000)}`,
+      productName: 'Cherry Studio',
+      repository: 'CherryHQ/cherry-studio',
+      previousTag: 'v1.1.0',
+      tag: 'v1.2.0'
+    })
+
+    expect(body).not.toContain('## New Contributors')
+    expect(body).toContain('https://github.com/CherryHQ/cherry-studio/compare/v1.1.0...v1.2.0')
+  })
+
   it.each([
     ['a missing Chinese marker', '<!--LANG:en-->\nEnglish notes\n<!--LANG:END-->', 'bilingual markers'],
     [
@@ -1342,6 +1375,116 @@ describe('release workflow gates', () => {
     expect(publish.run).toBe('pnpm changeset publish --tag snapshot --no-git-tag')
   })
 
+  it('resumes only a failed main release with a validated all-platform draft for this commit', () => {
+    const { jobs } = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
+    const finalizer = jobs['finalize-build']
+    const gate = jobs.prepare.steps.find((step: { name?: string }) => step.name === 'Verify failed all-platform upload')
+    const sha = 'a'.repeat(40)
+    const run = {
+      path: '.github/workflows/release.yml',
+      event: 'workflow_dispatch',
+      head_branch: 'main',
+      display_title: `Release build all release/v1.2.0 @ ${sha}`,
+      conclusion: 'failure'
+    }
+    const check = (source = run, validation = 'success', platform = 'all') =>
+      spawnSync(
+        'bash',
+        [
+          '-eo',
+          'pipefail',
+          '-c',
+          `
+        gh() {
+          case "$*" in
+            *runs/200/jobs*) echo "$JOBS" ;;
+            *runs/200) echo "$RUN" ;;
+            *) return 1 ;;
+          esac
+        }
+        ${gate.run}`
+        ],
+        {
+          env: {
+            ...process.env,
+            SOURCE_RUN_ID: '200',
+            PLATFORM: platform,
+            RELEASE_BRANCH: 'release/v1.2.0',
+            RELEASE_SHA: sha,
+            RUN: JSON.stringify(source),
+            JOBS: JSON.stringify({
+              jobs: [
+                {
+                  name: 'Update draft release',
+                  conclusion: 'failure',
+                  steps: [{ name: 'Validate complete draft inventory', conclusion: validation }]
+                }
+              ]
+            })
+          }
+        }
+      ).status
+
+    expect(check()).toBe(0)
+    expect(check({ ...run, head_branch: 'feature' })).not.toBe(0)
+    expect(check({ ...run, display_title: run.display_title.replace(sha, 'b'.repeat(40)) })).not.toBe(0)
+    expect(check(run, 'failure')).not.toBe(0)
+    expect(check(run, 'success', 'mac')).not.toBe(0)
+    for (const job of [
+      jobs.bundle,
+      jobs.release,
+      jobs.prepare.steps.find((step: { id?: string }) => step.id === 'draft'),
+      finalizer.steps.find((step: { id?: string }) => step.id === 'draft-release')
+    ]) {
+      expect(job.if).toBe("inputs.mode != 'finalize-only'")
+    }
+    expect(finalizer.if).toContain("needs.prepare.result == 'success'")
+    expect(finalizer.if).toContain("inputs.mode == 'finalize-only' && needs.release.result == 'skipped'")
+  })
+
+  it('refuses to reuse a draft after its tag moved or disappeared', () => {
+    const { jobs } = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
+    const gate = jobs['finalize-build'].steps.find((step: { id?: string }) => step.id === 'current-draft')
+    const sha = 'a'.repeat(40)
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-draft-'))
+    roots.push(root)
+    const output = path.join(root, 'output')
+    const check = (tagSha: string) =>
+      spawnSync(
+        'bash',
+        [
+          '-eo',
+          'pipefail',
+          '-c',
+          `
+      gh() {
+        case "$*" in
+          *releases*) echo '[[{"id":42,"draft":true,"tag_name":"v1.2.0"}]]' ;;
+          *) echo "$RELEASE_SHA" ;;
+        esac
+      }
+      git() { echo "$TAG_SHA"; }
+      python() { test "$2" = check-build; }
+      ${gate.run.replace('${{ inputs.platform }}', 'all')}`
+        ],
+        {
+          env: {
+            ...process.env,
+            SOURCE_RUN_ID: '200',
+            TAG_SHA: tagSha,
+            RELEASE_SHA: sha,
+            TAG: 'v1.2.0',
+            GITHUB_OUTPUT: output
+          },
+          encoding: 'utf8'
+        }
+      )
+    expect(check(sha).status).toBe(0)
+    expect(fs.readFileSync(output, 'utf8').trim()).toBe('id=42')
+    expect(check('b'.repeat(40)).status).not.toBe(0)
+    expect(check('').status).not.toBe(0)
+  })
+
   it('accepts the release-notes publication script as valid shell syntax', () => {
     const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'release.yml'), 'utf8'))
     const notesStep = workflow.jobs['finalize-build'].steps.find(
@@ -1360,7 +1503,9 @@ describe('release workflow gates', () => {
 
     expect(workflow).not.toHaveProperty('concurrency')
     expect(workflow.jobs.approve.needs).toContain('finalize-build')
-    expect(workflow.jobs.approve.if).toBe("inputs.platform == 'all'")
+    expect(workflow.jobs.approve.if).toContain("inputs.platform == 'all'")
+    expect(workflow.jobs.approve.if).toContain("needs.finalize-build.result == 'success'")
+    expect(workflow.jobs.publish.if).toContain("needs.approve.result == 'success'")
     expect(workflow.jobs.approve.environment).toBe('release')
     expect(workflow.jobs.publish.needs).toContain('approve')
     expect(publishStep.env.RELEASE_JOB_RESULTS).toBe('${{ toJSON(needs) }}')
@@ -1909,7 +2054,7 @@ describe('release workflow gates', () => {
     expect(previewCacheLabel?.name).toContain('restore-key-hit')
     expect(previewCacheLabel?.name).toContain('miss')
     expect(previewInstall?.run).toContain('pnpm install --frozen-lockfile --ignore-scripts')
-    expect(previewInstall?.run).toContain('@cherrystudio/agent-behavior...')
+    expect(previewInstall?.run).toContain('@cherrystudio/agent-runtime-pi-durable...')
     const selectTargets = previewWorkflow.jobs.resolve.steps.find(
       (step: { name?: string }) => step.name === 'Select preview targets'
     )

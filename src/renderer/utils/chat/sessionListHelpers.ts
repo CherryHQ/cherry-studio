@@ -15,15 +15,27 @@ import {
   type ResourceListTimeBucket,
   withResourceListGroupIdPrefix
 } from '@renderer/utils/chat/resourceListBase'
+import type { TopicStatusSnapshotEntry } from '@shared/ai/transport'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
-import type { AgentSessionDisplayMode as PreferenceAgentSessionDisplayMode } from '@shared/data/preference/preferenceTypes'
+import type {
+  AgentSessionDisplayMode as PreferenceAgentSessionDisplayMode,
+  AgentSessionFilter
+} from '@shared/data/preference/preferenceTypes'
 import type { ConversationListSort } from '@shared/data/types/conversationList'
 
 import { compareConversationListItems } from './conversationListSort'
 
 export type AgentSessionDisplayMode = PreferenceAgentSessionDisplayMode
+export type AgentSessionStatusBucket = 'needs-you' | 'active' | 'done'
+
+export type SessionStatusStreamState = {
+  readonly isAwaitingApproval: boolean
+  readonly isPending: boolean
+  readonly isStreaming?: boolean
+  readonly status: TopicStatusSnapshotEntry['status']
+}
 
 export type SessionDisplayAgent = {
   type?: string
@@ -41,6 +53,7 @@ export type SessionDisplayGroupLabels = {
   workdir: {
     none: string
   }
+  status?: Record<AgentSessionStatusBucket, string>
 }
 
 export type SessionDisplayGroupOptions = {
@@ -50,6 +63,7 @@ export type SessionDisplayGroupOptions = {
   mode: AgentSessionDisplayMode
   now?: Parameters<typeof getResourceTimeBucket>[1]
   pinnedAsSection?: boolean
+  streamStateBySessionId?: ReadonlyMap<string, SessionStatusStreamState>
   workdirDisplay?: SessionWorkdirDisplayMaps
 }
 
@@ -60,6 +74,7 @@ export type SessionDisplaySortOptions = {
   customGroupRankById?: ReadonlyMap<string, number>
   mode: AgentSessionDisplayMode
   now?: Parameters<typeof getResourceTimeBucket>[1]
+  streamStateBySessionId?: ReadonlyMap<string, SessionStatusStreamState>
   workdirDisplay?: Pick<SessionWorkdirDisplayMaps, 'groupIdByPath' | 'groupIdByWorkspaceId' | 'rankByGroupId'>
 }
 
@@ -87,6 +102,12 @@ const SESSION_TIME_BUCKET_RANK: Record<ResourceListTimeBucket, number> = {
   earlier: 4
 }
 
+const SESSION_STATUS_BUCKET_RANK: Record<AgentSessionStatusBucket, number> = {
+  'needs-you': 1,
+  active: 2,
+  done: 3
+}
+
 export const SESSION_PINNED_GROUP_ID = 'session:pinned'
 export const SESSION_PINNED_SECTION_ID = 'session:section:pinned'
 export const SESSION_CUSTOM_SECTION_ID = 'session:section:custom'
@@ -96,6 +117,32 @@ export const SESSION_NO_PROJECT_GROUP_ID = 'session:no-project'
 export const SESSION_NO_PROJECT_SECTION_ID = 'session:section:no-project'
 export const SESSION_UNKNOWN_AGENT_GROUP_ID = 'session:agent:unknown'
 export const SESSION_NO_WORKDIR_GROUP_ID = 'session:workdir:none'
+export const SESSION_STATUS_NEEDS_YOU_GROUP_ID = 'session:status:needs-you'
+export const SESSION_STATUS_ACTIVE_GROUP_ID = 'session:status:active'
+export const SESSION_STATUS_DONE_GROUP_ID = 'session:status:done'
+
+const SESSION_STATUS_GROUP_IDS: Record<AgentSessionStatusBucket, string> = {
+  'needs-you': SESSION_STATUS_NEEDS_YOU_GROUP_ID,
+  active: SESSION_STATUS_ACTIVE_GROUP_ID,
+  done: SESSION_STATUS_DONE_GROUP_ID
+}
+
+/**
+ * Classifies a session into Needs you / Active / Done.
+ * Approval beats live execution; live execution beats explicit completion so a running session
+ * never hides inside Done; explicit completion beats historical errors so users can dismiss them.
+ */
+export function resolveAgentSessionStatusBucket(
+  session: Pick<AgentSessionEntity, 'completedAt'>,
+  streamState?: SessionStatusStreamState
+): AgentSessionStatusBucket {
+  if (streamState?.isAwaitingApproval) return 'needs-you'
+  const isLiveStream = streamState?.isStreaming ?? Boolean(streamState?.isPending && !streamState?.isAwaitingApproval)
+  if (isLiveStream) return 'active'
+  if (session.completedAt != null) return 'done'
+  if (streamState?.status === 'error') return 'needs-you'
+  return 'active'
+}
 
 const SESSION_CUSTOM_GROUP_ID_PREFIX = 'session:custom:'
 const SESSION_AGENT_GROUP_ID_PREFIX = 'session:agent:'
@@ -296,9 +343,10 @@ export function createSessionDisplayGroupResolver<T extends SessionListItem>({
   mode,
   now,
   pinnedAsSection = false,
+  streamStateBySessionId,
   workdirDisplay
 }: SessionDisplayGroupOptions): ResourceListGroupResolver<T> {
-  const pinnedGroupLabel = mode === 'time' || !pinnedAsSection ? labels.pinned : ''
+  const pinnedGroupLabel = mode === 'time' || mode === 'status' || !pinnedAsSection ? labels.pinned : ''
   const pinnedResolver = createPinnedGroupResolver<T>({
     isPinned: (session) => session.pinned === true,
     group: {
@@ -310,6 +358,21 @@ export function createSessionDisplayGroupResolver<T extends SessionListItem>({
     if (!session.groupId) return null
     const group = customGroupById?.get(session.groupId)
     return group ? { id: getSessionCustomGroupId(group.id), label: group.name } : null
+  }
+
+  if (mode === 'status') {
+    const statusLabels = labels.status ?? {
+      'needs-you': 'Needs you',
+      active: 'Active',
+      done: 'Done'
+    }
+    return composeResourceListGroupResolvers(pinnedResolver, customGroupResolver, (session) => {
+      const bucket = resolveAgentSessionStatusBucket(session, streamStateBySessionId?.get(session.id))
+      return {
+        id: SESSION_STATUS_GROUP_IDS[bucket],
+        label: statusLabels[bucket]
+      }
+    })
   }
 
   if (mode === 'time') {
@@ -402,6 +465,16 @@ export function sortSessionsForDisplayGroups<T extends SessionListItem>(
         return { session, index, rank: 1 + customRank, inCustomGroup: true }
       }
 
+      if (options.mode === 'status') {
+        const bucket = resolveAgentSessionStatusBucket(session, options.streamStateBySessionId?.get(session.id))
+        return {
+          session,
+          index,
+          rank: 1 + customGroupCount + SESSION_STATUS_BUCKET_RANK[bucket],
+          inCustomGroup: false
+        }
+      }
+
       if (options.mode === 'time') {
         return {
           session,
@@ -439,7 +512,7 @@ export function sortSessionsForDisplayGroups<T extends SessionListItem>(
       }
       const withinDelta = compare
         ? compare(a.session, b.session)
-        : options.mode === 'time'
+        : options.mode === 'time' || options.mode === 'status'
           ? compareResourceRecency<T>((session) => session.lastActivityAt)(a.session, b.session)
           : compareResourceOrderKey(a.session.orderKey, b.session.orderKey)
       return withinDelta || a.index - b.index
@@ -447,7 +520,28 @@ export function sortSessionsForDisplayGroups<T extends SessionListItem>(
     .map(({ session }) => session)
 }
 
+export function hasSessionStatusFilter(hidden: readonly AgentSessionFilter[] = []) {
+  return hidden.some((key) => key === 'active' || key === 'needs-you' || key === 'done')
+}
+
+export function filterSessionList<T extends SessionListItem>(
+  items: readonly T[],
+  hidden: readonly AgentSessionFilter[] = [],
+  streamStates?: ReadonlyMap<string, SessionStatusStreamState>
+): readonly T[] {
+  if (!hidden.length) return items
+  return items.filter((session) => {
+    const source = session.linkedSource ?? (session.importMetadata ? 'imported' : 'ordinary')
+    return (
+      !hidden.includes(source) &&
+      !hidden.includes(session.workspace.type) &&
+      !hidden.includes(resolveAgentSessionStatusBucket(session, streamStates?.get(session.id)))
+    )
+  })
+}
+
 export type SessionListViewOptions = {
+  hiddenFilters?: readonly AgentSessionFilter[]
   sort?: ConversationListSort
   sortLocale?: string
   agentById: ReadonlyMap<string, SessionDisplayAgent>
@@ -456,6 +550,7 @@ export type SessionListViewOptions = {
   labels: SessionDisplayGroupLabels
   mode: AgentSessionDisplayMode
   now: SessionDisplaySortOptions['now']
+  streamStateBySessionId?: ReadonlyMap<string, SessionStatusStreamState>
   /** `undefined` lists every agent; `null` lists nothing until an agent is chosen. */
   visibleAgentId: string | null | undefined
   workspaces: readonly WorkspaceDisplaySource[]
@@ -475,11 +570,13 @@ export function deriveSessionListView<T extends SessionListItem>(
     agentById,
     agentRankById,
     customGroups = [],
+    hiddenFilters = [],
     labels,
     mode,
     now,
     sort,
     sortLocale,
+    streamStateBySessionId,
     visibleAgentId,
     workspaces
   }: SessionListViewOptions,
@@ -487,14 +584,16 @@ export function deriveSessionListView<T extends SessionListItem>(
 ) {
   const customGroupById = new Map(customGroups.map((group) => [group.id, group] as const))
   const customGroupRankById = new Map(customGroups.map((group, index) => [group.id, index] as const))
-  const workdirDisplay = createSessionWorkdirDisplayMaps(items, workspaces)
-  const sorted = sortSessionsForDisplayGroups(items, {
+  const matching = filterSessionList(items, hiddenFilters, streamStateBySessionId)
+  const workdirDisplay = createSessionWorkdirDisplayMaps(matching, workspaces)
+  const sorted = sortSessionsForDisplayGroups(matching, {
     agentRankById,
     customGroupRankById,
     mode,
     now,
     sort,
     sortLocale,
+    streamStateBySessionId,
     workdirDisplay
   })
   const provisionalVisibleItems =
@@ -511,7 +610,8 @@ export function deriveSessionListView<T extends SessionListItem>(
     labels,
     mode,
     now,
-    pinnedAsSection: mode !== 'time' && (mode !== 'agent' || hasAgentSection),
+    pinnedAsSection: mode !== 'time' && mode !== 'status' && (mode !== 'agent' || hasAgentSection),
+    streamStateBySessionId,
     workdirDisplay
   })
   const ordered = optimisticMove
@@ -569,7 +669,7 @@ export function canDropSessionItemInDisplayGroup({
   if (isSessionCustomGroupId(sourceGroupId) || isSessionCustomGroupId(targetGroupId)) {
     return true
   }
-  return (manualOrder || mode !== 'time') && sourceGroupId === targetGroupId
+  return (manualOrder || (mode !== 'time' && mode !== 'status')) && sourceGroupId === targetGroupId
 }
 
 export function applyOptimisticSessionDisplayMove<T extends SessionListItem>(

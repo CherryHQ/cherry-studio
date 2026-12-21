@@ -22,10 +22,12 @@ import {
   isGlobalSearchSelectionForTab
 } from '@renderer/components/GlobalSearch/globalSearchSelectionEvents'
 import HistoryRecordsView from '@renderer/components/history/HistoryRecordsView'
+import { ConversationResourceView } from '@renderer/components/resourceCatalog/conversation'
 import { usePersistCache } from '@renderer/data/hooks/useCache'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { resolveTemplate } from '@renderer/data/utils/dataApiPath'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { useAgentSessionStreamStatuses } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { useActiveSession, useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useAgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useCloseConversationTabs, useCurrentTab, useCurrentTabId, useTabs } from '@renderer/hooks/tab'
@@ -35,11 +37,11 @@ import { useConversationCenterSurface } from '@renderer/hooks/useConversationCen
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
-import { openRoute } from '@renderer/services/mainWindowNavigation'
 import type { ResourceListRevealPayload } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
+import { filterSessionList, hasSessionStatusFilter } from '@renderer/utils/chat/sessionListHelpers'
 import { formatErrorMessage, formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { isEmoji } from '@renderer/utils/naming'
 import { getDefaultRouteTitle } from '@renderer/utils/routeTitle'
@@ -82,9 +84,8 @@ import { useAgentConversationBootstrap } from './useAgentConversationBootstrap'
 
 const logger = loggerService.withContext('AgentPage')
 const agentsRouteApi = getRouteApi('/app/agents')
-// Agents are managed from Extensions, so the center surface only hosts history records.
-const AGENT_CONVERSATION_RESOURCE_KINDS: readonly never[] = []
-const openAgentsManagement = () => openRoute('/app/marketplace/agents')
+type AgentConversationResourceKind = 'agent'
+const AGENT_CONVERSATION_RESOURCE_KINDS = ['agent'] as const satisfies readonly AgentConversationResourceKind[]
 
 function isUserWorkspaceSession(session: AgentSessionEntity | null | undefined): boolean {
   return !!session?.workspaceId && session.workspace?.type !== 'system'
@@ -354,15 +355,40 @@ const AgentPage = () => {
   }, [missingAgentSelection, visibleSession?.id])
   const conversationResourcesEnabled = !isWindowFrame
   const {
+    activeResourceKind,
     closeSurface,
     historyActive: historyRecordsActive,
-    toggleHistory: toggleHistoryRecords
-  } = useConversationCenterSurface<never>({
+    toggleHistory: toggleHistoryRecords,
+    toggleResource
+  } = useConversationCenterSurface<AgentConversationResourceKind>({
     conversationKey: resourceConversationKey,
     disabled: !conversationResourcesEnabled,
     resourceKinds: AGENT_CONVERSATION_RESOURCE_KINDS
   })
-  const onManageAgents = conversationResourcesEnabled ? openAgentsManagement : undefined
+  const toggleAgentResourceView = useCallback(() => toggleResource('agent'), [toggleResource])
+  const manageAgentsActive = activeResourceKind === 'agent'
+  const onManageAgents = conversationResourcesEnabled ? toggleAgentResourceView : undefined
+  // A restored management tab must open against the final conversation key or loading clears it.
+  const restoreManagement = useRef(currentTab?.metadata?.manageAgentsPending === true)
+  const managementReady = routeSessionId
+    ? visibleSession?.id === routeSessionId
+    : agents.length > 0 || missingAgentSelection
+  useEffect(() => {
+    if (!restoreManagement.current || !managementReady || !currentTab || !conversationResourcesEnabled) return
+    restoreManagement.current = false
+    const metadata = { ...currentTab.metadata }
+    delete metadata.manageAgentsPending
+    updateTab(currentTab.id, { metadata })
+    if (!manageAgentsActive) toggleAgentResourceView()
+  }, [
+    conversationResourcesEnabled,
+    currentTab,
+    manageAgentsActive,
+    managementReady,
+    toggleAgentResourceView,
+    updateTab
+  ])
+
   // All non-dormant tabs mount at once (Activity keep-alive), so each agent tab runs its
   // own AgentPage.
   const clearSessionRevealRequestAfterPaint = useCallback((requestId: number) => {
@@ -666,6 +692,11 @@ const AgentPage = () => {
       }
     },
     [activateSession, pendingSessionDefaults, resolveEmptySession, t]
+  )
+
+  const handleOpenAgentChatFromLibrary = useCallback(
+    (agentId: string) => void handleAgentConversationSelect(agentId),
+    [handleAgentConversationSelect]
   )
 
   const requestSessionNavigation = useCallback(
@@ -1009,11 +1040,24 @@ const AgentPage = () => {
 
   // Classic layout = entity rail + right session panel; modern layout = one left navigation panel (AgentSidePanel).
   const activeResourceAgentId = visibleSession?.agentId ?? null
+  const [panelFilters] = usePreference('agent.session.panel_hidden_filters')
+  const panelSessions = useMemo(
+    () =>
+      isClassicSessionLayout && sessionListPosition === 'right' && activeResourceAgentId
+        ? agentSessions.filter((session) => session.agentId === activeResourceAgentId)
+        : [],
+    [activeResourceAgentId, agentSessions, isClassicSessionLayout, sessionListPosition]
+  )
+  const panelStatusIds = useMemo(
+    () => (hasSessionStatusFilter(panelFilters) ? panelSessions.map((session) => session.id) : []),
+    [panelFilters, panelSessions]
+  )
+  const panelStatuses = useAgentSessionStreamStatuses(panelStatusIds)
   const sessionResourcePaneCount: ResourcePaneCountButtonProps | undefined =
     isClassicSessionLayout && sessionListPosition === 'right' && activeResourceAgentId
       ? {
           label: t('agent.session.list.title'),
-          count: agentSessions.filter((session) => session.agentId === activeResourceAgentId).length
+          count: filterSessionList(panelSessions, panelFilters, panelStatuses).length
         }
       : undefined
   const setSessionListPosition = useCallback(
@@ -1069,6 +1113,7 @@ const AgentPage = () => {
         }}
         onCreateSession={handleCreateSessionForAgent}
         onShowMissingAgentSelection={showMissingAgentSelection}
+        manageAgentsActive={manageAgentsActive}
         onManageAgents={onManageAgents}
         onActiveAgentDeleted={handleActiveAgentDeleted}
       />
@@ -1088,6 +1133,7 @@ const AgentPage = () => {
         onShowMissingAgentSelection={showMissingAgentSelection}
         onSetPanePosition={isWindowFrame ? undefined : setSessionListPosition}
         panePosition="left"
+        manageAgentsActive={manageAgentsActive}
         onManageAgents={onManageAgents}
         onLocalPermanentDeletePendingChange={onLocalPermanentDeletePendingChange}
         setActiveSessionId={setActiveSessionAndClearTransient}
@@ -1118,6 +1164,23 @@ const AgentPage = () => {
           )
         }
       : null
+  const resourceCenter = useMemo(
+    () =>
+      activeResourceKind
+        ? {
+            className: 'relative bg-transparent',
+            hideLeftPane: true,
+            content: (
+              <ConversationResourceView
+                kind={activeResourceKind}
+                onOpenAgentChat={handleOpenAgentChatFromLibrary}
+                toolbarLeading={<ConversationBackButton onClick={closeSurface} />}
+              />
+            )
+          }
+        : null,
+    [activeResourceKind, closeSurface, handleOpenAgentChatFromLibrary]
+  )
   const historyRecordsCenter = historyRecordsActive
     ? {
         className: 'relative bg-transparent',
@@ -1136,6 +1199,7 @@ const AgentPage = () => {
         )
       }
     : null
+  const centerSurface = historyRecordsCenter ?? resourceCenter
 
   return (
     <>
@@ -1151,7 +1215,7 @@ const AgentPage = () => {
       <Container>
         <div className="flex min-w-0 flex-1 shrink flex-row overflow-hidden">
           <AgentChat
-            centerSurface={historyRecordsCenter}
+            centerSurface={centerSurface}
             conversationBootstrap={conversationBootstrap}
             pane={pane}
             paneOpen={shellPaneOpen}

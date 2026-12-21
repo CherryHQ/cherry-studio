@@ -30,7 +30,9 @@ const ROUTE_LABELS: Record<string, { icon: string; labelKey: string }> = {
   '/app/local-agents': { icon: '💻', labelKey: 'local_agents.title' },
   '/app/code': { icon: '💻', labelKey: 'title.code' },
   '/app/api-gateway': { icon: '🌐', labelKey: 'apiGateway.title' },
+  '/app/phone-remote': { icon: '📱', labelKey: 'deviceConnections.title' },
   '/app/usage': { icon: '📊', labelKey: 'settings.usage.title' },
+  '/app/archive': { icon: '🗄️', labelKey: 'settings.data.trash.title' },
   '/app/launchpad': { icon: '🚀', labelKey: 'title.launchpad' },
   '/app/agents': { icon: '🤖', labelKey: 'agent.sidebar_title' },
   '/app/marketplace': { icon: '🧩', labelKey: 'extensions.title' },
@@ -110,6 +112,52 @@ function getRouteInfo(path: string) {
   return { icon: '📍', labelKey: 'common.open' }
 }
 
+function splitPathAndSearch(value: string) {
+  const index = value.indexOf('?')
+  return index === -1
+    ? { pathname: value, search: undefined }
+    : { pathname: value.slice(0, index), search: value.slice(index + 1) }
+}
+
+function decodeSegment(segment: string) {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
+
+function areSameRoutePathnames(a: string, b: string) {
+  if (a === b) return true
+
+  // Decode after splitting so an encoded slash stays within its segment.
+  const left = a.split('/')
+  const right = b.split('/')
+  return left.length === right.length && left.every((segment, i) => decodeSegment(segment) === decodeSegment(right[i]))
+}
+
+function canonicalizeSearch(search: string | undefined, query?: Record<string, string>) {
+  // Match Link's last-value-wins behavior for repeated keys.
+  const values = new Map(new URLSearchParams(search))
+  for (const [key, value] of Object.entries(query ?? {})) {
+    if (typeof value === 'string') values.set(key, value)
+  }
+  const params = new URLSearchParams([...values])
+  params.sort()
+  return params.toString()
+}
+
+function isDestinationLabel(text: string, basePath: string, query?: Record<string, string>) {
+  if (!basePath) return false
+
+  const label = splitPathAndSearch(text)
+  const target = splitPathAndSearch(basePath)
+  if (!areSameRoutePathnames(label.pathname, target.pathname)) return false
+  if (label.search === undefined) return true
+
+  return canonicalizeSearch(label.search) === canonicalizeSearch(target.search, query)
+}
+
 /**
  * Inline navigate button rendered directly in message content.
  * Not a Collapse item — rendered as a simple clickable button.
@@ -127,26 +175,11 @@ export function NavigateToolInline({
   const basePath = typedInput?.path ?? ''
   const queryObj = typedInput?.query
 
-  // Build full path with query params
-  let fullPath = basePath
-  if (queryObj && typeof queryObj === 'object' && Object.keys(queryObj).length > 0) {
-    const params = new URLSearchParams()
-    for (const [key, value] of Object.entries(queryObj)) {
-      if (typeof value === 'string') {
-        params.set(key, value)
-      }
-    }
-    const qs = params.toString()
-    if (qs) {
-      fullPath = `${basePath}?${qs}`
-    }
-  }
-
-  const routeInfo = getRouteInfo(fullPath)
+  const routeInfo = getRouteInfo(basePath)
   const { t } = useTranslation()
 
   const text = getNodeText(children).trim()
-  const label = text && text !== basePath && text !== fullPath ? children : t(routeInfo.labelKey)
+  const label = text && !isDestinationLabel(text, basePath, queryObj) ? children : t(routeInfo.labelKey)
 
   const outputText =
     output && typeof output === 'string'

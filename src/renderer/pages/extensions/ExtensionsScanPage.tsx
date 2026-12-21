@@ -1,4 +1,4 @@
-import { Blocks, Bot, Check, Code2, Import, Loader2, RefreshCw, Terminal, Wind } from 'lucide-react'
+import { Blocks, Bot, Code2, Import, Loader2, RefreshCw, Terminal, ToolCase, Wind } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -19,21 +19,21 @@ import { Anthropic } from '@cherrystudio/ui/icons/providers'
 import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
-import {
-  ExtensionsRowAction,
-  extensionsListGridClassName,
-  extensionsPillTabClassName,
-  extensionsPillTabsListClassName
-} from '@renderer/components/extensions/ExtensionsList'
-import { McpServerIcon } from '@renderer/components/extensions/McpServerIcon'
 import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
 import { CliIcon } from '@renderer/components/icons/CliIcon'
-import { SettingRowTitle, SettingsContentBody, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { McpLogo } from '@renderer/components/icons/SvgIcon'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
+import {
+  SettingDivider,
+  SettingGroup,
+  SettingRow,
+  SettingsContentBody,
+  SettingsPageHeader
+} from '@renderer/components/SettingsPrimitives'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useInvalidateSkills, useSystemSkills } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import { getMonogram } from '@renderer/utils/monogram'
 import { cn } from '@renderer/utils/style'
 import type { LocalMcpCandidate } from '@shared/ipc/schemas/mcp'
 import type { LocalPluginCandidate, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
@@ -60,6 +60,8 @@ const SOURCE_CLI_ICON_IDS: Record<string, string> = {
   'Kimi Code': CodeCli.KIMI_CODE
 }
 
+const countBadgeClassName =
+  'border-0 bg-secondary px-1.5 py-0 text-[11px] font-normal text-muted-foreground tabular-nums'
 const neutralBadgeClassName = 'shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground'
 
 function renderSourceGlyph(sourceName: string): ReactNode {
@@ -135,14 +137,6 @@ function SourceToolBadges({ sources }: { sources: readonly string[] }) {
   )
 }
 
-function ScanCategoryList({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div role="list" aria-label={title} className={extensionsListGridClassName}>
-      {children}
-    </div>
-  )
-}
-
 interface ScanCandidateRowProps {
   icon: ReactNode
   title: string
@@ -151,8 +145,6 @@ interface ScanCandidateRowProps {
   description?: string
   detailPath?: string
   warningNote?: string
-  /** Shows a faint check instead of the import action. */
-  imported?: boolean
   statusBadge?: string | null
   importing: boolean
   disabled?: boolean
@@ -168,52 +160,61 @@ function ScanCandidateRow({
   description,
   detailPath,
   warningNote,
-  imported = false,
   statusBadge,
   importing,
   disabled,
   importLabel,
   onImport
 }: ScanCandidateRowProps) {
-  const { t } = useTranslation()
   return (
-    <div
-      role="listitem"
-      className="group -mx-3 flex min-w-0 items-center gap-4 rounded-[14px] px-3 py-2.5 transition-colors hover:bg-accent">
-      <div className="flex min-w-0 flex-1 items-start gap-3">
-        <div className="mt-0.5 shrink-0">{icon}</div>
+    <div role="listitem">
+      <SettingRow className="flex-nowrap gap-3 py-1">
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background text-muted-foreground">
+          {icon}
+        </div>
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <SettingRowTitle className="truncate font-medium">{title}</SettingRowTitle>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Tooltip className="whitespace-pre-line" title={detailPath ? title + '\n' + detailPath : title} asChild>
+              <h4 tabIndex={0} className="min-w-0 truncate text-sm leading-5 font-medium text-foreground">
+                {title}
+              </h4>
+            </Tooltip>
             {metaBadge}
             <SourceToolBadges sources={sources} />
           </div>
-          {description && <p className="mt-0.5 truncate text-xs text-muted-foreground">{description}</p>}
-          {detailPath && <p className="mt-0.5 truncate font-mono text-[11px] text-foreground-tertiary">{detailPath}</p>}
+          {description && (
+            <Tooltip title={description} delay={1000} asChild>
+              <p tabIndex={0} className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">
+                {description}
+              </p>
+            </Tooltip>
+          )}
           {warningNote && <p className="mt-0.5 text-xs text-warning">{warningNote}</p>}
         </div>
-      </div>
 
-      {imported ? (
-        <Tooltip content={t('library.system_skill.imported')} asChild>
-          <span
-            role="img"
-            aria-label={t('library.system_skill.imported')}
-            className="flex size-7 shrink-0 items-center justify-center text-foreground/25 transition-colors group-hover:text-foreground/60">
-            <Check className="size-4" aria-hidden />
-          </span>
-        </Tooltip>
-      ) : statusBadge ? (
-        <Badge
-          variant="secondary"
-          className="shrink-0 border-0 bg-secondary px-2 py-0.5 text-xs font-normal text-muted-foreground">
-          {statusBadge}
-        </Badge>
-      ) : (
-        <ExtensionsRowAction label={importLabel} disabled={importing || disabled} onClick={onImport}>
-          {importing ? <Loader2 className="animate-spin" aria-hidden /> : <Import aria-hidden />}
-        </ExtensionsRowAction>
-      )}
+        {statusBadge ? (
+          <Badge
+            variant="secondary"
+            className="shrink-0 border-0 bg-secondary px-2 py-0.5 text-xs font-normal text-muted-foreground">
+            {statusBadge}
+          </Badge>
+        ) : (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={importing || disabled}
+            className="h-8 shrink-0 gap-1.5"
+            onClick={onImport}>
+            {importing ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            ) : (
+              <Import className="size-3.5" aria-hidden />
+            )}
+            <span>{importLabel}</span>
+          </Button>
+        )}
+      </SettingRow>
+      <SettingDivider className={settingsFlatDividerClassName} />
     </div>
   )
 }
@@ -472,18 +473,20 @@ export function ExtensionsScanPage() {
       innerClassName="flex min-h-0 flex-1 flex-col">
       <SettingsPageHeader
         title={t('extensions.sources.scan_local_button')}
-        description={t('extensions.scan.description')}
-        className="mb-3"
+        help={t('extensions.scan.description')}
+        className="mb-3 shrink-0 items-center justify-start gap-x-1.5"
         action={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={isRefreshing}
-            className="h-8 gap-1.5"
-            onClick={() => void handleRefresh()}>
-            <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} aria-hidden />
-            <span>{t('common.refresh')}</span>
-          </Button>
+          <Tooltip title={t('common.refresh')} asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('common.refresh')}
+              disabled={isRefreshing}
+              className="size-8 text-muted-foreground"
+              onClick={() => void handleRefresh()}>
+              <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} aria-hidden />
+            </Button>
+          </Tooltip>
         }
       />
 
@@ -498,19 +501,21 @@ export function ExtensionsScanPage() {
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as ScanCategoryTab)}
         className="min-h-0 flex-1 gap-0">
-        <TabsList className={cn(extensionsPillTabsListClassName, 'mx-4 mb-3')}>
-          {tabs.map((tab) => (
-            <TabsTrigger key={tab.key} value={tab.key} className={cn(extensionsPillTabClassName, 'gap-1.5')}>
-              <span>{tab.label}</span>
-              <span className="text-foreground-tertiary tabular-nums">{tab.count}</span>
-            </TabsTrigger>
-          ))}
-        </TabsList>
-
-        <TabsContent value={activeTab} className="mt-0 flex min-h-0 flex-col">
-          <ScrollArea
-            className="-mt-[3px] min-h-0 flex-1"
-            contentProps={{ className: '@container px-4 pt-[3px] pb-4' }}>
+        <div className="flex min-w-0 shrink-0 flex-col px-4">
+          <TabsList className="shrink-0" aria-label={t('extensions.sources.scan_local_button')}>
+            {tabs.map(({ key, label, count }) => (
+              <TabsTrigger key={key} value={key} className="gap-1.5">
+                <span>{label}</span>
+                <Badge variant="secondary" className={countBadgeClassName}>
+                  {count}
+                </Badge>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <SettingDivider className={cn(settingsFlatDividerClassName, 'mt-0')} />
+        </div>
+        <TabsContent value={activeTab} className="flex min-h-0 flex-col">
+          <ScrollArea key={activeTab} className="min-h-0 flex-1" contentProps={{ className: 'px-4 pb-4' }}>
             {active.loading && active.count === 0 ? (
               <div className="flex flex-col gap-3">
                 <Skeleton className="h-14 w-full rounded-xl" />
@@ -523,81 +528,81 @@ export function ExtensionsScanPage() {
                 description={t('extensions.scan.empty_description')}
                 className="min-h-64"
               />
-            ) : activeTab === 'plugins' ? (
-              <ScanCategoryList title={t('settings.plugins.title')}>
-                {plugins.map((plugin) => (
-                  <ScanCandidateRow
-                    key={plugin.id}
-                    icon={
-                      <div className="flex size-10 items-center justify-center rounded-xl border border-border-subtle bg-background text-muted-foreground">
-                        <Blocks className="size-5" aria-hidden />
-                      </div>
-                    }
-                    title={plugin.name}
-                    metaBadge={
-                      plugin.version && plugin.version !== '0.0.0' ? (
-                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{plugin.version}</span>
-                      ) : null
-                    }
-                    sources={plugin.placements.map((placement) => placement.sourceName)}
-                    description={plugin.description}
-                    detailPath={plugin.directoryPath}
-                    imported={plugin.status === 'installed'}
-                    importing={importingPluginId === plugin.id}
-                    disabled={importingPluginId !== null || pendingPluginReview !== null || confirmingPluginReview}
-                    importLabel={t('library.system_skill.import')}
-                    onImport={() => void handleImportPlugin(plugin)}
-                  />
-                ))}
-              </ScanCategoryList>
-            ) : activeTab === 'skills' ? (
-              <ScanCategoryList title={t('settings.skills.title')}>
-                {skills.map((skill) => {
-                  return (
-                    <ScanCandidateRow
-                      key={skill.id}
-                      icon={
-                        <div className="flex size-10 items-center justify-center rounded-xl border border-border-subtle bg-background text-base font-medium text-muted-foreground">
-                          {getMonogram(skill.name)}
-                        </div>
-                      }
-                      title={skill.name}
-                      sources={skill.placements.map((placement) => placement.sourceName)}
-                      description={skill.description}
-                      detailPath={skill.directoryPath}
-                      imported={skill.status !== 'available' && skill.status !== 'conflict'}
-                      statusBadge={skill.status === 'conflict' ? t('library.system_skill.conflict') : null}
-                      importing={importingSkillIds.has(skill.id)}
-                      importLabel={t('library.system_skill.import')}
-                      onImport={() => void handleImportSkill(skill)}
-                    />
-                  )
-                })}
-              </ScanCategoryList>
             ) : (
-              <ScanCategoryList title={t('settings.mcp.shortTitle')}>
-                {mcpCandidates.map((candidate) => (
-                  <ScanCandidateRow
-                    key={candidate.id}
-                    icon={<McpServerIcon server={{ name: candidate.name }} />}
-                    title={candidate.name}
-                    sources={candidate.placements.map((placement) => placement.sourceName)}
-                    description={formatMcpSummary(candidate)}
-                    detailPath={candidate.placements[0]?.configPath}
-                    warningNote={
-                      candidate.manualAuthEnvVars?.length
-                        ? t('extensions.scan.manual_auth_required', {
-                            envVars: candidate.manualAuthEnvVars.join(', ')
-                          })
-                        : undefined
-                    }
-                    imported={candidate.status === 'installed'}
-                    importing={importingMcpIds.has(candidate.id)}
-                    importLabel={t('library.system_skill.import')}
-                    onImport={() => void handleImportMcp(candidate)}
-                  />
-                ))}
-              </ScanCategoryList>
+              <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'px-0')}>
+                <div role="list" aria-label={active.label}>
+                  {activeTab === 'plugins' &&
+                    plugins.map((plugin) => (
+                      <ScanCandidateRow
+                        key={plugin.id}
+                        icon={<Blocks className="size-4" strokeWidth={1.5} aria-hidden />}
+                        title={plugin.name}
+                        metaBadge={
+                          plugin.version && plugin.version !== '0.0.0' ? (
+                            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                              {plugin.version}
+                            </span>
+                          ) : null
+                        }
+                        sources={plugin.placements.map((placement) => placement.sourceName)}
+                        description={plugin.description}
+                        detailPath={plugin.directoryPath}
+                        statusBadge={plugin.status === 'installed' ? t('library.system_skill.imported') : null}
+                        importing={importingPluginId === plugin.id}
+                        disabled={importingPluginId !== null || pendingPluginReview !== null || confirmingPluginReview}
+                        importLabel={t('library.system_skill.import')}
+                        onImport={() => void handleImportPlugin(plugin)}
+                      />
+                    ))}
+
+                  {activeTab === 'skills' &&
+                    skills.map((skill) => {
+                      const statusLabel =
+                        skill.status === 'conflict'
+                          ? t('library.system_skill.conflict')
+                          : skill.status !== 'available'
+                            ? t('library.system_skill.imported')
+                            : null
+                      return (
+                        <ScanCandidateRow
+                          key={skill.id}
+                          icon={<ToolCase className="size-4" strokeWidth={1.5} aria-hidden />}
+                          title={skill.name}
+                          sources={skill.placements.map((placement) => placement.sourceName)}
+                          description={skill.description}
+                          detailPath={skill.directoryPath}
+                          statusBadge={statusLabel}
+                          importing={importingSkillIds.has(skill.id)}
+                          importLabel={t('library.system_skill.import')}
+                          onImport={() => void handleImportSkill(skill)}
+                        />
+                      )
+                    })}
+
+                  {activeTab === 'mcp' &&
+                    mcpCandidates.map((candidate) => (
+                      <ScanCandidateRow
+                        key={candidate.id}
+                        icon={<McpLogo className="size-4" aria-hidden />}
+                        title={candidate.name}
+                        sources={candidate.placements.map((placement) => placement.sourceName)}
+                        description={formatMcpSummary(candidate)}
+                        detailPath={candidate.placements[0]?.configPath}
+                        warningNote={
+                          candidate.manualAuthEnvVars?.length
+                            ? t('extensions.scan.manual_auth_required', {
+                                envVars: candidate.manualAuthEnvVars.join(', ')
+                              })
+                            : undefined
+                        }
+                        statusBadge={candidate.status === 'installed' ? t('library.system_skill.imported') : null}
+                        importing={importingMcpIds.has(candidate.id)}
+                        importLabel={t('library.system_skill.import')}
+                        onImport={() => void handleImportMcp(candidate)}
+                      />
+                    ))}
+                </div>
+              </SettingGroup>
             )}
           </ScrollArea>
         </TabsContent>

@@ -360,10 +360,15 @@ export class AgentTaskService {
   }
 
   /** Publish every DataApi projection backed by the composed task read model. */
-  notifyReadModelChange(taskIds: readonly string[], kind: 'membership' | 'projection' = 'projection'): void {
+  notifyReadModelChange(
+    taskIds: readonly string[],
+    kind: 'membership' | 'projection' = 'projection',
+    options?: { sessionLinksChanged: boolean }
+  ): void {
     const entityIds = [...new Set(taskIds)]
     if (entityIds.length === 0) return
     notifyDataApiDataChange([
+      ...(options?.sessionLinksChanged ? [{ endpoint: '/agent-sessions', kind: 'projection' } as const] : []),
       ...taskReadModelEffects(entityIds, kind),
       // Run lists show the task's name, and deleting a task deletes its runs and their badges.
       { endpoint: '/agent-task-runs', kind },
@@ -644,8 +649,10 @@ export class AgentTaskService {
       .filter((message) => message.role === 'assistant')
       .flatMap((message) => message.data.parts ?? [])
       .flatMap((part): AgentTaskRunProcessStep[] => {
-        if (part.type === 'text')
-          return part.text.trim() ? [{ kind: 'text', text: truncate(part.text.trim(), 400) }] : []
+        if (part.type === 'text') {
+          const text = part.text.trim()
+          return text ? [{ kind: 'text', text }] : []
+        }
         if (!isToolUIPart(part)) return []
         const input = part.input === undefined ? null : truncate(JSON.stringify(part.input), 160)
         return [{ kind: 'tool', name: getToolName(part), input, failed: part.state === 'output-error' }]

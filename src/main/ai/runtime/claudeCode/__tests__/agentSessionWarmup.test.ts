@@ -1,3 +1,4 @@
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
@@ -246,7 +247,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
         )
       )?.options.promptSuggestions
     ).toBe(false)
-    mocks.preferenceGet.mockReturnValue(false)
+    mocks.preferenceGet.mockImplementation((key) => (key === 'agent.input.suggestions.enabled' ? false : undefined))
     expect((await buildClaudeCodeWarmQueryRequestForAgentSession('session-1'))?.options.promptSuggestions).toBe(false)
   })
 
@@ -2030,6 +2031,28 @@ describe('deriveConnectionConfig', () => {
     ).toEqual(['language'])
   })
 
+  it('reuses a warm session for live approval changes but rebuilds for tool changes', async () => {
+    const signature = async () => (await deriveSignature()).rebuildSignature
+    const before = await signature()
+    mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { autoApprove: false } } } } })
+    expect(await signature()).toBe(before)
+    mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { enabled: false } } } } })
+    expect(await signature()).not.toBe(before)
+  })
+
+  it('ignores changes to unmounted knowledge and doctor tools', async () => {
+    const signature = async () => (await deriveSignature()).rebuildSignature
+    const before = await signature()
+    mockBuiltinPlugins(['builtin.app', 'builtin.knowledge'])
+    expect(await signature()).toBe(before)
+  })
+
+  it.each(['builtin.files', 'builtin.schedules'])('rebuilds a warm connection when %s is disabled', async (id) => {
+    const enabled = await deriveSignature()
+    mockBuiltinPlugins([id])
+    expect((await deriveSignature()).rebuildSignature).not.toBe(enabled.rebuildSignature)
+  })
+
   // Catches a warm connection that keeps offering, or keeps hiding, render_ui after the switch flips.
   it('changes the rebuild signature when the inline UI switch changes', async () => {
     mocks.preferenceGet.mockImplementation((key: string) => (key === 'chat.gen_ui.enabled' ? true : undefined))
@@ -2038,11 +2061,7 @@ describe('deriveConnectionConfig', () => {
     mocks.preferenceGet.mockImplementation((key: string) => (key === 'chat.gen_ui.enabled' ? false : undefined))
     const off = await deriveSignature()
 
-    expect(
-      Object.keys(on.rebuildFactFingerprints).filter(
-        (name) => on.rebuildFactFingerprints[name] !== off.rebuildFactFingerprints[name]
-      )
-    ).toEqual(['genUiEnabled'])
+    expect(on.rebuildSignature).not.toBe(off.rebuildSignature)
   })
 
   it('picks up a lower task threshold on the next warm connection reconcile', async () => {

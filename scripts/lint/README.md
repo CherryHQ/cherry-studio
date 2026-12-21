@@ -5,6 +5,53 @@ implementation and its file scopes and options in its topic module. Configure
 overlapping import restrictions together in `import-boundaries.mjs` because
 later overrides replace the options of earlier matching rules.
 
+## MCP approval
+
+Oxlint restricts named imports from Main’s MCP and native approval gates (including
+`nativeDecision`, `nativeInspection`, `pathContainment`, `dependencyGuard`,
+`userDataSqliteGuard`, and `commandPolicy`) to the wiring sites in `mcpEntries`.
+Runtime adapters may inspect connected metadata and track submitted tasks. The
+dispatch rule rejects other literal lookups of execution services.
+
+Run the approval checks from the repository root.
+
+```sh
+pnpm test:scripts scripts/lint/__tests__/repository-rules.test.ts scripts/lint/__tests__/mcp-graph.test.ts scripts/__tests__/approvalModel.test.ts
+pnpm test:main src/main/ai/runtime/claudeCode/__tests__/settingsBuilder.test.ts src/main/ai/runtime/claudeCode/__tests__/desktopRuntime.integration.test.ts
+```
+
+The [dependency test](__tests__/mcp-graph.test.ts) compares callers with the
+reviewed set of settings, decision, dispatch and response operations. Inspect
+both added and missing edges. Confirm the owner and actual effect before
+changing the set. It groups repeated references in one file and cannot count
+executions or prove what a callback does. Keep runtime traces for those cases.
+
+The [model tests](../__tests__/approvalModel.test.ts) run the pinned `tla` CLI
+in temporary directories. They check the production MCP decision and SDK exposure
+(`decision.tla.ts`), the production native tool decision across Pi Durable and
+Claude Code profiles (`nativeDecision.tla.ts`), and the [two-call lifecycle
+specification](../../tests/fixtures/approval/Approval.tla). They also require
+deliberate faults to produce the expected counterexamples. A changed state
+count requires reviewing the domain and transitions.
+
+The [trace helper](../../tests/helpers/approvalTrace.ts) checks observed approval
+steps against the model's labelled edges. It maps denial, cancellation and
+revocation to `Stop`. Restoring a message leaves consent unchanged. The second
+call represents a concurrent request or a substituted target. Keep SDK event
+order and dispatch counts in the runtime tests since the model omits transport
+details.
+
+Run `node scripts/validation/approvalAudit.mjs` separately for fault injection
+and strict replay. It runs 19 controls, changes one module at a time in memory
+across 21 single-fault checks, verifies the expected assertion, reruns the
+controls without changes, and checks 9 strict replay traces. Strict replay
+reuses a Claude tool call ID (or omits it) through a second in-process client
+and re-binds a spent Chat approval into a fresh request context; all replays
+must be rejected and stay inside `Approval.tla`.
+Exit 1 reports a failed check, including a replay outside the model. Exit 2
+means the audit could not collect the required evidence.
+See [Tool approval](../../docs/dev/references/ai/tool-approval.md#module-boundaries).
+
 ## Native platform tests
 
 `native-platform/explicit-tags` requires `native/macos` and `native/windows`
@@ -90,6 +137,7 @@ Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/scroll-area.te
 Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
 `ui-composition.mjs` is the Oxlint JavaScript plugin that prevents ad-hoc UI composition regressions:
+- `cherry-ui/explicit-nested-button-icon-size` requires an explicit size for Lucide icons inside DOM wrappers in `Button` and `InputGroupButton`. See [Button icon sizes](../../packages/ui/README.md#icon-sizes).
 - `cherry-ui/no-popover-menu` rejects `<MenuList>` / `<MenuItem>` nested inside `<PopoverContent>` from `@cherrystudio/ui`; use `<DropdownMenu>` (`<DropdownMenuItem>`, `<DropdownMenuRadioGroup>`, or `<DropdownMenuCheckboxItem>`) for native ARIA menu roles, keyboard navigation, and shared menu tokens.
 - `cherry-ui/dropdown-consistent-inset` requires `inset` (or a leading icon child) on plain `<DropdownMenuSubTrigger>` / `<DropdownMenuItem>` siblings inside any `<DropdownMenuContent>` or `<DropdownMenuSubContent>` that also renders `<DropdownMenuCheckboxItem>` or `<DropdownMenuRadioItem>`, keeping text aligned on one left axis.
 - `cherry-ui/no-header-in-setting-group` rejects `<SettingsPageHeader>` nested inside `<SettingGroup>`; render `<SettingsPageHeader>` directly inside `<SettingsContentColumn>` above the first card.

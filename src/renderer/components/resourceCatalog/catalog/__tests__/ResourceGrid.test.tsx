@@ -22,6 +22,7 @@ const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobal
     updateSkillGlobalEnabledMock: vi.fn(),
     extensionsContextMock: {
       value: {
+        truePluginIds: new Set(['skill-system-mcv-plugin-deadbeef']),
         localStandaloneSkillWrapperIds: new Set([
           'qa-skill-1215',
           'skill-mcv-origin-deadbeef',
@@ -74,6 +75,8 @@ vi.mock('react-i18next', () => ({
           'library.type.skill': '技能',
           'settings.skills.globalEnabled': '全局启用',
           'settings.skills.globalToggle': '全局启用技能',
+          'settings.skills.source.plugin': 'Plugin',
+          'settings.skills.source.system': 'System import',
           'settings.skills.source.local': '本地',
           'settings.skills.tryNow': '立即试用',
           'settings.skills.toggleFailed': '更新技能全局状态失败'
@@ -534,7 +537,9 @@ describe('ResourceGrid empty state copy', () => {
     unmount()
     const onSearchChange = vi.fn()
     renderResourceGrid({ activeResourceType: 'skill', onSearchChange, variant: 'settings', title: '技能' })
-    fireEvent.change(screen.getByRole('textbox', { name: 'common.search' }), {
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.search' }))
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'common.search' }), {
       target: { value: 'creator' }
     })
     expect(onSearchChange).toHaveBeenCalledWith('creator')
@@ -887,7 +892,19 @@ describe('ResourceGrid card actions', () => {
     }
   )
 
-  it('names the Try Now action after its settings Skill row and keeps More available', async () => {
+  it('shows Plugin and offers plugin management for a manifest skill with a system wrapper ID', async () => {
+    const id = 'skill-system-mcv-plugin-deadbeef'
+    const skill = createSkillResource()
+    skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: id, namespace: id }
+    render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
+
+    expect(screen.queryByText('System import')).not.toBeInTheDocument()
+    expect(screen.getByText('Plugin')).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.getByRole('menuitem', { name: 'settings.skills.manageInPlugins' })).toBeInTheDocument()
+  })
+
+  it('keeps Try Now and More visible on every settings Skill card', async () => {
     const user = userEvent.setup()
     const skill = createSkillResource()
     const onLaunchSkill = vi.fn()
@@ -896,24 +913,11 @@ describe('ResourceGrid card actions', () => {
     render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps({ onDelete, onLaunchSkill })} />)
 
     expect(screen.getByText('本地')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: `立即试用: ${skill.name}` }))
+    await user.click(screen.getByRole('button', { name: '立即试用' }))
     expect(onLaunchSkill).toHaveBeenCalledExactlyOnceWith(skill)
 
     expect(screen.getByRole('button', { name: /common.more/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument()
-  })
-
-  it('starts a chat from a settings Agent row without opening the editor', async () => {
-    const user = userEvent.setup()
-    const agent = createAgentResource()
-    const onStartChat = vi.fn()
-    const onEdit = vi.fn()
-
-    render(<ResourceCard resource={agent} variant="settings" {...getResourceCardProps({ onEdit, onStartChat })} />)
-
-    await user.click(screen.getByRole('button', { name: '去对话: Agent' }))
-    expect(onStartChat).toHaveBeenCalledExactlyOnceWith(agent)
-    expect(onEdit).not.toHaveBeenCalled()
   })
 
   it.each([createAssistantResource, createAgentResource])(
@@ -1173,6 +1177,7 @@ describe('ResourceCardMenu group binding', () => {
     }
 
     extensionsContextMock.value = {
+      ...extensionsContextMock.value,
       localStandaloneSkillWrapperIds: new Set<string>(),
       standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
     }
@@ -1194,6 +1199,7 @@ describe('ResourceCardMenu group binding', () => {
 
     // Failing closed when expanded or wrapper ownership is absent hides direct uninstall.
     extensionsContextMock.value = {
+      ...extensionsContextMock.value,
       localStandaloneSkillWrapperIds: new Set<string>(),
       standaloneSkillWrapperIds: new Set()
     }

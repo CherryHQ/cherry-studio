@@ -8,11 +8,17 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { JOB_PROGRESS_KEY_PREFIX } from '@main/core/job/types'
 import type { JobScheduleSnapshot, JobSnapshot } from '@shared/data/api/schemas/jobs'
-import { McpEventDeliveryModeSchema, McpEventSubscriptionLifecycleSchema } from '@shared/types/mcpEvents'
+import {
+  MCP_EVENTS_CIRCUIT_BREAKER_LIMIT,
+  McpEventDeliveryModeSchema,
+  McpEventSubscriptionLifecycleSchema,
+  McpEventSubscriptionReasonCodeSchema
+} from '@shared/types/mcpEvents'
 import type {
   McpEventDeliveryMode,
   McpEventPermissionProfile,
   McpEventSubscriptionLifecycle,
+  McpEventSubscriptionReasonCode,
   McpEventSubscriptionScope,
   McpEventSubscriptionStatus,
   McpEventSubscriptionSummary
@@ -113,6 +119,7 @@ export interface McpEventScheduleTemplate {
 export interface McpEventScheduleMetadata extends Record<string, unknown> {
   status: McpEventSubscriptionStatus
   lastError: string | null
+  lastErrorCode?: McpEventSubscriptionReasonCode | null
   consecutiveAutoFires: number
   serverKey: string
   cursor: string | null
@@ -144,6 +151,7 @@ export interface ProjectedMcpEventRecord {
   consecutiveAutoFires: number
   status: McpEventSubscriptionStatus
   lastError: string | null
+  lastErrorCode: McpEventSubscriptionReasonCode | null
   lastFiredAt: number | null
   createdAt: number
   updatedAt: number
@@ -309,6 +317,26 @@ function parsePendingBatch(raw: unknown): McpEventPendingBatch | null {
   return { events, truncated: obj.truncated }
 }
 
+const LEGACY_CIRCUIT_BREAKER_MESSAGE = `Circuit breaker opened after ${MCP_EVENTS_CIRCUIT_BREAKER_LIMIT} consecutive unattended fires`
+
+function legacyReasonCode(status: McpEventSubscriptionStatus, message: string): McpEventSubscriptionReasonCode | null {
+  if (status === 'circuit_open') {
+    return message === LEGACY_CIRCUIT_BREAKER_MESSAGE ? 'circuit_breaker' : null
+  }
+  if (status === 'paused') {
+    switch (message) {
+      case 'Paused via global Kill Switch':
+        return 'kill_switch'
+      case 'MCP server disabled, removed, or reconfigured; subscription paused':
+      case 'MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared':
+        return 'server_changed'
+      default:
+        return null
+    }
+  }
+  return null
+}
+
 export function readMcpEventScheduleMetadata(
   schedule: Pick<JobScheduleSnapshot, 'enabled' | 'metadata'>
 ): McpEventScheduleMetadata {
@@ -326,9 +354,18 @@ export function readMcpEventScheduleMetadata(
       : schedule.enabled
         ? 'active'
         : 'paused'
+  const lastError = typeof raw.lastError === 'string' ? raw.lastError : null
+  // Explicit null marks raw errors, even if a provider repeats a legacy built-in message.
+  let lastErrorCode: McpEventSubscriptionReasonCode | null = null
+  if (raw.lastErrorCode != null) {
+    lastErrorCode = McpEventSubscriptionReasonCodeSchema.safeParse(raw.lastErrorCode).data ?? null
+  } else if (raw.lastErrorCode === undefined && lastError !== null) {
+    lastErrorCode = legacyReasonCode(status, lastError)
+  }
   return {
     status,
-    lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
+    lastErrorCode,
+    lastError: lastErrorCode ? null : lastError,
     consecutiveAutoFires:
       typeof raw.consecutiveAutoFires === 'number' && Number.isFinite(raw.consecutiveAutoFires)
         ? raw.consecutiveAutoFires
@@ -397,6 +434,7 @@ export function projectMcpEventRecord(schedule: JobScheduleSnapshot): ProjectedM
     consecutiveAutoFires: meta.consecutiveAutoFires,
     status: meta.status,
     lastError: meta.lastError,
+    lastErrorCode: meta.lastErrorCode ?? null,
     lastFiredAt: schedule.lastRun ? Date.parse(schedule.lastRun) : null,
     createdAt: Date.parse(schedule.createdAt),
     updatedAt: Date.parse(schedule.updatedAt)
@@ -422,6 +460,7 @@ export function eventRecordToSummary(record: ProjectedMcpEventRecord): McpEventS
     consecutiveAutoFires: record.consecutiveAutoFires,
     status: record.status,
     lastError: record.lastError,
+    lastErrorCode: record.lastErrorCode,
     lastFiredAt: record.lastFiredAt,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt

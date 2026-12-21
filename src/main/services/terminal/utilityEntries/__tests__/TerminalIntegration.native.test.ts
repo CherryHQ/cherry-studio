@@ -427,7 +427,31 @@ describe.skipIf(process.platform === 'win32').each([
             await waitForHost(() => expect(state().command?.status).toBe('completed'))
           }
         }
-        if (shell === 'bash') {
+        if (shell === 'bash' || shell === 'zsh') {
+          const probe = `${JSON.stringify(process.execPath)} -e 'console.log("ARG_BYTES=" + Buffer.from(process.argv[1]).toString("hex"))'`
+          const samples = [
+            ['literal-tab', 'A\tB'],
+            ['control-bytes', "\t0\ta\tF\n\r\x15\x1b'; echo INJ''ECTED; '\\end"]
+          ] as const
+          for (const [commandId, argument] of samples) {
+            const submitted = `${probe} "${argument}"`
+            await command(submitted, commandId)
+            await waitForHost(() =>
+              expect(state().command).toMatchObject({ id: commandId, status: 'completed', exitCode: 0 })
+            )
+            expect(output()).toContain(`ARG_BYTES=${Buffer.from(argument).toString('hex')}\r\n`)
+            expect(output()).not.toContain('INJECTED')
+            const view = item.host.view({
+              host: item.host.init.host,
+              id,
+              viewId: 'bytes',
+              rowStart: 0,
+              offset: 0,
+              revision: null
+            })
+            expect(view.blocks?.at(-1)).toMatchObject({ command: submitted, status: 'completed', exitCode: 0 })
+            item.host.detachView(item.host.init.host, id, 'bytes')
+          }
           const multiline = ["printf '%s\\n' '中文🙂' \"quote'kept\" 'back\\slash'", 'false', '', ''].join('\n')
           await command(multiline, 'multiline-unicode')
           await waitForHost(() =>

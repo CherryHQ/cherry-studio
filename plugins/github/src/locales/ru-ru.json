@@ -418,6 +418,7 @@
   "setup.login_hint": "GitHub CLI установлен, но вход не выполнен. Выполните `gh auth login` в терминале, затем нажмите «Проверить снова».",
   "setup.login_title": "Вход через GitHub CLI",
   "setup.open_docs": "Документация gh CLI",
+  "sidebar.badge.pr_status.label": "Статус PR",
   "toast.action_failed": "Не удалось выполнить действие GitHub",
   "toast.action_success": "Действие выполнено",
   "toast.agent_prompt_rejected": "Не удалось отправить задачу Agent",

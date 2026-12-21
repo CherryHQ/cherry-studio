@@ -541,6 +541,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       }}>
       <div className="pointer-events-auto w-full">
         <div className="inputbar relative z-2 flex flex-col pt-0" onDragOver={handleDragOver} onDrop={handleDrop}>
+          {/* The tray tucks under the input bar, so notices go above it rather than between. */}
+          {aboveControls ? props.queueContent : null}
           {aboveControls ? (
             <div className="relative z-0 mx-6 -mb-2.5 min-w-0 rounded-t-[14px] bg-muted/65 px-2.5 pt-1 pb-3.5 dark:bg-muted/35">
               {aboveControls}
@@ -548,13 +550,13 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
           ) : null}
           {belowControls ? (
             <div className="mb-6 rounded-[20px] bg-muted/45 pb-1.5 dark:bg-muted/25">
-              {props.queueContent}
+              {aboveControls ? null : props.queueContent}
               <div className="relative z-1">{inputbarElement}</div>
               <div className="min-w-0 px-2 pt-0.5">{belowControls}</div>
             </div>
           ) : (
             <>
-              {props.queueContent}
+              {aboveControls ? null : props.queueContent}
               <div className="relative z-1">{inputbarElement}</div>
             </>
           )}

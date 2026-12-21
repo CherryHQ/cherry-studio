@@ -16,6 +16,7 @@ import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
+import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
 import {
@@ -165,8 +166,8 @@ import { NativeContextUnavailableError } from '../runtime/types'
 import type { AgentMessageStreamSource, AgentPartChange, ExecutionPart, MessageStreamEvent } from '../streamManager'
 import {
   finalizeInterruptedParts,
+  hasRenderableTurnContent,
   PersistenceListener,
-  type StreamErrorResult,
   type StreamListener,
   type StreamPausedResult,
   TraceFlushListener
@@ -222,6 +223,7 @@ import { RootMessageProjection } from './RootMessageProjection'
 import { readSessionHistory } from './sessionHistory'
 
 const logger = loggerService.withContext('AgentSessionRuntimeService')
+const MAX_SAME_TARGET_CONNECT_ATTEMPTS = 3
 const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
 const CONTEXT_USAGE_REFRESH_THROTTLE_MS = 3_000
 /** Stream abort reasons that mean the user stopped the work, as opposed to teardown. */
@@ -261,6 +263,29 @@ function knowledgeScopeEquals(left: readonly string[], right: readonly string[])
   if (left.length !== right.length) return false
   const rightIds = new Set(right)
   return left.every((id) => rightIds.has(id))
+}
+
+function sameConnectionTarget(
+  current: AgentSessionConnectionTarget,
+  target: AgentSessionConnectionTarget,
+  configuredKnowledgeBaseIds: AgentEntity['knowledgeBaseIds']
+): boolean {
+  return (
+    current.localWorkingDirectory === target.localWorkingDirectory &&
+    current.localPermissionMode === target.localPermissionMode &&
+    current.modelId === target.modelId &&
+    current.reasoningEffort === target.reasoningEffort &&
+    current.serviceTier === target.serviceTier &&
+    current.fastMode === target.fastMode &&
+    (current.headless === true) === (target.headless === true) &&
+    (current.useAgentDefaultModel === true) === (target.useAgentDefaultModel === true) &&
+    current.permissionModeOverride === target.permissionModeOverride &&
+    knowledgeScopeEquals(
+      resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, current.knowledgeBaseIds),
+      resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, target.knowledgeBaseIds)
+    ) &&
+    notifyChannelsEqual(current.trustedNotifyChannels, target.trustedNotifyChannels)
+  )
 }
 
 function notifyChannelsEqual(
@@ -483,7 +508,11 @@ type AgentSessionRuntimeEntry = {
   /** Throttle stamp for {@link AgentSessionRuntimeService.refreshContextUsageOnDemand}. */
   lastContextUsageRefreshAt?: number
   /** Single-flight marker for context-usage reads on the current connection. */
-  contextUsageRefresh?: { connection: AgentRuntimeConnection; pending: boolean }
+  contextUsageRefresh?: {
+    connection: AgentRuntimeConnection
+    pending: boolean
+    promise: Promise<AgentSessionContextUsage['result'] | undefined>
+  }
   /** Synchronous terminal commits; later native changes update these rows directly. */
   persistedMessageIds?: Set<string>
   contextUsageEpoch?: number
@@ -515,8 +544,9 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
     this.service.markTurnTerminal(this.sessionId, 'paused', this.turnId)
   }
 
-  onError(result: StreamErrorResult): void {
-    if (result.isTopicDone === false) return
+  onError(): void {
+    // Always advance the runtime turn, matching onDone: a persistence-downgraded empty turn
+    // during an active handoff or follow-up queue still needs markTurnTerminal to release it.
     this.service.markTurnTerminal(this.sessionId, 'error', this.turnId)
   }
 
@@ -1075,7 +1105,11 @@ export class AgentSessionRuntimeService extends BaseService {
           manager.broadcastTopicError(entry.topicId, effect.turn.modelId, effect.error)
         } else {
           try {
-            agentSessionMessageService.markAssistantMessageTerminalError(entry.sessionId, effect.turn.runId)
+            agentSessionMessageService.markAssistantMessageTerminalError(
+              entry.sessionId,
+              effect.turn.runId,
+              effect.error
+            )
           } catch (persistenceError) {
             logger.warn('Failed to mark unsubmitted reply as error', {
               sessionId: entry.sessionId,
@@ -2901,26 +2935,12 @@ export class AgentSessionRuntimeService extends BaseService {
   private connectionTargetEquals(entry: AgentSessionRuntimeEntry, target: AgentSessionConnectionTarget): boolean {
     const agent = agentService.getAgent(entry.agentId)
     const current = this.connectionTarget(entry, agent)
-    const configuredKnowledgeBaseIds = agent?.knowledgeBaseIds
-    return (
-      current.localWorkingDirectory === target.localWorkingDirectory &&
-      current.localPermissionMode === target.localPermissionMode &&
-      current.modelId === target.modelId &&
-      current.reasoningEffort === target.reasoningEffort &&
-      current.serviceTier === target.serviceTier &&
-      current.fastMode === target.fastMode &&
-      (current.headless === true) === (target.headless === true) &&
-      (current.useAgentDefaultModel === true) === (target.useAgentDefaultModel === true) &&
-      current.permissionModeOverride === target.permissionModeOverride &&
-      knowledgeScopeEquals(
-        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, current.knowledgeBaseIds),
-        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, target.knowledgeBaseIds)
-      ) &&
-      notifyChannelsEqual(current.trustedNotifyChannels, target.trustedNotifyChannels)
-    )
+    return sameConnectionTarget(current, target, agent?.knowledgeBaseIds)
   }
 
   private async ensureConnection(entry: AgentSessionRuntimeEntry): Promise<boolean> {
+    let lastConnectTarget: AgentSessionConnectionTarget | undefined
+    let attempts = 0
     entry.branchHead ??= agentSessionMessageService.captureHead(entry.sessionId)
     while (this.isCurrentEntry(entry)) {
       if (entry.closing) return false
@@ -2942,7 +2962,8 @@ export class AgentSessionRuntimeService extends BaseService {
         continue
       }
 
-      const target = this.connectionTarget(entry)
+      const agent = agentService.getAgent(entry.agentId)
+      const target = this.connectionTarget(entry, agent)
       const connection = this.currentConnection(entry)
       if (connection) {
         // Reconciliation would close an admitted native execution, including its queued Run handoff.
@@ -3032,6 +3053,20 @@ export class AgentSessionRuntimeService extends BaseService {
         continue
       }
 
+      if (!lastConnectTarget || !sameConnectionTarget(target, lastConnectTarget, agent?.knowledgeBaseIds)) {
+        lastConnectTarget = target
+        attempts = 0
+      }
+      if (attempts >= MAX_SAME_TARGET_CONNECT_ATTEMPTS) {
+        logger.error('Agent runtime connection rebuild loop aborted', {
+          sessionId: entry.sessionId,
+          attempts,
+          modelId: target.modelId
+        })
+        this.closeConnectionAsync(entry)
+        throw new Error('Agent runtime connection failed to converge after rebuild')
+      }
+      attempts++
       const attemptId = crypto.randomUUID()
       entry.connectionGeneration = attemptId
       this.applyRuntimeStateEvent(entry, { type: 'connection-started', attemptId })
@@ -3206,7 +3241,7 @@ export class AgentSessionRuntimeService extends BaseService {
     entry.usageCapture = connection.usageCapture
     this.resetConnectionRuntimeState(entry, connection)
     this.publishRuntimeControls(entry, connection)
-    if (this.runtimeStatus(entry) === 'active') this.refreshContextUsage(entry, connection)
+    if (this.runtimeStatus(entry) === 'active') void this.refreshContextUsage(entry, connection)
     const connectionLoop = this.runConnectionLoop(entry, connection).finally(() => {
       if (this.isCurrentEntry(entry) && this.currentConnection(entry) === connection && !entry.closing) {
         void this.closeRuntimeConnection(connection, entry)
@@ -3446,7 +3481,7 @@ export class AgentSessionRuntimeService extends BaseService {
               )
           }
         }
-        if (this.runtimeStatus(entry) === 'active') this.refreshContextUsage(entry)
+        if (this.runtimeStatus(entry) === 'active') void this.refreshContextUsage(entry)
         break
       case 'context-boundary': {
         entry.branchHead = event.anchor
@@ -3967,6 +4002,39 @@ export class AgentSessionRuntimeService extends BaseService {
     entry.slashCommandRequestId = requestId
     this.clearIdleTimer(entry)
     try {
+      if (agent.type === 'claude-code' && command.name === 'context') {
+        const epoch = entry.contextUsageEpoch
+        const result = await this.refreshContextUsage(entry, connection)
+        if (
+          !this.isCurrentGeneration(entry, generation) ||
+          this.currentConnection(entry) !== connection ||
+          epoch !== entry.contextUsageEpoch
+        )
+          return { accepted: false }
+        if (result?.status === 'confirmed' && result.value.contextWindow !== undefined) {
+          const usage = result.value
+          const used = usage.used?.tokens
+          const window = result.value.contextWindow
+          const percent =
+            window && used !== undefined ? Math.round(Math.min(100, Math.max(0, (used / window) * 100))) + '%' : '—'
+          return {
+            accepted: true,
+            ...discovered,
+            notice: {
+              severity: 'info',
+              title: t('common.agent_context'),
+              description: t('common.agent_context_usage', {
+                used: used ?? '—',
+                window,
+                percent,
+                output: usage.outputReservation?.tokens ?? '—',
+                buffer: usage.reserved?.tokens ?? '—',
+                free: usage.free?.tokens ?? '—'
+              })
+            }
+          }
+        }
+      }
       const notice = await connection.executeCommand({ command, args: invocation.args, requestId, branchHead })
       return { accepted: notice?.severity !== 'error', ...discovered, ...(notice && { notice }) }
     } catch (error) {
@@ -4100,7 +4168,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.applyRuntimeStateEvent(entry, { type: 'runtime-terminal', turn, outcome })
     }
     this.clearApiRetry(entry)
-    this.refreshContextUsage(entry)
+    void this.refreshContextUsage(entry)
   }
 
   async compactSession(sessionId: string, expectedConnection: string, instructions?: string): Promise<boolean> {
@@ -4372,7 +4440,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'compaction', active: false })
 
     cache.setShared(key, part ? { status: 'idle', part } : { status: 'idle' })
-    this.refreshContextUsage(entry)
+    void this.refreshContextUsage(entry)
   }
 
   private handleApiRetry(entry: AgentSessionRuntimeEntry, retry: AgentSessionApiRetryInfo): void {
@@ -4410,31 +4478,39 @@ export class AgentSessionRuntimeService extends BaseService {
     entry: AgentSessionRuntimeEntry,
     connection = this.currentConnection(entry),
     read = connection?.getContextUsage
-  ): void {
+  ): Promise<AgentSessionContextUsage['result'] | undefined> | undefined {
     if (!connection || !read) return
     if (entry.contextUsageRefresh?.connection === connection) {
       entry.contextUsageRefresh.pending = true
-      return
+      return entry.contextUsageRefresh.promise
     }
 
-    const refresh = { connection, pending: false }
+    const refresh: NonNullable<AgentSessionRuntimeEntry['contextUsageRefresh']> = {
+      connection,
+      pending: false,
+      promise: Promise.resolve(undefined)
+    }
     entry.contextUsageRefresh = refresh
-    void (async () => {
-      do {
-        refresh.pending = false
-        const epoch = entry.contextUsageEpoch
-        const result = await read.call(connection)
-        if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return
-        if (epoch === entry.contextUsageEpoch && !refresh.pending) this.persistContextUsage(entry, result)
-        else refresh.pending = true
-      } while (refresh.pending)
-    })()
-      .catch((error) => {
+    refresh.promise = (async () => {
+      try {
+        while (true) {
+          refresh.pending = false
+          const epoch = entry.contextUsageEpoch
+          const result = await read.call(connection)
+          if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return undefined
+          if (epoch !== entry.contextUsageEpoch || refresh.pending) continue
+          if (result.status === 'unknown' && result.error.code === 'context-changed') return undefined
+          this.persistContextUsage(entry, result)
+          return result
+        }
+      } catch (error) {
         logger.warn('Failed to refresh agent session context usage', { sessionId: entry.sessionId, error })
-      })
-      .finally(() => {
+        return undefined
+      } finally {
         if (entry.contextUsageRefresh === refresh) entry.contextUsageRefresh = undefined
-      })
+      }
+    })()
+    return refresh.promise
   }
 
   private invalidateContextUsage(entry: AgentSessionRuntimeEntry): void {
@@ -4478,7 +4554,7 @@ export class AgentSessionRuntimeService extends BaseService {
       return
     }
     entry.lastContextUsageRefreshAt = now
-    this.refreshContextUsage(entry, connection, connection.inspectContextUsage ?? connection.getContextUsage)
+    void this.refreshContextUsage(entry, connection, connection.inspectContextUsage ?? connection.getContextUsage)
   }
 
   private publishSupportedCommands(entry: AgentSessionRuntimeEntry, commands: AgentSessionSlashCommand[]) {
@@ -4648,6 +4724,12 @@ export class AgentSessionRuntimeService extends BaseService {
         data: merged as unknown as AgentTaskEventPartData
       })
     }
+  }
+
+  presentLocalToolApproval(sessionId: string, request: AgentRuntimeToolApprovalRequest): void {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.agentType !== 'local' || !this.liveTurn(entry)) throw new Error('Local turn ended')
+    this.handleToolApprovalRequest(entry, request)
   }
 
   private handleToolApprovalRequest(entry: AgentSessionRuntimeEntry, request: AgentRuntimeToolApprovalRequest): void {
@@ -5487,6 +5569,11 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  private isExplicitCompactTurn(turn: AgentSessionRun): boolean {
+    if (turn.origin || turn.headless) return false
+    return parseAgentSlashCommand(extractMessageText(turn.userMessage))?.name === 'compact'
+  }
+
   private createPersistenceListener(entry: AgentSessionRuntimeEntry, currentTurn: AgentSessionRun): StreamListener {
     const { runId: assistantMessageId, modelId } = currentTurn
     const userText = extractMessageText(currentTurn.userMessage)
@@ -5498,6 +5585,7 @@ export class AgentSessionRuntimeService extends BaseService {
     return new PersistenceListener({
       topicId: entry.topicId,
       modelId,
+      allowEmptySuccess: this.isExplicitCompactTurn(currentTurn),
       prepareMessage: (message, status) => currentTurn.projection?.prepare(message, status),
       backend: new AgentSessionMessageBackend({
         sessionId: entry.sessionId,
@@ -5878,6 +5966,10 @@ export class AgentSessionRuntimeService extends BaseService {
     await streamDrain
     for (const turn of getAgentSessionRuntimeTurns(entry.runtimeState)) {
       const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
+      if (reply?.delivery.kind === 'settled' && entry.persistedMessageIds?.has(turn.runId)) {
+        this.closeTurn(turn)
+        continue
+      }
       if (
         !turn.projection &&
         !['reserved', 'unopened', 'attaching', 'suspending', 'failed'].includes(reply?.delivery.kind ?? '')
@@ -5885,16 +5977,24 @@ export class AgentSessionRuntimeService extends BaseService {
         continue
       if (reply?.delivery.kind === 'failed') this.applyRuntimeStateEvent(entry, { type: 'retry-reply', turn })
       if (reply?.delivery.kind === 'reserved' || reply?.delivery.kind === 'failed') this.saveReply(entry, turn)
-      const status =
+      let status: 'success' | 'paused' | 'error' =
         reply?.deliveryFailure || reply?.terminal?.status === 'error'
           ? 'error'
           : reply?.delivery.kind === 'settled'
             ? reply.delivery.status
             : (reply?.terminal?.status ?? 'paused')
+      const baseParts = turn.projection?.parts(turn.runId) ?? []
+      let parts = baseParts
+      if (status === 'success' && !this.isExplicitCompactTurn(turn) && !hasRenderableTurnContent(baseParts)) {
+        status = 'error'
+        parts = attachErrorPartIfMissing(baseParts, 'turn.no_content')
+      } else if (status === 'error') {
+        parts = attachErrorPartIfMissing(baseParts, reply?.deliveryFailure?.error ?? 'turn.interrupted')
+      }
       const message: CherryUIMessage = {
         id: turn.runId,
         role: 'assistant',
-        parts: turn.projection?.parts(turn.runId) ?? []
+        parts
       }
       new AgentSessionMessageBackend({
         sessionId: entry.sessionId,

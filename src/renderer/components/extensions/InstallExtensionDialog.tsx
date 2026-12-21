@@ -13,6 +13,7 @@ import {
   DialogTitle,
   Dropzone,
   Input,
+  ScrollArea,
   Tabs,
   TabsContent,
   TabsList,
@@ -23,13 +24,17 @@ import { useInvalidateSkills, useSkillInstall } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
-import { parseJSON } from '@renderer/utils/json'
+import { formatZodError } from '@renderer/utils/error'
+import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
-import { PluginInstallReviewContent, PluginInstallReviewHeader } from './PluginInstallReviewDialog'
+import { PluginInstallReviewBody, PluginInstallReviewHeader } from './PluginInstallReviewDialog'
+
+const reviewHeaderClassName = 'pr-0 sm:mb-0.5 sm:pr-[var(--dialog-close-space,0px)] [@media(max-height:320px)]:pr-0'
+const reviewButtonClassName = 'h-auto min-h-7 px-1.5 py-1 sm:h-8 sm:px-2.5 sm:py-0'
 
 export type InstallExtensionSourceTab = 'url' | 'local_dir' | 'zip'
 export type InstallExtensionScope = 'all' | 'skill'
@@ -94,19 +99,26 @@ export function InstallExtensionDialog({
   }, [])
 
   const tryHandoffJsonContent = useCallback(
-    (content: string): boolean => {
-      const parsedJson = parseJSON(content)
-      const validated = parsedJson ? safeValidateMcpConfig(parsedJson) : { error: new Error('invalid') }
-      if (!validated.error && onHandoffMcpJson) {
-        void cancelActivePreview(previewRef.current)
-        resetState()
-        onOpenChange(false)
-        onHandoffMcpJson(content)
-        return true
+    (content: string): string | null => {
+      const invalidMessage = t('settings.mcp.addServer.importFrom.invalid')
+      let parsedJson: unknown
+      try {
+        parsedJson = JSON.parse(content.trim())
+      } catch {
+        return invalidMessage
       }
-      return false
+
+      const validated = safeValidateMcpConfig(parsedJson)
+      if (validated.error) return formatZodError(validated.error)
+      if (!onHandoffMcpJson) return invalidMessage
+
+      void cancelActivePreview(previewRef.current)
+      resetState()
+      onOpenChange(false)
+      onHandoffMcpJson(content)
+      return null
     },
-    [cancelActivePreview, onHandoffMcpJson, onOpenChange, resetState]
+    [cancelActivePreview, onHandoffMcpJson, onOpenChange, resetState, t]
   )
 
   const previewArchiveFile = useCallback(
@@ -115,8 +127,8 @@ export function InstallExtensionDialog({
       if (lowerName.endsWith('.json') && !isSkillScope) {
         try {
           const text = await file.text()
-          if (tryHandoffJsonContent(text)) return
-          setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
+          const handoffError = tryHandoffJsonContent(text)
+          if (handoffError) setErrorMessage(handoffError)
         } catch (error) {
           setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
         }
@@ -242,8 +254,8 @@ export function InstallExtensionDialog({
       if (filePath.toLowerCase().endsWith('.json') && !isSkillScope) {
         try {
           const content = await ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(filePath) })
-          if (tryHandoffJsonContent(content)) return
-          setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
+          const handoffError = tryHandoffJsonContent(content)
+          if (handoffError) setErrorMessage(handoffError)
         } catch (error) {
           setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
         }
@@ -274,8 +286,8 @@ export function InstallExtensionDialog({
       setErrorMessage(null)
       try {
         const content = await ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(trimmed) })
-        if (tryHandoffJsonContent(content)) return
-        setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
+        const handoffError = tryHandoffJsonContent(content)
+        if (handoffError) setErrorMessage(handoffError)
       } catch (error) {
         setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
       } finally {
@@ -357,26 +369,22 @@ export function InstallExtensionDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         size="lg"
+        className={cn('flex max-h-[calc(100dvh-2rem)] flex-col sm:gap-4 sm:p-5', preview ? 'gap-2 p-2.5' : 'gap-3 p-3')}
         closeLabel={t('common.close')}
         closeOnOverlayClick={!installing && !loading}
         data-testid="install-extension-dialog">
-        {preview ? (
-          <PluginInstallReviewHeader preview={preview} />
-        ) : (
-          <DialogHeader>
-            <DialogTitle>
-              {isSkillScope ? t('extensions.install.skill.title') : t('extensions.install.title')}
-            </DialogTitle>
-            <DialogDescription>
-              {isSkillScope ? t('extensions.install.skill.description') : t('extensions.install.description')}
-            </DialogDescription>
-          </DialogHeader>
-        )}
-
         {!preview ? (
-          <div className="flex flex-col gap-4">
+          <ScrollArea className="-m-1 mr-6 min-h-0" contentProps={{ className: 'flex flex-col gap-4 p-1 pr-3' }}>
+            <DialogHeader>
+              <DialogTitle>
+                {isSkillScope ? t('extensions.install.skill.title') : t('extensions.install.title')}
+              </DialogTitle>
+              <DialogDescription>
+                {isSkillScope ? t('extensions.install.skill.description') : t('extensions.install.description')}
+              </DialogDescription>
+            </DialogHeader>
             <Tabs variant="line" value={sourceTab} onValueChange={handleTabChange}>
-              <TabsList className="w-full border-b border-border-subtle">
+              <TabsList className="w-full flex-wrap border-b border-border-subtle">
                 <TabsTrigger value="url" className="gap-1.5">
                   <Globe className="size-3.5" />
                   <span>{t('settings.plugins.sourceUrl')}</span>
@@ -409,7 +417,7 @@ export function InstallExtensionDialog({
                   }}
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-muted-foreground">
+                  <p className="min-w-0 text-xs text-muted-foreground">
                     {parsedSkillUrl
                       ? t('extensions.install.detected_skill_url', { source: parsedSkillUrl.sourceRegistry })
                       : t('extensions.install.url_hint')}
@@ -419,12 +427,12 @@ export function InstallExtensionDialog({
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="h-8 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                      className="h-auto min-h-8 max-w-full min-w-0 shrink justify-start px-1.5 py-1 text-start text-xs wrap-anywhere whitespace-normal text-muted-foreground hover:text-foreground"
                       onClick={() => {
                         handleOpenChange(false)
                         onOpenSkillRegistries()
                       }}>
-                      <span>{t('extensions.install.browse_skill_registries')}</span>
+                      <span className="min-w-0">{t('extensions.install.browse_skill_registries')}</span>
                       <ExternalLink className="size-3" />
                     </Button>
                   )}
@@ -529,26 +537,39 @@ export function InstallExtensionDialog({
               </TabsContent>
             </Tabs>
 
-            {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
-          </div>
-        ) : (
-          <>
-            {isMissingRequiredSkills && (
-              <Alert
-                type="error"
-                showIcon
-                description={
-                  preview.mcpServers.length > 0
-                    ? t('extensions.install.skill.no_skills_mcp_only')
-                    : t('extensions.install.skill.no_skills')
-                }
-              />
+            {errorMessage && (
+              <Alert type="error" showIcon className="whitespace-pre-line wrap-anywhere" description={errorMessage} />
             )}
-            <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
-          </>
+          </ScrollArea>
+        ) : (
+          <ScrollArea
+            key="review"
+            className="-m-1 mr-7 min-h-0 sm:my-0 sm:mr-0 sm:max-h-[55vh] [@media(max-height:320px)]:mr-7"
+            contentProps={{
+              className:
+                'flex flex-col gap-3 p-1 pr-2 sm:gap-4 sm:pt-0 sm:pr-0 sm:pb-0.5 [@media(max-height:320px)]:pr-2'
+            }}>
+            {isMissingRequiredSkills ? (
+              <DialogHeader className={reviewHeaderClassName}>
+                <DialogTitle>{t('settings.skills.title')}</DialogTitle>
+                <DialogDescription role="alert" className="text-destructive">
+                  {preview.mcpServers.length > 0
+                    ? t('extensions.install.skill.no_skills_mcp_only')
+                    : t('extensions.install.skill.no_skills')}
+                </DialogDescription>
+              </DialogHeader>
+            ) : (
+              <PluginInstallReviewHeader preview={preview} className={reviewHeaderClassName} />
+            )}
+
+            <PluginInstallReviewBody preview={preview} errorMessage={errorMessage} />
+          </ScrollArea>
         )}
 
-        <DialogFooter>
+        <DialogFooter
+          className={cn(
+            preview && 'gap-1 sm:gap-2 [&>button:not([aria-label])]:min-w-0 sm:[&>button:not([aria-label])]:min-w-16'
+          )}>
           {!preview ? (
             <>
               <Button
@@ -581,7 +602,7 @@ export function InstallExtensionDialog({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="mr-auto h-8"
+                className={cn('mr-auto', reviewButtonClassName)}
                 disabled={installing}
                 onClick={handleBackToSource}>
                 {t('common.back')}
@@ -590,7 +611,7 @@ export function InstallExtensionDialog({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-8"
+                className={reviewButtonClassName}
                 disabled={installing}
                 onClick={() => handleOpenChange(false)}>
                 {t('common.cancel')}
@@ -598,7 +619,7 @@ export function InstallExtensionDialog({
               <Button
                 type="button"
                 size="sm"
-                className="h-8"
+                className={reviewButtonClassName}
                 disabled={installing || isMissingRequiredSkills}
                 onClick={() => void handleConfirm()}>
                 {installing

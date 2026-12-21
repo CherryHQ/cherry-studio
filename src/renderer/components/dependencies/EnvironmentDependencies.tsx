@@ -22,7 +22,6 @@ import {
 } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -114,8 +113,7 @@ const TOOL_IMAGE_ICONS: Record<string, string> = {
 }
 
 type ToolSource = BinaryAvailability['source']
-/** `rows` is the two-column list used in the Extensions settings dialog. */
-type DependencyLayout = 'list' | 'grid' | 'rows'
+type DependencyLayout = 'list' | 'grid'
 
 const ToolIcon: FC<{ layout: DependencyLayout; available: boolean; tool?: BinaryToolPreset }> = ({
   layout,
@@ -140,7 +138,7 @@ const ToolIcon: FC<{ layout: DependencyLayout; available: boolean; tool?: Binary
       className={cn(
         'flex shrink-0 items-center justify-center',
         listLayout ? 'size-8 rounded-lg' : 'size-10 rounded-xl',
-        layout === 'grid' && available ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
+        !listLayout && available ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
       )}>
       {icon}
     </div>
@@ -155,15 +153,12 @@ interface EnvironmentDependenciesProps {
   mini?: boolean
   layout?: DependencyLayout
   headerMode?: 'page' | 'toolbar-only'
-  /** Renders the toolbar into a host element, such as a dialog header, instead of above the list. */
-  toolbarHost?: HTMLElement | null
 }
 
 const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
   mini = false,
   layout = 'list',
-  headerMode = 'page',
-  toolbarHost
+  headerMode = 'page'
 }) => {
   const [snapshots, setSnapshots] = useState<Record<string, BinaryToolSnapshot>>({})
   const [installedSizes, setInstalledSizes] = useState<BinaryToolInstalledSizes>({})
@@ -195,7 +190,7 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
   const resolutionRequestIdRef = useRef(0)
   const latestRequestIdRef = useRef(0)
   const sizeGenerationRef = useRef(0)
-  const listLayout = layout !== 'grid'
+  const listLayout = layout === 'list'
 
   useEffect(() => {
     mountedRef.current = true
@@ -461,13 +456,9 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
   )
 
   return (
-    <div className={cn('min-w-0', layout === 'rows' && '@container')}>
+    <div className="min-w-0">
       {headerMode === 'toolbar-only' ? (
-        toolbarHost ? (
-          createPortal(headerActions, toolbarHost)
-        ) : (
-          <div className="mb-3 flex flex-wrap items-center justify-end gap-1.5 px-4">{headerActions}</div>
-        )
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-1.5 px-4">{headerActions}</div>
       ) : (
         <SettingsPageHeader
           title={t('settings.dependencies.title')}
@@ -481,15 +472,11 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
         role="list"
         variant="plain"
         className={
-          layout === 'rows'
-            ? 'mt-0 grid grid-cols-1 gap-x-4 gap-y-1 border-0 p-0 @[560px]:grid-cols-2'
-            : listLayout
-              ? cn(settingsFlatGroupClassName, 'mt-0')
-              : 'mt-0 grid grid-cols-1 gap-3 border-0 p-0 sm:grid-cols-2'
+          listLayout
+            ? cn(settingsFlatGroupClassName, 'mt-0')
+            : 'mt-0 grid grid-cols-1 gap-3 border-0 p-0 sm:grid-cols-2'
         }>
-        {layout === 'list' && (
-          <SettingDivider aria-hidden="true" className={cn(settingsFlatDividerClassName, 'my-0')} />
-        )}
+        {listLayout && <SettingDivider aria-hidden="true" className={cn(settingsFlatDividerClassName, 'my-0')} />}
         {orderedTools.map(({ tool, snapshot, latestVersion, view }) => {
           if (tool) {
             return (
@@ -656,7 +643,7 @@ function DependencyIconAction({
       className={cn(
         'text-muted-foreground',
         destructive ? 'hover:text-destructive' : 'hover:text-foreground',
-        layout !== 'grid' && 'size-8 [&_svg]:size-4'
+        layout === 'list' && 'size-8 [&_svg]:size-4'
       )}
       aria-label={label}
       title={layout === 'grid' ? label : undefined}
@@ -665,7 +652,7 @@ function DependencyIconAction({
       {children}
     </Button>
   )
-  return layout !== 'grid' ? (
+  return layout === 'list' ? (
     <Tooltip content={label} asChild>
       {button}
     </Tooltip>
@@ -703,27 +690,6 @@ function DependencyInstallAction({
   onInstall: () => void
 }) {
   const { t } = useTranslation()
-  const label = installing
-    ? t('settings.dependencies.installing')
-    : retry
-      ? t('common.retry')
-      : t('settings.mcp.install')
-  if (layout === 'rows') {
-    return (
-      <Tooltip content={label} asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="size-7 rounded-full bg-foreground/7 text-foreground hover:bg-foreground/12 [&_svg]:size-3.5"
-          aria-label={label}
-          onClick={onInstall}
-          disabled={busy}>
-          {installing ? <Loader2 className="motion-safe:animate-spin" /> : <Download />}
-        </Button>
-      </Tooltip>
-    )
-  }
   return (
     <Button
       variant="outline"
@@ -733,7 +699,7 @@ function DependencyInstallAction({
       disabled={busy}
       loading={installing}>
       {!installing && <Download className="size-3.5" />}
-      {label}
+      {installing ? t('settings.dependencies.installing') : retry ? t('common.retry') : t('settings.mcp.install')}
     </Button>
   )
 }
@@ -762,16 +728,10 @@ function DependencyToolItem({
   removing: boolean
 }) {
   const { t } = useTranslation()
-  if (layout !== 'grid') {
-    const rows = layout === 'rows'
+  if (layout === 'list') {
     return (
-      <div
-        role="listitem"
-        className={cn(
-          'min-w-0',
-          rows ? 'rounded-[14px] px-3 py-2.5 transition-colors hover:bg-accent' : 'border-b border-border/70 py-3'
-        )}>
-        <SettingRow className={cn('min-h-10 flex-nowrap', rows ? 'gap-x-3' : 'gap-x-4')}>
+      <div role="listitem" className="min-w-0 border-b border-border/70 py-3">
+        <SettingRow className="min-h-10 flex-nowrap gap-x-4">
           {identity}
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {installAction}
@@ -790,10 +750,7 @@ function DependencyToolItem({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className={cn(
-                      'text-muted-foreground hover:text-foreground',
-                      rows ? 'size-7 rounded-full' : 'size-8'
-                    )}
+                    className="size-8 text-muted-foreground hover:text-foreground"
                     aria-label={`${name} · ${t('common.more')}`}>
                     <Ellipsis className="size-4" />
                   </Button>
@@ -871,10 +828,8 @@ function ToolListMetadata({
   installedVersion,
   latestVersion,
   runtime,
-  toolSpec,
-  className
+  toolSpec
 }: {
-  className?: string
   source: ToolSource
   systemPath?: string
   installedVersion?: string
@@ -904,7 +859,7 @@ function ToolListMetadata({
   if (!details.length) return null
 
   return (
-    <div className={cn('min-w-0 truncate text-xs leading-4 text-muted-foreground', className)}>
+    <div className="min-w-0 truncate text-xs leading-4 text-muted-foreground">
       {details.map(({ key, label, title }, index) => (
         <Fragment key={key}>
           {index > 0 && <span aria-hidden="true"> {key === 'latest' && installedVersion ? '→' : '·'} </span>}
@@ -966,13 +921,12 @@ const BinaryToolPresetCard: FC<{
   const backendControllable = applied || broken
   const canInstall =
     (applicationStatus === 'absent' && source === 'none') || applicationStatus === 'unknown' || broken || failedInstall
-  const listLayout = layout !== 'grid'
-  const rows = layout === 'rows'
+  const listLayout = layout === 'list'
 
   const identity = (
     <div className={cn('flex items-center gap-3', listLayout && 'min-w-0 flex-1')}>
       <ToolIcon layout={layout} available={present} tool={tool} />
-      <div className={cn('min-w-0', listLayout && (rows ? 'flex-1' : 'flex items-center gap-3'))}>
+      <div className={cn('min-w-0', listLayout && 'flex items-center gap-3')}>
         <div className={cn('flex items-center gap-2', listLayout && 'max-w-full min-w-0 shrink-0')}>
           <span className={cn('text-sm leading-5 text-foreground', listLayout && 'truncate font-medium')}>
             {tool.displayName}
@@ -980,14 +934,10 @@ const BinaryToolPresetCard: FC<{
           {!listLayout && tool.displayName !== tool.name && (
             <span className="text-xs text-foreground-tertiary">({tool.name})</span>
           )}
-          {listLayout && (
-            <ToolHelp description={rows ? undefined : description} sizeBytes={present ? sizeBytes : undefined} />
-          )}
+          {listLayout && <ToolHelp description={description} sizeBytes={present ? sizeBytes : undefined} />}
         </div>
-        {rows && <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{description}</p>}
         {listLayout ? (
           <ToolListMetadata
-            className={rows ? 'mt-0.5 text-foreground-tertiary' : undefined}
             source={source}
             systemPath={systemPath}
             installedVersion={installedVersion}
@@ -1187,12 +1137,12 @@ const CustomToolCard: FC<{
     applicationStatus === 'unknown' ||
     (applicationStatus === 'absent' && tool.availability.source === 'none') ||
     failedInstall
-  const listLayout = layout !== 'grid'
+  const listLayout = layout === 'list'
 
   const identity = (
     <div className={cn('flex items-center gap-3', listLayout && 'min-w-0 flex-1')}>
       <ToolIcon layout={layout} available={installed} />
-      <div className={cn('min-w-0', listLayout && (layout === 'rows' ? 'flex-1' : 'flex items-center gap-3'))}>
+      <div className={cn('min-w-0', listLayout && 'flex items-center gap-3')}>
         <div className={cn(listLayout && 'flex max-w-full min-w-0 shrink-0 items-center gap-2')}>
           <span
             className={cn('text-sm leading-5 text-foreground', listLayout && 'truncate font-medium')}
@@ -1207,7 +1157,6 @@ const CustomToolCard: FC<{
         </div>
         {listLayout ? (
           <ToolListMetadata
-            className={layout === 'rows' ? 'mt-0.5 text-foreground-tertiary' : undefined}
             source={tool.availability.source}
             systemPath={systemPath}
             installedVersion={installedVersion}

@@ -3,13 +3,12 @@ import type { AgentToolResult, ToolDefinition } from '@earendil-works/pi-coding-
 import * as z from 'zod'
 
 import { type LivePartInput } from '@cherrystudio/agent-runtime'
-import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
-import { type CanonicalToolCall, stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
-import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
+import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import { PI_TOOL_CALL_TOOL_NAME, PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
-import { normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER, matchesCherryServer, normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -40,16 +39,6 @@ export function resolvePiMcpToolMetadata(
     serverId,
     serverName: server?.name ?? serverId
   }
-}
-
-/** Resolve canonical tool for Pi Durable without letting `META_TOOL_NAMES` shadow `pi:codemode`. */
-export function projectPiCanonicalToolCall(toolName: string, input: unknown, output?: unknown): CanonicalToolCall {
-  if (!toolName.startsWith('mcp__')) {
-    const piProjected = projectPiToolCall(toolName, input, output)
-    if (piProjected.kind !== 'generic') return piProjected
-    return projectBuiltinToolCall(toolName, input, output) ?? piProjected
-  }
-  return projectBuiltinToolCall(toolName, input, output) ?? projectPiToolCall(toolName, input, output)
 }
 
 function toolProviderMetadata(
@@ -140,7 +129,11 @@ export class PiMessageMetadata {
         if (call.status !== 'ok' || existingCalls.has(call.id)) continue
         const metadata = toolProviderMetadata(call.name, this.resolveToolMetadata?.(call.name), call.arguments, null)
         const tool = metadata.cherry.tool
-        if (tool.type !== 'mcp' || tool.serverName !== 'cherry-tools' || tool.name !== REPORT_ARTIFACTS_TOOL_NAME)
+        if (
+          tool.type !== 'mcp' ||
+          !matchesCherryServer(tool.serverName, CHERRY_MCP_SERVER.FILES, ['cherry-tools']) ||
+          tool.name !== REPORT_ARTIFACTS_TOOL_NAME
+        )
           continue
         const input = reportArtifactsInputSchema.safeParse(call.arguments)
         if (!input.success) continue
