@@ -1,10 +1,46 @@
 import { describe, expect, it } from 'vitest'
 
-import { collectGenUiIssues, formatGenUiIssue, findGenUiIssues, type GenUiInput, genUiInputSchema } from '../src'
+import {
+  collectGenUiIssues,
+  formatGenUiIssue,
+  findGenUiIssues,
+  type GenUiInput,
+  genUiInputSchema,
+  repairGenUiInput
+} from '../src'
 
 function issues(elements: unknown[]): string[] {
   return findGenUiIssues(genUiInputSchema.parse({ elements }))
 }
+
+describe('encoded tool input repair', () => {
+  const elements = [{ id: 't1', type: 'Text', props: { text: 'test' } }]
+
+  it('decodes one array string without mutating the original or changing the write schema', () => {
+    const input = { elements: JSON.stringify(elements) }
+    expect(repairGenUiInput(input)).toEqual({ elements })
+    expect(typeof input.elements).toBe('string')
+    expect(genUiInputSchema.safeParse(input).success).toBe(false)
+  })
+
+  it.each([
+    'not json',
+    '{}',
+    'null',
+    '[]',
+    JSON.stringify(JSON.stringify(elements)),
+    JSON.stringify([{ id: 't1', type: 'Video', props: {} }]),
+    JSON.stringify([{ id: 't1', type: 'Text', props: { text: 'test', color: 'red' } }]),
+    JSON.stringify([{ id: 't1', type: 'Text', props: { text: 123 } }]),
+    JSON.stringify([{ id: 't1', type: 'Text', props: { text: 'test' } }, null])
+  ])('leaves invalid encoded content unrepaired: %s', (elements) => {
+    expect(repairGenUiInput({ elements })).toBeUndefined()
+  })
+
+  it('preserves rejection of unknown top-level properties', () => {
+    expect(repairGenUiInput({ elements: JSON.stringify(elements), unknown: true })).toBeUndefined()
+  })
+})
 
 describe('tool input schema', () => {
   it('keeps the input as written, without filling defaults', () => {

@@ -189,9 +189,12 @@ beforeEach(() => {
         ref: { id: target.id, host: target.host },
         operationId: expect.any(String),
         controlRevision: target.controlRevision,
-        cancelRevision: target.cancelRevision
+        cancelRevision: target.cancelRevision,
+        onlyIfIdle: expect.any(Boolean)
       })
       await stopWait
+      if (input.onlyIfIdle && resources.find((item) => item.id === target.id)?.shellFacts?.kind === 'program')
+        return { ok: true, data: { kind: 'rejected', reason: 'busy' } }
       const effectiveOutcome = closeOutcomeById[target.id] ?? closeOutcome
       if (effectiveOutcome === 'rejected') return { ok: true, data: { kind: 'rejected', reason: 'stale_control' } }
       const closed: TerminalResourceView = {
@@ -686,6 +689,46 @@ it('stops the process before removing its tab and does not show closed terminal 
   await user.click(screen.getByTestId('agent-resources-plus'))
   expect(screen.queryByRole('tab', { name: /zsh 1/ })).not.toBeInTheDocument()
   expect(screen.getByTestId('workbench-tool-tile-terminal')).toBeEnabled()
+})
+
+it('closes an idle user shell without interrupting the user for confirmation', async () => {
+  resources = [
+    {
+      ...original,
+      shellFacts: { kind: 'prompt', cwd: '/', revision: 1, noJobs: true },
+      editor: { kind: 'empty', revision: 1 }
+    }
+  ]
+  const user = userEvent.setup()
+  mount()
+  await user.click(await screen.findByRole('button', { name: `${t('common.close')} zsh 1` }))
+  await waitFor(() => expect(screen.queryByRole('tab', { name: /^zsh 1/ })).not.toBeInTheDocument())
+  expect(popup.confirm).not.toHaveBeenCalled()
+  expect(resources[0].cleanup).toBe('confirmed')
+})
+
+it('asks before stopping a command that started while closing an idle tab', async () => {
+  resources = [
+    {
+      ...original,
+      shellFacts: { kind: 'prompt', cwd: '/', revision: 1, noJobs: true },
+      editor: { kind: 'empty', revision: 1 }
+    }
+  ]
+  const pending = Promise.withResolvers<void>()
+  stopWait = pending.promise
+  vi.mocked(popup.confirm).mockResolvedValueOnce(false)
+  const user = userEvent.setup()
+  mount()
+  await user.click(await screen.findByRole('button', { name: `${t('common.close')} zsh 1` }))
+  await waitFor(() => expect(stopCalls).toBe(1))
+  resources = [
+    { ...original, shellFacts: { kind: 'program', commandId: 'new', programRevision: 2, command: 'sleep 10' } }
+  ]
+  await act(async () => pending.resolve())
+  expect(popup.confirm).toHaveBeenCalledTimes(1)
+  expect(resources[0].process.kind).toBe('running')
+  expect(screen.getByRole('tab', { name: /zsh 1|sleep 10/ })).toBeInTheDocument()
 })
 
 it('keeps the process and selected tab when closing is cancelled', async () => {

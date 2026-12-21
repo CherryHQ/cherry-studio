@@ -5,6 +5,7 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { type AgentRow, agentTable as agentsTable, type InsertAgentRow } from '@data/db/schemas/agent'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
+import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentAvatarFileRefTable } from '@data/db/schemas/fileRelations'
@@ -19,11 +20,7 @@ import {
   type LocalAgentBindingPatch,
   type LocalAgentProviderPrecondition
 } from '@data/services/AgentProviderService'
-import {
-  type ArchivedSystemWorkspacesHook,
-  agentSessionService,
-  ordinaryConversationFilter
-} from '@data/services/AgentSessionService'
+import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
@@ -440,18 +437,7 @@ export class AgentService {
       configuration
     }
 
-    // Validate referenced skills before opening the write tx so the main path
-    // reports the missing resource as Skill, not as the Agent FK fallback. The
-    // write tx rechecks the same IDs before inserting the agent to close the
-    // delete-after-prevalidation race.
-    // AgentGlobalSkillService is resolved through the registry (not a direct import)
-    // to keep this service↔service edge out of the static import graph — see
-    // dataServiceRegistry.
-    for (const skillId of skillIds) {
-      if (!globalSkillService.getById(skillId)) {
-        throw DataApiErrorFactory.notFound('Skill', skillId)
-      }
-    }
+    this.assertSkillsExist(skillIds)
     this.assertKnowledgeBasesExistTx(application.get('DbService').getDb(), knowledgeBaseIds)
 
     const row = withSqliteErrors(
@@ -724,7 +710,7 @@ export class AgentService {
   /** Usage overview of one live Agent; null when it does not exist. */
   getStats(id: string, now = Date.now()): AgentStats | null {
     const database = application.get('DbService').getDb()
-    if (!this.getAgent(id)) return null
+    if (!this.agentExists(id)) return null
     const since = now - STATS_WINDOW_MS
     const [sessions] = database
       .select({ count: count() })
@@ -733,7 +719,6 @@ export class AgentService {
         and(
           eq(agentSessionTable.agentId, id),
           eq(agentSessionTable.type, 'conversation'),
-          ordinaryConversationFilter,
           isNull(agentSessionTable.deletedAt)
         )
       )
@@ -929,7 +914,7 @@ export class AgentService {
   ): AgentEntity | null {
     // Preserve the existing not-found precedence before validating related IDs.
     // The authoritative configuration read still happens inside the write tx.
-    if (!this.findAgentRow(id)) return null
+    if (!this.agentExists(id)) return null
 
     // Handle mcps + knowledgeBaseIds separately — they live in junction tables, not the agent row.
     const newMcps = updates.mcps
@@ -941,17 +926,8 @@ export class AgentService {
       encryptedLocalEnv !== undefined ||
       expectedLocalProvider !== undefined
 
-    // Same two-step validation as createAgent: pre-check each id outside the write
-    // tx so a missing skill surfaces as `Skill` not-found (not the Agent FK
-    // fallback). The in-tx recheck that closes the delete-after-prevalidation race
-    // lives inside AgentGlobalSkillService.applyJoinUpdatesByAgentTx. Resolved via the
-    // registry to keep the service↔service edge out of the static import graph.
     if (newSkillUpdates !== undefined) {
-      for (const update of newSkillUpdates) {
-        if (!getDataService('AgentGlobalSkillService').getById(update.skillId)) {
-          throw DataApiErrorFactory.notFound('Skill', update.skillId)
-        }
-      }
+      this.assertSkillsExist(newSkillUpdates.map((update) => update.skillId))
     }
     if (newKnowledgeBaseIds !== undefined) {
       this.assertKnowledgeBasesExistTx(application.get('DbService').getDb(), newKnowledgeBaseIds)
@@ -1408,8 +1384,15 @@ export class AgentService {
   }
 
   agentExists(id: string): boolean {
-    const result = this.findAgentRow(id)
-    return !!result
+    const [row] = application
+      .get('DbService')
+      .getDb()
+      .select({ id: agentsTable.id })
+      .from(agentsTable)
+      .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt)))
+      .limit(1)
+      .all()
+    return row !== undefined
   }
 
   getLifecycleState(id: string): AgentLifecycleState {
@@ -1513,6 +1496,28 @@ export class AgentService {
         relation === 'mcps' ? { mcps: agent.mcps } : { knowledgeBaseIds: agent.knowledgeBaseIds ?? [] }
       this._onAgentUpdated.fire({ agentId: agent.id, updates, agent })
     }
+  }
+
+  private assertSkillsExist(skillIds: readonly string[]): void {
+    const uniqueIds = [...new Set(skillIds)]
+    if (uniqueIds.length === 0) return
+    if (uniqueIds.length === 1) {
+      if (!getDataService('AgentGlobalSkillService').getById(uniqueIds[0])) {
+        throw DataApiErrorFactory.notFound('Skill', uniqueIds[0])
+      }
+      return
+    }
+
+    const existing = application
+      .get('DbService')
+      .getDb()
+      .select({ id: agentGlobalSkillTable.id })
+      .from(agentGlobalSkillTable)
+      .where(inArray(agentGlobalSkillTable.id, uniqueIds))
+      .all()
+    const existingIds = new Set(existing.map((row) => row.id))
+    const missingId = uniqueIds.find((id) => !existingIds.has(id))
+    if (missingId) throw DataApiErrorFactory.notFound('Skill', missingId)
   }
 
   private assertKnowledgeBasesExistTx(tx: DbOrTx, knowledgeBaseIds: readonly string[]): void {

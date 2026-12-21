@@ -57,6 +57,7 @@ import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryC
 import { buildCodexRequestHeaders, coerceCodexRequestBody } from './codex'
 import { getCodexClientVersion } from './codexClientVersion'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
+import { COMMAND_CODE_SESSION_HEADER } from './conversationHeader'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
 import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
 import { normalizeDashScopeResponsesCallIds } from './custom/dashscope/dashscopeResponsesCallIds'
@@ -263,6 +264,10 @@ export async function resolveProviderAiSdkConfig(
     {
       match: (p) => matchesPreset(p, SystemProviderIds.opencode),
       build: withSelectedApiKey(buildOpenCodeGoConfig)
+    },
+    {
+      match: (p) => matchesPreset(p, SystemProviderIds.commandcode),
+      build: withSelectedApiKey(buildCommandCodeConfig)
     },
     { match: (p) => p.id === OPENAI_CODEX_PROVIDER_ID, build: withProviderAuth('oauth', buildCodexConfig) },
     { match: (p) => p.id === GROK_CLI_PROVIDER_ID, build: withProviderAuth('oauth', buildGrokCliConfig) },
@@ -509,6 +514,23 @@ function buildOpenCodeGoConfig(ctx: BuilderContext): ProviderConfig {
   const headers = (config.providerSettings as { headers?: Record<string, string | undefined> }).headers
   const hasExplicitSession = Object.keys(headers ?? {}).some((name) => name.toLowerCase() === 'x-opencode-session')
   return hasExplicitSession ? config : { ...config, conversationHeader: 'x-opencode-session' }
+}
+
+function buildCommandCodeConfig(ctx: BuilderContext): ProviderConfig {
+  const config =
+    ctx.aiSdkProviderId === 'open-responses'
+      ? buildOpenResponsesConfig(ctx)
+      : ctx.aiSdkProviderId === 'openai-compatible'
+        ? buildOpenAICompatibleConfig(ctx)
+        : buildGenericProviderConfig(ctx)
+  const headers = (config.providerSettings as { headers?: Record<string, string | undefined> }).headers
+  const hasExplicitSession = Object.entries(headers ?? {}).some(
+    ([name, value]) =>
+      name.toLowerCase() === COMMAND_CODE_SESSION_HEADER.toLowerCase() &&
+      typeof value === 'string' &&
+      value.trim().length > 0
+  )
+  return hasExplicitSession ? config : { ...config, conversationHeader: COMMAND_CODE_SESSION_HEADER }
 }
 
 /**

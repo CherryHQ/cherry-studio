@@ -353,19 +353,20 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
       ]
     })
 
-    expect(
-      projectCodexToolCall('fc-double-marker-add', 'fileChange', {
-        changes: [
-          {
-            path: 'src/new.txt',
-            kind: 'add',
-            diff: '--- /dev/null\n+++ b/src/new.txt\n@@ -0,0 +1,2 @@\n+++ header\n+++ body'
-          }
-        ],
-        status: 'completed'
-      })
-    ).toMatchObject({
+    const add = projectCodexToolCall('fc-double-marker-add', 'fileChange', {
+      changes: [
+        {
+          path: 'src/new.txt',
+          kind: 'add',
+          diff: '--- /dev/null\n+++ b/src/new.txt\n@@ -0,0 +1,2 @@\n+++ header\n+++ body'
+        }
+      ],
+      status: 'completed'
+    })
+    expect(add).not.toHaveProperty('created')
+    expect(add).toMatchObject({
       kind: 'write',
+
       filePath: 'src/new.txt',
       content: '++ header\n++ body'
     })

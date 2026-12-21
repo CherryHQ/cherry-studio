@@ -110,13 +110,9 @@ vi.mock('@renderer/ipc', () => ({
   }
 }))
 
-vi.mock('@renderer/services/plugins/uiPluginRegistry', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>()
-  return {
-    ...actual,
-    bootstrapBuiltinUiPlugins: vi.fn()
-  }
-})
+vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
+  getBuiltinUiPlugins: vi.fn(() => [])
+}))
 
 function renderWithSWR(ui: ReactElement, cache: Map<string, unknown> = new Map()) {
   return render(<SWRConfig value={{ provider: () => cache as any, dedupingInterval: 0 }}>{ui}</SWRConfig>)

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -8,14 +8,17 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 
 import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 
+import { gitWorktreeHeadMoved } from '../../contract'
 import { createGitContextProvider } from '../agentContext'
-import { createGit, GitCommandError } from '../git'
+import { createGit, type Git, GitCommandError, normalizeGitStderr } from '../git'
 import { DEFAULT_VCS_SETTINGS } from '../settings'
+import { createGitVcsProvider } from '../vcsProvider'
 import {
   createWorktreeProvisioner,
   isFilesystemRootPath,
   isSafeManagedRoot,
   parseStatus,
+  readBranchFetchSource,
   type WorktreeState
 } from '../worktreeProvisioner'
 
@@ -77,10 +80,45 @@ describe('worktree provisioner', () => {
 
   const provisioner = () => createWorktreeProvisioner({ git, worktreesRoot: root, logger })
 
-  async function provision(options: { branch?: string; baseRef?: string } = {}) {
+  async function provision(
+    options: {
+      branch?: string
+      baseRef?: string
+      fetchRemote?: string
+      fetchRef?: string
+      allowBranchFallback?: boolean
+    } = {}
+  ) {
     const result = await provisioner().provision({ parentPath: repo, options, onProgress: () => {} }, call())
     return result as typeof result & { state: WorktreeState }
   }
+
+  it('keeps measured checkout updates and omits credentials, paths and remote text', async () => {
+    const events: Array<{ logLine?: string; completed?: number; total?: number }> = []
+    const instrumented: Git = {
+      ...git,
+      run: async (args, options) => {
+        if (args[0] === 'worktree' && args[1] === 'add') {
+          options.onOutputLine?.('Updating files:  42% (42/100)')
+          options.onOutputLine?.('remote: secret-token')
+          options.onOutputLine?.("error: external filter 'secret-token' failed 1")
+          options.onOutputLine?.('fatal: fixture.txt: smudge filter secret-token failed')
+          options.onOutputLine?.('fatal: Authentication failed for https://name:secret-token@example.com')
+        }
+        return git.run(args, options)
+      }
+    }
+    await createWorktreeProvisioner({ git: instrumented, worktreesRoot: root, logger }).provision(
+      { parentPath: repo, options: {}, onProgress: (event) => events.push(event) },
+      call()
+    )
+    expect(events).toContainEqual(
+      expect.objectContaining({ completed: 42, total: 100, logLine: 'Updating files: 42% (42/100)' })
+    )
+    expect(events).toContainEqual(expect.objectContaining({ logLine: 'Git: Authentication failed' }))
+    expect(events.filter((event) => event.logLine === 'Git: checkout filter failed')).toHaveLength(1)
+    expect(JSON.stringify(events)).not.toContain('secret-token')
+  })
 
   it('applies only to repositories that have a commit', async () => {
     const empty = path.join(tmp, 'empty')
@@ -268,6 +306,24 @@ describe('worktree provisioner', () => {
     expect(state).toMatchObject({ baseRef: 'origin/release', branchCreatedByCherry: true })
     expect(sh(worktree, 'rev-parse', 'HEAD')).toBe(releaseSha)
     expect(existsSync(path.join(worktree, 'release.txt'))).toBe(true)
+  })
+
+  it('fetches the latest upstream for a worktree without moving the selected local base', async () => {
+    const remote = path.join(tmp, 'team.git')
+    sh(repo, 'init', '--bare', remote)
+    sh(repo, 'remote', 'add', 'team', remote)
+    sh(repo, 'push', '-u', 'team', 'main:release')
+    const local = sh(repo, 'rev-parse', 'main')
+    // A push from the source repository can update its own remote-tracking ref.
+    const publisher = path.join(tmp, 'publisher')
+    sh(tmp, 'clone', '--branch', 'release', remote, publisher)
+    sh(publisher, 'commit', '--allow-empty', '-m', 'remote update')
+    const latest = sh(publisher, 'rev-parse', 'HEAD')
+    sh(publisher, 'push', 'origin', 'release')
+    expect(sh(repo, 'rev-parse', 'team/release')).toBe(local)
+    const created = await provision({ baseRef: 'refs/heads/main', fetchRemote: 'team', fetchRef: 'refs/heads/release' })
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(latest)
+    expect(sh(repo, 'rev-parse', 'main')).toBe(local)
   })
 
   it('reports uncommitted and unpushed work as release risks', async () => {
@@ -703,11 +759,20 @@ describe('createWorktreeProvisioner with settings', () => {
       worktreesRoot,
       logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
     })
+    const logs: string[] = []
     const created = (await p.provision(
-      { parentPath: repo, options: { branch: 'feat/submodules' }, onProgress: () => {} },
+      {
+        parentPath: repo,
+        options: { branch: 'feat/submodules' },
+        onProgress: ({ logLine }) => {
+          if (logLine) logs.push(logLine)
+        }
+      },
       call()
     )) as { path: string; state: WorktreeState }
 
+    expect(logs).toContain('Submodules: 1, uninitialized: 1, mismatched: 0, conflicts: 0')
+    expect(sh(created.path, 'submodule', 'status')).toMatch(/^-/)
     sh(created.path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
 
     const cleanInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
@@ -1043,5 +1108,350 @@ describe('createWorktreeProvisioner with settings', () => {
     await expect(
       git.forEachNulRecord!(['ls-files', '--stage', '-z'], { cwd: repo, signal: aborted.signal }, () => {})
     ).rejects.toThrow()
+  })
+
+  it('fetches a remote ref into FETCH_HEAD and falls back when requested branch collides', async () => {
+    const remote = path.join(tmp, 'origin.git')
+    await mkdir(remote)
+    sh(remote, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'checkout', '-b', 'pr-head')
+    await writeFile(path.join(repo, 'pr.txt'), 'from pr 42')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'pr 42 commit')
+    const prSha = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'push', 'origin', 'HEAD:refs/pull/42/head')
+    sh(repo, 'checkout', 'main')
+    sh(repo, 'branch', '-D', 'pr-head')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const stages: string[] = []
+    const logs: string[] = []
+    const created = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'pr/42', fetchRemote: 'origin', fetchRef: 'refs/pull/42/head' },
+        onProgress: (prog) => {
+          if (stages.at(-1) !== prog.stageKey) stages.push(prog.stageKey)
+          if (prog.logLine) logs.push(prog.logLine)
+        }
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    expect(logs).toContain('Preparing worktree')
+    expect(logs).toContainEqual(expect.stringMatching(/^HEAD is now at [a-f0-9]+$/))
+    expect(logs.join(' ')).not.toContain(repo)
+    expect(stages).toEqual(['worktree.progress.preparing', 'worktree.progress.fetching', 'worktree.progress.creating'])
+    expect(created.state.branch).toBe('pr/42')
+    expect(created.state.branchCreatedByCherry).toBe(true)
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(prSha)
+    expect(existsSync(path.join(created.path, 'pr.txt'))).toBe(true)
+
+    const fallback = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'pr/42', fetchRemote: 'origin', fetchRef: 'refs/pull/42/head' },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(fallback.state.branch).toMatch(/^pr\/42-[a-f0-9]{6}$/)
+    expect(sh(fallback.path, 'rev-parse', 'HEAD')).toBe(prSha)
+
+    await expect(
+      p.provision({ parentPath: repo, options: { fetchRef: '--upload-pack=evil' }, onProgress: () => {} }, call())
+    ).rejects.toThrow(/Invalid fetchRef/)
+  })
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses a POSIX shell script hook and mode bits.
+  it.skipIf(process.platform === 'win32')(
+    'ignores broken post-checkout hooks in the source repository when creating a worktree',
+    async () => {
+      const hookPath = path.join(repo, '.git', 'hooks', 'post-checkout')
+      await writeFile(hookPath, '#!/bin/sh\necho "exec: prek: not found" >&2\nexit 127\n')
+      await chmod(hookPath, 0o755)
+
+      const p = createWorktreeProvisioner({
+        git,
+        worktreesRoot,
+        logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+      })
+      const { path: worktree } = await p.provision(
+        { parentPath: repo, options: { branch: 'pr/27180' }, onProgress: () => {} },
+        call()
+      )
+      expect(existsSync(path.join(worktree, 'a.txt'))).toBe(true)
+    }
+  )
+
+  it('collapses terminal carriage-return progress overwrites in Git stderr', () => {
+    const raw =
+      'Updating files: 12% (1800/15330)\rUpdating files: 64% (9812/15330)\rUpdating files: 100% (15330/15330), done.\nfatal: failed\r\n'
+    expect(normalizeGitStderr(raw)).toBe('Updating files: 100% (15330/15330), done.\nfatal: failed')
+  })
+
+  it('isolates fetched commits with a per-operation temp ref so concurrent fetches cannot hijack FETCH_HEAD', async () => {
+    const bare = path.join(tmp, 'remote-concurrent.git')
+    await mkdir(bare)
+    sh(bare, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'origin', bare)
+    sh(repo, 'push', '-u', 'origin', 'main')
+
+    const makeRemotePr = async (name: string, file: string, content: string, ref: string) => {
+      const work = path.join(tmp, name)
+      sh(tmp, 'clone', bare, work)
+      await writeFile(path.join(work, file), content)
+      sh(work, 'add', '.')
+      sh(work, 'commit', '-m', name)
+      const sha = sh(work, 'rev-parse', 'HEAD')
+      sh(work, 'push', 'origin', `HEAD:${ref}`)
+      return sha
+    }
+
+    const pr1Sha = await makeRemotePr('pr-1', 'pr1.txt', 'one', 'refs/pull/1/head')
+    const pr2Sha = await makeRemotePr('pr-2', 'pr2.txt', 'two', 'refs/pull/2/head')
+
+    let hijackedFetchHead = false
+    const racingGit: typeof git = {
+      ...git,
+      async run(args, opts) {
+        const result = await git.run(args, opts)
+        // Immediately overwrite FETCH_HEAD with PR #2 right after PR #1 finishes fetching.
+        if (args[0] === 'fetch' && !hijackedFetchHead) {
+          hijackedFetchHead = true
+          await git.run(['fetch', '--no-tags', 'origin', 'refs/pull/2/head'], { cwd: repo })
+          expect(sh(repo, 'rev-parse', 'FETCH_HEAD^{commit}')).toBe(pr2Sha)
+        }
+        return result
+      }
+    }
+
+    const p = createWorktreeProvisioner({
+      git: racingGit,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    const created = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'pr/1-first', fetchRemote: 'origin', fetchRef: 'refs/pull/1/head' },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    expect(hijackedFetchHead).toBe(true)
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(pr1Sha)
+    expect(existsSync(path.join(created.path, 'pr1.txt'))).toBe(true)
+    expect(existsSync(path.join(created.path, 'pr2.txt'))).toBe(false)
+    // Temporary per-operation fetch ref must be cleaned up.
+    expect(sh(repo, 'for-each-ref', '--format=%(refname)', 'refs/cherry/fetch')).toBe('')
+  })
+
+  it('aborts and cleans up temp fetch ref when expectedCommitOid does not match fetched PR head', async () => {
+    const bare = path.join(tmp, 'remote-oid.git')
+    await mkdir(bare)
+    sh(bare, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'origin', bare)
+    sh(repo, 'push', '-u', 'origin', 'main')
+
+    const work = path.join(tmp, 'pr-oid-work')
+    sh(tmp, 'clone', bare, work)
+    await writeFile(path.join(work, 'v1.txt'), 'v1')
+    sh(work, 'add', '.')
+    sh(work, 'commit', '-m', 'v1')
+    const oldSha = sh(work, 'rev-parse', 'HEAD')
+    await writeFile(path.join(work, 'v2.txt'), 'v2')
+    sh(work, 'add', '.')
+    sh(work, 'commit', '-m', 'v2')
+    const newSha = sh(work, 'rev-parse', 'HEAD')
+    sh(work, 'push', 'origin', 'HEAD:refs/pull/77/head')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    await expect(
+      p.provision(
+        {
+          parentPath: repo,
+          options: {
+            branch: 'pr/77-stale',
+            fetchRemote: 'origin',
+            fetchRef: 'refs/pull/77/head',
+            expectedCommitOid: oldSha
+          },
+          onProgress: () => {}
+        },
+        call()
+      )
+    ).rejects.toMatchObject({
+      code: gitWorktreeHeadMoved,
+      message: expect.stringContaining(`resolved to ${newSha}, expected ${oldSha}`)
+    })
+
+    expect(sh(repo, 'branch', '--list', 'pr/77-stale')).toBe('')
+    expect(sh(repo, 'for-each-ref', '--format=%(refname)', 'refs/cherry/fetch')).toBe('')
+  })
+
+  it('records generic Git fetch provenance for upstream-provisioned worktrees and clears it on branch deletion', async () => {
+    const bare = path.join(tmp, 'upstream.git')
+    await mkdir(bare)
+    sh(bare, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'upstream', bare)
+    sh(repo, 'push', 'upstream', 'main')
+
+    const work = path.join(tmp, 'pr-upstream-work')
+    sh(tmp, 'clone', bare, work)
+    await writeFile(path.join(work, 'upstream.txt'), 'from-upstream')
+    sh(work, 'add', '.')
+    sh(work, 'commit', '-m', 'upstream pr')
+    sh(work, 'push', 'origin', 'HEAD:refs/pull/99/head')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    const created = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'pr/99-upstream', fetchRemote: 'upstream', fetchRef: 'refs/pull/99/head' },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    expect(created.state.fetchRemote).toBe('upstream')
+    expect(created.state.fetchRef).toBe('refs/pull/99/head')
+    const provider = createGitVcsProvider(git, { tempDir: tmp })
+    expect((await provider.getStatus(created.path)).fetchSource).toEqual({
+      remote: 'upstream',
+      ref: 'refs/pull/99/head'
+    })
+    // Must not configure a bogus upstream tracking branch.
+    expect(() => sh(created.path, 'rev-parse', '--abbrev-ref', '@{upstream}')).toThrow()
+
+    await p.release({ path: created.path, state: created.state, force: true, options: { deleteBranch: true } }, call())
+    expect(await readBranchFetchSource(git, repo, created.state.branch)).toBeNull()
+  })
+
+  it('falls back to a non-conflicting prefix when local branch `pr` blocks `pr/*` and handles `.lock` fallback names', async () => {
+    const bare = path.join(tmp, 'remote-df.git')
+    await mkdir(bare)
+    sh(bare, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'origin', bare)
+    sh(repo, 'push', '-u', 'origin', 'main')
+
+    const work = path.join(tmp, 'pr-df-work')
+    sh(tmp, 'clone', bare, work)
+    await writeFile(path.join(work, 'df.txt'), 'df')
+    sh(work, 'add', '.')
+    sh(work, 'commit', '-m', 'df pr')
+    const prSha = sh(work, 'rev-parse', 'HEAD')
+    sh(work, 'push', 'origin', 'HEAD:refs/pull/42/head')
+
+    // User already has a local branch named `pr` (blocks all `pr/*` refs) AND `cherry` (blocks `cherry/*`).
+    sh(repo, 'branch', 'pr')
+    const originalPrRef = sh(repo, 'rev-parse', 'refs/heads/pr')
+    sh(repo, 'branch', 'cherry')
+    const originalCherryRef = sh(repo, 'rev-parse', 'refs/heads/cherry')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    const created = (await p.provision(
+      {
+        parentPath: repo,
+        options: {
+          branch: 'pr/42-fix.lock',
+          fetchRemote: 'origin',
+          fetchRef: 'refs/pull/42/head',
+          allowBranchFallback: true
+        },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    expect(created.state.branch).not.toMatch(/^pr\//)
+    expect(created.state.branch).not.toMatch(/^cherry\//)
+    expect(created.state.branch).not.toMatch(/\.lock$/i)
+    expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(prSha)
+    // Existing user branches must stay intact.
+    expect(sh(repo, 'rev-parse', 'refs/heads/pr')).toBe(originalPrRef)
+    expect(sh(repo, 'rev-parse', 'refs/heads/cherry')).toBe(originalCherryRef)
+
+    // Without allowBranchFallback, invalid `.lock` branch names are still rejected.
+    await expect(
+      p.provision({ parentPath: repo, options: { branch: 'feat/fix.lock' }, onProgress: () => {} }, call())
+    ).rejects.toThrow(/Invalid branch name/)
+  })
+
+  it('falls back to non-conflicting branches when blocking local branches share names with tags', async () => {
+    sh(repo, 'branch', 'pr')
+    const originalPrRef = sh(repo, 'rev-parse', 'refs/heads/pr')
+    sh(repo, 'tag', 'pr')
+    sh(repo, 'branch', 'cherry')
+    const originalCherryRef = sh(repo, 'rev-parse', 'refs/heads/cherry')
+    sh(repo, 'tag', 'cherry')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    const autoCreated = (await p.provision({ parentPath: repo, options: {}, onProgress: () => {} }, call())) as {
+      path: string
+      state: WorktreeState
+    }
+    expect(autoCreated.state.branch).toMatch(/^cherry-worktree-[0-9a-f]{6}$/)
+
+    const fallbackCreated = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'pr/42-fix', allowBranchFallback: true },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(fallbackCreated.state.branch).not.toMatch(/^pr\//)
+    expect(fallbackCreated.state.branch).not.toMatch(/^cherry\//)
+
+    expect(sh(repo, 'rev-parse', 'refs/heads/pr')).toBe(originalPrRef)
+    expect(sh(repo, 'rev-parse', 'refs/heads/cherry')).toBe(originalCherryRef)
+  })
+
+  it('rejects conflicting requested branches cleanly when the blocking local branch shares its name with a tag', async () => {
+    sh(repo, 'branch', 'pr')
+    sh(repo, 'tag', 'pr')
+    sh(repo, 'branch', 'release/v1')
+    sh(repo, 'tag', 'release/v1')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    await expect(
+      p.provision({ parentPath: repo, options: { branch: 'pr/42' }, onProgress: () => {} }, call())
+    ).rejects.toThrow(/Branch pr\/42 conflicts with an existing Git ref/)
+
+    await expect(
+      p.provision({ parentPath: repo, options: { branch: 'release' }, onProgress: () => {} }, call())
+    ).rejects.toThrow(/Branch release conflicts with an existing Git ref/)
   })
 })

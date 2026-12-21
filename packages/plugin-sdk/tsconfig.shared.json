@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/shared/**/*.ts"]
+  "include": ["src/shared/**/*.ts", "src/api/**/*.ts", "tests/boundary/api.consumer.ts"]
 }

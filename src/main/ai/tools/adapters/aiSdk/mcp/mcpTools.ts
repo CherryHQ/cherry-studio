@@ -6,6 +6,7 @@ import { loggerService } from '@logger'
 import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
 import { registerMcpToolResources } from '@main/ai/messages/mcpToolResources'
 import { mcpServerService } from '@main/data/services/McpServerService'
+import { resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
@@ -45,12 +46,14 @@ function interactionContext(options: Parameters<NonNullable<Tool['execute']>>[1]
 }
 
 /** Build the AI SDK Tool wrapper around a single McpTool. */
-function createMcpTool(mcpTool: McpTool, forcePrompt: boolean): Tool {
+function createMcpTool(mcpTool: McpTool, forcePrompt: boolean, server: McpServer): Tool {
+  const connector = resolveMcpConnector(server)
   const metadata = {
     description: mcpTool.description,
     name: mcpTool.name,
     serverId: mcpTool.serverId,
     serverName: mcpTool.serverName,
+    ...(connector && { connector }),
     type: 'mcp' as const
   }
   return {
@@ -115,7 +118,7 @@ function toEntry(mcpTool: McpTool, server: McpServer): ToolEntry {
     namespaceLabel: `mcp:${server.name}`,
     description: mcpTool.description || mcpTool.name,
     defer: forcePrompt ? 'never' : 'auto',
-    tool: createMcpTool(mcpTool, forcePrompt),
+    tool: createMcpTool(mcpTool, forcePrompt, server),
     applies: (scope) => scope.mcpToolIds.has(mcpTool.id)
   }
 }
