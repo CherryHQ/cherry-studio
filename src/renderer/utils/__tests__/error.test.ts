@@ -22,6 +22,14 @@ import { classifyError } from '../errorClassifier'
 vi.mock('i18next', () => ({ t: (key: string) => key }))
 
 describe('error', () => {
+  it.each([
+    ['添加项目失败。', '添加项目失败: detail'],
+    ['Failed to add project.', 'Failed to add project: detail'],
+    ['Waiting... ', 'Waiting...: detail']
+  ])('normalizes the error prefix %s', (prefix, expected) => {
+    expect(formatErrorMessageWithPrefix(new Error('detail'), prefix)).toBe(expected)
+  })
+
   it.each(['responseBody', 'data'] as const)('preserves quota diagnosis after sanitizing %s', (field) => {
     for (const signal of [{ type: 'insufficient_quota' }, { code: 'billing_hard_limit_reached' }]) {
       const payload = { error: signal, prompt: 'private prompt' }

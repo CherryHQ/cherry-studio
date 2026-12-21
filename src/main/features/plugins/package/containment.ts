@@ -80,13 +80,16 @@ export function resolveContainedLexicalPath(
 export async function resolveContainedPath(
   rootDir: string,
   relativePath: string,
-  options?: { readonly requireDotSlash?: boolean }
+  options?: { readonly requireDotSlash?: boolean; readonly realRoot?: string }
 ): Promise<string | null> {
   const lexical = resolveContainedLexicalPath(rootDir, relativePath, options)
   if (!lexical) return null
 
   try {
-    const [realRoot, realTarget] = await Promise.all([fs.promises.realpath(rootDir), fs.promises.realpath(lexical)])
+    const [realRoot, realTarget] = await Promise.all([
+      options?.realRoot !== undefined ? Promise.resolve(options.realRoot) : fs.promises.realpath(rootDir),
+      fs.promises.realpath(lexical)
+    ])
     const rel = path.relative(realRoot, realTarget)
     if (rel && isOutsidePath(rel)) return null
     return realTarget
@@ -159,7 +162,18 @@ export async function sanitizeStagedPackageTree(rootDir: string): Promise<void> 
  * ignoring `.git` directories and rejecting any symlinks (staged trees must already be sanitized).
  */
 export async function computeDirectoryDigest(rootDir: string): Promise<string> {
+  return (await inspectPackageDigest(rootDir)).digest
+}
+
+export interface PackageDigest {
+  digest: string
+  fingerprint: string
+}
+
+/** Reuse a previously verified digest only while every file still has the same identity and change stamps. */
+export async function inspectPackageDigest(rootDir: string, previous?: PackageDigest): Promise<PackageDigest> {
   const realRoot = await fs.promises.realpath(rootDir)
+  const stamps = createHash('sha256')
   const files: string[] = []
 
   const walk = async (dir: string): Promise<void> => {
@@ -168,19 +182,25 @@ export async function computeDirectoryDigest(rootDir: string): Promise<string> {
     for (const entry of entries) {
       if (entry.name === '.git') continue
       const fullPath = path.join(dir, entry.name)
-      const stat = await fs.promises.lstat(fullPath)
+      const stat = await fs.promises.lstat(fullPath, { bigint: true })
       if (stat.isSymbolicLink()) {
         throw new Error(`Package contains unsupported symlink: ${path.relative(realRoot, fullPath)}`)
       }
       if (stat.isDirectory()) {
         await walk(fullPath)
       } else if (stat.isFile()) {
+        stamps
+          .update(fullPath)
+          .update('\0')
+          .update(`${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}\0`)
         files.push(fullPath)
       }
     }
   }
 
   await walk(realRoot)
+  const fingerprint = stamps.digest('hex')
+  if (previous?.fingerprint === fingerprint) return previous
   files.sort((a, b) => {
     const relA = path.relative(realRoot, a).split(path.sep).join('/')
     const relB = path.relative(realRoot, b).split(path.sep).join('/')
@@ -195,7 +215,7 @@ export async function computeDirectoryDigest(rootDir: string): Promise<string> {
     hash.update(await fs.promises.readFile(file))
     hash.update('\0')
   }
-  return `sha256:${hash.digest('hex')}`
+  return { digest: `sha256:${hash.digest('hex')}`, fingerprint }
 }
 
 /** Check whether `value` contains any non-ASCII code point (> 0x7f). */

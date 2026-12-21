@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { useOptionalMessageListActions } from '@renderer/components/chat/messages/MessageListProvider'
 
-import type { PrepareDiagnosticReportResult } from './prepareDiagnosticReportResult'
+import type { PrepareDiagnosticReportResult } from '../model/prepareDiagnosticReportResult'
 
 export function PrepareDiagnosticReportTool({ result }: { readonly result: PrepareDiagnosticReportResult }) {
   const { t } = useTranslation()

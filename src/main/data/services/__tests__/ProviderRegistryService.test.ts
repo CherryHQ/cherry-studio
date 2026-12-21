@@ -1454,6 +1454,125 @@ describe('ProviderRegistryService', () => {
       expect(customSupport?.modes.generate?.supports?.numImages).toEqual({ type: 'range', min: 1, max: 1, default: 1 })
     })
   })
+
+  describe('silicon reasoning budget contract', () => {
+    const loadRealCatalog = () => {
+      const readGeneratedRegistry = <T>(filename: string): T =>
+        JSON.parse(
+          readFileSync(new URL(`../../../../../packages/provider-registry/data/${filename}`, import.meta.url), 'utf8')
+        ) as T
+      mockReadModels.mockReturnValue(readGeneratedRegistry<ReturnType<typeof readModelRegistry>>('models.json'))
+      mockReadProviderModels.mockReturnValue(
+        readGeneratedRegistry<ReturnType<typeof readProviderModelRegistry>>('provider-models.json')
+      )
+      mockReadProviders.mockReturnValue(
+        readGeneratedRegistry<ReturnType<typeof readProviderRegistry>>('providers.json')
+      )
+    }
+
+    it('derives budget limits and preserves low/medium/high thinking_budget for SiliconFlow Qwen3-VL Thinking', async () => {
+      loadRealCatalog()
+      await dbh.db.insert(userProviderTable).values([
+        {
+          providerId: 'custom-silicon-loopback',
+          presetProviderId: 'silicon',
+          name: 'SiliconFlow Loopback',
+          orderKey: 'a0'
+        }
+      ])
+
+      const [resolved] = providerRegistryService.resolveModels('custom-silicon-loopback', [
+        'Qwen/Qwen3-VL-235B-A22B-Thinking'
+      ])
+      const profile = providerRegistryService.resolveReasoningProfile(
+        { id: 'custom-silicon-loopback', presetProviderId: 'silicon', defaultChatEndpoint: 'openai-chat-completions' },
+        resolved,
+        'openai-chat-completions'
+      )
+      const invocationModel = {
+        ...resolved,
+        reasoning: projectRuntimeReasoning(profile.support!, profile.wire)
+      }
+      const encodeFor = (selection: 'default' | 'low' | 'medium' | 'high') =>
+        encodeReasoningInvocation(
+          resolveReasoningInvocation({
+            selection,
+            model: invocationModel,
+            profile: profile.wire
+          })
+        )
+
+      expect(encodeFor('low')).toEqual({ enable_thinking: true, thinking_budget: 2918 })
+      expect(encodeFor('medium')).toEqual({ enable_thinking: true, thinking_budget: 19_968 })
+      expect(encodeFor('high')).toEqual({ enable_thinking: true, thinking_budget: 31_334 })
+      expect(encodeFor('default')).toEqual({})
+      expect(resolved?.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
+      expect(resolved?.reasoning?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+      expect(profile.support?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+      expect(invocationModel.reasoning?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+    })
+
+    it('prefers endpoint contract budget controls over preset limits when resolving reasoning profile', async () => {
+      mockReadModels.mockReturnValue({
+        version: '1.0',
+        models: [
+          {
+            id: 'budget-override-model',
+            name: 'Budget Override Model',
+            capabilities: ['reasoning'],
+            reasoning: {
+              controls: [{ kind: 'budget', min: 0, max: 81_920 }],
+              thinkingTokenLimits: { min: 0, max: 81_920 }
+            }
+          }
+        ]
+      })
+      mockReadProviderModels.mockReturnValue({
+        version: '1.0',
+        overrides: [
+          {
+            providerId: 'silicon',
+            modelId: 'budget-override-model',
+            reasoningContracts: {
+              'openai-chat-completions': {
+                support: { controls: [{ kind: 'budget', min: 1024, max: 38_912 }] }
+              }
+            }
+          }
+        ]
+      })
+      mockReadProviders.mockReturnValue({
+        version: '1.0',
+        providers: [
+          {
+            id: 'silicon',
+            name: 'Silicon',
+            defaultChatEndpoint: 'openai-chat-completions',
+            endpointConfigs: { 'openai-chat-completions': { adapterFamily: 'openai-compatible' } },
+            metadata: {}
+          }
+        ]
+      } as ReturnType<typeof readProviderRegistry>)
+      await dbh.db.insert(userProviderTable).values([
+        {
+          providerId: 'silicon',
+          presetProviderId: 'silicon',
+          name: 'Silicon',
+          orderKey: 'a1'
+        }
+      ])
+
+      const [resolved] = providerRegistryService.resolveModels('silicon', ['budget-override-model'])
+      expect(resolved.reasoning?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+
+      const profile = providerRegistryService.resolveReasoningProfile(
+        { id: 'silicon', presetProviderId: 'silicon', defaultChatEndpoint: 'openai-chat-completions' },
+        resolved,
+        'openai-chat-completions'
+      )
+      expect(profile.support?.thinkingTokenLimits).toEqual({ min: 1024, max: 38_912 })
+    })
+  })
 })
 
 describe('projectRuntimeReasoning summary options', () => {

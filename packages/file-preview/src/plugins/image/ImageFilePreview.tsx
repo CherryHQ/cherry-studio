@@ -22,7 +22,7 @@ const IMAGE_MEDIA_TYPE_BY_EXTENSION: Record<string, string> = {
 export default function ImageFilePreview({ sourceId, fileName, document, mediaType }: FilePreviewPluginProps) {
   const { t } = useTranslation()
   const { failDocument, isCurrentDocument } = usePreviewHost()
-  const [url, setUrl] = useState<string | null>(null)
+  const [previewSource, setPreviewSource] = useState<{ mediaType: string; url: string } | null>(null)
   const objectUrlRef = useRef<string | null>(null)
   const [status, setStatus] = useState<'error' | 'loading' | 'ready' | 'too_large'>('loading')
   const transformControls = useImagePreviewTransform()
@@ -43,17 +43,18 @@ export default function ImageFilePreview({ sourceId, fileName, document, mediaTy
   const item = useMemo(
     () => ({
       id: `${sourceId}:${document.revision}`,
-      src: url ?? '',
+      mediaType: previewSource?.mediaType,
+      src: previewSource?.url ?? '',
       alt: fileName,
       title: fileName
     }),
-    [fileName, sourceId, document.revision, url]
+    [fileName, sourceId, document.revision, previewSource]
   )
 
   useEffect(() => {
     const controller = new AbortController()
     setStatus('loading')
-    setUrl(null)
+    setPreviewSource(null)
     void readPreviewDocument(document, IMAGE_PREVIEW_MAX_SIZE_BYTES, controller.signal)
       .then((bytes) => {
         if (controller.signal.aborted || isCurrentDocument?.() === false) return
@@ -64,7 +65,7 @@ export default function ImageFilePreview({ sourceId, fileName, document, mediaTy
             ? normalizedMediaType
             : (IMAGE_MEDIA_TYPE_BY_EXTENSION[extension ?? ''] ?? `image/${extension}`)
         objectUrlRef.current = URL.createObjectURL(new Blob([bytes], { type: mime }))
-        setUrl(objectUrlRef.current)
+        setPreviewSource({ mediaType: mime, url: objectUrlRef.current })
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted || isCurrentDocument?.() === false) return
@@ -117,7 +118,7 @@ export default function ImageFilePreview({ sourceId, fileName, document, mediaTy
               <span>{t('file_preview.loading')}</span>
             </div>
           )}
-          {url ? (
+          {previewSource ? (
             <ImagePreviewViewport
               className="h-full min-h-full w-full"
               imageClassName={status === 'loading' ? 'opacity-0' : undefined}
@@ -133,7 +134,7 @@ export default function ImageFilePreview({ sourceId, fileName, document, mediaTy
                 const error = new Error(`Failed to load image preview: ${sourceId}`)
                 failDocument?.(error)
                 releaseImageUrl()
-                setUrl(null)
+                setPreviewSource(null)
                 setStatus('error')
               }}
             />

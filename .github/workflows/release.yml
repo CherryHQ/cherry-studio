@@ -283,10 +283,8 @@ jobs:
         if: steps.js-cache.outputs.all-hit != 'true' && steps.js-cache.outputs.needs-agent-runtimes == 'true'
         uses: actions/cache@v6
         with:
-          path: |
-            packages/agent-behavior/dist
-            packages/agent-runtime*/dist
-          key: agent-runtimes-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'patches/**', 'packages/agent-behavior/**', 'packages/agent-runtime*/**', '!**/dist/**', '!**/node_modules/**') }}
+          path: packages/agent-runtime*/dist
+          key: agent-runtimes-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'patches/**', 'packages/agent-runtime*/**', '!**/dist/**', '!**/node_modules/**') }}
       - name: Build JS bundle
         shell: bash
         run: |

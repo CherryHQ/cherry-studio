@@ -20,6 +20,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import {
   assistantReply,
   createTestBinding,
+  encodeEntry,
   MODEL,
   respondingModel,
   scriptedModel,
@@ -32,7 +33,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import * as z from 'zod'
 
 import { application } from '@application'
-import { encodeEntry } from '@cherrystudio/agent-behavior'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -364,7 +364,9 @@ describe('DurableBackend retired resource reclamation', () => {
     const registry = owner['registry']
     const baselineExtensions = registry.snapshot().installed().length
     const extensionsPerRoot = createdDesktops[0].desktop.registry.snapshot().installed().length
-    expect(baselineExtensions).toBe(extensionsPerRoot * 2)
+    // One shared backend-level extension (`cherry.media-tasks`) lives on `owner['registry']` alongside per-root extensions.
+    expect(baselineExtensions).toBe(extensionsPerRoot * 2 + 1)
+    expect(registry.snapshot().extension('cherry.media-tasks')).toBeDefined()
 
     let activePrimary = primary
     let activePrimaryDesktop = createdDesktops[0]

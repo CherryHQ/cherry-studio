@@ -3,12 +3,12 @@ import type { NodeViewProps } from '@tiptap/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import type { MenuAction } from '@renderer/components/command'
 
 import YamlFrontMatterNodeView from '../YamlFrontMatterNodeView'
 
 const mocks = vi.hoisted(() => ({
-  popupMenus: [] as Array<{ extraItems: CommandContextMenuExtraItem[]; align?: string }>
+  popupMenus: [] as Array<{ contributions: MenuAction[]; align?: string }>
 }))
 
 vi.mock('@logger', () => ({
@@ -27,14 +27,14 @@ vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
   CommandPopupMenu: ({
     children,
-    extraItems,
+    contributions,
     align
   }: {
     children: ReactNode
-    extraItems: CommandContextMenuExtraItem[]
+    contributions: MenuAction[]
     align?: string
   }) => {
-    mocks.popupMenus.push({ extraItems, align })
+    mocks.popupMenus.push({ contributions, align })
     return <>{children}</>
   }
 }))
@@ -73,7 +73,7 @@ describe('YamlFrontMatterNodeView property actions', () => {
   it('builds the click menu from the same model as the right-click menu: edit, change type, delete', () => {
     renderNodeView('title: Hello\n---')
 
-    const items = mocks.popupMenus[0].extraItems
+    const items = mocks.popupMenus[0].contributions
     expect(items.map((item) => ('id' in item ? item.id : item.type))).toEqual([
       'edit-value',
       'separator',
@@ -88,7 +88,7 @@ describe('YamlFrontMatterNodeView property actions', () => {
   it('disables the current type in the change-type submenu', () => {
     renderNodeView('count: 3\n---')
 
-    const changeType = mocks.popupMenus[0].extraItems.find((item) => 'id' in item && item.id === 'change-type')
+    const changeType = mocks.popupMenus[0].contributions.find((item) => 'id' in item && item.id === 'change-type')
     const children = changeType && 'children' in changeType ? changeType.children : []
     const number = children.find((child) => 'id' in child && child.id === 'change-type-number')
     expect(number && 'enabled' in number ? number.enabled : undefined).toBe(false)
@@ -97,9 +97,9 @@ describe('YamlFrontMatterNodeView property actions', () => {
   it('deletes a property through the menu item', () => {
     const { updateAttributes } = renderNodeView('title: Hello\ncount: 3\n---')
 
-    const del = mocks.popupMenus[0].extraItems.find((item) => 'id' in item && item.id === 'delete')
-    expect(del && 'onSelect' in del).toBe(true)
-    if (del && 'onSelect' in del) del.onSelect?.()
+    const del = mocks.popupMenus[0].contributions.find((item) => 'id' in item && item.id === 'delete')
+    expect(del && 'run' in del).toBe(true)
+    if (del && 'run' in del) del.run?.()
 
     expect(updateAttributes).toHaveBeenCalledTimes(1)
     const next = updateAttributes.mock.calls[0][0].content as string
