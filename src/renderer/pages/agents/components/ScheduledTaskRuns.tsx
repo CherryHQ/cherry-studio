@@ -12,6 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  NormalTooltip,
   Tooltip
 } from '@cherrystudio/ui'
 import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
@@ -144,6 +145,7 @@ function TaskRunRow({
   const Icon = status.icon
   const detail = presentRunDetail(run, t)
   const [truncated, setTruncated] = useState(false)
+  const summaryTooltipRef = useRef<HTMLDivElement>(null)
   const detailRef = useCallback(
     (node: HTMLSpanElement | null) => {
       if (!node || !detail) return
@@ -224,19 +226,44 @@ function TaskRunRow({
     </div>
   )
 
+  const focusableRow = (
+    <RovingFocusGroup.Item asChild focusable>
+      {row}
+    </RovingFocusGroup.Item>
+  )
+
   return (
     <div ref={ref} className={cn('flex flex-col rounded-lg transition-colors duration-700', flash && 'bg-primary/10')}>
-      {open || showDetail ? (
-        <Tooltip
-          asChild
+      {showDetail ? (
+        <NormalTooltip
           content={detail}
-          isDisabled={!showDetail}
-          placement="bottom-start"
-          className="max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap break-words">
-          <RovingFocusGroup.Item asChild focusable>
-            {row}
-          </RovingFocusGroup.Item>
-        </Tooltip>
+          side="bottom"
+          align="start"
+          triggerProps={{
+            onKeyDown: (event) => {
+              const overlay = summaryTooltipRef.current
+              if (
+                !overlay ||
+                !overlay.dataset.state?.includes('open') ||
+                event.altKey ||
+                event.ctrlKey ||
+                event.metaKey
+              )
+                return
+              if (overlay.scrollHeight <= overlay.clientHeight || (event.key !== 'PageDown' && event.key !== 'PageUp'))
+                return
+              event.preventDefault()
+              overlay.scrollTop += event.key === 'PageDown' ? overlay.clientHeight : -overlay.clientHeight
+            }
+          }}
+          contentProps={{
+            ref: summaryTooltipRef,
+            className: 'max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap break-words'
+          }}>
+          {focusableRow}
+        </NormalTooltip>
+      ) : open ? (
+        focusableRow
       ) : (
         row
       )}
