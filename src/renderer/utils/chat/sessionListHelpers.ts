@@ -19,7 +19,10 @@ import type { TopicStatusSnapshotEntry } from '@shared/ai/transport'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
-import type { AgentSessionDisplayMode as PreferenceAgentSessionDisplayMode } from '@shared/data/preference/preferenceTypes'
+import type {
+  AgentSessionDisplayMode as PreferenceAgentSessionDisplayMode,
+  AgentSessionFilter
+} from '@shared/data/preference/preferenceTypes'
 import type { ConversationListSort } from '@shared/data/types/conversationList'
 
 import { compareConversationListItems } from './conversationListSort'
@@ -517,7 +520,28 @@ export function sortSessionsForDisplayGroups<T extends SessionListItem>(
     .map(({ session }) => session)
 }
 
+export function hasSessionStatusFilter(hidden: readonly AgentSessionFilter[] = []) {
+  return hidden.some((key) => key === 'active' || key === 'needs-you' || key === 'done')
+}
+
+export function filterSessionList<T extends SessionListItem>(
+  items: readonly T[],
+  hidden: readonly AgentSessionFilter[] = [],
+  streamStates?: ReadonlyMap<string, SessionStatusStreamState>
+): readonly T[] {
+  if (!hidden.length) return items
+  return items.filter((session) => {
+    const source = session.linkedSource ?? (session.importMetadata ? 'imported' : 'ordinary')
+    return (
+      !hidden.includes(source) &&
+      !hidden.includes(session.workspace.type) &&
+      !hidden.includes(resolveAgentSessionStatusBucket(session, streamStates?.get(session.id)))
+    )
+  })
+}
+
 export type SessionListViewOptions = {
+  hiddenFilters?: readonly AgentSessionFilter[]
   sort?: ConversationListSort
   sortLocale?: string
   agentById: ReadonlyMap<string, SessionDisplayAgent>
@@ -546,6 +570,7 @@ export function deriveSessionListView<T extends SessionListItem>(
     agentById,
     agentRankById,
     customGroups = [],
+    hiddenFilters = [],
     labels,
     mode,
     now,
@@ -559,8 +584,9 @@ export function deriveSessionListView<T extends SessionListItem>(
 ) {
   const customGroupById = new Map(customGroups.map((group) => [group.id, group] as const))
   const customGroupRankById = new Map(customGroups.map((group, index) => [group.id, index] as const))
-  const workdirDisplay = createSessionWorkdirDisplayMaps(items, workspaces)
-  const sorted = sortSessionsForDisplayGroups(items, {
+  const matching = filterSessionList(items, hiddenFilters, streamStateBySessionId)
+  const workdirDisplay = createSessionWorkdirDisplayMaps(matching, workspaces)
+  const sorted = sortSessionsForDisplayGroups(matching, {
     agentRankById,
     customGroupRankById,
     mode,
