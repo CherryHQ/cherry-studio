@@ -795,6 +795,60 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', [sourcePart])
   })
 
+  it('keeps deletion after an already-started failure cleanup write', async () => {
+    const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+    const parts: CherryMessagePart[] = [
+      sourcePart,
+      { type: 'data-translation', data: { content: 'Old', targetLanguage: 'zh-cn' } }
+    ]
+    const cleanup = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    let persisted = parts
+    chatWriteMock.editMessage
+      .mockImplementationOnce(async (_id, updatedParts) => {
+        started.resolve()
+        await cleanup.promise
+        persisted = updatedParts
+      })
+      .mockImplementationOnce(async (_id, updatedParts) => {
+        persisted = updatedParts
+      })
+    vi.mocked(translateText).mockRejectedValueOnce(new Error('Provider failed'))
+    let value: MessageListProviderValue | undefined
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        partsByMessageId={{ 'message-1': parts }}
+        onValue={(next) => (value = next)}
+      />
+    )
+    let retry: void | Promise<void>
+    act(() => {
+      retry = value?.actions.translateMessage?.(
+        'message-1',
+        { langCode: 'en-us' } as TranslateLanguage,
+        'Original reply'
+      )
+    })
+    await act(async () => {
+      await started.promise
+    })
+    let removal: void | Promise<void>
+    act(() => {
+      removal = value?.actions.removeMessageTranslation?.('message-1')
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      cleanup.resolve()
+      await retry
+      await removal
+    })
+    expect(persisted).toEqual([sourcePart])
+    expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
+  })
+
   it('replaces the previous translation with the completed translation and target language', async () => {
     const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
     let value: MessageListProviderValue | undefined

@@ -641,10 +641,15 @@ export function useHomeMessageListProviderValue({
             const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
             if (translationUpdater || baseParts.length !== currentParts.length) {
               try {
-                await requireChatWrite('removeMessageTranslation').editMessage(messageId, [
+                const cleanupWrite = requireChatWrite('removeMessageTranslation').editMessage(messageId, [
                   ...baseParts,
                   ...previousTranslations
                 ])
+                translationWritesRef.current.set(
+                  controller,
+                  cleanupWrite.catch(() => {})
+                )
+                await cleanupWrite
               } catch (cleanupError) {
                 logger.error('Failed to clean up translation loading part:', cleanupError as Error, { messageId })
               }
