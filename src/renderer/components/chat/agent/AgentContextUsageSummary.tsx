@@ -17,6 +17,8 @@ import { cn } from '@renderer/utils/style'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 
+import { useOverviewDisclosure } from './useOverviewDisclosure'
+
 const CATEGORY_KEYS: Record<ContextCategoryKey | 'buffer' | 'free', string> = {
   'system-prompt': 'agent.right_pane.info.context_categories.system_prompt',
   'system-tools': 'agent.right_pane.info.context_categories.system_tools',
@@ -100,6 +102,7 @@ export function AgentContextUsageSummary({
   tokenFormat
 }: AgentContextUsageSummaryProps) {
   const { t, i18n } = useTranslation()
+  const disclosure = useOverviewDisclosure('context')
   const costFormatter = cost
     ? new Intl.NumberFormat(i18n.resolvedLanguage, {
         style: 'currency',
@@ -158,7 +161,7 @@ export function AgentContextUsageSummary({
       data={data}
       className={className}
       summaryClassName={showCategories ? 'px-3' : undefined}
-      collapsible={showCategories}
+      disclosure={showCategories ? disclosure : undefined}
       tokenFormat={tokenFormat}
       description={[
         usage?.breakdown?.coverage === 'partial' && t('agent.right_pane.info.context_details.partial'),
@@ -173,8 +176,8 @@ export function AgentContextUsageSummary({
       {cost && costFormatter ? (
         <div
           className={cn(
-            'flex items-center justify-between gap-3 border-t border-border-subtle pt-2 text-muted-foreground',
-            showCategories && 'mx-3'
+            'flex items-center justify-between gap-3 text-muted-foreground',
+            showCategories ? 'mx-3' : 'border-t border-border-subtle pt-2'
           )}>
           <span>{t('agent.right_pane.info.session_cost')}</span>
           <span className="shrink-0 tabular-nums">

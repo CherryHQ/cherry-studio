@@ -1084,12 +1084,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     })
   })
 
-  it.each([
-    ['it-it', '10 competenze', 'Competenze (10)', 'Atlas insieme alle competenze incluse'],
-    ['en-us', '10 Skills', 'Skills (10)', 'Atlas along with its bundled skills']
-  ])('uses consistent installed plugin skill terminology in %s', async (locale, badge, heading, description) => {
-    await i18n.changeLanguage(locale)
-    const registry = new UiPluginRegistry()
+  function mockInstalledPlugin(skillsCount: number) {
     const plugin = {
       id: 'atlas',
       version: '1.0.0',
@@ -1099,7 +1094,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       generation: 1,
       source: 'local',
       display: { displayName: 'Atlas' },
-      skills: Array.from({ length: 10 }, (_, i) => ({
+      skills: Array.from({ length: skillsCount }, (_, i) => ({
         id: `tool-${i}`,
         name: `Tool ${i}`,
         relativeDir: `skills/tool-${i}`
@@ -1114,6 +1109,35 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       return undefined
     }) as typeof ipcApi.request)
 
+    return plugin
+  }
+
+  it.each([
+    [0, null],
+    [1, '1 competenza'],
+    [2, '2 competenze']
+  ])('renders the Italian plugin list with skill count %i and badge %s', async (count, badge) => {
+    await i18n.changeLanguage('it-IT')
+    mockInstalledPlugin(count)
+    renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
+
+    expect(await screen.findByText('Atlas')).toBeVisible()
+    expect(screen.queryByText('1 competenze')).not.toBeInTheDocument()
+    if (badge) {
+      expect(screen.getByText(badge)).toBeVisible()
+    } else {
+      expect(screen.queryByText(/competen/i)).not.toBeInTheDocument()
+    }
+    expect(screen.queryByText(/skill/i)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['it-it', '10 competenze', 'Competenze (10)', 'Atlas insieme alle competenze incluse'],
+    ['en-us', '10 Skills', 'Skills (10)', 'Atlas along with its bundled skills']
+  ])('uses consistent installed plugin skill terminology in %s', async (locale, badge, heading, description) => {
+    await i18n.changeLanguage(locale)
+    const registry = new UiPluginRegistry()
+    const plugin = mockInstalledPlugin(10)
     const user = userEvent.setup()
     const list = renderWithSWR(<PluginsSettings registry={registry} />)
     expect(await screen.findByText(badge)).toBeVisible()
@@ -1124,6 +1148,46 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await user.click(screen.getByRole('button', { name: i18n.t('common.more') }))
     await user.click(screen.getByRole('menuitem', { name: i18n.t('settings.plugins.uninstall') }))
     expect(await screen.findByText(description, { exact: false })).toBeVisible()
+  })
+
+  it('lets the enable toggle wrap below the skill count badge in a narrow plugin row', async () => {
+    await i18n.changeLanguage('it-it')
+    const registry = new UiPluginRegistry()
+    const plugin = {
+      id: 'qa',
+      version: '0.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'local',
+      display: { displayName: 'QA' },
+      skills: [
+        { id: 'one', name: 'One', relativeDir: 'skills/one' },
+        { id: 'two', name: 'Two', relativeDir: 'skills/two' }
+      ],
+      mcpServers: [],
+      diagnostics: []
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [plugin]
+      if (route === 'plugin.get') return plugin
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    renderWithSWR(<PluginsSettings registry={registry} />)
+    const badge = await screen.findByText('2 competenze')
+    const row = badge.closest('[role=button]')
+    const settingRow = row?.firstElementChild
+    expect(settingRow).toBeTruthy()
+
+    // At the minimum window size with 200% zoom the row is ~174 CSS px wide and the badge cannot shrink,
+    // so the controls must be able to wrap instead of squeezing the badge into the toggle.
+    expect(settingRow).not.toHaveClass('flex-nowrap')
+    expect(settingRow).toHaveClass('flex-wrap')
+    expect(settingRow?.firstElementChild?.className).toMatch(/\bbasis-/)
+    expect(settingRow?.lastElementChild).toHaveClass('ml-auto')
   })
 
   it('installs an external plugin via preview + confirm and renders Skills, MCP servers, Information, and Uninstall on detail page', async () => {

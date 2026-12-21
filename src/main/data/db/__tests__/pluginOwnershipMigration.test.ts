@@ -10,7 +10,7 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 
 describe('upgrade existing plugin packages and tool policies', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0064_plugin_entities' })
+  const dbh = setupTestDatabase({ beforeMigration: '0065_plugin_entities' })
   it('preserves package bindings, disabled children, overlapping tool rules and independent servers', () => {
     dbh.sqlite.exec(`
       INSERT INTO plugin_installation(id,source,digest,install_state,created_at,updated_at) VALUES ('pkg','zip','hash','installed-disabled',1,2);

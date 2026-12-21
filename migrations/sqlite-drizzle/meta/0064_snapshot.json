@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "9ee34ecc-6d46-401c-8ce4-b6b41eb153e6",
+  "id": "45b1f353-85ed-4364-8a4a-a1d83fe3173e",
   "prevId": "11834b5b-a809-4a0e-b685-c8306a19f1ca",
   "tables": {
     "agent": {
@@ -1028,6 +1028,13 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "created_at": {
@@ -6492,14 +6499,6 @@
           "autoincrement": false,
           "default": 0
         },
-        "is_session": {
-          "name": "is_session",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
         "is_active": {
           "name": "is_active",
           "type": "integer",
@@ -6601,66 +6600,6 @@
           "value": "\"mcp_server\".\"install_source\" IS NULL OR \"mcp_server\".\"install_source\" IN ('builtin', 'manual', 'ai_assisted', 'protocol', 'plugin', 'unknown')"
         }
       }
-    },
-    "mcp_tool": {
-      "name": "mcp_tool",
-      "columns": {
-        "server_id": {
-          "name": "server_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "tool_name": {
-          "name": "tool_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "auto_approve": {
-          "name": "auto_approve",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "mcp_tool_server_id_mcp_server_id_fk": {
-          "name": "mcp_tool_server_id_mcp_server_id_fk",
-          "tableFrom": "mcp_tool",
-          "tableTo": "mcp_server",
-          "columnsFrom": [
-            "server_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "mcp_tool_server_id_tool_name_pk": {
-          "columns": [
-            "server_id",
-            "tool_name"
-          ],
-          "name": "mcp_tool_server_id_tool_name_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
     },
     "message": {
       "name": "message",
@@ -7647,52 +7586,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "plugin": {
-      "name": "plugin",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "plugin_component": {
       "name": "plugin_component",
       "columns": {
@@ -7716,14 +7609,6 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": true
         },
         "component_key": {
           "name": "component_key",

@@ -17,9 +17,10 @@ import type { AgentSessionShowConfig } from '@shared/data/types/conversationList
 
 import { ConversationListOptionsMenu, type ConversationListShowMenu } from './ConversationListOptionsMenu'
 
-const SESSION_DISPLAY_OPTIONS: AgentSessionDisplayMode[] = ['time', 'workdir', 'agent']
+const SESSION_DISPLAY_OPTIONS: AgentSessionDisplayMode[] = ['time', 'workdir', 'agent', 'status']
 export const SESSION_DISPLAY_LABEL_KEYS: Record<AgentSessionDisplayMode, string> = {
   agent: 'agent.session.display.agent',
+  status: 'agent.session.display.status',
   time: 'agent.session.display.time',
   workdir: 'agent.session.display.workdir'
 }

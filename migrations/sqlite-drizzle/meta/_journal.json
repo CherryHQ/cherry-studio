@@ -452,22 +452,29 @@
     {
       "idx": 64,
       "version": "6",
-      "when": 1797588048733,
-      "tag": "0064_plugin_entities",
+      "when": 1797721450004,
+      "tag": "0064_agent_session_completed_at",
       "breakpoints": true
     },
     {
       "idx": 65,
       "version": "6",
-      "when": 1797588049540,
-      "tag": "0065_plugin_backfill",
+      "when": 1797819280581,
+      "tag": "0065_plugin_entities",
       "breakpoints": true
     },
     {
       "idx": 66,
       "version": "6",
-      "when": 1797588050152,
-      "tag": "0066_plugin_ownership",
+      "when": 1797819281564,
+      "tag": "0066_plugin_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1797819282972,
+      "tag": "0067_plugin_ownership",
       "breakpoints": true
     }
   ],

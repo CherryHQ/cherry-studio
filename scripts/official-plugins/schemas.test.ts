@@ -1,6 +1,7 @@
 import { Ajv2020 } from 'ajv/dist/2020'
 import { describe, expect, it } from 'vitest'
 
+import { releaseVersion } from '../../src/main/features/plugins/package/official/contracts'
 import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
 import { generateSchemas } from './schemas'
 
@@ -19,6 +20,35 @@ describe('generated plugin schemas', () => {
       expect(validatePlugin(plugin)).toBe(true)
       expect(validateExtension(plugin.extensions['com.cherryai.studio'])).toBe(true)
       expect(parseOfficialManifest(files.get(file)!).pluginId).toBe(plugin.name)
+    }
+  })
+
+  it('rejects the same non-canonical release versions in the editor schema, the contract and the CLI', () => {
+    const plugin = load('examples/minimal.json')
+    // A release version is canonical only when semver.valid(version) === version, so the editor must
+    // not accept leading zeros, empty prerelease identifiers, build metadata or a v prefix.
+    const canonical = ['1.0.0', '0.0.0', '1.0.0-rc.1', '1.0.0-alpha', '1.0.0-0.3.7', '1.0.0-0a', '1.0.0--1']
+    const nonCanonical = [
+      '01.0.0',
+      '1.0.0-rc..1',
+      '1.0.0-01',
+      '1.0.0-',
+      '1.0',
+      '1.0.0+b.1',
+      'v1.0.0',
+      '9007199254740992.0.0'
+    ]
+    for (const version of canonical) {
+      const manifest = JSON.stringify({ ...plugin, version })
+      expect(validatePlugin({ ...plugin, version })).toBe(true)
+      expect(releaseVersion.safeParse(version).success).toBe(true)
+      expect(() => parseOfficialManifest(manifest)).not.toThrow()
+    }
+    for (const version of nonCanonical) {
+      const manifest = JSON.stringify({ ...plugin, version })
+      expect(validatePlugin({ ...plugin, version })).toBe(false)
+      expect(releaseVersion.safeParse(version).success).toBe(false)
+      expect(() => parseOfficialManifest(manifest)).toThrow()
     }
   })
 
