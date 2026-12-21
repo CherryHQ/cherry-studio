@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
+import { Activity } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
@@ -10,6 +11,7 @@ import {
   type AgentSessionSidebarBadgeSlotContribution
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as Ui from '@cherrystudio/ui'
+import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { getBuiltinUiPlugins } from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
@@ -54,13 +56,10 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 })
 
-vi.mock('react-i18next', async (importOriginal) => ({
-  ...(await importOriginal<typeof ReactI18next>()),
-  useTranslation: () => ({
-    i18n: testI18n,
-    t: testI18n.t
-  })
-}))
+vi.mock('react-i18next', async (importOriginal) => {
+  const actual = await importOriginal<typeof ReactI18next>()
+  return { ...actual, useTranslation: () => actual.useTranslation(undefined, { i18n: testI18n }) }
+})
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
   usePreference: (key: string) => {
@@ -167,6 +166,54 @@ describe('SessionListOptionsMenu', () => {
     })
 
     await waitFor(() => expect(screen.getByRole('menuitemcheckbox', { name: 'Live Status' })).toBeInTheDocument())
+  })
+
+  it('updates every Show label after the Work Activity is hidden during a language change', async () => {
+    const user = userEvent.setup()
+    testI18n.addResourceBundle('en-US', 'translation', enUS)
+    testI18n.addResourceBundle('zh-CN', 'translation', zhCN)
+    const registry = new PluginRegistry.UiPluginRegistry()
+    const bridge = PluginRegistry.attachPluginI18nBridge(registry, testI18n)
+    const registrations = getBuiltinUiPlugins().map((plugin) => registry.registerPlugin(plugin))
+    onTestFinished(() => {
+      for (const registration of registrations) registration.dispose()
+      bridge.dispose()
+    })
+    badgeMocks.entries = [...registry.getExtensions(agentSessionSidebarBadgeSlot)]
+    prefMocks.showValue = { ...DEFAULT_AGENT_SESSION_SHOW_CONFIG, time: true, slots: { 'builtin.vcs:worktree': true } }
+    const onChange = vi.fn()
+    const view = render(
+      <Activity mode="visible">
+        <SessionListOptionsMenu mode="workdir" onChange={onChange} />
+      </Activity>
+    )
+    for (const [language, options, show, labels] of [
+      ['en-US', 'List options', /^Show/, ['Agent avatar', 'Time', 'Project', 'Model', 'Worktree']],
+      ['zh-CN', '列表选项', /^显示/, ['智能体头像', '时间', '项目', '模型', '工作树']],
+      ['en-US', 'List options', /^Show/, ['Agent avatar', 'Time', 'Project', 'Model', 'Worktree']]
+    ] as const) {
+      view.rerender(
+        <Activity mode="hidden">
+          <SessionListOptionsMenu mode="workdir" onChange={onChange} />
+        </Activity>
+      )
+      await act(() => testI18n.changeLanguage(language))
+      view.rerender(
+        <Activity mode="visible">
+          <SessionListOptionsMenu mode="workdir" onChange={onChange} />
+        </Activity>
+      )
+      await user.click(screen.getByRole('button', { name: options }))
+      await user.click(screen.getByRole('menuitem', { name: show }))
+      await user.keyboard('{ArrowRight}')
+      for (const [index, label] of labels.entries()) {
+        expect(await screen.findByRole('menuitemcheckbox', { name: new RegExp(label) })).toHaveAttribute(
+          'aria-checked',
+          index === 0 || index === 1 || index === 4 ? 'true' : 'false'
+        )
+      }
+      await user.keyboard('{Escape}{Escape}')
+    }
   })
 
   it('labels the built-in Git worktree toggle in Simplified Chinese', async () => {
