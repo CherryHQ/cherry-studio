@@ -1,5 +1,5 @@
 import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { application } from '@application'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
@@ -49,7 +49,8 @@ export async function stagePayload(id: string, digest: string, bytes: Uint8Array
     if (!Buffer.from(existing.bytes).equals(bytes)) throw new Error('Conflicting staged package')
     return dir
   }
-  const temp = await mkdtemp(join(root, '.stage-'))
+  // Keep partial writes on the same volume but outside the identity directory across crashes.
+  const temp = await mkdtemp(join(dirname(root), '.stage-'))
   try {
     await writeFile(join(temp, 'package.tgz'), bytes, { mode: 0o600 })
     await rename(temp, dir)

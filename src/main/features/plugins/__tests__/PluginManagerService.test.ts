@@ -1,4 +1,5 @@
 import * as fs from 'node:fs'
+import { rename } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
@@ -34,6 +35,11 @@ import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
 import { officialFixture } from './officialFixture'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const original = await importOriginal<typeof fs.promises>()
+  return { ...original, rename: vi.fn(original.rename) }
+})
 
 function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
   let resolve!: (value: T) => void
@@ -318,6 +324,21 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(pluginInstallationService.getById(id)).toMatchObject({ digest: preview.digest, source: 'official' })
     }
     expect(fs.readFileSync(path.join(dir, 'package.tgz'))).toEqual(bytes)
+  })
+
+  it('can retry after a crash leaves an unfinished archive before rename', async () => {
+    const { id, confirm } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    vi.mocked(rename).mockImplementationOnce(async (from) => {
+      // Keep the incomplete directory as a killed process would, beyond the finally cleanup.
+      await fs.promises.rename(from, String(from) + '-interrupted')
+      throw new Error('Interrupted before rename')
+    })
+    await expect(confirm()).rejects.toThrow('Interrupted before rename')
+    expect(fs.readdirSync(root)).toEqual([])
+    const retry = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(retry.previewId, 'first', retry.capabilityDigest)
+    expect(pluginInstallationService.getById(id)?.digest).toBe(retry.digest)
   })
 
   it('preserves an orphaned update descriptor without inheriting its approval', async () => {
