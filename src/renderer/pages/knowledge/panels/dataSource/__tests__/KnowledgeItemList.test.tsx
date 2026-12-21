@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ReactNode, type UIEvent } from 'react'
@@ -171,6 +173,40 @@ describe('KnowledgeItemList', () => {
     await user.hover(screen.getByRole('button', { name: label }))
 
     expect(await screen.findByRole('tooltip')).toHaveTextContent(label)
+  })
+
+  it('lets pointer input pass through the sort tooltip and keeps keyboard sorting help', async () => {
+    const user = userEvent.setup()
+    const sortHint = enUs['knowledge.data_source.table.sort_hint']
+    const sortTooltipStyles = readFileSync(
+      'src/renderer/pages/knowledge/panels/dataSource/KnowledgeItemList.css',
+      'utf8'
+    )
+    const { container } = render(
+      <>
+        <style>{sortTooltipStyles}</style>
+        <KnowledgeItemList items={[createNoteItem({ id: 'note-1' })]} isLoading={false} {...noopProps} />
+      </>
+    )
+    const updated = screen.getByRole('button', { name: 'Updated' })
+    await user.hover(updated)
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip).toHaveTextContent('Updated')
+    expect(tooltip).toHaveTextContent(sortHint)
+    const content = tooltip.closest('[data-slot="tooltip-content"]')
+
+    // jsdom parses layers but omits their rules from computed styles.
+    const layer = container.querySelector('style')?.sheet?.cssRules[0] as CSSLayerBlockRule
+    const rule = layer.cssRules[0] as CSSStyleRule
+    expect(content?.parentElement?.matches(rule.selectorText)).toBe(true)
+    expect(rule.style.getPropertyValue('pointer-events')).toBe('none')
+
+    await user.unhover(updated)
+    await user.tab()
+    await user.tab()
+    const name = screen.getByRole('button', { name: 'Name' })
+    expect(name).toHaveFocus()
+    expect(name).toHaveAccessibleDescription(`Name ${sortHint}`)
   })
 
   it('does not request more items when there are no further pages', async () => {
