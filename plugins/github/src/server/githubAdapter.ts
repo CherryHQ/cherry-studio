@@ -2687,12 +2687,14 @@ export function createGhCliGitHubAdapter(
   function createManagedCacheNamespace<T>(namespace: string, maxEntries: number): ManagedCacheNamespace<T> {
     interface FlightToken {
       readonly seq: number
+      readonly cacheSeq: number
       invalidated: boolean
     }
 
     interface InFlightEntry {
       readonly promise: Promise<T>
       readonly seq: number
+      readonly cacheSeq: number
     }
 
     const prefix = `${namespace}\0`
@@ -2829,7 +2831,10 @@ export function createGhCliGitHubAdapter(
       }
 
       const flightNsGen = namespaceGeneration
-      const token: FlightToken = { seq: readOpts?.overrideSeq ?? ++globalFlightSeq, invalidated: false }
+      const seq = readOpts?.overrideSeq ?? ++globalFlightSeq
+      // Ordinary reads keep causal `seq` for auth fencing but rank below forced refreshes for cache writes.
+      const cacheSeq = force || readOpts?.overrideSeq !== undefined ? seq : 0
+      const token: FlightToken = { seq, cacheSeq, invalidated: false }
       let flights = activeFlights.get(key)
       if (!flights) {
         flights = new Set()
@@ -2875,11 +2880,14 @@ export function createGhCliGitHubAdapter(
                 return value
               }
               if (shouldCache) {
-                // Fence older in-flight loads so a stale response cannot overwrite a newer forced reload.
-                invalidateKeyFlights(key, token.seq)
-                const currentFlight = inFlight.get(key)
-                if (currentFlight && currentFlight.seq < token.seq) {
-                  inFlight.delete(key)
+                if (token.cacheSeq > 0) {
+                  for (const other of activeFlights.get(key) ?? []) {
+                    if (other.cacheSeq < token.cacheSeq) other.invalidated = true
+                  }
+                  const currentFlight = inFlight.get(key)
+                  if (currentFlight && currentFlight.cacheSeq < token.cacheSeq) {
+                    inFlight.delete(key)
+                  }
                 }
                 writeEntry(key, value, ttlMs)
               }
@@ -2901,7 +2909,7 @@ export function createGhCliGitHubAdapter(
         })
 
       if (!force) {
-        inFlight.set(key, { promise: pending, seq: token.seq })
+        inFlight.set(key, { promise: pending, seq: token.seq, cacheSeq: token.cacheSeq })
       }
       return withAbortSignal(pending, signal)
     }

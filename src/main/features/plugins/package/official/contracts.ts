@@ -26,10 +26,26 @@ export const pluginName = z
   .string()
   .max(64)
   .regex(/^cherry\.[a-z0-9][a-z0-9.-]*$/)
+// The CLI keeps a version only when semver.valid(version) === version: no leading zeros, no empty
+// prerelease identifier, no build metadata and no main component above Number.MAX_SAFE_INTEGER.
+const mainComponent =
+  '(?:0|[1-9]\\d{0,14}|[1-8]\\d{15}|900[0-6]\\d{12}|90070\\d{11}|90071[0-8]\\d{10}|900719[0-8]\\d{9}' +
+  '|9007199[01]\\d{8}|90071992[0-4]\\d{7}|900719925[0-3]\\d{6}|9007199254[0-6]\\d{5}|90071992547[0-3]\\d{4}' +
+  '|9007199254740[0-8]\\d{2}|90071992547409[0-8]\\d|900719925474099[01])'
+const prereleaseIdentifier = '(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)'
 export const releaseVersion = z
   .string()
   .max(256)
-  .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
+  .regex(
+    new RegExp(
+      `^${mainComponent}\\.${mainComponent}\\.${mainComponent}(?:-${prereleaseIdentifier}(?:\\.${prereleaseIdentifier})*)?$`
+    )
+  )
+
+export const nativeEntries = {
+  server: `./${namespace}/server/index.mjs`,
+  ui: `./${namespace}/ui/index.mjs`
+} as const
 
 const extension = z
   .strictObject({
@@ -38,8 +54,8 @@ const extension = z
     contracts: z.record(key, range).optional(),
     native: z
       .strictObject({
-        server: z.literal(`./${namespace}/server/index.mjs`).optional(),
-        ui: z.literal(`./${namespace}/ui/index.mjs`).optional()
+        server: z.literal(nativeEntries.server).optional(),
+        ui: z.literal(nativeEntries.ui).optional()
       })
       .meta({ minProperties: 1 }),
     hostAccess: z.array(hostCapability).meta({ uniqueItems: true }),

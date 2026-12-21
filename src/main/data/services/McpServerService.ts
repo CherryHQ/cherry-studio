@@ -294,18 +294,6 @@ export class McpServerService {
       .map((row) => rowToMcpServer(row.server, row.component))
   }
 
-  private findDuplicateImportTx(tx: DbOrTx, dto: CreateMcpServerDto, byName: Map<string, Set<string>>) {
-    let keys = byName.get(dto.name)
-    if (!keys) {
-      keys = new Set(this.findByNameTx(tx, dto.name).filter(isComparableImportedServer).map(importedConfigKey))
-      byName.set(dto.name, keys)
-    }
-    const key = importedConfigKey(dto)
-    if (keys.has(key)) return true
-    if (isComparableImportedServer(dto)) keys.add(key)
-    return false
-  }
-
   importMany(dtos: CreateMcpServerDto[], { idempotencyKey }: { idempotencyKey?: string } = {}): McpServer[] {
     const db = this.db
     const payloadHash = idempotencyKey && createHash('sha256').update(JSON.stringify(dtos)).digest('hex')
@@ -321,14 +309,31 @@ export class McpServerService {
     const servers = application.get('DbService').withWriteTx((tx) => {
       for (const dto of dtos) this.validateName(dto.name)
 
-      const duplicates = new Set<string>()
-      const byName = new Map<string, Set<string>>()
+      const existingByName = new Map<string, Set<string>>()
+      const existingConflicts = new Set<string>()
+      const seenInBatch = new Set<string>()
+      const uniqueDtos: CreateMcpServerDto[] = []
       for (const dto of dtos) {
-        if (this.findDuplicateImportTx(tx, dto, byName)) duplicates.add(dto.name)
+        if (!isComparableImportedServer(dto)) {
+          uniqueDtos.push(dto)
+          continue
+        }
+
+        const key = importedConfigKey(dto)
+        if (seenInBatch.has(key)) continue
+        seenInBatch.add(key)
+
+        let existing = existingByName.get(dto.name)
+        if (!existing) {
+          existing = new Set(this.findByNameTx(tx, dto.name).filter(isComparableImportedServer).map(importedConfigKey))
+          existingByName.set(dto.name, existing)
+        }
+        if (existing.has(key)) existingConflicts.add(dto.name)
+        else uniqueDtos.push(dto)
       }
 
-      if (duplicates.size) {
-        const identifiers = [...duplicates]
+      if (existingConflicts.size) {
+        const identifiers = [...existingConflicts]
         throw DataApiErrorFactory.create(ErrorCode.CONFLICT, `MCP server already exists: ${identifiers.join(', ')}`, {
           resource: 'McpServer',
           description: 'Duplicate MCP server configuration',
@@ -336,7 +341,7 @@ export class McpServerService {
         })
       }
 
-      return dtos.map((dto) => {
+      return uniqueDtos.map((dto) => {
         const [row] = tx.insert(mcpServerTable).values(sanitizeClientServerDto(dto)).returning().all()
         return rowToMcpServer(row)
       })

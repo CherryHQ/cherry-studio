@@ -4555,6 +4555,43 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     }
   })
 
+  describe.each(['inbox', 'detail'])('PR %s cache', (view) => {
+    it.each(['forced', 'ordinary'])('keeps the refreshed title when the %s read finishes first', async (first) => {
+      const response = (title: string) => {
+        const pr = { number: 9, title, repository: { name: 'cherry-studio', owner: { login: 'CherryHQ' } } }
+        const data = view === 'inbox' ? { search: { nodes: [pr] } } : { repository: { pullRequest: pr } }
+        return { stdout: JSON.stringify({ data }), stderr: '' }
+      }
+      const fresh = Promise.withResolvers<ReturnType<typeof response>>()
+      const stale = Promise.withResolvers<ReturnType<typeof response>>()
+      const runGh = vi.fn<GhCliRunner['runGh']>().mockReturnValueOnce(fresh.promise).mockReturnValueOnce(stale.promise)
+      const { provider } = createMockVcs()
+      const adapter = createGhCliGitHubAdapter({ findGh: async () => 'gh', runGh }, { getVcsProvider: () => provider })
+      const readTitle = async (force = false) =>
+        view === 'inbox'
+          ? (await adapter.listAccountPullRequests({ filter: 'authored', force })).items[0]?.title
+          : (await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 9, undefined, force))?.title
+
+      const refresh = readTitle(true)
+      await vi.waitFor(() => expect(runGh).toHaveBeenCalledTimes(1))
+      const ordinary = readTitle()
+      await vi.waitFor(() => expect(runGh).toHaveBeenCalledTimes(2))
+
+      if (first === 'forced') {
+        fresh.resolve(response('Refreshed PR'))
+        await refresh
+        stale.resolve(response('Old PR'))
+      } else {
+        stale.resolve(response('Old PR'))
+        await ordinary
+        fresh.resolve(response('Refreshed PR'))
+      }
+      expect(await refresh).toBe('Refreshed PR')
+      expect(await ordinary).toBe('Old PR')
+      expect(await readTitle()).toBe('Refreshed PR')
+    })
+  })
+
   it('fences pre-mutation and stale in-flight reads across setRepoFileViewed and forced PR detail reloads', async () => {
     const { handle: memoryCache } = createMemoryCache()
     const { provider } = createMockVcs()
