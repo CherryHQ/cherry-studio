@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 
 import type { McpServer, Server, Transport } from '@modelcontextprotocol/server'
@@ -30,6 +29,7 @@ import type { UniqueModelId } from '@shared/data/types/model'
 import { BuiltinMcpServerNames, isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
 
 import { resolveLinkedNotifyChannel, type LinkedChannelSnapshot, type NotifyChannel } from './linkedNotifyChannel'
+import { createMountedServerNameClaimer } from './mountedServerNames'
 
 const logger = loggerService.withContext('AgentMcpServers')
 
@@ -94,7 +94,7 @@ export function buildAgentMcpServers(
 
   // Model-facing tool names are built from the server name, so mounted names stay readable and
   // unique; built-in names are reserved for the servers added below.
-  const usedServerNames = new Set<string>(Object.values(CHERRY_MCP_SERVER))
+  const claimMountedName = createMountedServerNameClaimer()
   const mountedMcpServerIds = new Map<string, string>()
   for (const mcpId of agent.mcps ?? []) {
     try {
@@ -122,7 +122,7 @@ export function buildAgentMcpServers(
       mountedMcpServerIds.set(legacyServer.id, mcpId)
       servers[mcpId] = {
         id: legacyServer.id,
-        name: claimServerName(legacyServer.name || mcpId, legacyServer.id, usedServerNames),
+        name: claimMountedName(legacyServer.name || mcpId, legacyServer.id),
         connector: resolveMcpConnector(legacyServer),
         connect: serveAgentMcpServer(() =>
           createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' })
@@ -211,19 +211,6 @@ export function buildAgentMcpServers(
   }
 
   return servers
-}
-
-/** First mount keeps the readable name; a same-name server gets a short id-hash suffix. */
-function claimServerName(name: string, serverId: string, usedNames: Set<string>): string {
-  if (!usedNames.has(name)) {
-    usedNames.add(name)
-    return name
-  }
-  const suffix = createHash('sha256').update(serverId).digest('hex').slice(0, 8)
-  let candidate = `${name}-${suffix}`
-  for (let attempt = 2; usedNames.has(candidate); attempt++) candidate = `${name}-${suffix}-${attempt}`
-  usedNames.add(candidate)
-  return candidate
 }
 
 function toWorkspaceSource(session: AgentSessionEntity): AgentSessionWorkspaceSource {
