@@ -76,6 +76,7 @@ vi.mock('@renderer/data/hooks/useDataApi', async (importOriginal) => {
 vi.mock('@renderer/services/toast', () => ({
   toast: {
     success: mocks.toastSuccess,
+    errorFromException: mocks.toastError,
     error: mocks.toastError
   }
 }))
@@ -635,6 +636,38 @@ describe('McpSettings', () => {
       if (kind === 'resources') expect(screen.queryByText(`${oldEntry.name}_template`)).not.toBeInTheDocument()
     }
   )
+
+  it('does not read catalogs from the provisional connected state while Retry is pending', async () => {
+    currentSearch = {}
+    currentServer = { ...currentServer, isActive: true }
+    mocks.runtimeStatus = { state: 'connected' }
+    const restart = Promise.withResolvers<void>()
+    const entry = { id: 'old', name: 'Old prompt', serverId: currentServer.id, serverName: currentServer.name }
+    mocks.request.mockImplementation((channel: string) => {
+      if (channel === 'mcp.server.list_prompts') return Promise.resolve([entry])
+      if (channel === 'mcp.server.restart') return restart.promise
+      if (channel === 'mcp.server.get_version') return Promise.resolve('1.0.0')
+      return Promise.resolve([])
+    })
+    const user = userEvent.setup()
+    const view = render(<McpSettings />)
+    await user.click(screen.getByRole('radio', { name: 'settings.mcp.tabs.prompts' }))
+    expect(await screen.findByText(entry.name)).toBeInTheDocument()
+    mocks.runtimeStatus = { state: 'error', lastError: 'Restart failed' }
+    view.rerender(<McpSettings />)
+    await user.click(screen.getByRole('button', { name: 'common.retry' }))
+    mocks.request.mockClear()
+    mocks.runtimeStatus = { state: 'connected' }
+    view.rerender(<McpSettings />)
+    const listener = mocks.on.mock.calls.find(([event]) => event === 'mcp.catalog.changed')?.[1]
+    await act(async () => listener?.({ serverId: currentServer.id, kind: 'prompts' }))
+    expect(mocks.request.mock.calls.filter(([route]) => route === 'mcp.server.list_prompts')).toHaveLength(0)
+    mocks.runtimeStatus = { state: 'error', lastError: 'tools/list failed' }
+    await act(async () => restart.reject(new Error('tools/list failed')))
+    view.rerender(<McpSettings />)
+    expect(screen.getByRole('button', { name: 'common.retry' })).toBeInTheDocument()
+    expect(screen.queryByText(entry.name)).not.toBeInTheDocument()
+  })
 
   it('refreshes open prompts tab and header version when a running plugin server restarts after upgrade', async () => {
     currentSearch = {}

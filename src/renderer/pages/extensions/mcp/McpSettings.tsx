@@ -91,7 +91,9 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const tools =
     useSharedCacheValue(serverId ? mcpToolsCacheKey(serverId) : mcpToolsCacheKey('__draft__')) ?? EMPTY_MCP_TOOLS
   const runtimeStatus = useMcpRuntimeStatus(server?.id, Boolean(server?.isActive))
-  const catalogUnavailable = runtimeStatus.state === 'error' || runtimeStatus.state === 'disabled'
+  const [retrying, setRetrying] = useState(false)
+  const retryingRef = useRef(false)
+  const catalogUnavailable = retrying || runtimeStatus.state === 'error' || runtimeStatus.state === 'disabled'
 
   const [prompts, setPrompts] = useState<McpPrompt[]>([])
   const [resources, setResources] = useState<McpResource[]>([])
@@ -142,7 +144,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     loadedCapabilityTabsRef.current?.serverId === server.id && loadedCapabilityTabsRef.current.tabs.has(tab)
 
   const fetchTools = async () => {
-    if (server?.isActive) {
+    if (server?.isActive && !retryingRef.current) {
       try {
         setLoadingServer(server.id)
         await ipcApi.request('mcp.server.refresh_tools', { serverId: server.id })
@@ -156,7 +158,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }
 
   const fetchPrompts = async () => {
-    if (server?.isActive && !catalogUnavailable) {
+    if (server?.isActive && !catalogUnavailable && !retryingRef.current) {
       const seq = ++promptsRequestSeqRef.current
       try {
         setLoadingServer(server.id)
@@ -179,7 +181,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }
 
   const fetchResources = async () => {
-    if (server?.isActive && !catalogUnavailable) {
+    if (server?.isActive && !catalogUnavailable && !retryingRef.current) {
       const seq = ++resourcesRequestSeqRef.current
       try {
         setLoadingServer(server.id)
@@ -237,6 +239,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }
 
   const retryConnection = async () => {
+    retryingRef.current = true
+    setRetrying(true)
     setLoadingServer(server.id)
     try {
       await ipcApi.request('mcp.server.restart', { serverId: server.id })
@@ -245,6 +249,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       logger.warn('MCP server retry failed', { error })
       toast.errorFromException(error, { category: 'mcp', mcpServer: server })
     } finally {
+      retryingRef.current = false
+      setRetrying(false)
       setLoadingServer(null)
     }
   }
@@ -304,7 +310,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   })
   useEffect(() => {
     syncRuntimeCatalog()
-  }, [server.id, server.isActive, runtimeStatus.state])
+  }, [server.id, server.isActive, runtimeStatus.state, retrying])
 
   useEffect(() => {
     if (!server?.isActive) return
@@ -313,7 +319,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }, [server?.id, server?.isActive, runtimeStatus.state, runtimeStatus.lastCheckedAt])
 
   useEffect(() => {
-    if (!server?.isActive) return
+    if (!server?.isActive || retrying) return
     if (catalogUnavailable && activeTab !== 'tools') return
     if (activeTab !== 'tools' && activeTab !== 'prompts' && activeTab !== 'resources') return
     if (wasCapabilityLoaded(activeTab)) return
@@ -323,7 +329,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     if (activeTab === 'prompts') void fetchPrompts()
     if (activeTab === 'resources') void fetchResources()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, server?.id, server?.isActive, catalogUnavailable])
+  }, [activeTab, server?.id, server?.isActive, catalogUnavailable, retrying])
 
   // Save the form data
   const onSave = async () => {
