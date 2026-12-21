@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next'
-import { RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { ChartPie, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -8,6 +8,8 @@ import { Button, Progress, Tooltip } from '@cherrystudio/ui'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
+
+import { OverviewSection } from './OverviewSection'
 
 type SubscriptionUsage = OutputFor<'ai.local_agents.subscription_usage'>
 type SubscriptionWindow = Extract<SubscriptionUsage, { status: 'available' }>['windows'][number]
@@ -102,7 +104,6 @@ export function AgentSubscriptionUsage({
   cacheKey?: string
 }) {
   const { t, i18n } = useTranslation()
-  const titleId = useId()
   const sessionIdRef = useRef(sessionId)
   sessionIdRef.current = sessionId
   const lastSessionIdRef = useRef(sessionId)
@@ -206,6 +207,16 @@ export function AgentSubscriptionUsage({
       ? groups.reduce((sum, [group, windows]) => sum + (group ? 1 : windows.length), 0)
       : undefined
 
+  const unavailable = usage.status === 'unavailable'
+  const balances = usage.status === 'available' ? (usage.balances?.length ?? 0) : 0
+  if (usage.status === 'available' && !usage.windows.length && !balances) return null
+  const summary =
+    usage.status === 'available' && usage.windows.length === 1 && !balances
+      ? t('settings.subscription.remaining', {
+          percent: percent.format(100 * Math.max(0, 1 - usage.windows[0].usedRatio))
+        })
+      : (count ?? 0) + balances || undefined
+
   const formatCompactPeriod = (durationMinutes: number | undefined, label: string) => {
     if (durationMinutes === MINUTES_PER_WEEK) return t('agent.right_pane.overview.quota_weekly')
     if (durationMinutes && durationMinutes % MINUTES_PER_HOUR === 0) return `${durationMinutes / MINUTES_PER_HOUR}h`
@@ -254,12 +265,15 @@ export function AgentSubscriptionUsage({
           tabIndex={0}
           onPointerEnter={refreshNow}
           onFocus={refreshNow}
-          className="w-16 cursor-default rounded-md bg-muted/60 px-1.5 pt-1 pb-1.5 transition-colors hover:bg-muted">
-          <div className="mb-1 flex items-baseline justify-between gap-1 text-[11px] leading-none">
+          className={cn(
+            'cursor-default rounded-sm',
+            group ? 'w-16 px-1 py-1 hover:bg-muted' : 'flex w-20.5 flex-row-reverse items-center gap-1.5'
+          )}>
+          <div className={cn('flex items-baseline justify-between gap-1 text-[11px] leading-none', group && 'mb-1')}>
             {compactPeriod && <span className="truncate text-muted-foreground">{compactPeriod}</span>}
             <span
               className={cn(
-                'shrink-0 font-medium tabular-nums',
+                'shrink-0 font-normal tabular-nums',
                 !compactPeriod && 'ms-auto',
                 getRemainingColorClass(remaining)
               )}>
@@ -282,38 +296,44 @@ export function AgentSubscriptionUsage({
   }
 
   return (
-    <section aria-labelledby={titleId} className="border-t border-border-subtle px-3 py-2.5">
-      <div className="mb-2 flex min-h-6 items-center gap-1.5">
-        <h3 id={titleId} className="text-xs font-medium text-muted-foreground">
-          {t('agent.right_pane.info.subscription_quota')}
-        </h3>
-        {count !== undefined && count > 0 && (
-          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded bg-muted px-1 text-[11px] leading-none font-medium text-muted-foreground tabular-nums">
-            {count}
-          </span>
-        )}
+    <OverviewSection
+      title={t('agent.right_pane.info.subscription_quota')}
+      icon={<ChartPie />}
+      id="subscription"
+      autoExpand={unavailable}
+      warning={unavailable}
+      collapsedSummary={summary}
+      badge={unavailable ? t('common.error') : count && count > 1 ? count : undefined}
+      action={
         <Tooltip content={refreshLabel}>
           <Button
             size="icon-sm"
             variant="ghost"
             aria-label={refreshLabel}
-            className="ms-auto size-6 text-muted-foreground"
+            className="size-6 text-muted-foreground"
             disabled={refreshing}
             onClick={handleRefresh}>
             <RefreshCw className={cn('size-3.5', refreshing && 'motion-safe:animate-spin')} strokeWidth={1.5} />
           </Button>
         </Tooltip>
-      </div>
-      {usage.status === 'available' ? (
+      }>
+      {unavailable ? (
+        <div className="flex min-h-6 items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span role="status">{t('settings.subscription.load_failed')}</span>
+          <Button size="sm" variant="ghost" className="h-6 px-1 text-xs" disabled={refreshing} onClick={handleRefresh}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      ) : usage.status === 'available' ? (
         <div className="space-y-2">
           {groups.map(([group, windows]) => {
             const sortedWindows = sortWindowsByDuration(windows)
             if (!group) {
               return (
-                <ul key="" className="space-y-1.5">
+                <ul key="" className="space-y-0.5">
                   {sortedWindows.map((window) => (
-                    <li key={window.id} className="flex items-center justify-between gap-2 py-0.5 text-xs">
-                      <span title={window.label} className="min-w-0 flex-1 truncate font-medium text-foreground">
+                    <li key={window.id} className="flex min-h-6 items-center justify-between gap-2 text-xs">
+                      <span title={window.label} className="min-w-0 flex-1 truncate font-normal">
                         {window.label}
                       </span>
                       <div className="flex shrink-0 items-center">{renderQuotaChip({ window })}</div>
@@ -325,20 +345,20 @@ export function AgentSubscriptionUsage({
 
             return (
               <div key={group} className="flex items-center justify-between gap-2 py-0.5">
-                <h4 title={group} className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                <h4 title={group} className="min-w-0 flex-1 truncate text-xs font-normal">
                   {group}
                 </h4>
-                <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                <div className="flex max-w-34 shrink-0 flex-wrap items-center justify-end gap-1.5">
                   {sortedWindows.map((window) => renderQuotaChip({ window, group }))}
                 </div>
               </div>
             )
           })}
           {!!usage.balances?.length && (
-            <ul className="space-y-1.5 pt-0.5">
+            <ul className="space-y-0.5 pt-0.5">
               {usage.balances.map(({ id, label, amount, currency }) => (
                 <li key={id} className="flex items-baseline justify-between gap-2 text-xs">
-                  <span className="min-w-0 font-medium wrap-break-word">{label}</span>
+                  <span className="min-w-0 font-normal wrap-break-word">{label}</span>
                   <span className="shrink-0 tabular-nums">
                     {new Intl.NumberFormat(i18n.resolvedLanguage, { style: 'currency', currency }).format(amount)}
                   </span>
@@ -349,11 +369,9 @@ export function AgentSubscriptionUsage({
         </div>
       ) : (
         <p role="status" className="text-xs text-muted-foreground">
-          {t(
-            usage.status === 'signed-out' ? 'settings.subscription.sign_in_usage' : 'settings.subscription.load_failed'
-          )}
+          {t('settings.subscription.sign_in_usage')}
         </p>
       )}
-    </section>
+    </OverviewSection>
   )
 }

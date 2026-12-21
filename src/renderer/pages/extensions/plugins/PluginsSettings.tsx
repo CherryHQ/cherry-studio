@@ -96,8 +96,9 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
         onClick={handleOpen}
         onKeyDown={(event) => activateRowOnKeyDown(event, handleOpen)}
         className="cursor-pointer bg-transparent py-1">
-        <SettingRow className="flex-nowrap gap-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+        <SettingRow>
+          {/* The basis keeps the badges readable: below it the controls wrap instead of squeezing this column. */}
+          <div className="flex min-w-0 grow basis-40 items-center gap-3">
             {logoDataUrl ? (
               <img
                 src={logoDataUrl}
@@ -146,7 +147,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
               {description && <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{description}</p>}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+          <div className="ml-auto flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
             <Switch
               size="sm"
               aria-label={title}

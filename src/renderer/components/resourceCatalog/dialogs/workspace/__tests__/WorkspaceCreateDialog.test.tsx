@@ -3,9 +3,11 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { ipcApi } from '@renderer/ipc'
 import { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { workspaceCreationTaskService } from '@renderer/services/WorkspaceCreationTaskService'
 
 import { WorkspaceCreateDialog } from '../WorkspaceCreateDialog'
 
@@ -67,6 +69,72 @@ it('preserves the Git URL and branch when switching project sources', async () =
   expect(screen.getByRole('textbox', urlField)).toHaveValue('')
   expect(screen.getByRole('textbox', branchField)).toHaveValue('')
 })
+
+it.each(['qa-release', 'qa-annotated', 'missing'])(
+  'shows a Chinese rejection for %s on every attempt and accepts a branch',
+  async (branch) => {
+    await i18n.changeLanguage('zh-CN')
+    const user = userEvent.setup()
+    const registry = new UiPluginRegistry()
+    const onOpenChange = vi.fn()
+    const startTask = vi
+      .spyOn(workspaceCreationTaskService, 'startTask')
+      .mockReturnValue({ taskId: 'clone', deduplicated: false })
+    const missing = branch === 'missing'
+    const error = new PluginError(
+      PluginErrorCode.INVALID_ARGUMENT,
+      missing
+        ? 'Remote branch "missing" was not found.'
+        : `"${branch}" is a Git tag, not a branch. Enter a remote branch name.`,
+      { outcome: 'not-dispatched', data: { reason: missing ? 'branch_not_found' : 'tag_not_branch', branch } }
+    )
+    const preflight = vi.fn((input: { branch: string }) =>
+      input.branch === 'feat/demo'
+        ? { ok: true, data: { status: 'clone', targetPath: '/tmp/repos/demo', defaultName: 'demo' } }
+        : { ok: false, error: error.toJSON() }
+    )
+    const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (route, payload) => {
+      if (route === 'plugin.list') return [{ id: 'builtin.vcs', installState: 'installed-enabled' }]
+      if (route === 'plugin.rpc.call') {
+        const { path, input } = payload as { path: string[]; input: { branch: string } }
+        if (path.join('.') === 'repo.preflightClone') return preflight(input)
+        if (path.join('.') === 'repo.getReposRoot') return { ok: true, data: { reposRoot: '/tmp/repos' } }
+      }
+      if (route === 'ai.agent.workspace.get_create_defaults')
+        return { defaultProjectsDir: '/tmp/projects', gitAvailable: true }
+      throw new Error(`Unexpected IPC route: ${route}`)
+    })
+    const view = render(<CherryPluginUiHostProvider registry={registry}>{null}</CherryPluginUiHostProvider>)
+    await waitFor(() => expect(i18n.hasResourceBundle('zh-CN', 'plugin:builtin.vcs')).toBe(true))
+    view.rerender(
+      <CherryPluginUiHostProvider registry={registry}>
+        <WorkspaceCreateDialog open onOpenChange={onOpenChange} onCreated={vi.fn()} registry={registry} />
+      </CherryPluginUiHostProvider>
+    )
+    await user.click(await screen.findByRole('tab', { name: 'Git' }))
+    await user.type(screen.getByLabelText('仓库地址'), 'https://git.example.com/team/demo.git')
+    const field = screen.getByLabelText('分支（可选）')
+    await user.type(field, branch)
+    const submit = screen.getByRole('button', { name: '创建' })
+    for (const attempt of [1, 2]) {
+      await user.click(submit)
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toBe(
+        missing ? '未找到远程分支“missing”。' : `“${branch}”是 Git 标签，不是分支。请填写远程分支名。`
+      )
+      expect(preflight).toHaveBeenCalledTimes(attempt)
+      expect(onOpenChange).not.toHaveBeenCalled()
+      expect(screen.getByRole('dialog')).toBeVisible()
+      expect(request.mock.calls.some(([route]) => route === 'ai.agent.workspace.register')).toBe(false)
+      expect(startTask).not.toHaveBeenCalled()
+    }
+    await user.clear(field)
+    await user.type(field, 'feat/demo')
+    await user.click(submit)
+    await waitFor(() => expect(startTask).toHaveBeenCalledOnce())
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  }
+)
 
 it('restores the failed GitHub task repository after switching sources while repositories load', async () => {
   await i18n.changeLanguage('en-US')
