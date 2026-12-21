@@ -296,7 +296,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       setPrompts([])
       setResources([])
       setTemplates([])
-      setLoadingServer(null)
+      if (!retryingRef.current) setLoadingServer(null)
     } else if (runtimeStatus.state === 'connected' && catalogRecoveryPendingRef.current) {
       catalogRecoveryPendingRef.current = false
       if (wasCapabilityLoaded('prompts')) void fetchPrompts()

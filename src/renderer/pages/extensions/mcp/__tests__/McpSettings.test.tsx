@@ -656,6 +656,7 @@ describe('McpSettings', () => {
     mocks.runtimeStatus = { state: 'error', lastError: 'Restart failed' }
     view.rerender(<McpSettings />)
     await user.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(screen.getByRole('button', { name: 'common.retry' })).toBeDisabled()
     mocks.request.mockClear()
     mocks.runtimeStatus = { state: 'connected' }
     view.rerender(<McpSettings />)
