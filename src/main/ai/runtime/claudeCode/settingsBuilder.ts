@@ -955,7 +955,12 @@ async function buildToolPermissions(
     sandboxed
   })
 
-  const disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext)
+  const disallowedTools = [
+    ...new Set([
+      ...resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext),
+      ...toolPolicySnapshot.disallowedToolNames()
+    ])
+  ]
   return {
     canUseTool,
     hooks,
