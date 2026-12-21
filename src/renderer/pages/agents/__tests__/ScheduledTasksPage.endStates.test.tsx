@@ -11,12 +11,16 @@ import type ConversationShell from '@renderer/components/chat/shell/Conversation
 import { dataApiService } from '@renderer/data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
 import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 
 import ScheduledTasksPage from '../ScheduledTasksPage'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
+vi.mock('../AgentConversation', () => ({
+  default: ({ sessionId }: { sessionId: string }) => <article>{sessionId}</article>
+}))
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
   default: ({ pane, topBar, center }: ComponentProps<typeof ConversationShell>) => (
     <>
@@ -82,6 +86,7 @@ function run(id: string, values: Partial<AgentTaskRunListItem>): AgentTaskRunLis
 }
 
 async function openPage({
+  boundTask,
   withHistory = true,
   tasksPerStatus = 2,
   taskReadFails = false,
@@ -89,6 +94,7 @@ async function openPage({
   unread = [],
   recentOutcomes
 }: {
+  boundTask?: ScheduledTaskDetail
   withHistory?: boolean
   tasksPerStatus?: number
   taskReadFails?: boolean
@@ -101,6 +107,7 @@ async function openPage({
   const tasks = Array.from({ length: tasksPerStatus }, (_, index) =>
     statuses.map((status) => task(status, index))
   ).flat()
+  if (boundTask) tasks[0] = boundTask
   // Runs whose conversations are gone keep only their stored text.
   const runs = [
     run('recent', { result: 'recent stored result' }),
@@ -126,6 +133,8 @@ async function openPage({
       const found = tasks.find((item) => path.endsWith('/' + item.id))
       return (found && recentOutcomes ? { ...found, recentOutcomes } : found) as never
     }
+    if (path === '/agent-workspaces' || path === '/agent-channels') return [] as never
+    if (path === '/agent-sessions') return { items: [] } as never
     if (path === '/agents')
       return { items: query?.ids?.slice(0, query.limit).map((id) => ({ id, name: `Owner ${id}` })) ?? [] } as never
     if (path === '/agent-task-runs') {
@@ -256,4 +265,41 @@ it('keeps unexpected failures in the error and retry path', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent(en['scheduledTasks.unavailable'])
   expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
   expect(screen.queryByText('recent stored result')).not.toBeInTheDocument()
+})
+
+it('keeps the open session title in sync across name-only edits and reopening', async () => {
+  const user = userEvent.setup()
+  const bound = { ...task('active'), reuseSession: true, reuseSessionId: 'bound-session' }
+  const { tasks } = await openPage({ boundTask: bound })
+  const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (channel, payload) => {
+    if (channel !== 'ai.agent.task.update') throw new Error('Unexpected command: ' + channel)
+    tasks[0] = { ...tasks[0], ...(payload as { patch: { name: string } }).patch }
+    return tasks[0]
+  })
+
+  await user.click(await screen.findByRole('button', { name: /active task 0 Owner/ }))
+  await user.click(await screen.findByRole('button', { name: 'Open session' }))
+  const session = await screen.findByText('bound-session')
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(bound.name)
+  for (const name of ['Report A', 'Report B']) {
+    await user.click(screen.getByRole('button', { name: 'More ' + tasks[0].name }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+    const dialog = within(await screen.findByRole('dialog', {}, { timeout: 5000 }))
+    const input = dialog.getByRole('textbox', { name: /Name/ })
+    await user.clear(input)
+    await user.type(input, name)
+    await user.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(request).toHaveBeenCalledWith('ai.agent.task.update', {
+      agentId: bound.agentId,
+      taskId: bound.id,
+      patch: { name }
+    })
+    await screen.findByRole('button', { name: 'More ' + name })
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(name)
+    expect(session).toBeVisible()
+  }
+
+  await user.click(screen.getByRole('button', { name: 'Back' }))
+  await user.click(await screen.findByRole('button', { name: 'Open session' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Report B' })).toBeVisible()
 })
