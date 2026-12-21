@@ -92,12 +92,17 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     }) => {
       const { open } = React.use(ContextMenuContext)
       const ref = React.useRef<HTMLDivElement>(null)
+      const previousFocus = React.useRef<HTMLElement | null>(null)
       React.useEffect(() => {
+        if (open && !previousFocus.current && document.activeElement instanceof HTMLElement) {
+          previousFocus.current = document.activeElement
+        }
         const node = ref.current
         if (open || !node || !onCloseAutoFocus) return
         const name = 'focusScope.autoFocusOnUnmount'
         node.addEventListener(name, onCloseAutoFocus, { once: true })
-        node.dispatchEvent(new Event(name, { cancelable: true }))
+        if (node.dispatchEvent(new Event(name, { cancelable: true }))) previousFocus.current?.focus()
+        previousFocus.current = null
       }, [open, onCloseAutoFocus])
       return (
         <div ref={ref} data-testid="context-menu-content" {...props}>
@@ -5877,6 +5882,41 @@ describe('Sessions', () => {
     const onModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
     expect(onModelCalls.length).toBeGreaterThan(0)
     expect(onModelCalls.every(([, options]) => options?.enabled === true && options?.query === undefined)).toBe(true)
+  })
+
+  it.each([
+    { remaining: ['a', 'c'], expected: 'c' },
+    { remaining: ['a'], expected: 'a' },
+    { remaining: [], expected: null }
+  ])('keeps focus when Done hides the completed task ($remaining)', async ({ remaining, expected }) => {
+    const user = userEvent.setup()
+    const sessions = remaining.map((id) => createSession({ id: `session-${id}`, name: `Task ${id}`, orderKey: id }))
+    const task = createSession({ id: 'session-b', name: 'Task b', orderKey: 'b' })
+    setupSessions({ sessions: [...sessions, task] })
+    preferenceMocks.values.set('agent.session.display_mode', 'status')
+    const view = render(<SessionsForTest activeSessionId="session-b" />)
+    sessionDataMocks.updateSession.mockImplementationOnce(async () => {
+      const completed = { ...task, completedAt: CURRENT_SESSION_ISO }
+      setupSessions({ sessions: [...sessions, completed] })
+      view.rerender(<SessionsForTest activeSessionId="session-b" />)
+      return completed
+    })
+
+    const row = screen.getByRole('option', { name: 'Task b' })
+    row.focus()
+    fireEvent.contextMenu(row)
+    screen.getByRole('menuitem', { name: 'Mark as done' }).focus()
+    await user.keyboard('{Enter}')
+
+    await vi.waitFor(() => expect(row).not.toBeInTheDocument())
+    const listbox = screen.getByRole('listbox')
+    expect(listbox).toHaveFocus()
+    const activeRowId = expected ? screen.getByRole('option', { name: `Task ${expected}` }).id : null
+    expect(listbox.getAttribute('aria-activedescendant')).toBe(activeRowId)
+    if (remaining.length === 2) {
+      await user.keyboard('{ArrowUp}')
+      expect(listbox).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: 'Task a' }).id)
+    }
   })
 
   it('groups sessions by status with Done collapsed by default and toggles completion via context menu', async () => {

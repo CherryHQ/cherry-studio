@@ -1,10 +1,10 @@
-import { type RefObject, useCallback } from 'react'
+import { type RefObject, useCallback, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AgentSessionSidebarBadgeSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button } from '@cherrystudio/ui'
 import type { SessionCustomGroupTarget } from '@renderer/components/chat/actions/sessionItemActions'
-import { ResourceList } from '@renderer/components/chat/resourceList/base'
+import { ResourceList, useResourceListActions, useResourceListView } from '@renderer/components/chat/resourceList/base'
 import { useConversationListShortcuts } from '@renderer/components/chat/resourceList/useConversationListShortcuts'
 import { useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
@@ -15,6 +15,7 @@ import {
 } from '@renderer/utils/chat/sessionListHelpers'
 import { type EffectiveSessionShow, resolveSessionDisplayModelLabel } from '@renderer/utils/chat/sessionShowHelpers'
 import { formatErrorMessage } from '@renderer/utils/error'
+import { pickNeighbourAfterRemoval } from '@renderer/utils/resourceEntity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AssistantIconType, TopicTabPosition } from '@shared/data/preference/preferenceTypes'
@@ -48,7 +49,7 @@ interface SessionListBodyProps {
   onOpenRenameDialog: (session: AgentSessionEntity) => void
   onRetry: () => Promise<unknown>
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
-  onToggleDone?: (session: AgentSessionEntity, completed: boolean) => void | Promise<void>
+  onToggleDone?: (session: AgentSessionEntity, completed: boolean) => Promise<AgentSessionEntity | undefined>
   onTogglePin: (id: string) => void | Promise<unknown>
   onToggleSidebar: (session: AgentSessionEntity) => void
   panePosition?: TopicTabPosition
@@ -94,6 +95,43 @@ export function SessionListBody({
   sortBy
 }: SessionListBodyProps) {
   const { t } = useTranslation()
+  const actions = useResourceListActions()
+  const { visibleItems } = useResourceListView<SessionListItem>()
+  const visibleItemsRef = useRef(visibleItems)
+  const completionFocus = useRef<{ session: AgentSessionEntity; items: SessionListItem[] } | null>(null)
+
+  const toggleDone = useCallback(
+    async (session: AgentSessionEntity, completed: boolean) => {
+      const pending =
+        displayMode === 'status' && listRef.current?.contains(document.activeElement)
+          ? { session, items: visibleItemsRef.current }
+          : null
+      completionFocus.current = pending
+      if (!(await onToggleDone?.(session, completed)) && completionFocus.current === pending) {
+        completionFocus.current = null
+      }
+    },
+    [displayMode, listRef, onToggleDone]
+  )
+
+  useLayoutEffect(() => {
+    visibleItemsRef.current = visibleItems
+    const pending = completionFocus.current
+    const listbox = listRef.current
+    if (!pending || !listbox) return
+    const { id, completedAt } = pending.session
+    const visibleSession = visibleItems.find((item) => item.id === id)
+    if (visibleSession && visibleSession.completedAt === completedAt) return
+    completionFocus.current = null
+    if (visibleSession || (document.activeElement !== document.body && document.activeElement !== listbox)) return
+
+    // The menu restored focus to the row that just disappeared. Resume navigation from its neighbor.
+    const visibleIds = new Set(visibleItems.map((item) => item.id))
+    const neighbors = pending.items.filter((item) => item.id === id || visibleIds.has(item.id))
+    const next = pickNeighbourAfterRemoval(neighbors, id) ?? visibleItems[0]
+    actions.setActiveItem(next?.id ?? null)
+    listbox.focus()
+  }, [actions, listRef, visibleItems])
 
   const openSession = useCallback((session: SessionListItem) => setActiveSessionId(session.id), [setActiveSessionId])
   const shortcutHints = useConversationListShortcuts(openSession)
@@ -137,7 +175,7 @@ export function SessionListBody({
           }
           onCreateCustomGroup={onCreateCustomGroup}
           onMoveToCustomGroup={onMoveToCustomGroup}
-          onToggleDone={onToggleDone}
+          onToggleDone={onToggleDone && toggleDone}
           onTogglePin={onTogglePin}
           onToggleSidebar={onToggleSidebar}
           onDelete={onDeleteSession}
@@ -189,7 +227,8 @@ export function SessionListBody({
       setActiveSessionId,
       shortcutHints,
       sortBy,
-      taskConversations
+      taskConversations,
+      toggleDone
     ]
   )
 

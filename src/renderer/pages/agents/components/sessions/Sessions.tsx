@@ -952,9 +952,8 @@ const Sessions = ({
   )
 
   const handleToggleSessionDone = useCallback(
-    async (session: AgentSessionEntity, completed: boolean) => {
-      await updateSession({ id: session.id, completed }, { showSuccessToast: false })
-    },
+    (session: AgentSessionEntity, completed: boolean) =>
+      updateSession({ id: session.id, completed }, { showSuccessToast: false }),
     [updateSession]
   )
 
