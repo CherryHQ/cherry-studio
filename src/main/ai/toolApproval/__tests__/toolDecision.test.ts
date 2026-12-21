@@ -188,7 +188,21 @@ describe('approval decisions (D34)', () => {
     expect(decide('delegate', { delegation: 'interactive' }, 'default')).toBe('ask')
   })
 
-  // Catches a mode that auto-approves a path outside the allowed roots, or gates reads inside them.
+  it('allows outside reads in Auto while preserving explicit approval and plan restrictions', () => {
+    const read = host({ category: 'read', withinAllowedRoots: false })
+    expect(decide('read', read, 'auto')).toBe('allow')
+    expect(decide('read', read, 'auto', 'unavailable')).toBe('allow')
+    expect(decide('read', { ...read, approvalRequired: true }, 'auto')).toBe('ask')
+    expect(decideApproval(gateCall('read'), read, 'auto', 'stream', true).kind).toBe('block')
+    expect(
+      decideTool(gateCall('read'), read, 'default', {
+        currentTurn: 'headless',
+        userResponse: 'unavailable',
+        autoApproveHeadlessTools: true
+      }).kind
+    ).toBe('block')
+  })
+
   it('asks per permission mode and path containment', () => {
     expect(decide('read', { category: 'read' })).toBe('allow')
     expect(decide('read', { category: 'read', withinAllowedRoots: false })).toBe('ask')

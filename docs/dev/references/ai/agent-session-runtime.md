@@ -623,6 +623,11 @@ and exposes the session tools below:
 - `session_send` — send one-way or request an asynchronous terminal completion;
 - `session_deliveries` — inspect incoming and outgoing request/result state.
 
+An active headless turn can call `agent_list` and inspect the current Session's incoming
+and outgoing deliveries with `session_deliveries`. It can use `delegation_cancel` only
+for requests that this Session delegated, and never during a read-only event. Listing,
+searching or reading other Sessions still requires an interactive turn.
+
 `session_send` has one asynchronous contract:
 
 ```ts

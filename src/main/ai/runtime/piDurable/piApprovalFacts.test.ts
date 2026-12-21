@@ -666,6 +666,20 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   describe('auto mode', () => {
     const buildAutoGate = (overrides = {}) => buildGate({ getPermissionMode: () => 'auto', ...overrides })
 
+    it('allows built-in image generation in unattended Auto only when enabled', async () => {
+      const name = 'mcp__cherry_tools__generate_image'
+      const options = {
+        approvalRequiredTools: new Set([name]),
+        getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }) as const
+      }
+      const event = toolEvent(name, { prompt: 'A blue fox' })
+      await expect(buildAutoGate(options).handler(event, extCtx)).resolves.toBeUndefined()
+      await expect(buildGate(options).handler(event, extCtx)).resolves.toMatchObject({ block: true })
+      await expect(buildAutoGate({ ...options, isDisabled: () => true }).handler(event, extCtx)).resolves.toMatchObject(
+        { block: true }
+      )
+    })
+
     it('runs an ordinary bash command and an in-workspace write without asking', async () => {
       const { handler, emitted } = buildAutoGate()
       await expect(handler(toolEvent('bash', { command: 'pnpm test' }), extCtx)).resolves.toBeUndefined()

@@ -74,7 +74,7 @@ export function decideMcpApproval(
 function requiresApproval(mode: PermissionMode, host: ApprovalHostFacts): boolean {
   if (host.approvalRequired) return true
   if (host.category === 'meta') return false
-  if (host.category === 'read') return !host.withinAllowedRoots
+  if (host.category === 'read') return mode !== 'auto' && !host.withinAllowedRoots
   if (host.category === 'edit' && (mode === 'acceptEdits' || mode === 'auto')) return !host.withinAllowedRoots
   return mode !== 'auto'
 }
@@ -130,7 +130,8 @@ export function decideApproval(
     if (
       interaction.currentTurn === 'headless' &&
       interaction.autoApproveHeadlessTools &&
-      (host.category === 'read' || host.category === 'edit') &&
+      // Only edits need this fallback. A headless grant must not expand read access in other modes.
+      host.category === 'edit' &&
       !host.nonBypassable &&
       !requiresApproval('auto', host)
     )
