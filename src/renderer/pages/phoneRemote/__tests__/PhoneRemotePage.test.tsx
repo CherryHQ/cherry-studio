@@ -2,7 +2,7 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
 
@@ -41,5 +41,24 @@ describe('PhoneRemotePage', () => {
     expect(screen.getByText(enUS['deviceConnections.title'])).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] }))
     expect(MockUseCacheUtils.getPersistCacheValue('settings.device_connections.step')).toBe('connect')
+  })
+
+  it('starts the pairing step at the top after scrolling down to continue', async () => {
+    MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'download')
+    const { rerender } = render(<PhoneRemotePage />)
+
+    const continueButton = screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] })
+    const viewport = continueButton.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    assert(viewport, 'The download button is in a scroll viewport')
+    // jsdom has no layout. Seed the scroll offset measured at 800 × 540 and 150% zoom in #29410.
+    viewport.scrollTop = 411.33
+
+    await userEvent.click(continueButton)
+    // The persistent cache mock exposes writes on the next render.
+    rerender(<PhoneRemotePage />)
+
+    expect(screen.getByRole('heading', { name: enUS['deviceConnections.pairing.title'] })).toBeInTheDocument()
+    const method = screen.getByRole('combobox', { name: enUS['deviceConnections.relay.method'] })
+    expect(method.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')?.scrollTop).toBe(0)
   })
 })
