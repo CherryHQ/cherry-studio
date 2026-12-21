@@ -1,5 +1,6 @@
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type { StreamListener } from '@main/ai/streamManager/types'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -76,6 +77,25 @@ beforeEach(() => {
 })
 
 afterEach(() => MockApplicationUtils.resetServices())
+
+it.each([
+  { enabled: true, configured: 10, expected: 10 },
+  { enabled: true, configured: 3, expected: 3 },
+  { enabled: false, configured: 10, expected: 3 }
+])(
+  'passes $expected object retries for enabled=$enabled and limit=$configured',
+  async ({ enabled, configured, expected }) => {
+    onTestFinished(() => MockMainPreferenceServiceUtils.resetMocks())
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.enabled', enabled)
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.max_attempts', configured)
+    const transport = createGatewayObjectTransports({ agentContext })['openai-completions']
+    const pending = transport({ model: 'openai:gpt-4', messages: [], stream: true }, {})
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    await captured.listener!.onDone({ status: 'success' })
+    await collectEvents((await pending).events)
+    expect(mockStreamPrompt).toHaveBeenCalledWith(expect.objectContaining({ maxRetries: expected }))
+  }
+)
 
 describe('createGatewayObjectTransports (tool-input-error & file startup commitment)', () => {
   it('opens a Responses object transport before a tool-first argument is complete', async () => {

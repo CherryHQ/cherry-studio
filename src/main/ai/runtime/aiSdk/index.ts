@@ -15,6 +15,7 @@ export { buildFallbackModels } from './retry/buildFallbackModels'
 export { createRetryableWrap } from './retry/createRetryableWrap'
 export {
   planModelTransportRetry,
+  readAgentObjectMaxRetries,
   readImageMaxRetries,
   readRetryPolicy,
   resolveModelRetryPolicy
