@@ -2,11 +2,9 @@ type SinkAudioContext = AudioContext & { setSinkId?: (id: string) => Promise<voi
 type SinkAudioElement = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }
 
 let cachedReadyChimeUrl: string | undefined
+let cachedSilentPrimerUrl: string | undefined
 
-function buildReadyChimeWavUrl(): string {
-  if (cachedReadyChimeUrl) return cachedReadyChimeUrl
-  const sampleRate = 24_000
-  const totalSamples = Math.round(sampleRate * 0.15)
+function encodeMonoPcm16Wav(sampleRate: number, totalSamples: number, writeSample?: (index: number) => number): string {
   const dataBytes = totalSamples * 2
   const buffer = new ArrayBuffer(44 + dataBytes)
   const view = new DataView(buffer)
@@ -27,26 +25,71 @@ function buildReadyChimeWavUrl(): string {
   writeAscii(36, 'data')
   view.setUint32(40, dataBytes, true)
 
+  if (writeSample) {
+    for (let i = 0; i < totalSamples; i += 1) {
+      const sample = writeSample(i)
+      view.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, sample)) * 32767), true)
+    }
+  }
+
+  if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }))
+  }
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return `data:audio/wav;base64,${btoa(binary)}`
+}
+
+function buildReadyChimeWavUrl(): string {
+  if (cachedReadyChimeUrl) return cachedReadyChimeUrl
+  const sampleRate = 24_000
+  const totalSamples = Math.round(sampleRate * 0.15)
   // Soft 150ms two-note chime (E5 -> A5) with smooth attack and decay.
   let phase = 0
-  for (let i = 0; i < totalSamples; i += 1) {
+  cachedReadyChimeUrl = encodeMonoPcm16Wav(sampleRate, totalSamples, (i) => {
     const t = i / sampleRate
     const freq = t < 0.055 ? 659.25 : 880
     phase += (2 * Math.PI * freq) / sampleRate
     const attack = Math.min(1, t / 0.012)
     const release = Math.min(1, (totalSamples - i) / (sampleRate * 0.05))
     const decay = Math.exp(-t * 14)
-    const sample = Math.sin(phase) * 0.18 * attack * release * decay
-    view.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, sample)) * 32767), true)
-  }
-
-  const bytes = new Uint8Array(buffer)
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  }
-  cachedReadyChimeUrl = `data:audio/wav;base64,${btoa(binary)}`
+    return Math.sin(phase) * 0.18 * attack * release * decay
+  })
   return cachedReadyChimeUrl
+}
+
+/**
+ * Wake the host audio output device with an inaudible looped WAV before starting microphone capture.
+ * On macOS with an idle system audio tap (e.g. CoreAudio HALS_MultiTap), starting input before output
+ * can stall CoreAudio StartIOThread (error 0x3C) and block Chromium's AudioService; starting output
+ * first lets input open immediately.
+ */
+export async function primeAudioOutput(outputDeviceId?: string | null): Promise<() => void> {
+  if (typeof Audio === 'undefined') return () => undefined
+  cachedSilentPrimerUrl ??= encodeMonoPcm16Wav(24_000, 24_000)
+  const audio = new Audio(cachedSilentPrimerUrl) as SinkAudioElement
+  audio.loop = true
+  let disposed = false
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    audio.pause?.()
+    audio.src = ''
+  }
+  try {
+    if (outputDeviceId && typeof audio.setSinkId === 'function') {
+      await audio.setSinkId(outputDeviceId).catch(() => undefined)
+    }
+    if (disposed) return dispose
+    await audio.play()
+  } catch {
+    dispose()
+    return () => undefined
+  }
+  return dispose
 }
 
 /** Play a subtle ready chime through HTMLAudioElement (never constructs AudioContext). */

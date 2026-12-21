@@ -13,8 +13,9 @@ import { RealtimeAudioOutput, rmsToNormalizedLevel } from './realtimeAudio'
 import { VoiceDomainError, voiceService } from './VoiceService'
 
 const logger = loggerService.withContext('WebRtcLink')
+const WEBRTC_NEGOTIATION_TIMEOUT_MS = 10_000
 const WEBRTC_DISCONNECT_GRACE_MS = 5_000
-const WEBRTC_METER_INTERVAL_MS = 100
+const WEBRTC_METER_INTERVAL_MS = 60
 type RtcSetup = Extract<OutputFor<'ai.voice.realtime.start'>, { transport: 'webrtc' }>
 type WorkAnnouncement = Extract<InputFor<'ai.voice.realtime.work'>, { action: 'announce' }>['update']
 
@@ -193,8 +194,9 @@ export class WebRtcLink {
       },
       { signal }
     )
-    const negotiationTimeout = createTimeoutAbort(AbortSignal.any([parent, signal]), 12_000)
+    const negotiationTimeout = createTimeoutAbort(AbortSignal.any([parent, signal]), WEBRTC_NEGOTIATION_TIMEOUT_MS)
     const negotiation = negotiationTimeout.signal
+    let step = 'output_start'
     const ready = Promise.withResolvers<void>()
     let disconnectTimer: ReturnType<typeof setTimeout> | undefined
     const clearDisconnectTimer = () => {
@@ -215,46 +217,74 @@ export class WebRtcLink {
       if (this.established) recover()
       else ready.reject(new VoiceDomainError('operation_failed'))
     }
+    const isConnected = () =>
+      peer.connectionState === 'connected' ||
+      peer.iceConnectionState === 'connected' ||
+      peer.iceConnectionState === 'completed'
+    const isDisconnected = () => peer.connectionState === 'disconnected' || peer.iceConnectionState === 'disconnected'
+    const isFailed = () =>
+      peer.connectionState === 'failed' ||
+      peer.connectionState === 'closed' ||
+      peer.iceConnectionState === 'failed' ||
+      peer.iceConnectionState === 'closed'
     const check = () => {
-      if (peer.connectionState === 'connected') {
-        if (disconnectTimer !== undefined) {
-          clearDisconnectTimer()
-          logger.info('WebRTC connection recovered from transient disconnect')
-        }
-        if (channel.readyState === 'open') ready.resolve()
+      if (isFailed()) {
+        const failedState =
+          peer.connectionState === 'failed' || peer.connectionState === 'closed'
+            ? peer.connectionState
+            : peer.iceConnectionState
+        failed(`peer_${failedState}`)
         return
       }
-      if (peer.connectionState === 'disconnected') {
+      if (isDisconnected()) {
         if (this.established && disconnectTimer === undefined) {
           logger.warn('WebRTC transiently disconnected, waiting for ICE recovery', {
             graceMs: WEBRTC_DISCONNECT_GRACE_MS
           })
           disconnectTimer = setTimeout(() => {
             disconnectTimer = undefined
-            if (!signal.aborted && peer.connectionState === 'disconnected') {
+            if (!signal.aborted && isDisconnected()) {
               failed('ice_disconnect_timeout')
             }
           }, WEBRTC_DISCONNECT_GRACE_MS)
         }
         return
       }
-      if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
-        failed(`peer_${peer.connectionState}`)
+      if (isConnected()) {
+        if (disconnectTimer !== undefined) {
+          clearDisconnectTimer()
+          logger.info('WebRTC connection recovered from transient disconnect')
+        }
+        if (channel.readyState === 'open') ready.resolve()
       }
     }
     peer.addEventListener('connectionstatechange', check, { signal })
+    peer.addEventListener('iceconnectionstatechange', check, { signal })
     channel.addEventListener('open', check, { signal })
     channel.addEventListener('close', () => failed('channel_closed'), { signal })
     channel.addEventListener('error', () => failed('channel_error'), { signal })
-    const abortReady = () => ready.reject(signalError(negotiation.reason))
+    const abortReady = () => {
+      if (!parent.aborted && !signal.aborted) {
+        logger.warn('WebRTC negotiation timed out', {
+          step,
+          connectionState: peer.connectionState,
+          iceConnectionState: peer.iceConnectionState,
+          channelState: channel.readyState
+        })
+      }
+      ready.reject(signalError(negotiation.reason))
+    }
     negotiation.addEventListener('abort', abortReady, { once: true })
     try {
       await Promise.all([
         ready.promise,
         (async () => {
           await awaitWithSignal(output.start(outputDeviceId), negotiation)
+          step = 'create_offer'
           const offer = await awaitWithSignal(peer.createOffer(), negotiation)
+          step = 'set_local_desc'
           await awaitWithSignal(peer.setLocalDescription(offer), negotiation)
+          step = 'sdp_fetch'
           const response = await fetch(setup.callsUrl, {
             method: 'POST',
             headers: { Authorization: `Bearer ${setup.clientSecret}`, 'Content-Type': 'application/sdp' },
@@ -263,8 +293,11 @@ export class WebRtcLink {
             signal: negotiation
           })
           if (!response.ok) throw new VoiceDomainError('operation_failed')
+          step = 'sdp_body'
           const answer = await awaitWithSignal(response.text(), negotiation)
+          step = 'set_remote_desc'
           await awaitWithSignal(peer.setRemoteDescription({ type: 'answer', sdp: answer }), negotiation)
+          step = 'ice_and_channel'
           check()
         })()
       ])
