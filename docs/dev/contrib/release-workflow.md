@@ -133,9 +133,11 @@ The initial build and every rebuild after a release-branch change start automati
 
 1. Open **Actions** → **Release** → **Run workflow**.
 2. Select `main` in the branch selector. Set `tag=v<version>` and `expected_sha` to the full 40-character SHA of the current `release/v<version>` head.
-3. Leave `mode=release`. Select `all` to retry the complete build, or `windows`, `mac`, or `linux` to replace only that platform's artifacts for the exact commit already referenced by the draft tag.
+3. If **Update draft release** failed after **Validate complete draft inventory** succeeded and the tag already points to this SHA, choose `mode=finalize-only`, `platform=all` and set `run_id` to the failed all-platform build's numeric Actions run ID. Otherwise leave `mode=release`. Select `all` to retry the complete build, or `windows`, `mac`, or `linux` to replace only that platform's artifacts for the exact commit already referenced by the draft tag.
 4. Optionally enable `rebuild_bundle` to bypass the JS bundle unit cache and recompile every unit from scratch.
 5. Run the workflow and wait for every selected build job to finish.
+
+With `finalize-only`, the source build must still own the draft. The workflow checks the existing GitHub attachments against the original COS inventories, skips compilation, signing and attachment uploads, then updates the notes and records the complete inventory under the new run ID. Approve the new run as usual. Use that new ID for any later `sync-only` retry. If a newer build has claimed the draft, follow that build instead.
 
 Before building, the workflow verifies that:
 
