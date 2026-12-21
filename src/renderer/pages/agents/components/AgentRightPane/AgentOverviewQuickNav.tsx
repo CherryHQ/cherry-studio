@@ -78,6 +78,7 @@ export function useOverviewNavigation(browserEnabled = true) {
           label={label}
           active={active}
           onClick={() => {
+            details.triggerRef.current?.focus({ preventScroll: true })
             if (active) panelActions.close()
             else panelActions.tryOpen(panelId, { userInitiated: true })
             details.dismissPopup()
