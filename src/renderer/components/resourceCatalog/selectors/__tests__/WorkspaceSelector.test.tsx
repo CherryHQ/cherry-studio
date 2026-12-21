@@ -1231,7 +1231,7 @@ describe('WorkspaceSelector', () => {
       openPopover()
       await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
       await user.click(await screen.findByRole('button', { name: 'Select folder' }))
-      expect(screen.getByLabelText('Project name')).toHaveValue('team\\repo')
+      await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveValue('team\\repo'))
 
       await user.click(screen.getByRole('button', { name: 'Create project' }))
       await waitFor(() => expect(resolveRegister).toBeDefined())

@@ -163,7 +163,7 @@ export type TopicDisplayMode = 'time' | 'assistant'
 
 export type TopicTabPosition = 'left' | 'right'
 
-export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir'
+export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir' | 'status'
 
 export type BrowserStartPageMode = 'blank' | 'last' | 'custom'
 export type RemoteRelayMode = 'auto' | 'official' | 'custom'
