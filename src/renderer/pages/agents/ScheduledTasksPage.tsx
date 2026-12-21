@@ -108,14 +108,26 @@ export default function ScheduledTasksPage() {
     ? ([...recent.runs, ...taskRuns.runs].find((run) => run.id === clickedProcessRun.id) ?? clickedProcessRun)
     : null
   const isActiveTab = useIsActiveTab()
-  const [conversation, setConversation] = useState<{
+  const [openedConversation, setConversation] = useState<{
+    source: 'bound' | 'report'
     sessionId: string
     taskId: string
     title: string
     messageId?: string
   } | null>(null)
+  const conversationTask = openedConversation ? tasksById.get(openedConversation.taskId) : undefined
+  const bindingChanged =
+    openedConversation?.source === 'bound' &&
+    conversationTask !== undefined &&
+    (!conversationTask.reuseSession || conversationTask.reuseSessionId !== openedConversation.sessionId)
+  const conversation = bindingChanged ? null : openedConversation
+  // Rebinding the same session later should not reopen it.
+  useEffect(() => {
+    if (bindingChanged) setConversation(null)
+  }, [bindingChanged])
+
   const conversationTitle = conversation
-    ? (tasksById.get(conversation.taskId)?.name ??
+    ? (conversationTask?.name ??
       [...recent.runs, ...taskRuns.runs].find((run) => run.scheduleId === conversation.taskId)?.taskName ??
       conversation.title)
     : undefined
@@ -153,15 +165,16 @@ export default function ScheduledTasksPage() {
     setConversation(null)
     void navigate({ to: '/app/scheduled-tasks', search: { taskId: id }, replace: true })
   }
-  const openConversation = (sessionId: string, taskId: string, title: string, messageId?: string | null) =>
-    setConversation({ sessionId, taskId, title, messageId: messageId ?? undefined })
-  const viewConversation = (run: AgentTaskRunListItem, conversationId: string) =>
-    openConversation(
-      conversationId,
-      run.scheduleId,
-      run.taskName,
-      conversationId === run.reportSessionId ? run.reportMessageId : null
-    )
+  const viewConversation = (run: AgentTaskRunListItem, conversationId: string) => {
+    const isReport = conversationId === run.reportSessionId
+    setConversation({
+      source: isReport ? 'report' : 'bound',
+      sessionId: conversationId,
+      taskId: run.scheduleId,
+      title: run.taskName,
+      messageId: isReport ? (run.reportMessageId ?? undefined) : undefined
+    })
+  }
   const handleTaskDeleted = async (id: string) => {
     if (taskId === id) await navigate({ to: '/app/scheduled-tasks', search: {}, replace: true })
   }
@@ -283,7 +296,9 @@ export default function ScheduledTasksPage() {
         error={taskRuns.error}
         onRetry={() => void taskRuns.refetch()}
         onLoadMore={taskRuns.loadMore}
-        onOpenConversation={(conversationId) => openConversation(conversationId, selectedTask.id, selectedTask.name)}
+        onOpenConversation={(sessionId) =>
+          setConversation({ source: 'bound', sessionId, taskId: selectedTask.id, title: selectedTask.name })
+        }
         {...listProps}
       />
     ) : (

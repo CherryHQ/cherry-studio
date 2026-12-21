@@ -205,6 +205,10 @@ function renderTaskTab() {
       state.active = true
       rerender(page())
     },
+    updateTask(changes: Record<string, unknown>) {
+      state.selectedTask = { ...state.selectedTask, ...changes }
+      rerender(page())
+    },
     navigate(search: Record<string, string>) {
       state.search = search
       rerender(page())
@@ -214,13 +218,91 @@ function renderTaskTab() {
 
 async function openBoundSession() {
   const user = userEvent.setup()
-  state.selectedTask = { ...task(), reuseSession: true, reuseSessionId: 'bound-session' }
+  state.selectedTask = {
+    ...task(),
+    status: 'paused',
+    enabled: false,
+    reuseSession: true,
+    reuseSessionId: 'bound-session'
+  }
   const tab = renderTaskTab()
   const open = screen.getByRole('button', { name: i18next.t('scheduledTasks.detail.openConversation') })
   await user.click(open)
   expect(await screen.findByLabelText('Embedded conversation')).toHaveTextContent('bound-session/latest')
   return { tab, open, user }
 }
+
+it('returns to the paused task immediately after saving New session and stays there across tab switches', async () => {
+  const { tab, open } = await openBoundSession()
+  const back = { name: i18next.t('common.back') }
+  const session = i18next.t('agent.tasks.runMode.conversation.label')
+  expect(screen.getByRole('heading', { name: 'Inbox check' })).toBeVisible()
+  expect(screen.getByText(session)).toBeVisible()
+  expect(screen.getByRole('button', back)).toBeVisible()
+  expect(open).not.toBeVisible()
+
+  const expectUnboundDetails = () => {
+    expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', back)).not.toBeInTheDocument()
+    expect(screen.queryByText(session)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: i18next.t('scheduledTasks.detail.openConversation') })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText(i18next.t('scheduledTasks.recent.empty'))).toBeVisible()
+  }
+  tab.updateTask({ reuseSession: false, reuseSessionId: null })
+  expectUnboundDetails()
+  tab.switchAwayAndBack()
+  expectUnboundDetails()
+
+  tab.updateTask({ reuseSession: true, reuseSessionId: 'bound-session' })
+  expect(screen.getByRole('button', { name: i18next.t('scheduledTasks.detail.openConversation') })).toBeVisible()
+  expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+})
+
+it.each([null, 'other-session'])('closes the old session when the binding changes to %s', async (reuseSessionId) => {
+  const { tab } = await openBoundSession()
+  tab.updateTask({ reuseSessionId })
+  expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+  if (reuseSessionId) {
+    expect(screen.getByRole('button', { name: i18next.t('scheduledTasks.detail.openConversation') })).toBeVisible()
+  } else {
+    expect(screen.getByText(i18next.t('agent.tasks.reuseSession.pending'))).toBeVisible()
+  }
+})
+
+it('updates the embedded title without losing the draft when the task is renamed', async () => {
+  const { tab, user } = await openBoundSession()
+  await user.type(screen.getByRole('textbox', { name: 'Follow-up draft' }), 'Keep me')
+  tab.updateTask({ name: 'Morning check' })
+  expect(screen.getByRole('heading', { name: 'Morning check' })).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'Follow-up draft' })).toHaveValue('Keep me')
+})
+
+it('returns to details when navigating to another task', async () => {
+  const { tab } = await openBoundSession()
+  state.selectedTask = { ...task(), id: 'other', name: 'Other task' }
+  tab.navigate({ taskId: 'other' })
+  expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Other task' })).toBeVisible()
+})
+
+it('closes the fallback conversation for a running task when the task is unbound', async () => {
+  state.selectedTask = { ...task(), reuseSession: true, reuseSessionId: 'bound-session' }
+  queryData.set('/agent-task-runs', {
+    items: [run({ id: 'live', status: 'running', durationMs: null })],
+    total: 1,
+    page: 1
+  })
+  const tab = renderTaskTab()
+  await userEvent
+    .setup()
+    .click(screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) }))
+  expect(await screen.findByLabelText('Embedded conversation')).toHaveTextContent('bound-session/latest')
+  tab.updateTask({ reuseSession: false, reuseSessionId: null })
+  expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: i18next.t('scheduledTasks.detail.runs') })).toBeVisible()
+})
 
 it('keeps the bound session and unsent draft across repeated tab switches', async () => {
   const { tab, open, user } = await openBoundSession()
@@ -267,19 +349,19 @@ async function clickRecentRun(reportMessageId: string | null) {
   return tab
 }
 
-it('keeps the report opened from recent runs across a tab switch', async () => {
-  const tab = await clickRecentRun('msg')
-  expect(await screen.findByLabelText('Embedded conversation')).toHaveTextContent('conv/msg')
-  tab.switchAwayAndBack()
-  expect(screen.getByLabelText('Embedded conversation')).toHaveTextContent('conv/msg')
-  expect(screen.getByRole('button', { name: i18next.t('common.back') })).toBeVisible()
-})
-
-it('opens a recent run without a report message in place without requesting a scroll', async () => {
-  await clickRecentRun(null)
-  expect(await screen.findByLabelText('Embedded conversation')).toHaveTextContent('conv/latest')
-  expectNoNewTab()
-})
+it.each(['msg', null])(
+  'keeps a recent report (message %s) across a tab switch for a New session task',
+  async (messageId) => {
+    state.activeTasks = { tasks: [task()], total: 1 }
+    const tab = await clickRecentRun(messageId)
+    const target = `conv/${messageId ?? 'latest'}`
+    expect(await screen.findByLabelText('Embedded conversation')).toHaveTextContent(target)
+    expectNoNewTab()
+    tab.switchAwayAndBack()
+    expect(screen.getByLabelText('Embedded conversation')).toHaveTextContent(target)
+    expect(screen.getByRole('button', { name: i18next.t('common.back') })).toBeVisible()
+  }
+)
 
 it('keeps pinned tasks in place even if the conversation is open elsewhere', async () => {
   state.tabs[0].isPinned = true
