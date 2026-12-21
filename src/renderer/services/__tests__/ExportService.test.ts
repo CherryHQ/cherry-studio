@@ -1,5 +1,6 @@
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import * as htmlToImage from 'html-to-image'
+import MarkdownIt from 'markdown-it'
 import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
@@ -1958,19 +1959,44 @@ describe('Inline UI note exports (#28367)', () => {
         vi.mocked(getTopicMessages).mockResolvedValueOnce([reply])
         await exportTopicToNotes(createTopic({ name: 'Budget' }), '/notes')
       }
-      const content = vi.mocked(addNote).mock.calls.at(-1)?.[1] ?? ''
+      const markdown = vi.mocked(addNote).mock.calls.at(-1)?.[1] ?? ''
+      const content =
+        new DOMParser().parseFromString(new MarkdownIt({ html: true }).render(markdown), 'text/html').body
+          .textContent ?? ''
       expect(content).toMatch(/Before dashboard[\s\S]*Monthly budget[\s\S]*After dashboard/)
       expect(content).toContain('Monthly budget\nJune overview\nSpending summary')
       expect(content).toMatch(/Review subscriptions[\s\S]*Plan groceries/)
       expect(content).toContain('On track\nBudget reminder\nKeep an emergency fund')
       expect(content).toContain('Revenue: $1200 (+5%)')
       expect(content).toContain('Savings goal: 42%')
-      expect(content).toMatch(/Housing[^\n]*540/)
+      expect(content).toMatch(/Housing\s+540/)
       expect(content).toMatch(/Expenses[\s\S]*April[^\n]*31[\s\S]*May[^\n]*58/)
       expect(content).not.toContain('toolCallId')
       expect(content).not.toContain('Rendered')
     }
   )
+
+  it.each([false, true])('preserves literal Inline UI text with citation exclusion=%s', async (exclude) => {
+    await preferenceService.set('data.export.markdown.standardize_citations', true)
+    const tool = {
+      ...card,
+      input: {
+        elements: [
+          { id: 'card', type: 'Card', props: { title: 'items[0]' }, children: ['code', 'text', 'multiline'] },
+          { id: 'code', type: 'Text', props: { variant: 'code', text: 'items[0]' } },
+          { id: 'text', type: 'Text', props: { text: 'array[0] and [cite:1]' } },
+          { id: 'multiline', type: 'Text', props: { variant: 'code', text: 'items[1]\n`items[2]`' } }
+        ]
+      }
+    }
+    const markdown = await messageToMarkdown(createExportView([tool]), exclude)
+    const html = new MarkdownIt({ html: true }).render(markdown)
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    expect(doc.body.textContent).toContain('items[0]')
+    expect(doc.body.textContent).toContain('array[0] and [cite:1]')
+    expect(doc.querySelector('code')?.textContent).toBe('items[0]')
+    expect(doc.querySelector('pre code')?.textContent).toBe('items[1]\n`items[2]`\n')
+  })
 
   it('exports a dashboard-only reply instead of an empty note', async () => {
     const markdown = await messageToMarkdown(createExportView([card]))

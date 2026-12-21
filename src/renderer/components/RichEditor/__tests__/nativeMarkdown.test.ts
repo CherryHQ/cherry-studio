@@ -4,6 +4,8 @@ import type { JSONContent } from '@tiptap/core'
 import { Editor } from '@tiptap/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { getGenUiText } from '@renderer/utils/message/genUiText'
+
 import { createRichEditorExtensions } from '../createExtensions'
 import { findElementByLine } from '../helpers/jumpToLine'
 
@@ -2505,3 +2507,35 @@ it.each([String.raw`\[a\]`, String.raw`\[a\] ` + '`x`'])(
     }
   }
 )
+
+it('preserves literal brackets from an Inline UI table without turning them into math', () => {
+  const markdown = getGenUiText({
+    elements: [
+      {
+        id: 'table',
+        type: 'Table',
+        props: {
+          columns: [{ key: 'value', label: 'Value' }],
+          rows: [{ value: 'array[0]' }]
+        }
+      }
+    ]
+  })
+  const instance = make(markdown)
+  expect(instance.getText()).toContain('array[0]')
+  expect(JSON.stringify(instance.getJSON())).not.toContain('inlineMath')
+})
+
+it.each(['$x$', '# Heading', '- item', '1. entry', 'array[0]', '[cite:1]'])(
+  'exports Inline UI body %s as literal text',
+  (text) => {
+    const markdown = getGenUiText({ elements: [{ id: 'body', type: 'Text', props: { text } }] })
+    const instance = make(markdown)
+    expect(instance.getText()).toBe(text)
+    expect(instance.getJSON().content?.[0]?.type).toBe('paragraph')
+  }
+)
+it.each(['', ' ', '   ', '`x`', ' spaced '])('exports Inline UI code %j literally', (text) => {
+  const markdown = getGenUiText({ elements: [{ id: 'body', type: 'Text', props: { variant: 'code', text } }] })
+  expect(make(markdown).getText()).toBe(text)
+})
