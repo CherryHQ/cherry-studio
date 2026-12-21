@@ -28,6 +28,7 @@ import {
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { type ToolStatus, ToolStatusIndicator } from '../shared/GenericTools'
+import { ToolInspectionContext } from '../shared/ToolInspectionContext'
 import { extractToolErrorText } from '../toolError'
 import { useToolOutputReference } from '../useToolCallPreview'
 import { AgentFileDiffView } from './AgentFileDiffView'
@@ -293,9 +294,10 @@ export function AgentToolCallCard({
     ) : (
       presentation.headerTrailing
     )
-  const shellExecutionAction = toolTaskId ? (
-    <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
-  ) : null
+  const shellExecutionAction =
+    toolTaskId && !use(ToolInspectionContext) ? (
+      <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
+    ) : null
   const hasMultipleActions = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean).length > 1
   const combinedActions =
     hasMultipleActions || shellExecutionAction ? (

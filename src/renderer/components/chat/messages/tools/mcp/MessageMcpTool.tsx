@@ -1,6 +1,6 @@
 import { ShieldCheck } from 'lucide-react'
 import type { ComponentPropsWithoutRef, FC } from 'react'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
@@ -35,6 +35,7 @@ import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { ToolText } from '../shared/GenericTools'
 import { ToolStatusIndicator, toolPhaseToStatus } from '../shared/GenericTools'
 import { ToolIdentity } from '../shared/ToolIdentity'
+import { ToolInspectionContext } from '../shared/ToolInspectionContext'
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
 import { truncateOutput } from '../shared/truncateOutput'
@@ -138,6 +139,7 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
 }
 
 const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
+  const inspectOnly = use(ToolInspectionContext)
   const rawOutput = getToolCallRawOutput(view)
   const deferredOutput = useToolOutputReference(rawOutput, view.identity.toolCallId)
   const [copiedMap, setCopiedMap] = useState<Record<string, boolean>>({})
@@ -177,6 +179,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   }, [currentTopicId, id, subscribeToolProgress])
 
   useIpcOn('mcp.tool.call_progress', (data) => {
+    if (inspectOnly) return
     if (data.topicId && currentTopicId && data.topicId !== currentTopicId) return
     if (data.callId === id && data.statusMessage !== undefined) {
       setTaskStatusMessage(data.statusMessage || null)
@@ -296,7 +299,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
           </ToolResponseContainer>
         )}
       />
-      {detachedTaskRef && <DetachedMcpTaskRow initial={detachedTaskRef} />}
+      {!inspectOnly && detachedTaskRef && <DetachedMcpTaskRow initial={detachedTaskRef} />}
     </ToolContainer>
   )
 }

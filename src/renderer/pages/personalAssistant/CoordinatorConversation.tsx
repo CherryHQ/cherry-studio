@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next'
 import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
-import ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
 import { ConversationTopBarPortalHost } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import { NavbarHeader } from '@renderer/components/Navbar'
@@ -23,7 +22,8 @@ import PersonalAssistantComposer, { type PersonalAssistantComposerProps } from '
 import { PlansButton } from './PlanCard'
 import { ProjectScopePicker, ProjectSettings } from './ProjectSettings'
 import { useProjectScopes, workspaceLabel } from './useProjectScopes'
-import { WorkDetails, workStatusKeys } from './WorkCard'
+import { workStatusKeys } from './WorkCard'
+import { WorkDetailsPanel } from './WorkDetailsPanel'
 
 interface CoordinatorConversationProps {
   binding: PersonalAssistantBinding
@@ -253,7 +253,8 @@ export function CoordinatorConversation({
             <PopoverContent align="end" className="max-h-96 w-80 overflow-y-auto p-1.5">
               {data.work.map((work) => (
                 <Button
-                  variant="ghost"
+                  variant={work.workRef === previewRef ? 'secondary' : 'ghost'}
+                  aria-pressed={work.workRef === previewRef}
                   key={work.workRef}
                   className="flex h-auto w-full items-start justify-start gap-3 py-2"
                   onClick={() => preview(work.workRef)}>
@@ -279,6 +280,7 @@ export function CoordinatorConversation({
       conversation={data}
       approvals={approvals}
       workspaceLabels={workspaceLabels}
+      previewRef={previewRef}
       artifactScope={coordinatorWorkspaceId}
       onRefresh={!modelId || continuationPending || (isProject && blocked) ? undefined : refetch}
       onContinue={select}
@@ -334,29 +336,25 @@ export function CoordinatorConversation({
     </>
   )
   return (
-    <>
-      <ConversationShell
-        hideLeftPane
-        topBar={topBar}
-        center={
-          <ChatLayoutModeProvider>
-            <ConversationStageCenter placement="docked" main={main} composer={composer} />
-          </ChatLayoutModeProvider>
-        }
-      />
-      {previewRef ? (
-        <WorkDetails
-          work={detailWork}
-          artifactScope={coordinatorWorkspaceId}
-          workspaceLabel={detailWork?.workspaceId ? workspaceLabels.get(detailWork.workspaceId) : undefined}
-          onContinue={(item) => {
-            closePreview()
-            select(item)
-          }}
-          onClose={closePreview}
-        />
-      ) : null}
-    </>
+    <WorkDetailsPanel
+      topBar={topBar}
+      workRef={previewRef}
+      work={detailWork}
+      artifactScope={coordinatorWorkspaceId}
+      workspaceLabel={detailWork?.workspaceId ? workspaceLabels.get(detailWork.workspaceId) : undefined}
+      onContinue={
+        !isProject || detailWork?.continuation?.coordinatorWorkspaceId === coordinatorWorkspaceId
+          ? (item) => {
+              closePreview()
+              select(item)
+            }
+          : undefined
+      }
+      onClose={closePreview}>
+      <ChatLayoutModeProvider>
+        <ConversationStageCenter placement="docked" main={main} composer={composer} />
+      </ChatLayoutModeProvider>
+    </WorkDetailsPanel>
   )
 }
 

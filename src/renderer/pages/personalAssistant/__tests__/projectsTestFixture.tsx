@@ -162,6 +162,8 @@ export async function startProjects(url: string, customize?: (req: DataRequest) 
       )
     if (path.startsWith('/pa/works/')) {
       const ref = decodeURIComponent(path.slice('/pa/works/'.length))
+      if (ref.endsWith('/process')) return dataReply(id, { delivered: false, runs: [] })
+      if (ref.endsWith('/model')) return dataReply(id, { source: 'worker', model: null })
       const record = work.find((item) => item.workRef === ref && item.workspaceId === params?.workspaceId)
       return record ? dataReply(id, record) : missingFixture(req)
     }

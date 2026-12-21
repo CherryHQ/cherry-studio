@@ -293,6 +293,8 @@ it('continues only the exact work reference after clearing or matching the expli
   const second = fixtureWork('work-south', south.workspaceId)
   const ordinary = fixtureWork('work-ordinary', ordinaryWorkspace)
   const pa = await openPage({ work: [first, second, ordinary] })
+  pa.reads['/pa/works/work-south/model'] = { source: 'worker', model: null }
+  pa.reads['/pa/works/work-south/process'] = { delivered: false, runs: [] }
   await pa.select('Reports · #12345678')
   await pa.type('Revise')
   const southCard = screen.getByRole('article', { name: 'Weekly report · Reports · #87654321' })
@@ -300,7 +302,8 @@ it('continues only the exact work reference after clearing or matching the expli
   expect(within(southCard).queryByText('#rk-south')).not.toBeInTheDocument()
   expect(within(southCard).queryByText('Version 2')).not.toBeInTheDocument()
   await pa.user.click(within(southCard).getByRole('button', { name: /^Weekly report/ }))
-  const details = await screen.findByRole('dialog', { name: 'Weekly report' })
+  const details = await screen.findByRole('complementary', { name: 'Weekly report' })
+  await waitFor(() => expect(details).toBeVisible())
   expect(within(details).getByText('Reports · #87654321')).toBeVisible()
   expect(within(details).getByText('#work-south')).toBeVisible()
   expect(within(details).getByText('Version 2')).toBeVisible()

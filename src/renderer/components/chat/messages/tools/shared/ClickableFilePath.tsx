@@ -1,5 +1,5 @@
 import { Copy, FileText, Save } from 'lucide-react'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, use, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -30,6 +30,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { ToolInspectionContext } from './ToolInspectionContext'
 
 interface ClickableFilePathProps {
   path: string
@@ -45,9 +46,10 @@ export const ClickableFilePath = memo(function ClickableFilePath({
   line,
   compact = false,
   displayName,
-  interactive = true,
+  interactive: enabled = true,
   preserveWrappingPunctuation = false
 }: ClickableFilePathProps) {
+  const interactive = enabled && !use(ToolInspectionContext)
   const { t } = useTranslation()
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
   const displayPath = useMemo(

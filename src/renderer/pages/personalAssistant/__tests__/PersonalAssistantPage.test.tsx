@@ -94,6 +94,8 @@ async function openPage({
   const conversation = { entries, work }
   const reads: Record<string, unknown> = {
     '/pa/conversation': conversation,
+    ...Object.fromEntries(work.map(({ workRef }) => [`/pa/works/${workRef}/process`, { delivered: false, runs: [] }])),
+    ...Object.fromEntries(work.map(({ workRef }) => [`/pa/works/${workRef}/model`, { source: 'worker', model: null }])),
     '/pa/scopes': [],
     '/agent-workspaces': [],
     '/agents/pa': { id: 'pa', type: 'pi-durable', name: 'Personal Assistant', model: 'p::chat', configuration: {} },
@@ -165,25 +167,29 @@ it('shows the missing parts of a joint request even after this worker completed'
 
 it('revises the chosen same-name item and can remove the selection to send independent work', async () => {
   const user = userEvent.setup()
-  const { send } = await openPage({ work: [makeWork('first-12345678', 1), makeWork('second-12345678', 2)] })
+  const { send, reads } = await openPage({ work: [makeWork('first-12345678', 1), makeWork('second-12345678', 2)] })
+  reads['/pa/works/first-12345678/process'] = { delivered: true, runs: [] }
   const cards = await screen.findAllByRole('article', { name: 'Weekly report' })
   expect(cards).toHaveLength(2)
   expect(screen.getAllByRole('textbox')).toHaveLength(1)
   const [first, second] = cards
-  for (const [card, ref, revision] of [
-    [first, 'first-12345678', 1],
-    [second, 'second-12345678', 2]
+  for (const [card, ref, revision, delivery] of [
+    [first, 'first-12345678', 1, en['personal_assistant.work.delivered']],
+    [second, 'second-12345678', 2, en['personal_assistant.work.not_delivered']]
   ] as const) {
     expect(card).toBeVisible()
     expect(card).not.toHaveTextContent(/#12345678|#first-12345678|#second-12345678|Version/)
     const preview = within(card).getByRole('button', { name: /^Weekly report/ })
     expect(preview).not.toHaveAccessibleName(/#|Version/)
     await user.click(preview)
-    const details = await screen.findByRole('dialog', { name: 'Weekly report' })
-    expect(within(details).getByText(`#${ref}`)).toBeVisible()
+    const details = await screen.findByRole('complementary', { name: 'Weekly report' })
+    await waitFor(() => expect(details).toBeVisible())
+    expect(await within(details).findByText(`#${ref}`)).toBeVisible()
     expect(within(details).getByText(`Version ${revision}`)).toBeVisible()
-    await user.click(within(details).getByRole('button', { name: 'Close' }))
+    expect(await within(details).findByText(delivery)).toBeVisible()
+    expect(preview).toHaveAttribute('aria-pressed', 'true')
   }
+  await user.click(screen.getByRole('button', { name: en['common.close_sidebar'] }))
   await user.click(within(second).getByRole('button', { name: 'Continue Editing' }))
   await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Translate')
   await user.click(screen.getByRole('button', { name: 'Send' }))
@@ -224,13 +230,14 @@ it('loads the selected work model on demand and confirms a session-only reset', 
     canReset: true
   }
   const card = await screen.findByRole('article', { name: 'Weekly report' })
-  expect(vi.mocked(dataApiService.get).mock.calls.some(([path]) => path.endsWith('/model'))).toBe(false)
+  expect(vi.mocked(dataApiService.get).mock.calls.some(([path]) => path.startsWith('/pa/works/'))).toBe(false)
   await user.click(within(card).getByRole('button', { name: /^Weekly report/ }))
-  const dialog = await screen.findByRole('dialog', { name: 'Weekly report' })
-  expect(within(dialog).getByText('#first')).toBeVisible()
-  expect(within(dialog).getByText('Version 3')).toBeVisible()
-  expect(await within(dialog).findByText('p::old')).toBeVisible()
-  await user.click(within(dialog).getByRole('button', { name: en['personal_assistant.model.default'] }))
+  const panel = await screen.findByRole('complementary', { name: 'Weekly report' })
+  await waitFor(() => expect(panel).toBeVisible())
+  expect(within(panel).getByText('#first')).toBeVisible()
+  expect(within(panel).getByText('Version 3')).toBeVisible()
+  expect(await within(panel).findByText('p::old')).toBeVisible()
+  await user.click(within(panel).getByRole('button', { name: en['personal_assistant.model.default'] }))
   expect(dataApiService.put).not.toHaveBeenCalled()
   await user.click(await screen.findByRole('button', { name: en['agent.session.model_switch_confirm.confirm'] }))
   await waitFor(() =>
@@ -244,11 +251,18 @@ it('loads the selected work model on demand and confirms a session-only reset', 
 })
 
 it('opens a read-only deep link with no extra composer or access to a worker session', async () => {
-  await openPage({ url: '/app/personal-assistant?workRef=second' })
-  const dialog = await screen.findByRole('dialog', { name: 'Weekly report' })
-  expect(within(dialog).getByText('#second')).toBeVisible()
-  expect(within(dialog).getByText('Version 2')).toBeInTheDocument()
-  expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument()
+  const user = userEvent.setup()
+  const { send } = await openPage({ url: '/app/personal-assistant?workRef=second' })
+  const panel = await screen.findByRole('complementary', { name: 'Weekly report' })
+  await waitFor(() => expect(panel).toBeVisible())
+  expect(within(panel).getByText('#second')).toBeVisible()
+  expect(within(panel).getByText('Version 2')).toBeInTheDocument()
+  expect(within(panel).queryByRole('textbox')).not.toBeInTheDocument()
+  await user.type(screen.getByRole('textbox', { name: 'Message' }), 'New question')
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  expect(send).toHaveBeenCalledWith('ai.personal_assistant.submit', {
+    userMessageParts: [{ type: 'text', text: 'New question' }]
+  })
   expect(vi.mocked(dataApiService.get).mock.calls.some(([path]) => path.startsWith('/agent-sessions/'))).toBe(false)
 })
 it('retries the agent lookup when configuration failed to load', async () => {
@@ -742,11 +756,12 @@ it('opens the exact work named in a revision approval for two same-name, same-ve
   })
   const region = await screen.findByRole('region', { name: 'Approval required' })
   await user.click(within(region).getByRole('button', { name: 'Work details #abc123ef' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Weekly report' })
-  expect(within(dialog).getByText('Research')).toBeVisible()
-  expect(within(dialog).getByText('#work-second-abc123ef')).toBeVisible()
-  expect(within(dialog).getByText('Version 2')).toBeVisible()
-  expect(within(dialog).queryByText('#abc123ef')).not.toBeInTheDocument()
+  const panel = await screen.findByRole('complementary', { name: 'Weekly report' })
+  await waitFor(() => expect(panel).toBeVisible())
+  expect(within(panel).getByText('Research')).toBeVisible()
+  expect(within(panel).getByText('#work-second-abc123ef')).toBeVisible()
+  expect(within(panel).getByText('Version 2')).toBeVisible()
+  expect(within(panel).queryByText('#abc123ef')).not.toBeInTheDocument()
   expect(send).not.toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', expect.anything())
 })
 

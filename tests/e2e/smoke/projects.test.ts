@@ -550,8 +550,8 @@ async function previewDuringRevision(page: Page, view: Locator) {
   await expect(reference).toBeVisible()
   await input(view).fill(draft)
   await timeline(view).getByRole('button', { name: title }).click()
-  const preview = page.getByRole('dialog', { name: title, exact: true })
-  await preview.getByRole('button', { name: 'Close', exact: true }).click()
+  const preview = page.getByRole('complementary', { name: title, exact: true })
+  await preview.getByRole('button', { name: 'Close sidebar', exact: true }).click()
   await expect(reference).toBeVisible()
   await expect(input(view)).toHaveText(draft)
 }
@@ -714,11 +714,11 @@ test('keeps same-name project and global work on their original authorized paths
   expect(offers.find(({ workRef }) => workRef === global.workRef)?.continuation).toEqual({})
 
   await deliverDeepLink(app, projectUrl(stranger.workspaceId, { workRef: local.workRef }))
-  const rejected = page.getByRole('dialog', { name: 'Work details', exact: true })
+  const rejected = page.getByRole('complementary', { name: 'Work details', exact: true })
   await expect(rejected.getByText(unavailableWork, { exact: true })).toBeVisible()
   await expect(rejected.getByRole('button', { name: 'Continue Editing', exact: true })).toHaveCount(0)
   await expect(rejected.getByRole('button', { name: initialProject.name, exact: true })).toHaveCount(0)
-  await rejected.getByRole('button', { name: 'Close', exact: true }).click()
+  await rejected.getByRole('button', { name: 'Close sidebar', exact: true }).click()
   await expect(projectsView(page).getByText('This project has no work yet.', { exact: true })).toBeVisible()
   await expect(projectsView(page).getByText('This project has no plans.', { exact: true })).toBeVisible()
 
@@ -738,7 +738,7 @@ test('keeps same-name project and global work on their original authorized paths
   expect(revisions(global.workRef)).toEqual(before.global)
 
   await deliverDeepLink(app, projectUrl(owner.workspaceId, { workRef: local.workRef }))
-  const details = page.getByRole('dialog', { name: title, exact: true })
+  const details = page.getByRole('complementary', { name: title, exact: true })
   await expect(details.getByRole('button', { name: initialProject.name, exact: true })).toBeVisible()
   await expect(details.getByRole('button', { name: globalResult.name, exact: true })).toHaveCount(0)
   await details.getByRole('button', { name: 'Continue Editing', exact: true }).click()
@@ -785,13 +785,13 @@ test('keeps same-name project and global work on their original authorized paths
   await surface(page).getByRole('button', { name: 'Remove work reference', exact: true }).click()
 
   await deliverDeepLink(app, `/app/agents?${new URLSearchParams({ sessionId: globalOriginal.sessionId })}`)
-  const oldEntry = page.getByRole('dialog', { name: title, exact: true })
+  const oldEntry = page.getByRole('complementary', { name: title, exact: true })
   await expect(oldEntry.getByRole('button', { name: globalResult.name, exact: true })).toBeVisible()
   await expect(oldEntry.getByRole('button', { name: initialProject.name, exact: true })).toHaveCount(0)
   const publicGlobal = (await conversation(page)).entries.filter(({ kind }) => kind === 'answer')
   expect(publicGlobal.map(({ text }) => text)).toEqual([globalMessage, planReply])
   expect(publicGlobal.filter(({ workRef }) => workRef === global.workRef).map(({ id }) => id)).toEqual([globalId])
-  await oldEntry.getByRole('button', { name: 'Close', exact: true }).click()
+  await oldEntry.getByRole('button', { name: 'Close sidebar', exact: true }).click()
 
   await deliverDeepLink(app, `/app/agents?${new URLSearchParams({ sessionId: original.sessionId })}`)
   await expect(projectsView(page)).toBeVisible()

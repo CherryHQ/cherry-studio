@@ -70,10 +70,20 @@ it('keeps same-title work identifiable in its details and retains plan reference
   expect(await screen.findByRole('article', { name: /#plan-one-87654321/ })).toBeVisible()
   expect(screen.getByRole('article', { name: /#plan-two-87654321/ })).toBeVisible()
   await page.user.click(within(cards[1]).getByRole('button', { name: second.title }))
-  const details = await screen.findByRole('dialog', { name: second.title })
+  const details = await screen.findByRole('complementary', { name: second.title })
+  await waitFor(() => expect(details).toBeVisible())
   expect(await within(details).findByText(`#${second.workRef}`)).toBeVisible()
   expect(within(details).getByText(`Version ${second.revision}`)).toBeVisible()
   expect(page.router.state.location.search.workRef).toEqual(second.workRef)
+  await waitFor(() =>
+    expect(page.requests).toContainEqual(
+      expect.objectContaining({
+        method: 'GET',
+        path: `/pa/works/${second.workRef}/process`,
+        params: expect.objectContaining({ workspaceId: beta.workspaceId, expectedRevision: second.revision })
+      })
+    )
+  )
   expect(page.ensures()).toEqual([])
 })
 
@@ -133,8 +143,8 @@ it.each([
         return undefined
       }
     )
-    const dialog = await screen.findByRole('dialog', { name: item.title })
-    await page.user.click(within(dialog).getByRole('button', { name: 'Continue Editing' }))
+    const panel = await screen.findByRole('complementary', { name: item.title })
+    await page.user.click(within(panel).getByRole('button', { name: 'Continue Editing' }))
     const draft = 'Keep these exact revisions in the draft.'
     const textbox = () => screen.getByRole('textbox', { name: en['personal_assistant.input.placeholder'] })
     const send = () => screen.getByRole('button', { name: en['chat.input.send'] })
@@ -171,8 +181,8 @@ it('clears a revoked reference before permitting another project message', async
   const page = await startProjects(
     `/app/projects?workspaceId=${beta.workspaceId}&workRef=${encodeURIComponent(betaWork.workRef)}`
   )
-  const dialog = await screen.findByRole('dialog', { name: betaWork.title })
-  await page.user.click(within(dialog).getByRole('button', { name: en['personal_assistant.work.continue'] }))
+  const panel = await screen.findByRole('complementary', { name: betaWork.title })
+  await page.user.click(within(panel).getByRole('button', { name: en['personal_assistant.work.continue'] }))
   await page.type('Draft for the now-removed work')
   page.work.splice(page.work.indexOf(betaWork), 1)
   act(() => emitDataChange({ endpoint: '/pa/works', kind: 'membership' }))
@@ -211,14 +221,19 @@ it.each([
       `/app/projects?workspaceId=${project.workspaceId}&workRef=${encodeURIComponent(item.workRef)}`
     )
     page.work.push(second)
-    const selected = await screen.findByRole('dialog', { name: item.title })
+    const selected = await screen.findByRole('complementary', { name: item.title })
     await page.user.click(within(selected).getByRole('button', { name: en['personal_assistant.work.continue'] }))
     const draft = 'Revise the figures in the original report.'
     await page.type(draft)
 
     const timeline = await screen.findByRole('log', { name: en['personal_assistant.conversation'] })
     await page.user.click(within(timeline).getByRole('button', { name: (name) => name.startsWith(second.title) }))
-    const preview = await screen.findByRole('dialog', { name: second.title })
+    const editor = screen.getByRole('textbox', { name: en['personal_assistant.input.placeholder'] })
+    expect(editor).toHaveFocus()
+    const preview = await screen.findByRole('complementary', { name: second.title })
+    await waitFor(() => expect(preview).toBeVisible())
+    await page.user.paste(' More.')
+    expect(editor).toHaveTextContent(draft + ' More.')
     if (coordinatorWorkspaceId) {
       page.work[page.work.indexOf(second)] = { ...second, artifacts: [] }
       const before = page.requests.length
@@ -233,11 +248,9 @@ it.each([
       )
       expect(commandRequest).not.toHaveBeenCalledWith('file.get_physical_path', expect.anything())
     }
-    await page.user.click(within(preview).getByRole('button', { name: en['common.close'] }))
-    expect(screen.queryByRole('dialog', { name: second.title })).not.toBeInTheDocument()
-    expect(await screen.findByRole('textbox', { name: en['personal_assistant.input.placeholder'] })).toHaveTextContent(
-      draft
-    )
+    await page.user.click(within(preview).getByRole('button', { name: en['common.close_sidebar'] }))
+    expect(screen.queryByRole('complementary', { name: second.title })).not.toBeInTheDocument()
+    expect(editor).toHaveTextContent(draft + ' More.')
     expect(page.sends()).toEqual([])
     await page.user.click(screen.getByRole('button', { name: en['chat.input.send'] }))
     expect(page.sends()).toEqual([
@@ -245,7 +258,7 @@ it.each([
         ...(coordinatorWorkspaceId && { coordinatorWorkspaceId }),
         workRef: item.workRef,
         expectedRevision: item.revision,
-        userMessageParts: [{ type: 'text', text: draft }]
+        userMessageParts: [{ type: 'text', text: draft + ' More.' }]
       }
     ])
   }
@@ -257,7 +270,7 @@ it('closes a timeline preview after the pending revision is accepted', async () 
   )
   const second = { ...alphaWork, workRef: 'timeline/other-report', title: 'Other report' }
   page.work.push(second)
-  const selected = await screen.findByRole('dialog', { name: alphaWork.title })
+  const selected = await screen.findByRole('complementary', { name: alphaWork.title })
   await page.user.click(within(selected).getByRole('button', { name: en['personal_assistant.work.continue'] }))
   const draft = 'Revise the original report first.'
   await page.type(draft)
@@ -278,15 +291,16 @@ it('closes a timeline preview after the pending revision is accepted', async () 
   )
   const timeline = await screen.findByRole('log', { name: en['personal_assistant.conversation'] })
   await page.user.click(within(timeline).getByRole('button', { name: (name) => name.startsWith(second.title) }))
-  await screen.findByRole('dialog', { name: second.title })
+  await screen.findByRole('complementary', { name: second.title })
 
   await act(async () => {
     pending.resolve(commandReply({ mode: 'accepted' }))
     await pending.promise
   })
-  const preview = await screen.findByRole('dialog', { name: second.title })
-  await page.user.click(within(preview).getByRole('button', { name: en['common.close'] }))
-  expect(screen.queryByRole('dialog', { name: second.title })).not.toBeInTheDocument()
+  const preview = await screen.findByRole('complementary', { name: second.title })
+  await waitFor(() => expect(preview).toBeVisible())
+  await page.user.click(within(preview).getByRole('button', { name: en['common.close_sidebar'] }))
+  expect(screen.queryByRole('complementary', { name: second.title })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: en['personal_assistant.work.remove'] })).not.toBeInTheDocument()
 
   const next = 'A new question after the revision.'
@@ -299,7 +313,7 @@ it('stays in the newly opened project when an earlier attachment finishes prepar
   const page = await startProjects(
     `/app/projects?workspaceId=${beta.workspaceId}&workRef=${encodeURIComponent(betaWork.workRef)}`
   )
-  const selected = await screen.findByRole('dialog', { name: betaWork.title })
+  const selected = await screen.findByRole('complementary', { name: betaWork.title })
   await page.user.click(within(selected).getByRole('button', { name: en['personal_assistant.work.continue'] }))
   const firstDraft = 'Revise the original report with this attachment.'
   await page.type(firstDraft)
@@ -382,8 +396,8 @@ it.each([
     const page = await startProjects(
       `/app/projects?workspaceId=${project.workspaceId}&workRef=${encodeURIComponent(item.workRef)}`
     )
-    const dialog = await screen.findByRole('dialog', { name: item.title })
-    await page.user.click(within(dialog).getByRole('button', { name: en['personal_assistant.work.continue'] }))
+    const panel = await screen.findByRole('complementary', { name: item.title })
+    await page.user.click(within(panel).getByRole('button', { name: en['personal_assistant.work.continue'] }))
     await page.type('Revise the first item.')
     const pending = Promise.withResolvers<unknown>()
     const respond = commandRequest.getMockImplementation()!
@@ -419,19 +433,21 @@ it('rejects a cross-project detail and clears an opened card when its authority 
   const page = await startProjects(
     `/app/projects?workspaceId=${beta.workspaceId}&workRef=${encodeURIComponent(alphaWork.workRef)}`
   )
-  let dialog = await screen.findByRole('dialog')
-  expect(await within(dialog).findByText(en['personal_assistant.work.unavailable'])).toBeVisible()
-  expect(within(dialog).queryByText(alphaWork.owner)).not.toBeInTheDocument()
+  let panel = await screen.findByRole('complementary')
+  expect(await within(panel).findByText(en['personal_assistant.work.unavailable'])).toBeVisible()
+  expect(within(panel).queryByText(alphaWork.owner)).not.toBeInTheDocument()
+  expect(page.requests.some(({ path }) => path.endsWith('/process'))).toBe(false)
   expect(page.ensures()).toEqual([])
 
-  await page.user.click(within(dialog).getByRole('button', { name: 'Close' }))
+  await page.user.click(within(panel).getByRole('button', { name: en['common.close_sidebar'] }))
   await page.user.click(await screen.findByRole('button', { name: betaWork.title }))
-  dialog = await screen.findByRole('dialog', { name: betaWork.title })
-  expect(await within(dialog).findByText(betaWork.owner)).toBeVisible()
+  panel = await screen.findByRole('complementary', { name: betaWork.title })
+  await waitFor(() => expect(panel).toBeVisible())
+  expect(await within(panel).findByText(betaWork.owner)).toBeVisible()
   page.work.splice(page.work.indexOf(betaWork), 1)
   act(() => emitDataChange({ endpoint: '/pa/works', kind: 'membership' }))
-  expect(await within(dialog).findByText(en['personal_assistant.work.unavailable'])).toBeVisible()
-  expect(within(dialog).queryByRole('button', { name: 'Continue Editing' })).not.toBeInTheDocument()
+  expect(await within(panel).findByText(en['personal_assistant.work.unavailable'])).toBeVisible()
+  expect(within(panel).queryByRole('button', { name: 'Continue Editing' })).not.toBeInTheDocument()
   expect(page.ensures()).toEqual([])
 })
 
@@ -444,10 +460,10 @@ it.each([
     const page = await startProjects(
       `/app/projects?workspaceId=${project.workspaceId}&workRef=${encodeURIComponent(item.workRef)}`
     )
-    const dialog = await screen.findByRole('dialog', { name: item.title })
-    expect(await within(dialog).findByText(item.owner)).toBeVisible()
+    const panel = await screen.findByRole('complementary', { name: item.title })
+    expect(await within(panel).findByText(item.owner)).toBeVisible()
     expect(page.ensures()).toEqual([])
-    await page.user.click(within(dialog).getByRole('button', { name: 'Continue Editing' }))
+    await page.user.click(within(panel).getByRole('button', { name: 'Continue Editing' }))
     expect(await screen.findByRole('button', { name: en['personal_assistant.work.remove'] })).toBeVisible()
     expect(page.sends()).toEqual([])
     expect(page.ensures().map(({ body }) => body)).toEqual([

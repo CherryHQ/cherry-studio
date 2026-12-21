@@ -598,7 +598,9 @@ test('keeps an explicit follow-up and its file out of the active Personal Assist
   expect(model.unexpectedRequests()).toBe(0)
 })
 
-test('publishes one revisable result across two Personal Assistant windows and restart', async ({ desktop }) => {
+test('publishes one revisable result across two Personal Assistant windows and restart', async ({
+  desktop
+}, testInfo) => {
   const { first, model, evidence, csv, record } = desktop
   const firstPage = first.page
   expect(profileRows('SELECT scope FROM personal_assistant')).toEqual([])
@@ -656,16 +658,44 @@ test('publishes one revisable result across two Personal Assistant windows and r
     await expect(row).not.toContainText(`Version ${revision}`)
     await expect(row.getByText(/^(Completed|Accepted|In progress)$/)).toBeVisible()
     await row.getByRole('button', { name: /^Weekly report/ }).click()
-    const details = firstPage.getByRole('dialog', { name: title })
+    const details = firstPage.getByRole('complementary', { name: title })
     await expect(details.getByText(`#${workRef}`, { exact: true })).toBeVisible()
     await expect(details.getByText(`Version ${revision}`, { exact: true })).toBeVisible()
-    await details.getByRole('button', { name: 'Close', exact: true }).click()
+    const activity = details.getByRole('region', { name: 'Work activity' })
+    await expect(
+      activity.getByText(workRef === original.workRef ? 'Delivered' : 'Not delivered', { exact: true })
+    ).toBeVisible()
+    if (workRef === original.workRef) {
+      await expect(activity).toContainText(report.name)
+      const editor = surface(firstPage).getByRole('textbox', { name: 'Ask a question or give me a task' })
+      await editor.fill('Keep this draft')
+      await expect(editor).toBeFocused()
+      await expect(details).toBeVisible()
+      await firstPage.screenshot({ path: testInfo.outputPath('work-details.png') })
+      await editor.clear()
+      await details.getByRole('button', { name: 'Close sidebar', exact: true }).click()
+    } else {
+      await expect(activity).not.toContainText(report.name)
+    }
   }
   const untouched = revisions(otherWork.workRef)[0]
   expect(untouched.sessionId).not.toBe(original.sessionId)
+  const activeDetails = firstPage.getByRole('complementary', { name: title })
+  const activeProcess = activeDetails.getByRole('region', { name: 'Work activity' })
   await writeResult(model, separateWorker, separate, independent)
+  await expect(activeProcess).toContainText(separate.name)
+  await expect(activeProcess.getByText('Not delivered', { exact: true })).toBeVisible()
   const separateText = 'The independent record is ready.'
   const independentAnswer = await publish(firstPage, model, await receiptResult(model, separate.name, separateText))
+  await expect(activeProcess.getByText('Delivered', { exact: true })).toBeVisible()
+  await expect(activeProcess).not.toContainText(privateText)
+  await firstPage.screenshot({ path: testInfo.outputPath('updated-activity.png') })
+  await activeProcess.getByText('Mcp assistant files read file', { exact: true }).click()
+  await expect(activeProcess).toContainText('filename')
+  await expect(activeProcess).toContainText(independent.marker)
+  await expect(activeProcess).not.toContainText(template.marker)
+  await firstPage.screenshot({ path: testInfo.outputPath('tool-result.png') })
+  await activeDetails.getByRole('button', { name: 'Close sidebar', exact: true }).click()
 
   await expect
     .poll(() => receiptRows(untouched.deliveryId).map(({ status }) => status), { timeout })
@@ -682,7 +712,7 @@ test('publishes one revisable result across two Personal Assistant windows and r
   await page.getByText(nextModel, { exact: true }).click()
   await page.getByRole('button', { name: 'Switch model', exact: true }).click()
   await expect(execution.getByRole('button', { name: 'Use agent default' })).toBeVisible()
-  await page.keyboard.press('Escape')
+  await page.getByRole('complementary', { name: title }).getByRole('button', { name: 'Close sidebar' }).click()
   await expect(execution).toBeHidden()
   await work.getByRole('button', { name: 'Continue Editing', exact: true }).click()
   await surface(page).getByRole('button', { name: 'Remove work reference', exact: true }).click()

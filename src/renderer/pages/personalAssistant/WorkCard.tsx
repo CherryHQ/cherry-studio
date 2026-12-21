@@ -1,8 +1,8 @@
 import { ArrowUpRight, Ban, CheckCircle2, CircleAlert, Clock3, FileText, LoaderCircle, PencilLine } from 'lucide-react'
-import { useLayoutEffect, useRef } from 'react'
+import { type ReactNode, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Tooltip } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import MessageAttachments from '@renderer/components/chat/messages/frame/MessageAttachments'
 import { TaskStatusRow } from '@renderer/components/chat/messages/tools/shared/TaskStatusRow'
 import { useOpenFilePreviewTab } from '@renderer/components/FilePreview'
@@ -12,8 +12,6 @@ import { toast } from '@renderer/services/toast'
 import { getFileExtension } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import type { AssistantEntry, WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
-
-import { WorkModelPanel } from './WorkModelPanel'
 
 export const workStatusKeys = {
   accepted: 'personal_assistant.work.status.accepted',
@@ -124,6 +122,7 @@ export function AttachmentButtons({ source, artifactScope }: { source: Attachmen
 type WorkActions = { onContinue?: (work: WorkCardData) => void; onPreview: (workRef: string) => void }
 type WorkProps = {
   work: WorkCardData
+  selected?: boolean
   workspaceLabel?: string
   artifactScope?: string
 } & WorkActions
@@ -193,7 +192,13 @@ function ContinueWork({ work, onContinue, compact }: Pick<WorkProps, 'work' | 'o
   )
 }
 
-function WorkContent({ work, workspaceLabel, artifactScope, onContinue }: Omit<WorkProps, 'onPreview'>) {
+export function WorkContent({
+  work,
+  workspaceLabel,
+  artifactScope,
+  onContinue,
+  children
+}: Omit<WorkProps, 'onPreview' | 'selected'> & { children?: ReactNode }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -214,7 +219,8 @@ function WorkContent({ work, workspaceLabel, artifactScope, onContinue }: Omit<W
         ) : null}
       </div>
       <WorkNotices work={work} />
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {children}
+      <div className="flex flex-wrap items-center justify-between gap-2 empty:hidden">
         {work.artifacts.length ? <AttachmentButtons source={work} artifactScope={artifactScope} /> : null}
         <ContinueWork work={work} onContinue={onContinue} />
       </div>
@@ -222,7 +228,7 @@ function WorkContent({ work, workspaceLabel, artifactScope, onContinue }: Omit<W
   )
 }
 
-export function WorkRow({ work, workspaceLabel, artifactScope, onContinue, onPreview }: WorkProps) {
+export function WorkRow({ work, selected, workspaceLabel, artifactScope, onContinue, onPreview }: WorkProps) {
   const { t } = useTranslation()
   const title = work.title || t('personal_assistant.work.placeholder')
   return (
@@ -231,9 +237,15 @@ export function WorkRow({ work, workspaceLabel, artifactScope, onContinue, onPre
       aria-label={workspaceLabel ? `${title} · ${workspaceLabel}` : title}
       data-ui="personal-assistant.work-card"
       data-work-ref={work.workRef}>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1">
+      <div
+        className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1"
+        onMouseDown={(event) => {
+          // Keep the draft's caret in place when inspecting a row with the mouse.
+          if (event.button === 0) event.preventDefault()
+        }}>
         <TaskStatusRow
           title={title}
+          selected={selected}
           detail={workspaceLabel}
           status={work.status === 'accepted' ? 'pending' : work.status}
           statusLabel={t(workStatusKeys[work.status])}
@@ -247,81 +259,27 @@ export function WorkRow({ work, workspaceLabel, artifactScope, onContinue, onPre
   )
 }
 
-export function WorkCard({ work, workspaceLabel, artifactScope, onContinue, onPreview }: WorkProps) {
+export function WorkCard({ work, selected, workspaceLabel, artifactScope, onContinue, onPreview }: WorkProps) {
   const { t } = useTranslation()
   const title = work.title || t('personal_assistant.work.placeholder')
   return (
     <article
-      className="flex max-w-xl flex-col gap-2 rounded-xl border bg-card p-4 text-card-foreground"
+      className={cn(
+        'flex max-w-xl flex-col gap-2 rounded-xl border bg-card p-4 text-card-foreground',
+        selected && 'border-border-selected'
+      )}
       aria-label={title}
       data-ui="personal-assistant.work-card"
       data-work-ref={work.workRef}>
       <Button
         className="h-auto min-w-0 justify-between gap-3 px-0 py-0 text-left whitespace-normal"
         variant="ghost"
+        aria-pressed={selected}
         onClick={() => onPreview(work.workRef)}>
         <span className="break-words [overflow-wrap:anywhere]">{title}</span>
         <ArrowUpRight className="text-muted-foreground" aria-hidden />
       </Button>
       <WorkContent work={work} workspaceLabel={workspaceLabel} artifactScope={artifactScope} onContinue={onContinue} />
     </article>
-  )
-}
-
-export function WorkDetails({
-  work,
-  workspaceLabel,
-  loading = false,
-  artifactScope,
-  onClose,
-  onContinue
-}: {
-  work?: WorkCardData
-  workspaceLabel?: string
-  loading?: boolean
-  artifactScope?: string
-  onClose: () => void
-} & Pick<WorkActions, 'onContinue'>) {
-  const { t } = useTranslation()
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}>
-      <DialogContent
-        size="compact"
-        className="content-start md:right-3 md:left-auto md:h-[calc(100dvh-2rem)] md:translate-x-0">
-        <DialogHeader>
-          <DialogTitle className="break-words">{work?.title || t('personal_assistant.work.details')}</DialogTitle>
-          <DialogDescription className="flex flex-wrap items-baseline gap-x-2">
-            {t(
-              work
-                ? 'personal_assistant.work.details'
-                : loading
-                  ? 'common.loading'
-                  : 'personal_assistant.work.unavailable'
-            )}
-            {work && (
-              <>
-                <span className="select-text font-mono text-xs [overflow-wrap:anywhere]">#{work.workRef}</span>
-                <span>{t('personal_assistant.work.revision', { revision: work.revision })}</span>
-              </>
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        {work ? (
-          <WorkContent
-            work={work}
-            workspaceLabel={workspaceLabel}
-            artifactScope={artifactScope}
-            onContinue={onContinue}
-          />
-        ) : null}
-        {work && work.blocker !== 'unavailable' ? (
-          <WorkModelPanel key={work.workRef + ':' + work.revision} work={work} workspaceId={artifactScope} />
-        ) : null}
-      </DialogContent>
-    </Dialog>
   )
 }

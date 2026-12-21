@@ -8,7 +8,8 @@ import type { InputFor } from '@shared/ipc/types'
 
 import { PlanCards } from './PlanCard'
 import { useProjectWork } from './useProjectWork'
-import { WorkCard, WorkDetails } from './WorkCard'
+import { WorkCard } from './WorkCard'
+import { WorkDetailsPanel } from './WorkDetailsPanel'
 
 export type PendingPlanRuns = Map<string, Extract<InputFor<'ai.pa.schedule.change'>, { action: 'run' }>>
 
@@ -66,59 +67,63 @@ export function ProjectOverview({
     (continuation.coordinatorWorkspaceId === undefined || continuation.coordinatorWorkspaceId === workspaceId)
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div
-        className={
-          schedulingEnabled ? 'mx-auto grid max-w-5xl gap-6 px-4 py-5 xl:grid-cols-2' : 'mx-auto max-w-3xl px-4 py-5'
-        }>
-        <section className="flex min-w-0 flex-col gap-3" aria-label={t('personal_assistant.projects.work')}>
-          <h2 className="text-sm font-medium">{t('personal_assistant.projects.work')}</h2>
-          {works.error ? (
-            <Alert
-              type="error"
-              message={t('personal_assistant.projects.load_work_error')}
-              action={
-                <Button size="sm" variant="outline" onClick={() => void works.refetch()}>
-                  {t('common.retry')}
-                </Button>
-              }
-            />
-          ) : !works.data || works.isRefreshing ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              {t('common.loading')}
-            </p>
-          ) : scopedWork.length ? (
-            scopedWork.map((item) => (
-              <WorkCard key={item.workRef} work={item} artifactScope={workspaceId} onPreview={onPreview} />
-            ))
-          ) : (
-            <p className="text-sm text-muted-foreground">{t('personal_assistant.projects.no_work')}</p>
-          )}
-        </section>
-        {schedulingEnabled ? (
-          <section className="flex min-w-0 flex-col gap-3" aria-label={t('personal_assistant.plan.list')}>
-            <h2 className="text-sm font-medium">{t('personal_assistant.plan.list')}</h2>
-            <PlanCards
-              plans={scopedPlans}
-              failed={Boolean(plans.error)}
-              loading={!plans.data || !plansReady}
-              emptyMessage={t('personal_assistant.projects.no_plans')}
-              onRefresh={refreshPlans}
-              pendingRuns={pendingRuns}
-            />
+    <WorkDetailsPanel
+      workRef={workRef}
+      work={work}
+      loading={waiting}
+      artifactScope={workspaceId}
+      onContinue={authorizedContinuation ? onContinue : undefined}
+      onClose={() => onPreview()}>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div
+          className={
+            schedulingEnabled ? 'mx-auto grid max-w-5xl gap-6 px-4 py-5 xl:grid-cols-2' : 'mx-auto max-w-3xl px-4 py-5'
+          }>
+          <section className="flex min-w-0 flex-col gap-3" aria-label={t('personal_assistant.projects.work')}>
+            <h2 className="text-sm font-medium">{t('personal_assistant.projects.work')}</h2>
+            {works.error ? (
+              <Alert
+                type="error"
+                message={t('personal_assistant.projects.load_work_error')}
+                action={
+                  <Button size="sm" variant="outline" onClick={() => void works.refetch()}>
+                    {t('common.retry')}
+                  </Button>
+                }
+              />
+            ) : !works.data || works.isRefreshing ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {t('common.loading')}
+              </p>
+            ) : scopedWork.length ? (
+              scopedWork.map((item) => (
+                <WorkCard
+                  key={item.workRef}
+                  work={item}
+                  selected={item.workRef === workRef}
+                  artifactScope={workspaceId}
+                  onPreview={onPreview}
+                />
+              ))
+            ) : (
+              <p className="text-sm text-muted-foreground">{t('personal_assistant.projects.no_work')}</p>
+            )}
           </section>
-        ) : null}
+          {schedulingEnabled ? (
+            <section className="flex min-w-0 flex-col gap-3" aria-label={t('personal_assistant.plan.list')}>
+              <h2 className="text-sm font-medium">{t('personal_assistant.plan.list')}</h2>
+              <PlanCards
+                plans={scopedPlans}
+                failed={Boolean(plans.error)}
+                loading={!plans.data || !plansReady}
+                emptyMessage={t('personal_assistant.projects.no_plans')}
+                onRefresh={refreshPlans}
+                pendingRuns={pendingRuns}
+              />
+            </section>
+          ) : null}
+        </div>
       </div>
-      {workRef ? (
-        <WorkDetails
-          key={workRef}
-          work={work}
-          loading={waiting}
-          artifactScope={workspaceId}
-          onContinue={authorizedContinuation ? onContinue : undefined}
-          onClose={() => onPreview()}
-        />
-      ) : null}
-    </div>
+    </WorkDetailsPanel>
   )
 }

@@ -218,6 +218,7 @@ export default function CoordinatorTimeline({
   conversation,
   approvals,
   workspaceLabels,
+  previewRef,
   artifactScope,
   onRefresh,
   onContinue,
@@ -227,6 +228,7 @@ export default function CoordinatorTimeline({
   conversation: AssistantConversation
   approvals: ReturnType<typeof usePersonalAssistantApprovals>
   workspaceLabels: ReadonlyMap<string, string>
+  previewRef?: string
   onContinue: (work: WorkCardData) => void
   onPreview: (workRef: string) => void
 } & Omit<MessageScope, 'acquireLease'>) {
@@ -343,6 +345,7 @@ export default function CoordinatorTimeline({
     return (
       <WorkRow
         work={item}
+        selected={item.workRef === previewRef}
         artifactScope={artifactScope}
         workspaceLabel={item.workspaceId ? workspaceLabels.get(item.workspaceId) : undefined}
         onContinue={
