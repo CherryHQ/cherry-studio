@@ -17,6 +17,7 @@ import {
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED
 } from '@shared/data/types/knowledge'
 import { createUniqueModelId } from '@shared/data/types/model'
+import type { AbsoluteFilePath } from '@shared/types/file'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import type * as KnowledgeItemsModule from '../items'
@@ -597,13 +598,35 @@ describe('KnowledgeService integration', () => {
       }
     })
 
+    it.each(['replace', 'rename'] as const)('preserves same-batch file import semantics with %s', async (strategy) => {
+      await seedCompletedBaseWithNote()
+      dbh.db.delete(knowledgeItemTable).where(eq(knowledgeItemTable.id, EXISTING_NOTE_ID)).run()
+      const inputs = ['/first/daily-report.txt', '/last/daily-report.txt'].map((source) => ({
+        type: 'file' as const,
+        data: { source, path: source as AbsoluteFilePath }
+      }))
+      const service = new KnowledgeService()
+
+      expect(await service.addItems(COMPLETED_BASE_ID, inputs, 'detect')).toEqual({
+        status: 'conflicts',
+        conflicts: [{ type: 'file', title: 'daily-report.txt', origin: 'batch' }]
+      })
+      expect(await baseRows()).toHaveLength(0)
+      expect(await service.addItems(COMPLETED_BASE_ID, inputs, strategy)).toEqual({ status: 'added' })
+      const rows = await baseRows()
+      expect(rows.map((row) => row.data.source)).toEqual(
+        strategy === 'replace' ? ['/last/daily-report.txt'] : ['/first/daily-report.txt', '/last/daily-report.txt']
+      )
+      expect(new Set(rows.map((row) => row.data.relativePath)).size).toBe(rows.length)
+    })
+
     it('detect reports a same-name conflict and adds nothing', async () => {
       await seedCompletedBaseWithNote()
       const service = new KnowledgeService()
 
       const result = await service.addItems(COMPLETED_BASE_ID, [noteInput('Doc A\nnew body')], 'detect')
 
-      expect(result).toEqual({ status: 'conflicts', conflicts: [{ type: 'note', title: 'Doc A' }] })
+      expect(result).toEqual({ status: 'conflicts', conflicts: [{ type: 'note', title: 'Doc A', origin: 'existing' }] })
       const rows = await baseRows()
       expect(rows).toHaveLength(1)
       expect(rows[0].id).toBe(EXISTING_NOTE_ID)
@@ -670,7 +693,7 @@ describe('KnowledgeService integration', () => {
         'detect'
       )
 
-      expect(result).toEqual({ status: 'conflicts', conflicts: [{ type: 'note', title: 'Doc A' }] })
+      expect(result).toEqual({ status: 'conflicts', conflicts: [{ type: 'note', title: 'Doc A', origin: 'existing' }] })
       expect(await baseRows()).toHaveLength(1)
     })
 
