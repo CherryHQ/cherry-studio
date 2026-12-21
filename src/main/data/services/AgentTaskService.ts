@@ -360,10 +360,15 @@ export class AgentTaskService {
   }
 
   /** Publish every DataApi projection backed by the composed task read model. */
-  notifyReadModelChange(taskIds: readonly string[], kind: 'membership' | 'projection' = 'projection'): void {
+  notifyReadModelChange(
+    taskIds: readonly string[],
+    kind: 'membership' | 'projection' = 'projection',
+    options?: { sessionLinksChanged: boolean }
+  ): void {
     const entityIds = [...new Set(taskIds)]
     if (entityIds.length === 0) return
     notifyDataApiDataChange([
+      ...(options?.sessionLinksChanged ? [{ endpoint: '/agent-sessions', kind: 'projection' } as const] : []),
       ...taskReadModelEffects(entityIds, kind),
       // Run lists show the task's name, and deleting a task deletes its runs and their badges.
       { endpoint: '/agent-task-runs', kind },

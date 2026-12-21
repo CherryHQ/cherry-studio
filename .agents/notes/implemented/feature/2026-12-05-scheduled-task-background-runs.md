@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-05-scheduled-task-background-runs.zh.md)
 
-Listing and navigation are revisited in [Scheduled conversation visibility](../../proposed/feature/2026-12-21-scheduled-conversation-visibility.md).
+Listing and navigation are revisited in [Scheduled conversation visibility](./2026-12-21-scheduled-conversation-visibility.md).
 
 ## Problem
 

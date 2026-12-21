@@ -70,6 +70,7 @@ type ConversationListOptionsMenuProps<TMode extends string> = {
   onChange: (mode: TMode) => void
   options: readonly ConversationListOption<TMode>[]
   sectionToggle?: ConversationListSectionToggle
+  filterMenu?: ReactNode
   showMenu?: ConversationListShowMenu
   title: string
   sort: ConversationListSort
@@ -92,6 +93,7 @@ export function ConversationListOptionsMenu<TMode extends string>({
   onChange,
   options,
   sectionToggle,
+  filterMenu,
   showMenu,
   title,
   sort,
@@ -207,6 +209,7 @@ export function ConversationListOptionsMenu<TMode extends string>({
             </DropdownMenuSubContent>
           </DropdownMenuPortal>
         </DropdownMenuSub>
+        {filterMenu}
         {showMenu && showSections.length > 0 && (
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>
