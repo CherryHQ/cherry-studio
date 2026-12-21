@@ -1025,6 +1025,44 @@ describe('processMessage (error & pause)', () => {
     }
   )
 
+  it.each(['before-commit', 'after-commit', 'non-streaming'] as const)(
+    'classifies an upstream DNS cause at the gateway boundary / %s',
+    async (mode) => {
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: mode !== 'non-streaming', messages: [] },
+        inputFormat: 'openai',
+        outputFormat: 'openai'
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+      const upstream = new APICallError({
+        message: 'fetch failed',
+        url: 'https://PRIVATE_HOST',
+        requestBodyValues: {},
+        cause: new Error('net::ERR_NAME_NOT_RESOLVED')
+      })
+      if (mode === 'after-commit') commit(listener)
+      const failed =
+        mode === 'after-commit'
+          ? undefined
+          : expect(pending).rejects.toMatchObject({
+              statusCode: 502,
+              code: 'upstream_dns_error',
+              message: 'Upstream DNS resolution failed'
+            })
+      await listener.onError({ status: 'error', error: serializeError(upstream) }, upstream)
+      if (failed) await failed
+      else {
+        const response = await pending
+        const text = await readAll(response.body)
+        expect(text).toContain('upstream_dns_error')
+        expect(text).toContain('Upstream DNS resolution failed')
+        expect(text).not.toContain('PRIVATE_HOST')
+        expect(text).not.toContain('[DONE]')
+      }
+    }
+  )
+
   it('rejects with a 504 when the stream pauses before semantic commitment', async () => {
     const { response, listener } = await startStreaming()
 

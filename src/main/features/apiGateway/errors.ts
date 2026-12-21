@@ -57,6 +57,46 @@ function isNonJsonProxy413Error(api: unknown): boolean {
   return !!mediaType && !isJsonContentType(mediaType)
 }
 
+function isUpstreamDnsError(error: unknown): boolean {
+  error = getTerminalModelError(error)
+  for (let depth = 0; depth < 8 && error && typeof error === 'object'; depth++) {
+    const current = record(error)
+    if (!current) return false
+    if (typeof current.status === 'number' || typeof current.statusCode === 'number') return false
+    if (current.errorSource === 'local') return false
+    if (
+      current.code === 'ENOTFOUND' ||
+      current.code === 'EAI_AGAIN' ||
+      (typeof current.message === 'string' && /^net::ERR_NAME_NOT_RESOLVED(?:$|\s)/.test(current.message))
+    )
+      return true
+    error = current.cause
+  }
+  return false
+}
+
+/** Classify transport failures before serialization discards their cause. */
+export function providerGatewayError(error: unknown, fallback: SerializedError, internal = false): SerializedError {
+  if (
+    typeof fallback.status !== 'number' &&
+    typeof fallback.statusCode !== 'number' &&
+    fallback.errorSource !== 'local' &&
+    (!fallback.providerErrorCategory ||
+      fallback.providerErrorCategory === 'unknown' ||
+      fallback.providerErrorCategory === 'network') &&
+    isUpstreamDnsError(error ?? fallback)
+  ) {
+    return {
+      name: 'UpstreamDnsError',
+      message: 'Upstream DNS resolution failed',
+      stack: null,
+      statusCode: 502,
+      code: 'upstream_dns_error'
+    }
+  }
+  return internal ? internalGatewayError(error, fallback) : fallback
+}
+
 /** Retain provider response details only for authenticated in-process runtime requests. */
 export function internalGatewayError(error: unknown, fallback: SerializedError): SerializedError {
   error = getTerminalModelError(error)
@@ -121,7 +161,10 @@ export function objectGatewayError(error: unknown, fallback: SerializedError, fo
   error = getTerminalModelError(error)
   if (UnsupportedFunctionalityError.isInstance(error)) return error
   const status = extractError(error).status
-  const retained = { ...internalGatewayError(error, fallback), ...(status !== undefined && { statusCode: status }) }
+  const retained = {
+    ...providerGatewayError(error, fallback, true),
+    ...(status !== undefined && { statusCode: status })
+  }
   const { statusCode, errorResponse } =
     format === 'anthropic'
       ? transformAnthropicError(retained)
@@ -404,10 +447,12 @@ function transformOpenAiError(error: unknown): {
   errorResponse: { error: { message: string; type: string; code: string | null } }
 } {
   const { statusCode, message, category } = normalizeProviderError(error)
+  const dns = extractError(error).code === 'upstream_dns_error' && statusCode === 502
   const details = detailsOf(error)
   // OpenAI's own quota code: clients such as Pi treat it as final instead of retrying a rate limit.
-  const { type, code } =
-    category === 'quota'
+  const { type, code } = dns
+    ? { type: 'server_error', code: 'upstream_dns_error' }
+    : category === 'quota'
       ? { type: 'insufficient_quota', code: 'insufficient_quota' }
       : statusCode === 400 && category === 'context_length'
         ? { type: 'invalid_request_error', code: 'context_length_exceeded' }

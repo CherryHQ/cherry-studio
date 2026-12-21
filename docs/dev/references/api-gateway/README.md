@@ -710,6 +710,13 @@ and their SSE error frames: the AI SDK can create an `APICallError` with
 that 2xx would make clients parse the error as a successful response.
 An already committed SSE response remains HTTP 200 and can report the normalized
 error classification only in its terminal error frame.
+Upstream DNS failures (`net::ERR_NAME_NOT_RESOLVED`, `ENOTFOUND`, or `EAI_AGAIN`)
+map to **502** with `Upstream DNS resolution failed`. OpenAI HTTP errors and terminal
+SSE errors carry `upstream_dns_error`; the other dialects retain the fixed DNS message.
+Classification reads the original exception's cause chain before serialization, or an
+exact Chromium error prefix on an error chunk. Existing HTTP statuses take precedence.
+DNS responses exclude upstream addresses, request data, and cause details, including
+for internal runtime requests.
 Unmatched statusless errors remain 500 with
 internal messages shown only in development. JSON responses and terminal SSE error
 frames exclude AI-SDK stack, URL, and request/response diagnostic extras.
