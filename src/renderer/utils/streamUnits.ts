@@ -3,7 +3,7 @@ export const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme'
 export const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]/u
 const closing = /^[，。、；：！？…）】」』》”’.,;:!?]+/u
 const technical = /(?:https?:\/\/|www\.|\b\d+(?:[.,]\d+)+|\b[\w-]+\.[\w-]+)\S*/gu
-const sentence = /[,.;:!?，。；：！？、\n]/u
+export const phraseBoundary = /[,.;:!?،؛؟，。；：！？、\n]/u
 
 export type Continuation = 'inline' | 'token' | undefined
 
@@ -90,7 +90,7 @@ export function splitStream(
         }
         if (unit === 'phrase') {
           if (!done && pos === source.length - 1 && /(?:\d[.,]|https?:|\b[a-z]\.)$/i.test(line)) break
-          if (sentence.test(segment)) emit(pos + segment.length)
+          if (phraseBoundary.test(segment)) emit(pos + segment.length)
         } else if (cjk.test(segment)) {
           emit(pos)
           const after = pos + segment.length

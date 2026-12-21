@@ -12,7 +12,8 @@ import { resolveCanonicalToolPresentation } from '../toolRendererRegistry'
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => ({}),
-  useOptionalMessageListTopicId: () => undefined
+  useOptionalMessageListTopicId: () => undefined,
+  useOptionalMessageListUiSelectors: () => undefined
 }))
 
 vi.mock('@renderer/components/CodeViewer', () => ({
@@ -64,6 +65,15 @@ vi.mock('react-i18next', () => ({
 }))
 
 describe('Core tool presenters (AC3, AC8, AC9)', () => {
+  it('does not print the Codex receipt of a silent command', () => {
+    const presentation = resolveCanonicalToolPresentation(
+      { kind: 'shell', command: 'true', terminal: { exitCode: 0 } },
+      { output: { type: 'commandExecution', aggregatedOutput: '', exitCode: 0 } }
+    )
+    expect(presentation.preview).toBeUndefined()
+    expect(presentation.renderBody).toBeUndefined()
+  })
+
   it('AC3: keeps heavy viewers unmounted while Read, Edit, and Bash rows are collapsed', async () => {
     const user = userEvent.setup()
 
@@ -77,8 +87,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       />
     )
     expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button'))
-    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('const ok = true')
+    expect(screen.queryByRole('button')).toBeNull()
     unmount()
 
     const { unmount: unmountEdit } = render(
@@ -103,10 +112,110 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
         status="done"
       />
     )
+    expect(screen.queryByText('hello')).not.toBeInTheDocument()
     expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button'))
     const terminalOutputs = await screen.findAllByTestId('terminal-output')
-    expect(terminalOutputs.map((el) => el.textContent)).toContain('hello')
+    expect(terminalOutputs.map((el) => el.textContent)).toEqual(['hello'])
+    expect(screen.getAllByText('echo hello')).toHaveLength(1)
+  })
+
+  it('keeps just six recent lines until expanded and honors collapse across updates', async () => {
+    const user = userEvent.setup()
+    const shell = (tail: string) => (
+      <AgentToolCallCard
+        toolCallId="live"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'pnpm test' }}
+        output={tail}
+        status="invoking"
+        isStreaming
+      />
+    )
+    const { rerender } = render(shell(''))
+    expect(screen.queryByRole('button')).toBeNull()
+    const log = 'first\nb\nc\nd\ne\nf\nlast\n'
+    rerender(shell(log))
+    expect(screen.queryByText(/first/)).toBeNull()
+    expect(screen.getByText(/last/)).toBeVisible()
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByText(/first/)).toHaveAttribute('data-testid', 'terminal-output')
+    await user.click(screen.getByRole('button'))
+    rerender(shell(log + 'next'))
+    expect(screen.getByText(/next/)).toBeVisible()
+    expect(screen.queryByTestId('terminal-output')).toBeNull()
+  })
+
+  it('hides the shell preview once a command finishes or fails and reveals output only on expand', async () => {
+    const user = userEvent.setup()
+    const log = 'Exit code 1\nHTTP 502: Bad Gateway'
+    const { rerender } = render(
+      <AgentToolCallCard
+        toolCallId="shell-settle"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'gh pr list' }}
+        output={log}
+        status="invoking"
+        isStreaming
+      />
+    )
+    expect(screen.getByText(/HTTP 502/)).toBeVisible()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="shell-settle"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'gh pr list' }}
+        output={log}
+        status="done"
+      />
+    )
+    expect(screen.queryByText(/HTTP 502/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="shell-settle"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'gh pr list' }}
+        output={log}
+        status="error"
+        hasError
+      />
+    )
+    expect(screen.queryByText(/HTTP 502/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByText(/HTTP 502/)).toHaveAttribute('data-testid', 'terminal-output')
+  })
+
+  it('uses compact ToolHeader for collapsed long Bash commands and reveals full command plus output on expand', async () => {
+    const user = userEvent.setup()
+    const command =
+      'gh pr list --repo CherryHQ/cherry-studio --state open --limit 100 --json number,title,author --search "provider OR model"'
+    const output = 'Exit code 1\nHTTP 502: Bad Gateway'
+
+    render(
+      <AgentToolCallCard
+        toolCallId="bash-long-compact"
+        toolName={AgentToolsType.Bash}
+        input={{ command }}
+        output={output}
+        status="error"
+        hasError
+      />
+    )
+
+    const preview = screen.getByTestId('tool-command-preview')
+    expect(preview).toHaveAttribute('title', command)
+    expect(screen.queryByText(/HTTP 502/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button'))
+    const expanded = screen.getByTestId('collapse-content-Bash')
+    expect(within(expanded).getByText(command)).toBeVisible()
+    expect(await within(expanded).findByText(/HTTP 502/)).toHaveAttribute('data-testid', 'terminal-output')
   })
 
   it('AC8: restores Read offset/limit line jump, Edit replace_all, and TaskOutput/TaskStop taskId', () => {
@@ -122,7 +231,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     const readLink = screen.getByTestId('clickable-file-path')
     expect(readLink).toHaveAttribute('data-path', '/src/range.ts')
     expect(readLink).toHaveAttribute('data-line', '15')
-    expect(screen.getByText('L15-34')).toBeInTheDocument()
+    expect(readLink).toHaveTextContent('/src/range.ts')
 
     rerender(
       <AgentToolCallCard

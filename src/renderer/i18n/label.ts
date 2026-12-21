@@ -23,6 +23,7 @@ const providerKeyMap = {
   '302ai': 'provider.302ai',
   aihubmix: 'provider.aihubmix',
   alayanew: 'provider.alayanew',
+  'amd-tokenlab': 'provider.amd-tokenlab',
   anthropic: 'provider.anthropic',
   'aws-bedrock': 'provider.aws-bedrock',
   'azure-openai': 'provider.azure-openai',
@@ -214,6 +215,7 @@ const sidebarIconKeyMap = {
   code_tools: 'code.title',
   notes: 'notes.title',
   api_gateway: 'code.api_gateway.title',
+  phone_remote: 'deviceConnections.title',
   usage: 'settings.usage.title'
 } as const
 

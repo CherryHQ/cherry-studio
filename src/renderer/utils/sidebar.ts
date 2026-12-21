@@ -105,6 +105,7 @@ const SIDEBAR_APP_DEFINITIONS = [
     routePrefix: '/app/notes'
   },
   { id: 'api_gateway', routePrefix: '/app/api-gateway' },
+  { id: 'phone_remote', routePrefix: '/app/phone-remote' },
   { id: 'usage', routePrefix: '/app/usage' }
 ] as const satisfies readonly SidebarAppDefinition[]
 
@@ -168,7 +169,8 @@ export const SIDEBAR_SHORTCUT_PROVIDER_IDS = {
   AGENT_SESSION: 'core.agent-session',
   FILE_ENTRY: 'core.file-entry',
   CODE_CLI: 'core.code-cli',
-  LOCAL_AGENT: 'core.local-agent'
+  LOCAL_AGENT: 'core.local-agent',
+  PLUGIN_PAGE: 'core.plugin-page'
 } as const
 
 const NON_PERSISTED_SIDEBAR_SHORTCUT_PROVIDER_IDS = new Set([

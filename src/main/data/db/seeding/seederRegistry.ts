@@ -9,6 +9,7 @@ import { CherryDoctorRuntimeUpgradeSeeder } from './seeders/CherryDoctorRuntimeU
 import { CherrySupportSeeder } from './seeders/cherrySupportSeeder'
 import { ConversationListSortSeeder } from './seeders/conversationListSortSeeder'
 import { DefaultAssistantSeeder } from './seeders/defaultAssistantSeeder'
+import { DefaultAvatarUpgradeSeeder } from './seeders/DefaultAvatarUpgradeSeeder'
 import { ExtensionsShortcutSeeder } from './seeders/extensionsShortcutSeeder'
 import { KnowledgeBaseOrderSeeder } from './seeders/knowledgeBaseOrderSeeder'
 import { LegacyFileCleanupPolicySeeder } from './seeders/legacyFileCleanupPolicySeeder'
@@ -16,6 +17,7 @@ import { LocalModelSeeder } from './seeders/LocalModelSeeder'
 import { LongTextPastePreferenceUpgradeSeeder } from './seeders/longTextPastePreferenceUpgradeSeeder'
 import { MessageNavigationUpgradeSeeder } from './seeders/MessageNavigationUpgradeSeeder'
 import { MiniAppSeeder } from './seeders/miniAppSeeder'
+import { PhoneRemoteShortcutSeeder } from './seeders/phoneRemoteShortcutSeeder'
 import { PoeChatEndpointUpgradeSeeder } from './seeders/PoeChatEndpointUpgradeSeeder'
 import { PreferenceSeeder } from './seeders/preferenceSeeder'
 import { PresetProviderSeeder } from './seeders/presetProviderSeeder'
@@ -49,11 +51,13 @@ export const seeders: ISeeder[] = [
   new CherryDoctorRuntimeUpgradeSeeder(),
   new CherrySupportSeeder(),
   new DefaultAssistantSeeder(),
+  new DefaultAvatarUpgradeSeeder(),
   new LongTextPastePreferenceUpgradeSeeder(),
   new WebSearchPreferenceUpgradeSeeder(),
   new SidebarShortcutMigrationSeeder(),
   new ScheduledTasksShortcutSeeder(),
   new ExtensionsShortcutSeeder(),
+  new PhoneRemoteShortcutSeeder(),
   new SelectionActionItemsUpgradeSeeder(),
   new MessageNavigationUpgradeSeeder(),
   new ConversationListSortSeeder(),

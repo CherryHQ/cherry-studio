@@ -1,3 +1,6 @@
+import type { TFunction } from 'i18next'
+
+import { ErrorCode, isDataApiError, isSerializedDataApiError, toDataApiError } from '@shared/data/api/errors'
 import type { CreateMcpServerDto, UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -27,4 +30,23 @@ export const toCreateMcpServerDto = (server: CreateMcpServerDraft): CreateMcpSer
 
 export const toUpdateMcpServerDto = (server: McpServerDraft): UpdateMcpServerDto => {
   return stripReadonlyMcpServerFields(server)
+}
+
+export function mcpImportConflictMessage(error: unknown, t: TFunction): string | undefined {
+  if (!isDataApiError(error) && !isSerializedDataApiError(error)) return
+  const apiError = toDataApiError(error)
+  if (apiError.code !== ErrorCode.CONFLICT) return
+  const details = apiError.details
+  const name =
+    details && 'identifiers' in details && Array.isArray(details.identifiers) && details.identifiers.join(', ')
+  return name ? t('settings.mcp.addServer.importFrom.alreadyExists', { name }) : apiError.message
+}
+
+export async function createMcpServersSequentially(
+  dtos: CreateMcpServerDto[],
+  addMcpServer: (dto: CreateMcpServerDto) => Promise<McpServer>
+): Promise<McpServer[]> {
+  const created: McpServer[] = []
+  for (const dto of dtos) created.push(await addMcpServer(dto))
+  return created
 }

@@ -46,6 +46,7 @@ import {
 } from '@cherrystudio/remote-transport'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -55,6 +56,8 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
@@ -508,7 +511,7 @@ describe('remote agent access', () => {
       jobInputTemplate: { agentId: 'agent-1', prompt, timeoutMinutes, workspace: { type: 'system' } },
       catchUpPolicy: { kind: 'skip-missed' }
     })
-    dbh.db.update(agentSessionTable).set({ taskId: task.id }).where(eq(agentSessionTable.id, sessionId)).run()
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, sessionId))
     const messageId = randomUUID()
     agentSessionMessageService.saveMessage({
       sessionId,
@@ -530,11 +533,13 @@ describe('remote agent access', () => {
         scheduledAt: 1000,
         startedAt: 2000,
         finishedAt: 3000,
-        input: { secret: 'private input' },
+        input: { agentId: 'agent-1', secret: 'private input' },
         metadata: { sessionId },
         output: { kind: 'executed', result: 'Report ready' }
       })
       .run()
+    dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
+    dbh.db.update(agentTaskRunTable).set({ summary: 'Report ready' }).where(eq(agentTaskRunTable.id, 'task-run')).run()
     expect(await call('agent.tasks.list', {})).toMatchObject({ items: [{ taskId: task.id }], nextCursor: null })
     const detail = await call('agent.tasks.get', { taskId: task.id })
     expect(detail.task).toMatchObject({
@@ -575,8 +580,9 @@ describe('remote agent access', () => {
       name: 'Unrelated',
       workspace: { type: 'system' }
     })
+    // Run history outlives Job cleanup.
     dbh.db.delete(jobTable).where(eq(jobTable.id, 'task-run')).run()
-    expect(await call('agent.tasks.runs.list', { taskId: task.id })).toEqual({ items: [], nextCursor: null })
+    expect(await call('agent.tasks.runs.list', { taskId: task.id })).toEqual(runs)
     const history = await call('agent.sessions.list', { taskId: task.id, agentId: 'agent-1', limit: 1 })
     expect(history.items.map((item: { sessionId: string }) => item.sessionId)).toEqual([sessionId])
     expect(
@@ -586,7 +592,12 @@ describe('remote agent access', () => {
       })
     ).toMatchObject({ items: [{ messageId }] })
     expect(await call('agent.sessions.list', { taskId: 'missing' })).toEqual({ items: [], nextCursor: null })
-    expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((item) => item.id)).toEqual([ordinary.id])
+    expect(
+      agentSessionService
+        .listByCursor({})
+        .items.map((item) => item.id)
+        .sort()
+    ).toEqual([ordinary.id, sessionId].sort())
     await expect(call('agent.tasks.list', { statuses: [] })).rejects.toMatchObject({ code: -32602 })
     await expect(call('agent.tasks.get', { taskId: 'missing' })).rejects.toMatchObject({
       data: { reason: 'NOT_FOUND' }
@@ -629,11 +640,12 @@ describe('remote agent access', () => {
           scheduledAt: 1000,
           finishedAt: 2000,
           createdAt: 1000,
-          input: {},
+          input: { agentId: 'agent-1' },
           metadata: { sessionId },
           output: { kind: 'executed' }
         })
         .run()
+    dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
     const messageId = randomUUID()
     agentSessionMessageService.saveMessage({
       sessionId,
@@ -1618,7 +1630,7 @@ describe('remote agent access', () => {
   })
 
   it('rolls back a created session when its receipt cannot commit', async () => {
-    const before = agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)
+    const before = agentSessionService.listByCursor({}).items.map((session) => session.id)
     const settle = vi.spyOn(remoteCommandService, 'settle').mockImplementationOnce(() => {
       throw new Error('Disk failure')
     })
@@ -1629,7 +1641,7 @@ describe('remote agent access', () => {
         workspace: { kind: 'system' }
       })
       expect(receipt.status).toBe('interrupted')
-      expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)).toEqual(before)
+      expect(agentSessionService.listByCursor({}).items.map((session) => session.id)).toEqual(before)
     } finally {
       settle.mockRestore()
     }

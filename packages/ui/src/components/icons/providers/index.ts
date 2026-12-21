@@ -4,7 +4,7 @@
  * Do not edit manually
  *
  * Generated at: 2026-12-11T08:45:21.090Z
- * Total icons: 177
+ * Total icons: 178
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -16,6 +16,7 @@ export { AihubmixIcon as Aihubmix } from './aihubmix'
 export { AionlabsIcon as Aionlabs } from './aionlabs'
 export { AlayanewIcon as Alayanew } from './alayanew'
 export { AllenaiIcon as Allenai } from './allenai'
+export { AmdTokenlabIcon as AmdTokenlab } from './amd-tokenlab'
 export { AntAfuIcon as AntAfu } from './ant-afu/ant-afu'
 export { AnthropicIcon as Anthropic } from './anthropic'
 export { ApplicationIcon as Application } from './application'

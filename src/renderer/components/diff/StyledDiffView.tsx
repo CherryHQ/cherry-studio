@@ -1,22 +1,30 @@
 import * as PierreDiffs from '@pierre/diffs'
 import type {
   AnnotationSide,
-  DiffLineAnnotation,
+  DiffLineAnnotation as PierreDiffLineAnnotation,
   FileDiffContentsLoader,
   FileDiffMetadata,
   FileDiffOptions,
   SelectedLineRange
 } from '@pierre/diffs'
 import * as PierreReact from '@pierre/diffs/react'
-import { type CSSProperties, useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  type ComponentType,
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { DiffFileHunk } from '@cherrystudio/protocol/ui/diff'
+import type { DiffLineAnnotation, DiffLineRange, DiffViewSource } from '@cherrystudio/protocol/ui/diff'
 import { CHERRY_CODE_THEME } from '@cherrystudio/ui/code-highlight'
 import { loggerService } from '@logger'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
-import { CHERRY_EDITOR_CSS, COMMENT_BUTTON_CSS } from '@renderer/utils/pierreCodeTheme'
+import { CHERRY_EDITOR_CSS, COMMENT_BUTTON_CSS, excerptGutterCSS } from '@renderer/utils/pierreCodeTheme'
 import { cn } from '@renderer/utils/style'
 
 import { PierreWorkerPoolProvider } from './PierreWorkerPoolProvider'
@@ -24,7 +32,9 @@ import { PierreWorkerPoolProvider } from './PierreWorkerPoolProvider'
 const logger = loggerService.withContext('StyledDiffView')
 
 // Pierre treats undefined lineAnnotations as "keep prior annotations", so always pass an empty array when idle.
-const EMPTY_LINE_ANNOTATIONS: DiffLineAnnotation<undefined>[] = []
+const EMPTY_LINE_ANNOTATIONS: never[] = []
+const SPLIT_WRAP_CSS =
+  '[data-diff-type="split"][data-overflow="wrap"]{--diffs-code-grid:var(--diffs-grid-number-column-width) minmax(0,1fr)}'
 
 export type DiffLineComment =
   | {
@@ -44,40 +54,27 @@ export type DiffLineComment =
     }
 
 export type StyledDiffSource =
-  | {
-      kind: 'hunks'
-      filePath: string
-      previousPath?: string | null
-      hunks: readonly DiffFileHunk[]
-    }
-  | {
-      kind: 'patch'
-      filePath: string
-      previousPath?: string | null
-      patch: string
-    }
-  | {
-      kind: 'contents'
-      filePath: string
-      previousPath?: string | null
-      oldContents: string
-      newContents: string
-    }
+  | DiffViewSource
   | {
       kind: 'file-diff'
       fileDiff: FileDiffMetadata
     }
 
-export interface StyledDiffViewProps {
+export interface StyledDiffViewProps<TAnnotation = unknown> {
   source: StyledDiffSource
   diffStyle?: 'unified' | 'split'
   overflow?: 'scroll' | 'wrap'
   diffIndicators?: 'classic' | 'bars' | 'none'
+  lineDiffType?: 'word-alt' | 'word' | 'char' | 'none'
   disableFileHeader?: boolean
   disableLineNumbers?: boolean
   hunkSeparators?: 'simple' | 'metadata' | 'line-info' | 'line-info-basic'
   expandUnchanged?: boolean
+  enableLineSelection?: boolean
   loadDiffFiles?: FileDiffContentsLoader
+  lineAnnotations?: readonly DiffLineAnnotation<TAnnotation>[]
+  renderAnnotation?: (annotation: DiffLineAnnotation<TAnnotation>) => ReactNode
+  onGutterAction?: (range: DiffLineRange) => void
   onLineComment?: (comment: DiffLineComment) => void
   emptyMessage?: string
   className?: string
@@ -240,7 +237,23 @@ function buildFileDiffItems(source: StyledDiffSource): BuiltDiffItem[] {
   }
 }
 
-function StyledDiffItem({
+function excerptLineOptions(side: AnnotationSide, split: boolean, commentable: boolean) {
+  // Pierre uses the addition coordinate for unified context rows.
+  const unifiedRow =
+    side === 'deletions' ? '[data-line-type="change-deletion"]' : ':not([data-line-type="change-deletion"])'
+  const scope = split ? `[data-code][data-${side}]` : `[data-unified] [data-column-number]${unifiedRow}`
+  return {
+    css: split ? excerptGutterCSS(scope, commentable) : '',
+    onPostRender(node: HTMLElement) {
+      // Keep the cell and its excerpt coordinates for selection and line comments.
+      for (const number of node.shadowRoot?.querySelectorAll(`${scope} [data-line-number-content]`) ?? []) {
+        number.textContent = ''
+      }
+    }
+  }
+}
+
+function StyledDiffItem<TAnnotation = unknown>({
   item,
   hunkIndex,
   baseOptions,
@@ -249,88 +262,129 @@ function StyledDiffItem({
   onSubmitComment,
   onCloseCommentDraft,
   commentable,
+  enableLineSelection,
+  onGutterAction,
+  externalAnnotations,
+  renderExternalAnnotation,
   diffStyleVars
 }: {
   item: BuiltDiffItem
   hunkIndex: number
-  baseOptions: Omit<FileDiffOptions<undefined, undefined>, 'enableGutterUtility' | 'onGutterUtilityClick'>
+  baseOptions: Omit<FileDiffOptions<TAnnotation | undefined, undefined>, 'enableGutterUtility' | 'onGutterUtilityClick'>
   commentDraft: CommentDraft | null
   onOpenCommentDraft: (hunkIndex: number, range: SelectedLineRange) => void
   onSubmitComment: (item: BuiltDiffItem, comment: string) => void
   onCloseCommentDraft: () => void
   commentable: boolean
+  enableLineSelection: boolean
+  onGutterAction?: (range: DiffLineRange) => void
+  externalAnnotations?: readonly DiffLineAnnotation<TAnnotation>[]
+  renderExternalAnnotation?: (annotation: DiffLineAnnotation<TAnnotation>) => ReactNode
   diffStyleVars: CSSProperties
 }) {
   const { fileDiff, hasDeletionFileLines, hasAdditionFileLines } = item
   const hideLineNumbers = Boolean(baseOptions.disableLineNumbers || (!hasDeletionFileLines && !hasAdditionFileLines))
+  const gutterInteractive = commentable || onGutterAction !== undefined
 
   const handleGutterClick = useCallback(
     (range: SelectedLineRange) => {
+      if (onGutterAction) {
+        onGutterAction(range)
+        return
+      }
       onOpenCommentDraft(hunkIndex, range)
     },
-    [hunkIndex, onOpenCommentDraft]
+    [hunkIndex, onGutterAction, onOpenCommentDraft]
   )
 
-  const options = useMemo<FileDiffOptions<undefined, undefined>>(
-    () => ({
+  const options = useMemo<FileDiffOptions<TAnnotation | undefined, undefined>>(() => {
+    const excerpt =
+      !hideLineNumbers && hasDeletionFileLines !== hasAdditionFileLines
+        ? excerptLineOptions(
+            hasDeletionFileLines ? 'additions' : 'deletions',
+            baseOptions.diffStyle === 'split',
+            gutterInteractive
+          )
+        : undefined
+    return {
       ...baseOptions,
       disableLineNumbers: hideLineNumbers,
-      ...(commentable ? { enableGutterUtility: true, onGutterUtilityClick: handleGutterClick } : undefined)
-    }),
-    [baseOptions, hideLineNumbers, commentable, handleGutterClick]
-  )
+      ...(excerpt && { unsafeCSS: (baseOptions.unsafeCSS ?? '') + excerpt.css, onPostRender: excerpt.onPostRender }),
+      ...(gutterInteractive ? { enableGutterUtility: true, onGutterUtilityClick: handleGutterClick } : undefined)
+    }
+  }, [baseOptions, hideLineNumbers, hasDeletionFileLines, hasAdditionFileLines, gutterInteractive, handleGutterClick])
 
   const activeDraft = commentDraft?.hunkIndex === hunkIndex ? commentDraft : null
-  const lineAnnotations = useMemo<DiffLineAnnotation<undefined>[]>(
-    () => (activeDraft ? [{ side: activeDraft.side, lineNumber: activeDraft.end }] : EMPTY_LINE_ANNOTATIONS),
-    [activeDraft]
-  )
+  const lineAnnotations = useMemo<PierreDiffLineAnnotation<TAnnotation | undefined>[]>(() => {
+    if (externalAnnotations !== undefined) {
+      return externalAnnotations.length > 0
+        ? ([...externalAnnotations] as PierreDiffLineAnnotation<TAnnotation | undefined>[])
+        : EMPTY_LINE_ANNOTATIONS
+    }
+    return activeDraft
+      ? ([{ side: activeDraft.side, lineNumber: activeDraft.end }] as PierreDiffLineAnnotation<
+          TAnnotation | undefined
+        >[])
+      : EMPTY_LINE_ANNOTATIONS
+  }, [activeDraft, externalAnnotations])
 
-  const FileDiffComponent = PierreReact.FileDiff
+  const FileDiffComponent = PierreReact.FileDiff as
+    | ComponentType<PierreReact.FileDiffProps<TAnnotation | undefined, undefined>>
+    | undefined
   if (!FileDiffComponent) return null
+
+  const renderAnnotationProp = renderExternalAnnotation
+    ? (annotation: PierreDiffLineAnnotation<TAnnotation | undefined>) =>
+        renderExternalAnnotation(annotation as DiffLineAnnotation<TAnnotation>)
+    : commentable && activeDraft
+      ? () => (
+          <FileCommentBox
+            className="sticky left-2 mx-2 my-1.5 max-w-[min(42rem,calc(100cqw-6rem))]"
+            onSubmit={(comment) => onSubmitComment(item, comment)}
+            onCancel={onCloseCommentDraft}
+          />
+        )
+      : undefined
 
   return (
     <FileDiffComponent
       fileDiff={fileDiff}
       options={options}
       lineAnnotations={lineAnnotations}
-      selectedLines={commentable ? null : undefined}
-      renderAnnotation={
-        commentable && activeDraft
-          ? () => (
-              <FileCommentBox
-                className="sticky left-2 mx-2 my-1.5 max-w-[min(42rem,calc(100cqw-6rem))]"
-                onSubmit={(comment) => onSubmitComment(item, comment)}
-                onCancel={onCloseCommentDraft}
-              />
-            )
-          : undefined
-      }
+      selectedLines={enableLineSelection ? undefined : commentable ? null : undefined}
+      renderAnnotation={renderAnnotationProp}
       style={diffStyleVars}
     />
   )
 }
 
-export function StyledDiffView({
+export function StyledDiffView<TAnnotation = unknown>({
   source,
   diffStyle = 'unified',
   overflow = 'scroll',
   diffIndicators = 'bars',
+  lineDiffType,
   disableFileHeader = false,
   disableLineNumbers = false,
   hunkSeparators = 'line-info',
   expandUnchanged = false,
+  enableLineSelection = false,
   loadDiffFiles,
+  lineAnnotations,
+  renderAnnotation,
+  onGutterAction,
   onLineComment,
   emptyMessage,
   className,
   fontSize,
   lineHeight
-}: StyledDiffViewProps) {
-  const { t } = useTranslation()
+}: StyledDiffViewProps<TAnnotation>) {
+  const { t, i18n } = useTranslation()
+  const language = i18n?.resolvedLanguage || i18n?.language
   const { activeCodeTheme, isCodeThemeDark } = useCodeStyle()
   const themeType: 'dark' | 'light' = isCodeThemeDark ? 'dark' : 'light'
   const commentable = onLineComment !== undefined
+  const gutterInteractive = commentable || onGutterAction !== undefined
   const [commentDraft, setCommentDraft] = useState<CommentDraft | null>(null)
 
   const sourceKind = source.kind
@@ -429,7 +483,7 @@ export function StyledDiffView({
   )
 
   const baseOptions = useMemo<
-    Omit<FileDiffOptions<undefined, undefined>, 'enableGutterUtility' | 'onGutterUtilityClick'>
+    Omit<FileDiffOptions<TAnnotation | undefined, undefined>, 'enableGutterUtility' | 'onGutterUtilityClick'>
   >(
     () => ({
       preferredHighlighter: 'highlights',
@@ -439,14 +493,19 @@ export function StyledDiffView({
       diffStyle,
       overflow,
       diffIndicators,
+      ...(lineDiffType ? { lineDiffType } : undefined),
       disableFileHeader,
       disableLineNumbers,
       hunkSeparators,
+      formatUnmodifiedLines:
+        language === 'zh-CN' ? (count: number) => t('agent.diff.unmodified_lines', { count }) : undefined,
       expandUnchanged,
+      ...(enableLineSelection ? { enableLineSelection: true } : undefined),
       ...(loadDiffFiles ? { loadDiffFiles } : undefined),
       unsafeCSS:
         (activeCodeTheme === CHERRY_CODE_THEME ? CHERRY_EDITOR_CSS : '[data-gutter]{position:relative}') +
-        (commentable ? COMMENT_BUTTON_CSS : '')
+        (gutterInteractive ? COMMENT_BUTTON_CSS : '') +
+        (diffStyle === 'split' && overflow === 'wrap' ? SPLIT_WRAP_CSS : '')
     }),
     [
       activeCodeTheme,
@@ -454,12 +513,16 @@ export function StyledDiffView({
       diffStyle,
       overflow,
       diffIndicators,
+      lineDiffType,
       disableFileHeader,
       disableLineNumbers,
       hunkSeparators,
       expandUnchanged,
+      enableLineSelection,
       loadDiffFiles,
-      commentable
+      language,
+      t,
+      gutterInteractive
     ]
   )
 
@@ -483,7 +546,7 @@ export function StyledDiffView({
 
   return (
     <PierreWorkerPoolProvider>
-      <div className={cn('min-w-0 select-text', commentable && '@container', className)}>
+      <div className={cn('min-w-0 select-text', gutterInteractive && '@container', className)}>
         {diffItems.map((diffItem, index) => {
           const item = (
             <StyledDiffItem
@@ -496,6 +559,10 @@ export function StyledDiffView({
               onSubmitComment={submitComment}
               onCloseCommentDraft={closeCommentDraft}
               commentable={commentable}
+              enableLineSelection={enableLineSelection}
+              onGutterAction={onGutterAction}
+              externalAnnotations={lineAnnotations}
+              renderExternalAnnotation={renderAnnotation}
               diffStyleVars={diffStyleVars}
             />
           )

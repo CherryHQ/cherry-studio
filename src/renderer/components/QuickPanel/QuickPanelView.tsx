@@ -1,7 +1,9 @@
 import { t } from 'i18next'
-import React, { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Loader2 } from 'lucide-react'
+import React, { use, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
+import { useLatest } from '@renderer/hooks/useLatest'
 import { isMac } from '@renderer/utils/platform'
 import { classNames } from '@renderer/utils/style'
 
@@ -35,7 +37,9 @@ import {
   type QuickPanelTriggerInfo
 } from './types'
 
-const ITEM_HEIGHT = QUICK_PANEL_ITEM_HEIGHT
+const MemoizedQuickPanelFooter = React.memo(QuickPanelFooter)
+const ITEM_STYLE = { height: QUICK_PANEL_ITEM_HEIGHT }
+const estimateSize = () => QUICK_PANEL_ITEM_HEIGHT
 
 const INPUT_QUERY_TERMINATOR_REGEX = /\s/
 
@@ -101,7 +105,7 @@ interface Props {
  * Avoid adding props here to keep coupling low.
  * This component reads data only from QuickPanelContext.
  */
-export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
+export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter }: Props) {
   const ctx = use(QuickPanelContext)
 
   if (!ctx) {
@@ -169,11 +173,6 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
   const sortFn = ctx.sortFn || defaultSortFn
   // Handle search and filtering while keeping alwaysVisible items at the top.
   const list = useMemo(() => {
-    // Reset stale state when panel fully closes (both isVisible false AND symbol cleared)
-    if (!ctx.isVisible && !ctx.symbol) {
-      return []
-    }
-
     const baseList = (ctx.list || []).filter((item) => !item.hidden)
 
     if (ctx.manageListExternally || !isTrackedInputPanel) {
@@ -201,16 +200,7 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
     const sortedNormalItems = sortFn(filteredNormalItems, _searchText)
 
     return [...pinnedItems, ...sortedNormalItems]
-  }, [
-    ctx.isVisible,
-    ctx.symbol,
-    ctx.manageListExternally,
-    ctx.list,
-    isTrackedInputPanel,
-    activeSearchQuery,
-    filterFn,
-    sortFn
-  ])
+  }, [ctx.manageListExternally, ctx.list, isTrackedInputPanel, activeSearchQuery, filterFn, sortFn])
   const footerActions = useMemo(
     () => (ctx.footerActions ?? []).filter((action) => !activeSearchQuery || !action.hideWhenSearching),
     [activeSearchQuery, ctx.footerActions]
@@ -244,7 +234,17 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
     consumeInputQuery()
   }, [consumeInputQuery])
 
+  const scrollToActiveRow = useEffectEvent((index: number) => {
+    if (!ctx.isVisible || ctx.readOnly || !listRef.current || index < 0 || index >= list.length) return
+
+    const align = scrollTriggerRef.current === 'initial' ? (index === 0 ? 'start' : 'center') : 'auto'
+    listRef.current.scrollToIndex(index, { align })
+    scrollTriggerRef.current = 'none'
+  })
+
   useLayoutEffect(() => {
+    if (!ctx.isVisible) setIsMouseOver(false)
+
     if (!ctx.isVisible && !ctx.symbol) {
       prevSymbolRef.current = ''
       prevSearchTextRef.current = ''
@@ -270,9 +270,18 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
 
     const panelGeneration = getPanelGeneration()
     const isPanelGenerationChanged = prevPanelGenerationRef.current !== panelGeneration
+    const openingIndex =
+      isPanelGenerationChanged && !ctx.readOnly && !ctx.manageListExternally
+        ? initialQuickPanelFocusIndex(navigationItems, ctx.defaultIndex)
+        : -1
+    const isDirectInputSuggestion =
+      ctx.trackInputQuery && ctx.triggerInfo?.type === 'input' && !ctx.consumeQueryOnDismiss
     const previousNavigationItems = previousNavigationItemsRef.current
     const preserveActiveItem = (previousIndex: number) => {
-      if (previousIndex === -1) return -1
+      if (previousIndex === -1) {
+        // Footer actions may register while a catalog is loading. Only a row should acquire focus here.
+        return ctx.readOnly || isMouseOver ? -1 : firstQuickPanelSelectableIndex(list)
+      }
 
       const previousItem = previousNavigationItems[previousIndex]
       if (!previousItem) return firstQuickPanelSelectableIndex(navigationItems)
@@ -280,21 +289,27 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
       const nextIndex = navigationItems.findIndex(
         (item) => item === previousItem || (previousItem.id !== undefined && item.id === previousItem.id)
       )
+      // Recheck availability when an input suggestion refreshes. A submenu can temporarily disable its
+      // active row during a save and should keep its place.
+      if (isDirectInputSuggestion) return initialQuickPanelFocusIndex(navigationItems, nextIndex)
       return nextIndex === -1 ? firstQuickPanelSelectableIndex(navigationItems) : nextIndex
     }
     if (isPanelGenerationChanged) {
       // panel_replaced batches isVisible false->true, so dismiss never runs. Reclaim the outgoing filter.
       // Skip direct input-suggestion handoffs because ctx already belongs to the new input-triggered panel.
-      const isDirectInputSuggestionHandoff =
-        ctx.trackInputQuery && ctx.triggerInfo?.type === 'input' && !ctx.consumeQueryOnDismiss
       if (
         prevPanelGenerationRef.current !== undefined &&
         prevConsumeQueryOnDismissRef.current &&
-        !isDirectInputSuggestionHandoff
+        !isDirectInputSuggestion
       ) {
         consumeInputQueryOnce()
       }
-      listRef.current?.scrollToOffset?.(0, { align: 'start' })
+      // A submenu can open on the same index as its parent, so the index effect may not run.
+      if (openingIndex > 0 && openingIndex < list.length) {
+        scrollToActiveRow(openingIndex)
+      } else {
+        listRef.current?.scrollToOffset?.(0, { align: 'start' })
+      }
       inputQueryConsumedRef.current = false
       prevPanelGenerationRef.current = panelGeneration
     }
@@ -309,8 +324,8 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
       return
     }
 
+    const isSearchChanged = prevSearchTextRef.current !== activeSearchQuery
     if (ctx.manageListExternally) {
-      const isSearchChanged = prevSearchTextRef.current !== activeSearchQuery
       const isSymbolChanged = prevSymbolRef.current !== ctx.symbol
       if (isSymbolChanged || (ctx.trackInputQuery && (isSearchChanged || isPanelGenerationChanged))) {
         setIsKeyboardNavigating(false)
@@ -327,16 +342,9 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
 
     // Reset on a fresh panel (open, or a same-symbol reopen inside the cleanup window) or a
     // search change: a fresh panel honors the opener's focus request; typing starts from the top.
-    const isFreshPanel = isPanelGenerationChanged
-    const isSearchChanged = prevSearchTextRef.current !== activeSearchQuery
-
-    if (isFreshPanel || isSearchChanged) {
+    if (isPanelGenerationChanged || isSearchChanged) {
       setIsKeyboardNavigating(false)
-      setActiveIndex(
-        isFreshPanel
-          ? initialQuickPanelFocusIndex(navigationItems, ctx.defaultIndex)
-          : firstQuickPanelSelectableIndex(navigationItems)
-      )
+      setActiveIndex(isPanelGenerationChanged ? openingIndex : firstQuickPanelSelectableIndex(navigationItems))
     } else {
       setActiveIndex(preserveActiveItem)
     }
@@ -356,6 +364,7 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
     ctx.trackInputQuery,
     ctx.triggerInfo?.type,
     getPanelGeneration,
+    isMouseOver,
     list,
     navigationItems
   ])
@@ -365,6 +374,7 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
       title: ctx.title,
       footerTitle: ctx.footerTitle,
       list: ctx.list,
+      isLoading: ctx.isLoading,
       footerActions: ctx.footerActions,
       symbol: ctx.symbol,
       multiple: ctx.multiple,
@@ -707,19 +717,10 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
     return () => clearTimeout(timer)
   }, [consumeInputQueryOnce, ctx.consumeQueryOnDismiss, ctx.isVisible])
 
+  // Scroll when refreshes move the selection, not when extra rows replace the old footer index.
   useLayoutEffect(() => {
-    if (!listRef.current || activeIndex < 0 || scrollTriggerRef.current === 'none') return
-
-    if (activeIndex >= list.length) {
-      scrollTriggerRef.current = 'none'
-      return
-    }
-
-    const alignment = scrollTriggerRef.current === 'keyboard' ? 'auto' : activeIndex === 0 ? 'start' : 'center'
-    listRef.current?.scrollToIndex(activeIndex, { align: alignment })
-
-    scrollTriggerRef.current = 'none'
-  }, [activeIndex, list.length])
+    scrollToActiveRow(activeIndex)
+  }, [activeIndex])
 
   const handlePanelKeyDown = useCallback(
     (e: QuickPanelKeyDownEvent) => {
@@ -958,18 +959,12 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
     }
   }, [ctx.isVisible, handleClose])
 
-  const [footerWidth, setFooterWidth] = useState(0)
+  const [isCompactFooter, setIsCompactFooter] = useState(false)
   const [measuredChromeHeight, setMeasuredChromeHeight] = useState<number | null>(null)
   const [measuredEmptyStateHeight, setMeasuredEmptyStateHeight] = useState(0)
 
   useLayoutEffect(() => {
-    if (!isPanelPresent) {
-      setFooterWidth(0)
-      setMeasuredChromeHeight(null)
-      return
-    }
-    if (!footerRef.current || !bodyRef.current) {
-      setFooterWidth(0)
+    if (!isPanelPresent || !footerRef.current || !bodyRef.current) {
       setMeasuredChromeHeight(null)
       return
     }
@@ -977,9 +972,10 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
     const footerElement = footerRef.current
     const bodyElement = bodyRef.current
     const updateFooterMetrics = () => {
-      setFooterWidth(footerElement.clientWidth)
+      const width = footerElement.clientWidth
+      setIsCompactFooter(width > 0 && width <= 620)
       const nextChromeHeight =
-        footerElement.clientHeight > 0
+        (fill || ctx.readOnly) && footerElement.clientHeight > 0
           ? footerElement.clientHeight +
             (readOnlyHeaderRef.current?.clientHeight ?? 0) +
             getQuickPanelBodyVerticalSpace(getComputedStyle(bodyElement))
@@ -996,7 +992,7 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
     if (readOnlyHeaderRef.current) resizeObserver.observe(readOnlyHeaderRef.current)
 
     return () => resizeObserver.disconnect()
-  }, [ctx.readOnly, footerActions.length, isPanelPresent])
+  }, [ctx.readOnly, fill, footerActions.length, isPanelPresent])
 
   // Fill (home placement) measures the available height above the input against the dock layer.
   // Docked composers keep the original fixed height and skip this cap.
@@ -1078,7 +1074,23 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
   // Home/fill constrains the body only when content overflows and the list shrinks.
   const constrainBody = fillEffective && !collapsed && ctx.isVisible && listHeight < listContentHeight
 
-  const estimateSize = useCallback(() => ITEM_HEIGHT, [])
+  const initialRect = useMemo(() => ({ width: 0, height: listHeight }), [listHeight])
+  const scrollerStyle = useMemo<React.CSSProperties>(
+    () => ({ pointerEvents: ctx.isVisible && isMouseOver ? 'auto' : 'none' }),
+    [ctx.isVisible, isMouseOver]
+  )
+  const onItemAction = useLatest(handleItemAction)
+  const focusFooterAction = useCallback(
+    (item: QuickPanelFooterAction) => setActiveIndex(list.length + footerActions.indexOf(item)),
+    [footerActions, list.length]
+  )
+  const selectFooterAction = useCallback(
+    (item: QuickPanelFooterAction) => {
+      focusFooterAction(item)
+      onItemAction.current(item, 'click', true)
+    },
+    [focusFooterAction, onItemAction]
+  )
 
   const handlePanelMouseMove = useCallback(() => {
     scrollTriggerRef.current = 'initial'
@@ -1108,11 +1120,11 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
           readOnly={ctx.readOnly}
           reserveIconSlot
           selected={!ctx.readOnly && item.isSelected}
-          onSelect={() => handleItemAction(item, 'click')}
+          onSelect={() => onItemAction.current(item, 'click')}
         />
       )
     },
-    [activeIndex, ctx.readOnly, handleItemAction, isKeyboardNavigating, isMouseOver]
+    [activeIndex, ctx.readOnly, onItemAction, isKeyboardNavigating, isMouseOver]
   )
 
   return (
@@ -1121,9 +1133,6 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
       style={{ maxHeight: panelMaxHeight }}
       className={classNames(
         '-top-1 -translate-y-full absolute right-2 left-2 flex origin-bottom flex-col justify-end',
-        ctx.isVisible
-          ? 'transition-[max-height] duration-200 ease-in-out motion-reduce:transition-none'
-          : 'transition-none',
         ctx.isVisible ? 'overflow-visible' : 'overflow-hidden',
         ctx.isVisible && 'visible',
         ctx.isVisible ? 'pointer-events-auto' : 'pointer-events-none'
@@ -1154,49 +1163,54 @@ export const QuickPanelView: React.FC<Props> = ({ inputAdapter }) => {
         ) : null}
         {collapsed ? (
           <div ref={emptyStateRef} className="p-4 text-center text-[13px] text-muted-foreground">
-            {t('settings.quickPanel.noResult', 'No results')}
+            {ctx.isLoading ? (
+              <span role="status" className="flex items-center justify-center gap-1.5">
+                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                {t('common.loading', 'Loading...')}
+              </span>
+            ) : (
+              t('settings.quickPanel.noResult', 'No results')
+            )}
           </div>
         ) : null}
         {!collapsed ? (
           <div className="relative shrink-0" data-testid="quick-panel-list-region" style={{ height: listHeight }}>
+            {/* The closed viewport measures zero. Seed the fixed-height rows on open
+                so they render before the first resize notification. */}
             <DynamicVirtualList
               ref={listRef}
               list={list}
               size={listHeight}
+              enabled={listHeight > 0}
+              initialRect={initialRect}
+              itemContainerStyle={ITEM_STYLE}
               estimateSize={estimateSize}
               paddingStart={QUICK_PANEL_LIST_PADDING}
               paddingEnd={QUICK_PANEL_LIST_PADDING}
               scrollPaddingStart={QUICK_PANEL_LIST_PADDING}
               scrollPaddingEnd={QUICK_PANEL_LIST_PADDING}
               overscan={5}
-              scrollerStyle={{
-                pointerEvents: ctx.isVisible && isMouseOver ? 'auto' : 'none'
-              }}>
+              scrollerStyle={scrollerStyle}>
               {rowRenderer}
             </DynamicVirtualList>
           </div>
         ) : null}
         {!ctx.readOnly || footerActions.length > 0 ? (
-          <QuickPanelFooter
+          <MemoizedQuickPanelFooter
             actions={footerActions}
             activeActionId={footerActions[activeIndex - list.length]?.id}
-            compact={footerWidth > 0 && footerWidth <= 620}
+            compact={isCompactFooter}
             containerRef={footerRef}
             title={ctx.footerTitle ?? (ctx.readOnly ? undefined : ctx.title)}
             assistiveKey={ASSISTIVE_KEY}
             assistiveKeyActive={isAssistiveKeyPressed}
             showPageHint
             confirmLabel={ctx.multiple ? t('settings.quickPanel.multiple') : undefined}
-            onAction={(footerAction: QuickPanelFooterAction) => {
-              setActiveIndex(list.length + footerActions.indexOf(footerAction))
-              handleItemAction(footerAction, 'click', true)
-            }}
-            onActionFocus={(footerAction: QuickPanelFooterAction) => {
-              setActiveIndex(list.length + footerActions.indexOf(footerAction))
-            }}
+            onAction={selectFooterAction}
+            onActionFocus={focusFooterAction}
           />
         ) : null}
       </div>
     </div>
   )
-}
+})
