@@ -74,6 +74,8 @@ describe('package directory', () => {
 
   it.each([
     ['import fs from "node:fs"; export default fs', 'Unexpected external import'],
+    ['import { act } from "react"; export default act', 'Missing host export'],
+    ['import { captureOwnerStack } from "react"; export default captureOwnerStack', 'Missing host export'],
     ['import { absent } from "react"; export default absent', 'Missing host export'],
     ['import { absent } from "@cherrystudio/ui"; export default absent', 'Missing host export'],
     ['export default import("./lazy.mjs")', 'Unexpected dynamic import'],
