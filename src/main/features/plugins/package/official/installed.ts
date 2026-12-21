@@ -1,12 +1,50 @@
-import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { application } from '@application'
+import { loggerService } from '@logger'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 
 import { validatePluginName } from '../containment'
 import { maxTarballBytes } from './archive'
 import type { OfficialPayload } from './OfficialPluginClient'
+
+const logger = loggerService.withContext('OfficialPluginStorage')
+const stagePrefix = '.stage-'
+const staleStageAgeMs = 24 * 60 * 60 * 1000
+
+/** A killed installer cannot run its finally block. Only reclaim the layout created by stagePayload. */
+export async function cleanupStaleStages() {
+  const root = application.getPath('feature.plugins.packages')
+  const cutoff = Date.now() - staleStageAgeMs
+  const entries = await readdir(root, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') logger.warn('Cannot inspect plugin staging directories', { error })
+    return []
+  })
+  for (const entry of entries) {
+    if (
+      !entry.isDirectory() ||
+      !entry.name.startsWith(stagePrefix) ||
+      !/^[a-z0-9]{6}$/i.test(entry.name.slice(stagePrefix.length))
+    )
+      continue
+    const dir = join(root, entry.name)
+    try {
+      const stat = await lstat(dir)
+      if (!stat.isDirectory() || stat.mtimeMs >= cutoff) continue
+      const files = await readdir(dir)
+      if (files.length === 1 && files[0] === 'package.tgz') {
+        const file = join(dir, files[0])
+        const payload = await lstat(file)
+        if (!payload.isFile() || payload.mtimeMs >= cutoff) continue
+        await unlink(file)
+      } else if (files.length) continue
+      await rmdir(dir)
+    } catch (error) {
+      logger.warn('Cannot remove stale plugin staging directory', { error })
+    }
+  }
+}
 
 export function officialRoot(id: string) {
   if (!id.startsWith('cherry.') || !validatePluginName(id)) throw new Error('Invalid official identity')
@@ -50,7 +88,7 @@ export async function stagePayload(id: string, digest: string, bytes: Uint8Array
     return dir
   }
   // Keep partial writes on the same volume but outside the identity directory across crashes.
-  const temp = await mkdtemp(join(dirname(root), '.stage-'))
+  const temp = await mkdtemp(join(dirname(root), stagePrefix))
   try {
     await writeFile(join(temp, 'package.tgz'), bytes, { mode: 0o600 })
     await rename(temp, dir)

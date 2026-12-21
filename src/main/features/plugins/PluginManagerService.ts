@@ -51,7 +51,7 @@ import {
   isPathWithinAnyRoot,
   type PackageDigest
 } from './package/containment'
-import { readPayload, stagePayload } from './package/official/installed'
+import { cleanupStaleStages, readPayload, stagePayload } from './package/official/installed'
 import type { DownloadOptions, OfficialPluginClient, VerifiedPackage } from './package/official/OfficialPluginClient'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
 import { type FetchedPluginSource, fetchPluginArchiveBuffer, fetchPluginSource } from './package/sourceFetcher'
@@ -409,6 +409,7 @@ export class PluginManagerService extends BaseService {
   }
 
   protected async onReady(): Promise<void> {
+    await cleanupStaleStages()
     await this.recoverPendingUninstalls()
     if (this.official)
       await this.refreshOfficialCatalog().catch(() => logger.warn('Official catalog refresh unavailable'))

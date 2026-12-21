@@ -326,6 +326,42 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(fs.readFileSync(path.join(dir, 'package.tgz'))).toEqual(bytes)
   })
 
+  it('reclaims abandoned official staging directories on startup without touching other packages', async () => {
+    const root = application.getPath('feature.plugins.packages')
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000)
+    const stage = (name: string, files: string[]) => {
+      const dir = path.join(root, name)
+      fs.mkdirSync(dir, { recursive: true })
+      for (const file of files) {
+        writeFile(dir, file, 'partial')
+        fs.utimesSync(path.join(dir, file), old, old)
+      }
+      fs.utimesSync(dir, old, old)
+      return dir
+    }
+    const empty = stage('.stage-1AbCdE', [])
+    const interrupted = stage('.stage-Z9xY20', ['package.tgz'])
+    const occupied = stage('.stage-Ff24ox', ['other', 'package.tgz'])
+    const unrelated = stage('.stage-unrelated', ['package.tgz'])
+    const installed = stage('cherry.github', ['package.tgz'])
+    const writing = stage('.stage-ABc123', ['package.tgz'])
+    fs.appendFileSync(path.join(writing, 'package.tgz'), ' data')
+    const fresh = fs.mkdtempSync(path.join(root, '.stage-'))
+
+    await manager._doInit()
+    try {
+      expect(fs.existsSync(empty)).toBe(false)
+      expect(fs.existsSync(interrupted)).toBe(false)
+      expect(fs.existsSync(fresh)).toBe(true)
+      for (const dir of [occupied, unrelated, installed, writing]) {
+        expect(fs.existsSync(path.join(dir, 'package.tgz'))).toBe(true)
+      }
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+    }
+  })
+
   it('can retry after a crash leaves an unfinished archive before rename', async () => {
     const { id, confirm } = await officialInstall()
     const root = application.getPath('feature.plugins.packages', id)
