@@ -105,7 +105,7 @@ it('keeps the full window and used count when the output reservation changes', a
     })
     const smaller = normalizeContextUsage(reading, 262144, 8192)
     expect(smaller).toMatchObject({ contextWindow: 262144, used: { tokens: 34087 }, free: { tokens: 186865 } })
-    if (result.status === 'confirmed') expect(smaller.revision).not.toBe(result.value.revision)
+    expect(smaller.revision).not.toBe(normalizeContextUsage(reading, 262144, 32000).revision)
     expect(normalizeContextUsage({ ...reading, totalTokens: 250000 }, 262144, 32000).free?.tokens).toBe(0)
   } finally {
     await test.close()

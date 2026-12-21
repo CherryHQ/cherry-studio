@@ -53,14 +53,6 @@ export interface CompactionAnchorData {
   foldedCount?: number
 }
 
-// Provider messages can contain request bodies and credentials. Only expose fixed categories.
-export function compactionFailureReason(error: unknown): NonNullable<CompactionAnchorData['reason']> {
-  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
-  if (/\b429\b|rate.limit/i.test(message)) return 'rate-limited'
-  if (/\b404\b|model_not_found/i.test(message)) return 'model-unavailable'
-  return 'summary-failed'
-}
-
 /**
  * How a compaction path reports progress to the UI. Supplied by the stream
  * manager (the only layer that can reach the turn's chunk sink) and invoked by

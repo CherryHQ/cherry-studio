@@ -47,10 +47,11 @@ import { omitCompactedAnthropicThinking, usesAnthropicMessagesSdk } from '@main/
 import { resolveModelTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
 import { estimateModelMessagesSync } from '@main/ai/tokens/footprint'
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
+import { compactionFailureReason } from '@main/ai/utils/compactionFailureReason'
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { isAbortError } from '@main/utils/error'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
-import { compactionAnchorChunkId, compactionFailureReason } from '@shared/ai/compaction'
+import { compactionAnchorChunkId } from '@shared/ai/compaction'
 
 import type { RequestFeature } from '../feature'
 import { createOverflowRecoveryMiddleware } from './contextOverflowRecovery'

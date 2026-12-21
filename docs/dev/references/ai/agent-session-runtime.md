@@ -139,8 +139,9 @@ whether they are reported or estimated. Partial breakdowns are not rescaled to m
 and deferred resources do not occupy current context. Unknown reserves or free capacity stay
 absent. Context reads neither submit input nor add billable usage records.
 
-For Claude Code gateway sessions, the host answers `/context` from the same reading as the
-composer and status pane. Used tokens are divided by the full model window. Free space
+When a confirmed Claude Code reading includes the model window, the host answers `/context`
+from the same reading as the composer and status pane. Otherwise the native CLI handles
+the command. Used tokens are divided by the full model window. Free space
 subtracts used tokens, the pinned output reservation and the SDK compaction buffer, with a
 minimum of zero. Free space does not predict when compaction will start.
 
