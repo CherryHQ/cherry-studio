@@ -104,11 +104,38 @@ export async function startNewAgentTask(page: Page, name: string): Promise<void>
   await expect(page.locator('[data-ui~="chat.message"]:visible')).toHaveCount(0, { timeout: 30_000 })
 }
 
-export async function openAgentPane(page: Page, name: 'Files' | 'Session details'): Promise<void> {
+export async function openAgentPane(page: Page, name: 'Session details'): Promise<void> {
   const toggle = page.locator('[data-ui~="agent.view"]:visible').getByRole('button', { name, exact: true })
-  const expandedAttribute = name === 'Files' ? 'aria-pressed' : 'aria-expanded'
-  if ((await toggle.getAttribute(expandedAttribute)) !== 'true') await toggle.click()
-  await expect(toggle).toHaveAttribute(expandedAttribute, 'true')
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+}
+
+export async function openAgentFiles(page: Page): Promise<Locator> {
+  const view = page.locator('[data-ui~="agent.view"]:visible')
+  const toggle = view.getByTestId('agent-workbench-toggle')
+  const pane = view.locator('[data-right-pane]')
+  const header = pane.getByTestId('agent-resource-header')
+  const files = header.getByRole('tab', { name: 'Files', exact: true })
+  const pin = view.getByTestId('workbench-pin-files')
+  if (!(await files.isVisible()) && (await pin.isVisible()) && (await pin.getAttribute('aria-pressed')) === 'false') {
+    await pin.click()
+  } else {
+    if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+    await expect(header).toBeVisible({ timeout: 20_000 })
+    if (await files.isVisible()) {
+      if ((await files.getAttribute('aria-selected')) !== 'true') await files.click()
+    } else {
+      const tile = pane.getByTestId('workbench-tool-tile-files')
+      const plus = header.getByTestId('agent-resources-plus')
+      if (!(await tile.isVisible()) && (await plus.isVisible())) await plus.click()
+      await tile.click()
+    }
+  }
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(pane).toHaveAttribute('data-right-pane-mode', 'docked')
+  await expect(header).toBeVisible()
+  await expect(files).toHaveAttribute('aria-selected', 'true')
+  return pane
 }
 
 export async function createAgent(

@@ -11,6 +11,18 @@ const KNOWLEDGE_RECALL_PROMPT =
   /What is the regression knowledge answer\? Include the exact marker|文档中的公开测试标记是什么？请原样回答这个虚构标记，并引用来源文件。/
 const NOTE_RECALL_PROMPT = 'What is the observatory access code? Search the attached knowledge base and cite the note.'
 const NEWS_SEARCH_PROMPT = 'Use web_search to find the latest Cedar Harbor bulletin'
+const MP124_ARTIFACT_PROMPT = 'MP124_HTML_ARTIFACT'
+/** MP-124 asserts that the artifact's external-open button hands exactly this document to the OS. */
+export const MP124_ARTIFACT_HTML = `<!doctype html>
+<html>
+  <head>
+    <title>MP-124 pier notice</title>
+  </head>
+  <body>
+    <h1>MP-124 pier notice</h1>
+    <p>The east pier has reopened to pedestrians.</p>
+  </body>
+</html>`
 const TOOL_SETTINGS_PROMPT = 'Call web_search exactly once with the query "Cherry Studio Electron GitHub".'
 const STEER_PROMPT = 'MP144 steer now: acknowledge MP144_STEER_ACK in this turn before finishing the original task.'
 const FILE_PROCESSING_PROMPT =
@@ -271,6 +283,7 @@ function modelResponse(request: ChatCompletionRequest): FixtureResponse {
     /Convert "(orchid-[a-z0-9-]+)" to uppercase\.\s+Append the literal suffix -EDITED to your answer\.$/
   )
   if (uppercase) return { content: `${uppercase[1].toUpperCase()}-EDITED` }
+  if (prompt.includes(MP124_ARTIFACT_PROMPT)) return { content: `\`\`\`html\n${MP124_ARTIFACT_HTML}\n\`\`\`` }
   if (prompt.includes('Read the attached MCP resource and reply with its project verification code only.')) {
     const code = output.match(/Verification code: (IRIS-[a-z0-9-]+)/)?.[1]
     if (code) return { content: code }
@@ -414,7 +427,7 @@ export function addModelFixtures(mock: LLMock): void {
           prompt.includes(NEWS_SEARCH_PROMPT) ||
           prompt.startsWith(TOOL_SETTINGS_PROMPT) ||
           prompt.includes(FILE_PROCESSING_PROMPT) ||
-          /CLAUDE_AGENT_RUNTIME_PASS|MP19_RECEIVED|MP144_(?:QUEUE_ACK|EDIT_ACK|STEER_ACK)|skill-sample|cherry-regression-fixture|Validation label field from its fixture catalog|Convert "orchid-|Read the attached MCP resource and reply with its project verification code only|这份 PDF 第二页的关键字是什么|图片里写的 OCR 关键字是什么|你是测试助手，回答简短|Quote the full label and numeric code in the newly attached image|总结这个文件，请保留项目的英文名称|这是一条不带附件的新消息|图里写了什么|Use web search to find the latest Cherry Studio release as of|Discover web_fetch with tool_search if necessary|Web search is now disabled|Without using web search or citing earlier sources|Call the everything MCP server get-sum tool with a=31415 and b=27182/.test(
+          /CLAUDE_AGENT_RUNTIME_PASS|MP19_RECEIVED|MP144_(?:QUEUE_ACK|EDIT_ACK|STEER_ACK)|MP124_HTML_ARTIFACT|skill-sample|cherry-regression-fixture|Validation label field from its fixture catalog|Convert "orchid-|Read the attached MCP resource and reply with its project verification code only|这份 PDF 第二页的关键字是什么|图片里写的 OCR 关键字是什么|你是测试助手，回答简短|Quote the full label and numeric code in the newly attached image|总结这个文件，请保留项目的英文名称|这是一条不带附件的新消息|图里写了什么|Use web search to find the latest Cherry Studio release as of|Discover web_fetch with tool_search if necessary|Web search is now disabled|Without using web search or citing earlier sources|Call the everything MCP server get-sum tool with a=31415 and b=27182/.test(
             prompt
           ) ||
           prompt === 'Reply with the single word OK.' ||

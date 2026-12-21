@@ -105,7 +105,7 @@ export async function documentAttachments(app: RegressionApp, page: Page, testIn
     // Since #27155 the compact composer trigger shows only the model name; the full
     // "model | provider" label lives in the trigger's title attribute.
     await expect(
-      page.getByRole('button', { name: 'Selected models', exact: true }).locator('span[title]').first(),
+      chat.getByRole('button', { name: 'Selected models', exact: true }),
       'MP-31 must use the real provider'
     ).toHaveAttribute('title', /MP-31 real provider/)
     const composer = chat.locator('[data-ui~="chat.composer"]')
