@@ -32,6 +32,7 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import type { PrepareOfficialPlugin } from '../package/official/OfficialActivation'
+import { prepareOfficialServer } from '../package/official/runtime'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
 import { officialFixture } from './officialFixture'
@@ -231,6 +232,68 @@ describe('PluginManagerService (SQLite integration)', () => {
     const confirm = () => manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
     return { ...fixture, preview, confirm }
   }
+
+  it('loads the signed server only after enable and publishes the same generation on every retry', async () => {
+    const fixture = await officialFixture({
+      server: `
+      import { defineServerPlugin, defineProvider } from '@cherrystudio/plugin-sdk/server'
+      export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx){
+        ctx.registerProvider(defineProvider('fixture.paths'), {id:'repo', root:ctx.paths.userAssets})
+      } })
+    `
+    })
+    const { id } = fixture
+    manager.configureOfficialPlugins(fixture.client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    const provider = () => registry.getProvider(defineProvider('fixture.paths'), 'repo', id)
+    expect(provider()).toBeUndefined()
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'active')
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    writeFile(workspace, 'work.txt', 'keep')
+    for (const generation of [1, 2]) {
+      expect(await manager.setEnabled(id, true)).toMatchObject({ runtimeState: 'active', generation })
+      expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation })
+      expect(provider()).toEqual({ id: 'repo', root: application.getPath('feature.plugins.user_assets.repos') })
+      if (generation === 2) {
+        writeFile(data, 'workspaces/disposable.txt', 'discard')
+        await manager.clearData(id)
+        expect(fs.readFileSync(path.join(workspace, 'work.txt'), 'utf8')).toBe('keep')
+        expect(fs.existsSync(path.join(data, 'workspaces/disposable.txt'))).toBe(false)
+        expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation: 3 })
+      }
+      await manager.setEnabled(id, false)
+      expect(provider()).toBeUndefined()
+    }
+    await manager.clearData(id)
+    expect(fs.readFileSync(path.join(workspace, 'work.txt'), 'utf8')).toBe('keep')
+  })
+
+  it.each([
+    {
+      reason: 'a different plugin ID',
+      server: `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({id:'cherry.other', version:'1.0.0'})`
+    },
+    {
+      reason: 'a copy without host SDK identity',
+      server: `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        const plugin = defineServerPlugin({id:'cherry.github', version:'1.0.0'})
+        export default { ...plugin }`
+    }
+  ])('rejects a signed entry with $reason before registration', async ({ server }) => {
+    const fixture = await officialFixture({ server })
+    const { id } = fixture
+    manager.configureOfficialPlugins(fixture.client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    await expect(manager.setEnabled(id, true)).rejects.toThrow('Unexpected server identity')
+    expect(registry.getRuntime('cherry.other').runtimeState).toBe('dormant')
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+  })
 
   it('binds official consent to one sender, access digest and commit, preserving repositories on uninstall', async () => {
     const { id, preview, confirm, assets: downloads, releases } = await officialInstall()
@@ -507,7 +570,7 @@ describe('PluginManagerService (SQLite integration)', () => {
 
   it('waits for all official registration drains before reporting a failed shutdown', async () => {
     const other = 'cherry.other'
-    const { client, id } = await officialFixture(other)
+    const { client, id } = await officialFixture(undefined, other)
     const draining = createDeferred<void>()
     const started = createDeferred<void>()
     manager.configureOfficialPlugins(client(), async (pkg) => ({
