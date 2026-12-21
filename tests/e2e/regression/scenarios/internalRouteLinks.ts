@@ -77,8 +77,8 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
       description:
         'Live tool execution: the mock model does not call the real assistant `navigate` tool, so the "Navigate link ' +
         'created" output is replayed from a seeded message instead of being produced by the MCP server in this run. ' +
-        "The /settings/scheduled-tasks/<id>?source=chat link keeps its taskId through the route redirect; the route's " +
-        'validateSearch drops the extra source parameter, which is product behaviour and not asserted here.'
+        'The /settings/scheduled-tasks/<id>?source=chat link keeps its taskId and source parameter through the route redirect; ' +
+        'the redirect to /app/scheduled-tasks preserves both query parameters, recorded as observed behaviour.'
     }
   )
   const server = await startMockChatServer()
@@ -312,10 +312,10 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
     await attachScreenshot('MP-180 navigate tool cards show readable labels')
 
     // Step 3: every control still navigates to its target; the task query survives the route redirect.
-    const expectTaskPage = async () => {
+    const expectTaskPage = async (extraParams: Record<string, string> = {}) => {
       await expect
         .poll(() => readActiveRoute(page))
-        .toEqual({ pathname: '/app/scheduled-tasks', params: { taskId: createdTaskId } })
+        .toEqual({ pathname: '/app/scheduled-tasks', params: { taskId: createdTaskId, ...extraParams } })
       await expect(page.getByRole('heading', { name: taskName, exact: true })).toBeVisible()
       await expect(page.getByText('The task or conversation is unavailable.', { exact: false })).toHaveCount(0)
       await trackOpenedTabs()
@@ -327,7 +327,7 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
     }
 
     await replyMessage.getByRole('button', { name: taskDetailsButton, exact: true }).click()
-    await expectTaskPage()
+    await expectTaskPage({ source: 'chat' })
     await expect(chat).toBeHidden()
     await attachScreenshot('MP-180 authored link opens the task details')
     await returnToChat()
