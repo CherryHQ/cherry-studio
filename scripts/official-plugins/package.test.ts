@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import type * as Fs from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
@@ -39,6 +39,74 @@ function fixture() {
 }
 
 describe('package directory', () => {
+  it.each(['.', 'releases', 'nested/releases'])('rejects output inside the build at %s before writing', (suffix) => {
+    const { build } = fixture()
+    const output = join(build, suffix)
+    expect(() => packageDirectory(build, output)).toThrow('Output directory must be outside the build directory')
+    expect(readdirSync(build).sort()).toEqual(['com.cherryai.studio', 'plugin.json'])
+  })
+
+  it.each([false, true])('rejects nested output through a directory alias (existing=%s)', (existing) => {
+    const { build, out } = fixture()
+    symlinkSync(build, out, 'junction')
+    if (existing) mkdirSync(join(build, 'releases'))
+    expect(() => packageDirectory(build, join(out, 'releases'))).toThrow(
+      'Output directory must be outside the build directory'
+    )
+    expect(readdirSync(build).sort()).toEqual(
+      existing ? ['com.cherryai.studio', 'plugin.json', 'releases'] : ['com.cherryai.studio', 'plugin.json']
+    )
+  })
+
+  it('packages consecutive versions to a separate sibling directory without changing earlier releases', () => {
+    const { build } = fixture()
+    const out = build + '-releases'
+    const first = packageDirectory(build, out)
+    const firstBytes = readFileSync(first.path)
+    const manifestPath = join(build, 'plugin.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, version: '1.0.1' }))
+    const second = packageDirectory(build, out)
+    expect(verifyPackage(first.path).fileName).toBe('cherry.github-1.0.0.cherry')
+    expect(verifyPackage(second.path).fileName).toBe('cherry.github-1.0.1.cherry')
+    expect(readFileSync(first.path)).toEqual(firstBytes)
+    expect(readdirSync(out).sort()).toEqual(['cherry.github-1.0.0.cherry', 'cherry.github-1.0.1.cherry'])
+  })
+
+  it('accepts an output alias pointing outside the build tree', () => {
+    const { build, out } = fixture()
+    mkdirSync(out)
+    const alias = out + '-alias'
+    symlinkSync(out, alias, 'junction')
+    const packed = packageDirectory(build, join(alias, 'releases'))
+    expect(verifyPackage(packed.path).fileName).toBe('cherry.github-1.0.0.cherry')
+    expect(existsSync(join(out, 'releases/cherry.github-1.0.0.cherry'))).toBe(true)
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- This fixture needs POSIX link resolution before '..'.
+  it.skipIf(process.platform === 'win32')(
+    'rejects output whose lexical parent traversal changes its destination',
+    () => {
+      const { build, out } = fixture()
+      mkdirSync(join(out, 'deep'), { recursive: true })
+      mkdirSync(join(out, 'build'))
+      mkdirSync(join(build, 'releases'))
+      const link = build + '-link'
+      symlinkSync(join(out, 'deep'), link, 'junction')
+      expect(() => packageDirectory(build, link + '/../build/releases')).toThrow('without ambiguous links')
+      expect(readdirSync(join(build, 'releases'))).toEqual([])
+      expect(existsSync(join(out, 'build/releases'))).toBe(false)
+    }
+  )
+
+  it('returns the caller-relative release path for a separate output directory', () => {
+    const { build, out } = fixture()
+    const output = relative(process.cwd(), out)
+    const packed = packageDirectory(build, output)
+    expect(packed.path).toBe(join(output, 'cherry.github-1.0.0.cherry'))
+    expect(verifyPackage(packed.path).sha256).toBe(packed.sha256)
+  })
+
   it('returns a verified inventory, preserves existing releases and rejects a changed digest', () => {
     const { build, out, root } = fixture()
     const packed = packageDirectory(build + '/.', out)

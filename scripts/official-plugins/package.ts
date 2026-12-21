@@ -12,7 +12,7 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import {
   inspectOfficialArchive,
@@ -42,6 +42,17 @@ function readRegularFile(path: string, limit: number) {
   }
 }
 
+function resolveOutputDirectory(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    const parent = dirname(path)
+    if (parent === path) throw error
+    return join(resolveOutputDirectory(parent), basename(path))
+  }
+}
+
 /** Read a completed, local build tree. Downloaded packages go directly to the byte verifier. */
 export function packageDirectory(root: string, output: string) {
   const files = new Map<string, Buffer>()
@@ -65,17 +76,23 @@ export function packageDirectory(root: string, output: string) {
   const build = resolve(root)
   if (realpathSync.native(root) !== realpathSync.native(build))
     throw new Error('Expected a package directory without links')
+  const outputDirectory = resolveOutputDirectory(output)
+  if (outputDirectory !== resolveOutputDirectory(resolve(output)))
+    throw new Error('Expected an output directory without ambiguous links')
+  const outputPath = relative(realpathSync.native(build), outputDirectory)
+  if (outputPath === '' || (outputPath !== '..' && !outputPath.startsWith('..' + sep) && !isAbsolute(outputPath)))
+    throw new Error('Output directory must be outside the build directory')
   visit(build, '', 0)
   const packed = packOfficialArchive(files)
   const inspected = inspectOfficialArchive(packed.bytes, { sha256: packed.sha256 })
-  mkdirSync(output, { recursive: true })
+  mkdirSync(outputDirectory, { recursive: true })
   const path = join(output, inspected.fileName)
-  const staging = mkdtempSync(join(output, '.pack-'))
+  const staging = mkdtempSync(join(outputDirectory, '.pack-'))
   try {
     const temporary = join(staging, 'payload')
     writeFileSync(temporary, packed.bytes, { flag: 'wx' })
     // Publish only complete bytes. Unlike rename, link fails if another packer won the same name.
-    linkSync(temporary, path)
+    linkSync(temporary, join(outputDirectory, inspected.fileName))
   } finally {
     rmSync(staging, { recursive: true, force: true })
   }
