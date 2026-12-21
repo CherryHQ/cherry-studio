@@ -4,12 +4,7 @@ const gap = z.enum(['none', 'xs', 'sm', 'md', 'lg'])
 const options = z.array(z.string()).min(1)
 const textTone = z.enum(['default', 'muted', 'info', 'success', 'warning', 'error'])
 const field = {
-  name: z
-    .string()
-    .min(1)
-    .describe(
-      'Field name; a Button message references the value as {name}. Declared in state, the field edits that value.'
-    ),
+  name: z.string().min(1).describe('Field name; a Button message references the value as {name}.'),
   label: z.string().optional(),
   required: z.boolean().optional()
 }
@@ -318,8 +313,7 @@ export const genUiCatalog = {
   Slider: {
     group: 'input',
     container: false,
-    description:
-      'Pick a number by dragging. Declare its name in state so text and numbers recompute as the user drags.',
+    description: 'Drag to pick a number.',
     props: z.strictObject({
       ...field,
       min: z.number(),
@@ -332,11 +326,10 @@ export const genUiCatalog = {
     group: 'input',
     container: false,
     description:
-      'With `set`, clicking updates state in place: each state name gets its expression, all computed from the ' +
-      'state before the click, such as {"step": "step + 1"}. With `message`, clicking sends it as a chat ' +
-      "message from the user, with each {name} replaced by that field's value. The click may come several turns " +
-      'later, so the message must make sense on its own: name what is chosen or asked instead of writing just ' +
-      "'this one' or 'confirm'. Disabled until every required field is filled.",
+      'Clicking applies `set` to state and sends `message`, if any, as a chat message from the user, with each ' +
+      "{name} replaced by that field's value. The click may come several turns later, so the message must make " +
+      "sense on its own: name what is chosen or asked instead of writing just 'this one' or 'confirm'. Disabled " +
+      'until every required field is filled.',
     props: z.strictObject({
       label: z.string(),
       set: z.record(z.string(), z.string()).optional(),

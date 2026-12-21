@@ -23,7 +23,8 @@ export interface GenUiInput {
   elements: GenUiInputElement[]
 }
 
-// PROTOTYPE: with state declared, any number may be written as "{expression}" instead.
+// PROTOTYPE: with state declared, these numbers may be written as "{expression}" instead.
+const LOOSE_NUMBERS: Readonly<Record<string, readonly string[]>> = { Progress: ['value'], Chart: ['series'] }
 const numberExpression = z.string().regex(/^\{[^{}]+\}$/)
 
 function loosenNumbers(schema: z.ZodType): z.ZodType {
@@ -46,22 +47,19 @@ function loosenNumbers(schema: z.ZodType): z.ZodType {
 }
 
 // Defaults stay out of the written schema, so the stored input is exactly what the model sent.
-function writtenProps(props: z.ZodObject): z.ZodObject {
-  const shape = Object.entries(props.shape).map(([key, schema]) => [
-    key,
-    loosenNumbers(schema instanceof z.ZodDefault ? (schema.unwrap() as z.ZodType).optional() : schema)
-  ])
+function writtenProps(type: string, props: z.ZodObject): z.ZodObject {
+  const shape = Object.entries(props.shape).map(([key, schema]) => {
+    const written = schema instanceof z.ZodDefault ? (schema.unwrap() as z.ZodType).optional() : schema
+    return [key, LOOSE_NUMBERS[type]?.includes(key) ? loosenNumbers(written as z.ZodType) : written]
+  })
   return z.strictObject(Object.fromEntries(shape))
 }
 
-const when = z
-  .string()
-  .min(1)
-  .optional()
-  .describe('Expression over state; the element and its children show only while it is true.')
+// Explained once in `state`: a description here would repeat in every component's schema.
+const when = z.string().optional()
 
 function writtenElement(type: string, { container, description, props }: GenUiComponentDefinition) {
-  const shape = { id: z.string().min(1), type: z.literal(type), when, props: writtenProps(props) }
+  const shape = { id: z.string().min(1), type: z.literal(type), when, props: writtenProps(type, props) }
   const children = z.array(z.string()).optional().describe('IDs of child elements, in display order.')
   return z.strictObject(container ? { ...shape, children } : shape).describe(`${type}: ${description}`)
 }
@@ -80,8 +78,9 @@ export const genUiInputSchema = z.strictObject({
     .record(z.string(), z.unknown())
     .optional()
     .describe(
-      'Initial values of local UI state, written before elements. Declaring it lets elements use `when`, ' +
-        '{expression} in any string or number prop, and Button `set`, so the UI responds without a new message.'
+      'Local UI state: names and initial values, written before elements. With it, any element may take `when` ' +
+        '(shown only while that expression is true), string props may embed {expression}, a Button `set` maps ' +
+        'state names to expressions applied on click, and a field named after a state value edits it.'
     ),
   elements: z
     .array(genUiElementSchema)

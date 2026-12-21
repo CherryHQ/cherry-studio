@@ -21,16 +21,11 @@ export const GEN_UI_TOOL_DESCRIPTION =
   "its own. After the call, do not repeat the UI's contents in text, and if the UI has Buttons that send a " +
   'message, end your turn.\n\n' +
   // PROTOTYPE (eurfelux/gen-ui-state-prototype): local view state.
-  'Interactive UI: to let the user step through, switch, filter or adjust the UI and see it respond instantly, ' +
-  'without a new message, declare `state` before `elements` with initial values, e.g. {"step":0,"servings":3}. ' +
-  'Expressions are short JavaScript expressions over state names: arithmetic, comparisons, && || !, ?:, ' +
-  'a[i], a.length, a.b, and round(x,digits) floor ceil min max abs sqrt pow fixed(x,digits) sum join. ' +
-  '`when` on any element shows it (with its children) only while its expression is true. Any string prop may ' +
-  'embed {expression}; a prop written entirely as "{expression}" takes the value itself, so numbers such as ' +
-  'Progress value or Chart values can be computed. A Button with `set` updates state on click, e.g. ' +
-  '{"step":"step + 1"}, and needs no message. A field whose name is declared in state edits that value live; ' +
-  'use a Slider for numbers. Put data that varies, such as the text of each step, in state once and index it ' +
-  '({steps[step]}) rather than writing an element for every variant.'
+  'Interactive UI: to let the user step through, switch or adjust the UI and see it respond without a new ' +
+  'message, declare `state`. Expressions are JavaScript over state names: arithmetic, comparisons, && || ! ?:, ' +
+  'a[i], a.length, round(x,d) floor ceil min max abs sqrt pow fixed(x,d) sum join. A Progress value or Chart ' +
+  'value written as "{expression}" is computed. Keep state to small values: long content such as the text of ' +
+  'each step goes in elements shown with `when`, so the UI appears while you write.'
 
 /** Why a subagent's call is denied: its parent agent reads only the subagent's final text, never a drawn UI. */
 export const GEN_UI_SUBAGENT_DENIAL =
