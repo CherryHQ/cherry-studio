@@ -24,7 +24,12 @@ import { collectPersistedOutputPaths } from '@main/ai/messages/persistedOutputRe
 import { collectRetainedContext, type RetainedContext } from '@main/ai/messages/retainedContext'
 import { providerService } from '@main/data/services/ProviderService'
 import { topicNamingService } from '@main/services/TopicNamingService'
-import { compactionAnchorChunkId, type CompactionAnchorData, type CompactionSink } from '@shared/ai/compaction'
+import {
+  compactionAnchorChunkId,
+  compactionFailureReason,
+  type CompactionAnchorData,
+  type CompactionSink
+} from '@shared/ai/compaction'
 import { aiStreamAdmissionReasons, applyApprovalDecisions } from '@shared/ai/transport'
 import type { ContextSettingsOverride } from '@shared/data/types/contextSettings'
 import {
@@ -1079,10 +1084,11 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       settle({ postTokens: this.estimateContext(served, dialect), foldedCount: keepIdx, summary })
       return serve(served)
     } catch (error) {
-      logger.warn('durable compaction failed; serving marker-applied history', { topicId, error })
-      // Un-compacted history served → settle `skipped`, not `done` (no false marker).
+      const reason = compactionFailureReason(error)
+      logger.warn('durable compaction failed; serving marker-applied history', { topicId, reason })
       compactionSink?.(anchorId, {
-        status: 'skipped',
+        status: 'failed',
+        reason,
         phase: 'turn-start',
         startedAt,
         completedAt: new Date().toISOString()
