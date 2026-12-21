@@ -36,7 +36,8 @@ describe('CherryCloudQuotaNotice', () => {
       quotaExhaustedModelIds: [modelId],
       amdActivationRequiredModels: [],
       signInRequiredModels: [],
-      catalogModelIds: [modelId]
+      catalogModelIds: [modelId],
+      gatewayAvailableModelIds: null
     }
     const freePlan = {
       id: crypto.randomUUID(),

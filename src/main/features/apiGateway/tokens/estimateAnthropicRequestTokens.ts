@@ -64,8 +64,7 @@ async function estimateConvertedRequest(
   let caps = ALL_MEDIA
   let resolved: ResolvedGatewayModelAddress | undefined
   try {
-    // Estimates read only stored model metadata, so they skip the Cloud gateway catalog that generation enforces.
-    resolved = await resolveGatewayModelAddress(body.model, internal, { cloudGatewayCatalog: false })
+    resolved = await resolveGatewayModelAddress(body.model, internal)
     dialect = resolveModelTokenDialect(resolved.provider, resolved.model)
     caps = resolveMediaCapabilities(resolved.model)
   } catch (error) {

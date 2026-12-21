@@ -740,7 +740,7 @@ describe('CherryCloudService', () => {
 
       const result = await service['syncEntitledModels']()
 
-      expect(result.gatewayModelIds).toEqual(['cherryai-subscription::guest-model'])
+      expect(result.gatewayAvailableModelIds).toEqual(['cherryai-subscription::guest-model'])
       const [, init] = requestCalls('/v1/gateway/models')[0]
       const headers = new Headers(init.headers)
       const timestamp = headers.get('X-Timestamp')
@@ -1403,7 +1403,7 @@ describe('CherryCloudService', () => {
         'cherryai-subscription::deepseek-go',
         'cherryai-subscription::deepseek-inactive'
       ],
-      gatewayModelIds: ['cherryai-subscription::deepseek-go']
+      gatewayAvailableModelIds: ['cherryai-subscription::deepseek-go']
     })
 
     expect(mocks.modelCreate).toHaveBeenCalledWith([
@@ -1653,7 +1653,7 @@ describe('CherryCloudService', () => {
       amdActivationRequiredModels: [],
       signInRequiredModels: [],
       catalogModelIds: ['cherryai-subscription::deepseek-free'],
-      gatewayModelIds: ['cherryai-subscription::deepseek-free']
+      gatewayAvailableModelIds: ['cherryai-subscription::deepseek-free']
     })
     expect(mocks.modelCreate).not.toHaveBeenCalled()
     expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
@@ -1667,7 +1667,7 @@ describe('CherryCloudService', () => {
 
     await expect(service['syncEntitledModels']()).resolves.toMatchObject({
       entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
-      gatewayModelIds: null
+      gatewayAvailableModelIds: null
     })
     const headers = new Headers(requestCalls('/v1/gateway/models')[0][1].headers)
     expect(headers.get('Authorization')).toMatch(/^Bearer /)
@@ -1693,7 +1693,7 @@ describe('CherryCloudService', () => {
 
       await expect(sync).resolves.toMatchObject({
         entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
-        gatewayModelIds: null
+        gatewayAvailableModelIds: null
       })
     } finally {
       timeout.mockRestore()
@@ -1741,7 +1741,7 @@ describe('CherryCloudService', () => {
 
       await expect(queueBehindSlowRefresh(service, () => service['syncEntitledModels']())).resolves.toMatchObject({
         entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
-        gatewayModelIds: null
+        gatewayAvailableModelIds: null
       })
     })
 
@@ -1759,7 +1759,7 @@ describe('CherryCloudService', () => {
             freshness: 'fresh',
             value: {
               entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
-              gatewayModelIds: null
+              gatewayAvailableModelIds: null
             }
           }
         }
@@ -1820,7 +1820,7 @@ describe('CherryCloudService', () => {
       ],
       signInRequiredModels: [],
       catalogModelIds: ['cherryai-subscription::amd/linked', 'cherryai-subscription::amd/locked'],
-      gatewayModelIds: ['cherryai-subscription::amd/linked', 'cherryai-subscription::amd/locked']
+      gatewayAvailableModelIds: ['cherryai-subscription::amd/linked']
     })
     const created = mocks.modelCreate.mock.calls.flatMap(([rows]) => rows.map((row: any) => row.dto.modelId))
     expect(created).toEqual(['amd/linked'])
@@ -1882,7 +1882,7 @@ describe('CherryCloudService', () => {
       amdActivationRequiredModels: [],
       signInRequiredModels: [],
       catalogModelIds: null,
-      gatewayModelIds: null
+      gatewayAvailableModelIds: null
     })
     expect(mocks.modelCreate).not.toHaveBeenCalled()
     expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
@@ -1928,11 +1928,7 @@ describe('CherryCloudService', () => {
           'cherryai-subscription::deepseek-go',
           'cherryai-subscription::deepseek-inactive'
         ],
-        gatewayModelIds: [
-          'cherryai-subscription::deepseek-free',
-          'cherryai-subscription::deepseek-go',
-          'cherryai-subscription::deepseek-inactive'
-        ]
+        gatewayAvailableModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go']
       })
       expect(mocks.netFetch).toHaveBeenCalledTimes(3)
     } finally {

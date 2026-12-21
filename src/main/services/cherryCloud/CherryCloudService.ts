@@ -1306,9 +1306,12 @@ export class CherryCloudService extends BaseService {
     ]
     const agentModelIds: CherryCloudModelSyncResult['availableModelIds']['agent'] = []
     const generalModelIds: CherryCloudModelSyncResult['availableModelIds']['general'] = []
+    const gatewayIds = new Set(gatewayCatalog?.data.map((model) => model.id))
+    const gatewayAvailableModelIds: CherryCloudModelSyncResult['entitledModelIds'] = []
     const freeModelIds: CherryCloudModelSyncResult['freeModelIds'] = []
     for (const model of models) {
       const uniqueModelId = createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id)
+      if (gatewayIds.has(model.id)) gatewayAvailableModelIds.push(uniqueModelId)
       if (
         isAmdModel(model) ||
         model.standalone === true ||
@@ -1341,9 +1344,7 @@ export class CherryCloudService extends BaseService {
       amdActivationRequiredModels: lockedAmdModels.map(toModelPreview),
       signInRequiredModels: signInRequiredModels.map(toModelPreview),
       catalogModelIds: catalog.data.map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id)),
-      gatewayModelIds: gatewayCatalog
-        ? [...new Set(gatewayCatalog.data.map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id)))]
-        : null
+      gatewayAvailableModelIds: gatewayCatalog ? gatewayAvailableModelIds : null
     }
   }
 

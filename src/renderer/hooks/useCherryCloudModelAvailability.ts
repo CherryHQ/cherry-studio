@@ -46,8 +46,7 @@ export function useCherryCloudModelAvailability(enabled = true) {
 
   return useMemo(() => {
     const access = createCherryCloudModelAccess(fact)
-    const gatewayModelIds = new Set(cloudAvailability?.gatewayModelIds)
-    const gatewayAvailableIds = new Set(cloudAvailability?.entitledModelIds.filter((id) => gatewayModelIds.has(id)))
+    const gatewayAvailableIds = new Set(cloudAvailability?.gatewayAvailableModelIds)
     const freeModelIds = new Set(cloudAvailability?.freeModelIds)
     const settled = availabilityFreshness === 'fresh'
     const amdActivationRequiredModels = cloudAvailability?.amdActivationRequiredModels ?? []

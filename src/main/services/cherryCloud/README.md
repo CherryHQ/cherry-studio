@@ -125,10 +125,10 @@ meanwhile is never overwritten. See the
 
 Each sync also reads `GET /v1/gateway/models`, the models the deployment opens
 to the API gateway, with the same signed-out or signed-in signing and an empty
-body. It reports them as `gatewayModelIds`. The API gateway serves a Cloud
-model only when it is entitled and in that list, for external clients and for
-the scoped credentials of Cherry-launched Code tools; other internal callers
-keep every entitled model, and token-count estimates skip the check. A failed
+body. The sync exposes the intersection with the account's usable models as
+`gatewayAvailableModelIds`. Public clients and all scoped credentials, including
+Code tools and BabelDOC PDF translation, use this set. Work agent sessions keep
+their existing access. Token estimates only read model metadata. A failed
 read, or one that takes longer than five seconds or runs into the last second
 before the sync deadline (which starts when the sync is queued), sets the field
 to null. That opens no Cloud model to the gateway without failing or delaying

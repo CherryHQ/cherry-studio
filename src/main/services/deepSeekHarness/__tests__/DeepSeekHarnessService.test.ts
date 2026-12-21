@@ -493,7 +493,6 @@ describe('DeepSeekHarnessService', () => {
         ['first', 'second'].map((agentSessionId) => ({
           paths: ['/v1/chat/completions'],
           model: 'anthropic:claude-sonnet',
-          cloudGatewayCatalog: true,
           agentSessionId
         }))
       )
@@ -702,8 +701,7 @@ describe('DeepSeekHarnessService', () => {
       })
       expect(mocks.gatewayCreateScoped).toHaveBeenCalledWith({
         paths: ['/v1/chat/completions'],
-        model: 'anthropic:claude-sonnet',
-        cloudGatewayCatalog: true
+        model: 'anthropic:claude-sonnet'
       })
       expect(mocks.gatewayStart).not.toHaveBeenCalled()
       expect(mocks.writeConfig).not.toHaveBeenCalled()

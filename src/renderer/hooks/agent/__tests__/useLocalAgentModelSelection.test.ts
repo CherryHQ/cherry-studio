@@ -202,7 +202,7 @@ it.each(['saved agent', 'active DeepSeek Harness session'] as const)(
         freshness: 'fresh',
         value: {
           entitledModelIds: [available.id],
-          gatewayModelIds: [available.id],
+          gatewayAvailableModelIds: [available.id],
           availableModelIds: { agent: [], general: [] }
         }
       }

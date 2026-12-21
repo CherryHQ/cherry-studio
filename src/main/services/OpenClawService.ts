@@ -1218,8 +1218,7 @@ export class OpenClawService extends BaseService {
     try {
       const credential = await application.get('ApiGatewayService').createScopedCredential({
         paths: ['/v1/chat/completions'],
-        model: this.gatewayModelAddress(selection),
-        cloudGatewayCatalog: true
+        model: this.gatewayModelAddress(selection)
       })
       lease = credential
       const configSchema = await this.assertSchemaCapability(runtime)

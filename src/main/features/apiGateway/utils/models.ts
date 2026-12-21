@@ -6,7 +6,6 @@ import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
 import { isManagedCherryAiDefaultModel, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import type { CherryCloudModelSyncResult } from '@shared/ipc/schemas/cherryCloud'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { isGatewayRoutableModel, isPublicGatewayRoutableModel, stripClaudeContextMarker } from '@shared/utils/model'
 import { isAgentOnlyProvider, isExternalCliProvider, isLoginBasedProvider } from '@shared/utils/provider'
@@ -50,12 +49,6 @@ function gatewayModelError(message: string, status: number): Error & { status: n
   return error
 }
 
-/** Cloud models the server opens to the gateway; none while that catalog is unknown. */
-function openedCloudModelIds(result: CherryCloudModelSyncResult | undefined): Set<UniqueModelId> {
-  return new Set(result?.gatewayModelIds)
-}
-
-/** Entitled Cloud models the server also opens to the gateway. */
 async function getGatewayCherryCloudModelIds(): Promise<Set<UniqueModelId>> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -66,8 +59,7 @@ async function getGatewayCherryCloudModelIds(): Promise<Set<UniqueModelId>> {
         timer = setTimeout(resolve, CLOUD_CATALOG_WAIT_MS, undefined)
       })
     ])
-    const opened = openedCloudModelIds(result)
-    return new Set(result?.entitledModelIds.filter((id) => opened.has(id)))
+    return new Set(result?.gatewayAvailableModelIds)
   } catch (error) {
     logger.warn('Failed to check Cherry Cloud gateway model access', error as Error)
     return new Set()
@@ -121,17 +113,24 @@ function transformModelToOpenAi(model: Model, provider?: Provider): ApiModel {
   }
 }
 
-/**
- * Resolve an enabled gateway model by its `providerId:apiModelId` address.
- *
- * @param options.cloudGatewayCatalog limit Cherry Cloud models to the server's gateway catalog; on by default
- *   for public requests and set for internal callers that stand in for an external client; token estimates turn it
- *   off because they only read stored model metadata
- */
+export async function assertGatewayModelAccess(target: ResolvedGatewayModelAddress, address: string): Promise<void> {
+  if (!isManagedCherryCloudModel(target.providerId)) return
+  const snapshot = await application
+    .get('CherryCloudService')
+    .syncEntitledModelsIfStale()
+    .catch((error: unknown) => {
+      logger.warn('Failed to check Cherry Cloud gateway model access', error as Error)
+      return undefined
+    })
+  if (!snapshot?.gatewayAvailableModelIds?.includes(target.uniqueModelId)) {
+    throw gatewayModelError(`Model "${address}" is not available through the API gateway`, 400)
+  }
+}
+
+/** Resolve an enabled gateway model by its `providerId:apiModelId` address. */
 export async function resolveGatewayModelAddress(
   modelAddress: string,
-  internal = false,
-  { cloudGatewayCatalog = !internal }: { cloudGatewayCatalog?: boolean } = {}
+  internal = false
 ): Promise<ResolvedGatewayModelAddress> {
   const sepIdx = modelAddress.indexOf(':')
   if (sepIdx <= 0 || sepIdx >= modelAddress.length - 1) {
@@ -179,18 +178,6 @@ export async function resolveGatewayModelAddress(
       : undefined)
   if (!match) {
     throw gatewayModelError(`Model "${modelAddress}" is not available through the API gateway`, 400)
-  }
-  if (cloudGatewayCatalog && isManagedCherryCloudModel(providerId)) {
-    const opened = await application
-      .get('CherryCloudService')
-      .syncEntitledModelsIfStale()
-      .then(openedCloudModelIds, (error: unknown) => {
-        logger.warn('Failed to check Cherry Cloud gateway catalog', error as Error)
-        return new Set<UniqueModelId>()
-      })
-    if (!opened.has(match.candidate.id)) {
-      throw gatewayModelError(`Model "${modelAddress}" is not available through the API gateway`, 400)
-    }
   }
 
   return { providerId, apiModelId: match.id, uniqueModelId: match.candidate.id, provider, model: match.candidate }

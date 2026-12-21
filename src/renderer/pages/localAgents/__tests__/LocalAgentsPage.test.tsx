@@ -134,7 +134,7 @@ describe('managed local Agent details', () => {
         freshness: 'fresh',
         value: {
           entitledModelIds: [cloudId],
-          gatewayModelIds: [cloudId],
+          gatewayAvailableModelIds: [cloudId],
           availableModelIds: { agent: [], general: [] }
         }
       }
@@ -246,7 +246,7 @@ describe('managed local Agent details', () => {
                 freshness: 'fresh',
                 value: {
                   entitledModelIds: [availableId],
-                  gatewayModelIds: [availableId],
+                  gatewayAvailableModelIds: [availableId],
                   availableModelIds: { agent: [], general: [] }
                 }
               }

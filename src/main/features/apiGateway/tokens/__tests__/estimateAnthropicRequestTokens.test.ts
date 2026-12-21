@@ -58,15 +58,7 @@ describe('estimateAnthropicRequestTokens', () => {
 
     await estimateAnthropicRequestTokens(body([{ role: 'user', content: 'hello' }]), undefined, true)
 
-    expect(mocks.resolveGatewayModelAddress).toHaveBeenCalledWith('p:m', true, { cloudGatewayCatalog: false })
-  })
-
-  it('resolves a public token-count request from stored model metadata, without the Cloud gateway catalog', async () => {
-    resolveTo(textModel)
-
-    await estimateAnthropicRequestTokens(body([{ role: 'user', content: 'hello' }]))
-
-    expect(mocks.resolveGatewayModelAddress).toHaveBeenCalledWith('p:m', false, { cloudGatewayCatalog: false })
+    expect(mocks.resolveGatewayModelAddress).toHaveBeenCalledWith('p:m', true)
   })
 
   it('#17079: a base64 image nested in tool_result costs its image constant, not its base64 length', async () => {

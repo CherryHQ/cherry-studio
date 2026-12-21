@@ -278,8 +278,7 @@ export async function bindLaunchModel(
   const lease = await application.get('ApiGatewayService').createScopedCredential({
     paths: config.presetId === 'grok-build' ? [...GATEWAY_PATHS, GROK_SUMMARY_PATH] : GATEWAY_PATHS,
     model: address,
-    agentSessionId: options.sessionId,
-    cloudGatewayCatalog: true
+    agentSessionId: options.sessionId
   })
   try {
     const applied = await applyBinding(binding, {

@@ -39,8 +39,6 @@ export type InternalCredentialScope = {
   paths: readonly string[]
   model: string
   agentSessionId?: string
-  /** Set for Code tools that use the gateway as an external client would, limiting Cloud models to its catalog. */
-  cloudGatewayCatalog?: boolean
 }
 
 function presentedToken(headers: Headers): string | undefined {

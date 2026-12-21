@@ -117,7 +117,7 @@ function snapshot(overrides: Partial<CherryCloudModelSyncResult> = {}): CherryCl
     amdActivationRequiredModels: [],
     signInRequiredModels: [],
     catalogModelIds: null,
-    gatewayModelIds: null,
+    gatewayAvailableModelIds: null,
     ...overrides
   }
 }
@@ -180,7 +180,7 @@ describe('useCherryCloudModelAvailability', () => {
     const unentitled = cloud('unentitled')
     const delisted = cloud('delisted')
     mocks.ipcRequest.mockResolvedValue(
-      snapshot({ entitledModelIds: [opened.id, closed.id], gatewayModelIds: [opened.id, unentitled.id] })
+      snapshot({ entitledModelIds: [opened.id, closed.id], gatewayAvailableModelIds: [opened.id] })
     )
     const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
 
@@ -193,7 +193,7 @@ describe('useCherryCloudModelAvailability', () => {
 
   it('opens no Cloud model to the gateway while its catalog is unreadable', async () => {
     const entitled = cloud('entitled')
-    mocks.ipcRequest.mockResolvedValue(snapshot({ entitledModelIds: [entitled.id], gatewayModelIds: null }))
+    mocks.ipcRequest.mockResolvedValue(snapshot({ entitledModelIds: [entitled.id], gatewayAvailableModelIds: null }))
     const { result } = renderHook(() => useCherryCloudModelAvailability(), { wrapper: wrapper() })
 
     await waitFor(() => expect(result.current.isAvailabilityReady).toBe(true))
