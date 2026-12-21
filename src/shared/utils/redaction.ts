@@ -189,8 +189,9 @@ const BASIC_UNPADDED_BASE64 =
   `(?!(?:[a-z]+|[A-Z]+|(?:[A-Z][a-z]+)+)${AUTH_TOKEN_BOUNDARY})` +
   '(?=(?:[A-Za-z0-9+/_-]{4})+O[i-n][A-Za-z0-9+/_-]{2}|(?:[A-Za-z0-9+/_-]{4})*(?:[A-Za-z0-9+/_-][DTjz][op][A-Za-z0-9+/_-]|[A-Za-z0-9+/_-]{2}[AEIMQUYcgkosw048]6))' +
   '(?:[A-Za-z0-9+/_-]{4})+(?:[A-Za-z0-9+/_-]{2,3})?'
-// Stop before delimiters outside URL userinfo so redaction never spans serialized fields.
-const URL_BASIC_AUTH_PATTERN = /(\b[a-z][a-z\d+.-]*:\/\/)[^\s/\\?#@:"'<>`{}[\]()|,;^]+:[^\s/\\?#@"'<>`{}[\]()|,;^]+@/gi
+// Stop before delimiters outside URL userinfo while keeping RFC 3986 sub-delims such as `()` / `,` / `;`.
+const URL_BASIC_AUTH_PATTERN = /(\b[a-z][a-z\d+.-]*:\/\/)([^\s/\\?#@:"'<>`{}[\]|^]+):([^\s/\\?#@"'<>`{}[\]|^]+)@/gi
+const DELIMITED_FIELD_AFTER_SEPARATOR = /[,;][A-Za-z0-9_.-]+=/
 
 /** Well-known credential shapes that carry no key name, e.g. a bare `sk-…` inside an error body. */
 export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> = [
@@ -267,7 +268,11 @@ function maskRecognizedToken(match: string, value: string | undefined): string {
  * including keys under which a token sits, is left as written.
  */
 export function maskSecretTokens(text: string): string {
-  return redactSecretTokens(text, maskRecognizedToken).replace(URL_BASIC_AUTH_PATTERN, `$1${REDACTED}@`)
+  return redactSecretTokens(text, maskRecognizedToken).replace(
+    URL_BASIC_AUTH_PATTERN,
+    (match, scheme: string, _user: string, password: string) =>
+      DELIMITED_FIELD_AFTER_SEPARATOR.test(password) ? match : `${scheme}${REDACTED}@`
+  )
 }
 
 /** Redact an exact runtime-known secret literal wherever it occurs. */

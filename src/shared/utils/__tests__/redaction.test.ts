@@ -440,6 +440,15 @@ describe('maskSecretTokens', () => {
     expect(maskSecretTokens(`GET https://alice:p%2C:s3cr3t@api.example.com/v1 returned 401`)).toBe(
       `GET https://${REDACTED}@api.example.com/v1 returned 401`
     )
+    expect(maskSecretTokens('GET https://alice:p(ass)@api.example.test/ returned 401')).toBe(
+      `GET https://${REDACTED}@api.example.test/ returned 401`
+    )
+    expect(maskSecretTokens('GET https://alice:p,ass@api.example.test/ returned 401')).toBe(
+      `GET https://${REDACTED}@api.example.test/ returned 401`
+    )
+    expect(maskSecretTokens('GET https://alice:p;ass@api.example.test/ returned 401')).toBe(
+      `GET https://${REDACTED}@api.example.test/ returned 401`
+    )
   })
 
   it('does not span URL redaction across serialized JSON or delimited fields', () => {
