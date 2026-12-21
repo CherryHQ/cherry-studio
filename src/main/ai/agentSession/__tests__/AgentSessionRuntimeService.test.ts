@@ -1321,6 +1321,33 @@ describe('AgentSessionRuntimeService', () => {
       })
     }
 
+    it('answers Claude /context from the same full-window reading it publishes', async () => {
+      useLiveCatalog()
+      connection.getSupportedCommands.mockResolvedValue([{ ...goal, name: 'context' }])
+      const result = {
+        status: 'confirmed',
+        value: {
+          model: 'model',
+          revision: 'r',
+          basis: 'current-context',
+          contextWindow: 262144,
+          used: { tokens: 96000, precision: 'estimated' },
+          outputReservation: { tokens: 32000, precision: 'reported' },
+          reserved: { tokens: 33000, precision: 'estimated' },
+          free: { tokens: 101144, precision: 'estimated' }
+        }
+      }
+      Object.assign(connection, { getContextUsage: vi.fn().mockResolvedValue(result) })
+      const response = await service.runSlashCommand('session-1', '/context')
+      expect(connection.executeCommand).not.toHaveBeenCalled()
+      expect(response.accepted).toBe(true)
+      expect(response.notice?.description).toMatch(/96000.*262144.*37%.*32000.*33000.*101144/s)
+      expect(mocks.cacheSetShared).toHaveBeenCalledWith(
+        'agent.session.context_usage.session-1',
+        expect.objectContaining({ result })
+      )
+    })
+
     function startTurn() {
       service.beginTurn({ ...baseTurnInput, agentType: 'claude-code', assistantMessageId: 'assistant-2' })
     }
