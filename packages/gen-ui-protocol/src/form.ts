@@ -21,7 +21,7 @@ export function formatGenUiFieldValue(value: unknown): string | undefined {
 }
 
 /**
- * Builds the message a Button sends. Returns undefined for an absent message, an empty required field,
+ * Builds the message a Button sends. Returns undefined for a blank result, an empty required field,
  * or a reference to a missing field. `valueOf` returns a field's current value, undefined if untouched.
  */
 export function composeGenUiMessage(
@@ -44,5 +44,5 @@ export function composeGenUiMessage(
     }
     return text(field) ?? ''
   })
-  return hasMissingField ? undefined : filled
+  return hasMissingField || !filled.trim() ? undefined : filled
 }
