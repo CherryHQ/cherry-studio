@@ -312,17 +312,23 @@ issues Claude Code a credential bound to its Agent session. The listener
 verifies that credential against the claimed session before opening its replay
 checkpoint. Calling `ensureInternalGateway` without a session ID returns the
 general internal key, which grants no checkpoint access.
-`createScopedCredential({ path, model })` issues a key for a single consumer run
-that only calls that path with that model and is revoked by `dispose`. Local
+`createScopedCredential({ paths, model })` issues a key for a single consumer run
+that only calls those paths with that model and is revoked by `dispose`. Local
 Agent connections may additionally bind `agentSessionId` in this in-memory scope;
 request headers cannot override that binding or attribute an unbound scoped key.
+Every scoped credential uses the public Cloud catalog, including Code tools and
+BabelDOC PDF translation. Binding an Agent session ID does not change this rule.
+Work agent session credentials keep their existing access.
 The runtime host resolves the active assistant message at request start. The
 internal listener accepts only those keys, sent in a header. The public listener
 rejects internal credentials. The public gateway lists enabled CherryAI subscription
-chat models granted by the current Cherry Cloud entitlement snapshot as
-`cherryai-subscription:<apiModelId>`. If the snapshot refresh fails or takes
-longer than one second, the directory returns the other providers' models.
-The provider checks entitlements before sending
+chat models as `cherryai-subscription:<apiModelId>` only when the current Cherry
+Cloud snapshot both grants them and lists them in the server's gateway catalog
+(`gatewayAvailableModelIds`). Public and scoped generation requests check the final
+model after continuation routing. An unreadable catalog opens no Cloud models. Token-count
+endpoints skip the catalog and estimate from the stored model. If the snapshot
+refresh fails or takes longer than one second, the directory returns the other
+providers' models. The provider checks entitlements before sending
 requests, and the server enforces quota. Internal consumers still apply
 their feature-specific model selection rules. Gateway requests run without
 Cherry's retries or fallback models.

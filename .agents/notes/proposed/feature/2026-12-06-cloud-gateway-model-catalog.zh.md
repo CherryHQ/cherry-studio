@@ -10,9 +10,9 @@ Status: proposed
 
 ## 提案
 
-Cherry Cloud 提供 `GET /v1/gateway/models`，列出当前环境向网关开放的模型。模型同步在读取完整目录的同时读取该接口：未登录时使用客户端 HMAC，登录后使用 Product Session 和设备签名 v2，两种情况都不带请求体和幂等键。同步结果新增 `gatewayModelIds`；读取失败时该字段为 null，不影响同步的其余部分。
+Cherry Cloud 提供 `GET /v1/gateway/models`，列出当前环境向网关开放的模型。模型同步在读取完整目录的同时读取该接口：未登录时使用客户端 HMAC，登录后使用 Product Session 和设备签名 v2，两种情况都不带请求体和幂等键。同步时将该目录与账号可用模型取交集，得到 `gatewayAvailableModelIds`；读取失败时该字段为 null，不影响同步的其余部分。
 
-只有账号有权益且网关目录列出的 Cloud 模型才能通过网关调用。规则适用于公共 `/v1/models` 列表、公共请求，以及 Cherry 为 Code 工具签发的凭据：CLI 启动绑定、ACP 启动、OpenClaw 和 DeepSeek Harness。这些限定范围凭据带有 `cloudGatewayCatalog`，请求读取阶段据此设置解析选项。Code 页面和本地智能体的网关模型选择器使用同一规则。Work 智能体、PDF 翻译和其他内部调用方仍可使用所有有权益的模型。网关目录无法读取时，网关不开放任何 Cloud 模型。
+公共模型列表、公共生成请求和所有限定范围凭据都使用同一份网关可用模型集合。网关在确定最终模型后检查访问权限，包括续接请求。Code 工具和 BabelDOC PDF 翻译沿用现有凭据，调用方无需声明策略。网关目录不可读时，这些入口不开放任何 Cloud 模型。Work 智能体会话、应用内直接调用和普通文本翻译沿用原有权益。
 
 本提案部分替代[通过公共网关调用 CherryAI 订阅](../../implemented/feature/2026-11-11-subscription-public-gateway.md)。只改变其中 Cloud 模型“仅按权益判断”的规则；已保存选择标为不可用、网关鉴权、provider 发送前的权益检查和服务端额度限制仍以该笔记为准。
 
@@ -20,15 +20,16 @@ Cherry Cloud 提供 `GET /v1/gateway/models`，列出当前环境向网关开放
 
 - 像现在处理托管默认模型一样，在客户端写死免费模型 ID：每次调整策略都要发版。
 - 根据现有的 `freeModelIds` 推导规则：无法表达服务端想开放的免费模型，也无法表达想关闭的付费模型。
-- 限制所有内部网关调用方：Work 智能体和 PDF 翻译会失去应用内依赖的免费模型。
+- 让调用方自行选择目录策略会把商业规则带入运行时。PDF 翻译和 OpenClaw 可以申请完全相同的凭据，网关无法根据路径或模型可靠地区分两者。
+- 限制所有内部请求会误伤 Work 智能体会话。
 - 目录无法读取时回退到权益规则：服务故障期间或服务端上线接口之前，免费模型会进入网关。
 
 ## 验收标准
 
-- AC1 — 模型同步在未登录时用客户端 HMAC、登录后用会话和设备签名 v2 读取 `/v1/gateway/models`；读取失败时得到 `gatewayModelIds: null`，模型同步不失败（verification: unit）
+- AC1 — 模型同步在未登录时用客户端 HMAC、登录后用会话和设备签名 v2 读取 `/v1/gateway/models`；读取失败时得到 `gatewayAvailableModelIds: null`，模型同步不失败（verification: unit）
 - AC2 — 公共模型列表和公共请求只提供网关目录中有权益的 Cloud 模型，目录无法读取时一个都不提供（verification: unit）
-- AC3 — 为 Code 工具签发的凭据带有目录限制，Work 智能体、PDF 翻译和其他内部调用方仍可使用所有有权益的模型（verification: unit）
-- AC4 — Code 页面和本地智能体的网关模型选择器只提供有权益且在网关目录中的 Cloud 模型（verification: renderer）
+- AC3 — 所有限定范围凭据（包括 Code 工具和 BabelDOC PDF 翻译）都受网关目录限制，Work 智能体会话不受此限制（verification: unit）
+- AC4 — Code、本地智能体和 BabelDOC PDF 翻译仅允许选择网关可用的 Cloud 模型。已保存但未开放的模型不能启动 PDF 翻译，普通文本翻译不受影响（verification: renderer）
 - AC5 — 连接已提供该接口的 Cherry Cloud 后端时，外部客户端的 `/v1/models` 不包含网关目录未列出的有权益模型，Code 工具也无法选择该模型（verification: Electron）
 
 ## 风险
