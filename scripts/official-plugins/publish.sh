@@ -1,13 +1,85 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo=CherryHQ/cherry-studio-plugins
+distribution=src/main/features/plugins/package/official/distribution.json
+repo=$(jq -er .repository "$distribution")
+schema_tag=$(jq -er .schemaTag "$distribution")
+[[ $repo =~ ^[a-zA-Z0-9-]+/[a-zA-Z0-9._-]+$ && $schema_tag =~ ^schema-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 work=${RUNNER_TEMP:?}
 checkout="$work/distribution"
 cli=(node --import tsx scripts/official-plugins/release.ts)
 
 download() {
   curl -q --proto '=https' --fail --silent --show-error --max-time 90 --retry 2 --retry-all-errors --max-filesize "$3" -o "$2" "$1"
+}
+
+schema_files=(extension.schema.json plugin.schema.json catalog.schema.json)
+examples=(examples/minimal.json examples/github.json)
+remote="https://github.com/$repo.git"
+schema_base="https://raw.githubusercontent.com/$repo/$schema_tag"
+
+verify_schemas() {
+  local file source
+  local output
+  output=$(mktemp -d "$work/schema-readback.XXXXXX")
+  for file in "$@"; do
+    source="$work/schemas/$file"
+    download "$schema_base/$file" "$output/${file##*/}" "$(wc -c < "$source" | tr -d ' ')"
+    cmp "$source" "$output/${file##*/}"
+    sha256sum "$output/${file##*/}"
+  done
+}
+
+# Use a fresh index. Never check out files from the distribution repository in a credentialed job.
+publish_schemas() {
+  local snapshot="$work/schema-snapshot" tag="refs/tags/$schema_tag" refs tree commit file seed
+  local updates=() leases=(--force-with-lease="$tag:")
+  refs=$(git ls-remote --refs "$remote" | cut -f2)
+  if grep -Fqx "refs/heads/$schema_tag" <<<"$refs"; then
+    echo "A branch shadows $schema_tag" >&2
+    exit 1
+  fi
+  # Negotiate the remote object format even during bootstrap of an empty repository.
+  git clone -q --no-checkout --no-tags --depth=1 "$remote" "$snapshot"
+  git -C "$snapshot" config user.name 'github-actions[bot]'
+  git -C "$snapshot" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+  if [[ -z $refs ]]; then
+    [[ ${BOOTSTRAP:-false} == true ]] || { echo 'Empty distribution requires explicit bootstrap' >&2; exit 1; }
+    seed=$(git -C "$snapshot" commit-tree "$(git -C "$snapshot" write-tree)" -m 'chore(plugins): initialize distribution')
+    updates+=("$seed:refs/heads/main" "$seed:refs/heads/catalog")
+    leases+=(--force-with-lease=refs/heads/main: --force-with-lease=refs/heads/catalog:)
+  else
+    for file in main catalog; do
+      grep -Fqx "refs/heads/$file" <<<"$refs" || { echo "Missing $file branch" >&2; exit 1; }
+    done
+  fi
+
+  for file in "${schema_files[@]}"; do
+    jq -e --arg url "$schema_base/$file" '.["$id"] == $url' "$work/schemas/$file" >/dev/null
+  done
+  for file in "${examples[@]}"; do
+    jq -e --arg url "$schema_base/extension.schema.json" '.extensions["com.cherryai.studio"]["$schema"] == $url' "$work/schemas/$file" >/dev/null
+  done
+  mkdir "$snapshot/examples"
+  for file in "${schema_files[@]}" "${examples[@]}"; do
+    [[ -f $work/schemas/$file && ! -L $work/schemas/$file ]] || exit 1
+    cp "$work/schemas/$file" "$snapshot/$file"
+  done
+  git -C "$snapshot" add --force --chmod=-x -- "${schema_files[@]}" "${examples[@]}"
+  tree=$(git -C "$snapshot" write-tree)
+  if grep -Fqx "$tag" <<<"$refs"; then
+    git -C "$snapshot" fetch -q --depth=1 --no-tags "$remote" "$tag"
+    [[ $(git -C "$snapshot" rev-parse 'FETCH_HEAD^{tree}') == "$tree" ]] || {
+      echo "Published $schema_tag differs. Bump the schema version." >&2
+      exit 1
+    }
+  else
+    commit=$(git -C "$snapshot" commit-tree "$tree" -m "chore(plugins): $schema_tag from $GITHUB_SHA")
+    updates+=("$commit:$tag")
+    git -C "$snapshot" -c credential.helper='!gh auth git-credential' push --atomic "${leases[@]}" \
+      "$remote" "${updates[@]}"
+  fi
+  verify_schemas "${schema_files[@]}" "${examples[@]}"
 }
 
 publish_npm() {
@@ -34,7 +106,7 @@ verify_npm() {
 
 prepare_catalog() {
   local revisions sequence
-  git clone --quiet --single-branch --branch catalog --no-checkout "https://github.com/$repo.git" "$checkout"
+  git clone --quiet --single-branch --branch catalog --no-checkout "$remote" "$checkout"
   git -C "$checkout" read-tree HEAD
   # Each publication advances the signed sequence once. Count all reachable changes, including reverted ones.
   revisions=$(git -C "$checkout" rev-list --full-history --count HEAD -- catalog.json)
@@ -80,6 +152,7 @@ push_catalog() {
 }
 
 case "$1" in
+  schemas) publish_schemas ;;
   npm) [[ $# == 2 ]] || exit 1; publish_npm "$2" ;;
   verify-npm) [[ $# == 2 ]] || exit 1; verify_npm "$2" ;;
   prepare) prepare_catalog ;;
