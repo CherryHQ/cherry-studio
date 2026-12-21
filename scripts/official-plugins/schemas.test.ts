@@ -68,10 +68,20 @@ describe('generated plugin schemas', () => {
       { ...plugin, name: 'builtin.sample' },
       { ...plugin, name: 'cherry.sample--typo' },
       { ...plugin, extensions: {} },
+      { ...plugin, extensions: { [key]: { ...extension, contracts: { 'vcs.git': '^1.0.0' } } } },
       { ...plugin, extensions: { ...plugin.extensions, 'invalid/key': {} } },
       { ...plugin, extensions: { [key]: { ...extension, $schema: 'https://example.org/unknown' } } },
       { ...plugin, extensions: { [key]: { ...extension, hostAccess: ['grant.all'] } } },
-      { ...plugin, extensions: { [key]: { ...extension, native: { ui: extension.native.ui } } } }
+      {
+        ...plugin,
+        extensions: {
+          [key]: {
+            ...extension,
+            native: { ui: extension.native.ui },
+            contributes: { mcpServers: { review: { kind: 'hosted' } } }
+          }
+        }
+      }
     ]) {
       expect(validatePlugin(invalid)).toBe(false)
       expect(() => parseOfficialManifest(JSON.stringify(invalid))).toThrow()
@@ -87,9 +97,10 @@ describe('generated plugin schemas', () => {
       platform: 'universal',
       engines: { sdk: '^1', cherry: '^2' },
       capabilityDigest: 'd'.repeat(64),
-      assetUrl:
-        'https://github.com/CherryHQ/cherry-studio-plugins/releases/download/cherry.sample-v1.0.0/cherry.sample-1.0.0.cherry',
+      assetUrl: 'https://registry.npmjs.org/@cherrystudio/official-sample/-/official-sample-1.0.0.tgz',
       length: 1024,
+      integrity: 'sha512-' + Buffer.alloc(64).toString('base64'),
+      tarballLength: 900,
       sha256: 'a'.repeat(64)
     }
     const catalog = {
@@ -102,6 +113,8 @@ describe('generated plugin schemas', () => {
     expect(validateCatalog(catalog)).toBe(true)
     for (const change of [
       { sha256: 'invalid' },
+      { integrity: 'invalid' },
+      { tarballLength: 0 },
       { length: 0 },
       { assetUrl: 'https://example.org/pkg.cherry' },
       { pluginId: 'builtin.sample' }

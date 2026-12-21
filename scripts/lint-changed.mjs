@@ -24,7 +24,7 @@ export function collectLintTargets(scope) {
   const { repositoryRoot, paths } = scope
   const changed = [...new Set([...paths.committed, ...paths.staged, ...paths.unstaged, ...paths.untracked])]
   return changed
-    .filter((file) => LINT_EXTENSIONS.has(extname(file)))
+    .filter((file) => LINT_EXTENSIONS.has(extname(file).toLowerCase()))
     .filter((file) => isFile(join(repositoryRoot, file)))
     .sort()
 }

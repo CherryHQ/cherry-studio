@@ -34,6 +34,7 @@ import {
   type SubagentOrigin,
   type UsageFact
 } from './core/facts'
+import { roundOf } from './core/goal/goalHistory'
 
 export const threadId = (id: ConversationId): ThreadId => runtimeId(String(id))
 
@@ -140,6 +141,11 @@ export class HistoryFold {
 
   constructor(readonly owner: ConversationId) {
     this.newestTasks.set(owner, undefined)
+  }
+
+  get currentGoalRound() {
+    const input = this.history[this.turn]
+    return input && roundOf(input)
   }
 
   /** Run IDs by run number; a number reserved past the runs before it leaves gaps. */

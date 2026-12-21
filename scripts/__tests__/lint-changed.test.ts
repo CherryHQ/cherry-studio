@@ -98,6 +98,14 @@ function changeEverySet() {
 }
 
 describe('collectLintTargets', () => {
+  it('matches extensions case-insensitively and preserves the original paths', () => {
+    const files = ['src/Widget.TS', 'src/App.TSX', 'src/mod.Mjs', 'src/types.D.TS', 'src/main.JS']
+    const staged = [...files, 'README.MD', 'IMG.PNG']
+    for (const file of staged) write(file)
+    const paths = { committed: [], staged, unstaged: [], untracked: [] }
+    expect(collectLintTargets({ repositoryRoot: root, paths })).toEqual(files.sort())
+  })
+
   it('keeps existing JS/TS files only, once each', () => {
     write('src/x.ts')
     write('y.md')
@@ -160,6 +168,39 @@ describe.skipIf(process.platform === 'win32')('pnpm lint:changed', () => {
     expect(recordedArgs(oxlintLog)).toEqual(['--deny-warnings', 'a.ts', 'b.ts', 'd.mjs', 'dup.ts', 'keep.ts'])
   })
 
+  it.each([
+    ['src/Widget.TS', false],
+    ['src/Widget.TS', true],
+    ['src/Widget.ts', false]
+  ] as const)('reports a staged collision for %s (ignored by oxlint: %s)', (file, ignored) => {
+    write('src/widget.tsx')
+    commit()
+    write(file)
+    git('add', file)
+
+    const checker = path.resolve(import.meta.dirname, '../check-case-sensitive-collisions.ts')
+    writeFileSync(path.join(bins, 'pnpm'), `#!/bin/sh\nprintf '%s\\n' "$@" > "$PNPM_LOG"\nexec node "$CHECKER"\n`)
+    const result = spawnSync(process.execPath, [script, '--base', 'HEAD'], {
+      cwd: root,
+      env: {
+        ...process.env,
+        PATH: `${bins}${path.delimiter}${process.env.PATH}`,
+        PNPM_LOG: pnpmLog,
+        CHECKER: checker,
+        FAKE_OXLINT_NOTICE: ignored ? '1' : ''
+      },
+      encoding: 'utf8'
+    })
+
+    expect(result.stdout).not.toContain('no lintable files changed')
+    expect(result.status).toBe(1)
+    expect(recordedArgs(oxlintLog)).toEqual(['--deny-warnings', file])
+    expect(recordedArgs(pnpmLog)).toEqual(['run', 'check:case-collisions'])
+    if (ignored) expect(result.stdout).toContain('1 skipped as ignored')
+    expect(result.stderr).toContain(`- ${file}`)
+    expect(result.stderr).toContain('- src/widget.tsx')
+  })
+
   it('treats a batch whose files oxlint all ignores as nothing to lint, not a failure', () => {
     write('a.ts')
     commit()
@@ -187,13 +228,16 @@ describe.skipIf(process.platform === 'win32')('pnpm lint:changed', () => {
     expect(spawnSync('test', ['-e', pnpmLog]).status).toBe(1)
   })
 
-  it('exits 0 without calling oxlint when no lintable file changed', () => {
+  it('exits 0 without calling oxlint or pnpm when no lintable file changed', () => {
     write('notes.md', '# notes\n')
+    write('README.MD')
+    write('IMG.PNG')
     commit()
     const result = lintChanged('--base', 'HEAD~1')
     expect(result.status).toBe(0)
     expect(result.stdout).toBe('lint:changed: no lintable files changed against HEAD~1\n')
     expect(spawnSync('test', ['-e', oxlintLog]).status).toBe(1)
+    expect(spawnSync('test', ['-e', pnpmLog]).status).toBe(1)
   })
 
   it('passes the oxlint exit code through and skips the case-collision check', () => {
