@@ -16,6 +16,20 @@ async function openLaunchpad(page: Page) {
   await expect(tile(page)).toBeVisible()
 }
 
+async function archiveAssistant(page: Page, name: string) {
+  await page.evaluate(async (name) => {
+    const created = await window.api.dataApi.request({
+      id: crypto.randomUUID(),
+      method: 'POST',
+      path: '/assistants',
+      body: { name }
+    })
+    if (created.error) throw new Error(created.error.message)
+    const { id } = created.data as { id: string }
+    await window.api.ipcApi.request('trash.assistant.archive', { assistantId: id, deleteTopics: false })
+  }, name)
+}
+
 async function changePin(page: Page, name: string, pin: boolean) {
   await tile(page, name).click({ button: 'right' })
   await page
@@ -90,17 +104,7 @@ test('Archive opens from Launchpad in both themes and restores an archived assis
   mainWindow: page
 }, info) => {
   const name = 'Archive smoke assistant'
-  await page.evaluate(async (name) => {
-    const created = await window.api.dataApi.request({
-      id: crypto.randomUUID(),
-      method: 'POST',
-      path: '/assistants',
-      body: { name }
-    })
-    if (created.error) throw new Error(created.error.message)
-    const { id } = created.data as { id: string }
-    await window.api.ipcApi.request('trash.assistant.archive', { assistantId: id, deleteTopics: false })
-  }, name)
+  await archiveAssistant(page, name)
   for (const theme of [ThemeMode.light, ThemeMode.dark]) {
     await page.evaluate((theme) => window.api.preference.set('ui.theme_mode', theme), theme)
     await reload(page)
@@ -127,4 +131,47 @@ test('Archive opens from Launchpad in both themes and restores an archived assis
   await expect(page.getByText(uiLocale['settings.data.trash.empty.section']).filter({ visible: true })).toBeVisible()
   await expect(page.getByRole('listitem').getByText(name, { exact: true })).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('restored.png') })
+})
+
+test('a selected assistant keeps its name and actions reachable in a narrow detached Archive', async ({
+  mainWindow: page,
+  electronApp
+}) => {
+  const name = 'MCV compact batch sample'
+  await archiveAssistant(page, name)
+  await openLaunchpad(page)
+  await tile(page).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: uiLocale['tab.open_in_new_window'], exact: true }).click()
+
+  let detached: Page | undefined
+  await expect
+    .poll(async () => {
+      for (const window of electronApp.windows().filter((window) => /\/windows\/subWindow\//.test(window.url()))) {
+        if (await window.getByText(uiLocale['settings.data.trash.description']).isVisible()) {
+          detached = window
+          return true
+        }
+      }
+      return false
+    })
+    .toBe(true)
+  if (!detached) throw new Error('Detached Archive window did not open')
+
+  await detached.getByRole('button', { name: uiLocale['settings.data.trash.selection.manage'] }).click()
+  const row = detached.getByRole('listitem').filter({ hasText: name })
+  const selection = row.getByRole('checkbox')
+  await selection.check()
+
+  // 200 CSS px is the effective viewport of a 400 px window at 200% zoom.
+  await detached.setViewportSize({ width: 200, height: 600 })
+  await row.scrollIntoViewIfNeeded()
+  await expect(selection).toBeChecked()
+  const title = row.getByText(name, { exact: true })
+  await title.hover()
+  await expect(title).toHaveAttribute('title', name)
+  for (const label of ['restore.label', 'permanent_delete.label'] as const) {
+    const action = row.getByRole('button', { name: uiLocale[`settings.data.trash.${label}`], exact: true })
+    await expect(action).toBeInViewport({ ratio: 1 })
+    await action.click({ trial: true })
+  }
 })
