@@ -3,7 +3,7 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import type { Editor } from '@tiptap/core'
 import { undoDepth } from '@tiptap/pm/history'
 import { EditorContent } from '@tiptap/react'
-import { StrictMode, useEffect, useLayoutEffect, useState } from 'react'
+import { StrictMode, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { serializeComposerDocument } from '@renderer/components/composer/composerDraft'
@@ -23,11 +23,17 @@ afterEach(() => {
 
 function setup(immediatelyRender = true) {
   let current: Editor
-  const extensions = createComposerEditorPreset({
-    markdownLivePreview: true,
-    renderToken: (token) => <span>{token.label}</span>
-  })
-  function Composer() {
+  let placeholder = 'Ask anything...'
+  function Composer({ placeholder }: { placeholder: string }) {
+    const extensions = useMemo(
+      () =>
+        createComposerEditorPreset({
+          placeholder,
+          markdownLivePreview: true,
+          renderToken: (token) => <span>{token.label}</span>
+        }),
+      [placeholder]
+    )
     const [content, setContent] = useState<ReturnType<Editor['getJSON']>>()
     const editor = useRichTextEditorKernel({
       extensions,
@@ -43,7 +49,9 @@ function setup(immediatelyRender = true) {
   const tree = (hidden: boolean, present = true, outer = false) => (
     <StrictMode>
       <KeepAliveActivity mode={outer ? 'hidden' : 'visible'}>
-        <KeepAliveActivity mode={hidden ? 'hidden' : 'visible'}>{present && <Composer />}</KeepAliveActivity>
+        <KeepAliveActivity mode={hidden ? 'hidden' : 'visible'}>
+          {present && <Composer placeholder={placeholder} />}
+        </KeepAliveActivity>
       </KeepAliveActivity>
     </StrictMode>
   )
@@ -51,6 +59,10 @@ function setup(immediatelyRender = true) {
   return {
     editor: () => current,
     unmount,
+    setPlaceholder: (value: string, hidden = false) => {
+      placeholder = value
+      rerender(tree(hidden))
+    },
     show: () => rerender(tree(false)),
     hide: (present = true, outer = false) => {
       rerender(tree(true, present, outer))
@@ -60,6 +72,56 @@ function setup(immediatelyRender = true) {
     }
   }
 }
+
+function placeholderOf(editor: Editor) {
+  return editor.view.dom.querySelector('.placeholder')?.getAttribute('data-placeholder')
+}
+
+it.each([false, true])('updates streaming and suggestion placeholders without losing undo (hidden %s)', (hidden) => {
+  const tab = setup()
+  const editor = tab.editor()
+  const dom = editor.view.dom
+  expect(placeholderOf(editor)).toBe('Ask anything...')
+  act(() => {
+    editor.commands.insertContent('draft')
+    vi.advanceTimersByTime(650)
+    editor.commands.clearContent()
+  })
+  expect(undoDepth(editor.state)).toBe(2)
+
+  if (hidden) tab.hide()
+  tab.setPlaceholder('Streaming shortcuts...', hidden)
+  if (hidden) tab.show()
+  expect(tab.editor()).toBe(editor)
+  expect(editor.view.dom).toBe(dom)
+  expect(placeholderOf(editor)).toBe('Streaming shortcuts...')
+
+  tab.setPlaceholder('')
+  expect(tab.editor()).toBe(editor)
+  expect(editor.view.dom).toBe(dom)
+  expect(placeholderOf(editor)).toBe('')
+  act(() => {
+    editor.commands.undo()
+  })
+  expect(editor.getText()).toBe('draft')
+})
+
+it('keeps a mounted reference chip and its undo history when the placeholder changes', async () => {
+  const tab = setup()
+  const editor = tab.editor()
+  await act(async () => {
+    editor.commands.insertComposerToken({ id: 'docs', kind: 'reference', label: 'Docs' })
+  })
+  const chip = screen.getByText('Docs')
+  tab.setPlaceholder('Streaming shortcuts...')
+  expect(screen.getByText('Docs')).toBe(chip)
+  expect(chip.isConnected).toBe(true)
+  act(() => {
+    editor.commands.undo()
+  })
+  expect(editor.isEmpty).toBe(true)
+  expect(placeholderOf(editor)).toBe('Streaming shortcuts...')
+})
 
 it('keeps the committed editor alive until passive effects run', () => {
   const created: Editor[] = []

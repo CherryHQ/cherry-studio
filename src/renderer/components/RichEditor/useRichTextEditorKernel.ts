@@ -86,6 +86,14 @@ class KernelEditorManager {
   }
 }
 
+function areExtensionsEqual(previous: EditorOptions['extensions'] | undefined, next: EditorOptions['extensions']) {
+  return (
+    previous !== undefined &&
+    previous.length === next.length &&
+    next.every((extension, index) => extension === previous[index])
+  )
+}
+
 export function useRichTextEditorKernel({
   extensions,
   content = '',
@@ -140,8 +148,12 @@ export function useRichTextEditorKernel({
   })
 
   useEffect(() => {
-    if (editor && !editor.isDestroyed) editor.setOptions({ editorProps: mergedEditorProps })
-  }, [editor, mergedEditorProps])
+    if (!editor || editor.isDestroyed) return
+    if (editor.options.editorProps === mergedEditorProps && areExtensionsEqual(editor.options.extensions, extensions)) {
+      return
+    }
+    editor.setOptions({ extensions, editorProps: mergedEditorProps })
+  }, [editor, extensions, mergedEditorProps])
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
