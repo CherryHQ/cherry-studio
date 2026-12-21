@@ -1,6 +1,6 @@
 import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, NormalTooltip } from '@cherrystudio/ui'
@@ -70,6 +70,42 @@ const KnowledgeDirectoryCopyStatus = ({ itemId }: { itemId: string }) => {
   return t('knowledge.data_source.status.copying', { percent: progress })
 }
 
+function useClippedText() {
+  const [clippedText, setClippedText] = useState<string | null>(null)
+  const ref = useCallback((element: HTMLElement | null) => {
+    if (!element) return
+
+    const measure = () => setClippedText(element.scrollWidth > element.clientWidth ? element.textContent : null)
+    measure()
+    // Mounting a tooltip replaces its trigger. Defer that change out of resize delivery.
+    let frame = 0
+    const resize = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(measure)
+    })
+    resize.observe(element)
+    // Live progress and locale changes can replace the text without resizing its slot.
+    const mutations = new MutationObserver(measure)
+    mutations.observe(element, { characterData: true, childList: true, subtree: true })
+    return () => {
+      cancelAnimationFrame(frame)
+      resize.disconnect()
+      mutations.disconnect()
+    }
+  }, [])
+  return { ref, clippedText }
+}
+
+const MetadataCell = ({ text, className }: { text: string; className: string }) => {
+  const { ref, clippedText } = useClippedText()
+  const cell = (
+    <div ref={ref} role="gridcell" className={cn('truncate text-xs', className)} tabIndex={clippedText ? 0 : undefined}>
+      {text}
+    </div>
+  )
+  return clippedText ? <NormalTooltip content={clippedText}>{cell}</NormalTooltip> : cell
+}
+
 const KnowledgeItemStatusBadge = ({
   failureReason,
   status,
@@ -79,6 +115,8 @@ const KnowledgeItemStatusBadge = ({
   status: DataSourceStatusViewModel
   statusText: ReactNode
 }) => {
+  const { ref, clippedText } = useClippedText()
+  const tooltip = failureReason ?? clippedText
   const icon =
     status.icon === 'loader' ? (
       <LoaderCircle className={cn('size-3 animate-spin', status.textClassName)} />
@@ -95,17 +133,19 @@ const KnowledgeItemStatusBadge = ({
         failureReason && 'cursor-help',
         status.textClassName
       )}
-      tabIndex={failureReason ? 0 : undefined}
+      tabIndex={tooltip ? 0 : undefined}
       aria-label={failureReason ?? undefined}>
       {icon}
-      <span className="@max-2xl:truncate">{statusText}</span>
+      <span ref={ref} className="@max-2xl:truncate">
+        {statusText}
+      </span>
     </span>
   )
 
-  if (failureReason) {
+  if (tooltip) {
     return (
       <NormalTooltip
-        content={failureReason}
+        content={tooltip}
         side="bottom"
         contentProps={{
           className: 'max-w-72'
@@ -286,9 +326,7 @@ const KnowledgeItemRow = ({
             ) : null}
           </div>
         </div>
-        <div role="gridcell" className="truncate text-xs text-muted-foreground">
-          {typeLabel}
-        </div>
+        <MetadataCell text={typeLabel} className="text-muted-foreground" />
         <div role="gridcell">
           <Status
             itemId={item.id}
@@ -307,9 +345,7 @@ const KnowledgeItemRow = ({
             }
           />
         </div>
-        <div role="gridcell" className="truncate text-xs text-foreground-tertiary">
-          {updatedAt}
-        </div>
+        <MetadataCell text={updatedAt} className="text-foreground-tertiary" />
         <div role="gridcell" className="flex items-center justify-center" onClick={(event) => event.stopPropagation()}>
           <KnowledgeRowActionsMenu resourceId={item.id} items={contextMenuItems} />
         </div>

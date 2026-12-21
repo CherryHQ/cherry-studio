@@ -342,6 +342,34 @@ describe('KnowledgeItemRow', () => {
     expect(screen.getByText('就绪')).toBeInTheDocument()
   })
 
+  it.each(['笔记', '就绪', '刚刚'])('reveals the clipped value %s on hover', async (value) => {
+    const user = userEvent.setup()
+    // jsdom has no layout. Reproduce the 17px slot for a 34px label from #29409.
+    using clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    clientWidth.mockReturnValue(17)
+    scrollWidth.mockReturnValue(34)
+    render(<KnowledgeItemRow item={createNoteItem({ id: 'note-1' })} {...defaultHandlers} />)
+
+    await user.hover(screen.getByText(value))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(value)
+  })
+
+  it('makes a clipped ready badge readable by keyboard without adding tab stops for fitting cells', async () => {
+    const user = userEvent.setup()
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    scrollWidth.mockImplementation(function (this: Element) {
+      return this.textContent === '就绪' ? 34 : 0
+    })
+    render(<KnowledgeItemRow item={createNoteItem({ id: 'note-1' })} {...defaultHandlers} />)
+
+    await user.tab()
+    await user.tab()
+    expect(screen.getByRole('checkbox')).toHaveFocus()
+    await user.tab()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('就绪')
+  })
+
   it('shows the failure reason in the name cell before hover or focus', () => {
     const failureReason = 'Embedding request failed: provider quota exceeded (request kb-22396).'
     const item = { ...createFileItem({ id: 'file-1' }), status: 'failed' as const, error: failureReason }
