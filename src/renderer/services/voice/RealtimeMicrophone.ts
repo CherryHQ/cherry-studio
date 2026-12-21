@@ -10,7 +10,7 @@ const DEFAULT_MIC_FALLBACK_PROBE_MS = 5_000
 const MIC_TOTAL_TIMEOUT_MS = 20_000
 
 const BUILT_IN_MIC_PATTERN = /(built[- ]?in|macbook|internal|内置|内建)/i
-const CONTINUITY_MIC_PATTERN = /iphone/i
+const CONTINUITY_MIC_PATTERN = /(iphone|ipad)/i
 
 async function findFallbackMicrophone(): Promise<Pick<MediaDeviceInfo, 'deviceId' | 'label'> | undefined> {
   if (typeof navigator.mediaDevices?.enumerateDevices !== 'function') return undefined
@@ -23,15 +23,11 @@ async function findFallbackMicrophone(): Promise<Pick<MediaDeviceInfo, 'deviceId
       (device) =>
         device.deviceId !== 'default' &&
         device.deviceId !== 'communications' &&
+        !CONTINUITY_MIC_PATTERN.test(device.label) &&
         (!defaultGroupId || device.groupId !== defaultGroupId)
     )
     if (!candidates.length) return undefined
-    const score = (label: string) => {
-      if (BUILT_IN_MIC_PATTERN.test(label)) return 0
-      if (CONTINUITY_MIC_PATTERN.test(label)) return 2
-      return 1
-    }
-    candidates.sort((a, b) => score(a.label) - score(b.label))
+    candidates.sort((a, b) => Number(!BUILT_IN_MIC_PATTERN.test(a.label)) - Number(!BUILT_IN_MIC_PATTERN.test(b.label)))
     return candidates[0]
   } catch {
     return undefined
@@ -43,6 +39,7 @@ type MicrophoneLink = { replaceMicrophone(stream: MediaStream, track: MediaStrea
 export class RealtimeMicrophone {
   private current?: MediaStream
   private replacing = false
+  private pendingReplace?: Promise<void>
   constructor(
     private readonly signal: AbortSignal,
     private readonly link: () => MicrophoneLink | undefined,
@@ -61,6 +58,16 @@ export class RealtimeMicrophone {
     return track
   }
 
+  get hasLiveTrack(): boolean {
+    return Boolean(this.current?.getAudioTracks().some((track) => track.readyState !== 'ended'))
+  }
+
+  async ensureLive(deviceId?: string | null): Promise<MediaStream> {
+    if (this.pendingReplace) await this.pendingReplace.catch(() => undefined)
+    if (!this.hasLiveTrack) await this.start(deviceId)
+    return this.stream
+  }
+
   setMuted(muted: boolean) {
     this.current?.getAudioTracks().forEach((track) => {
       track.enabled = !muted
@@ -68,24 +75,33 @@ export class RealtimeMicrophone {
   }
 
   async replace(deviceId: string | null) {
-    const link = this.link()
-    if (!link || this.replacing) throw new VoiceDomainError('busy')
+    if (this.replacing) throw new VoiceDomainError('busy')
+    const initialLink = this.link()
     this.replacing = true
-    try {
-      const { stream, track } = await this.openMicrophone(deviceId, this.signal)
+    const run = (async () => {
       try {
-        if (this.link() !== link || this.signal.aborted) throw new VoiceDomainError('aborted')
-        track.enabled = !this.muted()
-        await link.replaceMicrophone(stream, track)
-        if (this.link() !== link) throw new VoiceDomainError('aborted')
-      } catch (error) {
-        stopMediaStream(stream)
-        throw error
+        const { stream, track } = await this.openMicrophone(deviceId, this.signal)
+        try {
+          if (this.signal.aborted) throw new VoiceDomainError('aborted')
+          track.enabled = !this.muted()
+          const activeLink = this.link()
+          if (initialLink && activeLink !== initialLink) throw new VoiceDomainError('aborted')
+          if (activeLink) {
+            await activeLink.replaceMicrophone(stream, track)
+            if (this.link() !== activeLink) throw new VoiceDomainError('aborted')
+          }
+        } catch (error) {
+          stopMediaStream(stream)
+          throw error
+        }
+        this.adopt(stream, track)
+      } finally {
+        this.replacing = false
+        this.pendingReplace = undefined
       }
-      this.adopt(stream, track)
-    } finally {
-      this.replacing = false
-    }
+    })()
+    this.pendingReplace = run
+    return run
   }
 
   close() {

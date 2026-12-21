@@ -88,6 +88,7 @@ class Channel extends EventTarget {
 class Peer extends EventTarget {
   static latest: Peer
   connectionState = 'new'
+  iceConnectionState = 'new'
   channel = new Channel()
   replaceTrack = vi.fn(async () => undefined)
   addTrack = vi.fn(() => ({ replaceTrack: this.replaceTrack }))
@@ -97,6 +98,7 @@ class Peer extends EventTarget {
   setLocalDescription = vi.fn(async () => undefined)
   setRemoteDescription = vi.fn(async () => {
     this.connectionState = 'connected'
+    this.iceConnectionState = 'connected'
     this.dispatchEvent(new Event('connectionstatechange'))
     this.channel.readyState = 'open'
     this.channel.dispatchEvent(new Event('open'))
@@ -710,23 +712,43 @@ describe('RealtimeVoiceController', () => {
     expect(controller.getSnapshot().phase).toBe('error')
   })
 
-  it('plays a ready chime via HTMLAudioElement once on connect and supports output muting', async () => {
-    const playChime = vi.fn(async () => undefined)
-    const chimeAudios: Array<{ src: string; play: ReturnType<typeof vi.fn> }> = []
+  it('primes audio output before mic capture, plays a ready chime once via blob/data WAV, and supports output muting', async () => {
+    const events: string[] = []
+    const playMock = vi.fn(async () => {
+      events.push('audio.play')
+    })
+    const pauseMock = vi.fn()
+    const createdAudios: Array<{
+      src: string
+      loop: boolean
+      play: ReturnType<typeof vi.fn>
+      pause: ReturnType<typeof vi.fn>
+    }> = []
     class FakeAudio {
       src: string
-      play = playChime
+      loop = false
+      play = playMock
+      pause = pauseMock
       constructor(src: string) {
         this.src = src
-        chimeAudios.push(this)
+        createdAudios.push(this)
       }
     }
     vi.stubGlobal('Audio', FakeAudio)
+    getUserMedia.mockImplementationOnce(async () => {
+      events.push('getUserMedia')
+      return mic
+    })
 
     await controller.start({ modelId })
-    expect(chimeAudios).toHaveLength(1)
-    expect(chimeAudios[0].src.startsWith('data:audio/wav;base64,')).toBe(true)
-    expect(playChime).toHaveBeenCalledOnce()
+    // Startup primer (looped silent WAV) wakes output before getUserMedia, then pauses once connected.
+    const primers = createdAudios.filter((audio) => audio.loop)
+    const chimes = createdAudios.filter((audio) => !audio.loop)
+    expect(primers).toHaveLength(1)
+    expect(pauseMock).toHaveBeenCalledOnce()
+    expect(events.indexOf('audio.play')).toBeLessThan(events.indexOf('getUserMedia'))
+    expect(chimes).toHaveLength(1)
+    expect(/^(blob:|data:audio\/wav;base64,)/.test(chimes[0].src)).toBe(true)
 
     controller.setOutputMuted(true)
     expect(controller.getSnapshot().outputMuted).toBe(true)
@@ -736,10 +758,10 @@ describe('RealtimeVoiceController', () => {
     expect(controller.getSnapshot().outputMuted).toBe(false)
     expect(AudioGraph.latest.gain.gain.value).toBe(1)
 
-    // Reconnecting the same call does not replay the initial ready chime.
+    // Reconnecting the same call with a live mic does not replay the initial ready chime.
     emit({ type: 'error', reason: 'operation_failed', recoverable: true })
     await vi.waitFor(() => expect(controller.getSnapshot().phase).toBe('listening'))
-    expect(chimeAudios).toHaveLength(1)
+    expect(createdAudios.filter((audio) => !audio.loop)).toHaveLength(1)
   })
 
   it('mounts hidden WebRTC audio for AEC, tolerates transient ICE disconnect, and ignores benign protocol races', async () => {
@@ -989,5 +1011,93 @@ describe('RealtimeVoiceController', () => {
     const readLevel = createAnalyserLevelReader(fakeAnalyser)
     expect(readLevel?.()).toBeGreaterThan(0.5)
     expect(createAnalyserLevelReader(undefined)).toBeUndefined()
+  })
+
+  it('completes WebRTC negotiation when iceConnectionState is connected even if connectionState lags', async () => {
+    mocks.request.mockImplementation(async (name, input) => {
+      if (name === 'ai.voice.realtime.start') {
+        sessionId = input.sessionId
+        return {
+          sessionId,
+          transport: 'webrtc',
+          callsUrl: 'https://api.openai.com/v1/realtime/calls',
+          clientSecret: 'ephemeral'
+        }
+      }
+      return undefined
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('remote-answer'))
+    )
+    const origSetRemote = Peer.prototype.setRemoteDescription
+    const customSetRemote = vi.fn(async function (this: Peer) {
+      this.connectionState = 'connecting'
+      this.iceConnectionState = 'connected'
+      this.dispatchEvent(new Event('iceconnectionstatechange'))
+      this.channel.readyState = 'open'
+      this.channel.dispatchEvent(new Event('open'))
+    })
+    // Override per-instance via RTCPeerConnection wrapper for this test.
+    const BasePeer = Peer
+    class LaggingPeer extends BasePeer {
+      override setRemoteDescription = customSetRemote
+    }
+    vi.stubGlobal('RTCPeerConnection', LaggingPeer)
+    try {
+      await controller.start({ modelId })
+      expect(controller.getSnapshot()).toMatchObject({ phase: 'listening', transport: 'webrtc' })
+    } finally {
+      vi.stubGlobal('RTCPeerConnection', BasePeer)
+      void origSetRemote
+    }
+  })
+
+  it('tracks userSpeaking across speech_started, input_committed, thinking, and mute transitions', async () => {
+    await controller.start({ modelId })
+    expect(controller.getSnapshot().userSpeaking).toBeFalsy()
+
+    emit({ type: 'speech_started' })
+    expect(controller.getSnapshot().userSpeaking).toBe(true)
+
+    emit({ type: 'input_committed', itemId: 'u-1' })
+    expect(controller.getSnapshot().userSpeaking).toBe(false)
+
+    emit({ type: 'speech_started' })
+    expect(controller.getSnapshot().userSpeaking).toBe(true)
+
+    emit({ type: 'phase', phase: 'thinking' })
+    expect(controller.getSnapshot().userSpeaking).toBe(false)
+
+    emit({ type: 'phase', phase: 'listening' })
+    emit({ type: 'speech_started' })
+    expect(controller.getSnapshot().userSpeaking).toBe(true)
+
+    controller.setMuted(true)
+    expect(controller.getSnapshot().userSpeaking).toBe(false)
+  })
+
+  it('never falls back to Continuity iPhone/iPad microphones when default getUserMedia hangs', async () => {
+    vi.useFakeTimers()
+    const hungDefault = Promise.withResolvers<Stream>()
+    const enumerateDevices = vi.fn(async () => [
+      { kind: 'audioinput', deviceId: 'default', groupId: 'mac-group', label: 'Default - MacBook Pro Microphone' },
+      { kind: 'audioinput', deviceId: 'mac-id', groupId: 'mac-group', label: 'MacBook Pro Microphone' },
+      { kind: 'audioinput', deviceId: 'iphone-id', groupId: 'iphone-group', label: '“User的iPhone”的麦克风' }
+    ])
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia, enumerateDevices }
+    })
+    getUserMedia.mockReturnValueOnce(hungDefault.promise)
+
+    const starting = controller.start({ modelId })
+    await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1))
+    await vi.advanceTimersByTimeAsync(5_000)
+    // Must not attempt the iPhone Continuity virtual microphone.
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+    hungDefault.resolve(new Stream('audio'))
+    await starting
+    expect(controller.getSnapshot().phase).toBe('listening')
   })
 })

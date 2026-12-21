@@ -13,7 +13,13 @@ import type { InputFor, OutputFor } from '@shared/ipc/types'
 
 import { PcmCapture } from './PcmCapture'
 import { awaitWithSignal, createTimeoutAbort } from './realtimeAbort'
-import { createAnalyserLevelReader, encodePcm16, playReadyChime, RealtimeAudioOutput } from './realtimeAudio'
+import {
+  createAnalyserLevelReader,
+  encodePcm16,
+  playReadyChime,
+  primeAudioOutput,
+  RealtimeAudioOutput
+} from './realtimeAudio'
 import { RealtimeMicrophone } from './RealtimeMicrophone'
 import { toVoiceDomainError, VoiceDomainError, voiceService } from './VoiceService'
 import { WebRtcLink } from './WebRtcLink'
@@ -34,6 +40,7 @@ export interface RealtimeVoiceSnapshot {
   transport?: 'ws' | 'webrtc'
   muted: boolean
   outputMuted: boolean
+  userSpeaking?: boolean
   getInputLevel?: () => number
   getOutputLevel?: () => number
   turns: readonly VoiceRealtimeTurn[]
@@ -50,6 +57,7 @@ type Link = {
 
 type Call = {
   input: StartInput
+  microphoneDeviceId: string | null
   outputDeviceId: string | null
   abort: AbortController
   admitted: boolean
@@ -119,6 +127,7 @@ export class RealtimeVoiceController {
     const abort = new AbortController()
     const call: Call = {
       input: { ...input, sessionId },
+      microphoneDeviceId: microphoneDeviceId ?? null,
       outputDeviceId: outputDeviceId ?? null,
       abort,
       admitted: false,
@@ -127,7 +136,9 @@ export class RealtimeVoiceController {
         abort.signal,
         () => call.link,
         () => this.snapshot.muted,
-        () => this.fail(call, 'microphone_unavailable')
+        () => {
+          if (call.link) this.fail(call, 'microphone_unavailable')
+        }
       ),
       generation: 0,
       order: new RealtimeTurnOrder(),
@@ -144,6 +155,9 @@ export class RealtimeVoiceController {
       if (payload.sessionId === sessionId && this.call === call) this.receive(call, payload.event)
     })
     let stage = 'start_ipc'
+    // Start inaudible audio output in parallel with startRealtime so the output device is active
+    // before microphone capture opens (avoids macOS CoreAudio input-before-output HAL stalls).
+    const outputPrimer = primeAudioOutput(call.outputDeviceId)
     try {
       call.abort.signal.throwIfAborted()
       const setup = await voiceService.startRealtime(call.input, call.abort.signal)
@@ -155,6 +169,7 @@ export class RealtimeVoiceController {
         throw new VoiceDomainError('aborted')
       }
       call.admitted = true
+      await awaitWithSignal(outputPrimer, call.abort.signal)
       if (setup.transport === 'ws') {
         // Initialize WebAudio graphs before getUserMedia switches Bluetooth profiles on macOS.
         call.output = new RealtimeAudioOutput()
@@ -212,6 +227,8 @@ export class RealtimeVoiceController {
         await voiceService.discardSession(sessionId).catch(() => undefined)
       }
       throw failure
+    } finally {
+      void outputPrimer.then((release) => release())
     }
   }
 
@@ -246,8 +263,9 @@ export class RealtimeVoiceController {
         .writeRealtimeAudio({ sessionId: this.call.input.sessionId, audioStreamEnd: true })
         .catch(() => undefined)
     }
+    if (muted && this.call) this.call.userSpeaking = false
     this.call?.mic.setMuted(muted)
-    this.publish({ muted })
+    this.publish({ muted, ...(muted && this.snapshot.userSpeaking && { userSpeaking: false }) })
   }
 
   setOutputMuted(outputMuted: boolean): void {
@@ -364,10 +382,12 @@ export class RealtimeVoiceController {
     const output = (call.output ??= new RealtimeAudioOutput())
     output.setMuted(this.snapshot.outputMuted)
     const capture = (call.capture ??= this.createCapture(call))
+    const stream = await call.mic.ensureLive(call.microphoneDeviceId)
+    call.abort.signal.throwIfAborted()
     const startup = createTimeoutAbort(call.abort.signal, 12_000)
     try {
       await awaitWithSignal(
-        Promise.all([output.start(call.outputDeviceId), capture.startWithStream(call.mic.stream)]),
+        Promise.all([output.start(call.outputDeviceId), capture.startWithStream(stream)]),
         startup.signal
       )
     } finally {
@@ -473,12 +493,19 @@ export class RealtimeVoiceController {
             : undefined
           if (defer) break
         }
-        this.publish({ phase: event.phase, ...(this.snapshot.error && { error: undefined }) })
+        this.publish({
+          phase: event.phase,
+          ...(this.snapshot.error && { error: undefined }),
+          ...((event.phase === 'thinking' || event.phase === 'speaking') &&
+            this.snapshot.userSpeaking && { userSpeaking: false })
+        })
         this.flushAnnouncement(call)
         break
       case 'speech_started':
         call.userSpeaking = true
-        if (this.snapshot.error) this.publish({ error: undefined })
+        if (!this.snapshot.userSpeaking || this.snapshot.error) {
+          this.publish({ userSpeaking: true, ...(this.snapshot.error && { error: undefined }) })
+        }
         if (call.output?.playing) this.flushPlayback(call, event.truncateItemId)
         break
       case 'audio':
@@ -514,10 +541,17 @@ export class RealtimeVoiceController {
         call.output?.completeTurn()
         break
       case 'input_committed':
+        call.userSpeaking = false
+        if (this.snapshot.userSpeaking) this.publish({ userSpeaking: false })
         call.order.reserve(event.itemId)
         break
       case 'user_transcript':
-        this.publish({ userTranscript: event.text, ...(this.snapshot.error && { error: undefined }) })
+        if (event.final) call.userSpeaking = false
+        this.publish({
+          userTranscript: event.text,
+          ...(event.final && this.snapshot.userSpeaking && { userSpeaking: false }),
+          ...(this.snapshot.error && { error: undefined })
+        })
         if (event.final) this.commitUser(event.itemId)
         else call.order.reserve(event.itemId)
         break
@@ -553,6 +587,7 @@ export class RealtimeVoiceController {
     call.generation = 0
     this.publish({
       phase: 'reconnecting',
+      userSpeaking: false,
       getInputLevel: undefined,
       getOutputLevel: undefined
     })
@@ -580,7 +615,14 @@ export class RealtimeVoiceController {
                 .catch(() => voiceService.discardSession(call.input.sessionId).catch(() => undefined))
               return
             }
-            await this.openWebSocket(call, Boolean(setup.supportsWork))
+            const releasePrimer = call.mic.hasLiveTrack
+              ? undefined
+              : await awaitWithSignal(primeAudioOutput(call.outputDeviceId), call.abort.signal)
+            try {
+              await this.openWebSocket(call, Boolean(setup.supportsWork))
+            } finally {
+              releasePrimer?.()
+            }
             return
           } catch (error) {
             logger.warn('Realtime voice reconnect attempt failed', {
@@ -621,6 +663,7 @@ export class RealtimeVoiceController {
     this.closeLink(call)
     call.mic.close()
     this.publish({
+      userSpeaking: false,
       getInputLevel: undefined,
       getOutputLevel: undefined
     })
