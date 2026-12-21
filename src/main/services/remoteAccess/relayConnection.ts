@@ -259,6 +259,8 @@ function listen(
                   handshakeTimeout: 5000,
                   maxPayload: 65_560
                 })
+                // Closing before open makes ws emit 'error' on the next tick, after relay-client removes its listeners.
+                dataSocket.on('error', () => {})
                 dataSocket.on('unexpected-response', (_request, response) => {
                   upgradeRefused = response.statusCode === 401
                   response.resume()
