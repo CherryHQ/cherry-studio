@@ -10,7 +10,6 @@ export const imagePlugin = {
   mcpServers: [
     {
       key: 'mcp',
-      promptTools: [GENERATE_IMAGE_TOOL_NAME],
       register: 'registerImageTool',
       name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
       tools: [GENERATE_IMAGE_TOOL_NAME],

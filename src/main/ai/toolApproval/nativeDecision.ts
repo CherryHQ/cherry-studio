@@ -107,6 +107,7 @@ export function authorizeNativeTool(
   }
 
   const isReadInside = facts.category === 'read' && facts.insideRoots === true
+  const autoReadOutside = !options.runtimeClassifiesAuto && facts.category === 'read' && mode === 'auto'
   const isEditInside = facts.category === 'edit' && facts.insideRoots === true
   const headlessEdit =
     interaction.currentTurn === 'headless' &&
@@ -126,6 +127,7 @@ export function authorizeNativeTool(
     (facts.sandboxContained === true ||
       facts.category === 'meta' ||
       isReadInside ||
+      autoReadOutside ||
       permittedEdit ||
       autoShell ||
       autoOther ||

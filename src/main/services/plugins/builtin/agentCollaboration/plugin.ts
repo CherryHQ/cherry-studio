@@ -20,7 +20,15 @@ export const collaborationPlugin = {
   mcpServers: [
     {
       key: 'mcp',
-      interactiveOnly: true,
+      interactiveOnlyTools: [
+        SESSION_LIST_TOOL_NAME,
+        SESSION_SEARCH_TOOL_NAME,
+        SESSION_READ_TOOL_NAME,
+        SESSION_RENAME_TOOL_NAME,
+        SESSION_CREATE_TOOL_NAME,
+        AGENT_DELEGATE_TOOL_NAME,
+        SESSION_SEND_TOOL_NAME
+      ],
       promptTools: [SESSION_CREATE_TOOL_NAME, AGENT_DELEGATE_TOOL_NAME, SESSION_SEND_TOOL_NAME],
       register: 'registerAgentCollaboration',
       name: CHERRY_MCP_SERVER.CHERRY_TOOLS,

@@ -182,7 +182,9 @@ run separately. Skill shell expansions use `PreSkillShellCommand` and the same
 guard rules. An expansion that needs approval cannot run inline.
 
 Claude Code, Pi and Pi Durable evaluate the complete shell invocation before execution.
-In `auto`, ordinary commands run without a first-use Shell grant. A matching risk rule or
+In `auto`, ordinary commands run without a first-use Shell grant. A home path alone does
+not trigger approval when the entire invocation, including redirects, is read-only.
+A matching risk rule or
 incomplete analysis asks for that invocation only. A saved tool grant cannot bypass these asks.
 An applicable `deny` blocks every mode, including Full Access, and exposes no approval action.
 The built-in Assistant, Support and Doctor retain their destructive-operation denial; role
@@ -408,9 +410,26 @@ tool and arguments; client-side MCP retries (for example header mismatch or
 
 ## Pi Durable headless tool approval
 
+Unattended interaction state carries four orthogonal facts:
+
+- `currentTurn` (`'interactive' | 'headless' | 'none'`) — whether an active turn exists and whether a non-desktop trigger started it;
+- `userResponse` (`'stream' | 'message' | 'unavailable'`) — whether a live responder can answer an approval card;
+- `autoApproveHeadlessTools` — scoped write/schedule/external-MCP grant held only by active scheduled tasks (including Heartbeat) and validated cross-session deliveries (never expands reads outside working roots);
+- `readonlyEventTurn` — strict read-only inspection and notification allowlist for `readonly_notify` MCP event turns (blocks `delegation_cancel` and task cancellations).
+
+In Pi Durable Auto, native `read` can access files outside the working roots (including
+unattended turns), while write boundaries, Plan mode, explicit holds, disabled tools,
+and protected SQLite checks still apply. Built-in `generate_image` defaults to
+auto-approve in `builtin.image-generation` uniformly across runtimes (overridable to
+manual approval in plugin or MCP settings) and can incur provider charges without
+confirmation. Active headless turns can call `agent_list`, `session_deliveries`, and
+(outside `readonlyEventTurn`) `delegation_cancel`, while cross-session discovery,
+reads, renames, and new delegations stay marked `interactiveOnlyTools`.
+
 Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
 `autoApproveHeadlessTools` for their active headless turn. Pi can run native file
-tools within their allowed roots without a card. MCP tools use the same
+edits within their allowed roots without a card (outside reads still require Auto or
+interactive approval). MCP tools use the same
 consent decision on authorized turns regardless of source. Tools with `autoApprove: false`
 require manual approval (`prompt`). Unattended turns block these calls both
 directly and through `codemode`, except in Full Access (`bypassPermissions`).

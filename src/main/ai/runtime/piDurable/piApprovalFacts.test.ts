@@ -16,6 +16,7 @@ import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonly
 import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, PLAN_BLOCK } from '@main/ai/toolApproval/toolDecision'
 import type { McpAccess } from '@main/ai/toolApproval/toolDecision'
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
+import { builtinToolDefaults } from '@main/services/plugins/builtinPluginCatalog'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import type { AgentRuntimeEvent } from '../types'
@@ -680,6 +681,90 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
 
   describe('auto mode', () => {
     const buildAutoGate = (overrides = {}) => buildGate({ getPermissionMode: () => 'auto', ...overrides })
+
+    it('allows built-in image generation in unattended Auto by plugin default and respects disable/prompt overrides', async () => {
+      const name = 'mcp__cherry_tools__generate_image'
+      const preset = builtinToolDefaults.get('cherry-tools/generate_image')
+      expect(preset).toMatchObject({ autoApprove: true, interactiveOnly: false })
+      const base = {
+        getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }) as const,
+        accessFor: (tool: string): McpAccess | undefined =>
+          tool === name ? { enabled: true, approval: preset!.autoApprove ? 'auto' : 'prompt' } : undefined
+      }
+      const event = toolEvent(name, { prompt: 'A blue fox' })
+      await expect(buildAutoGate(base).handler(event, extCtx)).resolves.toBeUndefined()
+      await expect(buildGate(base).handler(event, extCtx)).resolves.toBeUndefined()
+      await expect(buildAutoGate({ ...base, isDisabled: () => true }).handler(event, extCtx)).resolves.toMatchObject({
+        block: true
+      })
+      await expect(
+        buildAutoGate({
+          ...base,
+          accessFor: (tool: string): McpAccess | undefined =>
+            tool === name ? { enabled: true, approval: 'prompt' } : undefined
+        }).handler(event, extCtx)
+      ).resolves.toMatchObject({ block: true })
+    })
+
+    it('allows unattended Auto reads outside working roots while keeping writes and default headless grants bounded', async () => {
+      const unattended = () => ({ currentTurn: 'headless', userResponse: 'unavailable' }) as const
+      const outsideRead = toolEvent('read', { path: join(outside, 'secret.txt') })
+      const outsideWrite = toolEvent('write', { path: join(outside, 'new.txt'), content: 'x' })
+      await expect(
+        buildAutoGate({ getInteractionState: unattended }).handler(outsideRead, extCtx)
+      ).resolves.toBeUndefined()
+      await expect(
+        buildAutoGate({ getInteractionState: unattended }).handler(outsideWrite, extCtx)
+      ).resolves.toMatchObject({ block: true })
+      await expect(
+        buildGate({
+          getPermissionMode: () => 'default',
+          getInteractionState: () => ({
+            currentTurn: 'headless',
+            userResponse: 'unavailable',
+            autoApproveHeadlessTools: true
+          })
+        }).handler(outsideRead, extCtx)
+      ).resolves.toMatchObject({ block: true })
+    })
+
+    it('scopes headless collaboration presets per tool and keeps readonlyEventTurn blocking delegation_cancel', async () => {
+      for (const tool of ['agent_list', 'session_deliveries', 'delegation_cancel']) {
+        expect(builtinToolDefaults.get(`cherry-tools/${tool}`), tool).toMatchObject({ interactiveOnly: false })
+      }
+      for (const tool of [
+        'session_list',
+        'session_search',
+        'session_read',
+        'session_rename',
+        'session_create',
+        'agent_delegate',
+        'session_send'
+      ]) {
+        expect(builtinToolDefaults.get(`cherry-tools/${tool}`), tool).toMatchObject({ interactiveOnly: true })
+      }
+      const toolName = 'mcp__cherry-tools__delegation_cancel'
+      const accessFor: FixtureAccess = (name) =>
+        name === toolName
+          ? {
+              enabled: true,
+              approval: 'auto',
+              interactiveOnly: builtinToolDefaults.get('cherry-tools/delegation_cancel')!.interactiveOnly
+            }
+          : undefined
+      await expect(
+        buildAutoGate({
+          accessFor,
+          getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' })
+        }).handler(toolEvent(toolName, { request_id: 'req-1' }), extCtx)
+      ).resolves.toBeUndefined()
+      await expect(
+        buildAutoGate({
+          accessFor,
+          getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable', readonlyEventTurn: true })
+        }).handler(toolEvent(toolName, { request_id: 'req-1' }), extCtx)
+      ).resolves.toMatchObject({ block: true })
+    })
 
     it('runs an ordinary bash command and an in-workspace write without asking', async () => {
       const { handler, emitted } = buildAutoGate()

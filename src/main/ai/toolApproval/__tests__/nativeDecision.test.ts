@@ -144,4 +144,38 @@ describe('authorizeNativeTool', () => {
       kind: 'allow'
     })
   })
+
+  it('allows outside reads in Pi auto while keeping holds, plan, edits, and headless grants strict', () => {
+    expect(
+      authorizeNativeTool({ category: 'read', insideRoots: false }, 'auto', INTERACTIVE, {
+        runtimeClassifiesAuto: false
+      })
+    ).toEqual({ kind: 'allow' })
+    expect(
+      authorizeNativeTool({ category: 'read', insideRoots: false }, 'auto', HEADLESS, {
+        runtimeClassifiesAuto: false
+      })
+    ).toEqual({ kind: 'allow' })
+    expect(
+      authorizeNativeTool({ category: 'read', insideRoots: false, explicitAsk: true }, 'auto', INTERACTIVE, {
+        runtimeClassifiesAuto: false
+      })
+    ).toEqual({ kind: 'ask' })
+    expect(
+      authorizeNativeTool({ category: 'read', insideRoots: false }, 'auto', INTERACTIVE, {
+        planning: true,
+        runtimeClassifiesAuto: false
+      })
+    ).toEqual({ kind: 'block', reason: NATIVE_PLAN_BLOCK })
+    expect(
+      authorizeNativeTool({ category: 'read', insideRoots: false }, 'default', HEADLESS_EDIT_GRANT, {
+        runtimeClassifiesAuto: false
+      })
+    ).toEqual({ kind: 'block', reason: NATIVE_UNATTENDED_BLOCK })
+    expect(
+      authorizeNativeTool({ category: 'edit', insideRoots: false }, 'auto', HEADLESS, {
+        runtimeClassifiesAuto: false
+      })
+    ).toEqual({ kind: 'block', reason: NATIVE_UNATTENDED_BLOCK })
+  })
 })

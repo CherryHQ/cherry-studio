@@ -157,6 +157,7 @@ export function exactNativeContract() {
   if (hasHold && !canAnswer) return s.result === 'block'
 
   const readOk = s.cat === 'read' && s.insideRoots === true
+  const autoReadOutside = !s.isClaude && s.cat === 'read' && s.permission === 'auto'
   const headlessEdit = s.currentTurn === 'headless' && !canAnswer && s.autoApproveHeadlessTools
   const editOk =
     s.cat === 'edit' &&
@@ -167,7 +168,17 @@ export function exactNativeContract() {
   const otherAuto = !s.isClaude && s.cat === 'other' && s.permission === 'auto'
   const baseAuto = s.baselineAuto && !(s.escalatedFromAcceptEdits && s.permission === 'acceptEdits')
 
-  if (!hasHold && (s.sandboxContained || s.cat === 'meta' || readOk || editOk || shellAuto || otherAuto || baseAuto)) {
+  if (
+    !hasHold &&
+    (s.sandboxContained ||
+      s.cat === 'meta' ||
+      readOk ||
+      autoReadOutside ||
+      editOk ||
+      shellAuto ||
+      otherAuto ||
+      baseAuto)
+  ) {
     return s.result === 'allow'
   }
 

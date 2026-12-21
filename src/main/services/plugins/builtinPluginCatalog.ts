@@ -96,8 +96,11 @@ export const builtinToolDefaults: ReadonlyMap<string, ToolPreset> = defaults
 
 for (const plugin of builtinAgentPlugins) {
   for (const endpoint of plugin.mcpServers) {
-    const interactiveOnly = 'interactiveOnly' in endpoint && endpoint.interactiveOnly
+    const endpointInteractiveOnly = 'interactiveOnly' in endpoint && endpoint.interactiveOnly
     for (const tool of endpoint.tools) {
+      const interactiveOnly =
+        endpointInteractiveOnly ||
+        ('interactiveOnlyTools' in endpoint && endpoint.interactiveOnlyTools.some((name) => name === tool))
       const key = endpoint.name + '/' + tool
       const readOnly = 'readOnlyTools' in endpoint && endpoint.readOnlyTools.some((name) => name === tool)
       const autoApprove = !('promptTools' in endpoint && endpoint.promptTools.some((name) => name === tool))
