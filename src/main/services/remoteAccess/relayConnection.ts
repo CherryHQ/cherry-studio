@@ -87,11 +87,17 @@ export async function maintainRelayConnection(options: RelayConnectionOptions): 
         )
       )
     } catch (error) {
-      if (error instanceof RelayAdmissionError) {
+      if (options.signal.aborted) return
+      // Only account actions should suspend the listener until the route changes.
+      if (error instanceof RelayAdmissionError && error.status !== 'unavailable') {
+        logger.info('Relay listener suspended', { reason: error.status })
         options.onStatus(error.status, endpoint)
         return
       }
-      if (!options.signal.aborted) logger.warn('Relay listener disconnected')
+      logger.warn('Relay listener disconnected', {
+        reason: error instanceof RelayAdmissionError ? 'admission_unavailable' : 'transport_error',
+        retryAfterMs: backoff
+      })
     }
     if (options.signal.aborted) return
     options.onStatus('unavailable', endpoint)
