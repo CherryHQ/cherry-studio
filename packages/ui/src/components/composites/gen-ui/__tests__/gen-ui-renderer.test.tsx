@@ -13,7 +13,9 @@ import { toRenderSpec } from '../registry'
 
 // ECharts needs a canvas jsdom lacks; the chart's own tests cover drawing.
 vi.mock('../../chart', () => ({
-  Chart: ({ ariaLabel }: { ariaLabel: string }) => <div role="img" aria-label={ariaLabel} />
+  Chart: ({ ariaLabel, className }: { ariaLabel: string; className?: string }) => (
+    <div role="img" aria-label={ariaLabel} className={className} />
+  )
 }))
 
 afterEach(cleanup)
@@ -471,6 +473,65 @@ describe('GenUiRenderer', () => {
 
     it('leaves no placeholder behind when the finished UI lacks a child', () => {
       renderUi({ elements: [grid, cell('a')] })
+      expect(placeholders()).toBe(0)
+    })
+
+    it('reserves the titled Chart height before categories and values arrive', () => {
+      const draw = (data: object, streaming = true) => (
+        <GenUiRenderer
+          input={{
+            elements: [{ id: 'c', type: 'Chart', props: { type: 'bar', height: 'lg', title: 'Revenue', ...data } }]
+          }}
+          interactive={false}
+          streaming={streaming}
+          onSend={vi.fn()}
+          fallback="Loading"
+        />
+      )
+      const categories = ['Q1']
+      const complete = { categories, series: [{ name: 'Sales', values: [42] }] }
+      const { container, rerender } = render(draw({}))
+      const checkHeight = () => {
+        expect(screen.queryByText('Loading')).toBeNull()
+        expect(container.querySelector('figcaption')?.textContent).toBe('Revenue')
+        expect(container.querySelector('[data-slot="skeleton"]')?.classList).toContain('h-80')
+      }
+      checkHeight()
+      rerender(draw({ categories }))
+      checkHeight()
+      rerender(draw(complete))
+      checkHeight()
+      rerender(draw(complete, false))
+      expect(screen.getByRole('img', { name: 'Revenue' }).classList).toContain('h-80')
+      expect(placeholders()).toBe(0)
+    })
+
+    it.each([
+      ['thumbnail', 'square', 'size-16'],
+      ['full', 'landscape', 'aspect-[4/3]']
+    ])('holds the %s Image shape before requesting its source', (size, aspect, shape) => {
+      const draw = (data: object, streaming = true) => (
+        <GenUiRenderer
+          input={{ elements: [{ id: 'p', type: 'Image', props: { aspect, size, ...data } }] }}
+          interactive={false}
+          streaming={streaming}
+          onSend={vi.fn()}
+        />
+      )
+      const src = 'https://example.org/map.png'
+      const complete = { src, alt: 'Map' }
+      const { container, rerender } = render(draw({}))
+      const checkShape = () => {
+        expect(container.querySelector('[data-slot="skeleton"]')?.className.split(' ') ?? []).toContain(shape)
+        expect(container.querySelector('img')).toBeNull()
+      }
+      checkShape()
+      rerender(draw({ src }))
+      checkShape()
+      rerender(draw(complete))
+      checkShape()
+      rerender(draw(complete, false))
+      expect(screen.getByRole('img', { name: 'Map' }).classList).toContain(shape)
       expect(placeholders()).toBe(0)
     })
 
