@@ -444,6 +444,21 @@ describe('projectCompletedMessageParts', () => {
     ).toEqual([0, 16])
   })
 
+  it('keeps truncation and the last answer outside trailing reasoning while folding ordinary errors', () => {
+    const tool = { type: 'dynamic-tool', toolCallId: 'read', toolName: 'Read', state: 'output-available' }
+    const answer = { type: 'text', text: 'partial answer' }
+    const thought = { type: 'reasoning', text: 'Investigating', state: 'done' }
+    const limit = { type: 'data-error', data: { finishReason: 'length' } }
+    const failure = { type: 'data-error', data: { message: 'failed' } }
+    const visible = (...parts: Record<string, unknown>[]) =>
+      inlineEntries(projectCompletedMessageParts(entries(parts)).items).map(({ part }) => part)
+
+    expect(visible(thought, limit)).toEqual([limit])
+    expect(visible(answer, thought, limit)).toEqual([answer, limit])
+    expect(visible(tool, answer, thought, limit)).toEqual([answer, limit])
+    expect(visible(answer, thought, failure)).toEqual([])
+  })
+
   it('keeps prose between successive tools in the response lane when enabled', () => {
     const layout = projectCompletedMessageParts(
       entries([

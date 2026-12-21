@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT and update the README license statement.
 
+## 0.9.3
+
+### Patch Changes
+
+- [#28896](https://github.com/CherryHQ/cherry-studio/pull/28896) [`895345e`](https://github.com/CherryHQ/cherry-studio/commit/895345ea4d6cec1e2fa146294bfb8dbc82b228df) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Reject malformed Querit status codes such as `"0xC8"` in search and page fetch responses. Both operations still accept `200` and `"200"` without optional metadata.
+
 ## 0.9.2
 
 ### Patch Changes

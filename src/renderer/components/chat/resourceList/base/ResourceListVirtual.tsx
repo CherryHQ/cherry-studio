@@ -30,7 +30,7 @@ import {
 import { GroupEmpty, GroupHeader, GroupShowMore, SectionHeader } from './ResourceListGroups'
 import { estimateResourceListDefaultRowSize, RESOURCE_LIST_DEFAULT_ROW_LAYOUT } from './resourceListLayout'
 
-const ITEM_ROW_CLASS = `flex w-full items-center py-[2px] ${RESOURCE_LIST_DEFAULT_ROW_LAYOUT.className}`
+const ITEM_ROW_BASE_CLASS = 'flex w-full items-center py-[2px]'
 const FIXED_ROW_CONTAINER_STYLE: CSSProperties = { height: RESOURCE_LIST_DEFAULT_ROW_LAYOUT.size }
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
@@ -145,9 +145,11 @@ function handleVirtualizerChange(virtualizer: Virtualizer<HTMLDivElement, Elemen
 
 function VirtualItemRow({
   children,
+  fixedHeight,
   groupHeaderIconVisible
 }: {
   children: ReactNode
+  fixedHeight: boolean
   groupHeaderIconVisible: boolean
 }) {
   return (
@@ -155,7 +157,8 @@ function VirtualItemRow({
       data-resource-list-group-header-icon-visible={groupHeaderIconVisible}
       data-resource-list-item-row="true"
       className={cn(
-        ITEM_ROW_CLASS,
+        ITEM_ROW_BASE_CLASS,
+        fixedHeight ? RESOURCE_LIST_DEFAULT_ROW_LAYOUT.className : 'min-h-10',
         !groupHeaderIconVisible &&
           '[&_[role=option]]:!px-2.5 [&_[data-resource-list-item-actions=true]]:!-mr-1 [&_[data-resource-list-leading-slot=true]]:hidden'
       )}>
@@ -496,19 +499,25 @@ export function VirtualItems<T extends ResourceListItemBase>({
     virtualListRef,
     virtualRows
   })
-  const itemContainerStyle =
-    estimateItemSize === estimateResourceListDefaultRowSize ? FIXED_ROW_CONTAINER_STYLE : undefined
+  const isFixedHeight = estimateItemSize === estimateResourceListDefaultRowSize
+  const itemContainerStyle = isFixedHeight ? FIXED_ROW_CONTAINER_STYLE : undefined
+  const previousEstimateItemSizeRef = useRef(estimateItemSize)
+  useLayoutEffect(() => {
+    if (previousEstimateItemSizeRef.current === estimateItemSize) return
+    previousEstimateItemSizeRef.current = estimateItemSize
+    virtualListRef.current?.measure()
+  }, [estimateItemSize])
   const estimateVirtualItemSize = useCallback(
     (virtualItem: ResourceListVirtualItem<T>) => estimateItemSize(virtualItem.itemIndex),
     [estimateItemSize]
   )
   const renderVirtualItem = useCallback(
     (virtualItem: ResourceListVirtualItem<T>) => (
-      <VirtualItemRow groupHeaderIconVisible={hasGroupHeaderIcon(meta, virtualItem)}>
+      <VirtualItemRow fixedHeight={isFixedHeight} groupHeaderIconVisible={hasGroupHeaderIcon(meta, virtualItem)}>
         <div className="w-full">{renderItem(virtualItem.item, renderContext)}</div>
       </VirtualItemRow>
     ),
-    [meta, renderContext, renderItem]
+    [isFixedHeight, meta, renderContext, renderItem]
   )
   const renderGroupFooter = useCallback(
     (footer: ResourceListVirtualFooter) => {
@@ -621,8 +630,14 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
     virtualListRef,
     virtualRows
   })
-  const itemContainerStyle =
-    estimateItemSize === estimateResourceListDefaultRowSize ? FIXED_ROW_CONTAINER_STYLE : undefined
+  const isFixedHeight = estimateItemSize === estimateResourceListDefaultRowSize
+  const itemContainerStyle = isFixedHeight ? FIXED_ROW_CONTAINER_STYLE : undefined
+  const previousEstimateItemSizeRef = useRef(estimateItemSize)
+  useLayoutEffect(() => {
+    if (previousEstimateItemSizeRef.current === estimateItemSize) return
+    previousEstimateItemSizeRef.current = estimateItemSize
+    virtualListRef.current?.measure()
+  }, [estimateItemSize])
   const getGroupId = useCallback((group: ResourceListVirtualGroupData) => group.id, [])
   const getGroupBoundaryId = useCallback(
     (group: ResourceListVirtualGroupData) => group.__resourceListBoundaryId ?? group.id,
@@ -759,11 +774,11 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   )
   const renderVirtualItem = useCallback(
     (virtualItem: ResourceListVirtualItem<T>) => (
-      <VirtualItemRow groupHeaderIconVisible={hasGroupHeaderIcon(meta, virtualItem)}>
+      <VirtualItemRow fixedHeight={isFixedHeight} groupHeaderIconVisible={hasGroupHeaderIcon(meta, virtualItem)}>
         <div className="w-full">{renderItem(virtualItem.item, renderContext)}</div>
       </VirtualItemRow>
     ),
-    [meta, renderContext, renderItem]
+    [isFixedHeight, meta, renderContext, renderItem]
   )
   const renderGroupFooter = useCallback(
     (footer: ResourceListVirtualFooter) => {
