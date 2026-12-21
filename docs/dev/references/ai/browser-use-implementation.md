@@ -205,7 +205,7 @@ as `borrowed`. If the same `webContents` is acquired with a different ownership 
 with, `acquire` throws — ownership is a property of the page, not of the caller.
 
 **Turn boundary.** The MCP runtime caches one client per server configuration for the app lifetime
-(`McpRuntimeService.clients`) and `callToolById(toolId, params, callId)` carries no agent-session
+and the standalone `McpRuntimeService.callTool` route does not require an agent-session
 identity, so today the engine cannot tell which session or turn a tool call belongs to. Until that
 changes, PR B uses one `owner` value per MCP server instance (`mcp:<uuid>`) and closes all of its
 managed tabs when that server closes. Consequently `temporary` means "reclaimed by idle timeout or budget", not "closed
@@ -214,7 +214,7 @@ into MCP tool calls and emits a turn-ended event (the natural hook is
 `AgentSessionRuntimeService.handleAutonomousGenerationFinished`). That is a separate decision and PR;
 C4 does not pretend to deliver it. The engine exposes `endTurn` for future runtime integration; disconnect uses controller disposal.
 
-**Upload boundary.** The same `callToolById` contract supplies no trusted agent working directory.
+**Upload boundary.** The standalone tool call supplies no trusted agent working directory.
 `upload_file` therefore stays out of PR B, including its tool registration and CDP allow-list entry.
 An upstream runtime contract must supply session identity and authorized roots before adding it;
 validation must resolve symlinks and reject paths outside those roots. Neither a model-supplied root

@@ -27,6 +27,7 @@ sources:
   - packages/agent-runtime-pi-durable/src
   - src/main/ai/agents/prompt
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
+  - src/main/ai/toolApproval/piToolGate.ts
   - src/main/ai/messages/readConversation.ts
   - src/main/ai/mcp/servers/cherryAutonomyTools.ts
   - src/main/ai/mcp/servers/agentCollaboration.ts
@@ -1321,11 +1322,10 @@ reopening native compaction history. Electron acceptance is checked separately.
 The connection queries `hasGoal()` and `runState()` through the adapter. It does not read the behavior ledger.
 Approvals and questions use existing cards; a person's answer stays in their
 message parts, and the shared rules read a denial only from the call's blocked
-result in the conversation history, never from those parts. Environment facts
-(disabled tools, protected paths, delegation attendance and shell
-classification) come from `piApprovalFacts.ts`. Main decides whether to run,
-ask or block. The behavior gate supplies the original call, a live plan reader
-and the per-call answer memo. See [Tool Approval](./tool-approval.md).
+result in the conversation history, never from those parts. The behavior gate supplies the original call and parent identity, a live plan
+reader and a per-call answer memo. Main resolves the session restrictions and
+resource guards in `toolApproval/piToolGate.ts`. Both ordinary and task-backed
+MCP requests consume a one-use dispatch check after Durable records intent. See [Tool Approval](./tool-approval.md).
 
 Pi and Pi Durable child threads use the root's live permission mode, interaction
 state and tool restrictions. Delegation does not grant Full Access. A child call

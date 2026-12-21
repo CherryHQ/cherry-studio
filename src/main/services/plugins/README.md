@@ -23,7 +23,13 @@
 
 Each bundled Agent plugin declares its tools, skills, instructions and adapter keys in
 `builtin/<name>/plugin.ts`. Add the declaration to the appropriate group in
-[builtinAgentPlugins.ts](builtinAgentPlugins.ts). Keep bundled skill paths and tool names stable across upgrades.
+[builtinPluginCatalog.ts](builtinPluginCatalog.ts). Keep bundled skill paths and tool names stable across upgrades.
+
+The catalog indexes declarations, shared owners and tool defaults without loading
+services. The data layer reads these declarations directly. `BuiltinPluginService`
+reads component state and resolves shared settings with `McpToolService`.
+[builtinAgentPlugins.ts](builtinAgentPlugins.ts) uses those results to assemble
+session tools and guidance.
 
 Declare each MCP contribution in `mcpServers` with a stable `key`. Registration,
 settings and runtime filtering use that key regardless of array order. Keep
@@ -52,8 +58,9 @@ frees the ID for the next startup.
 
 Each MCP component has a stable
 `mcp_server` ID even when two components use the same session transport.
-`mcp_tool` stores each changed tool field under that ID. A null field
-inherits its default, and resetting both fields removes the row.
+`mcp_tool` stores each explicit choice under that ID, including values equal
+to the current preset. Resetting a switch clears only that field. A null
+field inherits its default, and resetting both fields removes the row.
 `McpToolService` merges presets with these fields and returns `toolSettings`
 keyed by tool name. Discovery owns the title, description and input schema.
 The import boundary translates legacy lists. An exact tool setting overrides
