@@ -7825,7 +7825,6 @@
   "voice.realtime.phase.error": "通话出错",
   "voice.realtime.phase.interrupted": "已打断",
   "voice.realtime.phase.listening": "正在聆听",
-  "voice.realtime.phase.ready": "等待授权",
   "voice.realtime.phase.reconnecting": "正在重连",
   "voice.realtime.phase.speaking": "正在说话",
   "voice.realtime.phase.thinking": "正在思考",

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { VoiceSessionPartData } from '@shared/data/types/uiParts'
 
-export function formatCompactDuration(durationMs: number, locale = 'en-US'): string {
+function formatCompactDuration(durationMs: number, locale = 'en-US'): string {
   const totalSeconds = Math.max(1, Math.round(durationMs / 1000))
   const hours = Math.floor(totalSeconds / 3600)
   const minutes = Math.floor((totalSeconds % 3600) / 60)

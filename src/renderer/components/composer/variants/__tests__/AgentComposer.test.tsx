@@ -744,8 +744,8 @@ vi.mock('@renderer/pages/agents/AgentSettings/shared', () => ({
 
 vi.mock('@renderer/hooks/useApiGatewayProvider', () => ({ useApiGatewayProvider: () => null }))
 
-vi.mock('@renderer/data/hooks/usePreference', () => ({
-  usePreference: (key: string) => {
+vi.mock('@renderer/data/hooks/usePreference', () => {
+  const getValue = (key: string) => {
     const values: Record<string, unknown> = {
       'feature.screenshot.enabled': mocks.screenshotEnabled,
       'app.spell_check.enabled': true,
@@ -758,9 +758,15 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
       'chat.message.render_as_markdown': mocks.renderAsMarkdown,
       'agent.session.display_mode': mocks.sessionLayout === 'classic' ? 'agent' : (mocks.sessionLayout ?? 'workdir')
     }
-    return [values[key]]
+    return values[key]
   }
-}))
+  return {
+    usePreference: (key: string) => [getValue(key)],
+    useMultiplePreferences: (mapping: Record<string, string>) => [
+      Object.fromEntries(Object.entries(mapping).map(([prop, key]) => [prop, getValue(key)]))
+    ]
+  }
+})
 
 vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactI18nextModule>()

@@ -7825,7 +7825,6 @@
   "voice.realtime.phase.error": "통화 오류",
   "voice.realtime.phase.interrupted": "응답 중단됨",
   "voice.realtime.phase.listening": "듣는 중",
-  "voice.realtime.phase.ready": "권한 대기 중",
   "voice.realtime.phase.reconnecting": "다시 연결 중",
   "voice.realtime.phase.speaking": "말하는 중",
   "voice.realtime.phase.thinking": "생각 중",

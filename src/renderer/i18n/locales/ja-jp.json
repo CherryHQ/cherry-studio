@@ -7825,7 +7825,6 @@
   "voice.realtime.phase.error": "通話エラー",
   "voice.realtime.phase.interrupted": "中断済み",
   "voice.realtime.phase.listening": "聞き取り中",
-  "voice.realtime.phase.ready": "許可を待機中",
   "voice.realtime.phase.reconnecting": "再接続中",
   "voice.realtime.phase.speaking": "発話中",
   "voice.realtime.phase.thinking": "思考中",

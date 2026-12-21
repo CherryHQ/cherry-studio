@@ -2427,6 +2427,7 @@ const AgentComposerInner = ({
     !!missingModelMessage ||
     quotaBlocksSend ||
     (text.trim().length === 0 && files.length === 0 && selectedSkills.length === 0)
+  const showEndInSendSlot = !isStreaming && composerSendDisabled
 
   const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
     (inputAdapter) => (
@@ -2449,7 +2450,7 @@ const AgentComposerInner = ({
         <AgentComposerContextUsage model={model} sessionId={sessionId} />
         {!hasActiveRealtimeVoice && <ComposerDictationButton inputAdapter={inputAdapter} />}
         {!launchOptions?.editing && (
-          <ComposerRealtimeButton topicId={sessionTopicId} showInlineEndButton={isStreaming || !composerSendDisabled} />
+          <ComposerRealtimeButton topicId={sessionTopicId} showInlineEndButton={!showEndInSendSlot} />
         )}
       </>
     ),
@@ -2457,10 +2458,8 @@ const AgentComposerInner = ({
       agent,
       agentModelFilter,
       canChangeModel,
-      composerSendDisabled,
       handleModelSelect,
       hasActiveRealtimeVoice,
-      isStreaming,
       launchOptions?.editing,
       localThoughtControl,
       localView,
@@ -2468,6 +2467,7 @@ const AgentComposerInner = ({
       modelSpeedControl,
       sessionId,
       sessionTopicId,
+      showEndInSendSlot,
       t
     ]
   )
@@ -2610,7 +2610,7 @@ const AgentComposerInner = ({
           onToolLauncherSelect={(launcher, options) => dispatchLauncher(launcher, options)}
           sendAccessory={sendAccessory}
           idleSendAction={
-            !launchOptions?.editing && hasActiveRealtimeVoice ? (
+            !launchOptions?.editing && hasActiveRealtimeVoice && showEndInSendSlot ? (
               <ComposerRealtimeEndButton topicId={sessionTopicId} />
             ) : undefined
           }

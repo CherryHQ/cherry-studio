@@ -7931,7 +7931,6 @@
   "voice.realtime.phase.error": "Błąd połączenia",
   "voice.realtime.phase.interrupted": "Przerwano",
   "voice.realtime.phase.listening": "Słucha",
-  "voice.realtime.phase.ready": "Oczekiwanie na uprawnienia",
   "voice.realtime.phase.reconnecting": "Ponowne łączenie",
   "voice.realtime.phase.speaking": "Mówi",
   "voice.realtime.phase.thinking": "Myśli",

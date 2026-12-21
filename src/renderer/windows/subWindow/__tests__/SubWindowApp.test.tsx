@@ -6,7 +6,7 @@ import type { PropsWithChildren } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useOptionalPluginUiHostBridge } from '@cherrystudio/plugin-sdk/host'
-import { realtimeVoiceService } from '@renderer/services/voice'
+import { realtimeVoiceService, voiceService } from '@renderer/services/voice'
 
 import SubWindowApp from '../SubWindowApp'
 
@@ -130,26 +130,47 @@ describe('SubWindowApp', () => {
 
   it('mounts RealtimeVoiceFloatingPill so detached Agent windows keep active call controls', async () => {
     await i18n.changeLanguage('en-US')
-    const snapshot = {
-      phase: 'listening' as const,
+    const listeners = new Set<() => void>()
+    let snapshot: {
+      phase: 'idle' | 'listening' | 'closed'
+      muted: boolean
+      outputMuted: boolean
+      turns: never[]
+      userTranscript: string
+      assistantTranscript: string
+    } = {
+      phase: 'idle',
       muted: false,
       outputMuted: false,
       turns: [],
       userTranscript: '',
       assistantTranscript: ''
     }
+    const notify = () => {
+      for (const listener of listeners) listener()
+    }
     const controller = {
-      subscribe: vi.fn(() => () => {}),
+      subscribe: vi.fn((listener: () => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      }),
       getSnapshot: () => snapshot,
       getSessionId: () => 'detached-rt',
-      start: vi.fn(async () => {}),
-      end: vi.fn(async () => ({})),
-      setMuted: vi.fn()
+      start: vi.fn(async () => {
+        snapshot = { ...snapshot, phase: 'listening' }
+        notify()
+      }),
+      end: vi.fn(async () => {
+        snapshot = { ...snapshot, phase: 'closed' }
+        notify()
+        return {}
+      }),
+      setMuted: vi.fn((muted: boolean) => {
+        snapshot = { ...snapshot, muted }
+        notify()
+      })
     }
-    vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route) => {
-      if (route === 'ai.voice.permission.microphone') return { ok: true, data: { status: 'granted' } }
-      return []
-    })
+    vi.spyOn(voiceService, 'getMicrophoneStatus').mockResolvedValue('granted')
 
     await realtimeVoiceService.openCall(
       {
@@ -159,9 +180,21 @@ describe('SubWindowApp', () => {
       },
       () => controller as never
     )
+    expect(controller.start).toHaveBeenCalledTimes(1)
 
+    const user = userEvent.setup()
     render(<SubWindowApp />)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Mute microphone' })).toBeVisible())
-    expect(screen.getByRole('button', { name: 'End conversation' })).toBeVisible()
+    const muteButton = screen.getByRole('button', { name: 'Mute microphone' })
+    expect(muteButton).toBeEnabled()
+    const endButton = screen.getByRole('button', { name: 'End conversation' })
+    expect(endButton).toBeVisible()
+
+    await user.click(muteButton)
+    expect(controller.setMuted).toHaveBeenCalledWith(true)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Unmute microphone' })).toBeVisible())
+
+    await user.click(endButton)
+    await waitFor(() => expect(controller.end).toHaveBeenCalledTimes(1))
   })
 })

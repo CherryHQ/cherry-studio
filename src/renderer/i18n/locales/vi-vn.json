@@ -7825,7 +7825,6 @@
   "voice.realtime.phase.error": "Lỗi cuộc gọi",
   "voice.realtime.phase.interrupted": "Đã ngắt",
   "voice.realtime.phase.listening": "Đang nghe",
-  "voice.realtime.phase.ready": "Đang chờ cấp quyền",
   "voice.realtime.phase.reconnecting": "Đang kết nối lại",
   "voice.realtime.phase.speaking": "Đang nói",
   "voice.realtime.phase.thinking": "Đang suy nghĩ",

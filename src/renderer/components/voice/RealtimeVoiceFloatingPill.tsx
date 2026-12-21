@@ -13,9 +13,12 @@ import { useTranslation } from 'react-i18next'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { useOptionalTabsContext } from '@renderer/hooks/tab'
-import { useGlobalRealtimeVoice, useRealtimeMuteShortcut } from '@renderer/hooks/useRealtimeVoice'
-import { type ActiveRealtimeVoiceCall, realtimeVoiceService } from '@renderer/services/voice'
-import { isMac } from '@renderer/utils/platform'
+import {
+  useGlobalRealtimeVoice,
+  useRealtimeMuteShortcut,
+  useRealtimeMuteShortcutLabel
+} from '@renderer/hooks/useRealtimeVoice'
+import { type ActiveRealtimeVoiceCall, isRealtimeCallRunning, realtimeVoiceService } from '@renderer/services/voice'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 
 import { RealtimeVoiceOrb } from './RealtimeVoiceVisualizer'
@@ -27,6 +30,12 @@ const DRAG_THRESHOLD_PX = 5
 interface FloatingPillOffset {
   x: number
   y: number
+}
+
+let savedPillOffset: FloatingPillOffset = { x: 0, y: 0 }
+
+export function resetFloatingPillOffsetForTest(): void {
+  savedPillOffset = { x: 0, y: 0 }
 }
 
 function clampPillOffset(offset: FloatingPillOffset, width: number, height: number): FloatingPillOffset {
@@ -48,7 +57,7 @@ function FloatingVoicePillContent({ call }: { call: ActiveRealtimeVoiceCall }) {
   const { phase, muted } = snapshot
 
   const containerRef = useRef<HTMLDivElement>(null)
-  const [offset, setOffset] = useState<FloatingPillOffset>(() => realtimeVoiceService.pillOffset)
+  const [offset, setOffset] = useState<FloatingPillOffset>(() => savedPillOffset)
   const [dragging, setDragging] = useState(false)
   const offsetRef = useRef(offset)
   const suppressClickRef = useRef(false)
@@ -63,7 +72,7 @@ function FloatingVoicePillContent({ call }: { call: ActiveRealtimeVoiceCall }) {
 
   const commitOffset = useCallback((next: FloatingPillOffset) => {
     offsetRef.current = next
-    realtimeVoiceService.pillOffset = next
+    savedPillOffset = next
     setOffset(next)
   }, [])
 
@@ -146,16 +155,14 @@ function FloatingVoicePillContent({ call }: { call: ActiveRealtimeVoiceCall }) {
     event.stopPropagation()
   }
 
-  const active = phase === 'listening' || phase === 'speaking' || phase === 'thinking' || phase === 'interrupted'
-  const running = active || phase === 'connecting' || phase === 'reconnecting'
+  const running = isRealtimeCallRunning(phase)
   const returnLabel = t('voice.realtime.return_to_session')
   const muteLabel = t(muted ? 'voice.realtime.unmute' : 'voice.realtime.mute')
-
-  useRealtimeMuteShortcut(call.controller, running, muted)
+  const muteShortcut = useRealtimeMuteShortcutLabel()
 
   const returnToSession = () => {
-    realtimeVoiceService.requestReturnToSession(call.topicId)
-    if (!call.sessionVisible && isAgentSessionTopic(call.topicId)) {
+    if (realtimeVoiceService.requestReturnToSession(call.topicId)) return
+    if (isAgentSessionTopic(call.topicId)) {
       const sessionId = extractAgentSessionId(call.topicId)
       if (sessionId) {
         tabs?.openTab(`/app/agents?sessionId=${encodeURIComponent(sessionId)}`)
@@ -198,7 +205,7 @@ function FloatingVoicePillContent({ call }: { call: ActiveRealtimeVoiceCall }) {
         </button>
       </Tooltip>
 
-      <Tooltip asChild content={`${muteLabel} (${isMac ? 'Option' : 'Alt'}+M)`}>
+      <Tooltip asChild content={muteShortcut ? `${muteLabel} (${muteShortcut})` : muteLabel}>
         <Button
           type="button"
           variant="ghost"
@@ -230,8 +237,19 @@ function FloatingVoicePillContent({ call }: { call: ActiveRealtimeVoiceCall }) {
   )
 }
 
+function ActiveCallMuteShortcutHost({ call }: { call: ActiveRealtimeVoiceCall }) {
+  const snapshot = useSyncExternalStore(call.controller.subscribe, call.controller.getSnapshot)
+  useRealtimeMuteShortcut(call.controller, isRealtimeCallRunning(snapshot.phase), snapshot.muted)
+  return null
+}
+
 export function RealtimeVoiceFloatingPill(): React.ReactElement | null {
   const call = useGlobalRealtimeVoice()
-  if (!call || call.sessionVisible) return null
-  return <FloatingVoicePillContent key={call.id} call={call} />
+  if (!call) return null
+  return (
+    <>
+      <ActiveCallMuteShortcutHost call={call} />
+      {!call.sessionVisible && <FloatingVoicePillContent key={call.id} call={call} />}
+    </>
+  )
 }

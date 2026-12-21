@@ -7825,7 +7825,6 @@
   "voice.realtime.phase.error": "การโทรผิดพลาด",
   "voice.realtime.phase.interrupted": "ถูกขัดจังหวะ",
   "voice.realtime.phase.listening": "กำลังฟัง",
-  "voice.realtime.phase.ready": "กำลังรอสิทธิ์เข้าถึง",
   "voice.realtime.phase.reconnecting": "กำลังเชื่อมต่อใหม่",
   "voice.realtime.phase.speaking": "กำลังพูด",
   "voice.realtime.phase.thinking": "กำลังคิด",

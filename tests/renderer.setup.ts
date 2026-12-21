@@ -193,7 +193,6 @@ vi.mock('@cherrystudio/ui', async () => {
   const AccordionItemContext = React.createContext({ disabled: false, value: '' })
   const FormFieldNameContext = React.createContext(undefined)
   const DialogOpenChangeContext = React.createContext(undefined)
-  const DialogOpenContext = React.createContext(true)
   // Hidden so role queries never see it; tests reach the dialog's X button through its data-slot.
   const MockDialogClose = () => {
     const onOpenChange = React.useContext(DialogOpenChangeContext)
@@ -599,35 +598,14 @@ vi.mock('@cherrystudio/ui', async () => {
     ImagePreviewTrigger: ({ alt, dialogProps: _dialogProps, item, items: _items, ...props }) =>
       React.createElement('img', { ...props, alt: alt ?? item?.alt, src: item?.src }),
     useImagePreviewTransform,
-    Dialog: ({ children, onOpenChange, open = false }) =>
-      React.createElement(
-        DialogOpenContext.Provider,
-        { value: Boolean(open) },
-        React.createElement(DialogOpenChangeContext.Provider, { value: onOpenChange }, children)
-      ),
-    DialogTrigger: ({ asChild, children, ...props }) => {
-      const open = React.useContext(DialogOpenContext)
-      const onOpenChange = React.useContext(DialogOpenChangeContext)
-      const triggerProps = {
-        ...props,
-        onClick: (event: React.MouseEvent) => {
-          props.onClick?.(event)
-          if (!event.defaultPrevented) onOpenChange?.(!open)
-        }
-      }
-      if (asChild && React.isValidElement(children)) {
-        const childProps = (children.props as Record<string, any>) ?? {}
-        return React.cloneElement(children, {
-          ...triggerProps,
-          ...childProps,
-          onClick: (event: React.MouseEvent) => {
-            childProps.onClick?.(event)
-            triggerProps.onClick(event)
-          }
-        })
-      }
-      return React.createElement('button', { type: 'button', ...triggerProps }, children)
-    },
+    Dialog: ({ children, onOpenChange, open, ...props }) =>
+      open
+        ? React.createElement(
+            DialogOpenChangeContext.Provider,
+            { value: onOpenChange },
+            React.createElement('div', { ...props, role: 'dialog', 'data-testid': 'dialog' }, children)
+          )
+        : null,
     DialogContent: ({
       children,
       closeOnOverlayClick: _closeOnOverlayClick,
@@ -639,16 +617,13 @@ vi.mock('@cherrystudio/ui', async () => {
       size,
       surface: _surface,
       ...props
-    }) => {
-      const open = React.useContext(DialogOpenContext)
-      if (!open) return null
-      return React.createElement(
+    }) =>
+      React.createElement(
         'div',
-        { ...props, role: 'dialog', 'data-size': size, 'data-testid': 'dialog-content' },
+        { ...props, 'data-size': size, 'data-testid': 'dialog-content' },
         children,
         showCloseButton ? React.createElement(MockDialogClose) : null
-      )
-    },
+      ),
     DialogHeader: ({ children, ...props }) =>
       React.createElement('div', { ...props, 'data-testid': 'dialog-header' }, children),
     DialogTitle: ({ children, ...props }) =>

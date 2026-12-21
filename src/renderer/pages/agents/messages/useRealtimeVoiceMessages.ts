@@ -6,7 +6,7 @@ import { type MessagePartRows, messagePartsAt, PartOverrides } from '@renderer/u
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { readVoiceTurnMeta, withCherryMeta } from '@shared/data/types/uiParts'
 
-export const LIVE_VOICE_MESSAGE_PREFIX = 'voice-live-'
+const LIVE_VOICE_MESSAGE_PREFIX = 'voice-live-'
 
 export function isLiveVoiceMessageId(messageId: string): boolean {
   return messageId.startsWith(LIVE_VOICE_MESSAGE_PREFIX)
@@ -29,7 +29,7 @@ function buildLiveVoiceRows(
   messages: CherryUIMessage[],
   partsByMessageId: MessagePartRows
 ): { messages: CherryUIMessage[]; partsByMessageId: MessagePartRows; signature: string } {
-  const callSessionId = snapshot.sessionId ?? call.controller.getSessionId?.() ?? call.id
+  const callSessionId = snapshot.sessionId ?? call.controller.getSessionId() ?? call.id
   const persistedTurnIds = new Set<string>()
   const persistedByRoleText: Array<{ turnId: string; key: string }> = []
 

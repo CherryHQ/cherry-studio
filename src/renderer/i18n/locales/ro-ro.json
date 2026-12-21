@@ -7831,7 +7831,6 @@
   "voice.realtime.phase.error": "Eroare de apel",
   "voice.realtime.phase.interrupted": "Întrerupt",
   "voice.realtime.phase.listening": "Ascultă",
-  "voice.realtime.phase.ready": "Se așteaptă permisiunea",
   "voice.realtime.phase.reconnecting": "Se reconectează",
   "voice.realtime.phase.speaking": "Vorbește",
   "voice.realtime.phase.thinking": "Gândește",

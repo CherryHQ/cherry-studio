@@ -7825,7 +7825,6 @@
   "voice.realtime.phase.error": "Call error",
   "voice.realtime.phase.interrupted": "Interrupted",
   "voice.realtime.phase.listening": "Listening",
-  "voice.realtime.phase.ready": "Waiting for permission",
   "voice.realtime.phase.reconnecting": "Reconnecting",
   "voice.realtime.phase.speaking": "Speaking",
   "voice.realtime.phase.thinking": "Thinking",

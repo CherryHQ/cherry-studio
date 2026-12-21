@@ -15,6 +15,7 @@ import {
   getSelectedMessagesPlainText,
   getSelectedMessagesRichClipboardContent
 } from '@renderer/components/chat/messages/utils/messageSelection'
+import { useCurrentTabId, useIsActiveTab, useOptionalTabsContext } from '@renderer/hooks/tab'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { realtimeVoiceService } from '@renderer/services/voice'
@@ -113,11 +114,23 @@ export function useMessageSelectionController({
     [setIsMultiSelectMode, setSelectedMessageIds, stopLoadAll]
   )
 
+  const tabs = useOptionalTabsContext()
+  const currentTabId = useCurrentTabId()
+  const isActiveTab = useIsActiveTab()
+  const returnVisibilityRef = useRef({ isMultiSelectMode: false, isTabActive: true })
+  returnVisibilityRef.current = {
+    isMultiSelectMode: Boolean(isMultiSelectMode),
+    isTabActive: tabs && currentTabId ? isActiveTab : true
+  }
+
   useEffect(() => {
     if (!topicId) return
     return realtimeVoiceService.registerSessionReturn(topicId, () => {
+      const { isMultiSelectMode: inMultiSelect, isTabActive } = returnVisibilityRef.current
+      if (!inMultiSelect) return false
       exportSelectionEpochRef.current += 1
       toggleMultiSelectMode(false)
+      return isTabActive
     })
   }, [topicId, toggleMultiSelectMode])
 

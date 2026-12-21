@@ -7,9 +7,8 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { useMultiplePreferences } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
-import { useActiveRealtimeVoice } from '@renderer/hooks/useRealtimeVoice'
-import { type ActiveRealtimeVoiceCall, realtimeVoiceService } from '@renderer/services/voice'
-import { isMac } from '@renderer/utils/platform'
+import { useActiveRealtimeVoice, useRealtimeMuteShortcutLabel } from '@renderer/hooks/useRealtimeVoice'
+import { type ActiveRealtimeVoiceCall, isRealtimeCallRunning, realtimeVoiceService } from '@renderer/services/voice'
 import { resolveCloudVoiceVendor, supportsCloudRealtime } from '@shared/ai/voice'
 import { MODEL_CAPABILITY } from '@shared/data/types/model'
 
@@ -43,13 +42,8 @@ function ActiveRealtimeInlineControls({
   const { t } = useTranslation()
   const snapshot = useSyncExternalStore(call.controller.subscribe, call.controller.getSnapshot)
   const { phase, muted, outputMuted } = snapshot
-  const running =
-    phase === 'connecting' ||
-    phase === 'reconnecting' ||
-    phase === 'listening' ||
-    phase === 'thinking' ||
-    phase === 'speaking' ||
-    phase === 'interrupted'
+  const running = isRealtimeCallRunning(phase)
+  const muteShortcut = useRealtimeMuteShortcutLabel()
 
   const outputLabel = t(outputMuted ? 'voice.realtime.unmute_output' : 'voice.realtime.mute_output')
   const muteLabel = t(muted ? 'voice.realtime.unmute' : 'voice.realtime.mute')
@@ -72,13 +66,13 @@ function ActiveRealtimeInlineControls({
           {outputMuted ? <VolumeX /> : <Volume2 />}
         </Button>
       </Tooltip>
-      <Tooltip content={`${muteLabel} (${isMac ? 'Option' : 'Alt'}+M)`} placement="top" asChild>
+      <Tooltip content={muteShortcut ? `${muteLabel} (${muteShortcut})` : muteLabel} placement="top" asChild>
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
           aria-label={muteLabel}
-          aria-keyshortcuts="Alt+M"
+          aria-keyshortcuts={muteShortcut || undefined}
           aria-pressed={muted}
           disabled={!running}
           className={cn(
@@ -101,18 +95,14 @@ export function ComposerRealtimeButton({
   topicId: string
   showInlineEndButton?: boolean
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const activeCall = useActiveRealtimeVoice(topicId)
-  const [{ modelId, voiceId, outputDeviceId, microphoneDeviceId, language, vadEagerness, noiseReduction }] =
-    useMultiplePreferences({
-      modelId: 'feature.voice.realtime.model_id',
-      voiceId: 'feature.voice.realtime.voice_id',
-      outputDeviceId: 'feature.voice.realtime.output_device_id',
-      microphoneDeviceId: 'feature.voice.input.device_id',
-      language: 'feature.voice.realtime.language',
-      vadEagerness: 'feature.voice.realtime.vad_eagerness',
-      noiseReduction: 'feature.voice.realtime.noise_reduction'
-    } as const)
+  const [{ modelId, voiceId, outputDeviceId, microphoneDeviceId }] = useMultiplePreferences({
+    modelId: 'feature.voice.realtime.model_id',
+    voiceId: 'feature.voice.realtime.voice_id',
+    outputDeviceId: 'feature.voice.realtime.output_device_id',
+    microphoneDeviceId: 'feature.voice.input.device_id'
+  } as const)
   const { models } = useModels(
     { enabled: true, capability: MODEL_CAPABILITY.REALTIME },
     { fetchEnabled: Boolean(modelId) && !activeCall }
@@ -137,11 +127,6 @@ export function ComposerRealtimeButton({
         topicId,
         modelId: model.id,
         voice: voiceId || undefined,
-        ...(language !== 'auto' && {
-          language: language || new Intl.Locale(i18n.resolvedLanguage ?? i18n.language).language
-        }),
-        vadEagerness,
-        noiseReduction,
         outputDeviceId,
         microphoneDeviceId
       }

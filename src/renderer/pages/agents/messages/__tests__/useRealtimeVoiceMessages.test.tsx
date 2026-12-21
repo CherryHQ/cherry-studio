@@ -143,5 +143,22 @@ describe('useRealtimeVoiceMessages', () => {
       })
     )
     expect(result.current.messages.map((m) => m.id)).toEqual(['db-msg-1', 'voice-live-turn:call-live-1:turn-2'])
+
+    // When WS sequence drifts so persisted turnId differs from renderer turnId, unmatched role+text still deduplicates.
+    const driftedPersistedPart = withCherryMeta(
+      { type: 'text' as const, text: '帮我查一下日志' },
+      { voiceTurn: { callId: 'call-live-1', turnId: 'main-seq-99' } }
+    )
+    const driftedPersisted: CherryUIMessage = {
+      id: 'db-msg-2',
+      role: 'user',
+      parts: [driftedPersistedPart],
+      partIds: ['db-part-2']
+    }
+    rerender({
+      messages: [persistedUser, driftedPersisted],
+      parts: { 'db-msg-1': [persistedUserPart], 'db-msg-2': [driftedPersistedPart] }
+    })
+    expect(result.current.messages.map((m) => m.id)).toEqual(['db-msg-1', 'db-msg-2'])
   })
 })

@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from 'motion/react'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button, Tooltip } from '@cherrystudio/ui'
@@ -8,14 +8,17 @@ import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutMo
 import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useCurrentTabId, useIsActiveTab, useOptionalTabsContext } from '@renderer/hooks/tab'
-import { useRealtimeMuteShortcut } from '@renderer/hooks/useRealtimeVoice'
-import { type ActiveRealtimeVoiceCall, realtimeVoiceService, voiceService } from '@renderer/services/voice'
-import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
+import { toast } from '@renderer/services/toast'
+import {
+  type ActiveRealtimeVoiceCall,
+  realtimeErrorKey,
+  realtimeVoiceService,
+  voiceService
+} from '@renderer/services/voice'
 
 import { RealtimeVoiceOrb } from './RealtimeVoiceVisualizer'
 
 const PHASE_LABELS = {
-  ready: 'voice.realtime.phase.ready',
   connecting: 'voice.realtime.phase.connecting',
   listening: 'voice.realtime.phase.listening',
   thinking: 'voice.realtime.phase.thinking',
@@ -25,29 +28,6 @@ const PHASE_LABELS = {
   closed: 'voice.realtime.phase.closed',
   error: 'voice.realtime.phase.error'
 } as const
-
-function realtimeErrorKey(reason?: VoiceErrorReason): string {
-  switch (reason) {
-    case 'unauthorized':
-    case 'invalid_request':
-      return 'settings.voice.status.check_provider'
-    case 'unsupported':
-    case 'model_required':
-      return 'settings.voice.status.cloud_model_unavailable'
-    case 'microphone_permission':
-      return 'settings.voice.status.microphone_permission'
-    case 'microphone_unavailable':
-      return 'settings.voice.status.microphone_unavailable'
-    case 'microphone_unreadable':
-      return 'settings.voice.status.microphone_unreadable'
-    case 'recording_failed':
-      return 'settings.voice.status.recording_failed'
-    case 'timeout':
-      return 'settings.voice.status.timeout'
-    default:
-      return 'settings.voice.status.operation_failed'
-  }
-}
 
 export interface RealtimeVoiceDockProps {
   call: ActiveRealtimeVoiceCall
@@ -72,33 +52,23 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const { phase, muted } = snapshot
 
-  const [actionFailed, setActionFailed] = useState(false)
-
   useEffect(() => {
     if (!inlineVisible) return
     return realtimeVoiceService.registerSessionVisible(call.id)
   }, [call.id, inlineVisible])
 
-  const active = phase === 'listening' || phase === 'speaking' || phase === 'thinking' || phase === 'interrupted'
   const canInterrupt = phase === 'speaking' || phase === 'thinking'
-  const running = active || phase === 'connecting' || phase === 'reconnecting'
 
-  // Enable mute shortcut whenever the call is running (including connecting/reconnecting).
-  useRealtimeMuteShortcut(controller, running, muted)
-
-  async function perform(operation: () => Promise<unknown>) {
-    setActionFailed(false)
-    try {
-      await operation()
-    } catch {
-      setActionFailed(true)
-    }
+  const runOneShot = (operation: () => Promise<unknown>) => {
+    void operation().catch(() => {
+      toast.error(t('settings.voice.status.operation_failed'))
+    })
   }
 
   const errorReason = call.startError ?? snapshot.error
-  const displayPhase = phase === 'idle' ? (primer ? 'ready' : errorReason ? 'error' : 'connecting') : phase
+  const displayPhase = phase === 'idle' ? (errorReason ? 'error' : 'connecting') : phase
   const phaseLabel = t(muted && phase === 'listening' ? 'voice.realtime.muted' : PHASE_LABELS[displayPhase])
-  const showError = actionFailed || (errorReason && !primer)
+  const showError = Boolean(errorReason && !primer)
 
   return (
     <NarrowLayout
@@ -134,7 +104,7 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => void perform(() => voiceService.openMicrophoneSettings())}>
+                      onClick={() => runOneShot(() => voiceService.openMicrophoneSettings())}>
                       {t('settings.screenshot.permission.open_settings')}
                     </Button>
                   )}
@@ -173,7 +143,7 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
                   </Button>
                 )
               }
-              message={t(errorReason ? realtimeErrorKey(errorReason) : 'settings.voice.status.operation_failed')}
+              message={t(realtimeErrorKey(errorReason))}
             />
           </motion.div>
         ) : (
@@ -188,14 +158,14 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
                 aria-label={canInterrupt ? t('voice.realtime.interrupt') : phaseLabel}
                 disabled={!canInterrupt}
                 onClick={() => {
-                  if (canInterrupt) void perform(() => controller.interrupt())
+                  if (canInterrupt) runOneShot(() => controller.interrupt())
                 }}
                 className={cn(
                   'rounded-full transition-opacity',
                   canInterrupt ? 'cursor-pointer hover:opacity-85 active:scale-95' : 'cursor-default'
                 )}>
                 <RealtimeVoiceOrb
-                  phase={displayPhase === 'ready' ? 'idle' : displayPhase}
+                  phase={displayPhase}
                   muted={muted}
                   userSpeaking={snapshot.userSpeaking}
                   getInputLevel={snapshot.getInputLevel}

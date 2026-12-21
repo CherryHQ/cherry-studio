@@ -744,6 +744,12 @@ export function useAgentMessageListProviderValue({
     [topic.id]
   )
 
+  const isVoiceTurnRow = useCallback((message: MessageListItem) => {
+    if (isLiveVoiceMessageId(message.id)) return true
+    const parts = messagePartsAt(partsByMessageIdRef.current, message.sourceMessageId ?? message.id) ?? []
+    return parts.length > 0 && parts.every(isVoiceTurnPart)
+  }, [])
+
   const actions = useMemo<MessageListActions>(
     () => ({
       setActiveBranch: normalInteractionsEnabled ? setActiveBranch : undefined,
@@ -751,9 +757,7 @@ export function useAgentMessageListProviderValue({
       editUnsentMessage: normalInteractionsEnabled ? (message) => restoreUnsentMessage(message, false) : undefined,
       editLabel: t('agent.edit_resend.label'),
       canEditMessage: (message) => {
-        if (isLiveVoiceMessageId(message.id)) return false
-        const parts = messagePartsAt(partsByMessageIdRef.current, message.id) ?? []
-        if (parts.length > 0 && parts.every(isVoiceTurnPart)) return false
+        if (isVoiceTurnRow(message)) return false
         return (
           normalInteractionsEnabled &&
           !!startEditing &&
@@ -774,19 +778,15 @@ export function useAgentMessageListProviderValue({
             label: t('agent_session_fork.label'),
             menu: (message) => {
               if (!forkSource || forkSource.id !== sessionId) return undefined
-              if (isLiveVoiceMessageId(message.id)) return undefined
+              if (isVoiceTurnRow(message)) return undefined
               const sourceId = message.sourceMessageId ?? message.id
-              const parts = messagePartsAt(partsByMessageIdRef.current, sourceId) ?? []
-              if (parts.length > 0 && parts.every(isVoiceTurnPart)) return undefined
               const state = agentSessionForkAvailability(t, message, historyActions?.[sourceId])
               if (!state || typeof state !== 'object' || !state.visible) return undefined
               return forkTargets(sourceId, state.enabled, typeof state.reason === 'string' ? state.reason : undefined)
             },
             availability: (message) => {
-              if (isLiveVoiceMessageId(message.id)) return false
+              if (isVoiceTurnRow(message)) return false
               const sourceId = message.sourceMessageId ?? message.id
-              const parts = messagePartsAt(partsByMessageIdRef.current, sourceId) ?? []
-              if (parts.length > 0 && parts.every(isVoiceTurnPart)) return false
               return agentSessionForkAvailability(t, message, historyActions?.[sourceId])
             },
             run: (id) => forkSession(sourceIdsRef.current.get(id) ?? id)
@@ -861,6 +861,7 @@ export function useAgentMessageListProviderValue({
       headerCapabilities,
       toggleAuthorProfile,
       isDirectory,
+      isVoiceTurnRow,
       leafCapabilities,
       navigateToRoute,
       loadOlder,

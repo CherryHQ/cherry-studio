@@ -2,7 +2,6 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { useEffect } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
@@ -12,9 +11,9 @@ import { type RealtimeVoiceSnapshot, realtimeVoiceService, VoiceDomainError } fr
 import type * as VoiceServiceModule from '@renderer/services/voice/VoiceService'
 
 import { RealtimeVoiceDock } from '../RealtimeVoiceDock'
-import { RealtimeVoiceFloatingPill } from '../RealtimeVoiceFloatingPill'
+import { RealtimeVoiceFloatingPill, resetFloatingPillOffsetForTest } from '../RealtimeVoiceFloatingPill'
 import { advanceVoiceEnvelope, gateVoiceEnergy, voiceVisualMode } from '../voiceAudioEnvelope'
-import { formatCompactDuration, VoiceSessionMarker } from '../VoiceSessionMarker'
+import { VoiceSessionMarker } from '../VoiceSessionMarker'
 
 vi.unmock('@cherrystudio/ui')
 
@@ -109,6 +108,7 @@ beforeAll(async () => {
 beforeEach(() => {
   MockUsePreferenceUtils.resetMocks()
   realtimeVoiceService.resetForTest()
+  resetFloatingPillOffsetForTest()
   hoisted.setState(initial)
   hoisted.listeners.clear()
   for (const mock of Object.values(runtime)) mock.mockClear()
@@ -123,11 +123,6 @@ beforeEach(() => {
 
 function DockHost({ id = topicId, showSession = true }: { id?: string; showSession?: boolean }) {
   const active = useActiveRealtimeVoice(showSession ? id : undefined)
-  const activeId = active?.id
-  useEffect(() => {
-    if (!activeId) return
-    return realtimeVoiceService.registerSessionVisible(activeId)
-  }, [activeId])
   return (
     <CommandContextKeyProvider>
       <CommandProvider>
@@ -154,11 +149,11 @@ async function openDockSession(callTopicId = topicId) {
 
 describe('voiceAudioEnvelope', () => {
   it('responds to input levels with a quicker attack than release and gates ambient silence', () => {
-    const idle = { level: 0, time: 0 }
-    const attack = advanceVoiceEnvelope(idle, 0.05, 1)
+    const attack = advanceVoiceEnvelope(0, 0.05, 1)
     const release = advanceVoiceEnvelope(attack, 0.05, 0)
-    expect(attack.level).toBeGreaterThan(0.5)
-    expect(release.level).toBeGreaterThan(0.4)
+    expect(attack).toBeGreaterThan(0.5)
+    expect(release).toBeLessThan(attack)
+    expect(attack - 0).toBeGreaterThan(attack - release)
 
     expect(gateVoiceEnergy(0.02)).toBe(0)
     expect(gateVoiceEnergy(0.5)).toBeGreaterThan(0.4)
@@ -173,12 +168,51 @@ describe('voiceAudioEnvelope', () => {
   })
 })
 
+function stubMinimalWebGlContext() {
+  const gl = {
+    VERTEX_SHADER: 35633,
+    FRAGMENT_SHADER: 35632,
+    COMPILE_STATUS: 35713,
+    LINK_STATUS: 35714,
+    ARRAY_BUFFER: 34962,
+    STATIC_DRAW: 35044,
+    FLOAT: 5126,
+    TRIANGLE_STRIP: 5,
+    DEPTH_TEST: 2929,
+    createShader: vi.fn(() => ({})),
+    shaderSource: vi.fn(),
+    compileShader: vi.fn(),
+    getShaderParameter: vi.fn(() => true),
+    deleteShader: vi.fn(),
+    createProgram: vi.fn(() => ({})),
+    attachShader: vi.fn(),
+    linkProgram: vi.fn(),
+    getProgramParameter: vi.fn(() => true),
+    deleteProgram: vi.fn(),
+    createBuffer: vi.fn(() => ({})),
+    bindBuffer: vi.fn(),
+    bufferData: vi.fn(),
+    deleteBuffer: vi.fn(),
+    getAttribLocation: vi.fn(() => 0),
+    getUniformLocation: vi.fn(() => ({})),
+    viewport: vi.fn(),
+    useProgram: vi.fn(),
+    enableVertexAttribArray: vi.fn(),
+    vertexAttribPointer: vi.fn(),
+    disable: vi.fn(),
+    isContextLost: vi.fn(() => false),
+    uniform1f: vi.fn(),
+    uniform2f: vi.fn(),
+    drawArrays: vi.fn()
+  }
+  return vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(gl as never)
+}
+
 describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
-  it('renders only the Codex-style floating voice orb without settings, devices, or transcript boxes', async () => {
+  it('renders only the Codex-style floating voice orb, interrupts on click, and keeps the orb mounted if interrupt fails', async () => {
     const { user } = await openDockSession()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Realtime conversation' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Call settings' })).not.toBeInTheDocument()
     expect(screen.queryByRole('timer')).not.toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Listening')
 
@@ -188,19 +222,38 @@ describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
     expect(interruptOrb).toBeEnabled()
     await user.click(interruptOrb)
     expect(runtime.interrupt).toHaveBeenCalledTimes(1)
+
+    // A rejected interrupt surfaces a toast instead of locking out the orb.
+    runtime.interrupt.mockRejectedValueOnce(new Error('interrupt failed'))
+    await user.click(interruptOrb)
+    await waitFor(() => expect(toastMocks.error).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('button', { name: 'Interrupt response' })).toBeVisible()
   })
 
-  it('reads only the active speaker audio level, even while the microphone is muted', async () => {
-    await openDockSession()
+  it('skips RAF audio polling when WebGL is unavailable and samples only the active speaker when WebGL is active', async () => {
     const getInputLevel = vi.fn(() => 0.6)
     const getOutputLevel = vi.fn(() => 0.7)
+    const fallback = await openDockSession()
     update({ getInputLevel, getOutputLevel })
-    await waitFor(() => expect(getInputLevel).toHaveBeenCalled())
-    expect(getOutputLevel).not.toHaveBeenCalled()
-    getInputLevel.mockClear()
-    update({ phase: 'speaking', muted: true })
-    await waitFor(() => expect(getOutputLevel).toHaveBeenCalled())
     expect(getInputLevel).not.toHaveBeenCalled()
+    expect(getOutputLevel).not.toHaveBeenCalled()
+    fallback.unmount()
+
+    const glSpy = stubMinimalWebGlContext()
+    try {
+      realtimeVoiceService.resetForTest()
+      runtime.start.mockClear()
+      await openDockSession()
+      update({ getInputLevel, getOutputLevel })
+      await waitFor(() => expect(getInputLevel).toHaveBeenCalled())
+      expect(getOutputLevel).not.toHaveBeenCalled()
+      getInputLevel.mockClear()
+      update({ phase: 'speaking', muted: true })
+      await waitFor(() => expect(getOutputLevel).toHaveBeenCalled())
+      expect(getInputLevel).not.toHaveBeenCalled()
+    } finally {
+      glSpy.mockRestore()
+    }
   })
 
   it('supports Alt+M mute shortcut while connecting, reconnecting, and listening, and never hangs up on Escape', async () => {
@@ -290,9 +343,22 @@ describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
     fireEvent.click(returnButton)
     expect(openTab).not.toHaveBeenCalled()
 
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    await user.click(returnButton)
-    expect(openTab).toHaveBeenCalledWith('/app/agents?sessionId=sess-1')
+    await waitFor(() => {
+      fireEvent.click(returnButton)
+      expect(openTab).toHaveBeenCalledWith('/app/agents?sessionId=sess-1')
+    })
+
+    // When an in-place handler (e.g. exiting multi-select on the active tab) consumes return, do not open a new tab.
+    openTab.mockClear()
+    const inPlace = vi.fn(() => true)
+    const unregister = realtimeVoiceService.registerSessionReturn(topicId, inPlace)
+    try {
+      await user.click(returnButton)
+      expect(inPlace).toHaveBeenCalledTimes(1)
+      expect(openTab).not.toHaveBeenCalled()
+    } finally {
+      unregister()
+    }
 
     await user.click(screen.getByRole('button', { name: 'End conversation' }))
     await waitFor(() => expect(runtime.end).toHaveBeenCalledTimes(1))
@@ -317,15 +383,24 @@ describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
 })
 
 describe('VoiceSessionMarker', () => {
-  it('renders lightweight dividers for started and stopped voice sessions', () => {
+  it('formats stopped voice session durations across seconds, minutes, and hours', () => {
     const startedAt = new Date(2026, 11, 15, 17, 31).getTime()
-    const { rerender } = render(<VoiceSessionMarker data={{ status: 'started', startedAt }} />)
-    expect(screen.getByRole('separator', { name: 'Started voice chat · 17:31' })).toBeVisible()
-
-    rerender(
+    const { rerender } = render(
       <VoiceSessionMarker data={{ status: 'stopped', startedAt, endedAt: startedAt + 72_000, durationMs: 72_000 }} />
     )
-    expect(screen.getByRole('separator')).toHaveTextContent(formatCompactDuration(72_000, 'en-US'))
+    expect(screen.getByRole('separator')).toHaveTextContent('Stopped voice chat · 1m 12s')
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
+
+    rerender(
+      <VoiceSessionMarker data={{ status: 'stopped', startedAt, endedAt: startedAt + 45_000, durationMs: 45_000 }} />
+    )
+    expect(screen.getByRole('separator')).toHaveTextContent('Stopped voice chat · 45s')
+
+    rerender(
+      <VoiceSessionMarker
+        data={{ status: 'stopped', startedAt, endedAt: startedAt + 3_720_000, durationMs: 3_720_000 }}
+      />
+    )
+    expect(screen.getByRole('separator')).toHaveTextContent('Stopped voice chat · 1h 02m')
   })
 })

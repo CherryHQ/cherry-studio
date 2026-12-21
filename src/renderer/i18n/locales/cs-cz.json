@@ -7831,7 +7831,6 @@
   "voice.realtime.phase.error": "Chyba hovoru",
   "voice.realtime.phase.interrupted": "Přerušeno",
   "voice.realtime.phase.listening": "Naslouchá",
-  "voice.realtime.phase.ready": "Čeká se na oprávnění",
   "voice.realtime.phase.reconnecting": "Obnovování spojení",
   "voice.realtime.phase.speaking": "Mluví",
   "voice.realtime.phase.thinking": "Přemýšlí",

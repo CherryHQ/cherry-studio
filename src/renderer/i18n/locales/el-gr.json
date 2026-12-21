@@ -7825,7 +7825,6 @@
   "voice.realtime.phase.error": "Σφάλμα κλήσης",
   "voice.realtime.phase.interrupted": "Διακόπηκε",
   "voice.realtime.phase.listening": "Ακούει",
-  "voice.realtime.phase.ready": "Αναμονή άδειας",
   "voice.realtime.phase.reconnecting": "Επανασύνδεση",
   "voice.realtime.phase.speaking": "Μιλάει",
   "voice.realtime.phase.thinking": "Σκέφτεται",

@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useRightPanelPresentationMaximized } from '@renderer/components/chat/panes/Shell'
@@ -10,11 +10,9 @@ import AgentComposer, {
 } from '@renderer/components/composer/variants/AgentComposer'
 import { RealtimeVoiceDock } from '@renderer/components/voice/RealtimeVoiceDock'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
-import { useCurrentTabId, useIsActiveTab, useOptionalTabsContext } from '@renderer/hooks/tab'
 import { useActiveRealtimeVoice } from '@renderer/hooks/useRealtimeVoice'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import { realtimeVoiceService } from '@renderer/services/voice'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -205,18 +203,6 @@ function AgentComposerSlot({
     )
   const sessionTopicId = buildAgentSessionTopicId(sessionId)
   const activeRealtimeVoice = useActiveRealtimeVoice(sessionTopicId)
-  const tabs = useOptionalTabsContext()
-  const currentTabId = useCurrentTabId()
-  const isActiveTab = useIsActiveTab()
-  const activeRealtimeVoiceId = activeRealtimeVoice?.id
-  const voiceSessionVisible = Boolean(
-    activeRealtimeVoiceId && !isMultiSelectMode && (tabs && currentTabId ? isActiveTab : true)
-  )
-
-  useEffect(() => {
-    if (!activeRealtimeVoiceId || !voiceSessionVisible) return
-    return realtimeVoiceService.registerSessionVisible(activeRealtimeVoiceId)
-  }, [activeRealtimeVoiceId, voiceSessionVisible])
   const context: ComposerContextValue = {
     ...composerContext,
     overrides: [

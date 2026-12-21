@@ -7826,7 +7826,6 @@
   "voice.realtime.phase.error": "Errore di chiamata",
   "voice.realtime.phase.interrupted": "Interrotto",
   "voice.realtime.phase.listening": "In ascolto",
-  "voice.realtime.phase.ready": "In attesa di autorizzazione",
   "voice.realtime.phase.reconnecting": "Riconnessione",
   "voice.realtime.phase.speaking": "Sta parlando",
   "voice.realtime.phase.thinking": "Sta pensando",

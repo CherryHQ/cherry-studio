@@ -345,7 +345,7 @@ export function RealtimeVoiceOrb({
   const rendererRef = useRef<SkyGlRenderer | undefined>(undefined)
   const clockRef = useRef(1.2)
   const wallRef = useRef(0)
-  const envelopeRef = useRef({ level: 0, time: 0 })
+  const envelopeRef = useRef(0)
   const [hasWebGl, setHasWebGl] = useState(true)
 
   const isError = phase === 'error'
@@ -372,7 +372,7 @@ export function RealtimeVoiceOrb({
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas || !hasWebGl || !rendererRef.current) return
 
     const dpr = Math.min(2, window.devicePixelRatio || 1)
     const backing = Math.round(px * dpr)
@@ -401,7 +401,7 @@ export function RealtimeVoiceOrb({
         weights.error += (targets.error - weights.error) * blend
       }
 
-      const gated = gateVoiceEnergy(envelopeRef.current.level)
+      const gated = gateVoiceEnergy(envelopeRef.current)
       // Non-linear boost makes conversational speech immediately expressive while room silence stays calm.
       const curved = gated > 0 ? Math.pow(gated, 0.72) : 0
       const shaderEnergy = mode === 'thinking' ? 0.22 + 0.1 * (0.5 + 0.5 * Math.sin(wallRef.current * 3.4)) : curved
@@ -425,7 +425,7 @@ export function RealtimeVoiceOrb({
     }
 
     if (reducedMotion) {
-      envelopeRef.current = { level: 0, time: envelopeRef.current.time }
+      envelopeRef.current = 0
       paint(0)
       return
     }
@@ -446,7 +446,7 @@ export function RealtimeVoiceOrb({
       const weights = weightsRef.current
       const settled =
         !continuous &&
-        envelopeRef.current.level < 0.005 &&
+        envelopeRef.current < 0.005 &&
         Math.abs(weights.connect - targets.connect) < 0.005 &&
         Math.abs(weights.think - targets.think) < 0.005 &&
         Math.abs(weights.speak - targets.speak) < 0.005 &&
@@ -458,7 +458,7 @@ export function RealtimeVoiceOrb({
     }
     tick(lastTime)
     return () => window.cancelAnimationFrame(frame)
-  }, [isError, levelGetter, mode, px, reducedMotion])
+  }, [hasWebGl, isError, levelGetter, mode, px, reducedMotion])
 
   const fallbackBackground = isError
     ? 'linear-gradient(135deg, #cc454d 0%, #e87a7f 52%, #f9cfd0 100%)'

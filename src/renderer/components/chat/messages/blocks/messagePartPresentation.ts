@@ -7,6 +7,8 @@ import { isStaticHiddenPart, isTimelineMarkerPart } from '@shared/data/types/uiP
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
 import { projectToolCall } from '../tools/model/projectToolCall'
 
+export { isTimelineMarkerPart }
+
 const HIDDEN_TASK_PLAN_TOOL_NAMES = new Set([
   'TodoWrite',
   'todo_write',
@@ -44,8 +46,6 @@ export function isVisibleAgentPlan(plan: LocalAgentPlan | undefined): boolean {
   if (!plan || plan.removed) return false
   return Boolean(plan.markdown?.content.trim())
 }
-
-export { isTimelineMarkerPart }
 
 export function isHiddenPart(part: CherryMessagePart): boolean {
   const meta = 'providerMetadata' in part ? part.providerMetadata : undefined

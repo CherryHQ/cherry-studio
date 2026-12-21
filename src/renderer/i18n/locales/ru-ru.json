@@ -7931,7 +7931,6 @@
   "voice.realtime.phase.error": "Ошибка вызова",
   "voice.realtime.phase.interrupted": "Прервано",
   "voice.realtime.phase.listening": "Слушает",
-  "voice.realtime.phase.ready": "Ожидание разрешения",
   "voice.realtime.phase.reconnecting": "Переподключение",
   "voice.realtime.phase.speaking": "Говорит",
   "voice.realtime.phase.thinking": "Думает",

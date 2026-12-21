@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { preferenceService } from '@renderer/data/PreferenceService'
 import type * as IpcModule from '@renderer/ipc'
 import { realtimeVoiceService } from '@renderer/services/voice'
 import { createUniqueModelId, MODEL_CAPABILITY } from '@shared/data/types/model'
@@ -55,6 +56,12 @@ beforeAll(async () => {
 beforeEach(() => {
   realtimeVoiceService.resetForTest()
   fixtures.request.mockClear()
+  vi.spyOn(preferenceService, 'getMultiple').mockImplementation(
+    async (mapping) =>
+      Object.fromEntries(
+        Object.entries(mapping).map(([prop, key]) => [prop, MockUsePreferenceUtils.getPreferenceValue(key as never)])
+      ) as never
+  )
   fixtures.providers = [
     { id: 'openai', name: 'OpenAI', isEnabled: true },
     { id: 'gemini', name: 'Google', isEnabled: true }
@@ -100,7 +107,7 @@ describe('ComposerRealtimeButton', () => {
   })
 
   it.each([
-    ['', 'en'],
+    ['', 'en-US'],
     ['auto', undefined],
     ['ja', 'ja']
   ] as const)('starts the selected call with saved audio settings and language "%s"', async (language, expected) => {
@@ -112,9 +119,13 @@ describe('ComposerRealtimeButton', () => {
       topicId,
       modelName: 'GPT Realtime'
     })
-    const options = realtimeVoiceService.getSnapshot()?.options
-    expect(options?.language).toBe(expected)
-    expect(options).toMatchObject({ vadEagerness: 'high', noiseReduction: 'far_field' })
+    expect(realtimeVoiceService.getSnapshot()?.options).toEqual({
+      topicId,
+      modelId: realtimeModel.id,
+      voice: 'alloy',
+      outputDeviceId: 'headphones',
+      microphoneDeviceId: 'desktop-mic'
+    })
     await waitFor(() =>
       expect(fixtures.request).toHaveBeenCalledWith(
         'ai.voice.realtime.start',

@@ -45,11 +45,7 @@ export function projectAgentTimeline(
       return
     }
     if (message.role !== 'assistant' || message.metadata?.provenance || !ids || ids.length !== current.parts.length) {
-      rows.push({
-        row: { id: message.id, message, parts: current.parts, partIds: ids },
-        anchor: index,
-        order: -1
-      })
+      rows.push({ row: { id: message.id, message, parts: current.parts, partIds: ids }, anchor: index, order: -1 })
       return
     }
     const groups: { anchor: number; kind: 'content' | 'marker'; parts: CherryMessagePart[]; ids: string[] }[] = []

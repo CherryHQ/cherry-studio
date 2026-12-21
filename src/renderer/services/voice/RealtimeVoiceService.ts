@@ -1,5 +1,6 @@
 import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
+import type { VoiceRealtimePhase } from '@shared/ai/voice'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
 import { RealtimeVoiceController, type RealtimeVoiceOptions } from './RealtimeVoiceController'
@@ -27,25 +28,27 @@ export interface OpenRealtimeVoiceCallInput {
   readonly options: RealtimeVoiceOptions
 }
 
-function isMediaPermissionDeniedError(error: unknown): boolean {
-  if (
-    error instanceof DOMException &&
-    ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error.name)
-  ) {
-    return true
-  }
+export function isRealtimeCallRunning(phase: VoiceRealtimePhase): boolean {
   return (
-    typeof error === 'object' &&
-    error !== null &&
-    'reason' in error &&
-    ['microphone_permission', 'permission_denied', 'denied'].includes(String(error.reason))
+    phase === 'connecting' ||
+    phase === 'reconnecting' ||
+    phase === 'listening' ||
+    phase === 'thinking' ||
+    phase === 'speaking' ||
+    phase === 'interrupted'
   )
 }
 
-function realtimeErrorKey(reason: VoiceErrorReason): string {
+export function realtimeErrorKey(reason?: VoiceErrorReason): string {
   switch (reason) {
     case 'busy':
       return 'settings.voice.playback.error.busy'
+    case 'unauthorized':
+    case 'invalid_request':
+      return 'settings.voice.status.check_provider'
+    case 'unsupported':
+    case 'model_required':
+      return 'settings.voice.status.cloud_model_unavailable'
     case 'microphone_permission':
     case 'microphone_unavailable':
     case 'microphone_unreadable':
@@ -59,7 +62,6 @@ function realtimeErrorKey(reason: VoiceErrorReason): string {
 
 export class RealtimeVoiceService {
   private unsubscribeController?: () => void
-  pillOffset = { x: 0, y: 0 }
 
   private active?: ActiveRealtimeVoiceCall
   private transitionToken = 0
@@ -67,7 +69,7 @@ export class RealtimeVoiceService {
   private pendingOpenTopicId?: string
   private readonly listeners = new Set<() => void>()
   private readonly sessionVisibleCounts = new Map<string, number>()
-  private readonly sessionReturnHandlers = new Map<string, Set<() => void>>()
+  private readonly sessionReturnHandlers = new Map<string, Set<() => boolean>>()
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -76,7 +78,7 @@ export class RealtimeVoiceService {
 
   getSnapshot = (): ActiveRealtimeVoiceCall | undefined => this.active
 
-  registerSessionReturn(topicId: string, onReturn: () => void): () => void {
+  registerSessionReturn(topicId: string, onReturn: () => boolean): () => void {
     let handlers = this.sessionReturnHandlers.get(topicId)
     if (!handlers) {
       handlers = new Set()
@@ -89,10 +91,14 @@ export class RealtimeVoiceService {
     }
   }
 
-  requestReturnToSession(topicId: string): void {
+  requestReturnToSession(topicId: string): boolean {
     const handlers = this.sessionReturnHandlers.get(topicId)
-    if (!handlers) return
-    for (const handler of [...handlers]) handler()
+    if (!handlers) return false
+    let handled = false
+    for (const handler of [...handlers]) {
+      if (handler()) handled = true
+    }
+    return handled
   }
 
   private notifyPersistFailed(sessionId?: string): void {
@@ -186,7 +192,7 @@ export class RealtimeVoiceService {
   }
 
   private endActiveCall(current: ActiveRealtimeVoiceCall): Promise<void> {
-    const sessionId = current.controller.getSessionId?.()
+    const sessionId = current.controller.getSessionId()
     this.clearCall(current.id)
     const teardown = current.controller
       .end()
@@ -232,7 +238,6 @@ export class RealtimeVoiceService {
   resetForTest(): void {
     this.unsubscribeController?.()
     this.unsubscribeController = undefined
-    this.pillOffset = { x: 0, y: 0 }
     this.active = undefined
     this.transitionToken = 0
     this.pendingTeardown = Promise.resolve()
@@ -290,7 +295,8 @@ export class RealtimeVoiceService {
       this.patch(callId, { busy: false })
     } catch (error) {
       if (this.active?.id !== callId) return
-      if (isMediaPermissionDeniedError(error)) {
+      const { reason } = toVoiceDomainError(error)
+      if (reason === 'microphone_permission') {
         this.patch(callId, {
           busy: false,
           primer: { denied: true },
@@ -299,7 +305,7 @@ export class RealtimeVoiceService {
       } else {
         this.patch(callId, {
           busy: false,
-          startError: toVoiceDomainError(error).reason
+          startError: reason
         })
       }
     }
