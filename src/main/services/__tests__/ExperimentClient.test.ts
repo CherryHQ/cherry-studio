@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -33,6 +33,32 @@ it('retries only revoked assignments after restart without resending installatio
       expect(JSON.parse(String(init?.body))).toEqual({ assignment_id: id, withdraw: true })
     }
     expect(new ExperimentFiles(path).getItem(key)).toBeNull()
+  } finally {
+    vi.unstubAllGlobals()
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+it('withdraws valid assignments even when a different local record is damaged', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'study-'))
+  try {
+    const storage = new ExperimentFiles(() => join(folder, 'state.json'))
+    const prefix = 'experiments.v1/' + crypto.randomUUID() + '/cherrystudio.'
+    const id = crypto.randomUUID()
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ success: true }))
+    vi.stubGlobal('fetch', fetch)
+    writeFileSync(
+      join(folder, 'state.json'),
+      JSON.stringify({
+        [prefix + 'broken']: '{',
+        [prefix + 'invalid']: null,
+        [prefix + 'layout']: JSON.stringify({ id, revision: 2 })
+      })
+    )
+    await expect(storage.sync(null)).rejects.toThrow()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({ assignment_id: id, withdraw: true })
+    expect(storage.getItem(prefix + 'layout')).toBeNull()
   } finally {
     vi.unstubAllGlobals()
     rmSync(folder, { recursive: true, force: true })
