@@ -1,7 +1,9 @@
+import { Bot, Building2, Clock, User } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { usePreference } from '@data/hooks/usePreference'
+import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
+import { loggerService } from '@logger'
 import { cn } from '@renderer/utils/style'
 
 import { resolveMessageBackgroundFill } from '../messages/frame/messageChrome'
@@ -12,6 +14,8 @@ import { resolveMessageBackgroundFill } from '../messages/frame/messageChrome'
  * Each of the seven display choices is toggled on the sample messages themselves;
  * hidden elements keep a discoverable restore affordance.
  */
+const PLACEHOLDER_ICON_CLASS = 'size-3.5 text-foreground-tertiary'
+
 const ChromeToggle: FC<{
   checked: boolean
   label: string
@@ -26,9 +30,9 @@ const ChromeToggle: FC<{
     aria-label={label}
     onClick={onToggle}
     className={cn(
-      'cursor-pointer rounded-full outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring',
+      'cursor-pointer rounded-full outline-none transition-all focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
       checked
-        ? 'ring-2 ring-primary/50'
+        ? 'border border-solid border-primary/50'
         : 'border border-dashed border-foreground-tertiary/60 opacity-70 hover:opacity-100',
       className
     )}>
@@ -36,23 +40,28 @@ const ChromeToggle: FC<{
   </button>
 )
 
+const logger = loggerService.withContext('MessageChromePreview')
+
 const MessageChromePreview: FC = () => {
   const { t } = useTranslation()
   const [messageStyle] = usePreference('chat.message.style')
   const [avatarUser, setAvatarUser] = usePreference('chat.message.chrome.avatar.user')
   const [avatarAssistant, setAvatarAssistant] = usePreference('chat.message.chrome.avatar.assistant')
   const [providerName, setProviderName] = usePreference('chat.message.chrome.provider_name')
-  const [backgroundUser, setBackgroundUser] = usePreference('chat.message.chrome.background.user')
-  const [backgroundAssistant, setBackgroundAssistant] = usePreference('chat.message.chrome.background.assistant')
+  const [backgrounds, setBackgrounds] = useMultiplePreferences({
+    user: 'chat.message.chrome.background.user',
+    assistant: 'chat.message.chrome.background.assistant'
+  })
   const [timestampUser, setTimestampUser] = usePreference('chat.message.chrome.timestamp.user')
   const [timestampAssistant, setTimestampAssistant] = usePreference('chat.message.chrome.timestamp.assistant')
 
-  const userFill = resolveMessageBackgroundFill(backgroundUser, messageStyle, 'user')
-  const assistantFill = resolveMessageBackgroundFill(backgroundAssistant, messageStyle, 'assistant')
+  const userFill = resolveMessageBackgroundFill(backgrounds.user, messageStyle, 'user')
+  const assistantFill = resolveMessageBackgroundFill(backgrounds.assistant, messageStyle, 'assistant')
 
   const avatarChip = (side: 'user' | 'assistant') => {
     const shown = side === 'user' ? avatarUser : avatarAssistant
     const set = side === 'user' ? setAvatarUser : setAvatarAssistant
+    const Icon = side === 'user' ? User : Bot
     return (
       <ChromeToggle
         checked={shown}
@@ -69,9 +78,7 @@ const MessageChromePreview: FC = () => {
             {side === 'user' ? 'Y' : 'M'}
           </span>
         ) : (
-          <span aria-hidden className="text-[10px] text-foreground-tertiary">
-            +
-          </span>
+          <Icon aria-hidden className={PLACEHOLDER_ICON_CLASS} />
         )}
       </ChromeToggle>
     )
@@ -86,19 +93,18 @@ const MessageChromePreview: FC = () => {
         label={t(`settings.messages.chrome.timestamp.${side}`)}
         onToggle={() => void set(!shown)}
         className="px-1 text-[10px] leading-4 text-foreground-tertiary">
-        {shown ? '12:34' : '+'}
+        {shown ? '12:34' : <Clock aria-hidden className={PLACEHOLDER_ICON_CLASS} />}
       </ChromeToggle>
     )
   }
 
   const backgroundChip = (side: 'user' | 'assistant', text: string) => {
-    const set = side === 'user' ? setBackgroundUser : setBackgroundAssistant
     const fill = side === 'user' ? userFill : assistantFill
     return (
       <ChromeToggle
         checked={fill}
         label={t(`settings.messages.chrome.background.${side}`)}
-        onToggle={() => void set(!fill)}
+        onToggle={() => void setBackgrounds(side === 'user' ? { user: !fill } : { assistant: !fill })}
         className={cn(
           'max-w-full rounded-[10px] px-3 py-1.5 text-left text-xs leading-5',
           fill ? (side === 'user' ? 'bg-[var(--chat-user)]' : 'bg-[var(--chat-assistant)]') : 'bg-transparent'
@@ -122,7 +128,11 @@ const MessageChromePreview: FC = () => {
                 label={t('settings.messages.chrome.provider_name')}
                 onToggle={() => void setProviderName(!providerName)}
                 className="px-1 text-[10px] leading-4 text-foreground-tertiary">
-                {providerName ? t('settings.messages.chrome.sample_provider') : '+'}
+                {providerName ? (
+                  t('settings.messages.chrome.sample_provider')
+                ) : (
+                  <Building2 aria-hidden className={PLACEHOLDER_ICON_CLASS} />
+                )}
               </ChromeToggle>
               {timestampChip('assistant')}
             </div>
@@ -141,13 +151,14 @@ const MessageChromePreview: FC = () => {
           {avatarChip('user')}
         </div>
       </div>
-      {(backgroundUser !== null || backgroundAssistant !== null) && (
+      {(backgrounds.user !== null || backgrounds.assistant !== null) && (
         <button
           type="button"
           className="cursor-pointer self-start text-xs text-link hover:underline focus-visible:underline focus-visible:outline-none"
           onClick={() => {
-            if (backgroundUser !== null) void setBackgroundUser(null)
-            if (backgroundAssistant !== null) void setBackgroundAssistant(null)
+            setBackgrounds({ user: null, assistant: null }).catch((error: unknown) =>
+              logger.error('Failed to reset message backgrounds', error as Error)
+            )
           }}>
           {t('settings.messages.chrome.use_message_style')}
         </button>

@@ -190,6 +190,7 @@ describe('settings search index aliases', () => {
     ['衬线', 'use-serif-font'],
     ['serif', 'use-serif-font'],
     ['bubble', 'message-style'],
+    ['message display', 'message-chrome'],
     ['bubble mode', 'message-style'],
     ['message style', 'message-style'],
     ['conversation bubbles', 'message-style'],

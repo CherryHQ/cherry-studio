@@ -144,6 +144,12 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['bubble', 'bubble mode', 'message style', 'conversation bubbles', '气泡', '气泡样式', '对话样式']
   },
   {
+    anchorId: 'message-chrome',
+    titleKey: 'settings.messages.chrome.label',
+    descriptionKey: 'settings.messages.chrome.hint',
+    groupKey: messagesGroup
+  },
+  {
     anchorId: 'multi-model-style',
     titleKey: 'message.message.multi_model_style.label',
     groupKey: messagesGroup
