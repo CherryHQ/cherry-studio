@@ -503,6 +503,31 @@ describe('PluginRegistryService', () => {
     const second = { senderId: 'second' }
     const cancelled = { ok: false, error: { code: PluginErrorCode.CANCELLED, outcome: 'unknown' } }
 
+    it('rejects stale and unbound RPC clients before calling a replacement router', async () => {
+      const ping = vi.fn(async () => ({ reply: 'active' }))
+      const mod = defineServerPlugin({
+        id: pluginId,
+        setup(ctx) {
+          const contract = implement({ ping: pingContract.ping }).$context<CallContext>()
+          ctx.registerRpcRouter(contract.router({ ping: contract.ping.handler(ping) }))
+        }
+      })
+      const signal = new AbortController().signal
+      const old = await service.preparePlugin(mod, 4, signal)
+      old.publish()
+      await old.dispose()
+      const next = await service.preparePlugin(mod, 5, signal)
+      next.publish()
+      const unavailable = { ok: false, error: { code: PluginErrorCode.UNAVAILABLE, outcome: 'not-dispatched' } }
+      const call = (generation: number) =>
+        pluginRequestSchemas['plugin.rpc.call'].input.parse({ ...request, generation })
+      await expect(service.invokeRpc(call(4))).resolves.toMatchObject(unavailable)
+      await expect(service.invokeRpc(request)).resolves.toMatchObject(unavailable)
+      expect(ping).not.toHaveBeenCalled()
+      await expect(service.invokeRpc(call(5))).resolves.toEqual({ ok: true, data: { reply: 'active' } })
+      await next.dispose()
+    })
+
     async function setupCalls() {
       const destroyed = new Emitter<{ id: string }>()
       const pooled = new Emitter<{ id: string }>()

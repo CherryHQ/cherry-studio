@@ -75,7 +75,8 @@ async function invokePluginRpc(
   pluginId: string,
   path: readonly string[],
   input: unknown,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  generation?: number
 ): Promise<unknown> {
   if (signal?.aborted) {
     throw new PluginError(PluginErrorCode.CANCELLED, 'Plugin RPC call was aborted before dispatch', {
@@ -90,6 +91,7 @@ async function invokePluginRpc(
   try {
     const response = await ipcApi.request('plugin.rpc.call', {
       pluginId,
+      ...(generation !== undefined ? { generation } : {}),
       path: [...path],
       input,
       callId
@@ -133,6 +135,7 @@ export function CherryPluginUiHostProvider({
     () => ({
       getApi: (id) => registry.getApi(id),
       subscribeApi: registry.subscribe,
+      getRpcGeneration: (id) => registry.getRpcGeneration(id),
       invokeRpc: invokePluginRpc,
       subscribeEvent: subscribePluginEvent,
       usePersistCache: usePluginPersistCacheBridge,

@@ -30,6 +30,7 @@ export type Activate = (event: string) => Promise<{
 type Manifest = ReturnType<typeof parseUiManifest>
 export type UiModule = UiPluginModule | (Manifest & { activate?: Activate })
 export interface SlotEntry extends Extension {
+  readonly portal?: HTMLElement
   readonly pluginId: string
   readonly sequence: number
   readonly order: number
@@ -146,7 +147,8 @@ export function activateUiPlugin(
   nextSequence: () => number,
   changed: () => void,
   generation: number,
-  windowOverrides?: RendererWindowCommandOverrides
+  windowOverrides?: RendererWindowCommandOverrides,
+  official?: { portal: HTMLElement; isPublished: () => boolean }
 ) {
   const pluginId = mod.id
   const store = new DisposableStore()
@@ -185,13 +187,21 @@ export function activateUiPlugin(
     const info = contribution && typeof contribution === 'object' ? contribution : {}
     const id = 'id' in info && typeof info.id === 'string' ? info.id : undefined
     const order = 'order' in info && typeof info.order === 'number' ? info.order : 100
-    return add({ point, contribution, pluginId, id, order, sequence: nextSequence() })
+    return add({
+      point,
+      contribution,
+      pluginId,
+      id,
+      order,
+      sequence: nextSequence(),
+      ...(official ? { portal: official.portal } : {})
+    })
   }
   try {
     let api: UiPluginContext['api'] | undefined
     if ('setup' in mod) {
-      api = activatePluginApi(pluginId, generation, store, windowOverrides)
-      mod.setup({
+      api = activatePluginApi(pluginId, generation, store, windowOverrides, official)
+      const result: unknown = mod.setup({
         api,
         pluginId,
         contribute,
@@ -211,6 +221,10 @@ export function activateUiPlugin(
         },
         onDispose: (cleanup) => store.addCleanup(cleanup)
       })
+      if (official && result instanceof Promise) {
+        void result.catch(() => {})
+        throw new Error('Official UI setup must finish synchronously')
+      }
     } else {
       for (const { point, contribution } of mod.extensions) contribute(point, contribution)
       if (mod.actions && mod.activate) registerAll(workerActions(mod.actions, mod.activate, store))

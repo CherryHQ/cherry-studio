@@ -38,11 +38,19 @@ sources:
 
 插件直接导入的库都要在自己的清单中声明，即使应用已经使用了该库。例如，分支选择器自行管理 SWR 缓存和虚拟列表，无需通过 [Plugin SDK](../../../../packages/plugin-sdk/README.md) 暴露这两个库。
 
+在 `package.json` 中声明插件依赖，只导入其 `./contract` 导出。例如，GitHub 将 `@cherrystudio/plugin-vcs/contract` 的公共令牌和辅助函数打入自己的包。相对导入应保留在公开入口所在的目录内。宿主提供共享 SDK。提供方可能已停用或尚未安装，因此在使用时调用 `ctx.getProviders(token)`。构建依赖不会授予权限或触发安装。
+
 ## 宿主如何加载插件
 
 应用目前通过静态导入注册 VCS 和 GitHub 的[服务端入口](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和 [UI 入口](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)，由[应用构建配置](../../../../electron.vite.config.ts)解析工作区模块。声明 peer 本身不会将模块排除在构建产物之外，也不会提供运行时加载机制。
 
-[外部插件包加载器](../../../../src/main/features/plugins/PluginManagerService.ts)从 `plugin.json` 读取 UI 扩展声明，不会为已安装的 UI 插件解析任意 npm 导入。若要独立分发，插件需要自行打包内部依赖，并通过兼容的宿主解析共享模块及其子路径。
+[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)从 `plugin.json` 读取声明式 UI 扩展。已安装的插件包不能要求宿主解析任意 npm 导入。
+
+加载官方原生插件需要显式配置信任客户端。插件自行选择构建工具和源码布局。在 `plugins/github` 下运行 `node --run build`，通过 GitHub 插件的 [Vite 配置](../../../../plugins/github/vite.config.ts)构建插件。在配置文件中从 `@cherrystudio/plugin-cli/vite` 导入 `cherryPlugin`，将 `cherryPlugin()` 添加到插件数组。在插件目录下通过 `--mode server` 或 `--mode ui` 运行 Vite。[适配器](../../../../packages/plugin-cli/src/vite.ts)在打包前按插件的依赖声明检查契约导入，并将 [`@cherrystudio/plugin-sdk/build`](../../../../packages/plugin-sdk/src/shared/hostImports.ts) 的 `allowedImports(side)` 所列模块保留为外部依赖。链接器使用同一份清单，独立于 Vite 运行。
+
+在仓库根目录运行 `node --import tsx scripts/official-plugins/cli.ts pack plugins/github/dist artifacts`，通过 `libnpmpack` 离线封装构建目录。其他工具也可以提供相同布局，每个声明的入口对应一个扁平 ESM 文件，UI 作用域样式可选。[链接器](../../../../src/main/features/plugins/package/official/link.ts)在封装、回验、签名和激活时检查外部模块和 CSS 作用域。[运行时](../../../../src/main/features/plugins/package/official/runtime.ts)将各入口绑定到宿主的模块实例。原生代码以宿主权限运行，导入检查不提供沙箱隔离。
+
+如果插件包包含 UI，主窗口必须先验证其扩展项，插件管理器才能提交激活结果。每个参与的[窗口注册表](../../../../src/renderer/services/plugins/uiPluginRegistry.ts)独立发布已提交激活代次的扩展项和作用域样式，并在禁用或销毁时移除它们。只要内置 GitHub 插件仍在注册表中，宿主就会拒绝加载官方 GitHub 插件包。
 
 ## 不变量
 

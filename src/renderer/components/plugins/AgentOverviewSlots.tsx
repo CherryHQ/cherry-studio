@@ -16,6 +16,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { PluginIcon } from './PluginIcon'
+import { PluginSurface } from './PluginSurface'
 
 function EmptySlot() {
   return null
@@ -43,7 +44,8 @@ export function useAgentOverviewSlots(
   ]
   usePluginsI18nVersion(entries.map((entry) => entry.pluginId))
   if (!scope) return []
-  return entries.map(({ pluginId, contribution, kind }) => {
+  return entries.map((entry) => {
+    const { pluginId, contribution, kind } = entry
     const { component: Component, icon, labelKey } = contribution
     const id = `plugin:${kind}:${pluginId}:${contribution.id}`
     const label = labelKey ? translatePluginNamespaceKey(pluginId, labelKey) : contribution.id
@@ -55,11 +57,11 @@ export function useAgentOverviewSlots(
       icon: glyph,
       content: (
         <ErrorBoundary key={id} fallbackComponent={EmptySlot}>
-          <PluginScopeProvider pluginId={pluginId}>
+          <PluginSurface entry={entry}>
             <div className={kind === 'header' ? 'min-w-0 px-3 py-1 empty:hidden' : 'min-w-0 empty:hidden'}>
               <Component scope={scope} renderSection={(body, count) => renderSection(label, body, count, glyph, id)} />
             </div>
-          </PluginScopeProvider>
+          </PluginSurface>
         </ErrorBoundary>
       )
     }

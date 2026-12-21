@@ -984,6 +984,7 @@ describe('DiffReviewPanel', () => {
       return []
     })
     const bridge: PluginUiHostBridge = {
+      getRpcGeneration: () => 7,
       invokeRpc,
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
@@ -1075,13 +1076,15 @@ describe('DiffReviewPanel', () => {
         'plugin.scoped',
         ['diff', 'files'],
         { scopeId: 'custom:working' },
-        expect.any(AbortSignal)
+        expect.any(AbortSignal),
+        7
       )
       expect(invokeRpc).toHaveBeenCalledWith(
         'plugin.scoped',
         ['diff', 'patch'],
         { filePath: 'src/target.ts' },
-        expect.any(AbortSignal)
+        expect.any(AbortSignal),
+        7
       )
     } finally {
       i18nBridge.dispose()

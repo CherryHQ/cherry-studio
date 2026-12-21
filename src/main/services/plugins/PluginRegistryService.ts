@@ -70,6 +70,7 @@ interface ActivationSession {
 }
 
 interface PluginRecord {
+  readonly official: boolean
   staged: boolean
   failedCleanups?: ActivationSession['asyncCleanups']
   retrySetupCleanup?: () => Promise<void>
@@ -127,7 +128,7 @@ export class PluginRegistryService extends BaseService {
     return activate ? this.activatePlugin(mod.id) : this.getRuntime(mod.id)
   }
 
-  private reserve(mod: ServerPluginModule) {
+  private reserve(mod: ServerPluginModule, official = false) {
     assertValidPluginId(mod.id)
     if (
       !isDefinedServerPlugin(mod) ||
@@ -140,6 +141,7 @@ export class PluginRegistryService extends BaseService {
       throw new PluginError(PluginErrorCode.CONFLICT, `Plugin "${mod.id}" is already registered`)
     }
     const record: PluginRecord = {
+      official,
       staged: false,
       module: mod,
       version: mod.version ?? '0.0.1',
@@ -166,7 +168,7 @@ export class PluginRegistryService extends BaseService {
       await retry
       signal.throwIfAborted()
     }
-    const record = this.reserve(mod)
+    const record = this.reserve(mod, true)
     const id = mod.id
     record.staged = true
     record.failedCleanups = []
@@ -439,7 +441,11 @@ export class PluginRegistryService extends BaseService {
     }
     const record = this.plugins.get(req.pluginId)
     const session = record?.activeSession
-    if (!session || record.runtimeState !== 'active') {
+    if (
+      !session ||
+      record.runtimeState !== 'active' ||
+      ((record.official || req.generation !== undefined) && req.generation !== session.generation)
+    ) {
       return {
         ok: false,
         error: new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${req.pluginId}" is not active`, {

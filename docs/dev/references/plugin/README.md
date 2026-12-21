@@ -38,11 +38,19 @@ Keep all three host peers required. Both plugins render components in the host R
 
 Declare direct imports in the plugin's own manifest even when the app already uses the library. For example, the branch picker owns its SWR cache and virtual list. Neither library needs to be exposed through the [Plugin SDK](../../../../packages/plugin-sdk/README.md).
 
+Declare a plugin dependency in `package.json` and import only its `./contract` export. For example, GitHub bundles the public tokens and helpers from `@cherrystudio/plugin-vcs/contract`. Keep relative imports inside the directory of the exported entry. The host supplies the shared SDK. Use `ctx.getProviders(token)` at the point of use because the provider can be disabled or absent. The build dependency grants no access and triggers no installation.
+
 ## What the host loads
 
 The app currently registers VCS and GitHub through static [server](../../../../src/main/services/plugins/registerBuiltinPlugins.ts) and [UI](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts) imports. The [app build](../../../../electron.vite.config.ts) resolves their workspace modules. Declaring a peer alone neither excludes a module from a bundle nor provides a runtime loader.
 
-The [external package loader](../../../../src/main/features/plugins/PluginManagerService.ts) reads UI contributions from `plugin.json`. It does not resolve arbitrary npm imports for installed UI plugins. An independently distributed plugin would need to package its private dependencies and resolve shared modules, including their subpaths, through a compatible host.
+The [plugin manager](../../../../src/main/features/plugins/PluginManagerService.ts) reads declarative UI contributions from `plugin.json`. Installed packages cannot ask the host to resolve arbitrary npm imports.
+
+Official native loading requires an explicitly configured trust client. The plugin owns the build tool and source layout. Run `node --run build` in `plugins/github` to build GitHub with its [Vite configuration](../../../../plugins/github/vite.config.ts). In the plugin's Vite configuration, import `cherryPlugin` from `@cherrystudio/plugin-cli/vite` and add `cherryPlugin()` to the plugins array. Run Vite with `--mode server` or `--mode ui` from the plugin directory. The [adapter](../../../../packages/plugin-cli/src/vite.ts) checks contract imports against the package's dependencies before bundling. It keeps the modules listed by `allowedImports(side)` from [`@cherrystudio/plugin-sdk/build`](../../../../packages/plugin-sdk/src/shared/hostImports.ts) external. The linker uses the same list independently of Vite.
+
+From the repository root, run `node --import tsx scripts/official-plugins/cli.ts pack plugins/github/dist artifacts` to package the finished tree offline with `libnpmpack`. Other tools can produce the same layout with one flat ESM file per declared entry and optional scoped UI CSS. The [linker](../../../../src/main/features/plugins/package/official/link.ts) checks external modules and the CSS scope during packaging, verification, signing and activation. The [runtime](../../../../src/main/features/plugins/package/official/runtime.ts) binds each entry to host module instances. Native code runs with host privileges. The import checks provide no sandbox.
+
+When the package has a UI, the main window must validate its contributions before the manager commits activation. Each participating [window registry](../../../../src/renderer/services/plugins/uiPluginRegistry.ts) publishes its own contributions and scoped styles for the committed generation and removes them on disable or teardown. The host rejects the official GitHub package while the built-in GitHub plugin remains registered.
 
 ## Invariants
 

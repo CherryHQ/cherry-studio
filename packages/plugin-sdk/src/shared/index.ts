@@ -250,6 +250,7 @@ export interface PluginDescriptorSummary {
 }
 
 export interface PluginRpcCallRequest {
+  readonly generation?: number
   readonly pluginId: string
   readonly path: readonly string[]
   readonly input: unknown

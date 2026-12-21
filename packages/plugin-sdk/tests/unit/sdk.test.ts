@@ -399,7 +399,9 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     )
     const useTranslationHost = vi.fn((pluginId: string) => ({ t: (key: string) => `${pluginId}:${key}` }))
 
+    let generation = 3
     const bridge: PluginUiHostBridge = {
+      getRpcGeneration: () => generation,
       getApi: (pluginId) => (pluginId === 'fixture.alpha' ? alphaApi : undefined),
       invokeRpc,
       subscribeEvent,
@@ -456,8 +458,9 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     expect(usePersistCacheHost).toHaveBeenCalledWith('fixture.alpha', 'draft', 'hello')
     expect(useContextKey).toHaveBeenCalledWith('plugin.fixture.alpha.ready', true)
 
+    generation++
     await alphaClient.ping()
-    expect(invokeRpc).toHaveBeenCalledWith('fixture.alpha', ['ping'], undefined, undefined)
+    expect(invokeRpc).toHaveBeenCalledWith('fixture.alpha', ['ping'], undefined, undefined, 3)
 
     alphaWindow?.notify({ level: 'success', title: 'Done' })
     expect(notify).toHaveBeenCalledWith({ level: 'success', title: 'Done' })

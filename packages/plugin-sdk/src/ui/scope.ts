@@ -29,7 +29,14 @@ export interface PluginDiffViewProps<TAnnotation = unknown> {
 export interface PluginUiHostBridge {
   getApi?(pluginId: string): PluginApi | undefined
   subscribeApi?(listener: () => void): () => void
-  invokeRpc(pluginId: string, path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
+  getRpcGeneration?(pluginId: string): number | undefined
+  invokeRpc(
+    pluginId: string,
+    path: readonly string[],
+    input: unknown,
+    signal?: AbortSignal,
+    generation?: number
+  ): Promise<unknown>
   subscribeEvent<TPayload>(
     pluginId: string,
     event: string,
@@ -68,11 +75,12 @@ export function getPluginContextKey(pluginId: string, key: string): `plugin.${st
 
 export function createPluginRpcClient<TContract extends AnyContractRouter>(
   pluginId: string,
-  invokeRpc: PluginUiHostBridge['invokeRpc']
+  invokeRpc: PluginUiHostBridge['invokeRpc'],
+  generation?: number
 ): ContractRouterClient<TContract> {
   const link: ClientLink<Record<string, never>> = {
     call: (path: readonly string[], input: unknown, options: ClientOptions<Record<string, never>>) =>
-      invokeRpc(pluginId, path, input, options.signal)
+      invokeRpc(pluginId, path, input, options.signal, generation)
   }
   return createORPCClient<ContractRouterClient<TContract>>(link)
 }
@@ -95,7 +103,8 @@ export function PluginScopeProvider({
   readonly children: ReactNode
 }): ReactNode {
   const bridge = use(HostBridgeContext)
-  // Bind `pluginId` in closure so plugin components only receive frozen, capability-scoped handles.
+  // Capture the activation now so a retained client cannot follow a replacement router.
+  const generation = bridge?.getRpcGeneration?.(pluginId)
   const scope = useMemo<BoundPluginScope>(() => {
     const requireBridge = (): PluginUiHostBridge => {
       if (!bridge) {
@@ -115,7 +124,7 @@ export function PluginScopeProvider({
         return bridge?.subscribeApi?.(listener) ?? noopUnsubscribe
       },
       invokeRpc(path: readonly string[], input: unknown, signal?: AbortSignal) {
-        return requireBridge().invokeRpc(pluginId, path, input, signal)
+        return requireBridge().invokeRpc(pluginId, path, input, signal, generation)
       },
       subscribeEvent<TPayload>(
         event: string | PluginEventToken<TPayload>,
@@ -157,7 +166,7 @@ export function PluginScopeProvider({
         return bridge?.DiffViewComponent
       }
     })
-  }, [bridge, pluginId])
+  }, [bridge, pluginId, generation])
 
   return createElement(BoundPluginScopeContext, { value: scope }, children)
 }

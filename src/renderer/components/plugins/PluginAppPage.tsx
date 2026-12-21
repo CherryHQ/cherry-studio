@@ -2,7 +2,6 @@ import type { ReactNode } from 'react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
@@ -10,6 +9,8 @@ import {
   uiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+
+import { PluginSurface } from './PluginSurface'
 
 function PluginPageErrorFallback(): ReactNode {
   const { t } = useTranslation()
@@ -48,9 +49,9 @@ export function PluginAppPage({
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
       <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`} fallbackComponent={PluginPageErrorFallback}>
-        <PluginScopeProvider pluginId={entry.pluginId}>
+        <PluginSurface entry={entry}>
           <Component />
-        </PluginScopeProvider>
+        </PluginSurface>
       </ErrorBoundary>
     </div>
   )

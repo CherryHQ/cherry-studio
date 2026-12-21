@@ -173,13 +173,14 @@ function SessionDiffReviewPanel({
         return { scope, signal }
       }
       const invokeRpc = pluginHostBridge?.invokeRpc
+      const generation = pluginHostBridge?.getRpcGeneration?.(pluginId)
       return {
         scope,
         signal,
         ...(invokeRpc
           ? {
               createRpcClient: <TContract extends AnyContractRouter>() =>
-                createPluginRpcClient<TContract>(pluginId, invokeRpc)
+                createPluginRpcClient<TContract>(pluginId, invokeRpc, generation)
             }
           : undefined),
         t: (key, vars) => translatePluginNamespaceKey(pluginId, key, vars)
