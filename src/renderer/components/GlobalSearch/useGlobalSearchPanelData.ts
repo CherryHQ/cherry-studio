@@ -2,6 +2,7 @@ import dayjs from 'dayjs'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { useQuery } from '@data/hooks/useDataApi'
+import { useDataChange } from '@data/hooks/useDataChange'
 import type { GroupedVirtualListGroup } from '@renderer/components/VirtualList'
 import type { ContentSearchGroup, ContentSearchSourceType } from '@shared/data/api/schemas/search'
 import type { GlobalSearchRecentEntry } from '@shared/data/cache/cacheValueTypes'
@@ -187,6 +188,27 @@ export function useGlobalSearchPanelData({
   timeFilter: GlobalSearchTimeFilter
 }) {
   const hasQuery = deferredQuery.length > 0
+  const recentTopicIds = useMemo(
+    () => (recentItems ?? []).flatMap((entry) => (entry.kind === 'topic' ? [entry.topicId] : [])).sort(),
+    [recentItems]
+  )
+  const shouldCheckRecentTopics = !hasQuery && recentTopicIds.length > 0
+  const {
+    data: recentTopics,
+    error: recentTopicsError,
+    isRefreshing: isCheckingRecentTopics,
+    refetch: refetchRecentTopics
+  } = useQuery('/topics', {
+    enabled: shouldCheckRecentTopics,
+    query: { ids: recentTopicIds, limit: recentTopicIds.length },
+    swrOptions: { dedupingInterval: 0, keepPreviousData: false }
+  })
+  useDataChange(shouldCheckRecentTopics ? ['/topics'] : [], (effects) => {
+    if (effects.some(({ kind }) => kind === 'membership')) void refetchRecentTopics()
+  })
+  // Keep the persisted history so restoring a topic can make its recent entry visible again.
+  const activeRecentTopics = isCheckingRecentTopics || recentTopicsError ? undefined : recentTopics?.items
+
   const isMessageSearchMode = panelMode === 'message-search'
   const shouldShowGlobalMessagePreview = panelMode === 'search' && filter === 'all'
   const searchTypes = useMemo(() => getGlobalSearchTypes(filter), [filter])
@@ -346,10 +368,13 @@ export function useGlobalSearchPanelData({
         messageItems: shouldShowGlobalMessagePreview ? messageSearchItems : [],
         query: deferredQuery,
         filter,
-        recentItems: recentItems ?? [],
+        recentItems: (recentItems ?? []).filter(
+          (entry) => entry.kind !== 'topic' || activeRecentTopics?.some(({ id }) => id === entry.topicId)
+        ),
         response: data
       }),
     [
+      activeRecentTopics,
       data,
       deferredQuery,
       expandedSearchGroupIds,
