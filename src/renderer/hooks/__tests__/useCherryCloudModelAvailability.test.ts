@@ -117,6 +117,7 @@ function snapshot(overrides: Partial<CherryCloudModelSyncResult> = {}): CherryCl
     amdActivationRequiredModels: [],
     signInRequiredModels: [],
     catalogModelIds: null,
+    autoPolicy: null,
     ...overrides
   }
 }
