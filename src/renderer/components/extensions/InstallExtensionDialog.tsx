@@ -13,6 +13,7 @@ import {
   DialogTitle,
   Dropzone,
   Input,
+  ScrollArea,
   Tabs,
   TabsContent,
   TabsList,
@@ -24,7 +25,6 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { formatZodError } from '@renderer/utils/error'
-import { parseJSON } from '@renderer/utils/json'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
@@ -97,11 +97,15 @@ export function InstallExtensionDialog({
   const tryHandoffJsonContent = useCallback(
     (content: string): string | null => {
       const invalidMessage = t('settings.mcp.addServer.importFrom.invalid')
-      const parsedJson = parseJSON(content.trim())
-      if (parsedJson === null) return invalidMessage
+      let parsedJson: unknown
+      try {
+        parsedJson = JSON.parse(content.trim())
+      } catch {
+        return invalidMessage
+      }
 
       const validated = safeValidateMcpConfig(parsedJson)
-      if (validated.error) return formatZodError(validated.error, invalidMessage)
+      if (validated.error) return formatZodError(validated.error)
       if (!onHandoffMcpJson) return invalidMessage
 
       void cancelActivePreview(previewRef.current)
@@ -361,6 +365,7 @@ export function InstallExtensionDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         size="lg"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col"
         closeLabel={t('common.close')}
         closeOnOverlayClick={!installing && !loading}
         data-testid="install-extension-dialog">
@@ -387,7 +392,7 @@ export function InstallExtensionDialog({
         )}
 
         {!preview ? (
-          <div className="flex flex-col gap-4">
+          <ScrollArea className="-m-1 min-h-0" contentProps={{ className: 'flex flex-col gap-4 p-1 pr-3' }}>
             <Tabs variant="line" value={sourceTab} onValueChange={handleTabChange}>
               <TabsList className="w-full border-b border-border-subtle">
                 <TabsTrigger value="url" className="gap-1.5">
@@ -542,8 +547,10 @@ export function InstallExtensionDialog({
               </TabsContent>
             </Tabs>
 
-            {errorMessage && <Alert type="error" showIcon className="whitespace-pre-line" description={errorMessage} />}
-          </div>
+            {errorMessage && (
+              <Alert type="error" showIcon className="whitespace-pre-line wrap-anywhere" description={errorMessage} />
+            )}
+          </ScrollArea>
         ) : (
           <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
         )}

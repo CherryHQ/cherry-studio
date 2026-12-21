@@ -418,6 +418,7 @@
   "setup.login_hint": "Το GitHub CLI είναι εγκατεστημένο αλλά δεν έχει γίνει ταυτοποίηση. Εκτελέστε `gh auth login` στο τερματικό σας και πατήστε Επανέλεγχος.",
   "setup.login_title": "Σύνδεση με GitHub CLI",
   "setup.open_docs": "Τεκμηρίωση gh CLI",
+  "sidebar.badge.pr_status.label": "Κατάσταση PR",
   "toast.action_failed": "Η ενέργεια GitHub απέτυχε",
   "toast.action_success": "Η ενέργεια ολοκληρώθηκε",
   "toast.agent_prompt_rejected": "Δεν ήταν δυνατή η αποστολή της εργασίας στον Agent",

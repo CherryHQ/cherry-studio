@@ -95,6 +95,7 @@ import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManag
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } from '@main/ai/toolApproval/toolDecision'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { JobManager } from '@main/core/job/JobManager'
@@ -131,7 +132,6 @@ import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx 
 import { prepareDurableDesktop } from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
 import type * as GatewayBinding from './gatewayModelBinding'
-import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } from './piApprovalFacts'
 import { listPiSkillCommands } from './piCommandCatalog'
 import type * as PiConnectionSources from './piConnectionSignature'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
@@ -930,7 +930,7 @@ describe('desktop Pi Durable connection', () => {
       const servers = buildAgentMcpServers(...args)
       return { assistant: servers.assistant }
     })
-    const desktop = await prepareDurableDesktop(input, () => {})
+    const desktop = await prepareDurableDesktop(input)
     try {
       const tool = desktop.mcp.extension.tools!.find((tool) => tool.name === 'mcp__assistant__create_agent')!
       const result = await tool.execute(
@@ -2531,6 +2531,9 @@ describe('desktop Pi Durable connection', () => {
       .find((part) => part.type === 'dynamic-tool' && part.toolName === 'update_goal')
     expect(completion).toMatchObject({ state: 'output-available' })
     expect(messages.inputTarget(input.sessionId, command.id)?.locallyHandled).toBeTruthy()
+    expect(events.find((event) => event.type === 'autonomous-turn-state' && event.state === 'started')).toMatchObject({
+      origin: { kind: 'goal-round', round: 1 }
+    })
     if (withHistory) {
       const firstRound = script.calls.find((call) => !call.systemPrompt.startsWith('Evaluate whether the objective'))!
       expect(JSON.stringify(firstRound.messages)).toContain('Remember mango from the imported conversation')
@@ -2823,6 +2826,28 @@ describe('desktop Pi Durable connection', () => {
         MockApplicationUtils.resetServices()
         BaseService.resetInstances()
       }
+    })
+
+    it('never dispatches a nested MCP call after its server is deactivated while awaiting consent', async () => {
+      const { server, counts, restrictedPiName, search } = mountApprovalTools()
+      setScript([
+        search,
+        callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      const requests = () => events.filter((event) => event.type === 'tool-approval-request')
+      await connection.send({ message: message('Call the restricted tool from codemode') })
+      await expect
+        .poll(() => requests().map((event) => event.request.toolName), APPROVAL_WAIT)
+        .toEqual([restrictedPiName])
+      mcpServerService.update(server.id, { isActive: false })
+      toolApprovalRegistry.dispatch(requests()[0].request.approvalId, { approved: true })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(events.filter((event) => event.type === 'error')).toEqual([])
+      expect(requests()).toHaveLength(1)
+      expect(toolApprovalRegistry.size()).toBe(0)
+      expect(counts.restricted).toBe(0)
     })
 
     it('executes only approved MCP calls and applies saved policy changes on the same connection', async () => {
@@ -4079,10 +4104,10 @@ describe('desktop Pi Durable connection', () => {
     try {
       connection = await finishedChild(reply)
       const [child] = await connection['childResources']()
-      const facts = child.handle.durable.facts.bind(child.handle.durable)
-      vi.spyOn(child.handle.durable, 'facts').mockImplementation(async () => {
-        const result = await facts()
-        return result.live.idle && result.live.runEnd ? terminal.wait(result) : result
+      const runState = child.handle.durable.runState.bind(child.handle.durable)
+      vi.spyOn(child.handle.durable, 'runState').mockImplementation(async () => {
+        const state = await runState()
+        return state === 'running' || state === 'idle' ? state : terminal.wait(state)
       })
       const owner = connection['access']!.owner
       const acknowledgeChild = owner.acknowledgeChild.bind(owner)
@@ -6410,6 +6435,10 @@ Instructions.
         await expect
           .poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)))
           .toMatchObject({ status: { objective: 'Track empty session goal' } })
+        await expect
+          .poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)))
+          .toMatchObject({ status: { lastStop: { code: 'no_progress' } } })
+        await expect.poll(() => service.getSessionBusyState(input.sessionId, { scope: 'idle' }).busy).toBe(false)
 
         await expect(service.runSlashCommand(input.sessionId, '/clear')).resolves.toMatchObject({ accepted: true })
         await expect.poll(() => cache.getShared(AGENT_SESSION_GOAL_CACHE_KEY(input.sessionId)) ?? null).toBeNull()

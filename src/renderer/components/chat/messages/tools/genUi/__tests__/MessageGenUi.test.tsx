@@ -136,6 +136,44 @@ describe('render_ui in a message', () => {
     expect(screen.getByRole('textbox', { name: 'City' })).toHaveValue('')
   })
 
+  it.each([
+    {
+      type: 'Chart',
+      start: '{"type":"bar","height":"l',
+      chunks: ['g"', ',"title":"Revenue"', ',"categories":[', '"Q1"],"series":[{"name":"Sales","values":[42'],
+      end: ']}]}',
+      size: 'h-80',
+      name: 'Revenue'
+    },
+    {
+      type: 'Image',
+      start: '{"aspect":"square","size":"thumb',
+      chunks: ['nail"', ',"src":"https://exam', 'ple.org/map.png"'],
+      end: ',"alt":"Map"}',
+      size: 'size-16',
+      name: 'Map'
+    }
+  ])('replaces the generic skeleton as soon as the $type size arrives', ({ type, start, chunks, end, size, name }) => {
+    let partialInput = '{"elements":[{"id":"a","type":"' + type + '","props":' + start
+    const id = 'stream-' + type
+    const stream = () => (
+      <ToolPartRenderer view={genUiCall({ id, execution: { phase: 'streaming-input', partialInput } })} />
+    )
+    const { container, rerender } = render(stream())
+    const skeleton = () => container.querySelector('.h-24, [data-slot="skeleton"]')
+    expect(skeleton()).toHaveClass('h-24')
+    for (const chunk of chunks) {
+      partialInput += chunk
+      rerender(stream())
+      expect(skeleton()).toHaveClass(size)
+      expect(skeleton()).not.toHaveClass('h-24')
+    }
+    const input = JSON.parse(partialInput + end + '}]}')
+    rerender(<ToolPartRenderer view={genUiCall({ id, input })} />)
+    expect(screen.getByRole('img', { name })).toHaveClass(size)
+    expect(skeleton()).toBeNull()
+  })
+
   describe('Image', () => {
     const picture = (src: string) => ({
       input: { elements: [{ id: 'p', type: 'Image', props: { src, alt: 'Sales chart' } }] }

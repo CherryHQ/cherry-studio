@@ -418,6 +418,7 @@
   "setup.login_hint": "已检测到 gh，但尚未登录 GitHub。请在终端运行 `gh auth login`，随后点击重新检测。",
   "setup.login_title": "登录 GitHub CLI",
   "setup.open_docs": "查看 gh 文档",
+  "sidebar.badge.pr_status.label": "PR 状态",
   "toast.action_failed": "GitHub 操作失败",
   "toast.action_success": "操作已完成",
   "toast.agent_prompt_rejected": "无法将任务发送给 Agent",

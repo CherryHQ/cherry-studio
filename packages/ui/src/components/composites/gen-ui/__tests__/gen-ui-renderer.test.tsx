@@ -13,7 +13,9 @@ import { toRenderSpec } from '../registry'
 
 // ECharts needs a canvas jsdom lacks; the chart's own tests cover drawing.
 vi.mock('../../chart', () => ({
-  Chart: ({ ariaLabel }: { ariaLabel: string }) => <div role="img" aria-label={ariaLabel} />
+  Chart: ({ ariaLabel, className }: { ariaLabel: string; className?: string }) => (
+    <div role="img" aria-label={ariaLabel} className={className} />
+  )
 }))
 
 afterEach(cleanup)
@@ -191,7 +193,12 @@ describe('GenUiRenderer', () => {
     'shows a missing-field hint only after input completes (interactive=false, streaming=$streaming)',
     ({ streaming, showHint }) => {
       renderUi(
-        { elements: [{ id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } }] },
+        {
+          elements: [
+            { id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } },
+            { id: 'end', type: 'Divider', props: {} }
+          ]
+        },
         { interactive: false, streaming }
       )
 
@@ -446,6 +453,105 @@ describe('GenUiRenderer', () => {
 
       rerender(draw([first, image('b', 'https://example.com/b.png', 'Second')], false))
       expect(sourceOf('Second')).toBe('https://example.com/b.png')
+    })
+  })
+
+  describe('while the input streams', () => {
+    const cell = (id: string) => ({ id, type: 'Text', props: { text: id } })
+    const grid = { id: 'grid', type: 'Grid', props: { columns: 3 }, children: ['a', 'b', 'c', 'd', 'e'] }
+    const placeholders = () => document.querySelectorAll('[data-slot="skeleton"]').length
+
+    it.each([
+      { arrived: [], expected: 3 },
+      { arrived: ['a'], expected: 2 },
+      { arrived: ['a', 'b', 'c'], expected: 0 },
+      { arrived: ['a', 'b', 'c', 'd'], expected: 1 }
+    ])('fills the row being written, and no later one, after $arrived.length of 5 cells', ({ arrived, expected }) => {
+      renderUi({ elements: [grid, ...arrived.map(cell)] }, { interactive: false, streaming: true })
+      expect(placeholders()).toBe(expected)
+    })
+
+    it('leaves no placeholder behind when the finished UI lacks a child', () => {
+      renderUi({ elements: [grid, cell('a')] })
+      expect(placeholders()).toBe(0)
+    })
+
+    it('reserves the titled Chart height before categories and values arrive', () => {
+      const draw = (data: object, streaming = true) => (
+        <GenUiRenderer
+          input={{
+            elements: [{ id: 'c', type: 'Chart', props: { type: 'bar', height: 'lg', title: 'Revenue', ...data } }]
+          }}
+          interactive={false}
+          streaming={streaming}
+          onSend={vi.fn()}
+          fallback="Loading"
+        />
+      )
+      const categories = ['Q1']
+      const complete = { categories, series: [{ name: 'Sales', values: [42] }] }
+      const { container, rerender } = render(draw({}))
+      const checkHeight = () => {
+        expect(screen.queryByText('Loading')).toBeNull()
+        expect(container.querySelector('figcaption')?.textContent).toBe('Revenue')
+        expect(container.querySelector('[data-slot="skeleton"]')?.classList).toContain('h-80')
+      }
+      checkHeight()
+      rerender(draw({ categories }))
+      checkHeight()
+      rerender(draw(complete))
+      checkHeight()
+      rerender(draw(complete, false))
+      expect(screen.getByRole('img', { name: 'Revenue' }).classList).toContain('h-80')
+      expect(placeholders()).toBe(0)
+    })
+
+    it.each([
+      ['thumbnail', 'square', 'size-16'],
+      ['full', 'landscape', 'aspect-[4/3]']
+    ])('holds the %s Image shape before requesting its source', (size, aspect, shape) => {
+      const draw = (data: object, streaming = true) => (
+        <GenUiRenderer
+          input={{ elements: [{ id: 'p', type: 'Image', props: { aspect, size, ...data } }] }}
+          interactive={false}
+          streaming={streaming}
+          onSend={vi.fn()}
+        />
+      )
+      const src = 'https://example.org/map.png'
+      const complete = { src, alt: 'Map' }
+      const { container, rerender } = render(draw({}))
+      const checkShape = () => {
+        expect(container.querySelector('[data-slot="skeleton"]')?.className.split(' ') ?? []).toContain(shape)
+        expect(container.querySelector('img')).toBeNull()
+      }
+      checkShape()
+      rerender(draw({ src }))
+      checkShape()
+      rerender(draw(complete))
+      checkShape()
+      rerender(draw(complete, false))
+      expect(screen.getByRole('img', { name: 'Map' }).classList).toContain(shape)
+      expect(placeholders()).toBe(0)
+    })
+
+    // Catches a chart that replays its entrance for every value that arrives.
+    it('draws a Chart once, when it is complete', () => {
+      const chart = (values: number[]) => ({
+        id: 'chart',
+        type: 'Chart',
+        props: { type: 'line', title: 'Weight', categories: ['1', '2'], series: [{ name: 'kg', values }] }
+      })
+      const draw = (elements: unknown[], streaming: boolean) => (
+        <GenUiRenderer input={{ elements }} interactive={false} streaming={streaming} onSend={vi.fn()} />
+      )
+      const { rerender } = render(draw([chart([7])], true))
+      expect(screen.getByText('Weight')).toBeTruthy()
+      expect(screen.queryByRole('img', { name: 'Weight' })).toBeNull()
+
+      rerender(draw([chart([78, 75]), {}], true))
+      expect(screen.getByRole('img', { name: 'Weight' })).toBeTruthy()
+      expect(placeholders()).toBe(0)
     })
   })
 

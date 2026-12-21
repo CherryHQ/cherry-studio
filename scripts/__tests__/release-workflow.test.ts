@@ -1909,7 +1909,7 @@ describe('release workflow gates', () => {
     expect(previewCacheLabel?.name).toContain('restore-key-hit')
     expect(previewCacheLabel?.name).toContain('miss')
     expect(previewInstall?.run).toContain('pnpm install --frozen-lockfile --ignore-scripts')
-    expect(previewInstall?.run).toContain('@cherrystudio/agent-behavior...')
+    expect(previewInstall?.run).toContain('@cherrystudio/agent-runtime-pi-durable...')
     const selectTargets = previewWorkflow.jobs.resolve.steps.find(
       (step: { name?: string }) => step.name === 'Select preview targets'
     )

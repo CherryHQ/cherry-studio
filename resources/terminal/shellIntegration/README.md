@@ -16,7 +16,7 @@ Bash allows automatic submission only when Readline binds all 95 printable ASCII
 
 In user terminals, Bash loads the user's `.bashrc` before adding its prompt and DEBUG hooks. PowerShell loads its profiles and retains its existing prompt and PSReadLine configuration. Other shells start with their own configuration and remain user-interactive; without a supported integration their shell state stays unknown, so Agent command submission is refused.
 
-Host-admitted Bash commands use one ASCII input line with Bash's ANSI-C quoting. The shell decodes the original UTF-8 bytes, quotes, backslashes and line breaks before evaluation. This keeps readline from interpreting command bytes as editor shortcuts, including under the C locale, without changing the user's locale or interactive input.
+The Host submits Bash and Zsh commands as a single ASCII line using ANSI-C quoting. The shell decodes the original UTF-8 bytes, quotes, backslashes and line breaks before evaluation. This keeps Readline and ZLE from interpreting command bytes as editor shortcuts, including under the C locale, without changing the user's locale or interactive input.
 
 Host-submitted PowerShell commands capture their final status inside `Invoke-Expression`, before that wrapper can reset `$?`. The next prompt consumes this result once; ordinary interactive commands use their own status, with a failed cmdlet remaining a failure even after a native exit code of zero.
 

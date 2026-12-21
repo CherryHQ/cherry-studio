@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
-import { resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
+import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
 const mocks = vi.hoisted(() => ({
   fileSelect: vi.fn(),
@@ -277,6 +277,33 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
       to: '/app/marketplace/skills/$skillId',
       params: { skillId: 'skill-1' }
     })
+  })
+
+  it('keeps a manifest skill plugin-managed before and after refreshing a system-shaped plugin ID', async () => {
+    const id = 'skill-system-mcv-plugin-deadbeef'
+    const skill = { source: 'plugin' as const, sourcePluginId: id, namespace: id, sourceUrl: null }
+    mocks.pluginsCatalog = [
+      {
+        ...mocks.pluginsCatalog[0],
+        id,
+        manifestSource: '.claude-plugin/plugin.json',
+        skills: [{ id: 'weather', name: 'Weather', relativeDir: 'skills/weather' }]
+      }
+    ]
+    const { result } = renderHook(() => useExtensionsContext(), { wrapper: ExtensionsProvider })
+    const checkOwnership = () => {
+      const context = {
+        truePluginIds: result.current.truePluginIds,
+        standaloneWrapperIds: result.current.standaloneSkillWrapperIds,
+        localStandaloneWrapperIds: result.current.localStandaloneSkillWrapperIds
+      }
+      expect(isPluginManagedSkill(skill, context)).toBe(true)
+      expect(resolveEffectiveSkillSource(skill, context)).toBe('plugin')
+    }
+    await waitFor(() => expect(result.current.truePluginIds.has(id)).toBe(true))
+    checkOwnership()
+    await act(() => result.current.refreshPluginsCatalog())
+    checkOwnership()
   })
 
   it('updates local skill origin when a catalog refresh reveals a full plugin', async () => {
@@ -606,6 +633,41 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it('keeps Cancel and Preview outside the scrollable batch diagnostics for mcp.json', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onHandoffMcpJson = vi.fn()
+    const aliases = Array.from({ length: 60 }, (_, index) => `kling-${index + 1}`)
+    const mcpServers = Object.fromEntries(aliases.map((alias) => [alias, { name: '@cherry/kling', type: 'inMemory' }]))
+    mocks.ipcRequest.mockResolvedValueOnce(JSON.stringify({ mcpServers }))
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />)
+    const dialog = screen.getByTestId('install-extension-dialog')
+    await user.click(screen.getByRole('tab', { name: 'Archive / JSON' }))
+    await user.type(screen.getByRole('textbox', { name: i18next.t('extensions.install.source_file') }), '/tmp/mcp.json')
+    const preview = screen.getByRole('button', { name: 'Preview' })
+    await user.click(preview)
+
+    const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
+    const diagnostics = error.textContent.split('\n')
+    // Semantically invalid but parseable JSON reports only the per-server diagnostics, without format guidance.
+    expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+    expect(diagnostics.map((line) => line.split(':')[0])).toEqual(aliases.map((alias) => `mcpServers.${alias}`))
+    expect(onHandoffMcpJson).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+
+    // jsdom cannot measure clipping, so check the viewport bound and scroll boundary.
+    expect(dialog).toHaveClass('flex', 'flex-col', 'max-h-[calc(100dvh-2rem)]')
+    expect(error.closest('[data-slot="scroll-area-viewport"]')).not.toBeNull()
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]')
+    expect(footer?.parentElement).toBe(dialog)
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    expect(footer).toContainElement(cancel)
+    expect(footer).toContainElement(preview)
+    expect(preview).toBeEnabled()
+    await user.click(cancel)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
   describe.each(['drop', 'picker', 'typed path'])('mcp.json via %s', (entry) => {
     async function importFile(jsonText: string) {
       const user = userEvent.setup()
@@ -643,7 +705,7 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     }
 
     it.each([{ type: 'inMemory' }, { type: 'inMemory', name: '@cherry/kling' }])(
-      'shows the Kling transport diagnostic for %j',
+      'shows the Kling transport diagnostic without JSON format guidance for %j',
       async (server) => {
         const { onOpenChange, onHandoffMcpJson } = await importFile(
           JSON.stringify({ mcpServers: { '@cherry/kling': server } })
@@ -653,11 +715,20 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
         )
         expect(error).toBeVisible()
         expect(error).toHaveTextContent('mcpServers.@cherry/kling')
-        expect(error).toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+        expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
         expect(onHandoffMcpJson).not.toHaveBeenCalled()
         expect(onOpenChange).not.toHaveBeenCalledWith(false)
       }
     )
+
+    it('shows a configuration diagnostic for a JSON null value', async () => {
+      const { onOpenChange, onHandoffMcpJson } = await importFile('null')
+      const error = await screen.findByText(/expected object, received null/i)
+      expect(error).toBeVisible()
+      expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+      expect(onHandoffMcpJson).not.toHaveBeenCalled()
+      expect(onOpenChange).not.toHaveBeenCalledWith(false)
+    })
 
     it('shows only the JSON format error for malformed input', async () => {
       const { onOpenChange, onHandoffMcpJson } = await importFile('{invalid')
