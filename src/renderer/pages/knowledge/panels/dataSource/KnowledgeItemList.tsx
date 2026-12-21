@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, LoaderCircle } from 'lucide-react'
 import type { UIEvent } from 'react'
-import { useCallback, useDeferredValue, useEffect, useRef } from 'react'
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Checkbox } from '@cherrystudio/ui'
@@ -54,6 +54,32 @@ const KnowledgeItemList = ({
   const { t } = useTranslation()
   const pendingLoadMoreRef = useRef(false)
   const deferredItems = useDeferredValue(items)
+  const [focusedRow, setFocusedRow] = useState<HTMLElement | null>(null)
+  const focusedIndex = focusedRow
+    ? deferredItems.findIndex((item) => item.id === focusedRow.dataset.knowledgeItemId)
+    : -1
+
+  useLayoutEffect(() => {
+    if (!focusedRow) return
+    let height = focusedRow.getBoundingClientRect().height
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      const nextHeight = focusedRow.getBoundingClientRect().height
+      if (nextHeight === height) return
+      height = nextHeight
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (focusedRow.contains(document.activeElement)) {
+          focusedRow.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
+      })
+    })
+    observer.observe(focusedRow)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [focusedRow])
 
   useEffect(() => {
     pendingLoadMoreRef.current = false
@@ -116,7 +142,13 @@ const KnowledgeItemList = ({
       <div
         role="grid"
         aria-label={t('knowledge.data_source.table.aria_label')}
-        className="@container flex min-h-0 flex-1 flex-col">
+        className="@container flex min-h-0 flex-1 flex-col"
+        onFocusCapture={(event) =>
+          setFocusedRow((event.target as HTMLElement).closest<HTMLElement>('[data-knowledge-item-id]'))
+        }
+        onBlurCapture={(event) => {
+          if (!focusedRow?.contains(event.relatedTarget)) setFocusedRow(null)
+        }}>
         <div
           role="row"
           className={cn(KNOWLEDGE_ITEM_ROW_GRID, 'mx-3 mb-2 min-h-11 shrink-0 border-b-[0.5px] border-border px-2.5')}>
@@ -175,6 +207,7 @@ const KnowledgeItemList = ({
               key={`${sort?.sortBy ?? 'default'}:${sort?.sortOrder ?? ''}`}
               list={deferredItems}
               getItemKey={getItemKey}
+              keepMountedIndexes={focusedIndex < 0 ? [] : [focusedIndex]}
               estimateSize={estimateItemSize}
               onScroll={handleListScroll}
               role="rowgroup"
