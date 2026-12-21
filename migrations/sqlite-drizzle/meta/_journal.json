@@ -448,6 +448,13 @@
       "when": 1797535634204,
       "tag": "0063_complete_baron_strucker",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1797721450004,
+      "tag": "0064_agent_session_completed_at",
+      "breakpoints": true
     }
   ],
   "version": "7"

@@ -170,6 +170,8 @@ describe('cloneGitRepository', () => {
       const input = { url, branch, reposRoot }
       const error = {
         code: PluginErrorCode.INVALID_ARGUMENT,
+        outcome: 'not-dispatched',
+        data: { reason: branch === 'missing' ? 'branch_not_found' : 'tag_not_branch', branch },
         message:
           branch === 'missing'
             ? 'Remote branch "missing" was not found.'

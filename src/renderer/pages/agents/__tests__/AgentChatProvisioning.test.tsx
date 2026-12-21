@@ -1096,12 +1096,23 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       // Dismissing confirmation aborts before provisioning or dispatching.
       await expect(pluginApi.agent.turns.submit(baseSession.id, 'Fix CI prompt')).resolves.toBe(false)
       expect(confirmSpy).toHaveBeenCalledTimes(1)
+      const confirmation = render(confirmSpy.mock.calls[0][0].content)
+      expect(confirmation.container).toHaveTextContent(baseSession.name)
+      expect(confirmation.container).toHaveTextContent(workspace.name)
+      expect(confirmation.container).toHaveTextContent(workspace.path)
       expect(callOrder).toEqual([])
 
       // Approving confirmation provisions pending worktree before dispatching plugin turn.
       await expect(pluginApi.agent.turns.submit(baseSession.id, 'Fix CI prompt')).resolves.toBe(true)
       expect(confirmSpy).toHaveBeenCalledTimes(2)
       expect(callOrder).toEqual(['create_session', 'plugin.agent.turns.submit'])
+      expect(ipcApi.request).toHaveBeenCalledWith(
+        'plugin.host.call',
+        expect.objectContaining({
+          path: ['agent', 'turns', 'submit'],
+          input: { sessionId: baseSession.id, text: 'Fix CI prompt' }
+        })
+      )
       expect(onEnvironmentSessionUpdated).toHaveBeenCalledTimes(1)
 
       // Hidden empty session with a new pending worktree selection must not bypass provisioning.

@@ -268,6 +268,28 @@ describe('streaming input', () => {
   })
 
   it.each([
+    ['Chart', { type: 'bar' }],
+    ['Chart', { type: 'bar', height: 'l' }],
+    ['Chart', { type: 'ba', height: 'lg' }],
+    ['Image', { aspect: 'square' }],
+    ['Image', { aspect: 'square', size: 'thumb' }]
+  ])('waits for a complete type and size before showing %s with %j', (type, props) => {
+    expect(streamed([{ id: 'a', type, props }])).toBeUndefined()
+  })
+
+  it.each([
+    ['Chart', { type: 'bar', height: 'sm' }, { height: 'sm' }],
+    ['Chart', { type: 'bar', height: 'md' }, { height: 'md' }],
+    ['Chart', { type: 'bar', height: 'lg' }, { height: 'lg' }],
+    ['Chart', { type: 'bar', height: 'lg', title: 'Sales' }, { height: 'lg', title: 'Sales' }],
+    ['Chart', { type: 'bar', height: 'lg', categories: [] }, { height: 'lg' }],
+    ['Chart', { type: 'bar', title: 'Sales' }, { height: 'md' }],
+    ['Chart', { type: 'bar', horizontal: true }, { height: 'md' }],
+    ['Image', { aspect: 'square', size: 'thumbnail' }, { aspect: 'square', size: 'thumbnail' }],
+    ['Image', { size: 'thumbnail' }, { aspect: 'auto', size: 'thumbnail' }],
+    ['Image', { aspect: 'landscape', size: 'full' }, { aspect: 'landscape', size: 'full' }],
+    ['Image', { aspect: 'landscape', src: 'https://exam' }, { aspect: 'landscape', size: 'full' }],
+    ['Image', { src: 'https://exam' }, { aspect: 'auto', size: 'full' }],
     ['Image', { aspect: 'square', src: 'https://exam' }, { aspect: 'square' }],
     ['Chart', { type: 'bar', height: 'lg', categories: ['Q1'] }, { height: 'lg' }],
     ['Chart', { type: 'bar', height: 'lg', categories: ['Q1'], series: [] }, { height: 'lg' }]
@@ -275,6 +297,7 @@ describe('streaming input', () => {
     const built = streamed([{ id: 'a', type, props }])
     expect(built?.last).toBe('a')
     expect(built?.elements.a.props).toMatchObject(size)
+    expect(buildGenUiView({ elements: [{ id: 'a', type, props }] })).toBeUndefined()
   })
 
   it('counts the children of a Grid that have nothing to show yet', () => {
