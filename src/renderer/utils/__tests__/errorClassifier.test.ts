@@ -62,6 +62,27 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  describe.each(['cherryai-subscription', 'cherryai'])('managed provider %s', (providerId) => {
+    it.each([400, 401, 403, 404, 429])('omits provider settings for HTTP %i', (statusCode) => {
+      expect(classifyError(makeApiCallAttempt({ statusCode }), providerId).navTarget).toBeNull()
+    })
+
+    it('omits provider settings for a disabled chat endpoint', () => {
+      const error = makeError({ message: '400: {"error":{"code":"chat_completions_disabled"}}' })
+      expect(classifyError(error, providerId)).toMatchObject({
+        i18nKey: 'error.diagnosis.chat_completions_disabled',
+        navTarget: null
+      })
+    })
+
+    it('keeps network and sign-in recovery available', () => {
+      expect(classifyError(makeError({ providerErrorCategory: 'network' }), providerId).navTarget).toBe(
+        '/settings/general'
+      )
+      expect(classifyError(makeSignInRefusal(providerId), providerId).navTarget).toBe('/settings/profile')
+    })
+  })
+
   it('identifies only a 400 with the complete auto tool choice configuration error', () => {
     const message = "'AUTO' tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"
     const key = 'error.diagnosis.auto_tool_choice_unsupported'

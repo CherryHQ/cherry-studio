@@ -74,7 +74,7 @@ export const skillRequestSchemas = {
     output: z.array(z.object({ installSource: z.string(), error: z.string() }))
   }),
   'skill.marketplace.install': defineRoute({
-    input: z.object({ id: z.string().min(1) }),
+    input: z.object({ id: z.string().min(1), memberPaths: z.array(z.string().min(1)).nonempty().optional() }),
     output: z.custom<MarketplaceInstallResult>()
   }),
   'skill.install': defineRoute({

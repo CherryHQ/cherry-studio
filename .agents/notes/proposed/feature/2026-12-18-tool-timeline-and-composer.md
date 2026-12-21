@@ -18,7 +18,7 @@ After a timeout fix, the user sees a read of `src/net/download.ts:18`, an edit t
 
 ### Reading a turn
 
-A collapsed group shows a supplied purpose or a factual summary with counts, failures and outstanding decisions. Keep existing Chat and Agent expansion preferences and explicit user choices. Avoid a wrapper for one unambiguous call. Keep adjacent exploration together within its original turn and task. Writes, errors, user requests and prose break the group. Do not hide pending actions in collapsed details.
+A collapsed group shows progress, failures and outstanding decisions. Each supplied purpose stays with the call. The [tool grouping decision](../../implemented/feature/2026-12-18-tool-process-groups.md) distinguishes the status of a stretch of work from the summaries of operations inside it. Keep existing Chat and Agent expansion preferences and explicit user choices. Avoid a wrapper for one unambiguous call. Keep adjacent exploration together within its original turn and task. Writes, errors, user requests and prose break the group. Do not hide pending actions in collapsed details.
 
 Start every row with one stable 14 px monochrome icon. Use a file, pencil, save, terminal, search or globe for the corresponding operation. Follow it with a quiet verb where needed, a recognizable target, a short outcome and an optional disclosure. This proposal partially revises [tool intent presentation](../../implemented/feature/2026-11-12-tool-call-intent.md) for titles only. Show the supplied `intent` once at the visible level and use the actual command or target in place of a guessed activity title. Preserve intent collection and reasoning visibility rules.
 

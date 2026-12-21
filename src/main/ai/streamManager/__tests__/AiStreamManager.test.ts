@@ -5613,4 +5613,55 @@ describe('AiStreamManager', () => {
       expect(deltas().length).toBe(deltasBeforeCleanup + 1)
     })
   })
+
+  describe('empty-turn downgrade propagation (P2)', () => {
+    it('propagates PersistenceListener empty-turn downgrade as onError, marks execution error, and fires unsuccessful event', async () => {
+      const observer = new FakeListener('observer')
+      const unsuccessful = vi.fn()
+      const dispose = mgr.onConversationUnsuccessful(unsuccessful)
+      const persisted: PersistAssistantInput[] = []
+      const persistence = new PersistenceListener({
+        topicId: 'empty-turn',
+        modelId: 'provider-a::model-a',
+        backend: {
+          kind: 'sqlite',
+          canPersistEmptyTerminal: true,
+          persistAssistant: (input) => {
+            persisted.push(input)
+            return { messageId: 'assistant-empty' }
+          }
+        },
+        onPersistFailed: vi.fn()
+      })
+
+      startSingle(mgr, {
+        topicId: 'empty-turn',
+        modelId: 'provider-a::model-a',
+        request: req('empty-turn'),
+        listeners: [persistence, observer],
+        isPersistentConversation: true
+      })
+
+      await mgr.onExecutionDone('empty-turn', 'provider-a::model-a')
+      dispose.dispose()
+
+      expect(persisted).toHaveLength(1)
+      expect(persisted[0].status).toBe('error')
+      expect(observer.doneResults).toEqual([])
+      expect(observer.errorResults).toHaveLength(1)
+      expect(observer.errorResults[0].error).toMatchObject({
+        i18nKey: 'turn.no_content',
+        errorSource: 'local'
+      })
+      expect(observer.errorResults[0].isTopicDone).toBe(true)
+      expect(mgr.inspect('empty-turn')?.status).toBe('error')
+      expect(mgr.inspect('empty-turn')?.executions[0].status).toBe('error')
+      expect(unsuccessful).toHaveBeenCalledWith(
+        expect.objectContaining({
+          topicId: 'empty-turn',
+          status: 'failed'
+        })
+      )
+    })
+  })
 })

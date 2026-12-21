@@ -4,42 +4,22 @@ import type { RepositorySkillRegistry } from '@shared/types/skill'
 import { parseRepositorySkillSource } from '@shared/utils/skillMarketplace'
 
 import { safeRemoveDirectory } from './skillInstallArchive'
+import { SkillPackagePreview } from './SkillPackagePreview'
 import { type FetchedSkill, prepareSkillRepository } from './skillRemoteSource'
 
-type PreparedRepository = ReturnType<typeof prepareSkillRepository>
-
-/** Keep only the latest preview. An install takes exclusive ownership of its mutable Git index. */
 export class SkillRepositoryCheckout {
-  private preview?: { repository: string; ready: PreparedRepository; expires: number }
+  private readonly preview = new SkillPackagePreview((repo: string) => repo, prepareSkillRepository)
 
-  async clear() {
-    const preview = this.preview
-    this.preview = undefined
-    if (preview)
-      await preview.ready.then(
-        ({ tempDir }) => safeRemoveDirectory(tempDir),
-        () => undefined
-      )
+  clear() {
+    return this.preview.clear()
   }
-
   expire() {
-    if (this.preview && this.preview.expires <= Date.now()) void this.clear()
+    this.preview.expire()
   }
 
   async scan(repository: string, registry: RepositorySkillRegistry) {
-    this.expire()
-    const key = repository.toLowerCase()
-    if (this.preview?.repository !== key) {
-      void this.clear()
-      this.preview = { repository: key, ready: prepareSkillRepository(key), expires: Date.now() + 60000 }
-    }
-    const preview = this.preview
-    try {
-      return (await preview.ready).members(registry)
-    } catch (error) {
-      if (this.preview === preview) this.preview = undefined
-      throw error
-    }
+    const checkout = await this.preview.inspect(repository.toLowerCase())
+    return checkout.members(registry)
   }
 
   async install(installSources: string[], install: (skill: Omit<FetchedSkill, 'tempDir'>) => Promise<void>) {
@@ -58,10 +38,7 @@ export class SkillRepositoryCheckout {
     ) {
       throw new Error('Expected distinct skills from one registry and repository')
     }
-    this.expire()
-    const preview = this.preview?.repository === repository ? this.preview : undefined
-    if (preview) this.preview = undefined
-    const checkout = await (preview?.ready ?? prepareSkillRepository(repository))
+    const checkout = await this.preview.take(repository)
     const failures: Array<{ installSource: string; error: string }> = []
     try {
       for (const [index, source] of selections.entries()) {

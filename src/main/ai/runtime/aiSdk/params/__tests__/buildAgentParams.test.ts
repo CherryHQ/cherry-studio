@@ -1232,11 +1232,103 @@ describe('buildAgentParams provider resolution', () => {
     }
   )
 
+  describe('vLLM Chat without automatic tool choice support', () => {
+    const message = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+    const endpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const provider = makeProvider({ id: 'local', defaultChatEndpoint: endpointType })
+    const model = makeModel({
+      id: 'local::qwen',
+      providerId: provider.id,
+      apiModelId: 'qwen',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const tools = Object.fromEntries(
+      ['automation_repl', 'automation_repl_reset', FS_READ_TOOL_NAME, 'render_ui'].map((name) => [
+        name,
+        { inputSchema: z.object({}) }
+      ])
+    )
+
+    function createChat() {
+      const bodies: Record<string, unknown>[] = []
+      const baseURL = 'https://local.test/v1'
+      const fetch: typeof globalThis.fetch = async (_input, init) => {
+        const body = JSON.parse(String(init?.body))
+        bodies.push(body)
+        if (body.tools || body.tool_choice === 'auto') return Response.json({ error: { message } }, { status: 400 })
+        return Response.json({
+          choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+        })
+      }
+      resolveProviderAiSdkConfigMock.mockImplementation(async () => ({
+        config: { providerId: 'openai-compatible', providerSettings: { baseURL, fetch } },
+        credentialReceipt: { attribution: 'unknown' }
+      }))
+
+      async function send(selected: Model) {
+        const {
+          sdkConfig,
+          options,
+          endpointType,
+          tools: activeTools
+        } = await buildAgentParams({
+          request: { conversation: CONVERSATION, callOverrides: { tools } },
+          signal: undefined,
+          provider,
+          model: selected
+        })
+        const sdk = createOpenAICompatible({ name: provider.id, baseURL, fetch: sdkConfig.providerSettings.fetch })
+        const wrap = createRetryableWrap({
+          fallbacks: [],
+          retryPolicy: { enabled: false, maxAttempts: 3, backoffEnabled: false, fallbackModelIds: [] },
+          requestRepairRetries: 3,
+          primaryToolChoice: { endpointType, model: selected }
+        })!
+        return generateText({
+          model: wrap(sdk.chatModel(sdkConfig.modelId)),
+          prompt: 'hello',
+          tools: activeTools,
+          providerOptions: options.providerOptions,
+          toolChoice: options.toolChoice,
+          maxRetries: 0
+        })
+      }
+      return { bodies, send }
+    }
+
+    it('keeps explicit auto with tools and succeeds after disabling Tool without editing custom parameters', async () => {
+      const { bodies, send } = createChat()
+      const configured = {
+        ...model,
+        customParameters: [{ name: 'tool_choice', type: 'string' as const, value: 'auto' }]
+      }
+      await expect(send(configured)).rejects.toMatchObject({ statusCode: 400, message })
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0].tools).toHaveLength(4)
+      expect(bodies[0].tool_choice).toBe('auto')
+
+      await expect(send({ ...configured, capabilities: [] })).resolves.toMatchObject({ text: 'OK' })
+      expect(bodies).toHaveLength(2)
+      expect(bodies[1]).not.toHaveProperty('tools')
+      expect(bodies[1]).not.toHaveProperty('tool_choice')
+      expect(configured.customParameters).toEqual([{ name: 'tool_choice', type: 'string', value: 'auto' }])
+    })
+
+    it('retries once without the four ambient tools when no custom choice or tools are configured', async () => {
+      const { bodies, send } = createChat()
+      await expect(send(model)).resolves.toMatchObject({ text: 'OK' })
+      expect(bodies).toHaveLength(2)
+      expect(bodies[0].tools).toHaveLength(4)
+      expect(bodies[0]).not.toHaveProperty('tool_choice')
+      expect(bodies[1]).not.toHaveProperty('tools')
+      expect(bodies[1]).not.toHaveProperty('tool_choice')
+    })
+  })
+
   it('preserves model custom parameters while keeping one Chat output budget on the wire', async () => {
     const firstCustomParameters = [
       { name: 'max_completion_tokens', type: 'json' as const, value: '8192' },
       { name: 'reasoning_effort', type: 'json' as const, value: '"high"' },
-      { name: 'tool_choice', type: 'json' as const, value: '"auto"' },
       { name: 'enable_search', type: 'json' as const, value: 'true' },
       {
         name: 'chat_template_kwargs',

@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   terminalConversationId,
@@ -24,7 +26,7 @@ const { processes, FakeManagedProcess } = vi.hoisted(() => {
     }
 
     start = vi.fn(async () => {})
-    write = vi.fn(async () => {})
+    write = vi.fn<(data: string | Buffer) => Promise<void>>(async () => {})
     resize = vi.fn()
     close = vi.fn(async (): Promise<TerminalCleanup> => {
       this.options.onClosed('confirmed')
@@ -65,7 +67,7 @@ const pipeLaunch: Extract<TerminalLaunch, { kind: 'pipe' }> = {
 }
 const logger = { debug() {}, info() {}, warn() {}, error() {} }
 
-async function createHarness() {
+async function createHarness(launch: TerminalLaunch = pipeLaunch) {
   const host = new TerminalHost(
     {
       host: {
@@ -73,7 +75,8 @@ async function createHarness() {
         generation: terminalGeneration.parse(randomUUID())
       },
       helperFile: path.join(root, 'resources/binaries', `${process.platform}-${process.arch}`, 'terminal-scope'),
-      ghosttyDirectory: path.join(root, 'resources/terminal/ghostty')
+      ghosttyDirectory: path.join(root, 'resources/terminal/ghostty'),
+      integrationDirectory: path.join(root, 'resources/terminal/shellIntegration')
     },
     logger
   )
@@ -95,8 +98,8 @@ async function createHarness() {
     kind: 'start',
     id,
     context,
-    retention: { kind: 'turn', turnId: 'turn-1' },
-    launch: pipeLaunch
+    retention: launch.kind === 'pty' ? { kind: 'session' } : { kind: 'turn', turnId: 'turn-1' },
+    launch
   })
   expect(receipt.kind).toBe('resource')
 
@@ -138,8 +141,79 @@ async function createHarness() {
     await host.seal(host.init.host, 1)
   }
 
-  return { proc, observeUntil, dispose }
+  return { proc, observeUntil, dispose, run, id }
 }
+
+async function readyShell(shell: 'bash' | 'zsh' | 'powershell') {
+  const { proc, run, id, dispose } = await createHarness({
+    kind: 'pty',
+    shell,
+    file: `/bin/${shell}`,
+    args: [],
+    cwd: root,
+    env: {},
+    cols: 80,
+    rows: 24
+  })
+  onTestFinished(dispose)
+  const prefix = `\x1b]633;Cherry;${proc.options.launch.env.CHERRY_TERMINAL_TOKEN};`
+  const prompt = `${prefix}1;P;0;${Buffer.from(root).toString('base64')}`
+  proc.emitOutput(Buffer.from(prompt + (shell === 'bash' ? ';accept-line\x07' : `\x07${prefix}2;R;1\x07`)), 'terminal')
+  const submit = (data: string) =>
+    run({
+      kind: 'shell-command',
+      id,
+      actor: { kind: 'agent', context },
+      controlRevision: 0,
+      promptRevision: 1,
+      draftRevision: shell === 'bash' ? 1 : 2,
+      commandId: 'probe',
+      data
+    })
+  return { submit, write: proc.write }
+}
+
+describe('TerminalHost shell-command', () => {
+  it('writes one printable Zsh line that decodes to the exact submitted bytes', async () => {
+    const { submit, write } = await readyShell('zsh')
+    const controls = Array.from({ length: 31 }, (_, index) => String.fromCharCode(index + 1)).join('')
+    const data = `printf '%s' "A\tB\t0\ta\tF${controls}\x7f中文🙂''\\'; echo INJECTED; '"`
+    expect(await submit(data)).toMatchObject({ kind: 'resource' })
+    expect(write).toHaveBeenCalledTimes(1)
+    const line = String(write.mock.calls[0][0])
+    expect(line).toMatch(/^__cherry_pending=1; builtin eval -- \$'[\x20-\x7e]+'\r$/)
+    if (process.platform !== 'win32' && existsSync('/bin/zsh')) {
+      const quoted = line.slice('__cherry_pending=1; builtin eval -- '.length, -1)
+      expect(execFileSync('/bin/zsh', ['-f', '-c', `builtin printf '%s' ${quoted}`])).toEqual(Buffer.from(data))
+    }
+  })
+
+  it('rejects invalid input and oversized encoded Zsh lines before writing', async () => {
+    const { submit, write } = await readyShell('zsh')
+    for (const data of ['', 'a\0b', 'a'.repeat(32 * 1024 + 1)]) {
+      expect(await submit(data)).toEqual({ kind: 'rejected', reason: 'unsupported' })
+    }
+    expect(await submit('\t'.repeat(16 * 1024))).toEqual({ kind: 'rejected', reason: 'capacity_exceeded' })
+    expect(write).not.toHaveBeenCalled()
+    expect(await submit('a'.repeat(32 * 1024))).toMatchObject({ kind: 'resource' })
+  })
+
+  it('keeps Bash ANSI-C quoting and the agent drain guard', async () => {
+    const { submit, write } = await readyShell('bash')
+    await submit("echo 'A\tB\\C'\n")
+    expect(write).toHaveBeenCalledWith(String.raw`__cherry_pending=1; builtin eval -- $'echo \'A\x09B\\C\'\x0a'` + '\r')
+  })
+
+  it('passes the UTF-8 PowerShell script through Base64 with the drain guard', async () => {
+    const { submit, write } = await readyShell('powershell')
+    const data = "echo '中\tB\\C'"
+    await submit(data)
+    const line = String(write.mock.calls[0][0])
+    expect(line).toMatch(/^\$global:__CherryDrain = \$true; Invoke-Expression /)
+    const encoded = line.match(/FromBase64String\('([^']+)'\)/)![1]
+    expect(Buffer.from(encoded, 'base64').toString()).toMatch(`${data}\n; $global:__CherryCommandResult = `)
+  })
+})
 
 function assertContiguousBytes(
   frames: OutputFrame[],

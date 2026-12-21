@@ -139,7 +139,7 @@ export async function createDurableMcp(
           async execute(args, _api, context) {
             let result: Awaited<ReturnType<Client['callTool']>>
             if (tasksExt?.supported) {
-              const outcome = await tasksExt.callToolOrTask(
+              const outcome = await tasksExt.callTool(
                 { name: tool.name, arguments: args },
                 {
                   signal: context.abortSignal,
