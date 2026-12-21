@@ -1,6 +1,8 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { ZodError } from 'zod'
 
 import { groupTable } from '@data/db/schemas/group'
 import { knowledgeBaseTable, knowledgeItemTable } from '@data/db/schemas/knowledge'
@@ -132,6 +134,60 @@ describe('KnowledgeBaseService', () => {
       ...overrides
     })
   }
+
+  describe('invalid persisted base identifiers', () => {
+    const badIds = ['not-a-uuid', '0198f3f2-7d60-7abc-8def-123456789abc']
+
+    it.each(['offset', 'cursor', 'discovery'] as const)(
+      'keeps valid bases pageable through %s without altering damaged rows',
+      async (mode) => {
+        await seedKnowledgeBase({ name: 'First', createdAt: 30 })
+        await seedKnowledgeBase({ id: SECOND_KNOWLEDGE_BASE_ID, name: 'Second', createdAt: 10 })
+        for (const [index, id] of badIds.entries()) {
+          await seedKnowledgeBase({ id, createdAt: 40 - index * 20 })
+        }
+        const before = dbh.db.select().from(knowledgeBaseTable).all()
+        mockMainLoggerService.warn.mockClear()
+        const first =
+          mode === 'offset'
+            ? service.list({ page: 1, limit: 1 })
+            : mode === 'cursor'
+              ? service.listCursor({ limit: 1 })
+              : service.listForDiscovery({ limit: 1 })
+        const cursor = 'nextCursor' in first ? first.nextCursor : undefined
+        const second =
+          mode === 'offset'
+            ? service.list({ page: 2, limit: 1 })
+            : mode === 'cursor'
+              ? service.listCursor({ limit: 1, cursor })
+              : service.listForDiscovery({ limit: 1, cursor })
+        expect(first.items.map((base) => base.id)).toEqual([KNOWLEDGE_BASE_ID])
+        expect(second.items.map((base) => base.id)).toEqual([SECOND_KNOWLEDGE_BASE_ID])
+        expect([first.total, second.total]).toEqual([2, 2])
+        if ('nextCursor' in second) expect(second.nextCursor).toBeUndefined()
+        expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+          'Excluded knowledge bases with invalid UUID identifiers from list',
+          { count: 2 }
+        )
+        expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(badIds[0])
+        expect(dbh.db.select().from(knowledgeBaseTable).all()).toEqual(before)
+        expect(service.listAllIds()).toEqual(new Set(before.map((base) => base.id)))
+        expect(() => service.getById(badIds[0])).toThrow(ZodError)
+      }
+    )
+
+    it('returns empty collections when every identifier is invalid', async () => {
+      await seedKnowledgeBase({ id: badIds[0] })
+      expect(service.list({ page: 1, limit: 1 })).toMatchObject({ items: [], total: 0 })
+      expect(service.listCursor({ limit: 1 })).toEqual({ items: [], total: 0, nextCursor: undefined })
+      expect(service.listForDiscovery({ limit: 1 })).toEqual({ items: [], total: 0, nextCursor: undefined })
+    })
+
+    it('retains validation errors unrelated to identifiers', async () => {
+      await seedKnowledgeBase({ chunkSize: -1 })
+      expect(() => service.listCursor({ limit: 10 })).toThrow(ZodError)
+    })
+  })
 
   describe('list', () => {
     it('returns every knowledge base id for filesystem ownership checks', async () => {

@@ -24,6 +24,9 @@ The current implementation is split into four responsibility areas:
 
 1. `KnowledgeBaseService` / `KnowledgeItemService`
    - Persist SQLite-backed knowledge base and knowledge item data.
+   - Collection reads exclude persisted base IDs that fail UUID v4 validation
+     before pagination and counting, and log the excluded count. The rows remain
+     in storage. Direct reads and other row validation still report errors.
    - Persist `knowledge_base.status` and `error`; migrated bases with an
      unresolved embedding model or vector store remain recoverable `failed`
      bases.

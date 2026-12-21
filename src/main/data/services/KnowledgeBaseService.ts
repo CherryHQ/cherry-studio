@@ -4,7 +4,7 @@
  * Handles CRUD operations for knowledge bases stored in SQLite.
  */
 
-import { and, asc, count as sqlCount, desc, eq, gte, inArray, isNull, ne, type SQL, sql } from 'drizzle-orm'
+import { and, asc, count as sqlCount, desc, eq, gte, inArray, isNull, ne, notInArray, type SQL, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import * as z from 'zod'
 
@@ -31,6 +31,7 @@ import {
   DEFAULT_KNOWLEDGE_CHUNK_SEPARATOR,
   DEFAULT_KNOWLEDGE_CHUNK_STRATEGY,
   type KnowledgeBase,
+  KnowledgeBaseIdSchema,
   KnowledgeBaseSchema,
   KnowledgeBaseWriteSchema
 } from '@shared/data/types/knowledge'
@@ -275,10 +276,22 @@ export class KnowledgeBaseService {
     return counts
   }
 
+  private validIdentifierConditions(): SQL[] {
+    const invalidIds = this.db
+      .select({ id: knowledgeBaseTable.id })
+      .from(knowledgeBaseTable)
+      .all()
+      .filter(({ id }) => !KnowledgeBaseIdSchema.safeParse(id).success)
+      .map(({ id }) => id)
+    if (invalidIds.length === 0) return []
+    logger.warn('Excluded knowledge bases with invalid UUID identifiers from list', { count: invalidIds.length })
+    return [notInArray(knowledgeBaseTable.id, invalidIds)]
+  }
+
   list(query: KnowledgeBaseOffsetListQuery): OffsetPaginationResponse<KnowledgeBaseListItem> {
     const { page, limit } = query
     const offset = (page - 1) * limit
-    const conditions = buildListFilterConditions(query)
+    const conditions = [...buildListFilterConditions(query), ...this.validIdentifierConditions()]
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined
     const sortBy = query.sortBy ?? 'createdAt'
     const sortOrder = query.sortOrder ?? (sortBy === 'orderKey' ? 'asc' : 'desc')
@@ -336,7 +349,7 @@ export class KnowledgeBaseService {
     filters: KnowledgeBaseListFilters = {}
   ): KnowledgeBaseListResponse {
     const { limit } = query
-    const filterConditions = buildListFilterConditions(query, filters)
+    const filterConditions = [...buildListFilterConditions(query, filters), ...this.validIdentifierConditions()]
     const sortBy = query.sortBy ?? 'createdAt'
     const sortOrder = query.sortOrder ?? (sortBy === 'orderKey' ? 'asc' : 'desc')
     const sortColumn = getListSortColumn(sortBy)
