@@ -50,6 +50,10 @@ sources:
 
 在仓库根目录运行 `node --import tsx scripts/official-plugins/cli.ts pack plugins/github/dist artifacts`，通过 `libnpmpack` 离线封装构建目录。其他工具也可以提供相同布局，每个声明的入口对应一个扁平 ESM 文件，UI 作用域样式可选。[链接器](../../../../src/main/features/plugins/package/official/link.ts)在封装、回验、签名和激活时检查外部模块和 CSS 作用域。[运行时](../../../../src/main/features/plugins/package/official/runtime.ts)将各入口绑定到宿主的模块实例。原生代码以宿主权限运行，导入检查不提供沙箱隔离。
 
+把 UI 样式放在一个 `@scope ([data-cherry-plugin="cherry.github"])` 块中，使用清单中的插件 ID。作用域限制选择器。对于 `@property`、`@keyframes` 和具名 `@layer` 块，用 `@cherrystudio/plugin-cli/vite` 的 `pluginCssPrefix(pluginId)` 为定义和引用加上前缀，例如 `--cherry_github__size` 和 `cherry_github__spin`。后缀可以包含 ASCII 字母、数字和连字符。允许嵌套 `@media`、`@supports`、`@container`、`@starting-style` 和 `@scope`。链接器会拒绝其他 at 规则。
+
+链接器根据宿主导出检查具名导入和默认导入。修改非 Node 宿主模块的导出后，运行 `UPDATE_PLUGIN_EXPORTS=1 pnpm exec vitest run packages/plugin-cli/tests/hostExports.test.ts`，检查[生成的名称清单](../../../../src/main/features/plugins/package/official/hostExports.json)。CI 会将清单与宿主模块进行比对。运行时在执行入口前再次检查绑定。
+
 如果插件包包含 UI，主窗口必须先验证其扩展项，插件管理器才能提交激活结果。每个参与的[窗口注册表](../../../../src/renderer/services/plugins/uiPluginRegistry.ts)独立发布已提交激活代次的扩展项和作用域样式，并在禁用或销毁时移除它们。只要内置 GitHub 插件仍在注册表中，宿主就会拒绝加载官方 GitHub 插件包。
 
 ## 不变量

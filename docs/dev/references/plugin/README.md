@@ -50,6 +50,10 @@ Official native loading requires an explicitly configured trust client. The plug
 
 From the repository root, run `node --import tsx scripts/official-plugins/cli.ts pack plugins/github/dist artifacts` to package the finished tree offline with `libnpmpack`. Other tools can produce the same layout with one flat ESM file per declared entry and optional scoped UI CSS. The [linker](../../../../src/main/features/plugins/package/official/link.ts) checks external modules and the CSS scope during packaging, verification, signing and activation. The [runtime](../../../../src/main/features/plugins/package/official/runtime.ts) binds each entry to host module instances. Native code runs with host privileges. The import checks provide no sandbox.
 
+Keep UI styles inside one `@scope ([data-cherry-plugin="cherry.github"])` block, using your manifest ID. The scope limits selectors. For `@property`, `@keyframes` and named `@layer` blocks, prefix definitions and references with `pluginCssPrefix(pluginId)` from `@cherrystudio/plugin-cli/vite`. For example, use `--cherry_github__size` and `cherry_github__spin`. The suffix accepts ASCII letters, digits and hyphens. Nested `@media`, `@supports`, `@container`, `@starting-style` and `@scope` rules are allowed. The linker rejects other at-rules.
+
+The linker checks named and default imports against host exports. After changing a non-Node host module’s exports, run `UPDATE_PLUGIN_EXPORTS=1 pnpm exec vitest run packages/plugin-cli/tests/hostExports.test.ts` and review the [generated names](../../../../src/main/features/plugins/package/official/hostExports.json). CI compares them with the host modules. The runtime checks bindings again before executing the entry.
+
 When the package has a UI, the main window must validate its contributions before the manager commits activation. Each participating [window registry](../../../../src/renderer/services/plugins/uiPluginRegistry.ts) publishes its own contributions and scoped styles for the committed generation and removes them on disable or teardown. The host rejects the official GitHub package while the built-in GitHub plugin remains registered.
 
 ## Invariants
