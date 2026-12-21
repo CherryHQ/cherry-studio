@@ -613,4 +613,70 @@ describe('SessionItem', () => {
     )
     expect(screen.queryByTestId('agent-session-meta-project')).not.toBeInTheDocument()
   })
+
+  it('suppresses stale error indicators for completed sessions, toggles done only from context menu, and yields to approval', async () => {
+    const user = userEvent.setup()
+    const onToggleDone = vi.fn()
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+    const statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus').mockReturnValue({
+      status: 'error',
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      isFulfilled: false,
+      isPending: false,
+      lastCompletedAt: null,
+      markSeen: vi.fn()
+    })
+
+    const completedSession: AgentSessionEntity = {
+      ...session,
+      completedAt: '2026-12-19T10:00:00.000Z'
+    }
+
+    const { rerender } = render(
+      <Provider items={[completedSession]} selectedId={completedSession.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={completedSession}
+            sessionMenuActions={sessionMenuActions}
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+            onToggleDone={onToggleDone}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    expect(screen.queryByTestId('agent-session-stream-indicator')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session.mark_active' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'agent.session.mark_active' }))
+    expect(onToggleDone).toHaveBeenCalledWith(completedSession, false)
+
+    statusSpy.mockReturnValue({
+      status: 'awaiting-approval',
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      isFulfilled: false,
+      isPending: false,
+      lastCompletedAt: null,
+      markSeen: vi.fn()
+    })
+    rerender(
+      <Provider items={[completedSession]} selectedId={completedSession.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={completedSession}
+            sessionMenuActions={sessionMenuActions}
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+            onToggleDone={onToggleDone}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+    expect(screen.getByTestId('agent-session-awaiting-approval-badge')).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'agent.session.group.status.done' })).not.toBeInTheDocument()
+  })
 })
