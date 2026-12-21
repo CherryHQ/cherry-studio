@@ -906,8 +906,8 @@ A project user’s own work continues in the project conversation. Neither view
 exposes the worker transcript or transfers ownership when a card opens.
 `GET /pa/works/:id` uses the stable work reference. The card reads the
 accepted delivery, executor and verified receipt. A missing authorization
-blocks the card and hides its files. The worker's tool trace and final
-private text stay in the execution history. After a commit, a DataApi change
+blocks the card and hides its files. Private worker text stays in the
+execution history. After a commit, a DataApi change
 invites open windows to read the view again. Reopening after a lost event
 reads the committed entries directly.
 
@@ -930,6 +930,19 @@ public entry, and submission rechecks the original entry before sending.
 PA work and Subagent tasks share the same status row. Opening a PA row
 shows the work details, including its full ID and revision. The separate
 edit action continues that specific revision even when titles match.
+The work inspector leaves the coordinator composer usable. While open, it
+reads `GET /pa/works/:id/process` with the expected revision and entry
+scope. Execution and public delivery are separate. Main selects only the
+worker reply claimed by that delivery. A project handoff shows its verified
+child work. The project coordinator can report on several assignments in
+one turn, so its entire turn cannot be attributed to one card.
+
+The inspector reuses Session tool rows, plan and task progress, and recorded
+edit hunks. A child view follows the spawn call through its native parent
+context. Older child messages load on demand. Tool details remain read-only.
+Follow-ups stay in the coordinator composer. Existing ordinary sessions keep
+their own entry.
+
 Opening a Subagent row still shows its execution flow. Same-name plans
 retain their ID suffixes, expanding them to full IDs on a collision.
 

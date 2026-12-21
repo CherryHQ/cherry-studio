@@ -106,7 +106,7 @@
 - **固定入口。** 首次打开由 Main 查找或原子创建全局绑定。后续从导航、快捷键、深链和第二个窗口落到同一个主 Session。保持普通「工作」最近会话、Cherry 小助手、划词和独立 Agent 的行为。首版不强制更改现有用户的启动页。现有[最近会话解析](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/renderer/utils/conversationEntry.ts#L37-L65)和[固定会话快捷方式](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/renderer/components/app/sidebarShortcuts/providers.tsx#L350-L374)可复用路由，固定目标由绑定提供。
 - **低打扰。** 无须先选模型、Agent 或目录。无项目时直接开工，明确引用、项目选择或 `@项目` 可限定范围。工作卡显示可理解的名称、归属、等待原因和可打开的成果。只在需要等待、决定、失败处理或交付时主动发言。多个窗口通过同一记录同步，不各发一条回复。
 - **继续修改。** 点击工作先预览，点击“继续修改”将工作引用带回当前总管输入框。移除引用即可开始独立工作。运行细节只读展开，模型内部提示、推理和原始工具参数不进入对话。保留已有审批、明确停止和任务取消能力，不要求新增常驻停止按钮。
-- **两类会话入口。** 用户自己创建的普通会话保留入口与输入框。PA 为执行工作而新建的会话只从工作卡查看获准的进度、结果和附件，不进入普通会话列表、搜索结果、最近记录或默认打开目标。深链回到工作卡，直接向内部会话提交用户消息由 Main 拒绝。判断依据是会话的创建用途，同一个 Cherry Assistant 可以同时服务两类会话。
+- **两类会话入口。** 用户自己创建的普通会话保留入口与输入框。初版通过工作卡查看 PA 新建会话中本次委派的执行过程、成果和附件。这些会话没有独立对话入口，不进入普通会话列表、搜索结果、最近记录或默认打开目标。深链回到工作卡，直接向内部会话提交用户消息由 Main 拒绝。判断依据是会话的创建用途，同一个 Cherry Assistant 可以同时服务两类会话。
 - **项目在首版即可存在。** 从全局对话、工作卡“归入项目”或项目选择器，在已有 Workspace 上启用项目，也可只填名称，由 Cherry 一起创建工作区及托管目录。重复启用返回已有项目，已归档时提供恢复入口。管理面板提供改名（与工作区共享名称）、编辑约定、暂停、恢复、归档及查看计划。名称重复用目录或描述区分。一次性工作不自动建项目。
 - **后续 Projects 页面。** 点进项目总是回到其固定主会话。即使刚才在看工作详情也不改变入口。尚无总管时才初始化。项目内输入直接到本层。全局委派的既有结果仍回全局，项目只展示有权限的关联与成果，不复制全局聊天。
 - **授权与交互。** 能找到项目不等于能读项目文件。自然语言存在会影响权限、目录或收件人的歧义才在原入口问一次。无响应窗口时将需要用户决定的事项留待处理，不伪造响应者，不反复弹窗。界面所有固定文本沿用 i18next。
@@ -275,7 +275,7 @@ sequenceDiagram
 
 现有 Agent 对话会把实时增量、已提交内容和恢复结果映射到聊天。仅在 React 隐藏消息，会在历史、搜索、通知、导出或重启中留下不一致的副本。总管根线程用工具声明正式内容，界面从现有消息投影中选择展示项。内部工作会话只提供工作卡可读的结果。既有普通会话继续使用原展示规则。
 
-1. Native 历史保留模型运行需要的输入、工具和恢复证据。PA 的普通 assistant 文本、思考、工具参数、原始回执、内部委派和压缩正文默认不向用户展示。仅在[临时进度文案](#pa-loading)约定的范围内允许短句随等待态显示。审批、用户问题、错误和状态卡走已有受控 UI。关联普通会话不改变其入口。内部工作会话不得因工作卡展开而开放聊天、原始工具输入或原生历史。
+1. Native 历史保留模型运行需要的输入、工具和恢复证据。PA 的普通 assistant 文本、思考、工具参数、原始回执、内部委派和压缩正文默认不向用户展示。仅在[临时进度文案](#pa-loading)约定的范围内允许短句随等待态显示。审批、用户问题、错误和状态卡走已有受控 UI。关联普通会话不改变其入口。用户主动展开工作详情时，可按普通 Session 和 Subagent 的规则查看本次委派的工具参数与结果。详情不开放独立聊天或完整会话历史。
 2. Main 对[公开交付](#pa-direct-delivery)校验根线程、有效请求、版本、工具调用和出口。[直接答复](#pa-declarative-result)复用 Pi 已提交的工具结果和原始块顺序，业务服务保留必要的工作与文件关联。不向 Pi 追加一条伪造用户消息。模型通过工具结果得知哪些内容已提交，恢复时从记录核实。
 3. 统一应用于[实时投影](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/packages/agent-runtime-pi-durable/src/projection.ts#L258-L352)、[归档](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/packages/agent-runtime-pi-durable/src/runtime.ts#L194-L216)、[回复恢复](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/ai/runtime/piDurable/recoverDurableReplies.ts#L161-L188)、[渠道](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/ai/streamManager/listeners/ChannelAdapterListener.ts#L54-L104)及[全文索引](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/src/main/data/db/schemas/agentSessionMessage.ts#L171-L193)。内部投递即使存成 `role=user` 也必须标为内部。业务消息读取、搜索、摘要预览、导出、远程和通知按可见性过滤。业务库用于恢复的内部记录不作为公开正文建索引。
 4. 交付成功立即可见。允许模型按 Pi 契约做隐藏的自然收尾，不用 `terminate` 模拟普通回答完成。[完成判定](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/packages/agent-runtime-pi-durable/src/inputLookup.ts#L94-L127)与[回复扫描](https://github.com/CherryHQ/cherry-studio/blob/25140ae4165a7f0ab5255c676cee6151bd7154e9/packages/agent-runtime-pi-durable/src/replyHistory.ts#L27-L69)说明不能靠末尾文本重建已发消息。若交付后 Stop 或崩溃，已提交结果仍可见。统计收尾产生的额外调用及成本。
@@ -1248,6 +1248,10 @@ flowchart LR
 [总管对话列表](../../../src/renderer/pages/personalAssistant/CoordinatorTimeline.tsx)按固定主会话记忆阅读位置，沿用 Session 的正文渲染、宽度、字体与长消息展开偏好。待答和待审批请求在离屏时保持挂载。GenUI 草稿复用现有会话缓存，以总管主会话和公开条目标识区分。提交前再次核实原入口及条目。
 
 **工作状态行。** PA 和普通 Subagent 共用 [TaskStatusRow](../../../src/renderer/components/chat/messages/tools/shared/TaskStatusRow.tsx)。对话保留工作标题、项目、执行状态和独立的继续编辑按钮。点击状态行打开工作详情，在这里查看完整工作 ID 和版本。普通 Subagent 点击后仍打开执行过程。工作列表、项目概览和输入框中的续改引用省略编号与版本。重名工作按原工作标识和修订操作，版本变化后阻止误投。审批保留操作核对所需的信息。
+
+**工作详情与对话入口。** 初版集中对话入口，避免用户在多个会话间分散注意力。PA 新建的 Worker Session 只提供工作详情，追问和修改都回到总管。已有普通 Session 保留原入口和输入框。后续根据使用反馈评估是否开放 Worker 的独立对话入口。
+
+用户主动展开详情时，Main 核对当前工作、修订和委派归属。属于本次委派的工具调用沿用普通 Session 和 Subagent 的参数展示、结果读取与预览规则，PA 不另设字段过滤规则。项目总管同一轮可以处理多项委派，不能把整轮调用都归给其中一项。查看详情不会把工具记录发布到总管对话。
 
 ### 已确认 · Worker 向用户提问，总管按需查询
 

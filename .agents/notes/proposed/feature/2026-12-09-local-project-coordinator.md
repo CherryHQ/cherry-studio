@@ -25,6 +25,8 @@ For “Use the attached template for this week’s report, then translate the se
 | Existing ordinary session | Reuse an eligible session by `session_id` without manual linking. Keep its original entry and composer | Original user and authorized PA deliveries share one target lock |
 | PA-created work session | Only its authorized card details. No independent chat, ordinary lists, recents, search result, empty-session reuse or default route | Only controlled dispatch. Redirect a direct link to the card and reject ordinary reads, writes and forks in Main |
 
+At launch, users can follow up on PA-created work and request revisions in the coordinator chat without switching between sessions. Revisit direct access to worker chats based on user feedback. When users open work details, they can inspect tool arguments and results for that assignment under the same rules as ordinary sessions and subagents.
+
 Persist creation purpose when creating an internal session. One Agent can serve both kinds. In an interactive user turn, coordinators can search and read visible Agent sessions within the request scope. Project coordinators stay within their project. A lookup neither grants lasting access nor forwards historical attachments. Main rechecks the target at dispatch. The model never supplies or receives a `grant_id`. Ordinary Chat topics, coordinators, private workers and dedicated task sessions cannot be selected as ordinary targets. Cancelling work or pausing or removing a plan leaves independent user turns alone.
 
 ### One coordinator role, independent execution

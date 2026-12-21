@@ -59,7 +59,13 @@ coordinator. It reads plans only when the project returned by `GET /pa/scopes`
 has `schedulingEnabled: true`.
 
 The desktop `workRef` is the same stable ID the coordinator sees as `work_id`.
-It opens work details. The preview keeps the transcript read-only.
+It opens a read-only inspector for the current assignment. The inspector
+reads [work activity](./agent-session-runtime.md#public-responses-and-work-cards)
+through `GET /pa/works/:id/process`. Large results and image previews use
+the same readers as ordinary sessions. A `pa-work:` topic identifies the
+work, revision, worker and optional child path. Main resolves that scope
+against the current assignment on each read. This reference conveys no
+permission to open a worker session.
 An eligible private worker exposes its next model through the
 [work model endpoint](./agent-session-runtime.md#project-configuration).
 The card's continuation identifies the
