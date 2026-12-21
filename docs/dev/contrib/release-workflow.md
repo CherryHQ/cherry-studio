@@ -168,7 +168,9 @@ Preparation creates or updates the draft and claims a run/source-specific upload
 
 Once all targets and their incremental uploads succeed, finalization downloads only update manifests and shared JSON metadata. It merges the macOS manifests, uploads the metadata, and requires the GitHub attachment names and nonzero sizes to match the COS inventory. It records the complete file inventory under `releases-sync/<tag>/<run_id>/release.json` after updating the draft. A single-platform retry replaces the selected platform and reuses the other platforms from the recorded single-package inventory for the same commit. If that inventory is unavailable, rerun an `all` build.
 
-After the tag is exact, the workflow builds the GitHub Release body from the bilingual `electron-builder.yml` notes, a separator, and GitHub's generated `What's Changed` and contributor list. Stable release history remains generated during **Pre Release** in `resources/cherry-studio/release-history.json`; it is not maintained separately during publication.
+Once the tag points to the release commit, the workflow combines the download table, English notes from `electron-builder.yml`, and GitHub's generated changes and contributor list. If the JSON-encoded body exceeds 64 KiB, the workflow replaces the change list with a **Full Changelog** link and keeps the contributor list if it fits. If the download table and curated notes leave too little room for the link, shorten the curated notes before rebuilding.
+
+Stable release history remains generated during **Pre Release** in `resources/cherry-studio/release-history.json`; it is not maintained separately during publication.
 
 Before publishing, inspect the draft release and confirm:
 
@@ -244,7 +246,7 @@ If the workflow reports no release branch newer than the published releases, it 
 
 Publish only after the latest release branch commit has passed CI and an `all`-platform build for that exact commit has completed successfully.
 
-1. Open the draft under **Releases** and confirm the tag, target commit, bilingual notes, generated changes, and artifacts one final time. Do not select **Publish release** on this page.
+1. Open the draft under **Releases** and confirm the tag, target commit, English notes, generated changes or **Full Changelog** link, and artifacts one final time. Do not select **Publish release** on this page.
 2. Open the same **Release** run and its **Approve production release** job after the exact-head `all` build and draft update succeed.
 3. Approve its deployment to the protected `release` Environment. Stable releases are marked latest; prereleases remain prereleases and do not replace the latest stable release.
 
