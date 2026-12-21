@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Trash2, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -80,12 +80,20 @@ const INVITATION_END_LABEL = {
 type Invitation = OutputFor<'api_gateway.remote.create_invitation'>
 type PairingClaim = OutputFor<'api_gateway.remote.list_claims'>[number]
 
-export const DeviceConnectionsPanel: FC = () => {
+export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({ resetScrollOnPairing }) => {
   const { theme } = useTheme()
   const { t } = useTranslation()
   const lanDescriptionId = useId()
   const addressOptionsId = useId()
   const [step, setStep] = usePersistCache('settings.device_connections.step')
+  const viewportRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (resetScrollOnPairing && step === 'connect' && viewportRef.current) {
+      viewportRef.current.scrollTop = 0
+    }
+  }, [resetScrollOnPairing, step])
+
   const { apiGatewayConfig, apiGatewayRunning, apiGatewayLoading, startApiGateway } = useApiGateway()
   const [advertisedEndpoint, setAdvertisedEndpoint] = usePreference(
     'feature.remote_access.advertised_endpoint',
@@ -776,6 +784,7 @@ export const DeviceConnectionsPanel: FC = () => {
       theme={theme}
       width={isOnboardingComplete ? 'form' : 'wide'}
       className="@container min-w-0"
+      viewportProps={{ ref: viewportRef }}
       contentProps={{ className: 'pb-18' }}
       innerClassName="flex min-h-full flex-col">
       <SettingsPageHeader
@@ -998,7 +1007,7 @@ export const DeviceConnectionsPanel: FC = () => {
               </div>
             )}
           </div>
-          <MobileAppShowcase isScanning={isShowingScan} className="@lg:-mt-12" />
+          <MobileAppShowcase isScanning={isShowingScan} />
         </div>
       )}
       {!devicesError && !isLoadingDevices && retiredDevices.length > 0 && (

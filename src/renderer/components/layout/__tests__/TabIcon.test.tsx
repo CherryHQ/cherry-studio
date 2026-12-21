@@ -36,6 +36,12 @@ it('uses the same glyph for the gateway tab and Launchpad tile', () => {
   expect(tabIcon.container.querySelector('svg path')).toHaveAttribute('d', tilePath)
 })
 
+it('shows the Archive glyph on the Archive tab', () => {
+  const tab: Tab = { id: 'archive', type: 'route', url: '/app/archive', title: 'Archive' }
+  const { container } = render(<TabIcon tab={tab} size={16} />)
+  expect(container.querySelector('svg.lucide-archive')).toBeInTheDocument()
+})
+
 it('uses the sidebar glyph for the phone remote tab', () => {
   const tab: Tab = { id: 'phone-remote', type: 'route', url: '/app/phone-remote', title: 'Phone Remote' }
   const tabIcon = render(<TabIcon tab={tab} size={16} />)

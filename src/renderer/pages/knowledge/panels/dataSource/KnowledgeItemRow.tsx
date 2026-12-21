@@ -1,9 +1,9 @@
 import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox, NormalTooltip } from '@cherrystudio/ui'
+import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
@@ -96,16 +96,6 @@ function useClippedText() {
   return { ref, clippedText }
 }
 
-const MetadataCell = ({ text, className }: { text: string; className: string }) => {
-  const { ref, clippedText } = useClippedText()
-  const cell = (
-    <div ref={ref} role="gridcell" className={cn('truncate text-xs', className)} tabIndex={clippedText ? 0 : undefined}>
-      {text}
-    </div>
-  )
-  return clippedText ? <NormalTooltip content={clippedText}>{cell}</NormalTooltip> : cell
-}
-
 const KnowledgeItemStatusBadge = ({
   failureReason,
   status,
@@ -175,6 +165,31 @@ const DirectoryStatus = ({
         {reason}
       </div>
     </div>
+  )
+}
+
+const TruncatedGridCell = ({ text, className }: { text: string; className: string }) => {
+  const [element, setElement] = useState<HTMLDivElement | null>(null)
+  const [overflowing, setOverflowing] = useState(false)
+
+  useLayoutEffect(() => {
+    if (!element) return undefined
+
+    const update = () => setOverflowing(element.scrollWidth > element.clientWidth)
+    update()
+
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [element, text])
+
+  return (
+    <Tooltip content={text} placement="top" delay={300} isDisabled={!overflowing} asChild>
+      <div role="gridcell" ref={setElement} className={cn('truncate', className)}>
+        {text}
+      </div>
+    </Tooltip>
   )
 }
 
@@ -326,7 +341,7 @@ const KnowledgeItemRow = ({
             ) : null}
           </div>
         </div>
-        <MetadataCell text={typeLabel} className="text-muted-foreground" />
+        <TruncatedGridCell text={typeLabel} className="text-xs text-muted-foreground" />
         <div role="gridcell">
           <Status
             itemId={item.id}
@@ -345,7 +360,7 @@ const KnowledgeItemRow = ({
             }
           />
         </div>
-        <MetadataCell text={updatedAt} className="text-foreground-tertiary" />
+        <TruncatedGridCell text={updatedAt} className="text-xs text-foreground-tertiary" />
         <div role="gridcell" className="flex items-center justify-center" onClick={(event) => event.stopPropagation()}>
           <KnowledgeRowActionsMenu resourceId={item.id} items={contextMenuItems} />
         </div>

@@ -426,7 +426,7 @@ export function InstallExtensionDialog({
                   }}
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-muted-foreground">
+                  <p className="min-w-0 text-xs text-muted-foreground">
                     {parsedSkillUrl
                       ? t('extensions.install.detected_skill_url', { source: parsedSkillUrl.sourceRegistry })
                       : t('extensions.install.url_hint')}
@@ -436,12 +436,12 @@ export function InstallExtensionDialog({
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="h-8 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                      className="h-auto min-h-8 max-w-full min-w-0 shrink justify-start px-1.5 py-1 text-start text-xs wrap-anywhere whitespace-normal text-muted-foreground hover:text-foreground"
                       onClick={() => {
                         handleOpenChange(false)
                         onOpenSkillRegistries()
                       }}>
-                      <span>{t('extensions.install.browse_skill_registries')}</span>
+                      <span className="min-w-0">{t('extensions.install.browse_skill_registries')}</span>
                       <ExternalLink className="size-3" />
                     </Button>
                   )}

@@ -1,5 +1,6 @@
 import type { InstalledSkill } from '@shared/data/types/agent'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
+import { isHttpUrl } from '@shared/utils/url'
 
 // Deterministic IDs emitted by deriveDeterministicPluginId() for standalone skill installs.
 const STANDALONE_SKILL_WRAPPER_ID_RE = /^(?:cherryin|sub|skill(?:-(?:zip|local|system))?)(?:-[a-z0-9-]+)?-[a-f0-9]{8}$/
@@ -82,6 +83,8 @@ export function resolveEffectiveSkillSource(
   if (isStandaloneSkillWrapperId(pluginId)) {
     if (pluginId.startsWith('skill-system-')) return 'system'
     if (pluginId.startsWith('skill-local-') || pluginId.startsWith('skill-zip-')) return 'local'
+    // Archive installs persist a local path or filename in sourceUrl; remote wrappers use an HTTP URL.
+    if (skill.sourceUrl && !isHttpUrl(skill.sourceUrl)) return 'local'
     return 'marketplace'
   }
   return skill.source

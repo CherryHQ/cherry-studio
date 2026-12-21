@@ -1,5 +1,6 @@
 import type { LucideProps } from 'lucide-react'
 import {
+  Archive,
   BotMessageSquare,
   Cable,
   ChartColumn,
@@ -51,7 +52,8 @@ export const SIDEBAR_ICON_COMPONENTS = {
     <GatewayIcon {...props} width={size} height={size} viewBox="0 0 640 640" />
   ),
   phone_remote: MonitorSmartphone,
-  usage: ChartColumn
+  usage: ChartColumn,
+  archive: Archive
 } satisfies Record<SidebarAppId, SidebarIconComponent>
 
 const RESOURCE_ICON_COMPONENTS = {
@@ -83,6 +85,8 @@ const FILLED_PATHS: Partial<Record<SidebarGlyph, string>> = {
   // ChartColumn's open axis path would fill as a wedge; only the bars are filled.
   usage:
     'M4.5 20v-6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v6z M10 20V9a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v11z M15.5 20V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v16z',
+  archive:
+    'M3 2h18a2 2 0 0 1 2 2v3a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2Z M3 10h18v9a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3Z M10 12a1 1 0 0 0 0 2h4a1 1 0 0 0 0-2Z',
   knowledgeBase:
     'M21 5a9 3 0 1 1-18 0 9 3 0 1 1 18 0Z M3 8c4 2.4 14 2.4 18 0v4c0 4-18 4-18 0Z M3 15c4 2.4 14 2.4 18 0v4c0 4-18 4-18 0Z',
   topic:
