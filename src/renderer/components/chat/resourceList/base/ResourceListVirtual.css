@@ -19,7 +19,10 @@
   @supports (animation-timeline: scroll(self)) {
     .resource-list-top-fade {
       mask-image: linear-gradient(to bottom, transparent 0px, #000 var(--resource-list-top-fade));
-      animation: resource-list-top-fade-in linear both;
+      /* Keep longhands so Lightning CSS won't fold scroll(self) into a shorthand Chromium rejects. */
+      animation-name: resource-list-top-fade-in;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
       animation-timeline: scroll(self);
       animation-range: 0px 1.5rem;
     }
