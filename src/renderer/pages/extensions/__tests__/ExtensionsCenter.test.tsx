@@ -4,7 +4,7 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
@@ -579,6 +579,8 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
       expect(dialog).toHaveAccessibleName('Skills')
       expect(dialog).toHaveAccessibleDescription(/does not contain any skills.*SKILL.md/i)
       const viewport = dialog.querySelector('[data-slot="scroll-area-viewport"]')
+      expect.soft(viewport).toHaveRole('region')
+      expect.soft(viewport).toHaveAccessibleName('Skills')
       expect(viewport).toContainElement(within(dialog).getByRole('heading', { name: 'Skills' }))
       const alert = within(dialog).getByRole('alert')
       expect(viewport).toContainElement(alert)
@@ -604,6 +606,60 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'no-skills' })
     }
   )
+
+  it('cycles keyboard focus through the skill update actions and back to the scrollable review', async () => {
+    const user = userEvent.setup()
+    const preview = {
+      ...mocks.pluginsCatalog[0],
+      previewId: 'pocket',
+      manifestSource: 'SKILL.md',
+      skills: [previewSkill],
+      mcpServers: [],
+      isUpgrade: true
+    }
+    mocks.ipcRequest.mockResolvedValueOnce(preview)
+    render(
+      <InstallExtensionDialog
+        open
+        scope="skill"
+        initialTab="zip"
+        initialTarget="/skills/pocket.zip"
+        onOpenChange={vi.fn()}
+      />
+    )
+    const dialog = screen.getByTestId('install-extension-dialog')
+    const button = (name: string) => within(dialog).getByRole('button', { name })
+    const viewport = () => dialog.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    expect(viewport()).not.toHaveAttribute('tabindex')
+    await user.click(button('Preview'))
+    const back = await within(dialog).findByRole('button', { name: 'Back' })
+    const review = viewport()
+    assert.isNotNull(review)
+    back.focus()
+    expect(review).not.toContainElement(back)
+    for (const name of ['Cancel', 'Update', 'Close']) {
+      await user.tab()
+      expect(button(name)).toHaveFocus()
+      expect(review).not.toContainElement(button(name))
+    }
+    await user.tab()
+    expect(review).toHaveFocus()
+    expect(review).toHaveRole('region')
+    expect(review).toHaveAttribute('aria-label', 'Review skill')
+    expect(review).toHaveAttribute('tabindex', '0')
+    expect(review).toHaveStyle({ overflowY: 'scroll' })
+    await user.tab()
+    expect(back).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(review).toHaveFocus()
+
+    review.scrollTop = 80
+    await user.click(back)
+    mocks.ipcRequest.mockResolvedValueOnce(preview)
+    await user.click(button('Preview'))
+    await within(dialog).findByRole('button', { name: 'Update' })
+    expect(viewport()?.scrollTop).toBe(0)
+  })
 
   it('scrolls the skill review together and keeps compact actions outside the viewport', async () => {
     const user = userEvent.setup()
@@ -673,6 +729,13 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
 
     const confirm = await screen.findByRole('button', { name: 'Install' })
     expect(screen.queryByText(/does not contain any skills/i)).not.toBeInTheDocument()
+    if (scope === 'all') {
+      const review = screen.getByTestId('install-extension-dialog').querySelector('[data-slot="scroll-area-viewport"]')
+      expect.soft(review).toHaveRole('region')
+      expect.soft(review).toHaveAccessibleName('Review Plugin')
+      expect(review).toContainElement(screen.getByRole('heading', { name: 'Review Plugin' }))
+      expect(review).not.toContainElement(confirm)
+    }
     if (skills.length) expect(screen.getByText('Lint')).toBeVisible()
     if (mcpServers.length) expect(screen.getByText('MCP Servers (1)')).toBeVisible()
     await user.click(confirm)
