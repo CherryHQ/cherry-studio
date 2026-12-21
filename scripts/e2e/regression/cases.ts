@@ -852,6 +852,13 @@ export const REGRESSION_CASES = [
     tasks: ['settings', 'daily-1221', 'daily-20261221'],
     phase: 'settings',
     capabilities: []
+  },
+  {
+    id: 'MP-178',
+    title: 'Mark edge Unicode whitespace in knowledge directory titles',
+    tasks: ['knowledge', 'daily-1221', 'daily-20261221'],
+    phase: 'knowledge',
+    capabilities: ['desktopAutomation']
   }
 ] as const
 
