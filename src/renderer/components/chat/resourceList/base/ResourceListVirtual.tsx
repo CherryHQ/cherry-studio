@@ -32,6 +32,12 @@ import { estimateResourceListDefaultRowSize, RESOURCE_LIST_DEFAULT_ROW_LAYOUT } 
 
 import './ResourceListVirtual.css'
 
+// The virtualizer ignores CSS scroll-padding. Match the 1.5rem top fade in ResourceListVirtual.css and the focus halo.
+const LIST_TOP_FADE_PX = 24
+const LIST_FOCUS_HALO_PX = 3
+const LIST_SCROLL_PADDING_START = LIST_TOP_FADE_PX + LIST_FOCUS_HALO_PX
+const LIST_SCROLL_PADDING_END = LIST_FOCUS_HALO_PX
+
 const ITEM_ROW_BASE_CLASS = 'flex w-full items-center py-[2px]'
 const FIXED_ROW_CONTAINER_STYLE: CSSProperties = { height: RESOURCE_LIST_DEFAULT_ROW_LAYOUT.size }
 
@@ -553,9 +559,8 @@ export function VirtualItems<T extends ResourceListItemBase>({
         tabIndex: 0
       }}
       scrollAreaClassName={listScrollAreaClassName}
-      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
-      scrollPaddingStart={3}
-      scrollPaddingEnd={3}
+      scrollPaddingStart={LIST_SCROLL_PADDING_START}
+      scrollPaddingEnd={LIST_SCROLL_PADDING_END}
       autoHideScrollbar
       scrollHideDelay={1200}
       getItemKey={getVirtualRowKey}
@@ -813,9 +818,8 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
         tabIndex: 0
       }}
       scrollAreaClassName={listScrollAreaClassName}
-      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
-      scrollPaddingStart={3}
-      scrollPaddingEnd={3}
+      scrollPaddingStart={LIST_SCROLL_PADDING_START}
+      scrollPaddingEnd={LIST_SCROLL_PADDING_END}
       autoHideScrollbar
       scrollHideDelay={1200}
       getItemKey={getVirtualRowKey}
