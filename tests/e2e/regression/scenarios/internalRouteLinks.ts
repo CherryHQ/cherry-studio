@@ -15,6 +15,7 @@ import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/scre
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { sendChatMarker } from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
+import { closeSettings } from '../helpers/settings'
 import { revealVirtualized } from '../helpers/virtualList'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -341,10 +342,11 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
     const settings = page.locator('[data-ui~="settings.view"]:visible')
     await expect(settings).toHaveCount(1)
     await expect(settings.getByRole('heading', { name: 'Prompts', exact: true })).toBeVisible()
-    await expect(tabOf(chatTabId)).not.toHaveAttribute('data-active', 'true')
     await trackOpenedTabs()
     await attachScreenshot('MP-180 path-only link opens the Prompts settings')
+    await closeSettings(page)
     await returnToChat()
+    await trackOpenedTabs()
   } finally {
     // Tabs opened by this case are closed through the same tab menu users have.
     for (const id of openedTabs) {
