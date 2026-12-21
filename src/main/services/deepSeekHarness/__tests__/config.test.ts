@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -424,6 +424,29 @@ describe('DeepSeek Harness config transaction', () => {
     expect(await rollbackDeepSeekHarnessConfig(receipt)).toBe(false)
     expect(await readFile(target, 'utf8')).toContain('# user edit')
   })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- Creating file symlinks on Windows requires extra privileges.
+  it.skipIf(process.platform === 'win32').each([true, false])(
+    'rejects shared headless and ACP targets before writing any config (existing: %s)',
+    async (existing) => {
+      const shared = path.join(dir, 'shared.yml')
+      const original = '- id: hmr\n  disabled: true\n'
+      if (existing) await writeFile(shared, original)
+      for (const profile of ['headless', 'acp']) {
+        const folder = path.join(dir, 'profiles', profile)
+        await mkdir(folder, { recursive: true })
+        await symlink(path.relative(folder, shared), path.join(folder, 'cordis.patch.yml'))
+      }
+
+      await expect(writeDeepSeekHarnessConfig(dir, projection())).rejects.toThrow(/headless.*acp.*same file/i)
+
+      if (existing) expect(await readFile(shared, 'utf8')).toBe(original)
+      else await expect(stat(shared)).rejects.toMatchObject({ code: 'ENOENT' })
+      for (const name of ['.credentials.yaml', 'settings.yaml', 'cordis.patch.yml']) {
+        await expect(stat(path.join(dir, name))).rejects.toMatchObject({ code: 'ENOENT' })
+      }
+    }
+  )
 
   it('rolls back every config file if the headless profile write fails', async () => {
     mocks.failHeadlessWrite = true
