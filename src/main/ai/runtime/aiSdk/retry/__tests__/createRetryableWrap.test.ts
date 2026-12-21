@@ -14,7 +14,7 @@ import { getTerminalModelError } from '../../../../utils/retryError'
 import { serializeError } from '../../../../utils/serializeError'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
 import { providerErrorBoundaryMiddleware } from '../../params/features/providerErrorBoundary'
-import { applyChatTokenFieldRetry, observeChatBudgetPlugin } from '../chatTokenFieldRetry'
+import { applyChatBodyRetry, observeChatBodyPlugin } from '../chatBodyRetry'
 import type { FallbackResolver, RetryFallback } from '../createRetryableWrap'
 import type { RetryPolicy } from '../retryPolicy'
 
@@ -650,13 +650,103 @@ describe('createRetryableWrap', () => {
     expect(budgets).toEqual([8192])
   })
 
+  const toolRejection =
+    "Function tools with reasoning_effort are not supported for relay-alias in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+  it.each([
+    { scenario: 'custom effort', effort: 'high', tools: true, message: toolRejection, expected: ['high', 'none'] },
+    { scenario: 'compatible host', effort: 'high', tools: true, message: '', expected: ['high'] },
+    {
+      scenario: 'unrelated error',
+      effort: 'high',
+      tools: true,
+      message: 'invalid reasoning_effort',
+      expected: ['high']
+    },
+    { scenario: 'no tools', effort: 'high', tools: false, message: toolRejection, expected: ['high'] },
+    { scenario: 'already off', effort: 'none', tools: true, message: toolRejection, expected: ['none'] },
+    {
+      scenario: 'repeated rejection',
+      effort: 'medium',
+      tools: true,
+      message: toolRejection,
+      expected: ['medium', 'none']
+    }
+  ])(
+    'repairs function tool reasoning only on explicit rejection ($scenario)',
+    async ({ scenario, effort, tools, message, expected }) => {
+      const requests: Record<string, unknown>[] = []
+      const providerFetch: typeof fetch = async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        if (message && (requests.length === 1 || scenario === 'repeated rejection')) {
+          return Response.json({ error: { message } }, { status: 400 })
+        }
+        return Response.json({
+          id: 'answer',
+          created: 0,
+          model: 'relay-alias',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+        })
+      }
+      const fetch = createCustomParamsFetch(providerFetch, { reasoning_effort: effort }, true)
+      const model = await resolveLanguageModel('openai-chat', { apiKey: 'fixture', fetch }, 'relay-alias', [
+        observeChatBodyPlugin
+      ])
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3
+      })!
+      const result = wrap(model).doGenerate({
+        prompt: [],
+        tools: tools ? [{ type: 'function', name: 'lookup', inputSchema: { type: 'object' } }] : undefined
+      })
+      if (!message || scenario === 'custom effort') {
+        await expect(result).resolves.toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+      } else {
+        await expect(Promise.resolve(result).catch(getTerminalModelError)).resolves.toMatchObject({
+          statusCode: 400,
+          message
+        })
+      }
+      expect(requests.map((body) => body.reasoning_effort)).toEqual(expected)
+      if (expected.length === 2) expect(requests[1]).toEqual({ ...requests[0], reasoning_effort: 'none' })
+    }
+  )
+
+  it('repairs SDK reasoning on a rejected stream without changing the next call', async () => {
+    const efforts: unknown[] = []
+    const providerFetch: typeof fetch = async (_url, init) => {
+      efforts.push(JSON.parse(String(init?.body)).reasoning_effort)
+      if (efforts.length === 1) return Response.json({ error: { message: toolRejection } }, { status: 400 })
+      return new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    const fetch = createCustomParamsFetch(providerFetch, {}, true)
+    const model = await resolveLanguageModel('openai-chat', { apiKey: 'fixture', fetch }, 'gpt-5.6-luna', [
+      observeChatBodyPlugin
+    ])
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const wrapped = wrap(model)
+    const options: LanguageModelV3CallOptions = {
+      prompt: [],
+      tools: [{ type: 'function', name: 'lookup', inputSchema: { type: 'object' } }],
+      providerOptions: { openai: { reasoningEffort: 'high' } }
+    }
+    await collectStream((await wrapped.doStream(options)).stream)
+    await collectStream((await wrapped.doStream(options)).stream)
+    expect(efforts).toEqual(['high', 'none', 'high'])
+  })
+
   it.each([true, false])('repairs a dual-field rejection only when both fields were sent (%s)', async (bothSent) => {
     const requests: Record<string, unknown>[] = []
     const dualFieldError = "Setting 'max_tokens' and 'max_completion_tokens' at the same time is not supported."
     const providerFetch: typeof fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body))
       if (!bothSent) delete body.max_tokens
-      applyChatTokenFieldRetry(body)
+      applyChatBodyRetry(body)
       requests.push(body)
       if (requests.length === 1) return Response.json({ error: { message: dualFieldError } }, { status: 400 })
       return Response.json({
@@ -667,7 +757,7 @@ describe('createRetryableWrap', () => {
       })
     }
     const model = await resolveLanguageModel('openai-chat', { apiKey: 'fixture', fetch: providerFetch }, 'gpt-4o', [
-      observeChatBudgetPlugin
+      observeChatBodyPlugin
     ])
     const wrap = createRetryableWrap({
       fallbacks: [],

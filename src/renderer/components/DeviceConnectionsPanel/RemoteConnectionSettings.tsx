@@ -18,13 +18,13 @@ import {
   Switch
 } from '@cherrystudio/ui'
 import { useSharedCacheValue } from '@data/hooks/useCache'
-import { SettingDivider, SettingRow, SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
-import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
   settingsSelectContentClassName
-} from '@renderer/pages/settings/settingsStyles'
+} from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider, SettingRow, SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
+import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 
 import type { useRelayPreferences } from './useRelayPreferences'
@@ -58,6 +58,10 @@ export function RemoteConnectionSettings({
 }) {
   const { t } = useTranslation()
   const lanExposureId = useId()
+  const relayModeId = useId()
+  const relayOriginId = useId()
+  const relayErrorId = useId()
+  const lanSwitchId = useId()
   const lanExposure = t('deviceConnections.toggle.description')
   const {
     values: { enabled, origin, mode },
@@ -191,7 +195,7 @@ export function RemoteConnectionSettings({
         <SettingRow>
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <FieldLabel htmlFor="device-connection-relay-mode">{t('deviceConnections.relay.section')}</FieldLabel>
+              <FieldLabel htmlFor={relayModeId}>{t('deviceConnections.relay.section')}</FieldLabel>
               {relayInlineStatus && (
                 <span aria-live="polite" className="min-w-0">
                   {relayInlineStatus}
@@ -206,7 +210,7 @@ export function RemoteConnectionSettings({
             onValueChange={(next) => {
               if (next === 'off' || next === 'official' || next === 'custom') void selectRelayMode(next)
             }}>
-            <SelectTrigger id="device-connection-relay-mode" size="sm" className={settingsControlClasses.field}>
+            <SelectTrigger id={relayModeId} size="sm" className={settingsControlClasses.field}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent align="end" position="popper" className={settingsSelectContentClassName}>
@@ -241,7 +245,6 @@ export function RemoteConnectionSettings({
 
         {relayChoice === 'custom' && (
           <form
-            id="managed-relay-form"
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault()
@@ -249,7 +252,7 @@ export function RemoteConnectionSettings({
             }}>
             <Field data-invalid={isInvalid} className="gap-1.5">
               <div className="flex items-center justify-between gap-2">
-                <FieldLabel htmlFor="remote-relay-origin">{t('deviceConnections.relay.address')}</FieldLabel>
+                <FieldLabel htmlFor={relayOriginId}>{t('deviceConnections.relay.address')}</FieldLabel>
                 <SettingTitleExternalLink
                   href="https://github.com/CherryHQ/cherry-studio-relay-server#readme"
                   className="gap-1 text-xs focus-visible:underline focus-visible:outline-hidden">
@@ -259,11 +262,11 @@ export function RemoteConnectionSettings({
               </div>
               <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                 <Input
-                  id="remote-relay-origin"
+                  id={relayOriginId}
                   value={address}
                   disabled={isSaving}
                   aria-invalid={isInvalid}
-                  aria-describedby={isInvalid ? 'remote-relay-error' : undefined}
+                  aria-describedby={isInvalid ? relayErrorId : undefined}
                   placeholder="https://relay.example.com"
                   onChange={(event) => {
                     onDraftChange(event.target.value)
@@ -297,7 +300,7 @@ export function RemoteConnectionSettings({
                   )}
                 </div>
               </div>
-              {isInvalid && <FieldError id="remote-relay-error">{t('deviceConnections.relay.invalid')}</FieldError>}
+              {isInvalid && <FieldError id={relayErrorId}>{t('deviceConnections.relay.invalid')}</FieldError>}
             </Field>
           </form>
         )}
@@ -309,9 +312,7 @@ export function RemoteConnectionSettings({
         <SettingRow>
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <label
-                htmlFor="device-connection-lan-switch"
-                className="cursor-pointer text-sm font-medium text-foreground">
+              <label htmlFor={lanSwitchId} className="cursor-pointer text-sm font-medium text-foreground">
                 {t('deviceConnections.lan.title')}
               </label>
               <HelpTooltip content={lanExposure} placement="right" className="max-w-56 text-balance" />
@@ -350,7 +351,7 @@ export function RemoteConnectionSettings({
             )}
           </div>
           <Switch
-            id="device-connection-lan-switch"
+            id={lanSwitchId}
             size="sm"
             checked={isLanEnabled && isGatewayAvailable}
             loading={isLanBusy}
