@@ -14,6 +14,7 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { assistantDataService } from '@data/services/AssistantService'
+import { resolveSessionModel } from '@data/services/coordinatorModel'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
@@ -701,12 +702,12 @@ function executeAssistantCreate(
   }
 }
 
-/** The model of the Agent that owns the Session, which a create falls back to like the tool does. */
-/** The fallback each server's create tools use: Cherry Assistant's captures the session's model, cherry-tools the Agent's. */
+/** Match the creation tool's fallback model when preparing its approval preview. */
 function callerModel(sessionId: string, serverPart: string): string | undefined {
   const session = agentSessionService.getById(sessionId)
-  const agentModel = session.agentId ? agentService.getAgent(session.agentId)?.model : undefined
-  return (serverPart === 'assistant' ? (session.model ?? agentModel) : agentModel) || undefined
+  const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
+  if (serverPart !== 'assistant') return agent?.model ?? undefined
+  return (agent ? resolveSessionModel(sessionId, agent, session.model) : session.model) ?? undefined
 }
 
 function planAgentUpdate(agentId: string, input: SettingsInput, { self }: { self: boolean }) {

@@ -15,9 +15,5 @@ export function isProtectedBuiltinAgentRole(role: unknown): role is BuiltinAgent
 
 /** Agents whose runtime ignores user-installed skills and only loads the skills bundled with them. */
 export function isSealedBuiltinAgentRole(role: unknown): boolean {
-  return (
-    role === BUILTIN_AGENT_ROLE.SUPPORT ||
-    role === BUILTIN_AGENT_ROLE.DOCTOR ||
-    role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
-  )
+  return role === BUILTIN_AGENT_ROLE.SUPPORT || role === BUILTIN_AGENT_ROLE.DOCTOR
 }

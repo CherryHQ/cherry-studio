@@ -251,18 +251,70 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   )
 
   // Catches PowerShell reaching the guards as Bash, whose parser misses a submitter only PowerShell resolves.
-  it('asks before the Assistant submits feedback through PowerShell syntax', async () => {
-    const { handler, emitted } = buildGate({ builtinRole: 'assistant', getPermissionMode: () => 'acceptEdits' })
-    void handler(toolEvent('powershell', { command: 'g`h issue create' }), extCtx)
-    await flush()
-    expect(emitted).toHaveLength(1)
-    expect(emitted[0].request).toMatchObject({
-      toolName: 'powershell',
-      providerMetadata: {
-        cherry: { commandPolicy: { reason: expect.stringContaining('Submitting Cherry Studio feedback') } }
-      }
-    })
-  })
+  it.each(['assistant', 'personal-assistant'] as const)(
+    'asks before %s submits feedback through PowerShell syntax',
+    async (role) => {
+      const { handler, emitted } = buildGate({ builtinRole: role, getPermissionMode: () => 'acceptEdits' })
+      void handler(toolEvent('powershell', { command: 'g`h issue create' }), extCtx)
+      await flush()
+      expect(emitted).toHaveLength(1)
+      expect(emitted[0].request).toMatchObject({
+        toolName: 'powershell',
+        providerMetadata: {
+          cherry: { commandPolicy: { reason: expect.stringContaining('Submitting Cherry Studio feedback') } }
+        }
+      })
+    }
+  )
+
+  it.each(['assistant', 'personal-assistant'] as const)(
+    'blocks %s feedback submission on authorized headless turns',
+    async (role) => {
+      const { handler, emitted } = buildGate({
+        builtinRole: role,
+        getPermissionMode: () => 'bypassPermissions',
+        getInteractionState: () => ({
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          autoApproveHeadlessTools: true
+        })
+      })
+      await expect(
+        handler(toolEvent('bash', { command: 'gh issue create --title "bug"' }), extCtx)
+      ).resolves.toMatchObject({
+        block: true,
+        reason: expect.stringContaining('Headless channel or scheduled turns cannot submit Cherry Studio feedback')
+      })
+      expect(emitted).toHaveLength(0)
+    }
+  )
+
+  it.each(['assistant', 'personal-assistant'] as const)(
+    'allows %s to prepare diagnostic drafts only for interactive users',
+    async (role) => {
+      const tool = 'mcp__assistant__prepare_diagnostic_report'
+      const input = { description: 'Product feedback' }
+      const interactive = buildGate({ builtinRole: role, autoApprovedTools: new Set([tool]) })
+      await expect(interactive.handler(toolEvent(tool, input), extCtx)).resolves.toBeUndefined()
+      expect(interactive.emitted).toHaveLength(0)
+
+      const unattended = buildGate({
+        builtinRole: role,
+        autoApprovedTools: new Set([tool]),
+        getPermissionMode: () => 'bypassPermissions',
+        getInteractionState: () => ({
+          currentTurn: 'headless',
+          userResponse: 'unavailable',
+          autoApproveHeadlessTools: true
+        })
+      })
+      await expect(unattended.handler(toolEvent(tool, input), extCtx)).resolves.toMatchObject({
+        block: true,
+        reason: expect.stringContaining('cannot present a diagnostic report for user review')
+      })
+      expect(unattended.emitted).toHaveLength(0)
+    }
+  )
 
   // Catches a child task drawing UI that its parent, which reads only the child's final text, never sees.
   it('blocks render_ui from a child task and leaves it to the session', async () => {

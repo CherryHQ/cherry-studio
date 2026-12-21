@@ -6,8 +6,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { createTrustedTurn } from '@main/ai/agentSession/paAccess'
 import { liveCoordinatorDeliveryId, registerCoordinatorArtifacts } from '@main/ai/messages/coordinatorAttachments'
-import { READ_FILE_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
-import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+import { reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 
 import {
   type DurableNativeRead,
@@ -17,7 +16,6 @@ import {
   matchesDurableRootCall,
   readDurableRootToolTurn
 } from './durableRootToolAuthority'
-import { buildPiMcpToolName } from './piMcpExtension'
 
 const logger = loggerService.withContext('DurableCoordinatorMcp')
 const UNAVAILABLE = 'This delivery is unavailable to the current tool call.'
@@ -113,14 +111,9 @@ export function createDurableCoordinatorMcpAuthority(
         throw new Error(UNAVAILABLE)
       }
     },
-    async mcpScope(name: string, api: ToolExecutionApi, context: Context) {
+    async mcpScope(name: string, api: ToolExecutionApi, context: Context, attachment: boolean) {
       const delivery = await this.scope(name, api, context)
-      if (
-        delivery ||
-        !coordinatorRoot ||
-        name !== buildPiMcpToolName(CHERRY_MCP_SERVER.ASSISTANT_FILES, READ_FILE_TOOL_NAME)
-      )
-        return delivery
+      if (delivery || !coordinatorRoot || !attachment) return delivery
       const turn = await readDurableRootToolTurn(
         native,
         root,

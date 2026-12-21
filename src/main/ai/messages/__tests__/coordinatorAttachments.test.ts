@@ -308,7 +308,7 @@ describe('coordinator attachment delivery', () => {
     expect(sessions.getById(usable.sessionId).agentId).toBe('pi-without-files')
   })
 
-  it('reads the current coordinator uploads by handle and rejects history and revoked references', async () => {
+  it('reads and saves only current coordinator uploads and rejects revoked references', async () => {
     const previous = await managed('quote', 'old data')
     const first = await managed('quote', 'first,10')
     const second = await managed('quote', 'second,20')
@@ -325,22 +325,28 @@ describe('coordinator attachment delivery', () => {
         sessionId: turn.sessionId,
         workspacePath: source,
         workspaceType: 'system',
-        currentInputOnly: true
+        coordinator: true
       })
     )
     const read = (id: string) =>
       client.callTool({ name: 'read_file', arguments: { filename: createAssistantFileAttachmentHandle(id) } })
-    const scoped = (id: string) =>
+    const save = (id: string) =>
+      client.callTool({
+        name: 'save_attachment',
+        arguments: { filename: createAssistantFileAttachmentHandle(id), output_path: 'quote.csv' }
+      })
+    const scoped = (id: string, call = read) =>
       runWithCoordinatorToolScope(
         {
           sessionId: turn.sessionId,
           inputRefs: [turn.sourceRef],
           isCurrent: () => true
         },
-        () => read(id)
+        () => call(id)
       )
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['read_file'])
+      expect((await save(previousId)).isError).toBe(true)
+      expect((await scoped(previousId, save)).isError).toBe(true)
       expect((await read(secondId)).isError).toBe(true)
       expect((await scoped(previousId)).isError).toBe(true)
       expect((await scoped(secondId)).content).toEqual([{ type: 'text', text: 'second,20' }])
@@ -349,6 +355,9 @@ describe('coordinator attachment delivery', () => {
         .where(eq(agentSessionMessageFileRefTable.fileEntryId, secondId))
         .run()
       expect((await scoped(secondId)).isError).toBe(true)
+      expect((await scoped(secondId, save)).isError).toBe(true)
+      expect((await scoped(firstId, save)).isError).toBeFalsy()
+      expect(await readFile(path.join(source, 'quote.csv'), 'utf8')).toBe('first,10')
       expect((await scoped(firstId)).content).toEqual([{ type: 'text', text: 'first,10' }])
       const physical = files.getPhysicalPath(firstId)
       await rm(physical)

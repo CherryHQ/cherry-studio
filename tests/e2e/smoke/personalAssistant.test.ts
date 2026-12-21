@@ -56,6 +56,36 @@ const separate = { ...report, visible: 'The independent total is 99.' }
 
 test.use({ trace: 'off' })
 test.describe.configure({ timeout: 240_000 })
+test('creates an Agent only after the user approves its configuration in Personal Assistant', async ({ desktop }) => {
+  const {
+    first: { page },
+    model
+  } = desktop
+  await openAssistant(page)
+  const name = 'Release Reviewer'
+  const prompt = 'Create a Release Reviewer agent to check release notes.'
+  await send(page, prompt)
+  const turn = await model.user('receive the setup request', prompt)
+  const request = modelReference(inspectRequest(turn).currentUserText, 'request')
+  const create = 'mcp__assistant__create_agent'
+  const found = await callTool(model, turn, 'discover the Assistant tool', paTools.search, { query: create, limit: 1 })
+  expect(toolText(found.request, found.call)).toContain(create)
+  const instructions = 'Check the release notes for missing changes.'
+  const call = model.call(found.request, 'prepare the Agent', create, { name, instructions })
+  const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
+  await expect(approval).toContainText(name, { timeout })
+  const agents = () => profileRows<{ instructions: string }>('SELECT instructions FROM agent WHERE name = ?', name)
+  expect(agents()).toEqual([])
+  await approval.getByRole('button', { name: 'Approve', exact: true }).click()
+  const created = await model.follow('receive the reviewed creation', call)
+  expect(agents()).toEqual([{ instructions }])
+  await expect(approval).toHaveCount(0)
+  const message = 'The new reviewer is ready.'
+  const published = await callTool(model, created, 'confirm the creation', paTools.publish, { request, message })
+  model.answer(published.request, 'finish creation', privateText)
+  await expect(surface(page).getByText(message, { exact: true })).toBeVisible({ timeout })
+})
+
 test.describe('Worker tool approvals', () => {
   test.use({ workerPermission: 'default' })
 

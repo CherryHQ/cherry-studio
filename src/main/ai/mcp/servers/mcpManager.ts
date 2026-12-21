@@ -54,7 +54,7 @@ const InstallMcpServerInputSchema = z
  *
  * The agent supplies a connection config as JSON — the same shape the renderer's MCP forms build —
  * and this reuses an existing definition with the same effective connection config when one exists —
- * otherwise creates one — and then binds it to the CURRENT agent via `AgentService.updateAgent({ mcps })`. The update fires `onAgentUpdated`,
+ * otherwise creates one — and then attaches it to the CURRENT agent. The attachment fires `onAgentUpdated`,
  * which the session runtime subscribes to and reconciles live connections against, so the new server's
  * tools surface on the next re-list without a restart.
  *
@@ -69,8 +69,7 @@ const InstallMcpServerInputSchema = z
  * Settings → MCP, matching the posture of protocol-triggered installs. Installs are tagged
  * `installSource: 'ai_assisted'` so users can tell them apart from manual ones.
  *
- * create+updateAgent are not one transaction (the junction write only exists inside
- * `AgentService.updateAgent`'s own tx), so a bind failure deletes the created row as a
+ * Creating and attaching a server are separate transactions, so a bind failure deletes the created row as a
  * best-effort rollback instead of leaving an active, unbound orphan. Lookup, creation, and binding
  * run in the same synchronous execution segment without an await.
  */
@@ -92,8 +91,7 @@ export function createMcpManagerServer(agentId: string): McpServer {
         const alreadyBound = (agent.mcps ?? []).includes(existing.id)
         if (!alreadyBound) {
           try {
-            if (!agentService.updateAgent(agentId, { mcps: [...(agent.mcps ?? []), existing.id] }))
-              throw new Error('Agent update failed')
+            if (!agentService.attachMcpServerForInstall(agentId, existing.id)) throw new Error('Agent update failed')
           } catch (error) {
             logger.error('Failed to bind existing MCP server', { agentId, serverId: existing.id, error })
             return {
@@ -178,13 +176,11 @@ export function createMcpManagerServer(agentId: string): McpServer {
         installedAt: now
       })
 
-      // Bind to the current agent. updateAgent replaces the full mcps set, so append the new id to the
-      // live list; it fires `onAgentUpdated({ mcps })` which reconciles live session connections.
-      // If the bind fails, roll back the created row so no active, unbound orphan server is left behind.
-      const nextMcps = [...(agent.mcps ?? []), created.id]
+      // Attachment reconciles live connections through onAgentUpdated. A failed bind rolls back
+      // the created row so no active, unbound orphan server is left behind.
       try {
-        const updated = agentService.updateAgent(agentId, { mcps: nextMcps })
-        if (!updated) throw new Error(`Failed to bind MCP server to agent: ${agentId}`)
+        if (!agentService.attachMcpServerForInstall(agentId, created.id))
+          throw new Error(`Failed to bind MCP server to agent: ${agentId}`)
       } catch (error) {
         try {
           mcpServerService.delete(created.id)

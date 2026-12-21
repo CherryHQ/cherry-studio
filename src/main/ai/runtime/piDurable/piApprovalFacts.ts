@@ -46,6 +46,7 @@ export interface PiApprovalContext {
   canUseScheduleObservation?(): boolean
   builtinRole?: string
   getExternalMcpApproval?(toolName: string): 'auto' | 'prompt' | undefined
+  isBuiltinMcpTool?(toolName: string): boolean
   /** Contained `bash` calls run in the connection's shell sandbox. */
   sandboxed?: boolean
   managedScheduleInitialization?: boolean

@@ -1,31 +1,30 @@
 import '@data/services/AgentGlobalSkillService'
 import { randomUUID } from 'node:crypto'
+import path from 'node:path'
 
 import type { Client } from '@modelcontextprotocol/client'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
-import { eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { and, eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
+import { ErrorCode } from '@shared/data/api/errors'
 
 import { createMcpManagerServer } from '../mcpManager'
 
 describe('mcp manager integration', () => {
   const dbh = setupTestDatabase()
   const clients: Client[] = []
-  afterEach(async () => {
-    await Promise.all(clients.splice(0).map((client) => client.close()))
-    vi.useRealTimers()
-  })
-
-  it.each([undefined, '/work/app'])('reuses one definition across agents and retries with cwd %s', async (cwd) => {
+  beforeEach(() => {
     dbh.db
       .insert(userProviderTable)
       .values({ providerId: 'anthropic', name: 'anthropic', orderKey: generateOrderKeyBetween(null, null) })
@@ -42,6 +41,102 @@ describe('mcp manager integration', () => {
         orderKey: generateOrderKeyBetween(null, null)
       })
       .run()
+  })
+  afterEach(async () => {
+    await Promise.all(clients.splice(0).map((client) => client.close()))
+    vi.useRealTimers()
+  })
+
+  it.each(['global', 'project'] as const)(
+    'attaches new and reused MCP servers to the current %s coordinator',
+    async (scope) => {
+      const global = personalAssistantService.ensureGlobal()
+      const workspace = agentWorkspaceService.findOrCreateByPath(path.resolve('test', 'mcp-install-project'))
+      personalAssistantService.enableProject({ workspaceId: workspace.id })
+      const project = personalAssistantService.ensureProjectCoordinator(workspace.id)
+      const current = scope === 'global' ? global : project
+      const otherCoordinator = scope === 'global' ? project : global
+      const existing = mcpServerService.create({ name: 'existing', command: 'unused-existing', isActive: false })
+      const ordinary = agentService.createAgentWithId(randomUUID(), {
+        type: 'pi-durable',
+        name: 'Ordinary',
+        model: 'anthropic::claude-3-5-sonnet',
+        mcps: [existing.id]
+      })
+      const client = await connectMcpTestClient(() => createMcpManagerServer(current.agentId))
+      clients.push(client)
+      const events = vi.fn()
+      const subscription = agentService.onAgentUpdated(events)
+      onTestFinished(() => subscription.dispose())
+      const existingConfig = { name: 'existing', command: 'unused-existing' }
+      const newConfig = { name: 'new', command: 'unused-new' }
+      // Exercise both installation branches independently before testing retries.
+      const [firstConfig, secondConfig] = scope === 'global' ? [newConfig, existingConfig] : [existingConfig, newConfig]
+      const call = (input: typeof newConfig) => client.callTool({ name: 'install_mcp_server', arguments: input })
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const first = await call(firstConfig)
+      expect(first.isError).toBeFalsy()
+      const firstLink = dbh.db
+        .select()
+        .from(agentMcpServerTable)
+        .where(eq(agentMcpServerTable.agentId, current.agentId))
+        .get()!
+      vi.setSystemTime(Date.now() + 10_000)
+      const second = await call(secondConfig)
+      const retry = await call(secondConfig)
+      expect(second.isError).toBeFalsy()
+      expect(retry.isError).toBeFalsy()
+      const added = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.name, 'new')).get()!
+      expect(added).toMatchObject({ isActive: false, isTrusted: false, installSource: 'ai_assisted' })
+      expect(dbh.db.select().from(mcpServerTable).all()).toHaveLength(2)
+      const links = dbh.db
+        .select()
+        .from(agentMcpServerTable)
+        .where(eq(agentMcpServerTable.agentId, current.agentId))
+        .all()
+      expect(links.map((link) => link.mcpServerId).sort()).toEqual([existing.id, added.id].sort())
+      expect(
+        dbh.db
+          .select()
+          .from(agentMcpServerTable)
+          .where(
+            and(
+              eq(agentMcpServerTable.agentId, current.agentId),
+              eq(agentMcpServerTable.mcpServerId, firstLink.mcpServerId)
+            )
+          )
+          .get()
+      ).toEqual(firstLink)
+      expect(agentService.getAgent(current.agentId)?.mcps).toEqual(expect.arrayContaining([existing.id, added.id]))
+      expect(agentService.getAgent(otherCoordinator.agentId)?.mcps).toEqual([])
+      expect(agentService.getAgent(ordinary.id)?.mcps).toEqual([existing.id])
+      expect(events).toHaveBeenCalledTimes(2)
+      expect(events).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          agentId: current.agentId,
+          updates: { mcps: expect.arrayContaining([existing.id, added.id]) },
+          agent: expect.objectContaining({ mcps: expect.arrayContaining([existing.id, added.id]) })
+        })
+      )
+      expect(() => agentService.updateAgent(current.agentId, { mcps: [] })).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+      expect(agentService.getAgent(current.agentId)?.mcps).toEqual(expect.arrayContaining([existing.id, added.id]))
+
+      mcpServerService.delete(added.id)
+      expect(agentService.getAgent(current.agentId)?.mcps).toEqual([existing.id])
+      expect(events).toHaveBeenCalledTimes(3)
+      expect(events).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          agentId: current.agentId,
+          updates: { mcps: [existing.id] },
+          agent: expect.objectContaining({ mcps: [existing.id] })
+        })
+      )
+    }
+  )
+
+  it.each([undefined, '/work/app'])('reuses one definition across agents and retries with cwd %s', async (cwd) => {
     const other = mcpServerService.create({ name: 'other', command: 'other', isActive: false })
     const a = agentService.createAgentWithId(randomUUID(), {
       type: 'claude-code',

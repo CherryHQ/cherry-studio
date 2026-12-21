@@ -12,6 +12,7 @@ import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import type { AgentConfigChangePreview } from '@shared/ai/agentConfigToolOutput'
 import type { WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import type { PersonalAssistantApproval, PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
@@ -67,7 +68,8 @@ async function openPage({
   attachments = [],
   work = [makeWork('first', 1), makeWork('second', 2)],
   approval,
-  approvalSource
+  approvalSource,
+  configPreview
 }: {
   url?: string
   failAgentOnce?: boolean
@@ -75,6 +77,7 @@ async function openPage({
   work?: WorkCardData[]
   approval?: PersonalAssistantApprovalPreview | Promise<PersonalAssistantApprovalPreview>
   approvalSource?: PersonalAssistantApproval['source']
+  configPreview?: Promise<AgentConfigChangePreview>
 } = {}) {
   MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::chat')
   MockDataApiUtils.resetMocks()
@@ -135,6 +138,7 @@ async function openPage({
     if (route === 'ai.personal_assistant.approvals.list') {
       return approval ? [{ approvalId: 'preview', preview: await approval, source: approvalSource }] : []
     }
+    if (route === 'ai.agent.preview_config_change') return configPreview
     if (route === 'ai.personal_assistant.approvals.respond') return { ok: true }
     if (route === 'file.get_physical_path') return '/tmp/selected.pdf'
     return { mode: 'accepted' }
@@ -335,6 +339,43 @@ it('previews the worker’s proposed file contents and allows the Personal Assis
   expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', {
     approvalId: 'preview',
     approved: false
+  })
+})
+
+it.each([true, false])('requires a successful Agent settings preview before approval (ok=%s)', async (ok) => {
+  const user = userEvent.setup()
+  const pending = Promise.withResolvers<AgentConfigChangePreview>()
+  const { send } = await openPage({
+    approval: {
+      kind: 'tool',
+      toolName: 'mcp__assistant__update_agent',
+      input: { agentId: 'target', name: 'New name' },
+      canonicalTool: { kind: 'generic', title: 'update_agent' }
+    },
+    configPreview: pending.promise
+  })
+  const panel = await screen.findByRole('region', { name: 'Approval required' })
+  const approve = within(panel).getByRole('button', { name: 'Approve' })
+  expect(approve).toBeDisabled()
+  await user.click(approve)
+  expect(send).not.toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', expect.anything())
+  expect(send).toHaveBeenCalledWith('ai.agent.preview_config_change', { approvalId: 'preview' })
+
+  await act(async () => pending.resolve(ok ? { ok: true, summary: ['Name: Old name → New name'] } : { ok: false }))
+  if (ok) {
+    expect(await within(panel).findByText('Name: Old name → New name')).toBeVisible()
+    expect(approve).toBeEnabled()
+    await user.click(approve)
+  } else {
+    expect(await within(panel).findByText(en['agent.toolPermission.agent_config.error'])).toBeVisible()
+    expect(approve).toBeDisabled()
+    await user.click(approve)
+    expect(send).not.toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', expect.anything())
+    await user.click(within(panel).getByRole('button', { name: 'Deny' }))
+  }
+  expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', {
+    approvalId: 'preview',
+    approved: ok
   })
 })
 

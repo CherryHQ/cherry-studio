@@ -140,13 +140,14 @@ export function buildAgentMcpServers(
   }
 
   const workspaceSource = toWorkspaceSource(session)
+  const coordinator = agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
   servers['cherry-tools'] = {
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
     connect: serveAgentMcpServer(() =>
       createCherryToolsServer({
         agentId: agent.id,
         agentDataPath,
-        ...(agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT && { coordinator: true }),
+        coordinator,
         sessionId: session.id,
         contextId,
         workspaceSource,
@@ -199,7 +200,7 @@ export function buildAgentMcpServers(
           sessionId: session.id,
           workspacePath: workingDirectory,
           workspaceType: session.workspace.type,
-          currentInputOnly: resolveAgentCapabilities(agent).hostTools?.files === 'current-input'
+          coordinator
         })
       )
     }

@@ -33,7 +33,7 @@ interface AssistantFileToolContext {
   sessionId: string
   workspacePath: string
   workspaceType: AgentWorkspaceType
-  currentInputOnly?: boolean
+  coordinator?: boolean
 }
 
 const MAX_FAILURE_TEXT = 500
@@ -72,8 +72,13 @@ async function runTool(
 export function createAssistantFileToolsServer(context: AssistantFileToolContext): McpServer {
   const server = new McpServer({ name: 'assistant-files', version: '1.0.0' })
 
+  // A coordinator without a live input must never fall back to its conversation history.
   const coordinated = () =>
-    Boolean(getLiveCoordinatorToolScope(context.sessionId) || liveCoordinatorDeliveryId(context.sessionId))
+    Boolean(
+      context.coordinator ||
+      getLiveCoordinatorToolScope(context.sessionId) ||
+      liveCoordinatorDeliveryId(context.sessionId)
+    )
 
   server.registerTool(
     READ_FILE_TOOL_NAME,
@@ -83,7 +88,7 @@ export function createAssistantFileToolsServer(context: AssistantFileToolContext
       inputSchema: readFileInputSchema
     },
     async (input, ctx) => {
-      const managed = context.currentInputOnly || coordinated()
+      const managed = coordinated()
       return runTool(
         READ_FILE_TOOL_NAME,
         ctx.mcpReq.signal,
@@ -111,8 +116,6 @@ export function createAssistantFileToolsServer(context: AssistantFileToolContext
       )
     }
   )
-
-  if (context.currentInputOnly) return server
 
   server.registerTool(
     SAVE_ATTACHMENT_TOOL_NAME,

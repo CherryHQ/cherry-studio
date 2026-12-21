@@ -390,6 +390,17 @@ describe('desktop Pi Durable connection', () => {
     vi.restoreAllMocks()
   })
 
+  async function mountDesktopServers() {
+    const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+    mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+    // Browser and computer automation need a live Electron session.
+    for (const key of ['app.browser.agent_control.enabled', 'app.computer_use.agent_control.enabled'] as const) {
+      const previous = MockMainPreferenceServiceUtils.getPreferenceValue(key)
+      MockMainPreferenceServiceUtils.setPreferenceValue(key, false)
+      onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue(key, previous))
+    }
+  }
+
   async function selectCoordinator() {
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
     vi.mocked(application.getPath).mockImplementation((key, file) =>
@@ -484,7 +495,32 @@ describe('desktop Pi Durable connection', () => {
       return { assistant, settled, service, listeners: run.listeners }
     }
 
-    it('reads the second same-name upload in a native coordinator turn without asking for path access', async () => {
+    it('exposes assistant host tools alongside root dispatch without ordinary session routing', async () => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      await mountDesktopServers()
+      const create = 'mcp__assistant__create_agent'
+      const settings = 'mcp__assistant__apply_setting'
+      const send = 'mcp__cherry_tools__session_send'
+      const start = 'mcp__cherry_tools__session_create'
+      setScript([
+        assistantReply(
+          [create, settings, send, start].map((name) =>
+            toolCallPart(`find-${name}`, 'tool_search', { query: name, limit: 1 })
+          ),
+          'toolUse'
+        ),
+        assistantReply('Tools checked.')
+      ])
+      const { settled } = await mainTurn(message('Which tools can you use?'), 'default')
+      expect((await settled).threw).toBeUndefined()
+      const tools = script.calls[1].tools.map(({ name }) => name)
+      expect(tools).toEqual(expect.arrayContaining([dispatch, create, settings]))
+      expect(tools).not.toContain(send)
+      expect(tools).not.toContain(start)
+    })
+
+    it('reads the second same-name upload and saves it only to the approved workspace destination', async () => {
       await selectCoordinator()
       const files = new FileManager()
       MockApplicationUtils.setService('FileManager', files)
@@ -507,7 +543,7 @@ describe('desktop Pi Durable connection', () => {
           status: 'success',
           data: {
             parts: [
-              { type: 'text', text: 'Read the second quote.' },
+              { type: 'text', text: 'Read and save the second quote.' },
               ...uploads.map(({ id }) =>
                 withCherryMeta(
                   { type: 'file' as const, url: files.getUrl(id), filename: 'quote.csv', mediaType: 'text/csv' },
@@ -518,21 +554,35 @@ describe('desktop Pi Durable connection', () => {
           }
         }
       })
-      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
-      mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+      await mountDesktopServers()
       const read = 'mcp__assistant_files__read_file'
+      const save = 'mcp__assistant_files__save_attachment'
       const handles = uploads.map(({ id }) => createAssistantFileAttachmentHandle(id))
+      const saveTo = (id: string, output_path: string) =>
+        assistantReply([toolCallPart(id, save, { filename: handles[1], output_path })], 'toolUse')
       setScript([
         assistantReply([toolCallPart('find-upload', 'tool_search', { query: read, limit: 1 })], 'toolUse'),
         assistantReply([toolCallPart('read-upload', read, { filename: handles[1] })], 'toolUse'),
+        assistantReply([toolCallPart('find-save', 'tool_search', { query: save, limit: 1 })], 'toolUse'),
+        saveTo('denied-upload', 'denied.csv'),
+        saveTo('save-upload', 'selected.csv'),
         assistantReply('The second quote is 20.')
       ])
-      const { list } = await approvalDesktop()
+      const desktop = await approvalDesktop()
       const { settled } = await mainTurn(user, 'default')
-      await expect
-        .poll(async () => (await list()).length > 0 || !!findToolOutput('read-upload'), APPROVAL_WAIT)
-        .toBe(true)
-      expect(await list()).toEqual([])
+      for (const [callId, path, approved] of [
+        ['denied-upload', 'denied.csv', false],
+        ['save-upload', 'selected.csv', true]
+      ] as const) {
+        const { approvalId, preview } = await desktop.pending(callId)
+        expect(preview).toMatchObject({
+          kind: 'tool',
+          toolName: save,
+          input: { filename: handles[1], output_path: path }
+        })
+        expect(existsSync(join(snapshot.session.workspace.path, path))).toBe(false)
+        await expect(desktop.respond(approvalId, approved)).resolves.toEqual({ ok: true })
+      }
       expect((await settled).threw).toBeUndefined()
       const prompt = lastModelInput(0)
       expect(prompt.match(/file_[a-f0-9]{16}/g)).toEqual(handles)
@@ -540,6 +590,10 @@ describe('desktop Pi Durable connection', () => {
       const result = findToolOutput('read-upload')!
       expect(result, messageText(result)).toMatchObject({ isError: false })
       expect(messageText(result)).toContain('second,20')
+      expect(findToolOutput('save-upload')).toMatchObject({ isError: false })
+      expect(findToolOutput('denied-upload')).toMatchObject({ isError: true })
+      expect(existsSync(join(snapshot.session.workspace.path, 'denied.csv'))).toBe(false)
+      expect(readFileSync(join(snapshot.session.workspace.path, 'selected.csv'), 'utf8')).toBe('second,20')
     })
 
     async function setupManagedWorker(
@@ -1580,8 +1634,7 @@ describe('desktop Pi Durable connection', () => {
       })
       snapshot.agent.mcps = [server.id]
       snapshot.mcpServerSnapshots = new Map([[server.id, server]])
-      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
-      mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+      await mountDesktopServers()
       const [tool] = tools
       mocks.catalog.mockImplementation((id: string) =>
         id === server.id
@@ -5588,14 +5641,7 @@ console.log(JSON.stringify({ visible, denied }));`
     }
 
     beforeEach(async () => {
-      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
-      mocks.mcpServers.mockImplementation(buildAgentMcpServers)
-      // Browser and computer automation need a live Electron session.
-      for (const key of ['app.browser.agent_control.enabled', 'app.computer_use.agent_control.enabled'] as const) {
-        const previous = MockMainPreferenceServiceUtils.getPreferenceValue(key)
-        MockMainPreferenceServiceUtils.setPreferenceValue(key, false)
-        onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue(key, previous))
-      }
+      await mountDesktopServers()
     })
 
     const callTool = (id: string, name: string, args = {}) => assistantReply([toolCallPart(id, name, args)], 'toolUse')

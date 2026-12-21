@@ -270,10 +270,13 @@ function personalAssistantToolPreview(
     }
     return
   }
-  // Configuration changes require their own reviewed plan.
+  const canonicalTool = projectPiCanonicalToolCall(name, args)
+  // Resolve built-ins from the mounted server, not a third party's advertised tool name.
+  if (source === 'coordinator' && approval.isBuiltinMcpTool?.(name)) {
+    return { kind: 'tool', toolName: name, input: args, canonicalTool }
+  }
   const mcp = parseFunctionCallToolName(name)
   if (mcp && getAgentConfigToolKind(mcp.serverPart, mcp.toolPart)) return
-  const canonicalTool = projectPiCanonicalToolCall(name, args)
   if (source === 'coordinator') {
     if (name !== 'read' && name !== 'write' && name !== 'edit') return
     if (typeof args.path !== 'string' || !args.path.trim() || /[\p{Cc}\p{Cf}]/u.test(args.path)) return

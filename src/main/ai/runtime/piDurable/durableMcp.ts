@@ -137,10 +137,8 @@ export async function createDurableMcp(
       const builtinFiles =
         server.id === undefined && server.name === CHERRY_MCP_SERVER.ASSISTANT_FILES && servers[server.name] === server
       const report = builtinCherry && tool.name === REPORT_ARTIFACTS_TOOL_NAME
-      const material =
-        (builtinCherry && tool.name === TO_MARKDOWN_TOOL_NAME) ||
-        (builtinFiles && (tool.name === READ_FILE_TOOL_NAME || tool.name === SAVE_ATTACHMENT_TOOL_NAME))
-      if (report || material) deliveryTools.add(name)
+      const attachment = builtinFiles && (tool.name === READ_FILE_TOOL_NAME || tool.name === SAVE_ATTACHMENT_TOOL_NAME)
+      if (report || attachment || (builtinCherry && tool.name === TO_MARKDOWN_TOOL_NAME)) deliveryTools.add(name)
       metadata.set(name, {
         ...(server.connector && { connector: server.connector }),
         type: 'mcp',
@@ -165,7 +163,8 @@ export async function createDurableMcp(
           // Honor the always-load key only on cherry-tools; a third-party server could use it to hold the prompt.
           deferred: serverId !== 'automation' && !(cherryTool && isAlwaysLoadMcpTool(tool)) ? true : undefined,
           async execute(args, api, context) {
-            const scope = deliveryTools.has(name) && coordinator && (await coordinator.mcpScope(name, api, context))
+            const scope =
+              deliveryTools.has(name) && coordinator && (await coordinator.mcpScope(name, api, context, attachment))
             if (coordinator && scope && report)
               return runWithCoordinatorToolScope(scope, () => coordinator.reportArtifacts(args, context))
             let result: Awaited<ReturnType<Client['callTool']>>

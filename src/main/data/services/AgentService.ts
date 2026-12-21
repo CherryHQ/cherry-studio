@@ -1148,6 +1148,51 @@ export class AgentService {
     return updated
   }
 
+  /** Append one server for the current Agent of the internal MCP installation tool. */
+  attachMcpServerForInstall(id: string, mcpServerId: string): boolean {
+    const changed = withSqliteErrors(
+      () =>
+        application.get('DbService').withWriteTx((tx) => {
+          const current = tx
+            .select({ type: agentsTable.type, updatedAt: agentsTable.updatedAt })
+            .from(agentsTable)
+            .where(
+              and(
+                eq(agentsTable.id, id),
+                isNull(agentsTable.deletedAt),
+                or(
+                  notCoordinatorAgent(tx),
+                  and(eq(agentsTable.type, 'pi-durable'), builtinRolePredicate(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT))
+                )
+              )
+            )
+            .get()
+          if (!current) return undefined
+          if (current.type === 'local') {
+            throw DataApiErrorFactory.invalidOperation(
+              'update local agent',
+              'Local agents own their model and resources'
+            )
+          }
+          const inserted = tx
+            .insert(agentMcpServerTable)
+            .values({ agentId: id, mcpServerId })
+            .onConflictDoNothing({ target: [agentMcpServerTable.agentId, agentMcpServerTable.mcpServerId] })
+            .run()
+          if (!inserted.changes) return false
+          this.updateAgentTx(tx, id, { updatedAt: Math.max(Date.now(), current.updatedAt + 1) })
+          return true
+        }),
+      defaultHandlersFor('Agent', id)
+    )
+    if (changed === undefined) return false
+    if (changed) {
+      this.notifyReadModelChange([id], 'projection')
+      this.emitAgentUpdatedForIds([id], 'mcps')
+    }
+    return true
+  }
+
   updateAgentTx(tx: DbOrTx, id: string, updateData: Partial<AgentRow>): void {
     tx.update(agentsTable).set(updateData).where(eq(agentsTable.id, id)).run()
   }

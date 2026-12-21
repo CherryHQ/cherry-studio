@@ -1,11 +1,13 @@
 import { ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
+import { type ComponentProps, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
+import useSWRImmutable from 'swr/immutable'
 import * as z from 'zod'
 
 import { Button } from '@cherrystudio/ui'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
+import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'
 import {
   PermissionPreview,
@@ -14,8 +16,10 @@ import {
 } from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
-import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
+import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
+import type { PersonalAssistantApproval, PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 const shellScopeKeys = {
   sandbox: 'personal_assistant.approval.shell_scope.sandbox',
@@ -36,12 +40,13 @@ const workScopeKeys = {
 } as const
 
 type PreviewProps = {
-  approvalId: string
   preview: PersonalAssistantApprovalPreview
+  toolCall: ToolCallView | null
+  configPreview: ComponentProps<typeof PermissionPreview>['configPreview']
   onPreviewWork: (workRef: string) => void
 }
 
-function Preview({ approvalId, preview, onPreviewWork }: PreviewProps) {
+function Preview({ preview, toolCall, configPreview, onPreviewWork }: PreviewProps) {
   const { t } = useTranslation()
   if (preview.kind === 'preview-unavailable') return <p>{t('personal_assistant.approval.preview_unavailable')}</p>
   if (preview.kind === 'shell')
@@ -58,18 +63,6 @@ function Preview({ approvalId, preview, onPreviewWork }: PreviewProps) {
       </>
     )
   if (preview.kind === 'tool') {
-    const canonical = z.json().safeParse(preview.canonicalTool)
-    const toolCall =
-      canonical.success &&
-      projectToolCall({
-        type: 'dynamic-tool',
-        toolName: preview.toolName,
-        toolCallId: approvalId,
-        input: preview.input,
-        state: 'input-available',
-        providerExecuted: true,
-        callProviderMetadata: { cherry: { canonicalTool: canonical.data } }
-      })
     return (
       <>
         <p className="break-all font-mono text-xs">{preview.toolName}</p>
@@ -78,7 +71,7 @@ function Preview({ approvalId, preview, onPreviewWork }: PreviewProps) {
         />
         <div className="rounded-lg bg-muted">
           {toolCall ? (
-            <PermissionPreview toolCall={toolCall} showOriginalInput />
+            <PermissionPreview toolCall={toolCall} configPreview={configPreview} showOriginalInput />
           ) : (
             <ToolArgsTable args={preview.input} title={t('message.tools.sections.input')} />
           )}
@@ -140,6 +133,77 @@ function Preview({ approvalId, preview, onPreviewWork }: PreviewProps) {
   )
 }
 
+function ApprovalCard({
+  approval,
+  pending,
+  respond,
+  onPreviewWork
+}: Pick<PreviewProps, 'onPreviewWork'> & {
+  approval: PersonalAssistantApproval
+  pending: boolean
+  respond: (approvalId: string, approved: boolean) => Promise<void>
+}) {
+  const { t } = useTranslation()
+  const { approvalId, preview, source } = approval
+  const canonical = preview.kind === 'tool' ? z.json().safeParse(preview.canonicalTool) : undefined
+  const toolCall =
+    preview.kind === 'tool' && canonical?.success
+      ? projectToolCall({
+          type: 'dynamic-tool',
+          toolName: preview.toolName,
+          toolCallId: approvalId,
+          input: preview.input,
+          state: 'input-available',
+          providerExecuted: true,
+          callProviderMetadata: { cherry: { canonicalTool: canonical.data } }
+        })
+      : null
+  const name = preview.kind === 'tool' ? parseFunctionCallToolName(preview.toolName) : undefined
+  const configKind = name && getAgentConfigToolKind(name.serverPart, name.toolPart)
+  const { data: configPreview, error: configPreviewError } = useSWRImmutable(
+    configKind ? ['ai.agent.preview_config_change', approvalId] : null,
+    ([, approvalId]) => ipcApi.request('ai.agent.preview_config_change', { approvalId })
+  )
+  const cannotApprove = pending || Boolean(configKind && (!toolCall || configPreviewError || !configPreview?.ok))
+  return (
+    <section
+      data-ui="personal-assistant.approval"
+      className="rounded-xl border border-border-strong bg-card px-4 py-3 text-sm"
+      aria-label={t('personal_assistant.approval.title')}>
+      <h3 className="mb-2 flex items-center gap-2 font-medium">
+        <ShieldCheck aria-hidden size={16} className="text-muted-foreground" />
+        {t('personal_assistant.approval.title')}
+      </h3>
+      {source ? (
+        <p className="mb-1.5 flex flex-wrap items-baseline gap-x-1.5 break-all text-xs text-muted-foreground">
+          <span>{t('agent.toolPermission.source')}</span>
+          <span className="text-foreground">{source.agentName}</span>
+          <span aria-hidden="true">·</span>
+          <span>{source.workTitle}</span>
+        </p>
+      ) : null}
+      <div className="max-h-40 space-y-1.5 overflow-auto p-0.5">
+        <Preview
+          preview={preview}
+          toolCall={toolCall}
+          configPreview={configKind ? { data: configPreview, failed: Boolean(configPreviewError) } : null}
+          onPreviewWork={onPreviewWork}
+        />
+      </div>
+      <div className="mt-3 flex justify-end gap-2">
+        <Button variant="outline" disabled={pending} onClick={() => void respond(approvalId, false)}>
+          {t('agent.toolPermission.button.deny')}
+        </Button>
+        {preview.kind !== 'preview-unavailable' ? (
+          <Button disabled={cannotApprove} onClick={() => void respond(approvalId, true)}>
+            {t('personal_assistant.approval.accept')}
+          </Button>
+        ) : null}
+      </div>
+    </section>
+  )
+}
+
 export function PersonalAssistantApprovals({
   onPreviewWork,
   coordinatorWorkspaceId
@@ -187,38 +251,14 @@ export function PersonalAssistantApprovals({
   if (!data?.length) return null
   return (
     <div className="mx-auto mb-3 flex max-h-[40vh] w-full max-w-3xl flex-col gap-2 overflow-y-auto p-1">
-      {data.map(({ approvalId, preview, source }) => (
-        <section
-          key={approvalId}
-          data-ui="personal-assistant.approval"
-          className="rounded-xl border border-border-strong bg-card px-4 py-3 text-sm"
-          aria-label={t('personal_assistant.approval.title')}>
-          <h3 className="mb-2 flex items-center gap-2 font-medium">
-            <ShieldCheck aria-hidden size={16} className="text-muted-foreground" />
-            {t('personal_assistant.approval.title')}
-          </h3>
-          {source ? (
-            <p className="mb-1.5 flex flex-wrap items-baseline gap-x-1.5 break-all text-xs text-muted-foreground">
-              <span>{t('agent.toolPermission.source')}</span>
-              <span className="text-foreground">{source.agentName}</span>
-              <span aria-hidden="true">·</span>
-              <span>{source.workTitle}</span>
-            </p>
-          ) : null}
-          <div className="max-h-40 space-y-1.5 overflow-auto p-0.5">
-            <Preview approvalId={approvalId} preview={preview} onPreviewWork={onPreviewWork} />
-          </div>
-          <div className="mt-3 flex justify-end gap-2">
-            <Button variant="outline" disabled={!!pending} onClick={() => void respond(approvalId, false)}>
-              {t('agent.toolPermission.button.deny')}
-            </Button>
-            {preview.kind !== 'preview-unavailable' ? (
-              <Button disabled={!!pending} onClick={() => void respond(approvalId, true)}>
-                {t('personal_assistant.approval.accept')}
-              </Button>
-            ) : null}
-          </div>
-        </section>
+      {data.map((approval) => (
+        <ApprovalCard
+          key={approval.approvalId}
+          approval={approval}
+          pending={!!pending}
+          respond={respond}
+          onPreviewWork={onPreviewWork}
+        />
       ))}
     </div>
   )

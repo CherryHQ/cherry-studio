@@ -51,6 +51,8 @@ export interface AgentRuntimePrompt {
 export interface BuildAgentPromptOptions {
   workspacePath: string
   workspaceType?: AgentWorkspaceType
+  /** Verified coordinator roots keep their own base prompt. */
+  workspaceSystemPromptEnabled?: boolean
   agentDataPath: string
   agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'>
   /** Formats a model-facing call reference when the session can reach the tool. */
@@ -82,6 +84,7 @@ const promptBuilder = new PromptBuilder()
 export async function buildAgentPrompt({
   workspacePath,
   workspaceType,
+  workspaceSystemPromptEnabled,
   agentDataPath,
   agent,
   referenceTool,
@@ -125,7 +128,8 @@ export async function buildAgentPrompt({
     agent.name,
     // The call form differs per runtime (Pi spells the server `cherry_tools`), so name the tool the way
     // this session can reach it. Without a runtime reference the default spelling is kept.
-    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_TOOL_NAME) ?? '`config`') : undefined
+    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_TOOL_NAME) ?? '`config`') : undefined,
+    workspaceSystemPromptEnabled
   )
 
   const base: AgentPromptBase =

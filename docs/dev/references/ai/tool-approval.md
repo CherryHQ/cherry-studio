@@ -180,7 +180,7 @@ Runtimes reach the policy only through the `commandPolicy` barrel's `checkComman
 the command, its dialect (from the tool name), cwd, built-in role and the root's permission
 mode, and returns `deny`, `ask` (only in `auto`) or `allow`, the localized policy reason, card
 evidence and a `context` fingerprint. A runtime compares the fingerprint after a grant instead
-of re-deriving the policy inputs. The built-in Assistant's feedback-submission guard and the
+of re-deriving the policy inputs. The feedback-submission guard shared by Cherry Assistant and Personal Assistant and the
 dependency-install guard (`dependencyGuard.ts`) also use
 the barrel's `resolveInvocationCommands`, which returns every command and redirection an invocation
 runs (wrapped, substituted and nested-shell commands included) and whether any part stayed
@@ -324,10 +324,15 @@ instructions and selected files. A batch cannot request a new checkout.
 Main verifies each target when its item is admitted. Relinking a session
 invalidates its previous reference, including within a pending batch.
 
-For a current upload, the coordinator can pass its handle to `read_file`.
-This grants no directory access. When a tool needs approval and Main
-cannot present a verifiable preview, the call returns a blocking reason
-without displaying a denial-only card.
+The coordinator uses Cherry Assistant's built-in tool policies. For a current upload,
+`read_file` and `save_attachment` check the live attachment grant. The handle grants
+no directory access. Saving to the workspace follows the normal write approval policy.
+
+For a mounted Cherry tool that requires approval, the coordinator shows the call
+and its inputs. Creating an Agent or Assistant or updating another Agent also
+requires the standard configuration preview. Approval stays disabled until that
+preview succeeds. If Main cannot verify the operation, it blocks the call without
+offering a generic approval.
 
 Pi applies the worker's own tool policy. When a tool needs a decision,
 the original PA conversation shows the agent, work title and operation.

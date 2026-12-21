@@ -21,6 +21,8 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
+import { coordinatorModelKey } from '@data/services/coordinatorModel'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { prepareAgentConfigApproval, previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
@@ -227,6 +229,21 @@ describe('Agent create and configure tools', () => {
   })
 
   describe('create_agent', () => {
+    it('uses the current coordinator model for the approved creation if the default is no longer available', async () => {
+      const { mainSessionId } = personalAssistantService.ensureGlobal()
+      MockMainPreferenceServiceUtils.setPreferenceValue(coordinatorModelKey, OTHER_MODEL)
+      dbh.db.update(userModelTable).set({ isEnabled: false }).where(eq(userModelTable.id, DEFAULT_MODEL)).run()
+
+      const input = { name: 'Researcher', instructions: 'Review the supplied references.' }
+      const approvalId = pendingApproval('mcp__assistant__create_agent', input, mainSessionId)
+      expect(previewAgentConfigChange(approvalId).ok).toBe(true)
+      const { executionInput } = prepareAgentConfigApproval(approvalId, { approved: true })
+      const result = await callBuiltinTool(() => createAssistantServer(OTHER_MODEL), 'create_agent', executionInput!())
+
+      expect(result.isError).toBeFalsy()
+      expect(liveAgents().find((agent) => agent.name === 'Researcher')?.model).toBe(OTHER_MODEL)
+    })
+
     it('creates a Pi Durable Agent that carries every supplied field and shows up in the Agent list', async () => {
       const result = await callBuiltinTool(assistantServer, 'create_agent', {
         name: 'Reviewer',

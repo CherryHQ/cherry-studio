@@ -189,34 +189,32 @@ export async function prepareDurableDesktop(
           readSubmission: root.readSubmission
         }
       : undefined
-  const mcp = await createDurableMcp(
-    buildAgentMcpServers(
-      session,
-      agent,
-      mountedServers,
-      snapshot.mcpServerSnapshots,
-      snapshot.linkedChannel,
-      agentDataPath,
-      input.knowledgeBaseIds,
-      undefined,
-      input.modelId,
-      root?.contextId,
-      restricted
-    ),
-    {
-      reservedToolNames: coordinatorToolNames,
-      coordinator: durableRoot && {
-        root: durableRoot,
-        policy: toolPolicy,
-        coordinatorRoot: Boolean(getCoordinatorRootThreadId)
-      },
-      interactionContext: {
-        sessionId: session.id,
-        agentId: agent.id,
-        topicId: buildAgentSessionTopicId(session.id)
-      }
-    }
+  const servers = buildAgentMcpServers(
+    session,
+    agent,
+    mountedServers,
+    snapshot.mcpServerSnapshots,
+    snapshot.linkedChannel,
+    agentDataPath,
+    input.knowledgeBaseIds,
+    undefined,
+    input.modelId,
+    root?.contextId,
+    restricted
   )
+  const mcp = await createDurableMcp(servers, {
+    reservedToolNames: coordinatorToolNames,
+    coordinator: durableRoot && {
+      root: durableRoot,
+      policy: toolPolicy,
+      coordinatorRoot: Boolean(getCoordinatorRootThreadId)
+    },
+    interactionContext: {
+      sessionId: session.id,
+      agentId: agent.id,
+      topicId: buildAgentSessionTopicId(session.id)
+    }
+  })
   const shellEnv = mergePiShellExecutionEnv(env)
   const terminalTools = new TerminalTools(input.sessionId, cwd, shellEnv)
   let sandbox: DurableSandbox | undefined
@@ -267,6 +265,11 @@ export async function prepareDurableDesktop(
       managedScheduleInitialization: initializing,
       managedScheduleWake: waking,
       getExternalMcpApproval,
+      isBuiltinMcpTool(name: string) {
+        const meta = mcp.metadata.get(name)
+        const server = meta && servers[meta.serverName]
+        return !!server && server.id === undefined && mountedServers.has(server.name)
+      },
       additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
       autoApprovedTools: policies('auto'),
       approvalRequiredTools: policies('required'),

@@ -617,6 +617,22 @@ describe('AgentService', () => {
       expect(dbh.db.select().from(assistantProjectTable).get()).toMatchObject({ agentId, mainSessionId })
     })
 
+    it('rejects installation attachments for damaged, deleted, missing, and local Agents', async () => {
+      const damaged = createCoordinator('active')
+      dbh.db.update(agentTable).set({ configuration: {} }).where(eq(agentTable.id, damaged.agentId)).run()
+      const deleted = await insertAgent({ deletedAt: 10 })
+      const local = await insertAgent({ type: 'local' })
+      await insertMcpServer('mcp-install-target')
+
+      for (const id of [damaged.agentId, deleted.id, 'missing-agent']) {
+        expect(agentService.attachMcpServerForInstall(id, 'mcp-install-target')).toBe(false)
+      }
+      expect(captureError(() => agentService.attachMcpServerForInstall(local.id, 'mcp-install-target'))).toMatchObject({
+        code: ErrorCode.INVALID_OPERATION
+      })
+      expect(dbh.db.select().from(agentMcpServerTable).all()).toEqual([])
+    })
+
     it('rejects a project coordinator as a history import target', async () => {
       const { agentId } = createCoordinator('active')
       const ordinary = await insertAgent({ type: 'pi-durable' })

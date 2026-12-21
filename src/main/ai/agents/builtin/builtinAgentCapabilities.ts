@@ -50,8 +50,8 @@ export interface AgentCapabilities {
     toolsInChannelSessions?: readonly AssistantToolName[]
     /** Runtimes that mount them. */
     runtimes: readonly AgentType[]
-    /** Omit for full file tools, or restrict reads to verified inputs without mounting workspace mutations. */
-    files?: false | 'current-input'
+    /** Omit for full file tools. */
+    files?: false
     /** Mount the Doctor probe/write tools; only the doctor Agent is allowed to reach them. */
     doctor?: true
   }
@@ -65,13 +65,15 @@ const DEFAULT_CAPABILITIES: AgentCapabilities = {
   createResources: true
 }
 
+const ASSISTANT_CAPABILITIES = {
+  environment: 'open',
+  allKnowledgeBases: true,
+  createResources: false,
+  hostTools: { runtimes: AGENT_TYPES }
+} satisfies AgentCapabilities
+
 const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
-  [BUILTIN_AGENT_ROLE.ASSISTANT]: {
-    environment: 'open',
-    allKnowledgeBases: true,
-    createResources: false,
-    hostTools: { runtimes: AGENT_TYPES }
-  },
+  [BUILTIN_AGENT_ROLE.ASSISTANT]: ASSISTANT_CAPABILITIES,
   [BUILTIN_AGENT_ROLE.SUPPORT]: {
     environment: 'sealed',
     allKnowledgeBases: false,
@@ -101,11 +103,8 @@ const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
     }
   },
   [BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT]: {
-    environment: 'sealed',
-    allKnowledgeBases: false,
-    createResources: false,
-    genUi: false,
-    hostTools: { runtimes: ['pi-durable'], tools: ['product_info'], files: 'current-input' }
+    ...ASSISTANT_CAPABILITIES,
+    hostTools: { ...ASSISTANT_CAPABILITIES.hostTools, runtimes: ['pi-durable'] }
   }
 }
 

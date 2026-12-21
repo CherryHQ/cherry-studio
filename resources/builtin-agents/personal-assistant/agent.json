@@ -7,6 +7,5 @@
     "bootstrap_completed": true,
     "builtin_role": "personal-assistant",
     "env_vars": {}
-  },
-  "skills": []
+  }
 }

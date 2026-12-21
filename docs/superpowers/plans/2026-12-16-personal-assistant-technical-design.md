@@ -1099,7 +1099,7 @@ stateDiagram-v2
 
 ### 已确认的产品与架构规则
 
-**独立身份，共用能力。** 全局总管和项目总管各自绑定固定主会话，使用 [Pi Durable](../../../src/main/ai/runtime/piDurable/durablePrompt.ts#L59)。设计上复用 Cherry Assistant 的通用工具、权限策略和审批组件，额外配置协调指令、协调工具与入口路由。现有[内置角色配置](../../../src/main/ai/agents/builtin/builtinAgentCapabilities.ts#L68)尚有差异，不能据此假设总管已挂载小助手的全部工具。新建 Worker [默认使用 Cherry Assistant](../../../src/main/ai/agentSession/coordinatorDispatch.ts#L376)，已有会话沿用自己的 Agent 与运行时。
+**独立身份，共用能力。** 全局总管和项目总管各自绑定固定主会话，使用 [Pi Durable](../../../src/main/ai/runtime/piDurable/durablePrompt.ts#L59)。总管与 Cherry Assistant 复用[通用能力定义](../../../src/main/ai/agents/builtin/builtinAgentCapabilities.ts#L68)、内置技能、工具权限策略和审批组件。总管额外装配协调指令、协调工具和入口路由。项目指令按 Pi 规则加载，已绑定的总管根会话不使用工作区 `system.md` 替换基础提示。总管保留自己的权限模式、技能选择和 MCP 绑定。创建或修改智能体时复用已有配置预览，附件读取和保存只接受当前有效的材料授权。新建 Worker [默认使用 Cherry Assistant](../../../src/main/ai/agentSession/coordinatorDispatch.ts#L376)，已有会话沿用自己的 Agent 与运行时。
 
 **用户委托一次，内部可以分工多次。只有一个具体动作需要用户做决定时，才在负责这次交办的主界面询问。** 总管判断做什么、怎么分、什么时候汇报。Main 和 Pi Durable 负责确定性路由、授权校验、执行和恢复。
 
