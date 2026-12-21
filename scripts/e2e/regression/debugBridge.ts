@@ -289,8 +289,8 @@ export interface OwnedTrayMenuItem {
 export interface ComputerUsePermissionProbe {
   /** Permission queries answered by the owned ComputerUseService since instrumentation began. */
   queries: number
-  /** Permission requests received by the owned ComputerUseService since instrumentation began. */
-  requests: string[]
+  /** Permission IDs for each request received by the owned ComputerUseService since instrumentation began. */
+  requests: string[][]
 }
 
 /**
@@ -333,10 +333,10 @@ export async function instrumentOwnedComputerUsePermissions(
         if (failQuery) throw new Error('Regression injected permission helper failure')
         return state.getPermissionStatus.original.apply(this, args)
       }
-      service.requestPermissions = function (...args) {
-        state.requests.push(args.map(String))
+      service.requestPermissions = function (ids) {
+        state.requests.push([...ids])
         if (failRequest) return Promise.reject(new Error('Regression injected permission helper failure'))
-        return state.requestPermissions.original.apply(this, args)
+        return state.requestPermissions.original.call(this, ids)
       }
       return true
     })()`

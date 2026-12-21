@@ -256,11 +256,11 @@ export async function computerUsePermissions(app: RegressionApp, mainWindow: Pag
     if (statusData) await expectPermissionRows(statusData)
     const guided = statusData?.permissions.filter(offersRequest) ?? []
     if (statusData && guided.length > 0) {
-      const beforeRequest = (await readOwnedComputerUsePermissionProbe(app.record)).requests.length
+      const beforeRequest = (await readOwnedComputerUsePermissionProbe(app.record)).requests
       await guide(permissionLabel(guided[0])).click()
       await expect
-        .poll(async () => (await readOwnedComputerUsePermissionProbe(app.record)).requests.length)
-        .toBe(beforeRequest + 1)
+        .poll(async () => (await readOwnedComputerUsePermissionProbe(app.record)).requests)
+        .toEqual([...beforeRequest, [guided[0].id]])
       await expect(alerts()).toHaveText([en['settings.computerUse.error']])
       await expectPermissionRows(statusData)
       await screenshot('MP-140 guide button reports a failed request')
@@ -277,7 +277,7 @@ export async function computerUsePermissions(app: RegressionApp, mainWindow: Pag
     }
     await restore()
 
-    // Step 4: desktop control on, kept across a full restart, then off without errors.
+    // Step 4: both desktop control settings survive a full restart.
     if (!(await controlSwitch().isChecked())) await controlSwitch().click()
     await expect(controlSwitch()).toBeChecked()
     await expect(controlSwitch()).toBeEnabled()
@@ -314,6 +314,14 @@ export async function computerUsePermissions(app: RegressionApp, mainWindow: Pag
     expect(await listControls()).toEqual([])
     await screenshot('MP-140 desktop control turned off')
     await inspectTray('MP-140 tray menu after desktop control is off')
+
+    page = await app.restart()
+    watchErrors(page)
+    await openSettingsSection(page, en['settings.computerUse.title'])
+    await expectPageIntact()
+    await expect(controlSwitch()).not.toBeChecked()
+    expect(await readControl(), 'the non-default setting survives restart').toBe(false)
+    await screenshot('MP-140 desktop control stays off after restart')
 
     expect(errors, 'permission checks and the control switch must not cause renderer exceptions').toEqual([])
   } finally {

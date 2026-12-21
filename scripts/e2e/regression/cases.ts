@@ -822,7 +822,7 @@ export const REGRESSION_CASES = [
     title: 'Create an Agent with a work directory that persists across restart',
     tasks: ['agents', 'daily-1220', 'daily-20261220'],
     phase: 'agentRuntimes',
-    capabilities: []
+    capabilities: ['systemFilePicker']
   },
   {
     id: 'MP-140',

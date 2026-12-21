@@ -148,7 +148,6 @@ export async function agentMemoryRecall(app: RegressionApp, page: Page, testInfo
   const dialogNamed = (name: string) => page.getByRole('dialog', { name, exact: true })
   /** Opens the Agent edit dialog from its list group, as a user does. */
   const openAgentEditor = async (name: string): Promise<Locator> => {
-    await selectAgent(page, name)
     const entry = view
       .locator('div[class~="group/resource-list-group"]')
       .filter({ has: page.getByRole('button', { name, exact: true }) })
@@ -171,7 +170,6 @@ export async function agentMemoryRecall(app: RegressionApp, page: Page, testInfo
     await expect(memory.getByRole('region', { name: 'Agent Memory', exact: true })).toBeVisible()
     return memory
   }
-  const openMemoryPage = async (name: string) => openMemoryFrom(await openAgentEditor(name))
   /** Waits for the chat request whose last user message carries `marker`; other requests stay unanswered. */
   const requestFor = async (marker: string, timeoutMs: number): Promise<MockChatRequest> => {
     const deadline = Date.now() + timeoutMs
@@ -250,6 +248,7 @@ export async function agentMemoryRecall(app: RegressionApp, page: Page, testInfo
     const memoryDir = join(agent.appDataPath, 'Data', 'Agents', agent.id, 'memory')
 
     // Step 1: the Memory page lists the four memory files; nothing is remembered yet.
+    await selectAgent(page, agentName)
     const settings = await openAgentEditor(agentName)
     const memory = await openMemoryFrom(settings)
     const list = memory.getByRole('region', { name: 'Agent Memory', exact: true })
@@ -287,6 +286,14 @@ export async function agentMemoryRecall(app: RegressionApp, page: Page, testInfo
     request = await requestFor(rememberMarker, 60_000)
     expect(toolResults(request)['mp57-search'], 'tool_search must surface the memory tool').toContain(MEMORY_TOOL)
     expect(offeredTools(request), 'tool_search must load the memory tool for the next call').toContain(MEMORY_TOOL)
+
+    // Load the Memory snapshot before allowing the model to change it.
+    const memoryAfter = await openMemoryFrom(await openAgentEditor(agentName))
+    const listAfter = memoryAfter.getByRole('region', { name: 'Agent Memory', exact: true })
+    const factButton = listAfter.getByRole('button', { name: /^Durable knowledge$/ })
+    const factPage = dialogNamed('Durable knowledge')
+    await expect(factButton).toBeEnabled()
+
     request.completeToolCall({
       id: 'mp57-update',
       name: MEMORY_TOOL,
@@ -302,18 +309,17 @@ export async function agentMemoryRecall(app: RegressionApp, page: Page, testInfo
     request = await requestFor(rememberMarker, 60_000)
     expect(toolResults(request)['mp57-append']).toMatch(/^Journal entry added at /)
     request.complete(`记住了：你的项目叫 ${PROJECT}（${rememberReplyMarker}）。`)
-    await expect(view.getByText(rememberReplyMarker)).toBeVisible({ timeout: 60_000 })
-    await screenshot('MP-57 reply after the memory tool wrote FACT.md and the journal')
 
     // Step 3: the conversation content is in the memory files, on disk and on the refreshed Memory page.
     expect(await readFile(join(memoryDir, 'FACT.md'), 'utf8')).toBe(factContent)
     const [journalLine] = (await readFile(join(memoryDir, 'JOURNAL.jsonl'), 'utf8')).trim().split('\n')
     expect(JSON.parse(journalLine!)).toMatchObject({ ts: expect.any(String), tags: ['project'], text: journalText })
-    const memoryAfter = await openMemoryPage(agentName)
-    const listAfter = memoryAfter.getByRole('region', { name: 'Agent Memory', exact: true })
+    await factButton.click()
+    await expect(factPage, 'the open Memory snapshot still predates the tool write').toContainText('File not found.')
+    await factPage.getByRole('button', { name: 'Back', exact: true }).click()
+    await expect(memoryAfter).toBeVisible()
     await listAfter.getByRole('button', { name: 'Refresh', exact: true }).click()
-    await listAfter.getByRole('button', { name: /^Durable knowledge$/ }).click()
-    const factPage = dialogNamed('Durable knowledge')
+    await factButton.click()
     await expect(factPage).toContainText(`The user's project is named ${PROJECT}.`)
     await screenshot('MP-57 Memory page shows the fact written by the Agent')
     await factPage.getByRole('button', { name: 'Back', exact: true }).click()
@@ -324,6 +330,8 @@ export async function agentMemoryRecall(app: RegressionApp, page: Page, testInfo
     await expect(journalPage.getByText(JOURNAL_READONLY, { exact: true })).toBeVisible()
     await journalPage.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(journalPage).toBeHidden()
+    await expect(view.getByText(rememberReplyMarker)).toBeVisible({ timeout: 60_000 })
+    await screenshot('MP-57 reply after the memory tool wrote FACT.md and the journal')
 
     // Step 4: a new session gets the project name from the memory files, not from the earlier conversation.
     await startNewAgentTask(page, agentName)

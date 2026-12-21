@@ -13,6 +13,7 @@ import {
 } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity, LatestAgentSessionResponse } from '@shared/data/api/schemas/agentSessions'
+import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
@@ -32,8 +33,8 @@ const STOP_LABEL = 'Stop task'
 const SLEEPER_LIFETIME_MS = 300_000
 /** Stays alive until the runtime stops its background task; the exit file separates a natural exit from a kill. */
 const SLEEPER_SOURCE = `import { writeFileSync } from 'node:fs'
-const [marker, pidFile, exitFile] = process.argv.slice(2)
-writeFileSync(pidFile, String(process.pid))
+const [marker, startFile, exitFile] = process.argv.slice(2)
+writeFileSync(startFile, JSON.stringify({ pid: process.pid, startedAt: performance.timeOrigin }))
 setTimeout(() => writeFileSync(exitFile, marker), ${SLEEPER_LIFETIME_MS})
 `
 
@@ -45,11 +46,16 @@ interface OwnedProcess {
 
 interface LaunchedTask {
   marker: string
-  pidFile: string
+  startFile: string
   exitFile: string
   command: string
   toolCallsBefore: number
   timeline: { sentAt: number; registeredAt: number; stoppableAt?: number; clickedAt?: number }
+}
+
+interface SleeperStart {
+  pid: number
+  startedAt: number
 }
 
 interface ToastEntry {
@@ -131,14 +137,19 @@ function countToolCalls(items: AgentSessionMessageEntity[]): number {
   )
 }
 
-/** The PID the sleeper wrote; 0 while it has not started (or never started). */
-async function sleeperPid(task: Pick<LaunchedTask, 'pidFile'>): Promise<number> {
+async function readSleeperStart(task: LaunchedTask): Promise<SleeperStart | undefined> {
   try {
-    const pid = Number(await readFile(task.pidFile, 'utf8'))
-    return Number.isInteger(pid) && pid > 0 ? pid : 0
+    const start = JSON.parse(await readFile(task.startFile, 'utf8')) as SleeperStart
+    const valid =
+      Number.isInteger(start.pid) && start.pid > 0 && Number.isFinite(start.startedAt) && start.startedAt > 0
+    return valid ? start : undefined
   } catch {
-    return 0
+    return undefined
   }
+}
+
+async function sleeperPid(task: LaunchedTask): Promise<number> {
+  return (await readSleeperStart(task))?.pid ?? 0
 }
 
 export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -161,6 +172,7 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
     throw new Error('Case files must stay inside the owned workspace')
   const shellPath = (path: string) => path.replace(/\\/g, '/')
   const launched: LaunchedTask[] = []
+  let workspaceId: string | undefined
   const previousNaming = await page.evaluate(() => window.api.preference.get('topic.naming.enabled'))
 
   // Toasts are transient, so a MutationObserver records every one. createAgent reloads the page, which destroys the
@@ -191,10 +203,12 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
     // in CI), and this unsigned dev build cannot sign that request, which would toast an unrelated error alert.
     await page.evaluate(() => window.api.preference.set('topic.naming.enabled', false))
     await writeFile(sleeperPath, SLEEPER_SOURCE)
-    await page.evaluate(({ path, name }) => window.api.ipcApi.request('ai.agent.workspace.register', { path, name }), {
-      path: app.paths.workspace,
-      name: app.workspaceName
-    })
+    const workspace = (await page.evaluate(
+      ({ path, name }) => window.api.ipcApi.request('ai.agent.workspace.register', { path, name }),
+      { path: app.paths.workspace, name: app.workspaceName }
+    )) as IpcResult<AgentWorkspaceEntity>
+    if (!workspace.ok) throw new Error(`Cannot register case workspace: ${workspace.error.message}`)
+    workspaceId = workspace.data.id
 
     // Mock model decision; the real Claude Agent runtime owns the background shell and its cleanup.
     const providerId = await ensureCustomChatProvider(app, page)
@@ -305,13 +319,13 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
       const marker = `MP56-${randomUUID().slice(0, 8)}`
       const task: LaunchedTask = {
         marker,
-        pidFile: join(app.paths.workspace, `${marker}.pid`),
+        startFile: join(app.paths.workspace, `${marker}.started.json`),
         exitFile: join(app.paths.workspace, `${marker}.exited`),
         command: '',
         toolCallsBefore: await toolCallCount(),
         timeline: { sentAt: 0, registeredAt: 0 }
       }
-      task.command = `node "${shellPath(sleeperPath)}" ${marker} "${shellPath(task.pidFile)}" "${shellPath(task.exitFile)}"`
+      task.command = `node "${shellPath(sleeperPath)}" ${marker} "${shellPath(task.startFile)}" "${shellPath(task.exitFile)}"`
       launched.push(task)
       await composer.fill(
         `Use the Bash tool exactly once to run this exact command in the background: \`${task.command}\` with the description ${marker}. Do not wait for it, poll it, or stop it. After the tool result reply with MP56_LAUNCHED.`
@@ -402,20 +416,31 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
 
     // Step 5: stop as soon as the task is stoppable, right after the background process started.
     const quick = await launch(true)
+    const quickStop = stopButtonFor(quick.marker)
+    const clickMark = `${quick.marker}-stop-click`
+    await quickStop.evaluate((button, mark) => {
+      button.addEventListener('click', () => performance.mark(mark), { capture: true, once: true })
+    }, clickMark)
     await expect.poll(() => sleeperPid(quick), { timeout: 10_000, intervals: [50] }).toBeGreaterThan(0)
-    const processStartedAt = Date.now()
-    expect(isAlive(await sleeperPid(quick))).toBe(true)
-    await stopButtonFor(quick.marker).click()
-    quick.timeline.clickedAt = Date.now()
+    const start = await readSleeperStart(quick)
+    if (!start) throw new Error('Quick-stop sleeper did not record its start')
+    expect(isAlive(start.pid)).toBe(true)
+    await quickStop.click()
+    quick.timeline.clickedAt = await page.evaluate((mark) => {
+      const click = performance.getEntriesByName(mark, 'mark')[0]
+      if (!click) throw new Error('Quick-stop button did not receive the click')
+      performance.clearMarks(mark)
+      return performance.timeOrigin + click.startTime
+    }, clickMark)
+    const elapsed = quick.timeline.clickedAt - start.startedAt
     await attachJson('quick stop timeline', {
       ...quick.timeline,
-      processStartedAt,
+      processStartedAt: start.startedAt,
+      elapsedMs: elapsed,
       launchTurnStillRunning: await pause.isVisible()
     })
-    expect(
-      quick.timeline.clickedAt - processStartedAt,
-      'Stop task is issued within a second of the background process starting'
-    ).toBeLessThan(1_000)
+    expect(elapsed, 'Stop task is issued after the background process starts').toBeGreaterThanOrEqual(0)
+    expect(elapsed, 'Stop task is issued within a second of the background process starting').toBeLessThan(1_000)
     await verifyStopped(quick, 'Stop task right after launch')
     await processEvidence('background process after the quick stop')
 
@@ -546,6 +571,23 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
       }, agentName)
       .catch((error: unknown) => [String(error)])
     cleanupErrors.unshift(...namingErrors)
+    if (workspaceId) {
+      const workspaceErrors = await page
+        .evaluate(async (workspaceId) => {
+          const deleted = (await window.api.ipcApi.request('ai.agent.workspace.delete', { workspaceId })) as IpcResult<{
+            deletedIds: string[]
+          }>
+          if (!deleted.ok) return [`Cannot delete case workspace ${workspaceId}: ${deleted.error.message}`]
+          const remaining = await window.api.dataApi.request({
+            id: 'mp56-verify-workspace-cleanup',
+            method: 'GET',
+            path: `/agent-workspaces/${workspaceId}`
+          })
+          return remaining.status === 404 ? [] : [`Case workspace ${workspaceId} was not confirmed deleted`]
+        }, workspaceId)
+        .catch((error: unknown) => [`Cannot clean up case workspace: ${String(error)}`])
+      cleanupErrors.push(...workspaceErrors)
+    }
     // Deleting the agent closes its runtime; anything still carrying a case marker is an orphan.
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 3_000))
     for (const task of launched) {
@@ -555,9 +597,9 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
       }
       const pid = await sleeperPid(task)
       if (pid > 0 && !(await waitForExit(pid, 10_000))) cleanupErrors.push(`Sleeper ${pid} survived cleanup`)
-      for (const file of [task.pidFile, task.exitFile]) await rm(file, { force: true }).catch(() => undefined)
+      for (const file of [task.startFile, task.exitFile]) await rm(file, { force: true }).catch(() => undefined)
     }
     await rm(sleeperPath, { force: true }).catch(() => undefined)
-    expect(cleanupErrors, 'cleanup leaves no case agents, sessions, or processes').toEqual([])
+    expect(cleanupErrors, 'cleanup leaves no case agents, sessions, workspace registration, or processes').toEqual([])
   }
 }

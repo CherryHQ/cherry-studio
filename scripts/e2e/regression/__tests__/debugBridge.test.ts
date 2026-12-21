@@ -298,8 +298,8 @@ describe('owned application debug bridge', () => {
         return { platform: this.platform, permissions: request ? [{ id: request }] : [] }
       }
 
-      async requestPermissions(request: string) {
-        return `requested:${request}@${this.platform}`
+      async requestPermissions(ids: [string, ...string[]]) {
+        return `requested:${ids.join(',')}@${this.platform}`
       }
     }
     const computerUse = new ComputerUseService()
@@ -360,10 +360,13 @@ describe('owned application debug bridge', () => {
       permissions: [{ id: 'Accessibility' }]
     })
     expect(await computerUse.getPermissionStatus()).toEqual({ platform: 'darwin', permissions: [] })
-    expect(await computerUse.requestPermissions('ScreenRecording')).toBe('requested:ScreenRecording@darwin')
+    expect(await computerUse.requestPermissions(['screenRecording', 'accessibility'])).toBe(
+      'requested:screenRecording,accessibility@darwin'
+    )
+    expect(await computerUse.requestPermissions(['accessibility'])).toBe('requested:accessibility@darwin')
     expect(await readOwnedComputerUsePermissionProbe(record)).toEqual({
       queries: 2,
-      requests: [['ScreenRecording']]
+      requests: [['screenRecording', 'accessibility'], ['accessibility']]
     })
     await restoreOwnedComputerUsePermissions(record)
     expect(Object.prototype.hasOwnProperty.call(computerUse, 'getPermissionStatus')).toBe(false)
@@ -376,8 +379,8 @@ describe('owned application debug bridge', () => {
     await instrumentOwnedComputerUsePermissions(record, 'fail-query')
     await expect(computerUse.getPermissionStatus()).rejects.toThrow('Regression injected permission helper failure')
     expect(await readOwnedComputerUsePermissionProbe(record)).toEqual({ queries: 1, requests: [] })
-    expect(await computerUse.requestPermissions('Accessibility')).toBe('requested:Accessibility@darwin')
-    expect(await readOwnedComputerUsePermissionProbe(record)).toEqual({ queries: 1, requests: [['Accessibility']] })
+    expect(await computerUse.requestPermissions(['accessibility'])).toBe('requested:accessibility@darwin')
+    expect(await readOwnedComputerUsePermissionProbe(record)).toEqual({ queries: 1, requests: [['accessibility']] })
     await restoreOwnedComputerUsePermissions(record)
     await expect(computerUse.getPermissionStatus()).resolves.toEqual({
       platform: 'darwin',
@@ -388,13 +391,13 @@ describe('owned application debug bridge', () => {
   it('rejects Computer Use permission requests in fail-request mode while queries still pass through', async () => {
     const { computerUse, record } = ownedServices(true)
     await instrumentOwnedComputerUsePermissions(record, 'fail-request')
-    await expect(computerUse.requestPermissions('ScreenRecording')).rejects.toThrow(
+    await expect(computerUse.requestPermissions(['screenRecording'])).rejects.toThrow(
       'Regression injected permission helper failure'
     )
     expect(await computerUse.getPermissionStatus()).toEqual({ platform: 'darwin', permissions: [] })
     expect(await readOwnedComputerUsePermissionProbe(record)).toEqual({
       queries: 1,
-      requests: [['ScreenRecording']]
+      requests: [['screenRecording']]
     })
   })
 
