@@ -17,7 +17,13 @@ import type * as AgentTools from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BrowserSessionService } from '@main/features/browser'
 import type * as FileUtils from '@main/utils/file'
 
-import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL, SHELL_PLAN_DENIAL } from '../guardRules'
+import {
+  CROSS_SESSION_DELEGATION_HEADLESS_DENIAL,
+  GLOBAL_INSTALL_PLAN_DENIAL,
+  GLOBAL_INSTALL_UNATTENDED_DENIAL,
+  HEADLESS_INTERACTIVE_TOOL_DENIAL,
+  SHELL_PLAN_DENIAL
+} from '../guardRules'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SandboxSettings from '../sandboxSettings'
 
@@ -107,6 +113,7 @@ vi.mock('@data/services/AgentChannelService', () => ({
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: {
     list: vi.fn(() => ({ items: [] })),
+    getById: mocks.findByIdOrName,
     findByIdOrName: mocks.findByIdOrName
   }
 }))
@@ -2744,6 +2751,73 @@ describe('buildClaudeCodeSessionSettings', () => {
     // The injected cherry-tools/agent-memory servers are always pre-approved via the allowlist.
   })
 
+  it('uses current MCP access for a warm hook, a pending card and the final grant', async () => {
+    const name = 'mcp__docs__lookup'
+    const agent = { ...mocks.getAgent(), mcps: ['docs'], configuration: { permission_mode: 'default' } }
+    mocks.getAgent.mockReturnValue(agent)
+    const actual = await vi.importActual<typeof AgentTools>('@main/ai/tools/adapters/claudeCode/agentTools')
+    mocks.createToolPolicySnapshot.mockImplementation(actual.createClaudeAgentToolPolicySnapshot)
+    const server = { id: 'docs', name: 'docs', isActive: true, disabledAutoApproveTools: [] as string[] }
+    mocks.findByIdOrName.mockReturnValue(server)
+    mocks.listMcpTools.mockReturnValue([{ id: name, name: 'lookup', serverId: 'docs' }])
+    const settings = await buildClaudeCodeSessionSettings(
+      {
+        id: 'live-mcp',
+        agentId: 'agent-1',
+        workspace: { type: 'user', path: '/workspace/project' }
+      } as never,
+      {} as never
+    )
+    settings.approvalEmitter!.emit = vi.fn()
+    const hook = () =>
+      Promise.all(
+        settings.hooks!.PreToolUse![0].hooks.map((run) =>
+          run(
+            {
+              hook_event_name: 'PreToolUse',
+              tool_name: name,
+              tool_input: {}
+            } as never,
+            'lookup',
+            {} as never
+          )
+        )
+      )
+    const run = () =>
+      settings.canUseTool!(
+        name,
+        {},
+        {
+          toolUseID: 'lookup',
+          requestId: 'lookup-request',
+          signal: new AbortController().signal,
+          matchedAskRule: undefined
+        }
+      )
+    await expect(hook()).resolves.toContainEqual(
+      expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'ask' }) })
+    )
+    const first = run()
+    await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalled())
+    mocks.approvalRegister.mock.lastCall![0].resolve({ approved: true })
+    await expect(first).resolves.toMatchObject({ behavior: 'allow' })
+    mocks.approvalRegister.mockClear()
+    server.disabledAutoApproveTools = ['lookup']
+    await expect(hook()).resolves.toContainEqual(
+      expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'ask' }) })
+    )
+    const pending = run()
+    await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalled())
+    const card = mocks.approvalRegister.mock.lastCall![0]
+    expect(await card.reevaluate()).toBeUndefined()
+    server.isActive = false
+    card.resolve({ approved: true })
+    await expect(pending).resolves.toMatchObject({ behavior: 'deny' })
+    await expect(hook()).resolves.toContainEqual(
+      expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'deny' }) })
+    )
+  })
+
   it('does not auto-approve disabled MCP tools', async () => {
     const disabledTools = ['mcp__cherry-tools__web_fetch', 'mcp__agent-memory__memory']
     mocks.getAgent.mockReturnValue({
@@ -2807,14 +2881,26 @@ describe('buildClaudeCodeSessionSettings', () => {
       workspace: { type: 'user', path: '/workspace/project' }
     }
 
+    mocks.findByIdOrName.mockReturnValue({ id: 'docs', name: 'docs', isActive: true })
     mocks.createToolPolicySnapshot.mockResolvedValueOnce({
-      resolve: vi.fn((name: string) => (name === 'mcp__docs__lookup' ? { approval: 'prompt' } : undefined)),
+      resolve: vi.fn((name: string) =>
+        name === 'mcp__docs__lookup'
+          ? { id: name, origin: 'mcp', name: 'lookup', sourceId: 'docs', approval: 'prompt' }
+          : undefined
+      ),
       isDisabled: vi.fn(() => false),
       getPermissionMode: vi.fn(() => 'default'),
       update: vi.fn(),
       setPermissionMode: vi.fn()
     })
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
+    const guard = settings.hooks!.PreToolUse![0].hooks.find((hook) => hook.name === 'toolGuardHook')!
+    const result = await guard(
+      { hook_event_name: 'PreToolUse', tool_name: 'mcp__docs__lookup', tool_input: {} } as never,
+      'headless-tool',
+      {} as never
+    )
+    expect(result).not.toHaveProperty('hookSpecificOutput.permissionDecision')
     const options = { signal: new AbortController().signal, toolUseID: 'headless-tool' }
     await expect(settings.canUseTool?.('mcp__docs__lookup', {}, options as never)).resolves.toMatchObject({
       behavior: 'allow'
@@ -2881,9 +2967,23 @@ describe('buildClaudeCodeSessionSettings', () => {
     for (const toolName of liftable) {
       await expect(decide(toolName)).resolves.toEqual({ behavior: 'allow', updatedInput: {} })
     }
-    // The delegation ceiling and tools whose whole function is a user-authored answer still deny.
-    for (const toolName of [...DELEGATION_RUNTIME_NAMES, 'AskUserQuestion', 'EnterPlanMode']) {
-      await expect(decide(toolName)).resolves.toMatchObject({ behavior: 'deny' })
+    // The delegation ceiling gets the delivery-aware denial; non-delegation tools keep the generic wording.
+    for (const toolName of DELEGATION_RUNTIME_NAMES) {
+      await expect(decide(toolName)).resolves.toEqual({
+        behavior: 'deny',
+        message: CROSS_SESSION_DELEGATION_HEADLESS_DENIAL
+      })
+    }
+    const nonBypassableNonDelegation = listBuiltinToolPolicies({
+      approval: 'required',
+      bypassApproval: 'enforce',
+      mountedServers: NON_HOST_MCP_SERVERS
+    }).map(toMcpRuntimeName)
+    for (const toolName of [...nonBypassableNonDelegation, 'AskUserQuestion', 'EnterPlanMode']) {
+      await expect(decide(toolName)).resolves.toEqual({
+        behavior: 'deny',
+        message: HEADLESS_INTERACTIVE_TOOL_DENIAL
+      })
     }
   })
 

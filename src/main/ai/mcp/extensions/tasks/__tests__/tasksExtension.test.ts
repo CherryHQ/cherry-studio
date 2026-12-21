@@ -2,15 +2,13 @@ import {
   Client,
   CLIENT_CAPABILITIES_META_KEY,
   InMemoryTransport,
-  ProtocolError,
   ProtocolErrorCode
 } from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
-import { MCP_HEADER_MISMATCH_ERROR_CODE } from '../../mcpParamHeaders'
 import {
   InMemoryTaskStore,
   MIN_TASK_POLL_INTERVAL_MS,
@@ -55,7 +53,7 @@ describe('2026-07-28 Tasks extension', () => {
           outputSchema: z.object({ summary: z.string() })
         },
         async ({ mode }, ctx) => {
-          const { result, handle } = serverTasks.createTask(ctx, {
+          const { result, handle } = await serverTasks.createTask(ctx, {
             ttlMs: 30_000,
             pollIntervalMs: 1_000,
             statusMessage: 'Queued'
@@ -63,39 +61,36 @@ describe('2026-07-28 Tasks extension', () => {
           void (async () => {
             try {
               if (mode === 'complete') {
-                handle.updateProgress('Rendering')
-                handle.complete({
+                await handle.status('Rendering')
+                void handle.complete({
                   content: [{ type: 'text', text: 'Done' }],
                   structuredContent: { summary: 'ok' }
                 })
                 return
               }
               if (mode === 'input') {
-                const answers = await handle.requestInput(
-                  {
-                    confirm: {
-                      method: 'elicitation/create',
-                      params: {
-                        mode: 'form',
-                        message: 'Approve export?',
-                        requestedSchema: {
-                          type: 'object',
-                          properties: { approved: { type: 'boolean' } },
-                          required: ['approved']
-                        }
+                const answers = await handle.requireInput({
+                  confirm: {
+                    method: 'elicitation/create',
+                    params: {
+                      mode: 'form',
+                      message: 'Approve export?',
+                      requestedSchema: {
+                        type: 'object',
+                        properties: { approved: { type: 'boolean' } },
+                        required: ['approved']
                       }
                     }
-                  },
-                  'Waiting for approval'
-                )
-                handle.complete({
+                  }
+                })
+                void handle.complete({
                   content: [{ type: 'text', text: `Approved: ${JSON.stringify(answers)}` }],
                   structuredContent: { summary: 'approved' }
                 })
                 return
               }
               if (mode === 'fail') {
-                handle.fail({ code: ProtocolErrorCode.InternalError, message: 'Render crashed' }, 'Failed')
+                void handle.fail({ code: ProtocolErrorCode.InternalError, message: 'Render crashed' })
                 return
               }
               await new Promise<void>((resolve) => {
@@ -105,7 +100,7 @@ describe('2026-07-28 Tasks extension', () => {
               // Cancellation rejects pending input waits cleanly.
             }
           })()
-          return result as never
+          return result
         }
       )
       options?.setupExtraTools?.(server, serverTasks)
@@ -116,6 +111,7 @@ describe('2026-07-28 Tasks extension', () => {
     const client = new Client(
       { name: 'tasks-test-client', version: '1.0.0' },
       {
+        capabilities: { elicitation: { form: {} } },
         versionNegotiation: { mode: { pin: '2026-07-28' } },
         ...(options?.withClientExtension === false ? {} : { extensions: [clientTasks] })
       }
@@ -136,11 +132,82 @@ describe('2026-07-28 Tasks extension', () => {
     expect(normalizePollIntervalMs(2_500)).toBe(2_500)
   })
 
+  function createSteppingStore() {
+    let now = 0
+    return new InMemoryTaskStore({ now: () => (now += 1_000) })
+  }
+
+  it.each(['Rendering report', undefined])('matches the stored task for initial message %s', async (statusMessage) => {
+    const { clientTasks, store } = await setupPair({
+      store: createSteppingStore(),
+      setupExtraTools: (server, serverTasks) => {
+        server.registerTool('report', { inputSchema: z.object({}) }, async (_args, ctx) =>
+          serverTasks.runAsTaskIfSupported(
+            ctx,
+            { ttlMs: 30_000, pollIntervalMs: 1_000, statusMessage },
+            async (handle) => {
+              await new Promise<void>((resolve) => handle!.signal.addEventListener('abort', () => resolve()))
+              return { content: [] }
+            }
+          )
+        )
+      }
+    })
+
+    const outcome = await clientTasks.callTool({ name: 'report', arguments: {} })
+    if (outcome.kind !== 'task') throw new Error('Expected task outcome')
+    const { task } = outcome
+    const detailed = await clientTasks.getTask(task.taskId)
+    const stored = await store.get(task.taskId)
+    expect(task).toMatchObject({
+      resultType: 'task',
+      taskId: detailed.taskId,
+      status: 'working',
+      createdAt: detailed.createdAt,
+      ttlMs: 30_000,
+      pollIntervalMs: 1_000
+    })
+    expect(task.statusMessage).toBe(statusMessage)
+    expect(task.statusMessage).toBe(detailed.statusMessage)
+    expect(task.lastUpdatedAt).toBe(detailed.lastUpdatedAt)
+    expect(task.lastUpdatedAt).toBe(stored?.lastUpdatedAt)
+    if (statusMessage === undefined) {
+      expect(task).not.toHaveProperty('statusMessage')
+      expect(task.lastUpdatedAt).toBe(task.createdAt)
+    } else {
+      expect(task.lastUpdatedAt).not.toBe(task.createdAt)
+    }
+  })
+
+  it('returns the updated receipt for a task bound to an OAuth subject', async () => {
+    const { clientTasks, store } = await setupPair({
+      store: createSteppingStore(),
+      setupExtraTools: (server, serverTasks) => {
+        server.registerTool('private_report', { inputSchema: z.object({}) }, async (_args, ctx) => {
+          const authInfo = { token: 't', clientId: 'c1', scopes: [], extra: { sub: 'u1' } }
+          const { result } = await serverTasks.createTask(
+            { ...ctx, http: { authInfo } },
+            { statusMessage: 'Rendering report' }
+          )
+          return result
+        })
+      }
+    })
+    const outcome = await clientTasks.callTool({ name: 'private_report', arguments: {} })
+    if (outcome.kind !== 'task') throw new Error('Expected task outcome')
+    const { task: result } = outcome
+    expect(await store.get(result.taskId)).toBeUndefined()
+    const stored = await store.get(result.taskId, { principal: JSON.stringify(['c1', 'u1']) })
+    expect(result.lastUpdatedAt).toBe(stored?.lastUpdatedAt)
+    expect(result.lastUpdatedAt).not.toBe(result.createdAt)
+    expect(result.statusMessage).toBe('Rendering report')
+  })
+
   it('creates a task on tools/call even when tool has outputSchema and completes via tasks/get', async () => {
     const { clientTasks } = await setupPair()
     expect(clientTasks.supported).toBe(true)
 
-    const outcome = await clientTasks.callToolOrTask({ name: 'slow_report', arguments: { mode: 'complete' } })
+    const outcome = await clientTasks.callTool({ name: 'slow_report', arguments: { mode: 'complete' } })
     expect(outcome.kind).toBe('task')
     if (outcome.kind !== 'task') throw new Error('Expected task outcome')
 
@@ -150,9 +217,26 @@ describe('2026-07-28 Tasks extension', () => {
     expect(detailed.result.structuredContent).toEqual({ summary: 'ok' })
   })
 
-  it('supports input_required resumption and rejects invalid tasks/update keys or states', async () => {
+  it('releases the validator even when a completed task fails its output schema', async () => {
     const { clientTasks } = await setupPair()
-    const outcome = await clientTasks.callToolOrTask({ name: 'slow_report', arguments: { mode: 'input' } })
+    const outcome = await clientTasks.callTool(
+      { name: 'slow_report', arguments: { mode: 'complete' } },
+      {
+        toolDefinition: {
+          name: 'slow_report',
+          inputSchema: { type: 'object' },
+          outputSchema: { type: 'object', required: ['missing'] }
+        }
+      }
+    )
+    if (outcome.kind !== 'task') throw new Error('Expected task')
+    await expect(clientTasks.getTask(outcome.task.taskId)).rejects.toThrow(/output schema/i)
+    expect(clientTasks.releaseTaskOutputCheck(outcome.task.taskId)).toBe(false)
+  })
+
+  it('resumes only for outstanding input and ignores stale answers', async () => {
+    const { clientTasks } = await setupPair()
+    const outcome = await clientTasks.callTool({ name: 'slow_report', arguments: { mode: 'input' } })
     expect(outcome.kind).toBe('task')
     if (outcome.kind !== 'task') throw new Error('Expected task outcome')
 
@@ -161,7 +245,11 @@ describe('2026-07-28 Tasks extension', () => {
     if (waiting.status !== 'input_required') throw new Error('Expected input_required')
     expect(Object.keys(waiting.inputRequests)).toEqual(['confirm'])
 
-    await expect(clientTasks.updateTask(outcome.task.taskId, { wrong: {} })).rejects.toThrow(ProtocolError)
+    await clientTasks.updateTask(outcome.task.taskId, { wrong: { action: 'decline' } })
+    expect(await clientTasks.getTask(outcome.task.taskId)).toMatchObject({
+      status: 'input_required',
+      inputRequests: waiting.inputRequests
+    })
 
     await clientTasks.updateTask(outcome.task.taskId, {
       confirm: { action: 'accept', content: { approved: true } }
@@ -170,23 +258,24 @@ describe('2026-07-28 Tasks extension', () => {
     const completed = await clientTasks.getTask(outcome.task.taskId)
     expect(completed.status).toBe('completed')
 
-    await expect(clientTasks.updateTask(outcome.task.taskId, { confirm: {} })).rejects.toThrow(ProtocolError)
+    await clientTasks.updateTask(outcome.task.taskId, { confirm: { action: 'decline' } })
+    expect(await clientTasks.getTask(outcome.task.taskId)).toEqual(completed)
   })
 
   it('cancels a running task via tasks/cancel and aborts the server handle signal', async () => {
     const { clientTasks, store } = await setupPair()
-    const outcome = await clientTasks.callToolOrTask({ name: 'slow_report', arguments: { mode: 'cancel-wait' } })
+    const outcome = await clientTasks.callTool({ name: 'slow_report', arguments: { mode: 'cancel-wait' } })
     if (outcome.kind !== 'task') throw new Error('Expected task outcome')
 
-    await clientTasks.cancelTask(outcome.task.taskId)
+    await clientTasks.cancel(outcome.task.taskId)
     const cancelled = await clientTasks.getTask(outcome.task.taskId)
     expect(cancelled.status).toBe('cancelled')
-    expect(store.get(outcome.task.taskId).status).toBe('cancelled')
+    expect((await store.get(outcome.task.taskId))?.status).toBe('cancelled')
   })
 
   it('surfaces task failure error via FailedTask', async () => {
     const { clientTasks } = await setupPair()
-    const outcome = await clientTasks.callToolOrTask({ name: 'slow_report', arguments: { mode: 'fail' } })
+    const outcome = await clientTasks.callTool({ name: 'slow_report', arguments: { mode: 'fail' } })
     if (outcome.kind !== 'task') throw new Error('Expected task outcome')
 
     const failed = await clientTasks.getTask(outcome.task.taskId)
@@ -197,82 +286,40 @@ describe('2026-07-28 Tasks extension', () => {
 
   it('rejects task operations when client did not declare io.modelcontextprotocol/tasks', async () => {
     const { client } = await setupPair({ withClientExtension: false })
-    const raw = await client.request(
-      {
-        method: 'tools/call',
-        params: {
-          name: 'slow_report',
-          arguments: { mode: 'complete' },
-          _meta: { [CLIENT_CAPABILITIES_META_KEY]: {} }
-        }
-      },
-      z.looseObject({})
-    )
-    expect(raw).toMatchObject({ isError: true })
-    expect(JSON.stringify(raw)).toContain(TASKS_EXTENSION_ID)
+    await expect(
+      client.request(
+        {
+          method: 'tools/call',
+          params: {
+            name: 'slow_report',
+            arguments: { mode: 'complete' },
+            _meta: { [CLIENT_CAPABILITIES_META_KEY]: {} }
+          }
+        },
+        z.looseObject({})
+      )
+    ).rejects.toMatchObject({
+      code: ProtocolErrorCode.MissingRequiredClientCapability,
+      data: { requiredCapabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } } }
+    })
   })
 
   it('rejects expired tasks after TTL elapses', async () => {
     const store = new InMemoryTaskStore()
-    const { result } = store.create({ ttlMs: 10 })
+    const result = await store.create({ ttlMs: 10 })
     await new Promise((resolve) => setTimeout(resolve, 25))
-    expect(() => store.get(result.taskId)).toThrowError(ProtocolError)
+    expect(await store.get(result.taskId)).toBeUndefined()
   })
 
-  it('forwards x-mcp-header Mcp-Param-* headers on callToolOrTask and retries once on -32020 mismatch', async () => {
-    const { client, clientTasks } = await setupPair()
-    const capturedOptions: Array<Record<string, unknown> | undefined> = []
-    const requestSpy = vi
-      .spyOn(client, 'request')
-      .mockImplementationOnce(async (_req, _schema, opts) => {
-        capturedOptions.push(opts)
-        throw new ProtocolError(MCP_HEADER_MISMATCH_ERROR_CODE, 'stale header schema')
-      })
-      .mockImplementationOnce(async (_req, _schema, opts) => {
-        capturedOptions.push(opts)
-        return { content: [{ type: 'text', text: 'retried-ok' }] }
-      })
-
-    const initialDef = {
-      name: 'headered_tool',
-      inputSchema: {
-        type: 'object' as const,
-        properties: { tenant: { type: 'string', 'x-mcp-header': 'OldTenant' } }
-      }
-    }
-    const refreshedDef = {
-      name: 'headered_tool',
-      inputSchema: {
-        type: 'object' as const,
-        properties: { tenant: { type: 'string', 'x-mcp-header': 'Tenant' } }
-      }
-    }
-
-    const outcome = await clientTasks.callToolOrTask(
-      { name: 'headered_tool', arguments: { tenant: 'acme' } },
-      {
-        toolDefinition: initialDef,
-        refreshToolDefinition: async () => refreshedDef
-      }
-    )
-
-    expect(outcome).toEqual({ kind: 'complete', result: { content: [{ type: 'text', text: 'retried-ok' }] } })
-    expect(requestSpy).toHaveBeenCalledTimes(2)
-    expect((capturedOptions[0]?.headers as Record<string, string>)?.['Mcp-Param-OldTenant']).toBe('acme')
-    expect((capturedOptions[1]?.headers as Record<string, string>)?.['Mcp-Param-Tenant']).toBe('acme')
-  })
-
-  it('ignores late handle.cancel() and handle mutations after TTL expiration', async () => {
+  it('does not revive an expired task on late completion or input', async () => {
     const store = new InMemoryTaskStore()
-    const { result, handle } = store.create({ ttlMs: 10 })
+    const { taskId } = await store.create({ ttlMs: 10 })
+    const handle = store.handle(taskId)
     await new Promise((resolve) => setTimeout(resolve, 25))
-
-    expect(() => handle.cancel('late cancel')).not.toThrow()
-    expect(() => handle.updateProgress('late progress')).not.toThrow()
-    expect(() => handle.complete({ ok: true })).not.toThrow()
-    expect(() => handle.fail({ code: ProtocolErrorCode.InternalError, message: 'late fail' })).not.toThrow()
+    await handle.complete({ content: [] })
+    await expect(handle.requireInput({ confirm: { method: 'roots/list' } })).rejects.toThrow()
     expect(handle.signal.aborted).toBe(true)
-    expect(() => store.get(result.taskId)).toThrowError(ProtocolError)
+    expect(await store.get(taskId)).toBeUndefined()
   })
 
   it('avoids unhandled rejections when runAsTaskIfSupported work aborts after TTL expiration', async () => {
@@ -304,11 +351,11 @@ describe('2026-07-28 Tasks extension', () => {
     }
     process.on('unhandledRejection', onUnhandled)
     try {
-      const outcome = await clientTasks.callToolOrTask({ name: 'delayed_abort_task', arguments: {} })
+      const outcome = await clientTasks.callTool({ name: 'delayed_abort_task', arguments: {} })
       expect(outcome.kind).toBe('task')
       if (outcome.kind !== 'task') throw new Error('Expected task outcome')
 
-      await clientTasks.cancelTask(outcome.task.taskId)
+      await clientTasks.cancel(outcome.task.taskId)
       await workerSettled
       await new Promise((resolve) => setTimeout(resolve, 15))
       expect(unhandled).toEqual([])
@@ -317,61 +364,17 @@ describe('2026-07-28 Tasks extension', () => {
     }
   })
 
-  it('rejects handle.requestInput() immediately when closed or expired instead of hanging', async () => {
-    const raceRequestInput = (taskHandle: ReturnType<InMemoryTaskStore['create']>['handle']) =>
-      Promise.race([
-        taskHandle.requestInput({ confirm: {} }).then(
-          () => 'resolved' as const,
-          (error: unknown) => (error instanceof Error ? error.message : String(error))
-        ),
-        new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 100))
-      ])
-
-    const closedStore = new InMemoryTaskStore()
-    const { handle: closedHandle } = closedStore.create({ ttlMs: 30_000 })
-    closedStore.close()
-
-    const expiredStore = new InMemoryTaskStore()
-    const { handle: expiredHandle } = expiredStore.create({ ttlMs: 10 })
-    await new Promise((resolve) => setTimeout(resolve, 25))
-
-    const [closedOutcome, expiredOutcome] = await Promise.all([
-      raceRequestInput(closedHandle),
-      raceRequestInput(expiredHandle)
-    ])
-    expect(closedOutcome).toMatch(/no longer active/i)
-    expect(expiredOutcome).toMatch(/expired/i)
-    expect(expiredHandle.signal.aborted).toBe(true)
-  })
-
-  it('clears records before aborting tasks on close() and handles re-entrant cancel on expired tasks', async () => {
+  it('aborts pending input and prevents further requests when the store closes', async () => {
     const store = new InMemoryTaskStore()
-    const taskA = store.create({ ttlMs: 40 })
-    const taskB = store.create({ ttlMs: 30_000 })
-    let listenerError: unknown
-    let taskBVisibleDuringAbort = false
-    taskA.handle.signal.addEventListener('abort', () => {
-      try {
-        store.get(taskB.result.taskId)
-        taskBVisibleDuringAbort = true
-      } catch {
-        taskBVisibleDuringAbort = false
-      }
-      try {
-        taskA.handle.cancel('re-entrant')
-      } catch (error) {
-        listenerError = error
-      }
-    })
-
-    await new Promise((resolve) => setTimeout(resolve, 60))
-
-    expect(() => store.close()).not.toThrow()
-    expect(listenerError).toBeUndefined()
-    expect(taskBVisibleDuringAbort).toBe(false)
-    expect(taskA.handle.signal.aborted).toBe(true)
-    expect(taskB.handle.signal.aborted).toBe(true)
-    expect(() => store.get(taskB.result.taskId)).toThrowError(ProtocolError)
+    const { taskId } = await store.create({ ttlMs: 30_000 })
+    const handle = store.handle(taskId)
+    const requests = { confirm: { method: 'roots/list' } } as const
+    const pending = handle.requireInput(requests)
+    store.close()
+    await expect(pending).rejects.toThrow()
+    await expect(handle.requireInput(requests)).rejects.toThrow()
+    expect(handle.signal.aborted).toBe(true)
+    expect(await store.get(taskId)).toBeUndefined()
   })
 
   it('marks the task as failed when runAsTaskIfSupported work throws synchronously', async () => {
@@ -388,10 +391,9 @@ describe('2026-07-28 Tasks extension', () => {
       }
     })
 
-    const outcome = await clientTasks.callToolOrTask({ name: 'sync_throw_task', arguments: {} })
+    const outcome = await clientTasks.callTool({ name: 'sync_throw_task', arguments: {} })
     expect(outcome.kind).toBe('task')
     if (outcome.kind !== 'task') throw new Error('Expected task outcome')
-    expect(outcome.task.status).toBe('failed')
 
     const detailed = await clientTasks.getTask(outcome.task.taskId)
     expect(detailed).toMatchObject({

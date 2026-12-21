@@ -13,7 +13,7 @@ import {
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
-import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { BackgroundLabel, BackgroundShellContext } from '../../blocks/BackgroundShellContext'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
 import { extractEditPayloads, getEditLineStats } from '../model/fileEdits'
@@ -256,7 +256,11 @@ export function AgentToolCallCard({
               ...generic,
               blocks: generic.blocks?.filter((block) => block.type !== 'diff' || block.changeKind === 'unknown'),
               locations: generic.locations?.filter(
-                (loc) => loc.line != null || !changes.some((change) => change.filePath === loc.path)
+                (loc) =>
+                  !changes.some(
+                    (change) =>
+                      change.filePath === loc.path.trim() && (loc.line == null || change.changeKind === 'deleted')
+                  )
               ),
               output: undefined,
               args: undefined
@@ -313,7 +317,7 @@ export function AgentToolCallCard({
   const background = shell && toolCallId && use(BackgroundShellContext).has(toolCallId)
   const statusIndicator =
     background && !hasError ? (
-      <span className="shrink-0 text-xs text-muted-foreground">{t('message.tools.agent_background')}</span>
+      <BackgroundLabel id={toolCallId}>{t('message.tools.agent_background')}</BackgroundLabel>
     ) : canonicalTool?.turnEnded ||
       (shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId) ? (
       <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>

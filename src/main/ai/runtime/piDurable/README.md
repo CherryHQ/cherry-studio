@@ -1,7 +1,9 @@
 # Pi Durable desktop integration
 
 `PiDurableRuntimeDriver` registers the `pi-durable` Agent type. Its driver owns one `agent-runtime-pi-durable` backend per native store. Connections borrow root accesses and own their observations and child projections.
-The package implements native execution; `agent-behavior` owns product rules.
+Main uses the Pi Durable adapter for native execution, behavior events and thread state.
+`DurableBackend` provides shared settings and output storage. Each thread resolves its current root for
+models, permission mode, approvals, questions, verification and observations.
 
 ## Host services
 

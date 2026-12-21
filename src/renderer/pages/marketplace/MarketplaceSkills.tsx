@@ -137,12 +137,18 @@ export function MarketplaceSkills({
   market,
   query,
   category = '',
+  categoryOf = (domain) => domain,
+  categoryOrder,
   preview = false,
   active
 }: {
   market: ReturnType<typeof useMarketplace>
   query: string
   category?: string
+  /** Maps a skill domain to the category it is listed under. */
+  categoryOf?: (domain: string) => string
+  /** Section order; sections follow the catalog order when omitted. */
+  categoryOrder?: readonly string[]
   preview?: boolean
   active: boolean
 }) {
@@ -314,24 +320,27 @@ export function MarketplaceSkills({
     return preparedSkills
       .filter(
         ({ skill, haystack }) =>
-          (preview || !category || skill.domain === category) && (!search || haystack.includes(search))
+          (preview || !category || categoryOf(skill.domain) === category) && (!search || haystack.includes(search))
       )
       .map(({ skill }) => skill)
-  }, [preparedSkills, query, category, preview])
+  }, [preparedSkills, query, category, categoryOf, preview])
   const sections = useMemo(() => {
     if (preview) return [{ key: '', title: undefined, items: filtered.slice(0, 6) }]
-    const grouped = new Map<string, MarketplaceSkill[]>()
+    const grouped = new Map<string, MarketplaceSkill[]>(categoryOrder?.map((key) => [key, []]))
     for (const skill of filtered) {
-      const group = grouped.get(skill.domain) ?? []
+      const key = categoryOf(skill.domain)
+      const group = grouped.get(key) ?? []
       group.push(skill)
-      grouped.set(skill.domain, group)
+      grouped.set(key, group)
     }
-    return [...grouped].map(([domain, skills]) => ({
-      key: domain,
-      title: domain ? (MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain) : undefined,
-      items: groupPackages(skills)
-    }))
-  }, [filtered, preview, t])
+    return [...grouped]
+      .filter(([, skills]) => skills.length > 0)
+      .map(([domain, skills]) => ({
+        key: domain,
+        title: domain ? (MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain) : undefined,
+        items: groupPackages(skills)
+      }))
+  }, [categoryOf, categoryOrder, filtered, preview, t])
   const group = groupId
     ? sections.flatMap((s) => s.items).find((s): s is CuratedGroup => 'packages' in s && s.id === groupId)
     : undefined

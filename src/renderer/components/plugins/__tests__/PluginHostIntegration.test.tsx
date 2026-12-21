@@ -26,6 +26,7 @@ import {
   agentRightPanelSlot,
   agentSessionDetailsSlot,
   agentSessionHeaderSlot,
+  agentSessionSidebarBadgeSlot,
   type AgentSessionScope,
   agentWorkspaceSourceSlot,
   useAgentSessionActions
@@ -41,8 +42,11 @@ import { attachPluginI18nBridge, UiPluginRegistry, uiPluginRegistry } from '@ren
 import { toast } from '@renderer/services/toast'
 import * as websiteService from '@renderer/services/website'
 
-import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
-import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
+import { useAgentOverviewSlots } from '../AgentOverviewSlots'
+import {
+  AgentSessionSidebarBadgeSlots,
+  useAgentSessionSidebarBadgeContributions
+} from '../AgentSessionSidebarBadgeSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { PluginAppPage } from '../PluginAppPage'
 import { PluginIcon, PluginPageTabIcon } from '../PluginIcon'
@@ -59,6 +63,11 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
   getBuiltinUiPlugins: vi.fn(() => [])
 }))
+
+function OverviewSlots({ registry }: { registry: UiPluginRegistry }) {
+  const slots = useAgentOverviewSlots((_title, body) => body, registry)
+  return slots.map((slot) => slot.content)
+}
 
 describe('Renderer plugin host bridges', () => {
   beforeEach(() => {
@@ -1089,7 +1098,7 @@ describe('Renderer plugin host bridges', () => {
     warnSpy.mockRestore()
   })
 
-  it('renders AgentSessionHeaderSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
+  it('renders OverviewSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const registry = new UiPluginRegistry()
     const openRightPanel = vi.fn()
@@ -1148,7 +1157,7 @@ describe('Renderer plugin host bridges', () => {
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
           <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel, openFileInEditor }}>
-            <AgentSessionHeaderSlots registry={registry} />
+            <OverviewSlots registry={registry} />
           </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
@@ -1163,7 +1172,7 @@ describe('Renderer plugin host bridges', () => {
     spy.mockRestore()
   })
 
-  it('renders AgentSessionDetailsSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
+  it('renders OverviewSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const registry = new UiPluginRegistry()
     const scope: AgentSessionScope = {
@@ -1209,7 +1218,7 @@ describe('Renderer plugin host bridges', () => {
         <CherryPluginUiHostProvider>
           <AgentSessionPluginProvider scope={scope}>
             <div data-testid="host-details-sibling">Host section</div>
-            <AgentSessionDetailsSlots registry={registry} />
+            <OverviewSlots registry={registry} />
           </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
@@ -1223,12 +1232,88 @@ describe('Renderer plugin host bridges', () => {
     render(
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
-          <AgentSessionDetailsSlots registry={registry} />
+          <OverviewSlots registry={registry} />
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
     )
 
     expect(screen.queryByTestId('details-scope-workspace')).not.toBeInTheDocument()
+    spy.mockRestore()
+  })
+
+  it('renders AgentSessionSidebarBadgeSlots with error isolation and projects metadata from the registry', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const registry = new UiPluginRegistry()
+    const scope: AgentSessionScope = {
+      sessionId: 'sess-badge',
+      workspaceId: 'ws-badge',
+      workspacePath: '/workspace',
+      environment: {
+        id: 'env-1',
+        name: 'feat/demo',
+        path: '/worktrees/demo',
+        pluginId: 'fixture.env',
+        provisionerId: 'isolated'
+      },
+      isStreaming: false
+    }
+
+    function ThrowingBadge(): ReactNode {
+      throw new Error('badge crash')
+    }
+
+    function WorkingBadge({ scope: s }: { readonly scope: AgentSessionScope }): ReactNode {
+      return <span data-testid="sidebar-badge-env">{s.environment?.name}</span>
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.crash-badge',
+        setup(ctx) {
+          ctx.slots.register(agentSessionSidebarBadgeSlot, {
+            id: 'crash-badge',
+            order: 1,
+            labelKey: 'badge.crash',
+            component: ThrowingBadge
+          })
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.good-badge',
+        setup(ctx) {
+          ctx.slots.register(agentSessionSidebarBadgeSlot, {
+            id: 'good-badge',
+            order: 2,
+            labelKey: 'badge.good',
+            defaultVisible: true,
+            component: WorkingBadge
+          })
+        }
+      })
+    )
+
+    function Harness() {
+      const entries = useAgentSessionSidebarBadgeContributions(registry)
+      return (
+        <div data-testid="badge-count" data-count={entries.length}>
+          <AgentSessionSidebarBadgeSlots entries={entries} scope={scope} />
+        </div>
+      )
+    }
+
+    render(
+      <CommandContextKeyProvider>
+        <CherryPluginUiHostProvider>
+          <Harness />
+        </CherryPluginUiHostProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.getByTestId('badge-count')).toHaveAttribute('data-count', '2')
+    expect(screen.getByTestId('sidebar-badge-env')).toHaveTextContent('feat/demo')
+    expect(screen.queryByText('badge crash')).not.toBeInTheDocument()
     spy.mockRestore()
   })
 

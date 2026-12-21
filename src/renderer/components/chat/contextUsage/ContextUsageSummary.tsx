@@ -1,5 +1,5 @@
 import { ChevronRight, Gauge } from 'lucide-react'
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@cherrystudio/ui'
@@ -25,7 +25,7 @@ interface ContextUsageSummaryProps {
   className?: string
   summaryClassName?: string
   isBusy?: boolean
-  collapsible?: boolean
+  disclosure?: { open: boolean; onOpenChange: (open: boolean) => void }
   tokenFormat?: ContextUsageDisplayFormat
   description?: string
   children?: ReactNode
@@ -38,13 +38,13 @@ export function ContextUsageSummary({
   className,
   summaryClassName,
   isBusy = false,
-  collapsible = false,
+  disclosure,
   tokenFormat = 'exact',
   description,
   children
 }: ContextUsageSummaryProps) {
   const { t, i18n } = useTranslation()
-  const [open, setOpen] = useState(false)
+  const open = disclosure?.open
   const summaryId = useId()
   const percentage = data ? normalizeContextUsagePercentage(data.percentage) : null
   const color = percentage === null ? undefined : getContextUsageColor(percentage)
@@ -60,7 +60,7 @@ export function ContextUsageSummary({
     data && percentage !== null ? (
       <div className="space-y-2">
         <div className={cn('space-y-2', summaryClassName)}>
-          {collapsible && (
+          {disclosure && (
             <div className="flex items-center justify-between gap-2 tabular-nums">
               <span>{t('agent.right_pane.info.context_used', { percent: percentage })}</span>
               <span
@@ -93,11 +93,11 @@ export function ContextUsageSummary({
             ) : (
               <div
                 className={cn('h-full rounded-full', isBusy && 'animate-pulse')}
-                style={{ width: `${percentage}%`, background: collapsible ? 'var(--chart-1)' : color }}
+                style={{ width: `${percentage}%`, background: disclosure ? 'var(--chart-1)' : color }}
               />
             )}
           </div>
-          {!collapsible && (
+          {!disclosure && (
             <div className="flex items-center justify-between gap-3 text-muted-foreground">
               <span className="shrink-0" title={details || undefined}>
                 {formatTokenCount(data.usedTokens)} / {formatTokenCount(data.maxTokens)} ({percentage}%)
@@ -114,26 +114,26 @@ export function ContextUsageSummary({
 
   return (
     <section className={cn('space-y-2 text-xs', className)} aria-label={title} aria-busy={isBusy || undefined}>
-      {collapsible ? (
+      {disclosure ? (
         <Accordion
           type="single"
           collapsible
           value={open ? 'context' : ''}
-          onValueChange={(value) => setOpen(value === 'context')}>
+          onValueChange={(value) => disclosure.onOpenChange(value === 'context')}>
           <AccordionItem value="context" className="border-0 first:border-t-0">
             <AccordionTrigger
               aria-label={title}
               aria-describedby={open ? undefined : summaryId}
               className={cn(
-                'group gap-2 py-1 text-xs font-medium text-muted-foreground [&>svg]:hidden',
+                'group min-h-7 gap-2 py-1 text-[13px] font-normal leading-5 text-foreground [&>svg]:hidden',
                 summaryClassName
               )}>
               <span className="flex min-w-0 items-center gap-2">
-                <Gauge aria-hidden className="size-3.5 shrink-0" strokeWidth={1.5} />
+                <Gauge aria-hidden className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
                 <span>{title}</span>
               </span>
               {!open && (
-                <span className="ms-auto flex shrink-0 items-center gap-2 font-normal text-muted-foreground tabular-nums">
+                <span className="ms-auto flex shrink-0 items-center gap-2 text-[11px] font-normal text-muted-foreground tabular-nums">
                   <span id={summaryId}>{percentage === null ? emptyLabel : `${percentage}%`}</span>
                   {percentage !== null && (
                     <ContextUsageMeter
@@ -149,11 +149,11 @@ export function ContextUsageSummary({
               <span className="flex size-4 shrink-0 items-center justify-center">
                 <ChevronRight
                   aria-hidden
-                  className="size-3.5 transition-transform duration-150 group-data-[state=open]:rotate-90 motion-reduce:transition-none"
+                  className="size-3.5 text-muted-foreground transition-transform duration-150 group-data-[state=open]:rotate-90 motion-reduce:transition-none"
                 />
               </span>
             </AccordionTrigger>
-            <AccordionContent className="pt-2 pb-0 text-xs text-foreground">{content}</AccordionContent>
+            <AccordionContent className="pt-0 pb-1 ps-5.5 text-xs text-foreground">{content}</AccordionContent>
           </AccordionItem>
         </Accordion>
       ) : (
