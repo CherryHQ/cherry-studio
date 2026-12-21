@@ -792,6 +792,56 @@ describe('messageMenuBarActions', () => {
     })
   })
 
+  it.each([false, true])('copies literal Inline UI values with attachment clipboard metadata (%s)', async (rich) => {
+    const copyText = vi.fn()
+    const copyRichContent = vi.fn()
+    const literal = 'items[0] $x$ **literal** [cite:1] C:\\notes'
+    const context = createActionContext({
+      actions: { copyText, ...(rich ? { copyRichContent } : {}) },
+      messageParts: [
+        {
+          type: 'tool-render_ui',
+          toolCallId: 'render-1',
+          state: 'output-available',
+          input: {
+            elements: [{ id: 'body', type: 'Text', props: { variant: 'code', text: literal } }]
+          },
+          output: {}
+        },
+        {
+          type: 'text',
+          text: 'Inspect /pdf/ file',
+          providerMetadata: {
+            cherry: {
+              composer: {
+                version: 1,
+                tokens: [{ id: 'skill:pdf', kind: 'skill', label: 'PDF', index: 0, textOffset: 8, promptText: '/pdf/' }]
+              }
+            }
+          }
+        }
+      ]
+    })
+
+    await executeMessageMenuBarAction('copy', context)
+
+    const expected = literal + '\n\nInspect /pdf/ file'
+    if (rich) {
+      expect(copyText).not.toHaveBeenCalled()
+      expect(copyRichContent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          plainText: expected,
+          customFormats: expect.objectContaining({
+            [COMPOSER_CLIPBOARD_FRAGMENT_MIME]: expect.stringContaining('"kind":"skill"')
+          })
+        }),
+        { successMessage: 'message.copied' }
+      )
+    } else {
+      expect(copyText).toHaveBeenCalledWith(expected, { successMessage: 'message.copied' })
+    }
+  })
+
   it.each([false, true])('does not report an empty Inline UI reply as copied (rich clipboard: %s)', async (rich) => {
     const copyText = vi.fn()
     const copyRichContent = vi.fn()

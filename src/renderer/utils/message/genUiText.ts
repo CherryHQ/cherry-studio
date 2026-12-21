@@ -1,6 +1,6 @@
 import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
 
-function literalText(text: string): string {
+function escapeMarkdown(text: string): string {
   return text.replace(/[\\`*_\]<>|&~$#!+().:\-=]/g, '\\$&')
 }
 
@@ -20,14 +20,15 @@ function codeText(text: string): string {
   return `${fence}${padding}${text}${padding}${fence}`
 }
 
-function tableRow(cells: string[]): string {
+function tableRow(cells: string[], literalText: (text: string) => string): string {
   return `| ${cells.map((cell) => literalText(cell.replace(/[\r\n]+/g, ' '))).join(' | ')} |`
 }
 
-export function getGenUiText(input: unknown): string {
+export function getGenUiText(input: unknown, format: 'markdown' | 'text' = 'markdown'): string {
   const view = buildGenUiView(input)
   if (!view) return ''
 
+  const literalText = format === 'markdown' ? escapeMarkdown : (text: string) => text
   const lines: string[] = []
   const visit = (id: string) => {
     const element = view.elements[id]
@@ -53,9 +54,21 @@ export function getGenUiText(input: unknown): string {
       }
       case 'Table': {
         const { columns, rows } = element.props
-        lines.push('', tableRow(columns.map((column) => column.label)), `| ${columns.map(() => '---').join(' | ')} |`)
+        lines.push(
+          '',
+          tableRow(
+            columns.map((column) => column.label),
+            literalText
+          ),
+          `| ${columns.map(() => '---').join(' | ')} |`
+        )
         for (const row of rows) {
-          lines.push(tableRow(columns.map(({ key }) => (Object.hasOwn(row, key) ? String(row[key] ?? '') : ''))))
+          lines.push(
+            tableRow(
+              columns.map(({ key }) => (Object.hasOwn(row, key) ? String(row[key] ?? '') : '')),
+              literalText
+            )
+          )
         }
         lines.push('')
         break
@@ -72,7 +85,11 @@ export function getGenUiText(input: unknown): string {
         break
       }
       case 'Text':
-        lines.push(element.props.variant === 'code' ? codeText(element.props.text) : literalText(element.props.text))
+        lines.push(
+          format === 'markdown' && element.props.variant === 'code'
+            ? codeText(element.props.text)
+            : literalText(element.props.text)
+        )
         break
       case 'Metric': {
         const { label, value, delta } = element.props

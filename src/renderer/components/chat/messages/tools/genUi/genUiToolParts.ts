@@ -28,6 +28,6 @@ export function readGenUiInput(view: ToolCallView): unknown {
 export function projectGenUiPartForCopy(part: CherryMessagePart): CherryMessagePart {
   if (!isToolUIPart(part) || part.state === 'output-error' || !isGenUiToolName(getToolName(part))) return part
 
-  const text = getGenUiText(part.input)
+  const text = getGenUiText(part.input, 'text')
   return text ? { type: 'text', text } : part
 }
