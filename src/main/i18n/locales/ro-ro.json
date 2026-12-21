@@ -166,7 +166,7 @@
   "code_cli.model.pi_model_invalid": "Selectați un model Pi folosind identificatorul provider/model.",
   "code_cli.model.unsupported": "Acest agent nu permite salvarea unui model nativ implicit.",
   "code_cli.uninstall_partial": "Unele componente nu au putut fi dezinstalate. Dezinstalate: {{removed}} Eliminare incompletă: {{remaining}}",
-  "command_approval.builtin-destructive-command": "Acest agent încorporat nu poate efectua operații distructive. Pentru ștergerea confirmată a fișierelor, utilizați coșul de gunoi. (mcp__assistant-files__move_to_trash)",
+  "command_approval.builtin-destructive-command": "Acest agent încorporat nu poate efectua operații distructive. Pentru ștergerea confirmată a fișierelor, utilizați coșul de gunoi. (mcp__files__move_to_trash)",
   "command_approval.configuration_error": "Politica comenzilor nu a putut fi încărcată. Executarea a fost blocată.",
   "command_approval.container-removal": "Eliminarea resurselor containerelor",
   "command_approval.context_changed": "Comanda sau permisiunile s-au schimbat în timpul așteptării. Relansați comanda.",

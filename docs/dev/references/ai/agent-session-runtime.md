@@ -27,8 +27,10 @@ sources:
   - packages/agent-runtime-pi-durable/src
   - src/main/ai/agents/prompt
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
+  - src/main/ai/toolApproval/piToolGate.ts
   - src/main/ai/messages/readConversation.ts
   - src/main/ai/mcp/servers/cherryAutonomyTools.ts
+  - src/main/ai/mcp/servers/agentCollaboration.ts
   - migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql
 ---
 
@@ -338,7 +340,7 @@ The common materializer owns Cherry policy content, semantic authority, and the 
 4. context required when `system.md` replaces a native base;
 5. linked-channel security policy;
 6. citation markers for the lookup tools the runtime actually exposes;
-7. final-deliverable declaration through `mcp__cherry-tools__report_artifacts`;
+7. final-deliverable declaration through `mcp__files__report_artifacts`;
 8. the effective agent reply language (global `agent.language` default + per-agent `configuration.language` override, when set — otherwise no language constraint; `getEffectiveAgentLanguage` with `AgentLanguageSchema` single-line validation).
 
 Built-in Agent resolution and provisioning are part of this common path: an empty DB instruction field resolves the current localized bundled definition, the Assistant has a minimal fail-safe role if that bundle is unavailable, and persona/memory files are initialized under the Agent data directory before `PromptBuilder` reads them. A non-empty DB instruction remains user-owned. Prompt variables such as `{{username}}` and `{{model_name}}` are resolved identically for every Cherry-managed prompt runtime.
@@ -620,8 +622,9 @@ enters the runtime's process-local follow-up queue.
 
 ### Tool contract
 
-Each `cherry-tools` instance receives its trusted `agentId` and `sessionId` from `settingsBuilder`
-and exposes the session tools below:
+The host supplies a trusted `agentId` and `sessionId` to each `workspace` instance.
+The Workspace plugin registers the session tools below. Turning it off
+blocks new calls on existing connections and leaves accepted deliveries intact.
 
 - `session_list` — deterministically enumerate visible Sessions and filter by Agent;
 - `session_read` — read a Chat topic, Agent Session, or live temporary conversation by its ID,
@@ -692,11 +695,10 @@ settles interrupted work without replay.
 
 ### Deliberate security ceiling
 
-`session_send`, `session_create` and `agent_delegate` follow the calling Session's permission mode: interactive calls
-are auto-approved in `auto` and `bypassPermissions`, including the first send; other modes require
-per-call approval. Existing Agents in either automatic mode adopt this behavior without migration.
-Claude SDK approval requests, including explicit `permissions.ask` rules, still require a user
-decision in automatic modes; ordinary delegation is approved by `PreToolUse` before that callback.
+The Agent Collaboration plugin defaults `session_send`, `session_create` and
+`agent_delegate` to manual approval. Users can change each choice. Interactive
+calls follow the [MCP approval contract](./tool-approval.md#mcp-approval-contract).
+Claude SDK explicit ask rules still require a user decision.
 A headless delivery, channel turn, scheduled turn, or execution without an approval responder is
 denied in every mode before either tool runs. Runtime-generated completion
 results do not call a model tool and route only to the immutable sender Session stored on the
@@ -715,7 +717,7 @@ scheduled, and delivery-triggered turns are denied in code; Task sub-agents may 
 and delegate under the calling Session's permission mode and interaction boundary. Knowing a Session or message id never grants
 access by itself. `session_list` pages only addressable Sessions and returns an opaque cursor.
 
-`session_rename` is auto-approved within this interactive boundary. It changes only
+`session_rename` defaults to automatic approval within this interactive boundary. It changes only
 Session name metadata and does not create a delivery or start a target turn.
 
 `session_read` shares this caller authorization boundary. It reads current source data, without a
@@ -1240,9 +1242,10 @@ Allowed in v1:
   and omitted, preserving the existing best-effort MCP availability contract; a
   duplicate normalized tool identity is different — it makes approval/routing
   ambiguous, so startup closes all bridge clients and fails materialization.
-  The approval extension still distinguishes Cherry-owned
-  safe tools, Cherry tools that always require approval, and third-party MCP
-  tools; `disabledTools` hard-blocks every class.
+  The approval extension reads the current approval preference for each mounted
+  tool. A change to approval alone takes effect on the next call. Changes to
+  exposed tools, MCP instructions or available role skills rebuild the connection.
+  Agent restrictions and resource authorization still apply.
 - New Pi agents start in `auto`. Reads and writes inside canonical selected roots can run
   automatically. Shell invocations use the shared [command policy](./tool-approval.md#shell-command-policy):
   ordinary commands run without a first-use Shell grant; risk matches and incomplete analysis
@@ -1348,11 +1351,10 @@ reopening native compaction history. Electron acceptance is checked separately.
 The connection queries `hasGoal()` and `runState()` through the adapter. It does not read the behavior ledger.
 Approvals and questions use existing cards; a person's answer stays in their
 message parts, and the shared rules read a denial only from the call's blocked
-result in the conversation history, never from those parts. Environment facts
-(disabled tools, protected paths, delegation attendance and shell
-classification) come from `piApprovalFacts.ts`. Main decides whether to run,
-ask or block. The behavior gate supplies the original call, a live plan reader
-and the per-call answer memo. See [Tool Approval](./tool-approval.md).
+result in the conversation history, never from those parts. The behavior gate supplies the original call and parent identity, a live plan
+reader and a per-call answer memo. Main resolves the session restrictions and
+resource guards in `toolApproval/piToolGate.ts`. Both ordinary and task-backed
+MCP requests consume a one-use dispatch check after Durable records intent. See [Tool Approval](./tool-approval.md).
 
 Pi and Pi Durable child threads use the root's live permission mode, interaction
 state and tool restrictions. Delegation does not grant Full Access. A child call

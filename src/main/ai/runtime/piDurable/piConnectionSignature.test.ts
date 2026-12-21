@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -21,10 +22,16 @@ const mocks = vi.hoisted(() => ({
   getInstalledSkillDirectory: vi.fn(),
   findMcp: vi.fn(),
   listTools: vi.fn(),
+  warmToolsCache: vi.fn(),
   getInstructions: vi.fn(),
   findBySessionId: vi.fn(),
   getTurnTrustedNotifyChannels: vi.fn(),
   isRunSession: vi.fn(() => false)
+}))
+
+vi.mock('@main/ai/agents/builtin/BuiltinAgentProvisioner', () => ({
+  getBuiltinAgentPluginDirectory: () => '/support',
+  loadBuiltinAgentDefinition: () => ({ skills: ['cherry-assistant-guide', 'cherry-studio-feedback'] })
 }))
 
 vi.mock('@application', async () => {
@@ -33,7 +40,7 @@ vi.mock('@application', async () => {
   const get = result.application.getContainer().get.bind(result.application.getContainer())
   result.application.get.mockImplementation((name: string) => {
     if (name === 'ApiGatewayService') return { getInternalGatewayOrigin: () => mocks.gatewayOrigin }
-    if (name === 'McpCatalogService') return { listTools: mocks.listTools }
+    if (name === 'McpCatalogService') return { listTools: mocks.listTools, warmToolsCache: mocks.warmToolsCache }
     if (name === 'McpRuntimeService') return { getConnectedServerInstructions: mocks.getInstructions }
     if (name === 'AgentSessionRuntimeService')
       return { getTurnTrustedNotifyChannels: mocks.getTurnTrustedNotifyChannels }
@@ -107,6 +114,135 @@ describe('capturePiConnectionSnapshot', () => {
     mocks.isRunSession.mockReturnValue(false)
   })
 
+  it.each([
+    'mcp__schedules__cron',
+    'mcp__cherry-tools__cron',
+    'mcp__cherry_tools__cron',
+    'mcp__cherryTools__cron',
+    'mcp__schedules__*',
+    'mcp__cherry-tools__*',
+    'mcp__*'
+  ])('omits guidance for a disabled scheduling tool (%s)', async (rule) => {
+    mocks.getAgent.mockReturnValue({ ...agent, disabledTools: [rule] })
+    const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(snapshot.mcpInstructions ?? '').not.toContain('cron')
+  })
+
+  it('uses the current Agent restrictions after catalog discovery and keeps that scope for the connection', async () => {
+    mocks.warmToolsCache.mockImplementationOnce(async () => {
+      mocks.getAgent.mockReturnValue({ ...agent, disabledTools: ['mcp__knowledge__*'] })
+    })
+    const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', ['selected'], true)
+    expect(snapshot.builtinMcp.allowsTool('knowledge', 'kb_list')).toBe(false)
+    expect(snapshot.mcpInstructions ?? '').not.toContain('kb_list')
+    mocks.getAgent.mockReturnValue(agent)
+    const next = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', ['selected'])
+    expect(next.builtinMcp.allowsTool('knowledge', 'kb_list')).toBe(true)
+    expect(next.mcpInstructions).toContain('kb_list')
+    expect(next.signature).not.toBe(snapshot.signature)
+  })
+
+  it('reuses a warm session for live approval changes but rebuilds for tool changes', async () => {
+    const signature = async () =>
+      (await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).signature
+    const before = await signature()
+    mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { autoApprove: false } } } } })
+    expect(await signature()).toBe(before)
+    mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { enabled: false } } } } })
+    expect(await signature()).not.toBe(before)
+  })
+
+  it('rebuilds when a bundled role skill disappears even if its tools stay enabled', async () => {
+    mocks.getAgent.mockReturnValue({ ...agent, configuration: { builtin_role: 'support' } })
+    const signature = async () =>
+      (await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).signature
+    const before = await signature()
+    mocks.listLocalSkillPaths.mockResolvedValue(['/workspace/unrelated'])
+    expect(await signature()).toBe(before)
+    mockBuiltinPlugins([], { 'builtin.app': { disabledSkills: ['cherry-studio-feedback'] } })
+    expect(await signature()).not.toBe(before)
+  })
+
+  it('ignores changes to unmounted knowledge and doctor tools', async () => {
+    const signature = async () =>
+      (await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).signature
+    const before = await signature()
+    mockBuiltinPlugins(['builtin.app', 'builtin.knowledge'])
+    expect(await signature()).toBe(before)
+  })
+
+  it('limits plugin guidance to the selected bases and permitted tools across warm connections', async () => {
+    mocks.getAgent.mockReturnValue({
+      ...agent,
+      disabledTools: ['mcp__web-search__web_search', 'mcp__knowledge__kb_search']
+    })
+    const snapshot = (bases: string[]) => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', bases)
+    const unbound = await snapshot([])
+    expect(unbound.mcpInstructions).not.toContain('kb_')
+    expect(unbound.mcpInstructions).not.toContain('tools available in this session')
+    const scoped = await snapshot(['selected'])
+    expect(scoped.mcpInstructions).not.toMatch(/kb_|web_search|cherry-knowledge-base/)
+    mockBuiltinPlugins(['builtin.web-search'])
+    try {
+      const disabled = await snapshot(['selected'])
+      expect(disabled.signature).not.toBe(scoped.signature)
+      expect(disabled.mcpInstructions).not.toContain('web_fetch')
+      expect(disabled.mcpInstructions).not.toContain('tools available in this session')
+    } finally {
+      mockBuiltinPlugins([])
+    }
+  })
+
+  it.each(['builtin.files', 'builtin.workspace', 'builtin.extensions'])(
+    'rebuilds cached servers when %s changes without a skill list change',
+    async (id) => {
+      const snapshot = () => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+      const before = await snapshot()
+      mockBuiltinPlugins([id])
+      try {
+        expect((await snapshot()).signature).not.toBe(before.signature)
+      } finally {
+        mockBuiltinPlugins([])
+      }
+    }
+  )
+  it('drops scheduling guidance and rebuilds after Schedules is disabled', async () => {
+    const enabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(enabled.mcpInstructions).toContain('cron')
+    mockBuiltinPlugins(['builtin.schedules'])
+    try {
+      const disabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+      expect(disabled.signature).not.toBe(enabled.signature)
+      expect(disabled.mcpInstructions ?? '').not.toContain('cron')
+    } finally {
+      mockBuiltinPlugins([])
+    }
+  })
+
+  it('retains knowledge guidance only while the referenced tool is available', async () => {
+    const snapshot = () => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', ['selected'])
+    mockBuiltinPlugins([], { 'builtin.knowledge': { tools: { mcp: { kb_search: { enabled: false } } } } })
+    expect((await snapshot()).mcpInstructions).toContain('Use kb_list')
+    mockBuiltinPlugins([], { 'builtin.knowledge': { tools: { mcp: { kb_list: { enabled: false } } } } })
+    expect((await snapshot()).mcpInstructions ?? '').not.toContain('Use kb_list')
+  })
+
+  it('keeps live external approval settings out of the signature', async () => {
+    const snapshot = () => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    const before = await snapshot()
+    mocks.findMcp.mockReturnValue({
+      id: 'mcp-1',
+      name: 'server',
+      updatedAt: 1,
+      toolSettings: { search: { autoApprove: false } }
+    })
+    const after = await snapshot()
+    expect(after.signature).toBe(before.signature)
+    expect(after.mcpServerSnapshots.get('mcp-1')?.toolSettings?.search.autoApprove).toBe(false)
+    mocks.listTools.mockReturnValue([])
+    expect((await snapshot()).signature).not.toBe(after.signature)
+  })
+
   it('rebuilds a warm connection when server instructions arrive or disappear', async () => {
     const cold = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     mocks.getInstructions.mockReturnValue({
@@ -120,7 +256,7 @@ describe('capturePiConnectionSnapshot', () => {
     expect(connected.signature).not.toBe(cold.signature)
     mocks.getInstructions.mockReturnValue(undefined)
     const disconnected = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
-    expect(disconnected.mcpInstructions).toBeUndefined()
+    expect(disconnected.mcpInstructions).toBe(cold.mcpInstructions)
     expect(disconnected.signature).not.toBe(connected.signature)
   })
 

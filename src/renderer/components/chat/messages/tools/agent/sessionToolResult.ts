@@ -7,7 +7,8 @@ import {
 } from '@shared/ai/agentSessionDelivery'
 import {
   CHERRY_MCP_SERVER,
-  normalizeCherryMcpServerId,
+  LEGACY_CHERRY_MCP_SERVER,
+  matchesCherryServer,
   stripCherryBuiltinPrefixes
 } from '@shared/ai/tools/cherryToolIdentity'
 
@@ -69,7 +70,10 @@ export function isCherrySessionToolResponse(view: ToolCallView): boolean {
     isSessionSearchToolName(wireName) ||
     isSessionReadToolName(wireName)
   if (!isSessionTool) return false
-  return mcp === undefined || normalizeCherryMcpServerId(mcp.serverId) === CHERRY_MCP_SERVER.CHERRY_TOOLS
+  return (
+    mcp === undefined ||
+    matchesCherryServer(mcp.serverId, CHERRY_MCP_SERVER.WORKSPACE, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS])
+  )
 }
 
 export function hasSessionHeaderTarget(view: ToolCallView): boolean {

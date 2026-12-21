@@ -166,7 +166,7 @@
   "code_cli.model.pi_model_invalid": "Wybierz model Pi za pomocą identyfikatora provider/model.",
   "code_cli.model.unsupported": "Ten agent nie obsługuje zapisywania natywnego modelu domyślnego.",
   "code_cli.uninstall_partial": "Niektórych składników nie udało się usunąć. Usunięto: {{removed}}. Nie w pełni usunięto: {{remaining}}.",
-  "command_approval.builtin-destructive-command": "Ten wbudowany agent nie może wykonywać operacji destrukcyjnych. Do potwierdzonego usuwania plików użyj narzędzia kosza. (mcp__assistant-files__move_to_trash)",
+  "command_approval.builtin-destructive-command": "Ten wbudowany agent nie może wykonywać operacji destrukcyjnych. Do potwierdzonego usuwania plików użyj narzędzia kosza. (mcp__files__move_to_trash)",
   "command_approval.configuration_error": "Nie udało się wczytać zasad poleceń. Wykonanie zostało zablokowane.",
   "command_approval.container-removal": "Usuwanie zasobów kontenerów",
   "command_approval.context_changed": "Podczas oczekiwania na zatwierdzenie zmieniło się polecenie lub kontekst uprawnień. Uruchom polecenie ponownie.",

@@ -407,6 +407,8 @@ vi.mock('react-i18next', async (importOriginal) => {
           'library.config.agent.section.tools.tab.mcp': 'MCP',
           'library.config.agent.section.tools.tab.skills': '技能',
           'library.config.agent.section.tools.tab.tools': 'Built-in tools',
+          'agent.tools.builtin.kb_manage.label': translations['agent.tools.builtin.kb_manage.label'],
+          'agent.tools.builtin.kb_search.label': translations['agent.tools.builtin.kb_search.label'],
           'agent.tools.builtin.bash.description': 'Run shell commands',
           'agent.tools.builtin.bash.label': 'Run shell commands',
           'agent.tools.builtin.codemode.label': 'Code Mode',
@@ -2041,7 +2043,7 @@ describe('edit dialogs', () => {
     const { rerender } = render(
       <AgentEditDialog open resource={boundAgent} onOpenChange={vi.fn()} initialTab="tools.builtin" />
     )
-    expect(screen.getByText('Knowledge Search')).toBeInTheDocument()
+    expect(screen.getByText('Search knowledge bases')).toBeInTheDocument()
 
     knowledgeBasesState.current = []
     rerender(
@@ -2053,7 +2055,7 @@ describe('edit dialogs', () => {
       />
     )
 
-    await waitFor(() => expect(screen.queryByText('Knowledge Search')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Search knowledge bases')).not.toBeInTheDocument())
     expect(updateAgentMock).not.toHaveBeenCalled()
   })
 
@@ -2063,7 +2065,7 @@ describe('edit dialogs', () => {
       ...PI_AGENT,
       type: 'pi-durable',
       knowledgeBaseIds: ['kb-1'],
-      disabledTools: ['mcp__cherry-tools__kb_search']
+      disabledTools: ['mcp__knowledge__kb_search']
     }
     render(<AgentEditDialog open resource={agent} onOpenChange={vi.fn()} />)
 
@@ -2071,8 +2073,8 @@ describe('edit dialogs', () => {
     const [, enabled, total] = toolSummary()?.match(/Enabled (\d+) \/ (\d+)$/) ?? []
     expect(Number(enabled)).toBe(Number(total) - 1)
     await openSubPage(user, 'Built-in tools')
-    expect(screen.getByRole('switch', { name: 'Knowledge Search' })).not.toBeChecked()
-    expect(screen.getByRole('switch', { name: 'Manage Knowledge' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Search knowledge bases' })).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Manage knowledge bases' })).toBeChecked()
 
     await back(user)
     await openSubPage(user, 'Knowledge')
@@ -2080,8 +2082,8 @@ describe('edit dialogs', () => {
     await back(user)
     expect(toolSummary()).toBe(`Built-in tools: Enabled ${Number(enabled) - 1} / ${Number(total) - 2}`)
     await openSubPage(user, 'Built-in tools')
-    expect(screen.queryByRole('switch', { name: 'Knowledge Search' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('switch', { name: 'Manage Knowledge' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'Search knowledge bases' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'Manage knowledge bases' })).not.toBeInTheDocument()
   })
 
   it('preserves a knowledge-base re-selection made while its removal is saving', async () => {
@@ -2104,7 +2106,7 @@ describe('edit dialogs', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     fireEvent.click(screen.getByRole('button', { name: /^Built-in tools:/ }))
-    expect(screen.getByText('Knowledge Search')).toBeInTheDocument()
+    expect(screen.getByText('Search knowledge bases')).toBeInTheDocument()
 
     resolveFirstSave?.()
     await waitFor(() =>

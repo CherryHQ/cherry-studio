@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next'
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { technical, StreamText } from '@renderer/components/StreamText'
+import { builtinToolLabelKey, isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
+import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -370,11 +372,19 @@ function GenericToolHeader({
   labelText: string
   preview?: string
 }) {
+  const { t } = useTranslation()
+  const parsed = parseFunctionCallToolName(tool.name)
+  const name =
+    parsed && isKnownCherryMcpServer(parsed.serverPart) ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
+  const title =
+    name && (tool.title === name || tool.title === tool.name)
+      ? t(builtinToolLabelKey(name), { defaultValue: labelText })
+      : labelText
   const Icon = genericCategoryIcon(tool.category)
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate font-medium text-foreground">{labelText}</span>
+      <span className="truncate font-medium text-foreground">{title}</span>
       {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
     </span>
   )

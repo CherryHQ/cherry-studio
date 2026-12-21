@@ -193,6 +193,7 @@ export function AgentToolCallCard({
     canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN
   const isQualifiedToMarkdown =
     toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME ||
+    toolName === buildRawMcpToolName('cherry-tools', TO_MARKDOWN_TOOL_NAME) ||
     toolName === buildRawMcpToolName('cherry_tools', TO_MARKDOWN_TOOL_NAME) ||
     toolName === `builtin_${TO_MARKDOWN_TOOL_NAME}`
   const isCherryToMarkdown = isCustomToMarkdown || isCherryToMarkdownTool || isQualifiedToMarkdown

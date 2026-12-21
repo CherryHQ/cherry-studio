@@ -166,7 +166,7 @@
   "code_cli.model.pi_model_invalid": "Selecciona un modelo Pi mediante su identificador provider/model.",
   "code_cli.model.unsupported": "Este agente no permite guardar un modelo nativo predeterminado.",
   "code_cli.uninstall_partial": "No se pudieron desinstalar algunos componentes. Desinstalados: {{removed}} No eliminados por completo: {{remaining}}",
-  "command_approval.builtin-destructive-command": "Este agente integrado no puede realizar operaciones destructivas. Para eliminar archivos confirmados, use la papelera. (mcp__assistant-files__move_to_trash)",
+  "command_approval.builtin-destructive-command": "Este agente integrado no puede realizar operaciones destructivas. Para eliminar archivos confirmados, use la papelera. (mcp__files__move_to_trash)",
   "command_approval.configuration_error": "No se pudo cargar la política de comandos. Se bloqueó la ejecución.",
   "command_approval.container-removal": "Eliminación de recursos de contenedores",
   "command_approval.context_changed": "El comando o los permisos cambiaron durante la espera. Vuelva a ejecutar el comando.",

@@ -30,6 +30,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { createBuiltinMcpEndpoint, resolveBuiltinExternalMcpServer } from '@main/ai/mcp/servers/factory'
@@ -38,7 +39,6 @@ import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, Service
 import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
 import { clampImageForModel } from '@main/utils/image'
-import { isMcpToolDisabledBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -1052,38 +1052,14 @@ export class McpRuntimeService extends BaseService {
     )
   }
 
-  public async callToolById(
-    toolId: string,
-    params: unknown,
-    callId?: string,
-    interactionContext?: McpInteractionContext,
-    scope?: string,
-    signal?: AbortSignal
-  ): Promise<CallToolResult> {
-    const [serverId, ...toolNameParts] = toolId.split('__')
-    if (!serverId || toolNameParts.length === 0) throw new Error(`Invalid tool ID format: ${toolId}`)
-    return this.callTool({
-      serverId,
-      name: toolNameParts.join('__'),
-      args: params,
-      callId,
-      scope,
-      signal,
-      interactionContext
-    })
-  }
-
   public async callTool(args: CallToolArgs): Promise<CallToolResult> {
-    return this.callToolByServer({ ...args, server: this.getServerById(args.serverId) })
+    const outcome = await this.runToolInvocation({ ...args, server: this.getServerById(args.serverId) }, 'complete')
+    if (outcome.kind !== 'complete') throw new Error('Unexpected detached MCP task')
+    return outcome.result
   }
 
   public async callToolOrTask(args: CallToolArgs): Promise<McpCallToolOrTaskResult> {
     return this.runToolInvocation({ ...args, server: this.getServerById(args.serverId) }, 'task')
-  }
-
-  public async callToolByServer(args: RuntimeCallToolArgs): Promise<CallToolResult> {
-    const outcome = await this.runToolInvocation(args, 'complete')
-    return (outcome as { kind: 'complete'; result: CallToolResult }).result
   }
 
   private async finalizeToolResult(
@@ -1152,9 +1128,7 @@ export class McpRuntimeService extends BaseService {
           }
         }
 
-        if (isMcpToolDisabledBySource(this.getLatestSourcePolicy(server), { name })) {
-          throw new McpConfigurationError(`MCP tool is disabled: ${name}`)
-        }
+        const checkDispatch = this.bindDispatch(server, name)
 
         getServerLogger(server, { tool: name, callId: toolCallId }).debug('Calling tool', {
           args: redactSensitive(normalizedArgs)
@@ -1201,6 +1175,9 @@ export class McpRuntimeService extends BaseService {
           }
         }
 
+        // Connection setup and discovery can outlive the grant used to start the request.
+        checkDispatch()
+        effectiveSignal.throwIfAborted()
         if (mode === 'task') {
           const outcome = await connection.callToolOrTask(name, normalizedArgs, callOptions)
           if (outcome.kind === 'task') return outcome
@@ -1418,25 +1395,22 @@ export class McpRuntimeService extends BaseService {
     options: Pick<McpForwardOptions, 'signal' | 'capabilities' | 'onProgress' | 'callerKey'>
   ): Promise<McpForwardResult> {
     const server = this.getServerById(serverId)
-    if (
-      method === 'tools/call' &&
-      isMcpToolDisabledBySource(this.getLatestSourcePolicy(server), { name: String(params.name) })
-    ) {
-      const error = new McpConfigurationError(`MCP tool is disabled: ${String(params.name)}`)
-      this.logFailure(server, 'mcp.forward', error)
-      throw error
-    }
+    const checkDispatch = method === 'tools/call' ? this.bindDispatch(server, String(params.name)) : undefined
     const policy = resolveMcpRequestOptions(server)
     const result = await this.runRequest(
       server,
       'mcp.forward',
-      async () =>
-        (await this.getOrCreateConnection(server, null, options.signal)).forwardRequest(method, params, {
+      async () => {
+        const connection = await this.getOrCreateConnection(server, null, options.signal)
+        checkDispatch?.()
+        options.signal.throwIfAborted()
+        return connection.forwardRequest(method, params, {
           ...options,
           timeoutMs: policy.timeout,
           resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
           maxTotalTimeoutMs: policy.maxTotalTimeout
-        }),
+        })
+      },
       options.signal
     )
     if (method === 'tools/call' && !isInputRequiredResult(result) && 'content' in result) {
@@ -1588,12 +1562,16 @@ export class McpRuntimeService extends BaseService {
     uri,
     signal,
     interactionContext,
+    beforeRead,
+    audience,
     cacheMode = 'use'
   }: {
     serverId: string
     uri: string
     signal?: AbortSignal
     interactionContext?: McpInteractionContext
+    beforeRead?: () => void
+    audience?: McpToolAudience
     cacheMode?: CacheMode
   }): Promise<{ contents: McpResource[] }> {
     const server = this.getServerById(serverId)
@@ -1603,14 +1581,20 @@ export class McpRuntimeService extends BaseService {
     const result = await this.runRequest(
       server,
       'mcp.resources.read',
-      async () =>
-        (await this.getOrCreateConnection(server, host ?? null, requestSignal)).readResource(uri, cacheMode, {
+      async () => {
+        const checkDispatch = audience === 'model' ? this.bindDispatch(server, 'resources/read') : undefined
+        const connection = await this.getOrCreateConnection(server, host ?? null, requestSignal)
+        beforeRead?.()
+        checkDispatch?.()
+        requestSignal.throwIfAborted()
+        return connection.readResource(uri, cacheMode, {
           signal: requestSignal,
           timeoutMs: policy.timeout,
           resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
           maxTotalTimeoutMs: policy.maxTotalTimeout,
           interactionContext: host
-        }),
+        })
+      },
       requestSignal
     )
     return {
@@ -1919,11 +1903,17 @@ export class McpRuntimeService extends BaseService {
     return true
   }
 
-  private getLatestSourcePolicy(server: McpServer): McpServer {
-    try {
-      return mcpServerService.getById(server.id)
-    } catch {
-      return server
+  // A connection or catalog await can invalidate the original selection. Never upgrade it to a new grant.
+  private bindDispatch(server: McpServer, name: string) {
+    const key = this.getServerKey(server)
+    const initial = mcpToolService.resolveExternal(server, { name })
+    if (!server.isActive || !initial.enabled) throw new McpConfigurationError(`MCP tool is disabled: ${name}`)
+    return () => {
+      const current = this.getServerById(server.id)
+      const live = mcpToolService.resolveExternal(current, { name })
+      if (!current.isActive || !live.enabled || this.getServerKey(current) !== key)
+        throw new McpConfigurationError(`MCP tool is disabled: ${name}`)
+      if (initial.autoApprove && !live.autoApprove) throw new McpConfigurationError(`MCP approval changed: ${name}`)
     }
   }
 
