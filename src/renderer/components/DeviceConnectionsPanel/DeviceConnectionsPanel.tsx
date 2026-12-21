@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Trash2, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -86,6 +86,22 @@ export const DeviceConnectionsPanel: FC = () => {
   const lanDescriptionId = useId()
   const addressOptionsId = useId()
   const [step, setStep] = usePersistCache('settings.device_connections.step')
+  const scrollViewportRef = useRef<HTMLDivElement>(null)
+  const previousStepRef = useRef(step)
+
+  useLayoutEffect(() => {
+    if (previousStepRef.current === step) return
+    previousStepRef.current = step
+    const viewport = scrollViewportRef.current
+    if (!viewport) return
+
+    viewport.scrollTop = 0
+    // In compact Settings, the extra header can push the connection method below the fold.
+    if (step === 'connect') {
+      viewport.querySelector('[role="combobox"]')?.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [step])
+
   const { apiGatewayConfig, apiGatewayRunning, apiGatewayLoading, startApiGateway } = useApiGateway()
   const [advertisedEndpoint, setAdvertisedEndpoint] = usePreference(
     'feature.remote_access.advertised_endpoint',
@@ -773,6 +789,7 @@ export const DeviceConnectionsPanel: FC = () => {
 
   return (
     <SettingsContentColumn
+      viewportProps={{ ref: scrollViewportRef }}
       theme={theme}
       width={isOnboardingComplete ? 'form' : 'wide'}
       className="@container min-w-0"
