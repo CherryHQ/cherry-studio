@@ -304,6 +304,8 @@ export type AiToolResultRequest = {
   messageId: string
   toolCallId: string
   partId?: string
+  partIndex?: number
+  partDigest?: string
 } & AiToolResultReadOptions
 
 export type AiToolResultResponse =

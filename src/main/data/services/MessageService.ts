@@ -19,6 +19,7 @@ import { type MessageRow, messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
+import { stripProjectedToolMediaRefsFromParts } from '@main/utils/messageOutputProjection'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { collectToolOutputMediaRefIds } from '@shared/ai/toolMediaRef'
 import { applyApprovalDecisions, type ApprovalDecision, blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
@@ -62,6 +63,12 @@ import { attachTerminalSentinelPart, type TerminalSentinelKey } from './utils/te
 const logger = loggerService.withContext('DataApi:MessageService')
 const SQLITE_INARRAY_CHUNK = 500
 const SQLITE_INSERT_CHUNK = 100
+
+function sanitizeMessageDataForWrite(data: MessageData): MessageData {
+  if (!data.parts) return data
+  const parts = stripProjectedToolMediaRefsFromParts(data.parts)
+  return parts === data.parts ? data : { ...data, parts }
+}
 
 /**
  * Input for `createUserMessageWithPlaceholders` — one chat turn (user
@@ -1001,7 +1008,7 @@ export class MessageService {
           topicId: source.topicId,
           parentId: source.parentId,
           role: source.role,
-          data,
+          data: sanitizeMessageDataForWrite(data),
           status,
           siblingsGroupId,
           createdAt,
@@ -1119,7 +1126,7 @@ export class MessageService {
           topicId,
           parentId: resolvedParentId,
           role: dto.role,
-          data: dto.data,
+          data: sanitizeMessageDataForWrite(dto.data),
           status: dto.status ?? 'pending',
           siblingsGroupId: dto.siblingsGroupId,
           modelId: dto.modelId ?? null,
@@ -1459,7 +1466,7 @@ export class MessageService {
 
       // PATCH callers send partial data (usually just parts); shallow-merge so
       // omitted keys like main-authoritative turnOptions survive the update.
-      if (dto.data !== undefined) updates.data = { ...existing.data, ...dto.data }
+      if (dto.data !== undefined) updates.data = sanitizeMessageDataForWrite({ ...existing.data, ...dto.data })
       if (dto.parentId !== undefined) updates.parentId = dto.parentId
       if (dto.siblingsGroupId !== undefined) updates.siblingsGroupId = dto.siblingsGroupId
       let activityTransitionAt: number | null = null

@@ -3,13 +3,16 @@ import type { UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
+import { projectStreamMessageForRenderer } from '@main/ai/streamManager/rendererPayload'
 import { applyMessageProjectionUpdate, type TopicProjectionState } from '@shared/ai/messageProjection'
-import { isDeferredToolOutput } from '@shared/ai/transport'
+import { isDeferredToolOutput, isDeferredToolResultRef } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import {
+  computePersistedToolPartDigest,
   DEFER_TOOL_OUTPUT_BYTES,
   projectAgentNonTextPart,
+  projectMessagePartsForRenderer,
   projectMessagePartForRenderer,
   projectStreamChunkForRenderer
 } from '../messageOutputProjection'
@@ -529,6 +532,100 @@ describe('deferred plan outcomes', () => {
     }
   )
 
+  it.each([
+    { type: 'text', text: 'ok' },
+    { type: 'image', mimeType: 'image/png', data: 'AQID' }
+  ])('keeps inline $type local and strips spoofed media references', (block) => {
+    const part = { ...base, toolName: 'mcp_shot', output: { content: [block] } }
+    expect(projectMessagePartForRenderer(part, 'topic', MESSAGE_ID)).toBe(part)
+    const forged = { topicId: 'other', messageId: 'other', toolCallId: TOOL_CALL_ID }
+    const projected = projectMessagePartForRenderer(
+      { ...part, resultProviderMetadata: { cherry: { keep: true, projectedToolMediaRef: forged } } },
+      'topic',
+      MESSAGE_ID
+    )
+    expect(projected).toEqual({ ...part, resultProviderMetadata: { cherry: { keep: true } } })
+  })
+
+  it('identifies duplicate Chat calls by slot and session calls by part ID', () => {
+    const first = {
+      ...base,
+      toolName: 'mcp_shot',
+      input: { step: 1 },
+      output: { content: [{ type: 'text', text: 'A' }] }
+    }
+    const second = {
+      ...first,
+      input: { step: 2 },
+      output: {
+        content: [
+          { type: 'text', text: 'B' },
+          { type: 'image_ref', fileEntryId: 'fe-img', mimeType: 'image/png', bytes: 69 }
+        ]
+      }
+    }
+    const parts = [first, second]
+    const ref = { topicId: 'topic', messageId: MESSAGE_ID, toolCallId: TOOL_CALL_ID }
+    const path = 'resultProviderMetadata.cherry.projectedToolMediaRef'
+    expect(projectMessagePartsForRenderer(parts, 'topic', MESSAGE_ID)[1]).toHaveProperty(path, {
+      ...ref,
+      partIndex: 1,
+      partDigest: expect.stringMatching(/^[a-f0-9]{32}$/)
+    })
+    expect(
+      projectMessagePartsForRenderer(parts, 'topic', MESSAGE_ID, undefined, { bindChatSlots: false })[1]
+    ).toHaveProperty(path, ref)
+    expect(isDeferredToolResultRef({ ...ref, partIndex: 1 })).toBe(false)
+    expect(isDeferredToolResultRef({ ...ref, partDigest: 'digest' })).toBe(false)
+    expect(isDeferredToolResultRef({ ...ref, partIndex: 1, partDigest: '' })).toBe(false)
+    expect(projectMessagePartsForRenderer(parts, TOPIC_ID, MESSAGE_ID, ['one', 'two'])[1]).toHaveProperty(path, {
+      ...ref,
+      topicId: TOPIC_ID,
+      partId: 'two'
+    })
+  })
+
+  it('leaves live Chat results addressable after persistence trims their output', () => {
+    const part = { ...base, toolName: 'mcp_shot', output: large }
+    const message = projectStreamMessageForRenderer('topic', { id: MESSAGE_ID, role: 'assistant', parts: [part] })
+    expect(message.parts[0]).toHaveProperty('output.$deferredToolResult', {
+      topicId: 'topic',
+      messageId: MESSAGE_ID,
+      toolCallId: TOOL_CALL_ID
+    })
+  })
+
+  it('binds nested inputs independently of JSON object key order', () => {
+    const part = { ...base, toolName: 'mcp_shot', input: { args: [{ x: 1, y: 2 }] }, output: large }
+    const digest = computePersistedToolPartDigest(part)
+    expect(digest).toBeDefined()
+    expect(computePersistedToolPartDigest({ ...part, input: { args: [{ y: 2, x: 1 }] } })).toBe(digest)
+    expect(computePersistedToolPartDigest({ ...part, input: { args: [{ y: 2, x: 3 }] } })).not.toBe(digest)
+  })
+
+  it.each([0, 1])('rebinds stale deferred references from Chat index %i to zero', (partIndex) => {
+    const ref = { topicId: 'topic', messageId: MESSAGE_ID, toolCallId: TOOL_CALL_ID }
+    const part = {
+      ...base,
+      toolName: 'mcp_shot',
+      output: { $deferredToolResult: { ...ref, partIndex, partDigest: 'stale' } }
+    }
+    expect(projectMessagePartsForRenderer([part], 'topic', MESSAGE_ID)[0]).toHaveProperty(
+      'output.$deferredToolResult',
+      { ...ref, partIndex: 0, partDigest: computePersistedToolPartDigest(part) }
+    )
+  })
+
+  it('removes empty metadata after stripping a forged media reference', () => {
+    const part = {
+      ...base,
+      toolName: 'mcp_shot',
+      output: 'ok',
+      resultProviderMetadata: { cherry: { projectedToolMediaRef: {} } }
+    }
+    expect(projectMessagePartForRenderer(part, 'topic', MESSAGE_ID)).toHaveProperty('resultProviderMetadata', undefined)
+  })
+
   it('projects ordinary saved MCP media markers to valid preview resources while preserving structuredContent (Findings #2 & #6)', () => {
     const structuredSentinel = { type: 'image', mimeType: 'image/png', data: 'keep-me' }
     const part = {
@@ -540,6 +637,8 @@ describe('deferred plan outcomes', () => {
       output: {
         content: [
           { type: 'image_ref', fileEntryId: 'fe-img', mimeType: 'image/png', bytes: 64 },
+          { type: 'audio_ref', fileEntryId: 'fe-a', mimeType: 'audio/wav', bytes: 12 },
+          { type: 'video_ref', fileEntryId: 'fe-v', mimeType: 'video/mp4', bytes: 24 },
           {
             type: 'resource',
             resource: {
@@ -553,18 +652,29 @@ describe('deferred plan outcomes', () => {
       }
     } as unknown as CherryMessagePart
 
-    const projected = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID) as unknown as {
+    const projected = projectMessagePartForRenderer(part, 'topic', MESSAGE_ID) as unknown as {
       output: Record<string, unknown>
     }
+    const ref = { topicId: 'topic', messageId: MESSAGE_ID, toolCallId: TOOL_CALL_ID }
+    expect(projected).toHaveProperty('resultProviderMetadata.cherry.projectedToolMediaRef', ref)
+    const agent = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID, undefined, 'part')
+    expect(agent).toHaveProperty('resultProviderMetadata.cherry.projectedToolMediaRef', {
+      ...ref,
+      topicId: TOPIC_ID,
+      partId: 'part'
+    })
+    expect(part).not.toHaveProperty('resultProviderMetadata')
     expect(CallToolResultSchema.safeParse(projected.output).success).toBe(true)
     expect(projected.output).toMatchObject({
       content: [
         {
           type: 'resource_link',
-          uri: `cherry-media://tool-result/${encodeURIComponent(TOPIC_ID)}/${MESSAGE_ID}/${TOOL_CALL_ID}/0`,
+          uri: `cherry-media://tool-result/topic/${MESSAGE_ID}/${TOOL_CALL_ID}/0`,
           name: 'image',
           mimeType: 'image/png'
         },
+        { type: 'text', text: '[Audio: audio/wav]' },
+        { type: 'text', text: '[Video: video/mp4]' },
         {
           type: 'resource',
           resource: { uri: 'memory://report.pdf', mimeType: 'application/pdf', text: '' }

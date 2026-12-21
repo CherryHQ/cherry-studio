@@ -7,6 +7,7 @@ import { messageService } from '@data/services/MessageService'
 import { loggerService } from '@logger'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { inflateEntities, isToolOutputBlobEntry, reconstructOutput } from '@main/ai/contextBuild/toolOutputStore'
+import { computePersistedToolPartDigest } from '@main/utils/messageOutputProjection'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { DeferredToolResultRef, PersistedToolOutput, PersistedToolOutputBlobRef } from '@shared/ai/transport'
 import { blobRefsOf, isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
@@ -32,7 +33,9 @@ export async function findPersistedToolOutput(
   messageId: string,
   toolCallId: string,
   hydrate = true,
-  partId?: string
+  partId?: string,
+  partIndex?: number,
+  partDigest?: string
 ): Promise<{ found: true; output: unknown } | { found: false }> {
   try {
     if (isAgentSessionTopic(topicId)) {
@@ -43,12 +46,15 @@ export async function findPersistedToolOutput(
       }
       return direct
     }
+    if ((partIndex === undefined) !== (partDigest === undefined)) return { found: false }
     const message = messageService.getById(messageId)
     if ('topicId' in message && message.topicId !== topicId) return { found: false }
     const parts = message.data.parts
-    for (const part of parts ?? []) {
-      if (!isToolUIPart(part) || part.state !== 'output-available') continue
-      if (part.toolCallId !== toolCallId) continue
+    // A stale slot must never resolve to another call sharing the same wire ID.
+    const candidates = partIndex === undefined ? (parts ?? []) : [parts?.[partIndex]]
+    for (const part of candidates) {
+      if (!part || !isToolUIPart(part) || part.state !== 'output-available' || part.toolCallId !== toolCallId) continue
+      if (partDigest !== undefined && computePersistedToolPartDigest(part) !== partDigest) return { found: false }
       if (isPersistedToolOutput(part.output)) {
         return { found: true, output: hydrate ? await resolvePersistedToolOutput(part.output) : part.output }
       }

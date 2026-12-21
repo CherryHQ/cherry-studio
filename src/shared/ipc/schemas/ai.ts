@@ -556,12 +556,18 @@ export const aiRequestSchemas = {
   // the subtree groups by domain, not by service.
   'ai.tool.get_result': defineRoute({
     input: z.intersection(
-      z.object({
-        topicId: z.string().min(1),
-        messageId: z.string().min(1),
-        toolCallId: z.string().min(1),
-        partId: z.string().min(1).optional()
-      }),
+      z
+        .object({
+          topicId: z.string().min(1),
+          messageId: z.string().min(1),
+          toolCallId: z.string().min(1),
+          partId: z.string().min(1).optional(),
+          partIndex: z.number().int().nonnegative().optional(),
+          partDigest: z.string().min(1).optional()
+        })
+        .refine((v) => (v.partIndex === undefined) === (v.partDigest === undefined), {
+          message: 'partIndex and partDigest must be provided together'
+        }),
       z.discriminatedUnion('purpose', [
         z.object({ purpose: z.literal('preview') }),
         z.object({ purpose: z.literal('text-range'), cursor: z.number().int().nonnegative().optional() }),

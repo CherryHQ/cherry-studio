@@ -113,7 +113,12 @@ async function readPersistedRange(output: PersistedToolOutput, cursor: number): 
 
 export async function readToolResult(request: AiToolResultRequest): Promise<AiToolResultResponse> {
   const { topicId, toolCallId } = request
-  const resolved = resolveToolResultRead(request)
+  // Live Chat matches by call ID alone and cannot validate a persisted slot.
+  const hasChatSlot =
+    (request.partIndex !== undefined || request.partDigest !== undefined) && !isAgentSessionTopic(topicId)
+  const resolved = hasChatSlot
+    ? { live: { found: false as const }, messageId: request.messageId }
+    : resolveToolResultRead(request)
   if (!resolved) return { status: 'unavailable' }
   const { live, messageId } = resolved
   if (!live.found && request.purpose === 'text-range' && isAgentSessionTopic(topicId)) {
@@ -129,7 +134,15 @@ export async function readToolResult(request: AiToolResultRequest): Promise<AiTo
   }
   const result = live.found
     ? live
-    : await findPersistedToolOutput(topicId, messageId, toolCallId, request.purpose !== 'text-range', request.partId)
+    : await findPersistedToolOutput(
+        topicId,
+        messageId,
+        toolCallId,
+        request.purpose !== 'text-range',
+        request.partId,
+        request.partIndex,
+        request.partDigest
+      )
   if (!result.found) return { status: 'unavailable' }
   if (isPersistedToolOutput(result.output)) {
     if (request.purpose === 'text-range') return readPersistedRange(result.output, request.cursor ?? 0)

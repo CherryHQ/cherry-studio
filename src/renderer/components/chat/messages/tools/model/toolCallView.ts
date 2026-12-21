@@ -1,6 +1,6 @@
 import type { CanonicalToolCall, ToolApprovalPrompt } from '@cherrystudio/agent-runtime/tools'
 import type { ToolType } from '@renderer/utils/message/toolOutput'
-import type { DeferredToolOutput } from '@shared/ai/transport'
+import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
 
 export interface ToolApprovalOutcome {
   readonly approved: boolean
@@ -31,6 +31,7 @@ export type NormalizedToolOutput =
   | { readonly storage: 'deferred'; readonly ref: DeferredToolOutput }
   | {
       readonly storage: 'inline'
+      readonly fullResultRef?: DeferredToolResultRef
       readonly raw: unknown
       readonly text?: string
       readonly isError: boolean

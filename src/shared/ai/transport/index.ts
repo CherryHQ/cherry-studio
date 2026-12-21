@@ -3,6 +3,8 @@ export {
   type DeferredToolOutput,
   type DeferredToolResultRef,
   isDeferredToolOutput,
+  isDeferredToolResultRef,
+  readProjectedToolMediaRef,
   toolResultValue
 } from './deferredToolResult'
 export {
