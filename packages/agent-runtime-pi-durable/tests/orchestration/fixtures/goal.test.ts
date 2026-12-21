@@ -35,7 +35,7 @@ it('publishes the admitted rounds and stop reason, restores the goal, and remove
   const thread = await w.fake.createThread()
   w.fake.script(
     thread,
-    Array.from({ length: 4 }, () => reply('still working on it'))
+    Array.from({ length: 3 }, () => reply('still working on it'))
   )
   const shown = () => w.host.emitted.findLast((event) => event.type === 'goal-status' && event.thread === thread)
 
@@ -45,14 +45,14 @@ it('publishes the admitted rounds and stop reason, restores the goal, and remove
     status: {
       objective: 'ship it',
       canResume: true,
-      roundsStarted: 4,
+      roundsStarted: 3,
       maxGoalRounds: 8,
       lastStop: { code: 'no_progress' }
     }
   })
 
   await w.fake.restart()
-  expect(shown()).toMatchObject({ status: { objective: 'ship it', armed: false, roundsStarted: 4 } })
+  expect(shown()).toMatchObject({ status: { objective: 'ship it', armed: false, roundsStarted: 3 } })
 
   await w.enter(thread, (entries, ports) => entries.goalCommand(ports, thread, 'clear', 'cmd-clear'))
   expect(shown()).toMatchObject({ status: null })
@@ -125,12 +125,36 @@ describeScenario({
   async expect(w, { thread }, crashed) {
     const facts = await w.read(thread)
     stoppedFor(facts, 'no_progress', crashed)
-    // Round 1 differs from nothing before it; rounds 2 and 3 repeat it; round 4 is the hint; then the goal stops.
-    const kinds = ['work', 'work', 'work', 'hint']
+    // Rounds 1 and 2 make no progress; round 3 is the hint; then the goal stops.
+    const kinds = ['work', 'work', 'hint']
     if (crashed) expect(kinds.slice(0, rounds(facts).length)).toEqual(rounds(facts))
     else expect(rounds(facts)).toEqual(kinds)
   },
   roots: ({ thread }) => [thread]
+})
+
+it('stops with no_progress when blocked status text is rephrased each round without tool progress', async () => {
+  const w = world({ settings: SETTINGS })
+  const thread = await w.fake.createThread()
+  w.fake.script(thread, [
+    reply('The required page is unavailable; I cannot continue.'),
+    reply('The condition has not recovered, so the task cannot continue.'),
+    reply('The required state is still blocked; the file is unchanged.'),
+    reply('Should never run.')
+  ])
+
+  await command(w, thread)
+  await w.fake.settle()
+
+  const facts = await w.read(thread)
+  expect(currentGoal(facts.history)).toMatchObject({
+    phase: 'blocked',
+    armed: false,
+    roundsStarted: 3,
+    progressRounds: 0,
+    lastStop: { code: 'no_progress' }
+  })
+  expect(rounds(facts)).toEqual(['work', 'work', 'hint'])
 })
 
 // Fixture 5.

@@ -9,6 +9,7 @@ import { jobService } from '@data/services/JobService'
 import { JOB_PROGRESS_KEY_PREFIX } from '@main/core/job/types'
 import type { JobScheduleSnapshot, JobSnapshot } from '@shared/data/api/schemas/jobs'
 import {
+  MCP_EVENTS_CIRCUIT_BREAKER_LIMIT,
   McpEventDeliveryModeSchema,
   McpEventSubscriptionLifecycleSchema,
   McpEventSubscriptionReasonCodeSchema
@@ -316,16 +317,24 @@ function parsePendingBatch(raw: unknown): McpEventPendingBatch | null {
   return { events, truncated: obj.truncated }
 }
 
-function legacyReasonCode(message: string): McpEventSubscriptionReasonCode | null {
-  switch (message) {
-    case 'Paused via global Kill Switch':
-      return 'kill_switch'
-    case 'MCP server disabled, removed, or reconfigured; subscription paused':
-    case 'MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared':
-      return 'server_changed'
-    default:
-      return /^Circuit breaker opened after \d+ consecutive unattended fires$/.test(message) ? 'circuit_breaker' : null
+const LEGACY_CIRCUIT_BREAKER_MESSAGE = `Circuit breaker opened after ${MCP_EVENTS_CIRCUIT_BREAKER_LIMIT} consecutive unattended fires`
+
+function legacyReasonCode(status: McpEventSubscriptionStatus, message: string): McpEventSubscriptionReasonCode | null {
+  if (status === 'circuit_open') {
+    return message === LEGACY_CIRCUIT_BREAKER_MESSAGE ? 'circuit_breaker' : null
   }
+  if (status === 'paused') {
+    switch (message) {
+      case 'Paused via global Kill Switch':
+        return 'kill_switch'
+      case 'MCP server disabled, removed, or reconfigured; subscription paused':
+      case 'MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared':
+        return 'server_changed'
+      default:
+        return null
+    }
+  }
+  return null
 }
 
 export function readMcpEventScheduleMetadata(
@@ -351,7 +360,7 @@ export function readMcpEventScheduleMetadata(
   if (raw.lastErrorCode != null) {
     lastErrorCode = McpEventSubscriptionReasonCodeSchema.safeParse(raw.lastErrorCode).data ?? null
   } else if (raw.lastErrorCode === undefined && lastError !== null) {
-    lastErrorCode = legacyReasonCode(lastError)
+    lastErrorCode = legacyReasonCode(status, lastError)
   }
   return {
     status,

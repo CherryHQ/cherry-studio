@@ -116,12 +116,11 @@ describe('goal usage', () => {
 })
 
 describe('goal progress', () => {
-  // Catches a streak that survives a person's message, or counts a round the user aborted (agent-runtime-pi README goal
-  // §7.2).
+  // Catches a streak that survives a person's message, or counts a round the user aborted.
   it('counts rounds without progress, reset by a person and not counting aborted rounds', () => {
     const quiet = (n: number) => [roundEntry(round(n)), admit(n), assistant('same text'), result('read')]
     const history = [goalEntry(goal()), ...quiet(1), ...quiet(2), ...quiet(3)]
-    expect(goalProgress(history, 'g1')).toEqual({ progressRounds: 1, noProgressRounds: 2 })
+    expect(goalProgress(history, 'g1')).toEqual({ progressRounds: 0, noProgressRounds: 3 })
     expect(goalProgress([...history, user()], 'g1').noProgressRounds).toBe(0)
     const aborted = [
       goalEntry(goal()),
@@ -131,6 +130,77 @@ describe('goal progress', () => {
       goalEntry(goal({ phase: 'paused', armed: false, lastStop: { code: 'aborted', at: 1 } }))
     ]
     expect(goalProgress(aborted, 'g1').progressRounds).toBe(0)
+  })
+
+  // Catches rephrased blocked replies or failed/bookkeeping tools resetting noProgressRounds (#29123).
+  it('counts rephrased blocked replies without progress-making tool results as no progress', () => {
+    const history = [
+      goalEntry(goal()),
+      roundEntry(round(1)),
+      admit(1),
+      result('read'),
+      assistant('The required page is unavailable; I cannot continue.'),
+      roundEntry(round(2)),
+      admit(2),
+      result('get_goal'),
+      result('bash', { isError: true }),
+      assistant('The condition has not recovered, so the task cannot continue.'),
+      roundEntry(round(3)),
+      admit(3),
+      result('todo_write'),
+      assistant('The required state is still blocked; the file is unchanged.')
+    ]
+    expect(goalProgress(history, 'g1')).toEqual({ progressRounds: 0, noProgressRounds: 3 })
+  })
+
+  // Catches genuine tool progress, goal edits, or re-arming failing to reset the no-progress streak.
+  it('resets noProgressRounds on successful progress-making tools, goal edits, and re-arming', () => {
+    const blocked = [
+      goalEntry(goal()),
+      roundEntry(round(1)),
+      admit(1),
+      result('read'),
+      assistant('Still waiting on external state.'),
+      roundEntry(round(2)),
+      admit(2),
+      result('grep'),
+      assistant('External state has not changed yet.')
+    ]
+    expect(goalProgress(blocked, 'g1')).toEqual({ progressRounds: 0, noProgressRounds: 2 })
+
+    const progressed = [
+      ...blocked,
+      roundEntry(round(3)),
+      admit(3),
+      result('edit'),
+      assistant('Updated the target file.')
+    ]
+    expect(goalProgress(progressed, 'g1')).toEqual({ progressRounds: 1, noProgressRounds: 0 })
+
+    const stalledAgain = [
+      ...progressed,
+      roundEntry(round(4)),
+      admit(4),
+      result('read'),
+      assistant('Checking status again with different wording.')
+    ]
+    expect(goalProgress(stalledAgain, 'g1')).toEqual({ progressRounds: 1, noProgressRounds: 1 })
+    expect(
+      goalProgress(
+        [...stalledAgain, goalEntry(goal({ revision: 6, roundsStarted: 4, objective: 'updated objective' }))],
+        'g1'
+      )
+    ).toEqual({ progressRounds: 1, noProgressRounds: 0 })
+    expect(
+      goalProgress(
+        [
+          ...stalledAgain,
+          goalEntry(goal({ revision: 6, roundsStarted: 4, phase: 'paused', armed: false })),
+          goalEntry(goal({ revision: 7, roundsStarted: 4, phase: 'active', armed: true }))
+        ],
+        'g1'
+      )
+    ).toEqual({ progressRounds: 1, noProgressRounds: 0 })
   })
 })
 

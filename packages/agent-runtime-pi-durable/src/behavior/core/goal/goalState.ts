@@ -211,8 +211,8 @@ export function renderRoundPrompt(
       : [
           ...(details.kind === 'hint'
             ? [
-                `The previous ${noProgressRounds} rounds made no observable progress (no successful tool action and`,
-                'repeated output). Change approach, or report the concrete blocker.',
+                `The previous ${noProgressRounds} rounds made no observable progress (no successful tool action`,
+                'beyond reading or bookkeeping). Change approach, or report the concrete blocker.',
                 ''
               ]
             : []),
