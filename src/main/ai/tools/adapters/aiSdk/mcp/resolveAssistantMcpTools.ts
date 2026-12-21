@@ -6,7 +6,7 @@
 import { application } from '@application'
 import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
-import { chatMcpDecision, externalToolAccess } from '@main/ai/toolApproval/mcpAccess'
+import { chatResource, chatTool } from '@main/ai/toolApproval/chatGate'
 import { mcpServerService } from '@main/data/services/McpServerService'
 import type { Assistant, McpMode } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -62,14 +62,8 @@ export function resolveServersForAssistant(assistant: Assistant, mode: McpMode):
  * that already governs every tool on that server. A server whose tools are all disabled must not
  * become readable through the back door of its resources.
  */
-const RESOURCE_POLICY_SUBJECT = { name: 'resources/read' }
-
 export function isMcpResourceAccessDisabled(server: McpServer): boolean {
-  return !externalToolAccess(server, RESOURCE_POLICY_SUBJECT).enabled
-}
-
-export function isMcpResourceReadForcePrompt(server: McpServer): boolean {
-  return chatMcpDecision(externalToolAccess(server, RESOURCE_POLICY_SUBJECT)) === 'ask'
+  return !chatResource(server).enabled
 }
 
 /**
@@ -91,12 +85,11 @@ export function resolveMcpResourceServers(
   if (!assistant) return []
   const mode = getEffectiveMcpMode(assistant)
   if (mode === 'disabled') return []
-  const runtime = application.get('McpRuntimeService')
   return resolveServersForAssistant(assistant, mode).filter(
     (server) =>
       (!frozenServerIds || frozenServerIds.has(server.id)) &&
       !isMcpResourceAccessDisabled(server) &&
-      !!runtime.getConnectedServerCapabilities(server.id)?.resources
+      !!application.get('McpRuntimeService').getConnectedServerCapabilities(server.id)?.resources
   )
 }
 
@@ -137,7 +130,7 @@ export async function resolveAssistantMcpToolIds(assistantId: string): Promise<s
         })
       }
       const tools = catalog.listTools(server.id, { audience: 'model' })
-      return tools.filter((tool) => externalToolAccess(server, tool).enabled).map((tool) => tool.id)
+      return tools.filter((tool) => chatTool(server, tool)).map((tool) => tool.id)
     })
   )
 

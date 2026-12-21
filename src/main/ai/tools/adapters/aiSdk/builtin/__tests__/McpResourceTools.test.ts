@@ -210,6 +210,7 @@ describe('mcp_resource_read', () => {
     )
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's2',
       uri: 'file:///shared.md',
       signal: undefined,
@@ -232,6 +233,7 @@ describe('mcp_resource_read', () => {
     )) as { text: string }
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's2',
       uri: 'file:///shared.md',
       signal: undefined,
@@ -307,6 +309,7 @@ describe('mcp_resource_read', () => {
     )
 
     expect(getResource).toHaveBeenCalledExactlyOnceWith({
+      audience: 'model',
       serverId: 's1',
       uri: 'x://a',
       signal: abortSignal,
@@ -498,6 +501,20 @@ describe('mcp_resource_read', () => {
         { type: 'image-data', data: encoded, mediaType: 'image/png' }
       ]
     })
+  })
+
+  it('does not read after the server switches to manual approval during discovery', async () => {
+    listServers.mockReturnValue({ items: [makeServer('s1')] })
+    listResources.mockImplementationOnce(async () => {
+      listServers.mockReturnValue({
+        items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } })]
+      })
+      return [makeResource('s1', 'docs://file')]
+    })
+    await expect(
+      callExecute(readEntry, { serverId: 's1', uri: 'docs://file' }, { assistant: makeAssistant() })
+    ).resolves.toHaveProperty('error')
+    expect(getResource).not.toHaveBeenCalled()
   })
 
   it('prompts for approval when the addressed server is wildcard-gated, and not otherwise', async () => {

@@ -1,16 +1,12 @@
 import type { AgentPermissionMode } from '../../data/api/schemas/agents'
 import type { ToolApproval, ToolOrigin } from '../tool'
-import { buildRawMcpToolName, isFileMutationToolName } from '../tools/cherryToolIdentity'
-import { buildMcpWireWildcard } from '../tools/mcpSourcePolicy'
+import { isFileMutationToolName } from '../tools/cherryToolIdentity'
 
 export interface ClaudeToolDescriptor {
   id: string
   name: string
   description?: string
   origin: ToolOrigin
-  sourceId?: string
-  sourceName?: string
-  sourceToolName?: string
 }
 
 export interface ClaudeToolDecision {
@@ -26,32 +22,6 @@ const DEFAULT_SAFE_TOOLS = new Set(['Read', 'Glob', 'Grep', 'NotebookRead', 'Tas
 
 export function normalizeClaudeBuiltinName(name: string): string {
   return name.startsWith('builtin_') ? name.slice('builtin_'.length) : name
-}
-
-export function buildClaudeMcpWildcard(serverName: string): string {
-  return buildMcpWireWildcard(serverName)
-}
-
-function rawClaudeMcpToolName(serverName: string, toolName: string): string {
-  return buildRawMcpToolName(serverName, toolName)
-}
-
-export function matchesClaudeToolRule(rule: string, descriptor: ClaudeToolDescriptor): boolean {
-  if (rule === descriptor.id) return true
-
-  if (descriptor.origin === 'builtin') {
-    return normalizeClaudeBuiltinName(rule) === normalizeClaudeBuiltinName(descriptor.id)
-  }
-
-  if (descriptor.origin === 'mcp') {
-    if (descriptor.sourceName && rule === buildClaudeMcpWildcard(descriptor.sourceName)) return true
-    if (descriptor.sourceName && descriptor.sourceToolName) {
-      if (rule === rawClaudeMcpToolName(descriptor.sourceName, descriptor.sourceToolName)) return true
-      if (rule === rawClaudeMcpToolName(descriptor.sourceName, '*')) return true
-    }
-  }
-
-  return false
 }
 
 export function resolveClaudeToolAccess(

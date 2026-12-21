@@ -492,7 +492,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }, [navigate, search.autoEnable, server])
 
   const { trigger: patchAccess } = useMutation('PATCH', '/mcp-access/:source/:id', { refresh: ['/mcp-servers'] })
-  const changeAccess = async (tool: McpTool, field: 'enabled' | 'autoApprove', value: boolean) => {
+  const changeAccess = async (tool: McpTool, field: 'enabled' | 'autoApprove', value: boolean | null) => {
     try {
       await patchAccess({
         params: { source: 'server', id: server.id },
@@ -502,9 +502,6 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       toast.error({ title: t('common.save_failed') })
     }
   }
-  const handleToggleTool = (tool: McpTool, enabled: boolean) => changeAccess(tool, 'enabled', enabled)
-  const handleToggleAutoApprove = (tool: McpTool, auto: boolean) => changeAccess(tool, 'autoApprove', auto)
-
   const authRequired = server.isActive && runtimeStatus.state === 'error' && Boolean(runtimeStatus.authRequired)
   const runtimeError = server.isActive && runtimeStatus.state === 'error' ? runtimeStatus.lastError : undefined
   const authorizing = server.isActive && runtimeStatus.state === 'connecting' && runtimeStatus.authorizing
@@ -595,13 +592,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
               description={runtimeError}
             />
           ) : (
-            <McpToolsSection
-              tools={tools}
-              server={server}
-              searchText={toolSearchText}
-              onToggleTool={handleToggleTool}
-              onToggleAutoApprove={handleToggleAutoApprove}
-            />
+            <McpToolsSection tools={tools} server={server} searchText={toolSearchText} onChange={changeAccess} />
           )}
         </>
       )

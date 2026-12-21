@@ -1,6 +1,8 @@
 import type { CallToolResult } from '@modelcontextprotocol/client'
+import { checkApprovalTrace } from '@test-helpers/approvalTrace'
 import { mcpApprovalCases } from '@test-helpers/mcpApprovalCases'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { UIMessage } from 'ai'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { createToolInvokeTool } from '@main/ai/tools/adapters/aiSdk/meta/toolInvoke'
 import type { McpAppReference } from '@shared/types/mcpApp'
@@ -114,15 +116,103 @@ describe('mcpTools execute wrapper', () => {
     expect(callTool).not.toHaveBeenCalled()
   })
 
+  it.each(['allow', 'revoke'])(
+    'binds an approved continuation to one request, tool call and input on %s',
+    async (action) => {
+      const { bindChatApprovals } = await import('@main/ai/toolApproval/chatGate')
+      const execute = await registerToolExecute(new ToolRegistry())
+      getById.mockReturnValue(activeServer('s1', ['t']))
+      const { McpRuntimeService } = await import('@main/ai/mcp/McpRuntimeService')
+      const { BaseService } = await import('@main/core/lifecycle/BaseService')
+      const runtime = new McpRuntimeService()
+      onTestFinished(() => BaseService.resetInstances())
+      const steps: string[] = []
+      const sent = vi.fn(async (name: string, args: unknown) => {
+        steps.push(name === 't' && JSON.stringify(args) === JSON.stringify(input) ? 'Send(1,1)' : 'Send(1,2)')
+        return { content: [] }
+      })
+      vi.spyOn(runtime as any, 'getOrCreateConnection').mockResolvedValue({
+        listTools: async () => {
+          if (action === 'revoke') {
+            getById.mockReturnValue({ ...activeServer('s1'), isActive: false })
+            steps.push('Stop(1)')
+          }
+          return [mcpTool('s1', 't')]
+        },
+        callTool: sent
+      })
+      callTool.mockImplementation((req) => runtime.callTool(req as Parameters<typeof runtime.callTool>[0]))
+      const context = {}
+      const toolCallId = 'tc'
+      const toolName = 'mcp__s1__t'
+      const approvalId = 'approval-' + action
+      const input = { q: 'approved' }
+      const options = (args = input, id = toolCallId, name = toolName) => ({
+        toolCallId: id,
+        experimental_context: context,
+        messages: [
+          {
+            role: 'assistant' as const,
+            content: [
+              { type: 'tool-call' as const, toolCallId: id, toolName: name, input: args },
+              { type: 'tool-approval-request' as const, toolCallId: id, approvalId }
+            ]
+          },
+          { role: 'tool' as const, content: [{ type: 'tool-approval-response' as const, approvalId, approved: true }] }
+        ]
+      })
+      await expect(execute(input, options())).rejects.toThrow(/approval/)
+      const { toModelMessages } = await import('@main/ai/messages/messageRules')
+      const messages: UIMessage[] = [
+        {
+          id: 'message',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName,
+              toolCallId,
+              input,
+              state: 'approval-responded',
+              approval: { id: approvalId, approved: true }
+            }
+          ]
+        }
+      ]
+      // The persisted assistant part is the initial request and answer for this continuation.
+      bindChatApprovals(context, messages)
+      steps.push('Begin(1)', 'Answer(1,1)', 'Restore(1)')
+      const changed = { q: 'other' }
+      await expect(execute(changed, options(changed))).rejects.toThrow(/approval/)
+      await expect(execute(input, options(input, 'other'))).rejects.toThrow(/approval/)
+      await expect(execute(input, options(input, toolCallId, 'other'))).rejects.toThrow(/approval/)
+      const result = execute(input, { ...options(), messages: await toModelMessages(messages) })
+      if (action === 'allow') await expect(result).resolves.toMatchObject({ content: [] })
+      else await expect(result).rejects.toThrow(/disabled/)
+      getById.mockReturnValue(activeServer('s1', ['t']))
+      await expect(execute(input, options())).rejects.toThrow(/approval/)
+      expect(callTool).toHaveBeenCalledTimes(1)
+      const end = action === 'allow' ? 'sent' : 'dead'
+      await checkApprovalTrace(steps, end)
+      if (action === 'allow') {
+        const next = {}
+        bindChatApprovals(next, messages)
+        steps.push('Restore(1)')
+        await expect(
+          execute(input, { ...options(), experimental_context: next, messages: await toModelMessages(messages) })
+        ).rejects.toThrow(/approval/)
+        await checkApprovalTrace(steps, end)
+      }
+    }
+  )
+
   it('rejects when the server is no longer active or registered', async () => {
     const reg = new ToolRegistry()
     const execute = await registerToolExecute(reg)
 
     getById.mockReturnValue({ id: 's1', name: 's1', isActive: false })
 
-    await expect(execute({}, { toolCallId: 'call-1' } as any)).rejects.toThrow(
-      'MCP server s1 is not active or no longer registered'
-    )
+    await expect(execute({}, { toolCallId: 'call-1' } as any)).rejects.toThrow(/disabled/)
     // Never reaches the runtime when the server is inactive.
     expect(callTool).not.toHaveBeenCalled()
   })

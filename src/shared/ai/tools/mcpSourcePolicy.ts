@@ -22,10 +22,6 @@ export function resolveMcpSourceSkillAccess(server: McpServer, skillUri: string)
   return { enabled: permission !== 'disabled', approval: permission === 'auto' ? 'auto' : 'prompt' }
 }
 
-export function buildMcpWireToolId(serverName: string, toolName: string): string {
-  return buildFunctionCallToolName(serverName, toolName)
-}
-
 export function buildMcpWireWildcard(serverName: string): string {
   return `mcp__${toCamelCase(serverName)}__*`
 }
@@ -34,7 +30,7 @@ function hasRestriction(server: McpServer, tool: McpPolicyTool, field: 'enabled'
   const settings = server.toolSettings
   if (!settings) return false
   if (settings[buildMcpWireWildcard(server.name)]?.[field] === false) return true
-  const legacy = buildMcpWireToolId(server.name, tool.name)
+  const legacy = buildFunctionCallToolName(server.name, tool.name)
   if (tool.id && tool.id !== legacy && settings[tool.id]?.[field] === false) return true
   // Several raw names can share the same legacy spelling. An exact choice only overrides that fallback.
   return (settings[tool.name]?.[field] ?? settings[legacy]?.[field]) === false

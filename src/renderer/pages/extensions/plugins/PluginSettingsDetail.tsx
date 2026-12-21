@@ -71,7 +71,7 @@ import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-import McpPermissionTable, { permissionEntryLabel } from '../mcp/McpPermissionTable'
+import McpPermissionTable from '../mcp/McpPermissionTable'
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const INITIAL_VISIBLE_SKILLS = 6
@@ -625,6 +625,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   )
   const {
     data: access,
+    isLoading: loadingAccess,
     refetch: refetchAccess,
     mutate: mutateAccess
   } = useQuery(accessPath, { params: accessParams, enabled: hasBuiltinComponents })
@@ -977,7 +978,16 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               {mcpServers.map((server) => {
                 if (catalogItem?.builtin && server.tools) {
                   const settings = access?.servers[server.name]
-                  const locked = componentLocked || !settings?.enabled
+                  if (!settings) {
+                    return (
+                      <div key={server.name} role="status" className="text-sm text-muted-foreground">
+                        {loadingAccess ? t('common.loading') : t('settings.mcp.runtimeStatus.unavailable')}
+                      </div>
+                    )
+                  }
+                  const locked = componentLocked || !settings.enabled
+                  const changeTool = (name: string, field: 'enabled' | 'autoApprove', value: boolean | null) =>
+                    void toggleComponent({ kind: 'tool', server: server.name, name, field, value })
                   return (
                     <div key={server.name} className="pb-3">
                       <SettingRow>
@@ -987,7 +997,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         <Switch
                           size="sm"
                           aria-label={title + ' · ' + server.name}
-                          checked={settings?.enabled ?? false}
+                          checked={settings.enabled}
                           disabled={componentLocked}
                           onCheckedChange={(next) =>
                             void toggleComponent({ kind: 'server', server: server.name, enabled: next })
@@ -1002,39 +1012,13 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         }))}
                         nameLabel={t('settings.mcp.tools.availableTools')}
                         enableLabel={t('settings.mcp.tools.enable')}
-                        isEnabled={(tool) => settings?.toolSettings[tool.id]?.enabled !== false}
+                        getSettings={({ name }) => ({
+                          enabled: settings.toolSettings[name]?.enabled !== false,
+                          autoApprove: settings.toolSettings[name]?.autoApprove !== false
+                        })}
                         disabled={locked}
-                        onToggleEnabled={(tool, next) =>
-                          void toggleComponent({
-                            kind: 'tool',
-                            server: server.name,
-                            name: tool.id,
-                            field: 'enabled',
-                            value: next
-                          })
-                        }
-                        renderAutoApprove={(entry) => {
-                          const { id, name } = entry
-                          return (
-                            <Switch
-                              size="xs"
-                              aria-label={
-                                t('settings.mcp.tools.autoApprove.label') + ': ' + permissionEntryLabel(entry)
-                              }
-                              checked={settings?.toolSettings[name]?.autoApprove === true}
-                              disabled={locked || settings?.toolSettings[id]?.enabled === false}
-                              onCheckedChange={(next) =>
-                                void toggleComponent({
-                                  kind: 'tool',
-                                  server: server.name,
-                                  name,
-                                  field: 'autoApprove',
-                                  value: next
-                                })
-                              }
-                            />
-                          )
-                        }}
+                        onChange={(tool, field, value) => changeTool(tool.name, field, value)}
+                        onReset={(tool, field) => changeTool(tool.name, field, null)}
                       />
                     </div>
                   )

@@ -15,12 +15,15 @@ import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
+import { fixtureGate, piMcpApproval } from '@test-helpers/piMcpApproval'
+import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { runtimeId } from '@cherrystudio/agent-runtime'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -29,6 +32,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { mcpServerService } from '@data/services/McpServerService'
+import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
 import { t } from '@main/i18n'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
@@ -37,8 +41,28 @@ import type { McpTool } from '@shared/types/mcp'
 import type { AgentRuntimeConnectInput } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
 import { PI_TOOL_IMAGE_RESIZE } from './gatewayModelBinding'
-import { readPiApprovalFacts } from './piApprovalFacts'
 import { buildPiMcpToolName } from './piMcpExtension'
+
+async function authorize(approval: PiApprovalContext, tool: string, headless = false) {
+  const thread = runtimeId<'thread'>('root')
+  const gate = fixtureGate(
+    {
+      ...approval,
+      getInteractionState: () =>
+        headless
+          ? { currentTurn: 'headless', userResponse: 'unavailable', autoApproveHeadlessTools: true }
+          : { currentTurn: 'interactive', userResponse: 'stream' }
+    },
+    thread,
+    false
+  )
+  const result = await gate.authorize(
+    { tool, thread, key: callKeyOf('1'), args: {}, nested: false, signal: new AbortController().signal },
+    async () => false,
+    (ask) => ask()
+  )
+  return result.kind
+}
 
 vi.mock('@main/utils/shellEnv', () => ({
   getShellEnv: vi.fn(async (): Promise<Record<string, string>> => ({})),
@@ -142,56 +166,23 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     try {
       const dangerousPiName = buildPiMcpToolName(server.id, dangerousWrite)
       const safePiName = buildPiMcpToolName(server.id, safeRead)
-      const facts = (name: string) => readPiApprovalFacts(desktop.approval, name, {})
+      const check = (name: string, headless = false) => authorize(desktop.approval, name, headless)
       expect(dangerousPiName).toHaveLength(64)
       expect(desktop.mcp.metadata.get(dangerousPiName)).toMatchObject({ serverName: server.id, name: dangerousWrite })
       expect(desktop.mcp.metadata.get(safePiName)).toMatchObject({ serverName: server.id, name: safeRead })
 
-      const restrictedFacts = {
-        mcp: { approval: 'prompt' }
-      }
-      expect(await facts(dangerousPiName)).toMatchObject(restrictedFacts)
-      const authorizedFacts = (name: string) =>
-        readPiApprovalFacts(
-          {
-            ...desktop.approval,
-            getInteractionState: () => ({
-              currentTurn: 'headless',
-              userResponse: 'unavailable',
-              autoApproveHeadlessTools: true
-            })
-          },
-          name,
-          {}
-        )
-      const safe = await authorizedFacts(safePiName)
-      expect(safe).toMatchObject({ mcp: { approval: 'auto' } })
-      const dangerous = await authorizedFacts(dangerousPiName)
-      expect(dangerous).toMatchObject(restrictedFacts)
-      expect(dangerous).not.toHaveProperty('allowUnattended')
-      for (const name of ['mcp__cherry_tools__kb_manage', 'mcp__cherry_tools__web_search', 'bash', 'x']) {
-        expect(await authorizedFacts(name)).not.toHaveProperty('allowUnattended')
-      }
-      const initialSafe = await facts(safePiName)
-      expect(initialSafe).toMatchObject({ mcp: { approval: 'auto' } })
-
+      expect(await check(dangerousPiName)).toBe('denied')
+      expect(await check(safePiName, true)).toBe('granted')
+      expect(await check(dangerousPiName, true)).toBe('block')
+      expect(await check(safePiName)).toBe('granted')
       mcpServerService.update(server.id, { toolSettings: {} })
-      const newlyAllowed = await facts(dangerousPiName)
-      expect(newlyAllowed).toMatchObject({ mcp: { approval: 'auto' } })
-
+      expect(await check(dangerousPiName)).toBe('granted')
       mcpServerService.update(server.id, { toolSettings: { [safeRead]: { autoApprove: false } } })
-      expect(await facts(safePiName)).toMatchObject(restrictedFacts)
-      expect(await facts('mcp__cherry_tools__web_search')).toMatchObject({
-        mcp: { approval: 'auto' }
-      })
+      expect(await check(safePiName)).toBe('denied')
+      expect(await check('mcp__cherry_tools__web_search')).toBe('granted')
       expect(desktop.mcp.metadata.has('mcp__cherry_tools__kb_manage')).toBe(false)
-      expect(await facts('mcp__cherry_tools__kb_manage')).toMatchObject({
-        approvalRequired: false
-      })
       mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { autoApprove: false } } } } })
-      expect(await facts('mcp__cherry_tools__web_search')).toMatchObject({
-        mcp: { approval: 'prompt' }
-      })
+      expect(await check('mcp__cherry_tools__web_search')).toBe('denied')
     } finally {
       await desktop.close()
     }
@@ -225,14 +216,12 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         remove: expect.arrayContaining(reads.map((name) => expect.objectContaining({ name })))
       })
       expect(desktop.mcp.metadata.has(manage)).toBe(true)
-      expect(await readPiApprovalFacts(desktop.approval, manage, {})).toMatchObject({
-        mcp: { enabled: true, approval: 'prompt' }
-      })
+      expect(await authorize(desktop.approval, manage)).toBe('denied')
 
       agentService.updateAgent(agent.id, { disabledTools: [] })
       await desktop.reconcile(input, true)
       for (const name of reads) {
-        expect(await readPiApprovalFacts(desktop.approval, name, {})).toMatchObject({ disabled: true })
+        expect(desktop.approval.isDisabled(name)).toBe(true)
       }
     } finally {
       await desktop.close()
@@ -242,7 +231,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     try {
       expect(reopened.agentConfig.tools).toEqual({ remove: [] })
       for (const name of reads) {
-        expect(await readPiApprovalFacts(reopened.approval, name, {})).toMatchObject({ disabled: false })
+        expect(reopened.approval.isDisabled(name)).toBe(false)
       }
     } finally {
       await reopened.close()
@@ -379,9 +368,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       await expect(desktop.reconcile(input, active)).rejects.toThrow(
         t('agent.session.pi.legacy_tool_policy_unresolved')
       )
-      expect(await readPiApprovalFacts(desktop.approval, 'mcp__cherry_tools__agent_create', {})).toMatchObject({
-        disabled: true
-      })
+      expect(await authorize(desktop.approval, 'mcp__cherry_tools__agent_create')).toBe('block')
     } finally {
       await desktop.close()
     }
@@ -427,12 +414,23 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     ])
     const models = createModels()
     models.setProvider(fake.provider)
+    const approvalExtension = piMcpApproval({
+      ...desktop.approval,
+      getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' })
+    })
+    desktop.registry.install(approvalExtension)
+    const extensions = desktop.agentConfig.extensions
+    if (!Array.isArray(extensions)) throw new Error('Expected desktop extensions')
     const native = await Harness.open(new MemoryStorage(), { registry: desktop.registry, models }, BACKGROUND_CONTEXT)
     try {
       const conversation = await native.createConversation(
         {
           ownership: { kind: 'ownerless' },
-          agent: { ...desktop.agentConfig, model: { provider: 'faux', modelId: 'faux-1' } }
+          agent: {
+            ...desktop.agentConfig,
+            extensions: [...extensions, approvalExtension],
+            model: { provider: 'faux', modelId: 'faux-1' }
+          }
         },
         BACKGROUND_CONTEXT
       )

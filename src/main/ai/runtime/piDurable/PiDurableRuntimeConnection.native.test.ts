@@ -28,8 +28,10 @@ import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { fixtureGate } from '@test-helpers/piMcpApproval'
 import {
   assistantReply,
+  callKeyOf,
   createTestBinding,
   gate,
   MODEL,
@@ -940,11 +942,20 @@ describe('desktop Pi Durable connection', () => {
     const desktop = await prepareDurableDesktop(input)
     try {
       const tool = desktop.mcp.extension.tools!.find((tool) => tool.name === 'mcp__assistant__create_agent')!
-      const result = await tool.execute(
-        { name: 'Created Agent', instructions: 'Help with testing.' },
-        undefined as never,
-        BACKGROUND_CONTEXT
+      const args = { name: 'Created Agent', instructions: 'Help with testing.' }
+      const thread = runtimeId<'thread'>('root')
+      const key = callKeyOf('agent-create')
+      const signal = new AbortController().signal
+      const grant = await fixtureGate(desktop.approval, thread).authorize(
+        { tool: tool.name, args, thread, key, nested: false, signal },
+        async () => false,
+        (ask) => ask()
       )
+      expect(grant).toEqual({ kind: 'granted' })
+      const result = await tool.execute(args, { conversationId: thread, taskId: key } as never, {
+        ...BACKGROUND_CONTEXT,
+        abortSignal: signal
+      })
       expect(result.isError).toBe(false)
       expect(result.details).toMatchObject({ ok: true, kind: 'agent', name: 'Created Agent' })
       const created = dbh.db
@@ -2872,6 +2883,27 @@ describe('desktop Pi Durable connection', () => {
       expect(counts.restricted).toBe(0)
     })
 
+    it('preserves the nested parent and revokes consent across server disable and re-enable', async () => {
+      const { server, counts, restrictedPiName, search } = mountApprovalTools()
+      setScript([
+        search,
+        callTool('nested', 'codemode', { code: `await tools.${restrictedPiName}({})` }),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      const requests = () => events.filter((event) => event.type === 'tool-approval-request')
+      await connection.send({ message: message('Call the restricted tool from codemode') })
+      await expect.poll(() => requests().length, APPROVAL_WAIT).toBe(1)
+      const request = requests()[0].request
+      expect.soft(request.providerMetadata?.cherry?.parentToolCallId).toBe('nested')
+      mcpServerService.update(server.id, { isActive: false })
+      mcpServerService.update(server.id, { isActive: true })
+      toolApprovalRegistry.dispatch(request.approvalId, { approved: true })
+      await done(events, APPROVAL_WAIT.timeout)
+      expect(counts.restricted).toBe(0)
+      expect(toolApprovalRegistry.size()).toBe(0)
+    })
+
     it('executes only approved MCP calls and applies saved policy changes on the same connection', async () => {
       const { server, allowed, counts, allowedPiName, restrictedPiName, search } = mountApprovalTools()
       setScript([
@@ -2938,6 +2970,34 @@ describe('desktop Pi Durable connection', () => {
       expect(approvalEvents()).toHaveLength(1)
       expect(counts).toEqual({ allowed: 2, restricted: 2 })
     })
+
+    it.each(['default', 'acceptEdits'] as const)(
+      'uses automatic MCP access in %s only within the current turn scope',
+      async (mode) => {
+        const { counts, allowedPiName, search } = mountApprovalTools()
+        snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: mode }
+        setScript([
+          search,
+          callTool('interactive', allowedPiName),
+          assistantReply('Done'),
+          callTool('headless', allowedPiName),
+          assistantReply('Done')
+        ])
+        const { connection, events } = await connect()
+        await connection.send({ message: message('Use the tool') })
+        await done(events, APPROVAL_WAIT.timeout)
+        expect(counts.allowed).toBe(1)
+        events.length = 0
+        mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+        await connection.send({ message: message('Use it unattended') })
+        await done(events, APPROVAL_WAIT.timeout)
+        expect(script.calls.at(-1)!.messages).toContainEqual(
+          expect.objectContaining({ role: 'toolResult', toolCallId: 'headless', isError: true })
+        )
+        expect(counts.allowed).toBe(1)
+        expect(events.filter((event) => event.type === 'error' || event.type === 'tool-approval-request')).toEqual([])
+      }
+    )
 
     it.each(['default', 'acceptEdits', 'auto'] as const)(
       'executes authorized headless MCP and file calls in %s',

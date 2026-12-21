@@ -130,6 +130,7 @@ function canonicalEntries(record: Record<string, string>) {
 function importedConfigKey(server: CreateMcpServerDto) {
   const type = server.type ?? (server.baseUrl ? 'sse' : 'stdio')
   const sample = server.configSample
+  const settings = server.toolSettings ?? {}
   return JSON.stringify({
     name: server.name,
     type,
@@ -146,11 +147,11 @@ function importedConfigKey(server: CreateMcpServerDto) {
     dxtPath: server.dxtPath ?? '',
     timeout: server.timeout,
     longRunning: Boolean(server.longRunning),
-    toolSettings: Object.keys(server.toolSettings ?? {})
+    toolSettings: Object.keys(settings)
       .sort()
       .flatMap((name) => {
-        const { enabled, autoApprove } = mcpToolService.resolve(server.toolSettings?.[name])
-        return enabled && autoApprove ? [] : [[name, enabled, autoApprove]]
+        const { enabled, autoApprove } = settings[name]
+        return enabled === undefined && autoApprove === undefined ? [] : [[name, enabled, autoApprove]]
       }),
     description: server.description ?? '',
     provider: server.provider ?? '',
@@ -397,7 +398,7 @@ export class McpServerService {
       .values({ ...values, isSession: false, sortOrder: values.sortOrder ?? 0, isActive: values.isActive ?? false })
       .returning({ id: mcpServerTable.id })
       .get()
-    if (toolSettings) mcpToolService.replaceTx(tx, { ...values, id: row.id }, toolSettings)
+    if (toolSettings) mcpToolService.replaceTx(tx, row.id, toolSettings)
     return this.readById(tx, row.id)
   }
 
@@ -421,7 +422,7 @@ export class McpServerService {
         return this.readById(tx, existing.id)
       }
 
-      return this.insertTx(tx, { ...preset, isActive: activate || preset.isActive })
+      return this.insertTx(tx, { ...preset, toolSettings: undefined, isActive: activate || preset.isActive })
     })
   }
 
@@ -458,7 +459,7 @@ export class McpServerService {
         .set({ ...fields, isActive: managed ? undefined : isActive, updatedAt: Date.now() })
         .where(eq(mcpServerTable.id, id))
         .run()
-      if (toolSettings) mcpToolService.replaceTx(tx, { ...existing, ...fields, id }, toolSettings)
+      if (toolSettings) mcpToolService.replaceTx(tx, id, toolSettings)
       return this.readById(tx, id)
     })
 

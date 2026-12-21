@@ -5,12 +5,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { modelService } from '@data/services/ModelService'
+import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { initializeBuiltinPlugins } from '@main/services/plugins/builtinAgentPlugins'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
 import type { AgentRuntimeEvent } from '../types'
-import { createPiBehaviorHost, createPiInteractionPorts } from './piBehaviorHost'
+import { createPiBehaviorHost } from './piBehaviorHost'
 
 const root = runtimeId<'thread'>('root')
 const child = { backendId: runtimeId<'backend'>('pi'), id: runtimeId<'thread'>('restored-child') }
@@ -177,7 +180,6 @@ describe('Pi approval identity', () => {
     const requests: { sessionId: string; approvalId: string }[] = []
     const ask = (sessionId: string) =>
       createPiInteractionPorts({
-        input: { sessionId, agentId: 'agent', modelId: 'test::model' },
         root: () => call.thread,
         approval: {
           sessionId,
@@ -215,7 +217,6 @@ describe('Pi approval identity', () => {
     const call = { thread: runtimeId<'thread'>('1'), key: callKeyOf('1') }
     const ids: string[] = []
     const ports = createPiInteractionPorts({
-      input: { sessionId: 's1', agentId: 'agent', modelId: 'test::model' },
       root: () => call.thread,
       approval: {
         sessionId: 's1',
@@ -247,5 +248,74 @@ describe('Pi approval identity', () => {
 
     expect(ids).toHaveLength(2)
     expect(ids[0]).not.toBe(ids[1])
+  })
+})
+
+describe('Pi MCP consent lifecycle', () => {
+  setupTestDatabase()
+  const id = 'builtin.knowledge-base'
+  const tool = 'mcp__cherry_tools__kb_manage'
+  const target = { name: 'kb_manage', serverId: 'cherry-tools', serverName: 'cherry-tools' }
+  const call = {
+    thread: root,
+    key: callKeyOf('parent-task'),
+    tool,
+    args: { id: 'one' },
+    nested: true,
+    parentToolCallId: 'outer'
+  }
+  function ports(onRequest: () => void) {
+    initializeBuiltinPlugins([id])
+    return createPiInteractionPorts({
+      root: () => root,
+      approval: {
+        sessionId: 's1',
+        workspacePath: '/workspace',
+        agentDataPath: '/agent',
+        additionalReadOnlyRoots: [],
+        getPermissionMode: () => 'default',
+        getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+        isDisabled: () => false,
+        mcp: new Map([[tool, target]]),
+        mountedServers: new Set([target.serverId])
+      },
+      toolCallIdentity: async () => ({ toolCallId: 'inner' }),
+      emit(event) {
+        if (event.type !== 'tool-approval-request') return
+        onRequest()
+        toolApprovalRegistry.dispatch(event.request.approvalId, { approved: true })
+      }
+    }).approvals
+  }
+
+  it('revokes a pending call when a built-in plugin is disabled and enabled again', async () => {
+    const gate = ports(() => {
+      builtinPluginService.update(id, { kind: 'plugin', enabled: false })
+      builtinPluginService.update(id, { kind: 'plugin', enabled: true })
+    })
+    const result = await gate.authorize(
+      { ...call, signal: new AbortController().signal },
+      async () => false,
+      (ask) => ask()
+    )
+    expect(result.kind).toBe('block')
+  })
+
+  it('rejects a restored answer for a different input or parent under the same task key', async () => {
+    const card = vi.fn()
+    const gate = ports(card)
+    let memo: string | undefined
+    const remember: Parameters<typeof gate.authorize>[2] = async (produce) => {
+      memo ??= JSON.stringify(await produce())
+      return JSON.parse(memo)
+    }
+    const run = (invocation: typeof call) =>
+      gate.authorize({ ...invocation, signal: new AbortController().signal }, async () => false, remember)
+    expect((await run(call)).kind).toBe('granted')
+    expect((await run(call)).kind).toBe('granted')
+    expect((await run({ ...call, args: { id: 'two' } })).kind).toBe('block')
+    expect((await run({ ...call, parentToolCallId: 'other' })).kind).toBe('block')
+    expect((await run({ ...call, nested: false })).kind).toBe('block')
+    expect(card).toHaveBeenCalledTimes(1)
   })
 })

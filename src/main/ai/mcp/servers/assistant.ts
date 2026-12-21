@@ -18,13 +18,13 @@ import {
   toolOutput,
   updateAgentFromTool
 } from '@main/ai/agents/agentConfigTool'
+import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
+import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
 import {
   CreateAgentToolInputSchema,
   CreateAssistantToolInputSchema,
   UpdateAgentToolInputSchema
-} from '@main/ai/agents/agentConfigToolSchemas'
-import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
-import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
+} from '@main/services/plugins/builtin/agentManagement/agentConfigToolSchemas'
 import { feedbackMcp } from '@main/services/plugins/builtin/feedback/plugin'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { isAssistantToolEnabled } from '@main/services/plugins/builtinAgentPlugins'

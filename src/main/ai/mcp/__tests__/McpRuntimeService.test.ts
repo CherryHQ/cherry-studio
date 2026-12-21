@@ -311,7 +311,7 @@ describe('McpRuntimeService connection ownership', () => {
     getByIdMock.mockReturnValue({ ...server, toolSettings: { [id]: { enabled: false } } })
     const call =
       path === 'direct'
-        ? service.callToolByServer({ server, name, args: {} })
+        ? service.callTool({ serverId: server.id, name, args: {} })
         : service.forwardRequest(
             server.id,
             'tools/call',
@@ -322,32 +322,40 @@ describe('McpRuntimeService connection ownership', () => {
     expect(connectionFactoryMocks.createExternal).not.toHaveBeenCalled()
   })
 
-  it.each(['direct', 'forwarded'])('rechecks revocation during connection setup before %s dispatch', async (route) => {
-    const service = new McpRuntimeService()
-    const dispatch = vi.fn().mockResolvedValue({ content: [] })
-    vi.spyOn(service as any, 'getOrCreateConnection').mockImplementation(async () => {
-      getByIdMock.mockReturnValue({ ...server, toolSettings: { search_docs: { enabled: false } } })
-      return { callTool: dispatch, forwardRequest: dispatch }
-    })
-    const name = 'search_docs'
-    const call =
-      route === 'direct'
-        ? service.callToolByServer({ server, name, args: {} })
-        : service.forwardRequest(
-            server.id,
-            'tools/call',
-            { name },
-            { capabilities: {}, signal: new AbortController().signal }
-          )
-    await expect(call).rejects.toThrow('MCP tool is disabled: search_docs')
-    expect(dispatch).not.toHaveBeenCalled()
-  })
+  it.each(['direct', 'task', 'forwarded'] as const)(
+    'rechecks changes during connection setup before %s dispatch',
+    async (route) => {
+      const service = new McpRuntimeService()
+      for (const setting of [{ enabled: false }, { autoApprove: false }]) {
+        getByIdMock.mockReturnValue(server)
+        const dispatch = vi.fn().mockResolvedValue({ content: [] })
+        vi.spyOn(service as any, 'getOrCreateConnection').mockImplementation(async () => {
+          getByIdMock.mockReturnValue({ ...server, toolSettings: { search_docs: setting } })
+          return { callTool: dispatch, forwardRequest: dispatch }
+        })
+        const name = 'search_docs'
+        const call =
+          route === 'direct'
+            ? service.callTool({ serverId: server.id, name, args: {} })
+            : route === 'task'
+              ? service.callToolOrTask({ serverId: server.id, name, args: {} })
+              : service.forwardRequest(
+                  server.id,
+                  'tools/call',
+                  { name },
+                  { capabilities: {}, signal: new AbortController().signal }
+                )
+        await expect(call).rejects.toThrow(setting.enabled === false ? /disabled/ : /approval changed/)
+        expect(dispatch).not.toHaveBeenCalled()
+      }
+    }
+  )
 
   it('blocks stale plugin server snapshots after the parent is disabled', async () => {
     const service = new McpRuntimeService()
     const snapshot = { ...server, sourcePluginId: 'fixture.tools', installSource: 'plugin' as const }
     getByIdMock.mockReturnValue({ ...snapshot, isActive: false })
-    await expect(service.callToolByServer({ server: snapshot, name: 'test', args: {} })).rejects.toThrow(/disabled/i)
+    await expect(service.callTool({ serverId: snapshot.id, name: 'test', args: {} })).rejects.toThrow(/disabled/i)
     expect(connectionFactoryMocks.createExternal).not.toHaveBeenCalled()
   })
 

@@ -7,7 +7,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { evaluateToolGuards, type ToolGuardContext, validateToolGuardRules } from '@main/ai/toolApproval/toolGuards'
+import { type ToolGuardContext, validateToolGuardRules } from '@main/ai/toolApproval/toolGuards'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { KB_MANAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { buildCherryBuiltinMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
@@ -27,13 +27,9 @@ vi.mock('@main/ai/toolApproval/userDataSqliteGuard', () => ({
   evaluateUserDataSqliteGuard: mocks.evaluateUserDataSqliteGuard
 }))
 
-import {
-  claudeMcpDecision,
-  claudeMcpToolNames,
-  CLAUDE_TOOL_GUARD_RULES,
-  GLOBAL_INSTALL_PLAN_DENIAL,
-  GLOBAL_INSTALL_UNATTENDED_DENIAL
-} from '../guardRules'
+import { createClaudeGate, automaticMcpNames } from '@main/ai/toolApproval/claudeGate'
+
+import { CLAUDE_TOOL_GUARD_RULES, GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL } from '../guardRules'
 
 const INTERACTIVE = { currentTurn: 'interactive', userResponse: 'stream' } as const
 const HEADLESS = { currentTurn: 'headless', userResponse: 'unavailable' } as const
@@ -43,20 +39,14 @@ const ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES = ['mcp__assistant__diagnose', '
 
 function makeCtx(
   overrides: Partial<ToolGuardContext> & { mountedServers?: ReadonlySet<string> } = {}
-): ToolGuardContext {
+): ToolGuardContext & { mountedServers: ReadonlySet<string> } {
   const { mountedServers = WITHOUT_HOST_TOOLS, ...context } = overrides
   return {
     toolName: 'Bash',
     input: undefined,
     permissionMode: 'default',
     builtinRole: undefined,
-    mcpDecision: claudeMcpDecision(
-      context.toolName ?? 'Bash',
-      mountedServers,
-      context.input,
-      context.permissionMode,
-      context.interaction ?? INTERACTIVE
-    ),
+    mountedServers,
     pluginDirectories: new Map(),
     cwd: '/ws',
     agentDataPath: '/data',
@@ -66,7 +56,8 @@ function makeCtx(
   }
 }
 
-const evaluate = (ctx: ToolGuardContext) => evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, ctx)
+const evaluate = (ctx: ToolGuardContext & { mountedServers?: ReadonlySet<string> }) =>
+  createClaudeGate(ctx.mountedServers ?? WITHOUT_HOST_TOOLS).guard(CLAUDE_TOOL_GUARD_RULES, ctx)
 
 describe('CLAUDE_TOOL_GUARD_RULES', () => {
   beforeEach(() => {
@@ -321,7 +312,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       }
     )
 
-    it('wins the fold over an approval-required ask (deny beats ask)', async () => {
+    it('rejects disabled tools before requesting consent', async () => {
       const toolName = buildCherryBuiltinMcpToolName(KB_MANAGE_TOOL_NAME)
       const decision = await evaluate(makeCtx({ toolName, isDisabled: () => true }))
       expect(decision?.ruleId).toBe('disabled-tool')
@@ -836,7 +827,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
     })
   })
 
-  describe('approval-required', () => {
+  describe('MCP approval', () => {
     const kbManage = buildCherryBuiltinMcpToolName(KB_MANAGE_TOOL_NAME)
 
     it.each(['default', 'acceptEdits'] as const)('asks under %s', async (mode) => {
@@ -844,7 +835,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       expect(decision).toEqual({
         effect: 'ask',
         reason: `The ${kbManage} tool requires per-call user approval.`,
-        ruleId: 'approval-required'
+        ruleId: 'mcp'
       })
     })
 
@@ -871,7 +862,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       await expect(
         evaluate(makeCtx({ toolName: assistantTool, mountedServers: WITH_HOST_TOOLS }))
       ).resolves.toMatchObject({
-        ruleId: 'approval-required'
+        ruleId: 'mcp'
       })
     })
   })
@@ -1100,7 +1091,7 @@ describe('mounted MCP settings', () => {
       'builtin.knowledge-base': { tools: { mcp: { kb_manage: { autoApprove: true } } } },
       'builtin.agent-collaboration': { tools: { mcp: { session_send: { autoApprove: true } } } }
     })
-    const auto = claudeMcpToolNames(
+    const auto = automaticMcpNames(
       new Set(
         ['kb_manage', 'render_ui', 'session_rename', 'session_send', 'web_fetch'].map(buildCherryBuiltinMcpToolName)
       )
@@ -1108,7 +1099,7 @@ describe('mounted MCP settings', () => {
     for (const name of ['kb_manage', 'render_ui', 'session_rename', 'session_send']) {
       const id = buildCherryBuiltinMcpToolName(name)
       expect(auto).toContain(id)
-      expect(claudeMcpDecision(id, WITHOUT_HOST_TOOLS, undefined, 'default', INTERACTIVE)?.kind).toBe('allow')
+      expect(await evaluate(makeCtx({ toolName: id }))).toBeUndefined()
     }
     expect(auto).not.toContain('mcp__cherry-tools__web_fetch')
     await expect(
@@ -1126,7 +1117,7 @@ describe('mounted MCP settings', () => {
       )
     ).resolves.toBeUndefined()
     for (const name of ['mcp__cherry-tools__future_mutator', 'mcp__assistant__navigate', 'mcp__weather__render_ui']) {
-      expect(claudeMcpDecision(name, WITHOUT_HOST_TOOLS, undefined, 'default', INTERACTIVE)).toBeUndefined()
+      expect(await evaluate(makeCtx({ toolName: name }))).toBeUndefined()
       expect(auto).not.toContain(name)
     }
   })

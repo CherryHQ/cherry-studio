@@ -5,7 +5,7 @@ import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
-import { toCreateMcpServerDto } from '../mcpServerDraft'
+import { toCreateMcpServerDto, toUpdateMcpServerDto } from '../mcpServerDraft'
 import { isExportableMcpServer, serializeMcpServersForExport } from '../mcpTransfer'
 
 function server(name: string, overrides: Partial<McpServer> = {}): McpServer {
@@ -17,6 +17,17 @@ describe('MCP export transfer', () => {
     type: 'streamableHttp',
     baseUrl: 'https://example.test/kling',
     installSource: 'protocol'
+  })
+
+  it('round-trips explicit tool choices through JSON and leaves them out of general edits', () => {
+    const toolSettings = { read: { enabled: true, autoApprove: true }, write: { autoApprove: false } }
+    const entry = { ...kling, toolSettings }
+    const parsed = safeValidateMcpConfig(JSON.parse(serializeMcpServersForExport([entry])))
+    if (!parsed.success) throw parsed.error
+    expect(toManualImportedMcpServerDto(parsed.data.mcpServers[entry.name], entry.name, 100).toolSettings).toEqual(
+      toolSettings
+    )
+    expect(toUpdateMcpServerDto(entry)).not.toHaveProperty('toolSettings')
   })
 
   it('exports both protocol HTTP servers when one shares a builtin name', () => {

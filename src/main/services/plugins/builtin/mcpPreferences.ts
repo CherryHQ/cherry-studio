@@ -1,12 +1,15 @@
 import { type McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
-import { sessionToolAccess } from '@main/ai/toolApproval/mcpAccess'
+import { builtinToolAccess } from '../builtinAgentPlugins'
 
 // Recheck calls as well as discovery. A client can keep a tool handle after its owner changes preferences.
 export function withComponentPreferences(
   server: McpServer,
   name: string,
-  allowed = (tool: string) => sessionToolAccess(name, tool)?.enabled
+  {
+    hostTools = [],
+    allowed = (tool: string) => hostTools.includes(tool) || builtinToolAccess(name, tool)?.enabled
+  }: { hostTools?: readonly string[]; allowed?: (tool: string) => boolean | undefined } = {}
 ) {
   server.server.use('tools/list', async (request, ctx, next) => {
     const result = await next(request, ctx)

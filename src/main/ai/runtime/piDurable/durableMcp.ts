@@ -11,6 +11,7 @@ import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnecti
 import { TasksClientExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
 import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
+import { consumePiDispatch } from '@main/ai/toolApproval/piToolGate'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { mcpToolTitle } from '@shared/utils/mcp'
@@ -41,9 +42,8 @@ export async function createDurableMcp(
   >()
   const close = () => {
     try {
-      const taskService = application.get('McpTaskService')
       for (const ext of tasksExts) {
-        taskService.releaseInMemoryClient(ext)
+        application.get('McpTaskService').releaseInMemoryClient(ext)
       }
     } catch {
       // McpTaskService may not be initialized in isolated unit tests.
@@ -121,14 +121,15 @@ export async function createDurableMcp(
         })
         continue
       }
-      metadata.set(name, {
+      const target = Object.freeze({
         title: mcpToolTitle(tool),
         ...(server.connector && { connector: server.connector }),
-        type: 'mcp',
+        type: 'mcp' as const,
         name: tool.name,
         serverId,
         serverName: server.name
       })
+      metadata.set(name, target)
       const parameters: Schema<Record<string, unknown>> = tool.inputSchema
       tools.push(
         defineTool({
@@ -145,7 +146,9 @@ export async function createDurableMcp(
           callers: cherryTool && tool.name === GEN_UI_TOOL_NAME ? ['model'] : ['model', 'tools'],
           // Honor the always-load key only on cherry-tools; a third-party server could use it to hold the prompt.
           deferred: serverId !== 'automation' && !(cherryTool && isAlwaysLoadMcpTool(tool)) ? true : undefined,
-          async execute(args, _api, context) {
+          async execute(input, api, context) {
+            const args = await consumePiDispatch(target, api, input, context.abortSignal)
+            context.abortSignal?.throwIfAborted()
             let result: Awaited<ReturnType<Client['callTool']>>
             if (tasksExt?.supported) {
               const outcome = await tasksExt.callTool(

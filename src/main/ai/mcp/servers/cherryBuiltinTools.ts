@@ -11,6 +11,7 @@ import { type KnowledgeToolsContext, hasKnowledgeAccess } from '@main/ai/mcp/ser
 import { cherryToolProviders } from '@main/services/plugins/builtin/cherryTools'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { builtinMcpGuidance, resolveCherryMcp } from '@main/services/plugins/builtinAgentPlugins'
+import { MCP_TASK_TOOL_NAMES } from '@shared/ai/builtinTools'
 
 export type CherryToolsOptions = AutonomyToolsContext &
   KnowledgeToolsContext &
@@ -71,5 +72,5 @@ export function createCherryToolsServer(options: CherryToolsOptions): McpServer 
     cherryToolProviders[key](server, options, tasksExtension)
   }
   registerAutonomyTools(server, options, tasksExtension, resolved.sessionProviders)
-  return withComponentPreferences(server, 'cherry-tools')
+  return withComponentPreferences(server, 'cherry-tools', { hostTools: MCP_TASK_TOOL_NAMES })
 }

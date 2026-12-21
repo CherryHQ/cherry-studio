@@ -1,13 +1,9 @@
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
-import { builtinPluginService } from '@data/services/BuiltinPluginService'
+import { builtinPluginService, pluginToolSettings } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
-import {
-  builtinToolDefaults,
-  builtinAgentPlugins,
-  pluginToolSettings
-} from '@main/services/plugins/builtinAgentPlugins'
+import { builtinAgentPlugins, builtinToolDefaults } from '@main/services/plugins/builtinPluginCatalog'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { ComponentChange, McpComponentAccess } from '@shared/data/api/schemas/mcpServers'
 
@@ -48,7 +44,7 @@ export function resolveMcpAccess(source: string, id: string, change?: ComponentC
       application.get('DbService').withWriteTx((tx) => {
         const component = pluginComponentService.getByPluginAndKeyTx(tx, owner, 'mcp', preset.componentKeys.get(owner)!)
         if (!component) throw DataApiErrorFactory.notFound('PluginComponent', owner)
-        mcpToolService.patchTx(tx, component.targetId, change, preset)
+        mcpToolService.patchTx(tx, component.targetId, change)
       })
       builtinPluginService.refresh(owner)
     }

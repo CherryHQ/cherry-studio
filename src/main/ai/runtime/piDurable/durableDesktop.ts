@@ -6,7 +6,6 @@ import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
-import { liveExternalToolAccess, sessionToolAccess, unavailableMcpTool } from '@main/ai/toolApproval/mcpAccess'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
@@ -133,15 +132,6 @@ export async function prepareDurableDesktop(
       shellEnv
     })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
-    const getMcpAccess = (toolName: string, input: Readonly<Record<string, unknown>>) => {
-      const meta = mcp.metadata.get(toolName)
-      if (!meta) return undefined
-      const snapshotServer = snapshot.mcpServerSnapshots.get(meta.serverName)
-      if (snapshotServer?.id === meta.serverId) return liveExternalToolAccess(meta.serverId, { name: meta.name })
-      return mountedServers.has(meta.serverId)
-        ? (sessionToolAccess(meta.serverId, meta.name, input) ?? unavailableMcpTool)
-        : unavailableMcpTool
-    }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
     const loginPath = getPathFromEnvironment(env)
@@ -257,7 +247,7 @@ export async function prepareDurableDesktop(
       return tool !== undefined && isGenUiToolName(tool.name, tool.serverId)
     }
     // An isolated child task's parent reads only its final text and never sees a drawn UI. A child that inherits
-    // the parent's config keeps the tool, and piApprovalFacts denies its call instead.
+    // the parent's config keeps the tool, and Main denies its call instead.
     const childAgentConfig: AgentChange = {
       extensions: installed.filter(
         (extension) => extension.name !== rootDesktopName && extension.name !== taskResultName
@@ -288,7 +278,9 @@ export async function prepareDurableDesktop(
         builtinRole: agent.configuration?.builtin_role,
         sandboxed: sandbox !== undefined,
         isDisabled,
-        getMcpAccess,
+        mcp: mcp.metadata,
+        servers: snapshot.mcpServerSnapshots,
+        mountedServers,
         additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')]
       },
       async reconcile(next: AgentRuntimeConnectInput, active: boolean) {

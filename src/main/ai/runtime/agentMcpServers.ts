@@ -57,9 +57,41 @@ export interface AgentMcpServer {
   connect(transport: Transport): Promise<unknown>
 }
 
+export type McpToolCallAuthorizer = (
+  serverId: string,
+  toolName: string,
+  args: unknown,
+  meta?: Readonly<Record<string, unknown>>,
+  signal?: AbortSignal
+) => void
+
 /** One protocol instance per connection, so each runtime transport gets its own server. */
-function serveAgentMcpServer(createServer: () => McpServer | Server): AgentMcpServer['connect'] {
-  return async (transport) => serveStdio(createServer, { transport })
+function serveAgentMcpServer(
+  createServer: () => McpServer | Server,
+  serverId?: string,
+  authorizeCall?: McpToolCallAuthorizer
+): AgentMcpServer['connect'] {
+  return async (transport) =>
+    serveStdio(
+      () => {
+        const instance = createServer()
+        if (authorizeCall && serverId) {
+          const protocol = 'server' in instance ? instance.server : instance
+          protocol.use('tools/call', async (request, ctx, next) => {
+            const params = request.params
+            const name = typeof params?.name === 'string' ? params.name : ''
+            const meta =
+              params?._meta && typeof params._meta === 'object'
+                ? (params._meta as Readonly<Record<string, unknown>>)
+                : undefined
+            authorizeCall(serverId, name, params?.arguments, meta, ctx.mcpReq.signal)
+            return next(request, ctx)
+          })
+        }
+        return instance
+      },
+      { transport }
+    )
 }
 
 export type McpServerSnapshotMap = ReadonlyMap<string, McpServerEntity | undefined>
@@ -145,7 +177,8 @@ export function buildAgentMcpServers(
   effectiveModelId?: UniqueModelId | null,
   contextId?: string,
   resolvedGuidance?: string,
-  builtin?: BuiltinMcpContext
+  builtin?: BuiltinMcpContext,
+  authorizeCall?: McpToolCallAuthorizer
 ): Record<string, AgentMcpServer> {
   const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
@@ -198,8 +231,10 @@ export function buildAgentMcpServers(
         id: legacyServer.id,
         name: mcpId,
         connector: resolveMcpConnector(legacyServer),
-        connect: serveAgentMcpServer(() =>
-          createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' })
+        connect: serveAgentMcpServer(
+          () => createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' }),
+          legacyServer.id,
+          authorizeCall
         )
       }
     } catch (error) {
@@ -210,87 +245,108 @@ export function buildAgentMcpServers(
   if (mountedServers.has(CHERRY_MCP_SERVER.AUTOMATION)) {
     servers.automation = {
       name: CHERRY_MCP_SERVER.AUTOMATION,
-      connect: serveAgentMcpServer(() => createAutomationReplServer(session.id, agent.id))
+      connect: serveAgentMcpServer(
+        () => createAutomationReplServer(session.id, agent.id),
+        CHERRY_MCP_SERVER.AUTOMATION,
+        authorizeCall
+      )
     }
   }
 
   const workspaceSource = toWorkspaceSource(session)
   servers['cherry-tools'] = {
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
-    connect: serveAgentMcpServer(() =>
-      createCherryToolsServer({
-        channelLinked,
-        resolvedGuidance,
-        resolvedMcp: builtin?.cherry,
-        disabledTools: agent.disabledTools,
-        agentId: agent.id,
-        agentDataPath,
-        sessionId: session.id,
-        contextId,
-        workspaceSource,
-        workspacePath: workingDirectory,
-        trustedNotifyChannels: notificationContext.channels,
-        allowAnyOwnedNotifyChannel: notificationContext.allowAnyOwnedChannel,
-        resourceCreateEnabled,
-        selfConfigEnabled,
-        genUiEnabled,
-        getKnowledgeAccess: () => {
-          const liveAgent = agentService.getAgent(agent.id)
-          return {
-            allKnowledgeBases: resolveAgentCapabilities(liveAgent).allKnowledgeBases,
-            baseIds: liveAgent ? resolveKnowledgeBaseScope(liveAgent.knowledgeBaseIds, selectedKnowledgeBaseIds) : []
+    connect: serveAgentMcpServer(
+      () =>
+        createCherryToolsServer({
+          channelLinked,
+          resolvedGuidance,
+          resolvedMcp: builtin?.cherry,
+          disabledTools: agent.disabledTools,
+          agentId: agent.id,
+          agentDataPath,
+          sessionId: session.id,
+          contextId,
+          workspaceSource,
+          workspacePath: workingDirectory,
+          trustedNotifyChannels: notificationContext.channels,
+          allowAnyOwnedNotifyChannel: notificationContext.allowAnyOwnedChannel,
+          resourceCreateEnabled,
+          selfConfigEnabled,
+          genUiEnabled,
+          getKnowledgeAccess: () => {
+            const liveAgent = agentService.getAgent(agent.id)
+            return {
+              allKnowledgeBases: resolveAgentCapabilities(liveAgent).allKnowledgeBases,
+              baseIds: liveAgent ? resolveKnowledgeBaseScope(liveAgent.knowledgeBaseIds, selectedKnowledgeBaseIds) : []
+            }
           }
-        }
-      })
+        }),
+      CHERRY_MCP_SERVER.CHERRY_TOOLS,
+      authorizeCall
     )
   }
   if (mountedServers.has(CHERRY_MCP_SERVER.AGENT_MEMORY)) {
     servers['agent-memory'] = {
       name: CHERRY_MCP_SERVER.AGENT_MEMORY,
-      connect: serveAgentMcpServer(() =>
-        createAgentMemoryServer({
-          agentId: agent.id,
-          agentDataPath,
-          instructions: agent.configuration?.prompt_overrides?.memories
-        })
+      connect: serveAgentMcpServer(
+        () =>
+          createAgentMemoryServer({
+            agentId: agent.id,
+            agentDataPath,
+            instructions: agent.configuration?.prompt_overrides?.memories
+          }),
+        CHERRY_MCP_SERVER.AGENT_MEMORY,
+        authorizeCall
       )
     }
   }
   if (mountedServers.has(CHERRY_MCP_SERVER.SKILLS)) {
     servers.skills = {
       name: CHERRY_MCP_SERVER.SKILLS,
-      connect: serveAgentMcpServer(() => createSkillsServer(agent.id, session.id))
+      connect: serveAgentMcpServer(
+        () => createSkillsServer(agent.id, session.id),
+        CHERRY_MCP_SERVER.SKILLS,
+        authorizeCall
+      )
     }
   }
   if (mountedServers.has(CHERRY_MCP_SERVER.MCP_MANAGER)) {
     servers['mcp-manager'] = {
       name: CHERRY_MCP_SERVER.MCP_MANAGER,
-      connect: serveAgentMcpServer(() => createMcpManagerServer(agent.id))
+      connect: serveAgentMcpServer(() => createMcpManagerServer(agent.id), CHERRY_MCP_SERVER.MCP_MANAGER, authorizeCall)
     }
   }
 
   if (mountedServers.has(CHERRY_MCP_SERVER.ASSISTANT)) {
     servers.assistant = {
       name: CHERRY_MCP_SERVER.ASSISTANT,
-      connect: serveAgentMcpServer(() => createAssistantServer(modelId, hostTools))
+      connect: serveAgentMcpServer(
+        () => createAssistantServer(modelId, hostTools),
+        CHERRY_MCP_SERVER.ASSISTANT,
+        authorizeCall
+      )
     }
   }
   if (mountedServers.has(CHERRY_MCP_SERVER.ASSISTANT_FILES)) {
     servers['assistant-files'] = {
       name: CHERRY_MCP_SERVER.ASSISTANT_FILES,
-      connect: serveAgentMcpServer(() =>
-        createAssistantFileToolsServer({
-          sessionId: session.id,
-          workspacePath: workingDirectory,
-          workspaceType: session.workspace.type
-        })
+      connect: serveAgentMcpServer(
+        () =>
+          createAssistantFileToolsServer({
+            sessionId: session.id,
+            workspacePath: workingDirectory,
+            workspaceType: session.workspace.type
+          }),
+        CHERRY_MCP_SERVER.ASSISTANT_FILES,
+        authorizeCall
       )
     }
   }
   if (mountedServers.has(CHERRY_MCP_SERVER.DOCTOR)) {
     servers.doctor = {
       name: CHERRY_MCP_SERVER.DOCTOR,
-      connect: serveAgentMcpServer(() => createDoctorServer(session.id))
+      connect: serveAgentMcpServer(() => createDoctorServer(session.id), CHERRY_MCP_SERVER.DOCTOR, authorizeCall)
     }
   }
 

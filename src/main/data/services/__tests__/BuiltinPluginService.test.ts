@@ -115,6 +115,9 @@ describe('built-in plugin presets', () => {
   it('persists only overrides across registration and keeps session servers out of the external list', async () => {
     initializeBuiltinPlugins([id])
     expect((await read()).servers[server].toolSettings.kb_manage.autoApprove).toBe(false)
+    await patch({ ...approval, value: false })
+    initializeBuiltinPlugins([id])
+    expect(dbh.db.select().from(mcpToolTable).all()).toMatchObject([{ toolName: 'kb_manage', autoApprove: false }])
     await patch({ ...approval, value: true })
     await patch({ kind: 'skill', name: 'cherry-knowledge-base', enabled: false })
     await patch({ kind: 'server', server, enabled: false })
@@ -151,10 +154,19 @@ describe('built-in plugin presets', () => {
   it('rejects components outside the plugin and shares a single approval for the automation REPL', async () => {
     initializeBuiltinPlugins(['builtin.browser', 'builtin.computer-use'])
     await expect(patch({ ...approval, name: 'web_fetch', value: true })).rejects.toThrow()
-    await endpoint.PATCH({
-      params: { ...params, id: 'builtin.computer-use' },
-      body: { ...approval, server: 'automation', name: 'js', value: false }
+    const paramsForComputer = { ...params, id: 'builtin.computer-use' }
+    const js = { ...approval, server: 'automation', name: 'js' }
+    await endpoint.PATCH({ params: paramsForComputer, body: { ...js, value: false } })
+    await endpoint.PATCH({ params: paramsForComputer, body: { ...js, field: 'enabled', value: false } })
+    expect((await read('builtin.browser')).servers.automation.toolSettings.js).toEqual({
+      enabled: true,
+      autoApprove: false
     })
-    expect((await read('builtin.browser')).servers.automation.toolSettings.js.autoApprove).toBe(false)
+    await endpoint.PATCH({ params: paramsForComputer, body: { ...js, value: null } })
+    expect((await read('builtin.browser')).servers.automation.toolSettings.js.autoApprove).toBe(true)
+    expect((await read('builtin.computer-use')).servers.automation.toolSettings.js).toEqual({
+      enabled: false,
+      autoApprove: true
+    })
   })
 })

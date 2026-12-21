@@ -1,9 +1,4 @@
-import {
-  chatMcpDecision,
-  checkChatMcpCall,
-  sessionToolAccess,
-  unavailableMcpTool
-} from '@main/ai/toolApproval/mcpAccess'
+import { bindBuiltinChatTool } from '@main/ai/toolApproval/chatGate'
 import { createAutomationReplToolEntries } from '@main/ai/tools/adapters/aiSdk/builtin/AutomationReplTools'
 import { createGenUiToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/GenUiTool'
 import { createKbListToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/KnowledgeListTool'
@@ -54,19 +49,8 @@ function withPreferences(entry: ToolEntry): ToolEntry {
     ...entry,
     applies: available,
     buildTool(scope) {
-      const tool = { ...(entry.buildTool?.(scopeForTool(scope)) ?? entry.tool) }
-      const decision = chatMcpDecision(sessionToolAccess(server, name) ?? unavailableMcpTool)
-      if (decision === 'block') return undefined
-      tool.needsApproval = decision === 'ask'
-      const execute = tool.execute
-      if (execute) {
-        tool.execute = (input, options) => {
-          if (!available(scope)) throw new Error(name + ' disabled or requires new approval')
-          checkChatMcpCall(sessionToolAccess(server, name) ?? unavailableMcpTool, tool.needsApproval === true)
-          return execute(input, options)
-        }
-      }
-      return tool
+      const tool = entry.buildTool?.(scopeForTool(scope)) ?? entry.tool
+      return bindBuiltinChatTool(server, name, entry.name, tool, () => available(scope))
     }
   }
 }

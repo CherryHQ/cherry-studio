@@ -15,13 +15,14 @@ import type { HookCallback, HookJSONOutput } from '@anthropic-ai/claude-agent-sd
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { evaluateToolGuards, runsInSandbox } from '@main/ai/toolApproval/toolGuards'
+import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
+import { runsInSandbox } from '@main/ai/toolApproval/toolGuards'
 import { MOVE_TO_TRASH_TOOL_NAME } from '@main/ai/tools/moveToTrash'
 import { SAVE_ATTACHMENT_TOOL_NAME } from '@main/ai/tools/saveAttachment'
 import { CHERRY_MCP_SERVER, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD, BASH_NO_PROGRESS_THRESHOLD, BASH_RUN_BREAK_TOOLS } from './bashNoProgress'
-import { CLAUDE_TOOL_GUARD_RULES, claudeMcpDecision } from './guardRules'
+import { CLAUDE_TOOL_GUARD_RULES } from './guardRules'
 import { createClaudeCodeIdentityHooks } from './identityHooks'
 import { sandboxEscapeGuidance } from './sandboxSettings'
 import { checkSkillRuntimeDependencies, SKILL_TOOL_NAME } from './skillDependencies'
@@ -61,6 +62,7 @@ export interface ClaudeCodeHookContext {
   builtinRole: string | undefined
   /** Cherry-owned MCP servers mounted for this session. */
   mountedServers: ReadonlySet<string>
+  gate?: ReturnType<typeof createClaudeGate>
   /** Loaded plugin directories by manifest name; indexed once per session. */
   pluginDirectories: ReadonlyMap<string, string>
   supportsImages: boolean
@@ -70,6 +72,7 @@ export interface ClaudeCodeHookContext {
 
 export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSettings['hooks'] {
   const { sessionId, cwd, agentDataPath } = ctx
+  const gate = ctx.gate ?? createClaudeGate(ctx.mountedServers)
 
   // The single policy hook: evaluates the guard table with a fire-time context snapshot. Runs as a
   // PreToolUse hook (not in canUseTool) because hooks fire under every permission mode, while the
@@ -91,32 +94,30 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
     }
     const permissionMode = snapshot.getPermissionMode()
     const interaction = application.get('AgentSessionRuntimeService').getInteractionState(sessionId)
-    const decision = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
-      toolName,
-      input: toolInput,
-      permissionMode,
-      builtinRole: ctx.builtinRole,
-      mcpDecision: claudeMcpDecision(
+    const decision = await gate.guard(
+      CLAUDE_TOOL_GUARD_RULES,
+      {
         toolName,
-        ctx.mountedServers,
-        toolInput,
+        input: toolInput,
         permissionMode,
+        builtinRole: ctx.builtinRole,
+        pluginDirectories: ctx.pluginDirectories,
+        cwd,
+        agentDataPath,
+        skillRoots: ctx.skillRoots,
+        signal: options?.signal,
+        supportsImages: ctx.supportsImages,
         interaction,
-        snapshot.resolveMcp
-      ),
-      pluginDirectories: ctx.pluginDirectories,
-      cwd,
-      agentDataPath,
-      skillRoots: ctx.skillRoots,
-      signal: options?.signal,
-      supportsImages: ctx.supportsImages,
-      interaction,
-      fromSubagent: input.agent_id !== undefined,
-      sandboxed: ctx.sandboxed,
-      isDisabled: (name) => snapshot.isDisabled(name),
-      bashNoProgressRun: (command) => sessionState().getBashNoProgressRun(sessionId, command, input.agent_id)
-    })
+        fromSubagent: input.agent_id !== undefined,
+        sandboxed: ctx.sandboxed,
+        isDisabled: (name) => snapshot.isDisabled(name),
+        bashNoProgressRun: (command) => sessionState().getBashNoProgressRun(sessionId, command, input.agent_id)
+      },
+      snapshot.mcpIdentity,
+      toolUseId
+    )
     if (snapshot.permissionModePending || snapshot.getPermissionMode() !== permissionMode) {
+      gate.revoke(toolUseId)
       return {
         hookSpecificOutput: {
           hookEventName: input.hook_event_name,

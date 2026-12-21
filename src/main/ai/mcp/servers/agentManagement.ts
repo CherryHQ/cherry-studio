@@ -15,11 +15,6 @@ import {
   updateAgentFromTool
 } from '@main/ai/agents/agentConfigTool'
 import {
-  CreateAgentToolInputSchema,
-  CreateAssistantToolInputSchema,
-  SelfUpdateToolInputSchema
-} from '@main/ai/agents/agentConfigToolSchemas'
-import {
   createAgentChannel,
   createAgentChannelAndWaitForQr,
   deleteAgentChannel,
@@ -29,6 +24,11 @@ import {
   updateAgentChannelAndWaitForQr
 } from '@main/ai/channels'
 import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
+import {
+  CreateAgentToolInputSchema,
+  CreateAssistantToolInputSchema,
+  SelfUpdateToolInputSchema
+} from '@main/services/plugins/builtin/agentManagement/agentConfigToolSchemas'
 import { managementMcp } from '@main/services/plugins/builtin/agentManagement/plugin'
 import { onboardingMcp } from '@main/services/plugins/builtin/onboarding/plugin'
 import {

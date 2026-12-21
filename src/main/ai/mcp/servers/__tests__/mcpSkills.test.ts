@@ -16,11 +16,10 @@ import { ClientMcpConnection } from '@main/ai/mcp/connections/ClientMcpConnectio
 import type { McpConnection } from '@main/ai/mcp/connections/McpConnection'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
-import { CLAUDE_TOOL_GUARD_RULES, claudeMcpDecision } from '@main/ai/runtime/claudeCode/guardRules'
-import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
-import { sessionToolAccess } from '@main/ai/toolApproval/mcpAccess'
+import { CLAUDE_TOOL_GUARD_RULES } from '@main/ai/runtime/claudeCode/guardRules'
+import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
+import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { BaseService } from '@main/core/lifecycle'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { McpSkillPermission } from '@shared/data/types/mcpServer'
@@ -114,7 +113,6 @@ describe('remote skills MCP tools', () => {
   async function piRead(mode: AgentPermissionMode, toolName: string) {
     let prompts = 0
     const interactions = createPiInteractionPorts({
-      input: { sessionId, agentId, modelId: 'test::model' },
       root: () => thread,
       approval: {
         sessionId,
@@ -124,7 +122,10 @@ describe('remote skills MCP tools', () => {
         getPermissionMode: () => mode,
         getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
         isDisabled: () => false,
-        getMcpAccess: (name, input) => sessionToolAccess('skills', name.replace(/^mcp__skills__/, ''), input)
+        mcp: new Map([
+          [toolName, { serverId: 'skills', serverName: 'skills', name: toolName.replace(/^mcp__skills__/, '') }]
+        ]),
+        mountedServers: new Set(['skills'])
       },
       toolCallIdentity: async () => ({ toolCallId: 'read' }),
       emit: (event) => {
@@ -161,13 +162,9 @@ describe('remote skills MCP tools', () => {
         for (const name of ['mcp__skills__load_mcp_skill', 'mcp__skills__read_mcp_skill_file']) {
           const input = { server_id: serverId, skill_uri: fixture.uri }
           const mountedServers = new Set(['skills'])
-          const decision = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
+          const decision = await createClaudeGate(mountedServers).guard(CLAUDE_TOOL_GUARD_RULES, {
             toolName: name,
             input,
-            mcpDecision: claudeMcpDecision(name, mountedServers, input, mode, {
-              currentTurn: 'interactive',
-              userResponse: 'stream'
-            }),
             permissionMode: mode,
             builtinRole: undefined,
             pluginDirectories: new Map(),
@@ -216,6 +213,18 @@ describe('remote skills MCP tools', () => {
       content: { uri: fixture.uri, text: fixture.files.get(fixture.uri) }
     })
     expect(reads()).toEqual([`read:${fixture.uri}`])
+  })
+
+  it('stops before reading a file if the user revokes automatic approval during manifest lookup', async () => {
+    mcpServerService.update(serverId, { skillPermissions: { [fixture.uri]: 'auto' } })
+    const get = runtime.getSkill.bind(runtime)
+    vi.spyOn(runtime, 'getSkill').mockImplementationOnce(async (...args) => {
+      const manifest = await get(...args)
+      mcpServerService.update(serverId, { skillPermissions: { [fixture.uri]: 'prompt' } })
+      return manifest
+    })
+    expect((await read()).isError).toBe(true)
+    expect(reads()).toEqual([])
   })
 
   it('reads a supporting file without loading or reading SKILL.md first', async () => {

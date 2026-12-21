@@ -14,7 +14,8 @@ import {
   type BuiltinMcpContext,
   buildAgentMcpServers,
   type LinkedChannelSnapshot,
-  type McpServerSnapshotMap
+  type McpServerSnapshotMap,
+  type McpToolCallAuthorizer
 } from '@main/ai/runtime/agentMcpServers'
 import { resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import { toCamelCase } from '@shared/ai/tools/mcpToolName'
@@ -40,7 +41,8 @@ export function buildMcpServers(
   notificationContext?: AgentNotificationContext,
   effectiveModelId?: UniqueModelId | null,
   resolvedGuidance?: string,
-  builtin?: BuiltinMcpContext
+  builtin?: BuiltinMcpContext,
+  authorizeCall?: McpToolCallAuthorizer
 ): Record<string, McpServerConfig> | undefined {
   const servers = buildAgentMcpServers(
     session,
@@ -54,7 +56,8 @@ export function buildMcpServers(
     effectiveModelId,
     undefined,
     resolvedGuidance,
-    builtin
+    builtin,
+    authorizeCall
   )
 
   return Object.fromEntries(

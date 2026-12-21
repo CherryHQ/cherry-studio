@@ -1,8 +1,9 @@
-import { formatConfigToolArguments } from '@main/ai/agents/agentConfigToolSchemas'
 import type { BuildAgentPromptOptions } from '@main/ai/agents/prompt/buildAgentPrompt'
 import type { AgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+
+import { formatConfigToolArguments } from './agentConfigToolSchemas'
 
 export function buildAgentConfigInstructions(
   referenceTool: NonNullable<BuildAgentPromptOptions['referenceTool']>,

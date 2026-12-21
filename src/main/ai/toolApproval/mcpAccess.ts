@@ -1,3 +1,4 @@
+import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import { builtinToolAccess } from '@main/services/plugins/builtinAgentPlugins'
@@ -9,9 +10,10 @@ import {
   toMcpToolAccess,
   type McpPolicyTool
 } from '@shared/ai/tools/mcpSourcePolicy'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
-import { decideMcpApproval, type McpAccess } from './toolDecision'
+import type { McpAccess } from './toolDecision'
 
 export const unavailableMcpTool: McpAccess = { enabled: false, approval: 'prompt' }
 
@@ -19,12 +21,17 @@ export function externalToolAccess(server: McpServer, tool: McpPolicyTool): McpA
   return server.isActive ? toMcpToolAccess(mcpToolService.resolveExternal(server, tool)) : unavailableMcpTool
 }
 
+type HeadlessTask = { mode: AgentPermissionMode; autoApproveHeadlessTools?: boolean }
+
 // A mounted name can outlive a deleted server. Never transfer its grant to a namesake.
-export function liveExternalToolAccess(serverId: string, tool: McpPolicyTool): McpAccess {
+export function liveExternalToolAccess(serverId: string, tool: McpPolicyTool, task?: HeadlessTask): McpAccess {
+  // A tool preference cannot extend an unattended task's scope.
+  if (task && !task.autoApproveHeadlessTools && task.mode !== 'auto' && task.mode !== 'bypassPermissions')
+    return unavailableMcpTool
   try {
     const server = mcpServerService.getById(serverId)
     if (server.id !== serverId) return unavailableMcpTool
-    return { ...externalToolAccess(server, tool), requiresSessionGrant: true }
+    return externalToolAccess(server, tool)
   } catch {
     return unavailableMcpTool
   }
@@ -53,17 +60,28 @@ export function sessionToolAccess(
   return access && { ...toMcpToolAccess(access), interactiveOnly: access.interactiveOnly, readOnly: access.readOnly }
 }
 
-// Chat has a responder and no Agent permission mode. Stale automatic handles cannot grant consent.
-export function chatMcpDecision(access: McpAccess) {
-  return decideMcpApproval(
-    access,
-    'default',
-    { currentTurn: 'interactive', userResponse: 'stream' },
-    { sessionAllows: true }
-  ).kind
-}
-
-export function checkChatMcpCall(access: McpAccess, asked: boolean) {
-  const decision = chatMcpDecision(access)
-  if (decision === 'block' || (decision === 'ask' && !asked)) throw new Error('Tool disabled or requires new approval')
+// A later re-enable cannot revive a request that lost its source while waiting.
+export function watchMcpRevocation(
+  externalId: string | undefined,
+  sourceId: unknown,
+  enabled: () => boolean,
+  revoke: () => void
+) {
+  const check = () => {
+    if (!enabled()) revoke()
+  }
+  const plugin = !externalId ? builtinPluginService.onChanged(check) : undefined
+  const id = externalId ?? sourceId
+  const server =
+    typeof id === 'string'
+      ? mcpServerService.onChanged(({ serverId, kind }) => {
+          if (serverId !== id) return
+          if (kind === 'deleted') revoke()
+          else check()
+        })
+      : undefined
+  return () => {
+    server?.dispose()
+    plugin?.dispose()
+  }
 }

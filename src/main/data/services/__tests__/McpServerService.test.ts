@@ -57,6 +57,7 @@ describe('McpServerService', () => {
     })
     expect(mcpServerService.getById(row.id!).toolSettings).toEqual({
       [wireId]: { enabled: false },
+      write: { autoApprove: true },
       old: { enabled: false },
       new: { enabled: false },
       delete: { autoApprove: false }
@@ -80,6 +81,19 @@ describe('McpServerService', () => {
     }
   )
 
+  it('keeps a server wildcard when an exact choice is reset', () => {
+    const server = mcpServerService.create({
+      name: 'docs',
+      command: 'npx',
+      toolSettings: { 'mcp__docs__*': { autoApprove: false }, read: { autoApprove: true } }
+    })
+    const change = { kind: 'tool', name: 'read', server: server.name, field: 'autoApprove' } as const
+    expect(() => mcpServerService.updateToolAccess(server.id, { ...change, value: true })).toThrow()
+    const updated = mcpServerService.updateToolAccess(server.id, { ...change, value: null })
+    expect(updated.toolSettings?.read).toBeUndefined()
+    expect(mcpToolService.resolveExternal(updated, { name: 'read' }).autoApprove).toBe(false)
+  })
+
   describe('importMany', () => {
     const server = {
       name: 'qa_json_probe',
@@ -87,6 +101,15 @@ describe('McpServerService', () => {
       args: ['-y', '@modelcontextprotocol/server-everything'],
       env: { MODE: 'test' }
     }
+    it('preserves explicit choices across import and replacement even when both switches default on', () => {
+      const toolSettings = { read: { enabled: true, autoApprove: true } }
+      const [row] = mcpServerService.importMany([{ ...server, toolSettings }])
+      expect(row.toolSettings).toEqual(toolSettings)
+      expect(mcpServerService.update(row.id, { toolSettings: { read: { autoApprove: true } } }).toolSettings).toEqual({
+        read: { autoApprove: true }
+      })
+    })
+
     const remote = {
       name: server.name,
       type: 'sse' as const,
@@ -243,6 +266,8 @@ describe('McpServerService', () => {
         base,
         { ...base, timeout: 120 },
         { ...base, longRunning: true },
+        { ...base, toolSettings: { read: { enabled: true } } },
+        { ...base, toolSettings: { read: { autoApprove: true } } },
         { ...base, toolSettings: { read: { enabled: false } } },
         { ...base, toolSettings: { write: { autoApprove: false } } },
         { ...base, description: 'Local' }
@@ -254,7 +279,7 @@ describe('McpServerService', () => {
       expect(mcpServerService.list({}).total).toBe(backup.length)
     })
 
-    it('ignores tool order and omitted defaults when checking a saved import', () => {
+    it('ignores tool order and omitted server defaults when checking a saved import', () => {
       mcpServerService.importMany([
         { ...server, toolSettings: { read: { enabled: false }, write: { enabled: false } } }
       ])
@@ -263,9 +288,8 @@ describe('McpServerService', () => {
           {
             ...server,
             toolSettings: {
-              write: { enabled: false, autoApprove: true },
-              read: { enabled: false },
-              other: { enabled: true }
+              write: { enabled: false },
+              read: { enabled: false }
             },
             longRunning: false,
             tags: []
@@ -360,6 +384,12 @@ describe('McpServerService', () => {
         delete: { autoApprove: false }
       })
       const change = { kind: 'tool', server: created.name, name: 'write', field: 'autoApprove', value: true } as const
+      const stored = () => mcpToolService.readTx(dbh.db, [created.id]).get(created.id)
+      expect(stored()).toBeUndefined()
+      mcpServerService.updateToolAccess(created.id, { ...change, value: false })
+      mcpServerService.update(created.id, { isActive: true })
+      expect(stored()).toEqual({ write: { autoApprove: false } })
+      expect(mcpToolService.resolve(stored()?.write, { autoApprove: true }).autoApprove).toBe(false)
       mcpServerService.updateToolAccess(created.id, change)
       expect(mcpServerService.installPreset(preset).toolSettings?.write.autoApprove).toBe(true)
       mcpServerService.updateToolAccess(created.id, { ...change, field: 'enabled', value: false })
@@ -367,6 +397,9 @@ describe('McpServerService', () => {
         enabled: false,
         autoApprove: false
       })
+      expect(stored()).toEqual({ write: { enabled: false } })
+      mcpServerService.updateToolAccess(created.id, { ...change, field: 'enabled', value: null })
+      expect(stored()).toBeUndefined()
     })
 
     it('reuses the preset across marketplace and featured install without adopting a same-name custom server', async () => {

@@ -7,18 +7,40 @@ import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { createToolSearchExtension } from '@earendil-works/pi-durable/tool-search'
 import { McpServer, Server } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { checkApprovalTrace } from '@test-helpers/approvalTrace'
+import { fixtureGate, piMcpApproval } from '@test-helpers/piMcpApproval'
+import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as z from 'zod'
 
+import { runtimeId } from '@cherrystudio/agent-runtime'
 import { buildGenUiView, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 import { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
+import * as access from '@main/ai/toolApproval/mcpAccess'
+import type { PiApprovalContext } from '@main/ai/toolApproval/piToolGate'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { createDurableMcp } from './durableMcp'
 import { buildPiMcpToolName } from './piMcpExtension'
+
+function fixture(bridge: Awaited<ReturnType<typeof createDurableMcp>>): PiApprovalContext {
+  const spy = vi.spyOn(access, 'sessionToolAccess').mockReturnValue({ enabled: true, approval: 'auto' })
+  onTestFinished(() => spy.mockRestore())
+  return {
+    sessionId: 'fixture',
+    workspacePath: '/tmp',
+    agentDataPath: '/tmp',
+    additionalReadOnlyRoots: [],
+    getPermissionMode: () => 'default',
+    getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+    isDisabled: () => false,
+    mcp: bridge.metadata,
+    mountedServers: new Set([...bridge.metadata.values()].map((tool) => tool.serverId))
+  }
+}
 
 describe('Durable desktop MCP', () => {
   const elements = [{ id: 't1', type: 'Text', props: { text: 'test' } }]
@@ -45,6 +67,7 @@ describe('Durable desktop MCP', () => {
     })
     const registry = createRegistry()
     registry.install(bridge.extension)
+    registry.install(piMcpApproval(fixture(bridge)))
     const fake = fauxProvider({ tokensPerSecond: 10000 })
     fake.setResponses([
       fauxAssistantMessage(fauxToolCall('mcp__cherry_tools__render_ui', input), { stopReason: 'toolUse' }),
@@ -112,6 +135,7 @@ describe('Durable desktop MCP', () => {
     })
     const registry = createRegistry()
     registry.install(bridge.extension)
+    registry.install(piMcpApproval(fixture(bridge)))
     const fake = fauxProvider({ tokensPerSecond: 10000 })
     fake.setResponses([
       fauxAssistantMessage(fauxToolCall('mcp__automation__echo', { text: 'MCP_RESULT' }), { stopReason: 'toolUse' }),
@@ -203,6 +227,7 @@ describe('Durable desktop MCP', () => {
     registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
     registry.install(createToolSearchExtension())
     registry.install(bridge.extension)
+    registry.install(piMcpApproval(fixture(bridge)))
     const fake = fauxProvider({ tokensPerSecond: 10000 })
     fake.setResponses([
       fauxAssistantMessage(
@@ -396,6 +421,7 @@ return await tools.mcp__agent_memory__memory({ text: 'PRE_LOAD' });`
   })
 
   it('activates SEP-2663 task coordination on production cherry-tools mount', async () => {
+    const steps: string[] = []
     const coordinateInMemoryTask = vi.fn(async () => ({
       content: [{ type: 'text' as const, text: 'coordinated-task-result' }]
     }))
@@ -413,7 +439,8 @@ return await tools.mcp__agent_memory__memory({ text: 'PRE_LOAD' });`
             server.registerTool(
               'generate_image',
               { inputSchema: z.object({ prompt: z.string() }) },
-              async (_args, ctx) => {
+              async ({ prompt }, ctx) => {
+                steps.push(prompt === 'a mountain' ? 'Send(1,1)' : 'Send(1,2)')
                 const { result } = await tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
                 return result
               }
@@ -427,13 +454,36 @@ return await tools.mcp__agent_memory__memory({ text: 'PRE_LOAD' });`
     try {
       const tool = bridge.extension.tools?.find((t) => t.name === 'mcp__cherry_tools__generate_image')
       expect(tool).toBeDefined()
-      const outcome = await tool!.execute(
-        { prompt: 'a mountain' },
-        {} as never,
-        {
-          abortSignal: new AbortController().signal
-        } as never
-      )
+      const thread = runtimeId<'thread'>('root')
+      const key = callKeyOf('task')
+      const gate = fixtureGate(fixture(bridge), thread)
+      const args = { prompt: 'a mountain' }
+      const signal = new AbortController().signal
+      const authorize = () =>
+        gate.authorize(
+          { tool: tool!.name, thread, key, args, nested: false, signal },
+          async () => false,
+          (ask) => ask()
+        )
+      const execute = (input = args, conversationId = thread) =>
+        tool!.execute(input, { conversationId, taskId: key } as never, { abortSignal: signal } as never)
+      await authorize()
+      const original = bridge.metadata.get(tool!.name)!
+      bridge.metadata.set(tool!.name, { ...original })
+      await expect(execute()).rejects.toThrow('context changed')
+      bridge.metadata.set(tool!.name, original)
+      await expect(execute()).rejects.toThrow('No matching approval')
+      await authorize()
+      await expect(execute({ prompt: 'another image' })).rejects.toThrow('context changed')
+      expect(steps).toEqual([])
+      const decision = await authorize()
+      expect(decision.kind).toBe('granted')
+      steps.push('Begin(1)')
+      await expect(execute(args, runtimeId<'thread'>('other'))).rejects.toThrow('No matching approval')
+      const outcome = await execute()
+      await expect(execute()).rejects.toThrow('No matching approval')
+      await checkApprovalTrace(steps, 'sent', true)
+      expect(coordinateInMemoryTask).toHaveBeenCalledTimes(1)
       expect(coordinateInMemoryTask).toHaveBeenCalledWith(
         expect.objectContaining({
           toolName: 'generate_image',

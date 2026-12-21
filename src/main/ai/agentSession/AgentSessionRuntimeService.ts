@@ -4681,6 +4681,12 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  presentLocalToolApproval(sessionId: string, request: AgentRuntimeToolApprovalRequest): void {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.agentType !== 'local' || !this.liveTurn(entry)) throw new Error('Local turn ended')
+    this.handleToolApprovalRequest(entry, request)
+  }
+
   private handleToolApprovalRequest(entry: AgentSessionRuntimeEntry, request: AgentRuntimeToolApprovalRequest): void {
     if (this.autoSettledBeforePresentation.delete(request.approvalId)) return
     this.rememberBoundedId(this.presentedApprovals, request.approvalId)

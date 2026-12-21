@@ -5,7 +5,6 @@ import path from 'node:path'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { memoryMcp } from '@main/services/plugins/builtin/memory/plugin'
-import { onboardingMcp } from '@main/services/plugins/builtin/onboarding/plugin'
 import {
   isPluginToolEnabled,
   memoryPlugin,
@@ -14,7 +13,7 @@ import {
 } from '@main/services/plugins/builtinAgentPlugins'
 import type { AgentConfiguration } from '@shared/data/types/agent'
 
-import { SOUL_CONTENT_THRESHOLD } from '../bootstrap'
+import { buildBootstrapInstructions, SOUL_CONTENT_THRESHOLD } from '../bootstrap'
 import { resolveAgentCapabilities } from '../builtin/builtinAgentCapabilities'
 
 const logger = loggerService.withContext('PromptBuilder')
@@ -142,7 +141,7 @@ export class PromptBuilder {
       isPluginToolEnabled(onboardingPlugin, 'config') &&
       (await this.shouldRunBootstrap(agentDataPath, config))
     const bootstrap = needsBootstrap
-      ? onboardingMcp.bootstrap(
+      ? buildBootstrapInstructions(
           hasUserInstructions,
           agentName,
           configTool,

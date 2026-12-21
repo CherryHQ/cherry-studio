@@ -167,7 +167,7 @@ describe('resolveMountedMcpServers', () => {
 })
 
 const { builtinMcpContext } = await import('@main/ai/runtime/agentMcpServers')
-const { claudeMcpToolNames } = await import('../guardRules')
+const { automaticMcpNames } = await import('@main/ai/toolApproval/claudeGate')
 
 describe('Claude MCP approval defaults', () => {
   function allowedFor(disabledTools: string[], host = false) {
@@ -180,7 +180,7 @@ describe('Claude MCP approval defaults', () => {
         allowAnyOwnedChannel: false
       }
     )
-    return claudeMcpToolNames(context.visible, disabledTools)
+    return automaticMcpNames(context.visible, disabledTools)
   }
   it('lists only explicitly enabled auto-approvals by default', () => {
     const allowed = allowedFor([])

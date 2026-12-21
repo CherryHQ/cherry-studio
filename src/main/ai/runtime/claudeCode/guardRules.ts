@@ -24,29 +24,24 @@ import {
   isReadOnlyCommand
 } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
-import { chatMcpDecision, sessionToolAccess } from '@main/ai/toolApproval/mcpAccess'
+import { isPathWithinAllowedRoots } from '@main/ai/toolApproval/pathContainment'
 import {
   isAllowedInReadonlyEventTurn,
   READONLY_EVENT_TURN_BLOCK_REASON
 } from '@main/ai/toolApproval/readonlyEventPolicy'
-import { decideMcpApproval, type McpAccess } from '@main/ai/toolApproval/toolDecision'
 import {
   type GuardHit,
   SANDBOX_ESCAPE_GUARD_RULE,
   type ToolGuardContext,
-  type ToolGuardInteractionState,
   type ToolGuardRule
 } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@main/ai/toolApproval/userDataSqliteGuard'
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
-import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
-import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { imageExts } from '@shared/utils/file'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD } from './bashNoProgress'
-import { isPathWithinAllowedRoots } from './pathContainment'
 import { checkSkillRuntimeDependencies, SKILL_TOOL_NAME } from './skillDependencies'
 
 export const ASK_USER_QUESTION_TOOL_NAME = 'AskUserQuestion'
@@ -69,47 +64,6 @@ export const WORKSPACE_PATH_FIELDS = {
   Read: 'file_path',
   Write: 'file_path'
 } as const
-
-function claudeMcpAccess(
-  runtimeName: string,
-  mountedServers: ReadonlySet<string>,
-  input?: Readonly<Record<string, unknown>>
-) {
-  const parts = parseFunctionCallToolName(runtimeName)
-  if (!parts || !mountedServers.has(parts.serverPart)) return undefined
-  return sessionToolAccess(parts.serverPart, parts.toolPart, input)
-}
-
-export function claudeMcpDecision(
-  runtimeName: string,
-  mountedServers: ReadonlySet<string>,
-  input: Readonly<Record<string, unknown>> | undefined,
-  permissionMode: ToolGuardContext['permissionMode'],
-  interaction: ToolGuardInteractionState,
-  resolveExternal?: (name: string) => McpAccess,
-  explicitAsk = false
-) {
-  if (!runtimeName.startsWith('mcp__')) return undefined
-  const access = claudeMcpAccess(runtimeName, mountedServers, input) ?? resolveExternal?.(runtimeName)
-  if (!access) return undefined
-  return decideMcpApproval(access, permissionMode, interaction, {
-    sessionAllows: interaction.currentTurn === 'headless',
-    explicitAsk
-  })
-}
-
-// The SDK needs explicit names: a prefix would silently allow future tools.
-export function claudeMcpToolNames(visible: ReadonlySet<string>, disallowedTools: readonly string[] = []) {
-  const auto: string[] = []
-  for (const runtimeName of visible) {
-    if (isAgentMcpToolDisabled(runtimeName, disallowedTools)) continue
-    const parts = parseFunctionCallToolName(runtimeName)
-    if (!parts) continue
-    const access = sessionToolAccess(parts.serverPart, parts.toolPart)
-    if (access && chatMcpDecision(access) === 'allow') auto.push(runtimeName)
-  }
-  return auto
-}
 
 function shellCommand(ctx: ToolGuardContext): string | undefined {
   if (!shellToolDialect(ctx.toolName)) return undefined
@@ -159,7 +113,15 @@ const pathOutsideAllowedRoots = async (ctx: ToolGuardContext): Promise<GuardHit 
   // Glob/Grep intentionally omit `path` to search from cwd. Let the SDK validate missing or
   // malformed required fields for the other tools rather than duplicating their schemas here.
   if (typeof requestedPath !== 'string' || !requestedPath.trim()) return null
-  if (await isPathWithinAllowedRoots(ctx.cwd, ctx.agentDataPath, requestedPath, ctx.skillRoots)) return null
+  const inside = await isPathWithinAllowedRoots({
+    targetPath: requestedPath,
+    basePath: ctx.cwd,
+    requiredRoots: [ctx.cwd, ctx.agentDataPath],
+    optionalRoots: ctx.skillRoots,
+    allowMissingTarget: true,
+    allowMissingRoots: true
+  })
+  if (inside) return null
   return { evidence: requestedPath }
 }
 
@@ -351,20 +313,6 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     match: { tool: ASK_USER_QUESTION_TOOL_NAME },
     effect: 'ask',
     reason: 'AskUserQuestion requires a live user response.'
-  },
-  {
-    id: 'mcp-block',
-    bypassBehavior: 'enforce',
-    match: { when: ({ mcpDecision }) => (mcpDecision?.kind === 'block' ? { evidence: mcpDecision.reason } : null) },
-    effect: 'deny',
-    reason: (hit) => hit.evidence!
-  },
-  {
-    id: 'approval-required',
-    bypassBehavior: 'enforce',
-    match: { when: ({ mcpDecision }) => (mcpDecision?.kind === 'ask' ? {} : null) },
-    effect: 'ask',
-    reason: (_hit, ctx) => `The ${ctx.toolName} tool requires per-call user approval.`
   },
   {
     // `cwd` establishes the default SDK working directory but does not itself prevent an absolute

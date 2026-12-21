@@ -21,6 +21,12 @@ import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { type DispatchDecision, toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { t } from '@main/i18n'
+import {
+  CreateAgentToolInputSchema,
+  CreateAssistantToolInputSchema,
+  SelfUpdateToolInputSchema,
+  UpdateAgentToolInputSchema
+} from '@main/services/plugins/builtin/agentManagement/agentConfigToolSchemas'
 import { type AgentConfigToolKind, getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import type {
   AgentConfigChangePreview,
@@ -53,12 +59,6 @@ import { toAvatarEmoji } from '@shared/utils/emoji'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
 
-import {
-  CreateAgentToolInputSchema,
-  CreateAssistantToolInputSchema,
-  SelfUpdateToolInputSchema,
-  UpdateAgentToolInputSchema
-} from './agentConfigToolSchemas'
 import { createAgent } from './createAgent'
 
 const logger = loggerService.withContext('AgentConfigTool')

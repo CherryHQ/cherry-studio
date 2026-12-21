@@ -6,6 +6,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities, resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { approveLocalAutomation } from '@main/ai/toolApproval/mcpApproval'
 import {
   AUTOMATION_REPL_TITLE,
   AUTOMATION_RESET_TITLE,
@@ -17,11 +18,13 @@ import type { AutomationAccess, AutomationRun } from '@main/services/automation'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { browserPlugin, computerUsePlugin, isPluginToolEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 const logger = loggerService.withContext('AutomationReplAdapter')
 
 export interface AutomationReplServerOptions {
   browserOnly?: boolean
+  permissionMode?: () => AgentPermissionMode | undefined
   isBrowserAllowed?: () => boolean
   isReadOnly?: () => boolean
 }
@@ -100,7 +103,10 @@ export function createAutomationReplController(
       }
     }
   }
+  let turn = new AbortController()
   const finish = () => {
+    turn.abort()
+    turn = new AbortController()
     const previous = active?.run
     active = undefined
     const cleanup = previous?.finish()
@@ -114,9 +120,25 @@ export function createAutomationReplController(
   const idle = runtime.onRuntimeIdle((event) => {
     if (event.sessionId === sessionId && !runtime.getLiveAssistantMessageId(sessionId)) finish()
   })
-  const currentRun = async () => {
+  const currentRun = async (tool: 'js' | 'reset', input: Record<string, unknown>, signal: AbortSignal) => {
+    const requestSignal = AbortSignal.any([signal, turn.signal])
     await finishing
+    requestSignal.throwIfAborted()
     access()
+    if (options?.browserOnly) {
+      await approveLocalAutomation(
+        sessionId,
+        tool,
+        input,
+        requestSignal,
+        options.permissionMode ?? (() => undefined),
+        () => runtime.getInteractionState(sessionId),
+        () => agentService.getAgent(agentId)?.disabledTools,
+        (request) => runtime.presentLocalToolApproval(sessionId, request)
+      )
+      requestSignal.throwIfAborted()
+      if (!access().browser || !capabilities(tool).browser) throw new Error('Browser control is disabled')
+    }
     if (!active) {
       const id = runtime.getLiveAssistantMessageId(sessionId)!
       active = { id, run: service.beginRun(owner, id, access) }
@@ -139,7 +161,10 @@ export function createAutomationReplController(
     server.registerTool(
       'js',
       { title: AUTOMATION_REPL_TITLE, description, inputSchema: automationReplInput },
-      async ({ code }, context) => toMcpResult(await (await currentRun()).execute(code, context.mcpReq.signal))
+      async ({ code }, context) =>
+        toMcpResult(
+          await (await currentRun('js', { code }, context.mcpReq.signal)).execute(code, context.mcpReq.signal)
+        )
     )
     server.registerTool(
       'reset',
@@ -149,11 +174,13 @@ export function createAutomationReplController(
           'Clear automation JS state and release control leases. Does not close pages or resume user-stopped control.',
         inputSchema: automationReplResetInput
       },
-      async () => toMcpResult(await (await currentRun()).reset())
+      async (_, context) => toMcpResult(await (await currentRun('reset', {}, context.mcpReq.signal)).reset())
     )
-    return withComponentPreferences(server, 'automation', (tool) => {
-      const allowed = capabilities(tool)
-      return allowed.browser || allowed.computer
+    return withComponentPreferences(server, 'automation', {
+      allowed: (tool) => {
+        const allowed = capabilities(tool)
+        return allowed.browser || allowed.computer
+      }
     })
   }
   return { createServer, dispose }

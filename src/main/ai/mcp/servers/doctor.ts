@@ -3,6 +3,7 @@ import { type CallToolResult, fromJsonSchema, type JsonSchemaType, McpServer } f
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { DOCTOR_TOOLS, ToolError } from '@main/ai/agents/doctor/doctorTools'
+import { getAppLanguage } from '@main/i18n'
 import { doctorMcp } from '@main/services/plugins/builtin/doctor/plugin'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 
@@ -15,7 +16,10 @@ function formatToolError(error: unknown): string {
 
 /** In-process MCP server mounted only for the doctor built-in Agent; see `agents/doctor/doctorTools`. */
 export function createDoctorServer(sessionId: string): McpServer {
-  const server = new McpServer({ name: doctorMcp.name, version: '1.0.0' }, { instructions: doctorMcp.instructions() })
+  const server = new McpServer(
+    { name: doctorMcp.name, version: '1.0.0' },
+    { instructions: doctorMcp.instructions(getAppLanguage()) }
+  )
   for (const tool of DOCTOR_TOOLS) {
     server.registerTool(
       tool.name,

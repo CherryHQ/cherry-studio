@@ -8,11 +8,10 @@
  *   const settings = await buildClaudeCodeSessionSettings(session, provider, options)
  */
 
-import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import path from 'node:path'
 
-import type { CanUseTool, Options, PermissionResult, SdkPluginConfig } from '@anthropic-ai/claude-agent-sdk'
+import type { CanUseTool, Options, SdkPluginConfig } from '@anthropic-ai/claude-agent-sdk'
 
 import { application } from '@application'
 import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
@@ -36,6 +35,7 @@ import {
   builtinMcpContext,
   type LinkedChannelSnapshot,
   type McpServerSnapshotMap,
+  type McpToolCallAuthorizer,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
@@ -47,18 +47,12 @@ import {
 } from '@main/ai/runtime/agentSessionWorkspace'
 import { isAutomationSkillAvailable } from '@main/ai/skills/automationSkills'
 import { skillService } from '@main/ai/skills/SkillService'
-import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
-import { detectGlobalInstall } from '@main/ai/toolApproval/dependencyGuard'
+import { createClaudeGate, automaticMcpNames } from '@main/ai/toolApproval/claudeGate'
 import { resolveSandbox } from '@main/ai/toolApproval/sandboxPolicy'
-import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { evaluateToolGuards, type ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { isLinux } from '@main/core/platform'
-import { t } from '@main/i18n'
 import { automationPreferences, genUiPlugin, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
-import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -66,7 +60,6 @@ import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspace
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import type { CherryToolMeta } from '@shared/data/types/uiParts'
 import { isExternalCliProvider } from '@shared/utils/provider'
 
 import type { ToolPolicySnapshot } from './ClaudeCodeSessionStateService'
@@ -79,15 +72,12 @@ import {
 } from './environment'
 import {
   CLAUDE_TOOL_GUARD_RULES,
-  claudeMcpDecision,
-  claudeMcpToolNames,
-  ASK_USER_QUESTION_TOOL_NAME,
   CLAUDE_FILE_WRITE_TOOLS,
   FILE_WRITE_PLAN_DENIAL,
   GLOBAL_INSTALL_PLAN_DENIAL,
   GLOBAL_INSTALL_UNATTENDED_DENIAL,
   HEADLESS_INTERACTIVE_TOOL_DENIAL,
-  shellToolDialect
+  SHELL_PLAN_DENIAL
 } from './guardRules'
 import { buildClaudeCodeHooks, surfaceExitPlanModeInput } from './hooks'
 import { buildMcpServers, buildMcpToolMetadata, warmAgentMcpToolCaches } from './mcpCatalog'
@@ -107,9 +97,6 @@ const logger = loggerService.withContext('ClaudeCodeSettingsBuilder')
 // sync) is owned by the container singleton so warm-pool-baked callbacks and the settings build
 // resolve the SAME instances by session id at fire-time.
 const sessionState = () => application.get('ClaudeCodeSessionStateService')
-
-const OUT_OF_TURN_APPROVAL_DENIAL =
-  'This tool call arrived after its turn had already ended, so no one can approve it. Request it again in your next turn if you still need it.'
 
 // Claude has no cleanup-off value while transcript persistence remains enabled.
 // Cherry owns transcript retention through Agent Session purge and orphan reconciliation.
@@ -261,16 +248,17 @@ export async function buildClaudeCodeSessionSettings(
   const approvalEmitter = sessionState().getToolApprovalEmitterHolder(session.id)
   // The hooks resolve the approval emitter / steer holder by session id at fire-time, so they are
   // not passed in; the holders above are created here only to expose them on `settings`.
-  const { canUseTool, hooks, disallowedTools, toolPolicySnapshot, allowedMcpTools } = await buildToolPermissions(
-    session,
-    agent,
-    builtin,
-    agentDataPath,
-    skillRoots,
-    await buildPluginDirectoryIndex(plugins?.map((plugin) => plugin.path) ?? []),
-    options?.supportsImages !== false,
-    sandboxPolicy !== undefined
-  )
+  const { canUseTool, hooks, disallowedTools, toolPolicySnapshot, allowedMcpTools, authorizeMcpCall } =
+    await buildToolPermissions(
+      session,
+      agent,
+      builtin,
+      agentDataPath,
+      skillRoots,
+      await buildPluginDirectoryIndex(plugins?.map((plugin) => plugin.path) ?? []),
+      options?.supportsImages !== false,
+      sandboxPolicy !== undefined
+    )
 
   // 5. System prompt. The citation guidance is gated on the same resolved scope that decides whether
   // step 6 exposes the kb_* tools — a composer-only selection on an unbound agent still gets them, and
@@ -302,7 +290,8 @@ export async function buildClaudeCodeSessionSettings(
     notificationContext,
     effectiveModelId ?? null,
     mcpInstructions,
-    builtin
+    builtin,
+    authorizeMcpCall
   )
   let mcpToolMetadata = await buildMcpToolMetadata(agent)
   if (agent.mcps?.length) mcpToolMetadata ??= {}
@@ -569,6 +558,7 @@ async function buildToolPermissions(
   disallowedTools: string[]
   allowedMcpTools: string[]
   toolPolicySnapshot: ToolPolicySnapshot
+  authorizeMcpCall: McpToolCallAuthorizer
 }> {
   const agentConfig = agent.configuration
   const builtinRole = agentConfig?.builtin_role as string | undefined
@@ -577,351 +567,12 @@ async function buildToolPermissions(
   const cwd = session.environment?.path ?? session.workspace?.path
   const conditionContext: ClaudeToolContext | undefined = cwd ? { cwd } : undefined
   const disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext)
-  const allowedMcpTools = claudeMcpToolNames(visible, disallowedTools)
+  const gate = createClaudeGate(mountedServers)
+  const allowedMcpTools = automaticMcpNames(visible, disallowedTools)
 
   const toolPolicySnapshot = await sessionState().ensureToolPolicySnapshot(session.id, agent, {
     conditionContext
   })
-
-  const canUseTool: CanUseTool = async (toolName, input, opts) => {
-    if (opts.signal.aborted) {
-      return { behavior: 'deny', message: 'Tool request was cancelled' }
-    }
-
-    // ExitPlanMode's normalized plan arrives here after the raw streamed `{}` input. Surface it
-    // while the tool row is live, before approval or a headless denial settles the call.
-    surfaceExitPlanModeInput(session.id, toolName, input, opts.toolUseID)
-
-    // acceptEdits edits inside the SDK's working directories never reach this callback, so one that
-    // arrives in acceptEdits was escalated by the SDK (outside them, or a sensitive file like .git/config).
-    const escalatedFromAcceptEdits =
-      CLAUDE_FILE_WRITE_TOOLS.has(toolName) &&
-      sessionState().getToolPolicySnapshot(session.id)?.getPermissionMode() === 'acceptEdits'
-
-    const finalizeEvaluation = (
-      snapshot: ToolPolicySnapshot,
-      permissionMode: ReturnType<ToolPolicySnapshot['getPermissionMode']>,
-      checkShell: (command: string, mode: typeof permissionMode) => ReturnType<typeof checkCommand>,
-      commandPolicy: Awaited<ReturnType<typeof checkCommand>> | undefined,
-      installApprovalHolds: boolean,
-      interactionState: ReturnType<
-        ReturnType<typeof application.get<'AgentSessionRuntimeService'>>['getInteractionState']
-      >,
-      guard: Awaited<ReturnType<typeof evaluateToolGuards>> | undefined
-    ) => {
-      if (snapshot.permissionModePending || snapshot.getPermissionMode() !== permissionMode) {
-        return {
-          kind: 'deny' as const,
-          result: { behavior: 'deny', message: commandContextChangedReason() } satisfies PermissionResult
-        }
-      }
-      if (guard?.effect === 'deny') {
-        return {
-          kind: 'deny' as const,
-          result: { behavior: 'deny', message: guard.reason } satisfies PermissionResult
-        }
-      }
-      const commandRequiresApproval = guard?.effect === 'ask'
-      const approvalHoldsInThisMode = commandRequiresApproval || installApprovalHolds
-      const requiresInteractiveResponder = claudeToolRequiresUserInteraction(toolName) || approvalHoldsInThisMode
-      if (requiresInteractiveResponder && interactionState.userResponse === 'unavailable') {
-        return {
-          kind: 'deny' as const,
-          result: {
-            behavior: 'deny',
-            message: installApprovalHolds ? GLOBAL_INSTALL_UNATTENDED_DENIAL : HEADLESS_INTERACTIVE_TOOL_DENIAL
-          } satisfies PermissionResult
-        }
-      }
-
-      const nativeApproval = snapshot.resolve(toolName)?.approval
-      // Mirror PreToolUse's `auto` shell allow when snapshot.resolve() does not auto-allow shell
-      // tools, so safe Bash/PowerShell calls allow or settle on mode switch while keeping holds.
-      const autoModeShellAllow =
-        commandPolicy !== undefined && permissionMode === 'auto' && !guard && opts.matchedAskRule === undefined
-      // AskUserQuestion produces user-authored tool input; it is not an operation that a permission
-      // mode can meaningfully approve on the user's behalf. Keep it on the response path even when
-      // bypassPermissions marks every ordinary tool as auto-approved.
-      if (
-        toolName !== ASK_USER_QUESTION_TOOL_NAME &&
-        !approvalHoldsInThisMode &&
-        ((nativeApproval === 'auto' && !(escalatedFromAcceptEdits && permissionMode === 'acceptEdits')) ||
-          autoModeShellAllow)
-      ) {
-        return { kind: 'allow' as const, result: { behavior: 'allow', updatedInput: input } satisfies PermissionResult }
-      }
-
-      const hasLiveTurnStream = interactionState.userResponse === 'stream'
-      // A headless turn (channel / scheduled) is unattended work with no approval UI, like a sub-agent.
-      // Resolved per turn, so an interactive turn on a channel-linked session still prompts.
-      const isBackgroundAgent =
-        (typeof opts.agentID === 'string' && opts.agentID.length > 0) || interactionState.currentTurn === 'headless'
-      const requiresUserResponse =
-        requiresInteractiveResponder ||
-        opts.matchedAskRule !== undefined ||
-        (commandPolicy !== undefined && permissionMode !== 'auto' && permissionMode !== 'bypassPermissions')
-
-      // Shell consent follows the root's current mode, including background children.
-      if (isBackgroundAgent && !requiresUserResponse) {
-        return { kind: 'allow' as const, result: { behavior: 'allow', updatedInput: input } satisfies PermissionResult }
-      }
-
-      // Interactive background requests are rendered as independent assistant messages. This is
-      // intentionally separate from "has a live turn": the parent turn may be complete while its
-      // background agent is still waiting for the user. Tools needing a user-authored answer stay
-      // fail-closed on channel/scheduled runs — they have no responder.
-      if (
-        (!hasLiveTurnStream && !requiresUserResponse) ||
-        (requiresUserResponse &&
-          (!hasLiveTurnStream || isBackgroundAgent) &&
-          interactionState.userResponse === 'unavailable')
-      ) {
-        logger.warn('Approval requested outside a live interactive turn — denying', {
-          toolName,
-          isBackgroundAgent
-        })
-        return {
-          kind: 'deny' as const,
-          result: { behavior: 'deny', message: OUT_OF_TURN_APPROVAL_DENIAL } satisfies PermissionResult
-        }
-      }
-      return {
-        kind: 'ask' as const,
-        snapshot,
-        permissionMode,
-        commandPolicy,
-        guard,
-        checkShell,
-        presentation: !hasLiveTurnStream || isBackgroundAgent ? ('message' as const) : ('stream' as const)
-      }
-    }
-
-    const mcpDecision = (snapshot: ToolPolicySnapshot, interaction: ToolGuardInteractionState) =>
-      claudeMcpDecision(
-        toolName,
-        mountedServers,
-        input,
-        snapshot.getPermissionMode(),
-        interaction,
-        snapshot.resolveMcp,
-        opts.matchedAskRule !== undefined
-      )
-
-    const evaluate = () => {
-      // Resolve the snapshot by id at fire-time — a warm-pooled query's baked `canUseTool` must read
-      // the live session snapshot, not a per-build instance the running subprocess never sees.
-      const snapshot = sessionState().getToolPolicySnapshot(session.id)
-      if (!snapshot || snapshot.permissionModePending) {
-        logger.warn('Tool policy is not ready', { toolName })
-        return {
-          kind: 'deny' as const,
-          result: { behavior: 'deny', message: 'Tool policy not ready' } satisfies PermissionResult
-        }
-      }
-      if (snapshot.isDisabled(toolName)) {
-        return {
-          kind: 'deny' as const,
-          result: {
-            behavior: 'deny',
-            message: `The ${toolName} tool is disabled for this agent.`
-          } satisfies PermissionResult
-        }
-      }
-      const permissionMode = snapshot.getPermissionMode()
-      if (permissionMode === 'plan' && CLAUDE_FILE_WRITE_TOOLS.has(toolName)) {
-        return {
-          kind: 'deny' as const,
-          result: { behavior: 'deny', message: FILE_WRITE_PLAN_DENIAL } satisfies PermissionResult
-        }
-      }
-      const dialect = shellToolDialect(toolName)
-      const checkShell = (command: string, mode: typeof permissionMode) =>
-        checkCommand({ command, dialect: dialect ?? 'bash', cwd, builtinRole, permissionMode: mode })
-      // Attendance can change without rebuilding the session.
-      const interactionState = application.get('AgentSessionRuntimeService').getInteractionState(session.id)
-      const mcp = mcpDecision(snapshot, interactionState)
-      if (mcp) {
-        if (mcp.kind === 'block')
-          return { kind: 'deny' as const, result: { behavior: 'deny', message: mcp.reason } satisfies PermissionResult }
-        if (mcp.kind === 'allow')
-          return {
-            kind: 'allow' as const,
-            result: { behavior: 'allow', updatedInput: input } satisfies PermissionResult
-          }
-        return {
-          kind: 'ask' as const,
-          snapshot,
-          permissionMode,
-          commandPolicy: undefined,
-          guard: undefined,
-          checkShell,
-          presentation:
-            opts.agentID || interactionState.userResponse !== 'stream' ? ('message' as const) : ('stream' as const)
-        }
-      }
-      const evaluateGuards = () =>
-        evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
-          toolName,
-          input,
-          permissionMode,
-          builtinRole,
-          pluginDirectories,
-          cwd,
-          agentDataPath,
-          skillRoots,
-          interaction: interactionState,
-          sandboxed,
-          isDisabled: (name) => snapshot.isDisabled(name)
-        })
-      if (dialect && typeof input.command === 'string') {
-        const commandStr = input.command
-        return checkShell(commandStr, permissionMode).then(async (commandPolicy) => {
-          const globalInstall = toolName === 'Bash' && (await detectGlobalInstall(commandStr, 'bash')) !== null
-          if (globalInstall && permissionMode === 'plan') {
-            return {
-              kind: 'deny' as const,
-              result: { behavior: 'deny', message: GLOBAL_INSTALL_PLAN_DENIAL } satisfies PermissionResult
-            }
-          }
-          const installApprovalHolds = globalInstall && permissionMode !== 'bypassPermissions'
-          return finalizeEvaluation(
-            snapshot,
-            permissionMode,
-            checkShell,
-            commandPolicy,
-            installApprovalHolds,
-            interactionState,
-            await evaluateGuards()
-          )
-        })
-      }
-
-      if (CLAUDE_FILE_WRITE_TOOLS.has(toolName)) {
-        return evaluateGuards().then((guard) =>
-          finalizeEvaluation(snapshot, permissionMode, checkShell, undefined, false, interactionState, guard)
-        )
-      }
-
-      return finalizeEvaluation(snapshot, permissionMode, checkShell, undefined, false, interactionState, undefined)
-    }
-
-    const initial = evaluate()
-    const evaluated = initial instanceof Promise ? await initial : initial
-    if (evaluated.kind !== 'ask') return evaluated.result
-
-    const { snapshot, permissionMode, commandPolicy, guard, checkShell, presentation } = evaluated
-    const originalInput = JSON.stringify(input)
-    const approvalId = randomUUID()
-    const emit = sessionState().peekToolApprovalEmitter(session.id)?.emit
-    if (!emit) {
-      logger.warn('Approval requested but no emitter bound — denying', { approvalId, toolName })
-      return { behavior: 'deny', message: 'Approval emitter not ready' }
-    }
-    return new Promise<PermissionResult>((resolve) => {
-      const pending = toolApprovalRegistry.register({
-        approvalId,
-        sessionId: session.id,
-        toolCallId: opts.toolUseID,
-        toolName,
-        originalInput: input,
-        presentation,
-        signal: opts.signal,
-        ...(claudeToolRequiresUserInteraction(toolName)
-          ? {}
-          : {
-              reevaluate: async () => {
-                const next = await evaluate()
-                if (next.kind === 'allow') {
-                  return { approved: true, reevaluated: true, updatedInput: next.result.updatedInput }
-                }
-                if (next.kind === 'deny') {
-                  return { approved: false, reevaluated: true, reason: next.result.message }
-                }
-                return undefined
-              }
-            }),
-        resolve: (decision) => {
-          const liveSnapshot = sessionState().getToolPolicySnapshot(session.id) ?? snapshot
-          const currentMode = liveSnapshot.getPermissionMode()
-          if (
-            decision.approved &&
-            (liveSnapshot.permissionModePending || (!decision.reevaluated && currentMode !== permissionMode))
-          ) {
-            resolve({ behavior: 'deny', message: commandContextChangedReason() })
-            return
-          }
-          if (decision.approved && liveSnapshot.isDisabled(toolName)) {
-            resolve({ behavior: 'deny', message: `The ${toolName} tool is disabled for this agent.` })
-            return
-          }
-          if (decision.approved && toolName.startsWith('mcp__')) {
-            const latest = mcpDecision(
-              liveSnapshot,
-              application.get('AgentSessionRuntimeService').getInteractionState(session.id)
-            )
-            if (
-              latest?.kind === 'block' ||
-              (decision.reevaluated && latest?.kind !== 'allow') ||
-              JSON.stringify(decision.updatedInput ?? input) !== originalInput
-            ) {
-              resolve({
-                behavior: 'deny',
-                message: latest?.kind === 'block' ? latest.reason : commandContextChangedReason()
-              })
-              return
-            }
-          }
-          if (!decision.approved || !commandPolicy) {
-            resolve(decisionToPermissionResult(decision, input))
-            return
-          }
-          const updated = decision.updatedInput ?? input
-          void checkShell(typeof updated.command === 'string' ? updated.command : '', currentMode)
-            .then((checked) => {
-              if (checked.effect === 'deny')
-                resolve({ behavior: 'deny', message: checked.reason ?? t('command_approval.configuration_error') })
-              else if (
-                opts.signal.aborted ||
-                liveSnapshot.permissionModePending ||
-                liveSnapshot.getPermissionMode() !== currentMode ||
-                (!decision.reevaluated && checked.context !== commandPolicy.context) ||
-                snapshot.isDisabled(toolName) ||
-                JSON.stringify(input) !== originalInput
-              )
-                resolve({ behavior: 'deny', message: commandContextChangedReason() })
-              else resolve(decisionToPermissionResult(decision, input))
-            })
-            .catch(() => resolve({ behavior: 'deny', message: t('command_approval.configuration_error') }))
-        }
-      })
-      if (!pending) return
-      emit({
-        approvalId,
-        toolCallId: opts.toolUseID,
-        toolName,
-        input,
-        presentation,
-        providerMetadata: {
-          cherry: {
-            transport: AGENT_RUNTIME_CAPABILITIES['claude-code'].transport,
-            toolName,
-            ...(commandPolicy
-              ? {
-                  commandPolicy: {
-                    ...commandPolicy.evidence,
-                    reason:
-                      guard?.reason ??
-                      commandPolicy.reason ??
-                      opts.decisionReason ??
-                      t('command_approval.permission_required')
-                  }
-                }
-              : {})
-          } satisfies CherryToolMeta
-        }
-      })
-    })
-  }
 
   const hooks = buildClaudeCodeHooks({
     sessionId: session.id,
@@ -930,13 +581,40 @@ async function buildToolPermissions(
     skillRoots,
     builtinRole,
     mountedServers,
+    gate,
     pluginDirectories,
     supportsImages,
     sandboxed
   })
 
+  const canUseTool = gate.createCanUseTool({
+    sessionId: session.id,
+    cwd,
+    agentDataPath,
+    skillRoots,
+    builtinRole,
+    pluginDirectories,
+    sandboxed,
+    rules: CLAUDE_TOOL_GUARD_RULES,
+    fileWriteTools: CLAUDE_FILE_WRITE_TOOLS,
+    reasons: {
+      fileWritePlan: FILE_WRITE_PLAN_DENIAL,
+      shellPlan: SHELL_PLAN_DENIAL,
+      globalInstallPlan: GLOBAL_INSTALL_PLAN_DENIAL,
+      globalInstallUnattended: GLOBAL_INSTALL_UNATTENDED_DENIAL,
+      interactiveUnattended: HEADLESS_INTERACTIVE_TOOL_DENIAL
+    },
+    // ExitPlanMode's normalized plan arrives here after the raw streamed `{}` input.
+    onBeforeCall: (toolName, input, toolCallId) => surfaceExitPlanModeInput(session.id, toolName, input, toolCallId),
+    decisionToPermissionResult,
+    snapshot: () => sessionState().getToolPolicySnapshot(session.id),
+    interaction: () => application.get('AgentSessionRuntimeService').getInteractionState(session.id),
+    emitter: () => sessionState().peekToolApprovalEmitter(session.id)?.emit
+  })
+
   return {
     allowedMcpTools,
+    authorizeMcpCall: gate.consume,
     canUseTool,
     hooks,
     disallowedTools:

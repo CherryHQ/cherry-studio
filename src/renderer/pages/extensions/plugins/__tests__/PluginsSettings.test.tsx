@@ -475,7 +475,10 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     saveAccess.mockImplementation(async ({ body }: { body: ComponentChange }) => {
       if (body.kind === 'server') settings.enabled = body.enabled
       if (body.kind === 'tool')
-        settings.toolSettings[body.name] = { ...settings.toolSettings[body.name], [body.field]: body.value ?? true }
+        settings.toolSettings[body.name] = {
+          ...settings.toolSettings[body.name],
+          [body.field]: body.value ?? (body.field !== 'autoApprove' || body.name !== 'kb_manage')
+        }
       return { disabledSkills: [], servers: { 'cherry-tools': { ...settings } } }
     })
     const id = 'builtin.knowledge-base'
@@ -512,6 +515,9 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await waitFor(() => expect(approval()).toBeChecked())
     await user.click(tool())
     await waitFor(() => expect(tool()).not.toBeChecked())
+    await user.click(screen.getByRole('button', { name: /reset to default.*auto approve.*kb_manage/i }))
+    await waitFor(() => expect(approval()).not.toBeChecked())
+    expect(tool()).not.toBeChecked()
     await user.click(server)
     await waitFor(() => expect(server).not.toBeChecked())
     expect(tool()).toBeDisabled()

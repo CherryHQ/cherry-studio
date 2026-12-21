@@ -1,8 +1,6 @@
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
-import { liveExternalToolAccess, unavailableMcpTool } from '@main/ai/toolApproval/mcpAccess'
-import type { McpAccess } from '@main/ai/toolApproval/toolDecision'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { claudeRegistrySdkDescriptors } from '@shared/ai/claudecode/toolRegistry'
 import {
@@ -67,7 +65,7 @@ function findRuntimeDescriptor(
 
 export interface ClaudeAgentToolPolicySnapshot {
   resolve(runtimeName: string): ClaudeToolDecision | undefined
-  resolveMcp(runtimeName: string): McpAccess
+  mcpIdentity(runtimeName: string): Readonly<McpIdentity> | undefined
   isDisabled(runtimeName: string): boolean
   permissionModePending?: 'startup' | 'switch'
   getPermissionMode(): AgentPermissionMode | undefined
@@ -105,10 +103,7 @@ export async function createClaudeAgentToolPolicySnapshot(
       return descriptor && resolveClaudeToolAccess(descriptor, policy)
     },
 
-    resolveMcp(runtimeName) {
-      const tool = boundTool(runtimeName)
-      return tool ? liveExternalToolAccess(tool.serverId, { name: tool.name }) : unavailableMcpTool
-    },
+    mcpIdentity: boundTool,
 
     isDisabled(runtimeName) {
       return (

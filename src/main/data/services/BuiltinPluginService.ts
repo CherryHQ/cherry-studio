@@ -6,6 +6,15 @@ import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginComponentTable } from '@data/db/schemas/pluginComponent'
 import type { DbOrTx } from '@data/db/types'
+import { Emitter } from '@main/core/lifecycle'
+import {
+  builtinPreference,
+  builtinSkillOwner,
+  office,
+  type BuiltinPlugin,
+  type ToolPreset
+} from '@main/services/plugins/builtinPluginCatalog'
+import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { BuiltinComponentOverrides, ComponentChange } from '@shared/data/api/schemas/mcpServers'
 
 import { mcpToolService } from './McpToolService'
@@ -93,6 +102,9 @@ function registerPreset(tx: DbOrTx, preset: Preset, skills: Map<string, { id: st
 
 // Synchronous session filters consume a snapshot of the shared plugin and MCP rows.
 class BuiltinPluginService {
+  private readonly changed = new Emitter<void>()
+  readonly onChanged = this.changed.event
+
   private states = new Map<string, State>()
 
   // A previously installed package keeps its ID until uninstalled. Never attach bundled components to it.
@@ -119,11 +131,13 @@ class BuiltinPluginService {
       )
     })
     this.shadowed = new Set(presets.map((p) => p.id).filter((id) => !this.states.has(id)))
+    this.changed.fire()
   }
 
   refresh(id: string) {
     const state = readStates(application.get('DbService').getDb(), [id]).get(id)
     if (state) this.states.set(id, state)
+    this.changed.fire()
   }
 
   get(id: string): State {
@@ -155,6 +169,66 @@ class BuiltinPluginService {
       return next
     })
     this.states.set(id, state)
+    this.changed.fire()
   }
 }
 export const builtinPluginService = new BuiltinPluginService()
+
+export function isSkillDisabled(id: string, name: string) {
+  return builtinPluginService.get(id).components.disabledSkills?.includes(name) ?? false
+}
+
+// Shared endpoints can use one plugin's approval choice and another's enable switch.
+export function pluginToolSettings(id: string, preset: ToolPreset) {
+  const read = (pluginId: string) => {
+    const key = preset.componentKeys.get(pluginId)!
+    return builtinPluginService.get(pluginId).components.tools?.[key]?.[preset.toolName]
+  }
+  const settings = read(id)
+  const approval = preset.owner === id ? settings : read(preset.owner)
+  return mcpToolService.resolve({ enabled: settings?.enabled, autoApprove: approval?.autoApprove }, preset)
+}
+
+export function allowsComponent(id: string, key: string, name: string) {
+  const { disabledServers, tools } = builtinPluginService.get(id).components
+  return !disabledServers?.includes(key) && mcpToolService.resolve(tools?.[key]?.[name]).enabled
+}
+
+export function isBuiltinEnabled(pluginId: string): boolean {
+  if (builtinPluginService.isShadowed(pluginId)) return false
+  const preference = builtinPreference(pluginId)
+  if (preference) return application.get('PreferenceService').get(preference) === true
+  return builtinPluginService.get(pluginId).enabled
+}
+
+type DisabledTools = readonly string[] | null | undefined
+
+export function allowsMcpTool(
+  plugin: BuiltinPlugin,
+  mcp: { name: string; key: string },
+  tool: string,
+  disabled: DisabledTools
+) {
+  if (!allowsComponent(plugin.id, mcp.key, tool)) return false
+  return !disabled?.length || !isAgentMcpToolDisabled(buildRawMcpToolName(mcp.name, tool), disabled)
+}
+
+export function allowsBuiltinSkill(
+  skill: Parameters<typeof builtinSkillOwner>[0],
+  disabled: DisabledTools,
+  hostTools?: readonly string[]
+) {
+  const owner = builtinSkillOwner(skill)
+  if (owner && isSkillDisabled(owner.id, skill.folderName.toLowerCase())) return false
+  // Office editing works independently of the document reader.
+  if (!owner || owner === office || !owner.mcpServers.length) return true
+  if ('group' in owner)
+    return !disabled?.includes(owner.group) && owner.mcpServers.some((mcp) => allowsMcpTool(owner, mcp, 'js', disabled))
+  return owner.mcpServers.some((mcp) =>
+    mcp.tools.some(
+      (tool) =>
+        (mcp.name !== CHERRY_MCP_SERVER.ASSISTANT || hostTools?.includes(tool)) &&
+        allowsMcpTool(owner, mcp, tool, disabled)
+    )
+  )
+}

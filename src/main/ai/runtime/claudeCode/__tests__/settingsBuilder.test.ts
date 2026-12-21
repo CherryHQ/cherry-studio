@@ -9,6 +9,7 @@ import { mcpApprovalCases } from '@test-helpers/mcpApprovalCases'
 import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as Registry from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type * as UserDataSqliteGuard from '@main/ai/toolApproval/userDataSqliteGuard'
 import type * as AgentTools from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BrowserSessionService } from '@main/features/browser'
@@ -101,6 +102,7 @@ vi.mock('@data/services/AgentChannelService', () => ({
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: {
     list: vi.fn(() => ({ items: [] })),
+    onChanged: vi.fn(() => ({ dispose: vi.fn() })),
     getById: mocks.findByIdOrName,
     findByIdOrName: mocks.findByIdOrName
   }
@@ -2858,85 +2860,101 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.disallowedTools).toEqual(expect.arrayContaining(['mcp__cherry-tools__kb_read']))
   })
 
-  it('uses current MCP access for a warm hook, a pending card and the final grant', async () => {
-    const name = 'mcp__docs__lookup'
-    const agent = { ...mocks.getAgent(), mcps: ['docs'], configuration: { permission_mode: 'default' } }
-    mocks.getAgent.mockReturnValue(agent)
-    const actual = await vi.importActual<typeof AgentTools>('@main/ai/tools/adapters/claudeCode/agentTools')
-    mocks.createToolPolicySnapshot.mockImplementation(actual.createClaudeAgentToolPolicySnapshot)
-    const server = {
-      id: 'docs',
-      name: 'docs',
-      isActive: true,
-      toolSettings: {} as Record<string, { autoApprove: boolean }>
-    }
-    mocks.findByIdOrName.mockReturnValue(server)
-    mocks.listMcpTools.mockReturnValue([{ id: name, name: 'lookup', serverId: 'docs' }])
-    const settings = await buildClaudeCodeSessionSettings(
-      {
-        id: 'live-mcp',
-        agentId: 'agent-1',
-        workspace: { type: 'user', path: '/workspace/project' }
-      } as never,
-      {} as never
-    )
-    settings.approvalEmitter!.emit = vi.fn()
-    const hook = () =>
-      Promise.all(
-        settings.hooks!.PreToolUse![0].hooks.map((run) =>
-          run(
-            {
-              hook_event_name: 'PreToolUse',
-              tool_name: name,
-              tool_input: {}
-            } as never,
-            'lookup',
-            {} as never
+  it.each([true, false])(
+    'shares one approval between concurrent MCP callbacks (active at reply: %s)',
+    async (active) => {
+      const { toolApprovalRegistry: registry } = await vi.importActual<typeof Registry>(
+        '@main/ai/toolApproval/ToolApprovalRegistry'
+      )
+      mocks.approvalRegister.mockImplementation((entry) => registry.register(entry))
+      const name = 'mcp__docs__lookup'
+      const agent = { ...mocks.getAgent(), mcps: ['docs'], configuration: { permission_mode: 'default' } }
+      mocks.getAgent.mockReturnValue(agent)
+      const actual = await vi.importActual<typeof AgentTools>('@main/ai/tools/adapters/claudeCode/agentTools')
+      mocks.createToolPolicySnapshot.mockImplementation(actual.createClaudeAgentToolPolicySnapshot)
+      const server = {
+        id: 'docs',
+        name: 'docs',
+        isActive: true,
+        toolSettings: {} as Record<string, { autoApprove: boolean }>
+      }
+      mocks.findByIdOrName.mockReturnValue(server)
+      mocks.listMcpTools.mockReturnValue([{ id: name, name: 'lookup', serverId: 'docs' }])
+      const settings = await buildClaudeCodeSessionSettings(
+        {
+          id: 'live-mcp',
+          agentId: 'agent-1',
+          workspace: { type: 'user', path: '/workspace/project' }
+        } as never,
+        {} as never
+      )
+      settings.approvalEmitter!.emit = vi.fn()
+      const hook = () =>
+        Promise.all(
+          settings.hooks!.PreToolUse![0].hooks.map((run) =>
+            run(
+              {
+                hook_event_name: 'PreToolUse',
+                tool_name: name,
+                tool_input: {}
+              } as never,
+              'lookup',
+              {} as never
+            )
           )
         )
+      const run = () =>
+        settings.canUseTool!(
+          name,
+          {},
+          {
+            toolUseID: 'lookup',
+            requestId: 'lookup-request',
+            signal: new AbortController().signal,
+            matchedAskRule: undefined
+          }
+        )
+      await expect(hook()).resolves.not.toContainEqual(
+        expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'ask' }) })
       )
-    const run = () =>
-      settings.canUseTool!(
-        name,
-        {},
-        {
-          toolUseID: 'lookup',
-          requestId: 'lookup-request',
-          signal: new AbortController().signal,
-          matchedAskRule: undefined
-        }
+      await expect(run()).resolves.toMatchObject({ behavior: 'allow' })
+      expect(mocks.approvalRegister).not.toHaveBeenCalled()
+      server.toolSettings.lookup = { autoApprove: false }
+      await expect(hook()).resolves.toContainEqual(
+        expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'ask' }) })
       )
-    await expect(hook()).resolves.toContainEqual(
-      expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'ask' }) })
-    )
-    const first = run()
-    await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalled())
-    mocks.approvalRegister.mock.lastCall![0].resolve({ approved: true })
-    await expect(first).resolves.toMatchObject({ behavior: 'allow' })
-    mocks.approvalRegister.mockClear()
-    server.toolSettings.lookup = { autoApprove: false }
-    await expect(hook()).resolves.toContainEqual(
-      expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'ask' }) })
-    )
-    const pending = run()
-    await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalled())
-    const card = mocks.approvalRegister.mock.lastCall![0]
-    expect(await card.reevaluate()).toBeUndefined()
-    server.isActive = false
-    card.resolve({ approved: true })
-    await expect(pending).resolves.toMatchObject({ behavior: 'deny' })
-    await expect(hook()).resolves.toContainEqual(
-      expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'deny' }) })
-    )
-  })
+      const calls = [run(), run()]
+      await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
+      const card = mocks.approvalRegister.mock.lastCall![0]
+      expect(await card.reevaluate()).toBeUndefined()
+      expect(settings.approvalEmitter!.emit).toHaveBeenCalledTimes(1)
+      server.isActive = active
+      expect(registry.dispatch(card.approvalId, { approved: true })).toBeDefined()
+      expect(registry.dispatch(card.approvalId, { approved: true })).toBeUndefined()
+      const expected = active ? 'allow' : 'deny'
+      expect((await Promise.all(calls)).map((result) => result?.behavior)).toEqual([expected, expected])
+      expect(registry.size()).toBe(0)
+      await expect(hook()).resolves.toContainEqual(
+        expect.objectContaining({
+          hookSpecificOutput: expect.objectContaining({ permissionDecision: active ? 'ask' : 'deny' })
+        })
+      )
+    }
+  )
 
   it.each(mcpApprovalCases)(
     'applies %s, enabled=%s, %s in the SDK hook and callback',
     async (mode, enabled, approval, expected) => {
       const name = 'mcp__docs__lookup'
-      let active: boolean = enabled
+      const server = {
+        id: 'docs',
+        name: 'docs',
+        isActive: enabled,
+        toolSettings: { lookup: { autoApprove: approval === 'auto' } }
+      }
+      mocks.findByIdOrName.mockReturnValue(server)
       mocks.createToolPolicySnapshot.mockResolvedValueOnce({
-        resolveMcp: () => ({ enabled: active, approval }),
+        mcpIdentity: () => ({ serverId: 'docs', name: 'lookup' }),
         isDisabled: () => false,
         getPermissionMode: () => mode,
         update: vi.fn(),
@@ -2960,7 +2978,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       const pending = settings.canUseTool!(name, {}, { signal: new AbortController().signal, toolUseID: 'id' } as never)
       if (expected === 'ask') {
         await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalledTimes(1))
-        active = false
+        server.isActive = false
         mocks.approvalRegister.mock.lastCall![0].resolve({ approved: true })
       }
       await expect(pending).resolves.toMatchObject({ behavior: expected === 'allow' ? 'allow' : 'deny' })
@@ -2982,12 +3000,14 @@ describe('buildClaudeCodeSessionSettings', () => {
       workspace: { type: 'user', path: '/workspace/project' }
     }
 
+    mocks.findByIdOrName.mockReturnValue({
+      id: 'docs',
+      name: 'docs',
+      isActive: true,
+      toolSettings: { lookup: { autoApprove: false } }
+    })
     mocks.createToolPolicySnapshot.mockResolvedValueOnce({
-      resolveMcp: (name: string) => ({
-        enabled: true,
-        requiresSessionGrant: true,
-        approval: name === 'mcp__docs__lookup' ? 'prompt' : 'auto'
-      }),
+      mcpIdentity: (name: string) => ({ serverId: 'docs', name: name.slice('mcp__docs__'.length) }),
       resolve: vi.fn((name: string) => (name === 'mcp__docs__lookup' ? { approval: 'prompt' } : undefined)),
       isDisabled: vi.fn(() => false),
       getPermissionMode: vi.fn(() => 'default'),

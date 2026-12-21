@@ -5,6 +5,7 @@ import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCa
 import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import { piRoleSkillPaths } from '@main/ai/skills/piSessionSkills'
+import { getAppLanguage } from '@main/i18n'
 import { doctorMcp } from '@main/services/plugins/builtin/doctor/plugin'
 import { allowsServerPlugin, doctorPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
@@ -79,7 +80,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     capabilities.hostTools?.doctor &&
     (options.builtin?.mounted.has(doctorMcp.name) ??
       allowsServerPlugin(doctorPlugin, doctorMcp, [...options.disabledTools]))
-      ? doctorMcp.instructions()
+      ? doctorMcp.instructions(getAppLanguage())
       : undefined
   ]
     .filter(Boolean)

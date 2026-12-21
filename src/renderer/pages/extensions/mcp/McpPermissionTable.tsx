@@ -1,9 +1,8 @@
-import { Zap } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { RotateCcw, Zap } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { ColumnDef, DataTableProps } from '@cherrystudio/ui'
-import { ColFlex, DataTable, Flex, InfoTooltip, Switch } from '@cherrystudio/ui'
+import { Button, ColFlex, DataTable, Flex, InfoTooltip, Switch, Tooltip } from '@cherrystudio/ui'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import { mcpToolTitle } from '@shared/utils/mcp'
 
@@ -15,10 +14,12 @@ interface PermissionEntry {
   description?: string
 }
 
-export function permissionEntryLabel(entry: PermissionEntry): string {
+function permissionEntryLabel(entry: PermissionEntry): string {
   const title = mcpToolTitle(entry)
   return title && title !== entry.name ? title + ' · ' + entry.name : entry.name
 }
+
+type Field = 'enabled' | 'autoApprove'
 
 type McpPermissionTableProps<T extends PermissionEntry> = Pick<
   DataTableProps<T>,
@@ -27,21 +28,67 @@ type McpPermissionTableProps<T extends PermissionEntry> = Pick<
   nameLabel: string
   enableLabel: string
   disabled?: boolean
-  isEnabled: (entry: T) => boolean
-  onToggleEnabled: (entry: T, enabled: boolean) => void
-  renderAutoApprove: (entry: T) => ReactNode
+  getSettings: (entry: T) => Record<Field, boolean>
+  onChange: (entry: T, field: Field, checked: boolean) => void
+  onReset?: (entry: T, field: Field) => void
 }
 
 export default function McpPermissionTable<T extends PermissionEntry>({
   nameLabel,
   enableLabel,
   disabled,
-  isEnabled,
-  onToggleEnabled,
-  renderAutoApprove,
+  getSettings,
+  onChange,
+  onReset,
   ...tableProps
 }: McpPermissionTableProps<T>) {
   const { t } = useTranslation()
+  const autoLabel = t('settings.mcp.tools.autoApprove.label')
+  const resetLabel = t('settings.plugins.resetField')
+  const control = (entry: T, field: Field) => {
+    const settings = getSettings(entry)
+    const auto = field === 'autoApprove'
+    const label = (auto ? autoLabel : enableLabel) + ': ' + permissionEntryLabel(entry)
+    const toggle = (
+      <Switch
+        size="xs"
+        aria-label={label}
+        checked={settings[field]}
+        disabled={disabled || (auto && !settings.enabled)}
+        onCheckedChange={(checked) => onChange(entry, field, checked)}
+      />
+    )
+    if (!onReset) return toggle
+    return (
+      <Flex className="relative items-center justify-center">
+        {auto ? (
+          <Tooltip
+            content={
+              !settings.enabled
+                ? t('settings.mcp.tools.autoApprove.tooltip.howToEnable')
+                : settings.autoApprove
+                  ? t('settings.mcp.tools.autoApprove.tooltip.enabled')
+                  : t('settings.mcp.tools.autoApprove.tooltip.disabled')
+            }>
+            {toggle}
+          </Tooltip>
+        ) : (
+          toggle
+        )}
+        <Tooltip content={resetLabel} asChild>
+          <Button
+            className="absolute left-1/2 ml-5 size-6 text-muted-foreground"
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            aria-label={resetLabel + ': ' + label}
+            onClick={() => onReset(entry, field)}>
+            <RotateCcw className="size-3.5" />
+          </Button>
+        </Tooltip>
+      </Flex>
+    )
+  }
   const columns: ColumnDef<T>[] = [
     {
       id: 'name',
@@ -78,26 +125,18 @@ export default function McpPermissionTable<T extends PermissionEntry>({
         </Flex>
       ),
       meta: { width: 150, maxWidth: 150, align: 'center' },
-      cell: ({ row: { original: entry } }) => (
-        <Switch
-          size="xs"
-          aria-label={`${enableLabel}: ${permissionEntryLabel(entry)}`}
-          checked={isEnabled(entry)}
-          disabled={disabled}
-          onCheckedChange={(checked) => onToggleEnabled(entry, checked)}
-        />
-      )
+      cell: ({ row }) => control(row.original, 'enabled')
     },
     {
       id: 'autoApprove',
       header: () => (
         <Flex className="items-center justify-center gap-1">
           <Zap size={14} color="var(--error)" />
-          <span className="font-medium">{t('settings.mcp.tools.autoApprove.label')}</span>
+          <span className="font-medium">{autoLabel}</span>
         </Flex>
       ),
       meta: { width: 150, maxWidth: 150, align: 'center' },
-      cell: ({ row }) => renderAutoApprove(row.original)
+      cell: ({ row }) => control(row.original, 'autoApprove')
     }
   ]
 

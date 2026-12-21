@@ -15,17 +15,16 @@ import { type PluginRow, pluginTable } from '@data/db/schemas/plugin'
 import { type PluginComponentRow, pluginComponentTable } from '@data/db/schemas/pluginComponent'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
-import { builtinPluginService } from '@data/services/BuiltinPluginService'
+import {
+  allowsBuiltinSkill,
+  builtinPluginService,
+  isSkillDisabled,
+  isBuiltinEnabled
+} from '@data/services/BuiltinPluginService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { bundledSkillTarget, pluginComponentService } from '@data/services/PluginComponentService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
-import {
-  allowsBuiltinSkill,
-  builtinAgentPlugins,
-  builtinSkillOwner,
-  isSkillDisabled,
-  isBuiltinEnabled
-} from '@main/services/plugins/builtinAgentPlugins'
+import { builtinAgentPlugins, builtinSkillOwner } from '@main/services/plugins/builtinPluginCatalog'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentEntity, AgentSkillUpdateDto } from '@shared/data/api/schemas/agents'
 import {
