@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import type { Usage } from '@earendil-works/pi-ai'
 import type { EntryId } from '@earendil-works/pi-durable'
 
-import { projectGoalStatus, type BehaviorEvent } from '@cherrystudio/agent-behavior'
 import {
   hasProductInputId,
   isPartBatch,
@@ -14,6 +13,7 @@ import {
   type Subagent
 } from '@cherrystudio/agent-runtime'
 import type {
+  BehaviorEvent,
   DurableFollowup,
   DurableObservation,
   PiDurableRuntime,
@@ -60,6 +60,7 @@ import type {
   AgentRuntimeInput
 } from '../types'
 import { type UnavailableNativeContext, unavailableNativeContext } from '../types'
+import { childTaskStatus } from './childTaskStatus'
 import type { DurableBackend, DurableRoot } from './DurableBackend'
 import { reserveClearedDurableContextTx, type prepareDurableBranch } from './durableContext'
 import { saveDurableRequest } from './durableRequest'
@@ -315,7 +316,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.active ||
       this.compacting ||
       this.editingFollowups.size > 0 ||
-      toolApprovalRegistry.hasSession(this.input.sessionId) ||
       this.hasActiveChildren() ||
       this.hasActiveBackgroundWork()
 
@@ -350,7 +350,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         }
       }
 
-      if (projectGoalStatus(await handle.durable.facts())) {
+      if (await handle.durable.hasGoal()) {
         const goalRequestId = randomUUID()
         this.slashCommands.add(goalRequestId)
         try {
@@ -1155,19 +1155,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                     event.type === 'input.changed'
                   ) {
                     if (this.closing) return
-                    const facts = await access.durable.facts()
-                    this.childTasks.publish(
-                      id,
-                      facts.live.idle
-                        ? facts.live.runEnd?.outcome === 'completed'
-                          ? 'completed'
-                          : facts.live.runEnd?.outcome === 'aborted'
-                            ? 'stopped'
-                            : 'error'
-                        : 'in_progress'
-                    )
+                    const state = await access.durable.runState()
+                    this.childTasks.publish(id, state === 'running' ? 'in_progress' : childTaskStatus(state))
                     if (resource) {
-                      resource.finished = facts.live.idle && facts.live.runEnd !== undefined
+                      resource.finished = state !== 'running' && state !== 'idle'
                       this.releaseFinishedChild(key)
                     }
                   }
@@ -1308,8 +1299,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         if (
           this.failure ||
           next.signature !== this.desktop!.snapshot.signature ||
-          input.reasoningEffort !== this.input.reasoningEffort ||
-          input.serviceTier !== this.input.serviceTier ||
+          (input.reasoningEffort ?? 'default') !== (this.input.reasoningEffort ?? 'default') ||
+          (input.serviceTier ?? 'standard') !== (this.input.serviceTier ?? 'standard') ||
           Boolean(input.fastMode) !== Boolean(this.input.fastMode)
         )
           return 'rebuild'

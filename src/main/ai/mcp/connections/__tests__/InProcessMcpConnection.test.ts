@@ -469,6 +469,26 @@ serveStdio(() => {
   })
 })
 
+it.each(['client', 'hook'])('retries only failed %s cleanup while sharing concurrent closes', async (failure) => {
+  const connection = new ClientMcpConnection(
+    { name: 'test', version: '1' },
+    { capabilities: { elicitation: { form: {} }, sampling: {}, roots: {} } },
+    events
+  )
+  const close = vi.spyOn(connection['client'], 'close').mockResolvedValue(undefined)
+  const hook = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+  connection.addCloseHook(hook)
+  const failed = failure === 'client' ? close : hook
+  failed.mockRejectedValueOnce(new Error('temporary close failure'))
+  const first = connection.close()
+  expect(connection.close()).toBe(first)
+  await expect(first).rejects.toThrow('temporary close failure')
+  await connection.close()
+  await connection.close()
+  expect(close).toHaveBeenCalledTimes(failure === 'client' ? 2 : 1)
+  expect(hook).toHaveBeenCalledTimes(failure === 'hook' ? 2 : 1)
+})
+
 describe('ClientMcpConnection health checks', () => {
   const healthConnection = (era: 'modern' | 'legacy' = 'legacy', capabilities: ServerCapabilities = { tools: {} }) => {
     const connection = new ClientMcpConnection(

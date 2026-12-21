@@ -70,6 +70,19 @@ required service tier.`
   })
 })
 
+it('warns only for tagged output limits and keeps the runtime message in details', () => {
+  const message = 'Incomplete response returned, reason: max_output_tokens'
+  const tagged = toast.errorFromException({ name: 'Error', message, i18nKey: 'output_token_limit_reached' })
+  const ordinary = toast.errorFromException({ name: 'Error', message })
+  const { toasts } = toast.getToastQueue()
+  expect(toasts.find((item) => item.key === tagged)).toMatchObject({
+    type: 'warning',
+    title: enUS['error.output_token_limit_reached'],
+    details: message
+  })
+  expect(toasts.find((item) => item.key === ordinary)).toMatchObject({ type: 'error', title: message })
+})
+
 it('keeps Cloud rate limits retryable even when their text mentions quota', async () => {
   const retry = vi.fn().mockResolvedValue(false)
   const key = toast.errorFromException(

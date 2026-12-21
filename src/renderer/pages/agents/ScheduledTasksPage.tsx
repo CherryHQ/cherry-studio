@@ -1,41 +1,34 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { Plus } from 'lucide-react'
-import { lazy, Suspense, useMemo, useRef, useState } from 'react'
+import { History, Plus } from 'lucide-react'
+import { lazy, type ReactNode, Suspense, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Button,
-  EmptyState,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Tooltip
-} from '@cherrystudio/ui'
+import { Button } from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { ConversationNavigationPane } from '@renderer/components/chat/shell/ConversationNavigationPane'
+import ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell/ConversationSidebarToggleButton'
-import {
-  formatTaskCardTime,
-  TASK_RUN_STATUS_KEYS,
-  TaskRunSummaryLine
-} from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
-import { useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
+import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
-import { useTaskConversation } from '@renderer/hooks/agent/useTaskConversation'
+import { useTaskRunAttention, useTaskRuns } from '@renderer/hooks/agent/useTaskRuns'
 import { TASKS_PAGE_LIMIT, useAllTasks, useCreateTask, useTask } from '@renderer/hooks/agent/useTasks'
 import { useCommandHandler } from '@renderer/hooks/command'
-import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
-import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
+import { useCurrentTabId, useIsActiveTab, useOptionalTabsContext } from '@renderer/hooks/tab'
+import { requestConversationLocate } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
-import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { findConversationTab } from '@renderer/utils/conversationNavigation'
+import { formatErrorMessage } from '@renderer/utils/error'
+import { isEmoji } from '@renderer/utils/naming'
+import { cn } from '@renderer/utils/style'
+import type { AgentTaskRunListItem } from '@shared/data/api/schemas/agents'
+import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
-import AgentChat from './AgentChat'
+import { RunProcessDialog, TaskRunIndicator } from './components/ScheduledTaskRuns'
 import { ScheduledTaskGroup } from './components/ScheduledTaskSidebar'
-import { useAgentConversationBootstrap } from './useAgentConversationBootstrap'
+import { RecentRunsFilter, RecentRunsView, TaskDetailActions, TaskDetailView } from './components/ScheduledTaskViews'
 
 const SelectableTaskFormDialog = lazy(() =>
   import('@renderer/components/ScheduledTask/SelectableTaskFormDialog').then((module) => ({
@@ -46,67 +39,87 @@ const routeApi = getRouteApi('/app/scheduled-tasks')
 
 export default function ScheduledTasksPage() {
   const { t } = useTranslation()
-  const { taskId, runId, notificationId } = routeApi.useSearch<AppRouter>()
+  const { taskId, runId } = routeApi.useSearch<AppRouter>()
   const navigate = useNavigate()
+  const mode = taskId ? 'task' : 'recent'
   const active = useAllTasks('active')
   const paused = useAllTasks(['paused', 'missed'])
   const completed = useAllTasks('completed')
   const { task, error: taskError, isLoading: taskLoading, refetch: refreshTask } = useTask(taskId ?? null)
   const selectedTask = task?.id === taskId && !taskError ? task : null
-  const { data: notification, error: notificationError } = useQuery('/notifications/:id', {
-    params: { id: notificationId ?? '' },
-    enabled: !!notificationId,
-    swrOptions: { shouldRetryOnError: false }
+  const [filter, setFilter] = useState<AgentTaskRunFilter>('all')
+  const recent = useTaskRuns({ filter, enabled: mode === 'recent' })
+  const taskRuns = useTaskRuns({ taskId, includeRunId: runId, enabled: mode === 'task' })
+  const attention = useTaskRunAttention()
+  const hasMoreActiveTasks = (active.total ?? active.tasks.length) > active.tasks.length
+  const { data: upcomingQuery, refetch: refetchUpcoming } = useQuery('/agent-tasks', {
+    query: { status: 'active', sortBy: 'nextRun', limit: 3 },
+    enabled: mode === 'recent' && hasMoreActiveTasks,
+    swrOptions: { keepPreviousData: false }
   })
-  const conversation = useTaskConversation(selectedTask, runId)
-  const selectedRun = conversation.result?.selectedRun
-  const explicitRun = runId && selectedRun?.id === runId ? selectedRun : undefined
-  const resultError =
-    selectedTask &&
-    (runId ? !explicitRun || explicitRun.status === 'failed' : selectedTask.runSummary?.status === 'failed') &&
-    notificationId &&
-    notification?.id === notificationId &&
-    !notificationError &&
-    notification.target?.kind === 'scheduled-task' &&
-    notification.target.taskId === selectedTask.id &&
-    (!notification.target.runId || notification.target.runId === runId)
-      ? notification.target.result?.errorSummary
-      : undefined
-  const runHint =
-    resultError ??
-    explicitRun?.error ??
-    ((explicitRun?.status ?? selectedTask?.runSummary?.status) === 'skipped' && selectedRun?.status === 'skipped'
-      ? selectedRun.result
-      : null)
-  const bootstrap = useAgentConversationBootstrap({
-    session: conversation.session,
-    sessionLoading: conversation.sessionLoading,
-    sessionSource: conversation.session ? 'query' : 'none'
+  useDataChange('/agent-tasks', () => {
+    if (mode === 'recent' && hasMoreActiveTasks) void refetchUpcoming()
   })
-  const currentTabId = useCurrentTabId()
+  const upcoming = useMemo(
+    () =>
+      (hasMoreActiveTasks ? (upcomingQuery?.items ?? []) : active.tasks)
+        .filter((item) => item.nextRun)
+        .sort((a, b) => new Date(a.nextRun!).getTime() - new Date(b.nextRun!).getTime())
+        .slice(0, 3),
+    [active.tasks, hasMoreActiveTasks, upcomingQuery?.items]
+  )
+
+  const allTasks = useMemo(
+    () => [...active.tasks, ...paused.tasks, ...completed.tasks],
+    [active.tasks, paused.tasks, completed.tasks]
+  )
+  const tasksById = useMemo(() => {
+    const map = new Map(allTasks.map((item) => [item.id, item]))
+    if (selectedTask) map.set(selectedTask.id, selectedTask)
+    return map
+  }, [allTasks, selectedTask])
+  const ids = useMemo(
+    () => [...new Set([...allTasks, ...upcoming].map((item) => item.agentId))].sort(),
+    [allTasks, upcoming]
+  )
+  const { data: owners } = useQuery('/agents', {
+    query: { ids, limit: Math.max(3 * TASKS_PAGE_LIMIT, ids.length) },
+    enabled: ids.length > 0
+  })
+  const names = useMemo(() => new Map(owners?.items.map((agent) => [agent.id, agent.name])), [owners])
+  const agentLabels = useMemo(
+    () =>
+      new Map<string, ReactNode>(
+        owners?.items.map((agent) => {
+          const avatar = agent.configuration?.avatar
+          return [agent.id, avatar && isEmoji(avatar) ? `${avatar} ${agent.name}` : agent.name]
+        })
+      ),
+    [owners]
+  )
+  const unreadByTask = useMemo(
+    () => new Map(attention?.unread.map((entry) => [entry.taskId, entry.count])),
+    [attention]
+  )
+  const runningTasks = useMemo(() => new Set(attention?.running.map((run) => run.taskId)), [attention])
+  const unreadTotal = attention?.unread.reduce((sum, entry) => sum + entry.count, 0) ?? 0
+
+  const [clickedProcessRun, setProcessRun] = useState<AgentTaskRunListItem | null>(null)
+  // The dialog follows the run as it settles; the clicked copy stands in once the run leaves the list.
+  const processRun = clickedProcessRun
+    ? ([...recent.runs, ...taskRuns.runs].find((run) => run.id === clickedProcessRun.id) ?? clickedProcessRun)
+    : null
   const isActiveTab = useIsActiveTab()
-  const { locateMessageId, locateToEnd, clearLocate } = useConversationLocateRequest({
-    navigationTabId: currentTabId ?? undefined,
-    activeConversationId: conversation.result?.session?.id,
-    visibleConversationId: bootstrap.session?.id
-  })
+  const currentTabId = useCurrentTabId()
+  const tabsContext = useOptionalTabsContext()
   const [paneOpen, setPaneOpen] = usePreference('topic.tab.show')
   const shell = useConversationShellPaneState({ persistedPaneOpen: paneOpen, setPersistedPaneOpen: setPaneOpen })
   useCommandHandler('app.sidebar.toggle', shell.toggleShellPane, { enabled: isActiveTab })
+
   // Keep the lazy form mounted after first use so Dialog can finish its exit animation.
   const [createOpen, setCreateOpen] = useState<boolean>()
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const creatingConversation = useRef(false)
   const { createTask } = useCreateTask()
-  const { trigger: createConversation } = useMutation('POST', '/agent-sessions', {
-    refresh: ['/agent-sessions', '/agent-workspaces']
-  })
-  const ids = useMemo(
-    () => [...new Set([...active.tasks, ...paused.tasks, ...completed.tasks].map((item) => item.agentId))].sort(),
-    [active.tasks, paused.tasks, completed.tasks]
-  )
-  const { data: owners } = useQuery('/agents', { query: { ids, limit: 3 * TASKS_PAGE_LIMIT }, enabled: ids.length > 0 })
-  const names = useMemo(() => new Map(owners?.items.map((agent) => [agent.id, agent.name])), [owners])
   const {
     data: availableAgents,
     isLoading: agentsLoading,
@@ -116,24 +129,38 @@ export default function ScheduledTasksPage() {
     query: { limit: 500 },
     enabled: createOpen === true
   })
-  const selectTask = (id: string) => {
+
+  const showRecent = () => void navigate({ to: '/app/scheduled-tasks', search: {}, replace: true })
+  const selectTask = (id: string) =>
     void navigate({ to: '/app/scheduled-tasks', search: { taskId: id }, replace: true })
-  }
-  const startNewTaskConversation = async (agentId: string) => {
-    if (creatingConversation.current) return
-    creatingConversation.current = true
-    try {
-      const session = await createConversation({ body: { agentId, name: '', workspace: { type: 'system' } } })
-      await navigate({ to: '/app/agents', search: { sessionId: session.id } })
-    } catch (error) {
-      toast.error(formatErrorMessageWithPrefix(error, t('agent.session.create.error.failed')))
-    } finally {
-      creatingConversation.current = false
+  const openConversation = (conversationId: string, title: string, messageId?: string | null) => {
+    const target = { conversationType: 'agent' as const, conversationId }
+    if (tabsContext) {
+      const existingTab = findConversationTab(tabsContext.tabs, target)
+      if (existingTab) {
+        if (messageId) requestConversationLocate(existingTab.id, conversationId, messageId)
+        tabsContext.setActiveTab(existingTab.id)
+        return
+      }
+
+      const currentTab = tabsContext.tabs.find((tab) => tab.id === currentTabId)
+      if (currentTab?.isPinned) {
+        void ipcApi
+          .request('navigation.focus_or_open_conversation', {
+            target,
+            title,
+            ...(messageId ? { messageId } : {})
+          })
+          .catch((error) => toast.error(formatErrorMessage(error)))
+        return
+      }
     }
+
+    if (currentTabId && messageId) requestConversationLocate(currentTabId, conversationId, messageId)
+    void navigate({ to: '/app/agents', search: { sessionId: conversationId } })
   }
-  const selectRun = (id: string) => {
-    if (taskId) void navigate({ to: '/app/scheduled-tasks', search: { taskId, runId: id }, replace: true })
-  }
+  const viewConversation = (run: AgentTaskRunListItem, conversationId: string) =>
+    openConversation(conversationId, run.taskName, conversationId === run.reportSessionId ? run.reportMessageId : null)
   const handleTaskDeleted = async (id: string) => {
     if (taskId === id) await navigate({ to: '/app/scheduled-tasks', search: {}, replace: true })
   }
@@ -141,6 +168,13 @@ export default function ScheduledTasksPage() {
     setCreateOpen(open)
     if (!open) requestAnimationFrame(() => triggerRef.current?.focus())
   }
+  const listProps = {
+    tasks: tasksById,
+    agentLabels,
+    onViewConversation: viewConversation,
+    onViewProcess: setProcessRun
+  }
+
   // The pane content clips its children, so half of the pane padding sits inside it as room for focus halos.
   const pane = (
     <ConversationNavigationPane className="border-r-[0.5px] border-border p-[3px] text-foreground">
@@ -153,6 +187,26 @@ export default function ScheduledTasksPage() {
         />
       </ResourceList.Header>
       <div className="min-h-0 flex-1 scroll-py-[3px] overflow-y-auto px-[3px] pt-px pb-3">
+        <Button
+          variant="ghost"
+          aria-pressed={mode === 'recent'}
+          className={cn(
+            'mb-1 h-9 w-full justify-start gap-2 rounded-lg px-2.5 text-[13px] font-normal shadow-none',
+            mode === 'recent'
+              ? 'bg-resource-list-row-selected font-medium text-resource-list-row-selected-foreground hover:bg-resource-list-row-selected'
+              : 'hover:bg-resource-list-row-hover'
+          )}
+          onClick={showRecent}>
+          <History aria-hidden className="size-4 text-muted-foreground" />
+          <span className="flex-1 text-left">{t('scheduledTasks.recent.title')}</span>
+          {unreadTotal > 0 && (
+            <span
+              className="min-w-4.5 rounded-full bg-secondary px-1.5 text-center text-[11px] leading-4.5 font-medium text-secondary-foreground tabular-nums"
+              aria-label={t('scheduledTasks.recent.unread', { count: unreadTotal })}>
+              {unreadTotal}
+            </span>
+          )}
+        </Button>
         {(
           [
             ['active', active],
@@ -168,153 +222,96 @@ export default function ScheduledTasksPage() {
             agents={names}
             onSelect={selectTask}
             onDeleted={handleTaskDeleted}
+            renderIndicator={(item) => (
+              <TaskRunIndicator task={item} running={runningTasks.has(item.id)} unread={!!unreadByTask.get(item.id)} />
+            )}
           />
         ))}
       </div>
     </ConversationNavigationPane>
   )
-  const toolbar = (
-    <div className="flex min-h-(--navbar-height) flex-wrap items-center gap-2 px-3 py-1.5">
-      <ConversationSidebarToggleButton sidebarOpen={shell.shellPaneOpen} onSidebarToggle={shell.toggleShellPane} />
-      <span className="min-w-0 flex-1 truncate text-sm font-medium">
-        {selectedTask?.name ?? t('settings.scheduledTasks.title')}
-      </span>
-      {(explicitRun || (!runId && selectedTask?.runSummary)) && (
-        <Tooltip content={runHint} placement="bottom" asChild>
-          <span className="text-xs" tabIndex={runHint ? 0 : undefined}>
-            {explicitRun
-              ? t(TASK_RUN_STATUS_KEYS[explicitRun.status])
-              : selectedTask?.runSummary && <TaskRunSummaryLine summary={selectedTask.runSummary} />}
-          </span>
-        </Tooltip>
-      )}
-      {conversation.result && (!!conversation.result.logs.length || !!selectedRun) && (
-        <Select value={runId ?? conversation.result.runId ?? ''} onValueChange={selectRun}>
-          <SelectTrigger className="w-auto max-w-full" aria-label={t('scheduledTasks.conversation')}>
-            <SelectValue placeholder={t('scheduledTasks.conversation')} />
-          </SelectTrigger>
-          <SelectContent className="max-h-[min(20rem,var(--radix-select-content-available-height))]">
-            {runId && conversation.result.startedAt && !conversation.result.logs.some((log) => log.id === runId) && (
-              <SelectItem value={runId}>{formatTaskCardTime(conversation.result.startedAt)}</SelectItem>
-            )}
-            {conversation.result.logs.map((log) => (
-              <SelectItem key={log.id} value={log.id}>
-                {formatTaskCardTime(log.startedAt)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      )}
-      {conversation.newerRunId && (
-        <Button size="sm" variant="outline" onClick={() => selectRun(conversation.newerRunId!)}>
-          {t('scheduledTasks.latest')}
-        </Button>
-      )}
-      {conversation.hasMore && (
-        <Button variant="ghost" size="sm" disabled={conversation.loading} onClick={() => void conversation.loadMore()}>
-          {t('scheduledTasks.older')}
-        </Button>
-      )}
-    </div>
+
+  const toggle = (
+    <ConversationSidebarToggleButton sidebarOpen={shell.shellPaneOpen} onSidebarToggle={shell.toggleShellPane} />
   )
-  const pending = taskLoading || conversation.loading || conversation.sessionLoading
-  const error = taskError ?? conversation.error
-  const waitingForFirstRun =
-    (selectedTask?.status === 'active' || selectedTask?.status === 'paused') &&
-    !selectedTask.runSummary &&
-    !conversation.result?.total
-  const empty = (
-    <div
-      className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground"
-      role={error ? 'alert' : 'status'}>
-      {!error && !pending && !taskId ? (
-        <EmptyState title={t('scheduledTasks.select')} />
-      ) : (
-        <p>
-          {error
-            ? t('scheduledTasks.unavailable')
-            : pending
-              ? t('common.loading')
-              : conversation.hasMore
-                ? t('scheduledTasks.moreHistory')
-                : waitingForFirstRun
-                  ? t('agent.tasks.reuseSession.pending')
-                  : t('scheduledTasks.noConversation')}
-        </p>
-      )}
-      {!!error && resultError && <p className="whitespace-pre-wrap break-words">{resultError}</p>}
-      {!!error && (
-        <Button
-          variant="outline"
-          onClick={() => {
-            void refreshTask()
-            conversation.retry()
-          }}>
-          {t('common.retry')}
-        </Button>
-      )}
-      {conversation.hasMore && (
-        <Button variant="outline" disabled={conversation.loading} onClick={() => void conversation.loadMore()}>
-          {t('scheduledTasks.older')}
-        </Button>
-      )}
-    </div>
-  )
-  const storedResult =
-    selectedRun && !error && !pending ? (
-      <div className="h-full min-h-0 overflow-y-auto p-6 text-sm select-text">
-        <p className="mb-4 text-muted-foreground">{t('scheduledTasks.noConversation')}</p>
-        <p>
-          {t('agent.tasks.logs.runAt')}: {formatTaskCardTime(selectedRun.startedAt)}
-        </p>
-        <p>
-          {t('agent.tasks.logs.status')}: {t(TASK_RUN_STATUS_KEYS[selectedRun.status])}
-        </p>
-        {selectedRun.result !== null && (
-          <section className="mt-4">
-            <h2>{t('agent.tasks.logs.result')}</h2>
-            <p className="whitespace-pre-wrap break-words">{selectedRun.result}</p>
-          </section>
-        )}
-        {(resultError || selectedRun.error !== null) && (
-          <section className="mt-4">
-            <h2>{t('common.error')}</h2>
-            <p className="whitespace-pre-wrap break-words">{resultError ?? selectedRun.error}</p>
-          </section>
-        )}
-        {selectedRun.result === null && selectedRun.error === null && !resultError && (
-          <p className="mt-4">{t('scheduledTasks.noStoredResult')}</p>
+  const toolbarClass = 'flex min-h-(--navbar-height) flex-wrap items-center gap-2 px-3 py-1.5'
+  let toolbar: ReactNode
+  let center: ReactNode
+  if (mode === 'recent') {
+    toolbar = (
+      <div className={toolbarClass}>
+        {toggle}
+        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{t('scheduledTasks.recent.title')}</h1>
+        <RecentRunsFilter value={filter} onChange={setFilter} />
+      </div>
+    )
+    center = (
+      <RecentRunsView
+        runs={recent.runs}
+        upcoming={upcoming}
+        hasMore={recent.hasMore}
+        loading={recent.isLoading}
+        error={recent.error}
+        onRetry={() => void recent.refetch()}
+        onLoadMore={recent.loadMore}
+        {...listProps}
+      />
+    )
+  } else {
+    toolbar = (
+      <div className={toolbarClass}>
+        {toggle}
+        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{selectedTask?.name}</h1>
+        {selectedTask && (
+          <TaskDetailActions
+            task={selectedTask}
+            agentName={names.get(selectedTask.agentId) ?? selectedTask.agentId}
+            onDeleted={() => handleTaskDeleted(selectedTask.id)}
+          />
         )}
       </div>
-    ) : (
-      empty
     )
+    center = selectedTask ? (
+      <TaskDetailView
+        task={selectedTask}
+        agentLabel={agentLabels.get(selectedTask.agentId) ?? selectedTask.agentId}
+        runs={taskRuns.runs}
+        focusRunId={runId}
+        hasMore={taskRuns.hasMore}
+        loading={taskRuns.isLoading}
+        error={taskRuns.error}
+        onRetry={() => void taskRuns.refetch()}
+        onLoadMore={taskRuns.loadMore}
+        onOpenConversation={(conversationId) => openConversation(conversationId, selectedTask.name)}
+        {...listProps}
+      />
+    ) : (
+      <div
+        className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm text-muted-foreground"
+        role={taskError ? 'alert' : 'status'}>
+        <p>{taskError ? t('scheduledTasks.unavailable') : taskLoading ? t('common.loading') : null}</p>
+        {!!taskError && (
+          <Button variant="outline" onClick={() => void refreshTask()}>
+            {t('common.retry')}
+          </Button>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <AgentChat
-        conversationBootstrap={bootstrap}
-        locateMessageId={locateMessageId}
-        locateToEnd={locateToEnd}
-        onLocateMessageHandled={clearLocate}
+      <ConversationShell
         pane={pane}
         paneOpen={shell.shellPaneOpen}
         panePosition="left"
         onPaneCollapse={() => shell.setShellPaneOpenManually(false)}
         onPaneAutoCollapseChange={shell.handlePaneAutoCollapseChange}
         paneManualToggle={shell.paneManualToggle}
-        showResourceListControls={false}
-        onStartNewTaskConversation={(agentId) => void startNewTaskConversation(agentId)}
-        conversationToolbar={toolbar}
-        centerSurface={!conversation.session ? { content: storedResult } : null}
+        topBar={toolbar}
+        center={center}
       />
-      {conversation.session && !!error && (
-        <div role="alert" className="flex items-center gap-2 px-3 py-1 text-sm">
-          {t('agent.tasks.logs.loadError')}
-          <Button variant="ghost" onClick={conversation.retry}>
-            {t('common.retry')}
-          </Button>
-        </div>
-      )}
+      <RunProcessDialog run={processRun} onClose={() => setProcessRun(null)} />
       {createOpen !== undefined && (
         <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
           <SelectableTaskFormDialog

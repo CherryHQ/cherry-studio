@@ -62,11 +62,13 @@ export function useBundledCatalog<TItem>({ catalog, enabled = true, load }: UseB
   // Preserve already-cached items when a caller temporarily toggles enabled=false (e.g. tab switches).
   const cachedItems =
     !enabled && catalogKey ? (cache.get(unstable_serialize(catalogKey))?.data as TItem[] | undefined) : undefined
+  const resolvedItems = enabled ? data : cachedItems
 
   return {
     error: error ?? null,
     retry,
     isLoading: (enabled && !resourcesPath) || swrIsLoading,
-    items: enabled ? (data ?? EMPTY_ITEMS) : (cachedItems ?? EMPTY_ITEMS)
+    isLoaded: resolvedItems !== undefined,
+    items: resolvedItems ?? EMPTY_ITEMS
   }
 }

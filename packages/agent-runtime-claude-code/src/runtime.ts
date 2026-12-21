@@ -15,6 +15,7 @@ import type {
   Thread
 } from '@cherrystudio/agent-runtime'
 
+import { normalizeClaudeCommands } from './control'
 import { isUuid, nativeIdentity, rejected, runtimeError } from './identity'
 import { ClaudeOwner } from './owner'
 import type { ClaudeProjection } from './projection'
@@ -26,8 +27,6 @@ import type {
   ClaudeSessionOptions,
   ClaudeThreadHandle
 } from './types'
-
-const builtinMessageCommands = new Set(['init', 'pr-comments', 'review', 'security-review', 'team-onboarding'])
 
 // The SDK's Query implements `getSettings()`, but its type declaration omits it.
 type SettingsQuery = { getSettings(): Promise<ClaudeLoadedSettings> }
@@ -192,28 +191,19 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
               )
             }
             const skills = await skillCatalog
-            const commands = await query.supportedCommands()
-            const builtins = new Set(commands.filter(({ builtin }) => builtin).map(({ name }) => name))
-            return commands.flatMap((command) => {
-              if (command.builtin) {
-                return [
-                  builtinMessageCommands.has(command.name) ? { ...command, submitAsMessage: true as const } : command
-                ]
-              }
-              if (builtins.has(command.name)) return []
-              return [
-                skills.has(command.name)
-                  ? { ...command, skill: true as const }
-                  : { ...command, submitAsMessage: true as const }
-              ]
-            })
+            owner.setKnownSkills(skills)
+            return normalizeClaudeCommands(await query.supportedCommands(), skills)
           }),
         executeCommand:
           commandInput &&
           ((command) => commandInput.submit({ inputId: command.inputId, content: formatRuntimeCommand(command) })),
         supportedModels: () => control('supportedModels', (query) => query.supportedModels()),
         setEffort: (effort) => control('setEffort', (query) => query.applyFlagSettings({ effortLevel: effort })),
-        setPermissionMode: (mode) => control('setPermissionMode', (query) => query.setPermissionMode(mode)),
+        setPermissionMode: (mode) =>
+          control('setPermissionMode', async (query) => {
+            const applied = await query.setPermissionMode(mode)
+            if (applied?.mode !== mode) throw new Error(`Claude Code did not confirm permission mode ${mode}`)
+          }),
         settings: () => control('settings', (query) => (query as unknown as SettingsQuery).getSettings()),
         input: claudeInput,
         observe,

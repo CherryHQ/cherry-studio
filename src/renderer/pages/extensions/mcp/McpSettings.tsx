@@ -247,13 +247,15 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     }
   }
 
-  const refreshCatalog = useEffectEvent((kind: 'prompts' | 'resources') => {
+  const refreshCatalog = useEffectEvent((kind: 'prompts' | 'resources' | 'events') => {
     if (kind === 'prompts') {
       if (activeTab === 'prompts' || wasCapabilityLoaded('prompts')) void fetchPrompts()
       return
     }
-    if (activeTab === 'resources' || wasCapabilityLoaded('resources')) void fetchResources()
-    if (activeTab === 'skills') setSkillsRevision((value) => value + 1)
+    if (kind === 'resources') {
+      if (activeTab === 'resources' || wasCapabilityLoaded('resources')) void fetchResources()
+      if (activeTab === 'skills') setSkillsRevision((value) => value + 1)
+    }
   })
   useEffect(() => {
     if (!server.isActive) return
@@ -324,14 +326,13 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       const mcpServerDto: UpdateMcpServerDto = isPluginManaged
         ? {
             timeout: values.timeout || server.timeout,
-            longRunning: values.longRunning ?? server.longRunning,
-            isActive: values.isActive ?? server.isActive
+            longRunning: values.longRunning ?? server.longRunning
           }
         : toUpdateMcpServerDto({
             ...server,
             ...toMcpServerFields(values),
             installSource: resolveMcpConfigInstallSource(server),
-            isActive: values.isActive ?? server.isActive,
+            isActive: server.isActive,
             timeout: values.timeout || server.timeout,
             // Use nullish coalescing to allow empty strings (for deletion)
             provider: values.provider ?? server.provider,
@@ -342,15 +343,15 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
       if (server.isActive) {
         try {
-          await updateMcpServer({ body: { ...mcpServerDto, isActive: true } })
-          await ipcApi.request('mcp.server.restart', { serverId: server.id })
+          const saved = await updateMcpServer({ body: mcpServerDto })
+          if (saved.isActive) await ipcApi.request('mcp.server.restart', { serverId: server.id })
           toast.success(t('settings.mcp.updateSuccess'))
           setIsFormChanged(false)
         } catch (error: any) {
           toast.errorFromException(error, { category: 'mcp', mcpServer: server })
         }
       } else {
-        await updateMcpServer({ body: { ...mcpServerDto, isActive: false } })
+        await updateMcpServer({ body: mcpServerDto })
         toast.success(t('settings.mcp.updateSuccess'))
         setIsFormChanged(false)
       }
@@ -410,7 +411,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
     try {
       if (active) {
-        await updateMcpServer({ body: { isActive: true } })
+        const saved = await updateMcpServer({ body: { isActive: true } })
+        if (!saved.isActive) return
         try {
           await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
 

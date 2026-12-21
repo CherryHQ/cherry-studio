@@ -1,5 +1,5 @@
 import { TerminalSquare } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
@@ -11,33 +11,47 @@ import type { TerminalResourceState } from '@shared/types/terminal'
 import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 
 import { TerminalCanvas } from './TerminalCanvas'
+import { TerminalDropdownMenu, TerminalDropdownMenuItems, type TerminalMenuAction } from './TerminalContextMenu'
 import { TerminalFindBar } from './TerminalFindBar'
 import { useTerminalResources } from './TerminalResourcesProvider'
 import { terminalTextSuffix } from './terminalText'
 
 export function TerminalPane({
   active,
-  renderHeader
+  resourceId,
+  cleanupId,
+  resizeSuspended,
+  renderHeader,
+  renderHeaderMenu,
+  onNewTerminal
 }: {
   sessionId: string
   active: boolean
+  resourceId?: string | null
+  cleanupId?: string | null
+  resizeSuspended?: boolean
+  onNewTerminal?: () => void
   renderHeader?: (controls: ReactNode) => ReactNode
+  renderHeaderMenu?: (menu: { items: ReactNode; onCloseAutoFocus?: (event: Event) => void }) => ReactNode
 }) {
   const { t } = useTranslation()
   const terminal = useTerminalResources()
   const panel = useRightPanelState()
-  const resource = terminal.resources.find((item) => item.id === terminal.tabs.selectedTerminalId)
-  const cleanup = terminal.cleanupTabs.find((item) => item.id === terminal.selectedCleanupId)
+  const explicitTarget = resourceId !== undefined || cleanupId !== undefined
+  const activeTerminalId = explicitTarget ? (resourceId ?? null) : terminal.tabs.selectedTerminalId
+  const activeCleanupId = explicitTarget ? (cleanupId ?? null) : terminal.selectedCleanupId
+  const resource = terminal.resources.find((item) => item.id === activeTerminalId)
+  const cleanup = terminal.cleanupTabs.find((item) => item.id === activeCleanupId)
   const lastTerminal = terminal.tabs.terminals
     .filter((item) => !terminal.tabs.hiddenTerminalIds.includes(item.id))
     .at(-1)
   const show = terminal.show
   useEffect(() => {
-    if (active && !terminal.tabs.selectedTerminalId && !terminal.selectedCleanupId && lastTerminal)
+    if (!explicitTarget && active && !terminal.tabs.selectedTerminalId && !terminal.selectedCleanupId && lastTerminal)
       show(lastTerminal.id, lastTerminal.title)
-  }, [active, terminal.tabs.selectedTerminalId, terminal.selectedCleanupId, lastTerminal, show])
+  }, [explicitTarget, active, terminal.tabs.selectedTerminalId, terminal.selectedCleanupId, lastTerminal, show])
   return (
-    <div className="flex size-full min-h-0 flex-col bg-background text-foreground">
+    <div data-terminal-surface="true" className="flex size-full min-h-0 flex-col text-foreground">
       {terminal.error && (
         <p role="alert" className="px-3 py-2 text-xs text-destructive">
           {terminal.error}
@@ -60,23 +74,40 @@ export function TerminalPane({
         </div>
       ) : resource ? (
         <>
+          {resource.kind === 'pty' && resource.process.kind === 'exited' && (
+            <div className="flex shrink-0 items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+              <span role="status" className="flex-1">
+                {t('terminal.ended')}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={terminal.creating}
+                onClick={() => (onNewTerminal ? onNewTerminal() : void terminal.create())}>
+                {t('terminal.new_terminal')}
+              </Button>
+            </div>
+          )}
           {resource.kind === 'pty' && (resource.cleanup !== 'confirmed' || resource.screenAvailable) ? (
             <TerminalCanvas
               key={`${resource.host.generation}:${resource.id}`}
               resource={resource}
               presentation={terminal.presentation(resource)}
               active={active}
-              resizeSuspended={panel.layoutAnimationPending || panel.paneResizing}
+              resizeSuspended={resizeSuspended ?? (panel.layoutAnimationPending || panel.paneResizing)}
               onResource={terminal.update}
               takeControlOnAttach={terminal.claimId === resource.id}
               onAttached={terminal.clearClaim}
               renderHeader={renderHeader}
+              renderHeaderMenu={renderHeaderMenu}
               onClose={() => void terminal.close(resource.id)}
               closing={terminal.closingIds.includes(resource.id)}
             />
           ) : (
             <TerminalOutput
               key={resource.id}
+              renderHeader={renderHeader}
+              renderHeaderMenu={renderHeaderMenu}
               resource={resource}
               active={active}
               onResource={terminal.update}
@@ -88,8 +119,12 @@ export function TerminalPane({
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground">
           <TerminalSquare className="size-8" aria-hidden />
-          <p>{t(terminal.tabs.selectedTerminalId ? 'terminal.unavailable' : 'terminal.empty')}</p>
-          <Button variant="outline" size="sm" disabled={terminal.creating} onClick={() => void terminal.create()}>
+          <p>{t(activeTerminalId ? 'terminal.unavailable' : 'terminal.empty')}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={terminal.creating}
+            onClick={() => (onNewTerminal ? onNewTerminal() : void terminal.create())}>
             {t('terminal.new_terminal')}
           </Button>
         </div>
@@ -143,8 +178,12 @@ function TerminalOutput({
   active,
   onResource,
   onClose,
-  closing
+  closing,
+  renderHeader,
+  renderHeaderMenu
 }: {
+  renderHeader?: (controls: ReactNode) => ReactNode
+  renderHeaderMenu?: (menu: { items: ReactNode; onCloseAutoFocus?: (event: Event) => void }) => ReactNode
   resource: TerminalResourceState
   active: boolean
   onResource: (state: TerminalResourceState) => void
@@ -152,6 +191,8 @@ function TerminalOutput({
   closing: boolean
 }) {
   const { t } = useTranslation()
+  const findRequested = useRef(false)
+  const findBar = useRef<HTMLDivElement>(null)
   const [output, setOutput] = useState('')
   const [findOpen, setFindOpen] = useState(false)
   const [needle, setNeedle] = useState('')
@@ -221,6 +262,58 @@ function TerminalOutput({
       setError(cause instanceof Error ? cause.message : String(cause))
     }
   }
+  const actions: TerminalMenuAction[] = [
+    {
+      label: t('terminal.blocks.copy_output'),
+      onSelect: () => void navigator.clipboard.writeText(output).catch((cause) => setError(String(cause)))
+    },
+    {
+      label: t('terminal.blocks.attach'),
+      onSelect: () =>
+        void attachGeneratedText({
+          intentId: crypto.randomUUID(),
+          topicId: buildAgentSessionTopicId(conversationId),
+          name: t('terminal.blocks.attachment_name'),
+          capture: async () => {
+            if (!truncated) return output
+            const prefix = `${t('terminal.output_truncated')}\n`
+            return prefix + terminalTextSuffix(output, 64 * 1024 - new TextEncoder().encode(prefix).length).text
+          }
+        })
+          .then((result) => {
+            if (result.kind !== 'attached' && result.kind !== 'cancelled') setError(t('terminal.blocks.unavailable'))
+          })
+          .catch((cause) => setError(String(cause)))
+    },
+    {
+      label: t('terminal.blocks.find'),
+      onSelect: () => {
+        findRequested.current = true
+        setFindOpen(true)
+      }
+    }
+  ]
+  if (
+    resource.kind === 'pipe' &&
+    resource.shell === 'bash' &&
+    resource.retention.kind === 'turn' &&
+    resource.process.kind === 'running'
+  ) {
+    actions.push({ label: t('terminal.run_background'), separator: true, onSelect: () => void promote() })
+  }
+  if (resource.cleanup !== 'confirmed') {
+    actions.push({
+      label: t(resource.cleanup === 'unconfirmed' ? 'terminal.retry_close' : 'terminal.stop'),
+      disabled: closing,
+      onSelect: onClose
+    })
+  }
+  const onCloseAutoFocus = (event: Event) => {
+    if (!findRequested.current) return
+    event.preventDefault()
+    findRequested.current = false
+    findBar.current?.querySelector('input')?.focus()
+  }
   return (
     <div
       className="relative flex min-h-0 flex-1 flex-col"
@@ -231,41 +324,14 @@ function TerminalOutput({
           setFindOpen(true)
         }
       }}>
-      <div className="flex shrink-0 items-center gap-1 px-2 py-1">
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => void navigator.clipboard.writeText(output).catch((cause) => setError(String(cause)))}>
-          {t('terminal.blocks.copy_output')}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() =>
-            void attachGeneratedText({
-              intentId: crypto.randomUUID(),
-              topicId: buildAgentSessionTopicId(conversationId),
-              name: t('terminal.blocks.attachment_name'),
-              capture: async () => {
-                if (!truncated) return output
-                const prefix = `${t('terminal.output_truncated')}\n`
-                return prefix + terminalTextSuffix(output, 64 * 1024 - new TextEncoder().encode(prefix).length).text
-              }
-            })
-              .then((result) => {
-                if (result.kind !== 'attached' && result.kind !== 'cancelled')
-                  setError(t('terminal.blocks.unavailable'))
-              })
-              .catch((cause) => setError(String(cause)))
-          }>
-          {t('terminal.blocks.attach')}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => setFindOpen(true)}>
-          {t('terminal.blocks.find')}
-        </Button>
-      </div>
+      {renderHeaderMenu
+        ? renderHeaderMenu({ items: <TerminalDropdownMenuItems actions={actions} scope="content" />, onCloseAutoFocus })
+        : renderHeader?.(
+            <TerminalDropdownMenu actions={actions} scope="content" onCloseAutoFocus={onCloseAutoFocus} />
+          )}
       {findOpen && (
         <TerminalFindBar
+          ref={findBar}
           needle={needle}
           target={{ kind: 'terminal', block: null }}
           result={{
@@ -293,7 +359,10 @@ function TerminalOutput({
             setSelected(next)
             document.getElementById(`terminal-output-${resource.id}-${next}`)?.scrollIntoView({ block: 'center' })
           }}
-          onClose={() => setFindOpen(false)}
+          onClose={() => {
+            setFindOpen(false)
+            setSelected(0)
+          }}
         />
       )}
       {(resource.cleanup === 'unconfirmed' || resource.process.kind === 'lost') && (
@@ -332,22 +401,9 @@ function TerminalOutput({
           )}
         </pre>
       </ScrollArea>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-3 py-2">
-        {resource.kind === 'pipe' &&
-          resource.shell === 'bash' &&
-          resource.retention.kind === 'turn' &&
-          resource.process.kind === 'running' && (
-            <Button size="sm" variant="outline" onClick={() => void promote()}>
-              {t('terminal.run_background')}
-            </Button>
-          )}
-        {resource.cleanup !== 'confirmed' && (
-          <Button size="sm" variant="ghost" disabled={closing} onClick={onClose}>
-            {t(resource.cleanup === 'unconfirmed' ? 'terminal.retry_close' : 'terminal.stop')}
-          </Button>
-        )}
-        <span className="ml-auto text-xs text-muted-foreground">{t('terminal.output_only')}</span>
-      </div>
+      <span className="shrink-0 border-t px-3 py-2 text-right text-xs text-muted-foreground">
+        {t('terminal.output_only')}
+      </span>
     </div>
   )
 }

@@ -302,6 +302,7 @@ export function buildPathRegistry() {
     'feature.agents.data': path.join(appUserDataData, 'Agents'), // per-agent identity + memory data
     'feature.agents.forks': path.join(appUserDataData, 'Agents', '.forks'), // owned fork snapshots; retained for Pi lineage
     'feature.agents.system_workspaces': path.join(appUserDataData, 'Agents', 'system'), // app-owned session workspaces
+    'feature.agents.projects': path.join(CHERRY_HOME, 'projects'), // user-created empty project directories
     'feature.agents.builtin': path.join(appRootResources, 'builtin-agents'), // bundled agent templates (read-only)
     'feature.agents.assistant.manifest.file': path.join(
       appRootResources,
@@ -314,10 +315,14 @@ export function buildPathRegistry() {
     'feature.plugins.cache': path.join(appUserData, 'Cache', 'Plugins'),
     'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
     'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
+    'feature.plugins.user_assets.worktrees': path.join(CHERRY_HOME, 'worktrees'),
+    'feature.plugins.user_assets.repos': path.join(CHERRY_HOME, 'repos'),
     'feature.plugins.packages': path.join(appUserDataData, 'PluginsPackages'),
+    'feature.plugins.uninstalls': path.join(appUserDataData, '.plugin-uninstalls'),
     'feature.plugins.staging': path.join(appTemp, 'plugin-install'),
 
-    // Files / Notes / Knowledgebase
+    // Files / Notes / Knowledgebase / AI media variant cache
+    'feature.ai.media_cache': path.join(appUserData, 'Cache', 'AiMedia'),
     'feature.files.data': path.join(appUserDataData, 'Files'),
     'feature.notes.data': path.join(appUserDataData, 'Notes'),
     'feature.knowledgebase.data': path.join(appUserDataData, 'KnowledgeBase'),
@@ -601,13 +606,18 @@ const NO_ENSURE = [
   // AgentSessionService stores this path through DataApi. The runtime creates
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',
+  // Materialized lazily only when the user creates an empty project inside it.
+  'feature.agents.projects',
   // Claude Code owns materialization of its transcript store.
   'feature.agents.claude.projects',
   // Plugin path roots; each plugin materializes its own `<pluginId>` subdirectory on demand.
   'feature.plugins.cache',
   'feature.plugins.data',
   'feature.plugins.user_assets',
+  'feature.plugins.user_assets.worktrees',
+  'feature.plugins.user_assets.repos',
   'feature.plugins.packages',
+  'feature.plugins.uninstalls',
   'feature.plugins.staging'
 ] as const satisfies readonly NoEnsureEntry[]
 

@@ -35,6 +35,9 @@ import {
   parseCherryIpAvatarSpec
 } from '@shared/utils/cherryIpAvatar'
 
+export const UNSELECTED_COLOR_SWATCH_CLASS =
+  'border border-foreground/40 dark:border-foreground/65 focus-visible:border-ring dark:focus-visible:border-ring'
+
 const RANDOM_AVATAR_EMOJIS = [
   '💬',
   '✍️',
@@ -409,7 +412,7 @@ export function AvatarPicker({
                             'size-6.5 cursor-pointer rounded-full transition-transform hover:scale-110',
                             isColorSelected
                               ? 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
-                              : 'border border-foreground/40 focus-visible:border-ring'
+                              : UNSELECTED_COLOR_SWATCH_CLASS
                           )}
                         />
                       </Tooltip>
@@ -418,7 +421,7 @@ export function AvatarPicker({
                 </div>
               </TabsContent>
 
-              <TabsContent value="emoji" className="m-0 w-full">
+              <TabsContent value="emoji" className="m-0 w-full min-w-0">
                 <EmojiPicker
                   onEmojiClick={(next) => {
                     onEmojiChange(next)

@@ -1,11 +1,11 @@
 import { arrayMove } from '@dnd-kit/helpers'
 import { useNavigate } from '@tanstack/react-router'
 import { ExternalLink } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, ScrollArea } from '@cherrystudio/ui'
-import { Sortable } from '@cherrystudio/ui'
+import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
+import { Button, ScrollArea, Sortable, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import agentsIcon from '@renderer/assets/images/apps/launchpad-agents.svg'
 import apiGatewayIcon from '@renderer/assets/images/apps/launchpad-api-gateway.svg'
@@ -21,15 +21,23 @@ import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
 import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
 import { type SidebarActivationGateway, useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
 import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import App from '@renderer/components/MiniApp/MiniApp'
+import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
+import { buildPluginPageUrl, encodePluginPageShortcutResourceId } from '@renderer/components/plugins/pluginPageRoute'
 import { useLaunchpadAppOrder } from '@renderer/hooks/useLaunchpadAppOrder'
 import { useMiniApps } from '@renderer/hooks/useMiniApps'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { getSidebarIconLabelKey } from '@renderer/i18n/label'
+import {
+  translatePluginNamespaceKey,
+  uiPluginRegistry,
+  usePluginsI18nVersion,
+  useUiPluginRegistrySnapshot
+} from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
@@ -64,6 +72,127 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
   usage: usageIcon
 }
 
+function useLabelOverflow(text: string) {
+  const [element, labelRef] = useState<HTMLSpanElement | null>(null)
+  const [isOverflowing, setIsOverflowing] = useState(false)
+  const remeasure = useCallback(() => {
+    if (element) setIsOverflowing(element.scrollWidth > element.clientWidth + 1)
+  }, [element])
+
+  useLayoutEffect(() => {
+    remeasure()
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(remeasure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [element, text, remeasure])
+
+  return { labelRef, isOverflowing, remeasure }
+}
+
+function LaunchpadTile({
+  resourceId,
+  text,
+  menuItems,
+  icon,
+  onClick,
+  draggable,
+  dragHandleRef,
+  suppressTooltip
+}: {
+  resourceId: string
+  text: string
+  menuItems: MenuAction[]
+  icon: ReactNode
+  onClick: () => void
+  draggable?: boolean
+  dragHandleRef?: (element: Element | null) => void
+  suppressTooltip?: boolean
+}) {
+  const { labelRef, isOverflowing, remeasure } = useLabelOverflow(text)
+  const [contextMenuOpen, setContextMenuOpen] = useState(false)
+  const [restoredTooltipOpen, setRestoredTooltipOpen] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const wasSuppressedRef = useRef(Boolean(suppressTooltip))
+  const lastInputPointerRef = useRef(false)
+  const setButtonRef = useCallback(
+    (button: HTMLButtonElement | null) => {
+      buttonRef.current = button
+      dragHandleRef?.(button)
+    },
+    [dragHandleRef]
+  )
+  const canShowTooltip = isOverflowing && !suppressTooltip && !contextMenuOpen
+
+  // Dropping or canceling keeps focus on the handle, so Radix receives no new focus event.
+  useEffect(() => {
+    const wasSuppressed = wasSuppressedRef.current
+    wasSuppressedRef.current = Boolean(suppressTooltip)
+    if (!canShowTooltip) {
+      setRestoredTooltipOpen(false)
+    } else if (wasSuppressed && !lastInputPointerRef.current) {
+      const button = buttonRef.current
+      if (button && document.activeElement === button && button.matches(':focus-visible')) {
+        setRestoredTooltipOpen(true)
+      }
+    }
+  }, [canShowTooltip, suppressTooltip])
+
+  // Activity can hide the page without blurring the handle.
+  useEffect(() => {
+    if (!restoredTooltipOpen) return
+    return () => setRestoredTooltipOpen(false)
+  }, [restoredTooltipOpen])
+
+  // Toggling isDisabled would remount the button and interrupt focus, menus or dragging.
+  return (
+    <Tooltip
+      content={text}
+      placement="top"
+      delay={300}
+      fullWidthTrigger
+      isOpen={canShowTooltip ? restoredTooltipOpen || undefined : false}
+      onOpenChange={(open) => {
+        if (!open) setRestoredTooltipOpen(false)
+      }}>
+      <CommandContextMenu
+        location="resource.context"
+        target={{ resourceId }}
+        contributions={menuItems}
+        onOpenChange={setContextMenuOpen}>
+        <button
+          ref={setButtonRef}
+          type="button"
+          data-dnd-row-control={draggable ? '' : undefined}
+          onPointerEnter={remeasure}
+          onPointerDown={() => {
+            lastInputPointerRef.current = true
+          }}
+          onKeyDownCapture={(event) => {
+            // The drag sensor stops Space before it can bubble to React.
+            if (!suppressTooltip && event.code === 'Space') lastInputPointerRef.current = false
+          }}
+          onFocus={remeasure}
+          onBlur={() => {
+            lastInputPointerRef.current = false
+            setRestoredTooltipOpen(false)
+          }}
+          onClick={onClick}
+          className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-2xl px-1 py-2 text-center outline-none motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105 motion-safe:active:scale-95">
+          <span className="relative flex size-14 items-center justify-center">
+            <span className={APP_ICON_SURFACE_CLASS}>
+              <span className={APP_ICON_FRAME_CLASS}>{icon}</span>
+            </span>
+          </span>
+          <span ref={labelRef} className="w-full truncate text-[13px] leading-[18px] text-foreground">
+            {text}
+          </span>
+        </button>
+      </CommandContextMenu>
+    </Tooltip>
+  )
+}
+
 export default function LaunchpadPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -82,6 +211,13 @@ export default function LaunchpadPage() {
   } = useMiniApps()
   const { shortcuts, isPinned, setPinned } = useSidebarShortcuts()
   const { orderedAppIds, reorderApps } = useLaunchpadAppOrder()
+  const uiPluginSnapshot = useUiPluginRegistrySnapshot(uiPluginRegistry)
+  const pluginPageEntries = useMemo(() => {
+    void uiPluginSnapshot.version
+    return uiPluginRegistry.getExtensions(appLaunchpadPageSlot)
+  }, [uiPluginSnapshot.version])
+  const pluginPageIds = useMemo(() => pluginPageEntries.map((entry) => entry.pluginId), [pluginPageEntries])
+  const pluginI18nVersion = usePluginsI18nVersion(pluginPageIds)
   const suppressClickUntilRef = useRef(0)
   const draggedItemIdRef = useRef<string | null>(null)
 
@@ -181,42 +317,39 @@ export default function LaunchpadPage() {
   )
 
   const getOpenMenuItems = useCallback(
-    (
-      destination: Parameters<SidebarActivationGateway['openWorkspace']>[0],
-      id: string
-    ): CommandContextMenuExtraItem[] => [
+    (destination: Parameters<SidebarActivationGateway['openWorkspace']>[0], id: string): MenuAction[] => [
       {
-        type: 'item',
+        type: 'command',
         id: `launchpad.open-in-new-tab.${id}`,
         label: t('common.open_in_new_tab'),
         icon: <ExternalLink size={14} />,
         enabled: canOpenTabs,
-        onSelect: () => openWorkspace(destination, 'new-tab')
+        run: () => openWorkspace(destination, 'new-tab')
       },
       {
-        type: 'item',
+        type: 'command',
         id: `launchpad.open-in-new-window.${id}`,
         label: t('tab.open_in_new_window'),
         icon: <OpenInNewWindowIcon size={14} />,
-        onSelect: () => openWorkspace(destination, 'new-window')
+        run: () => openWorkspace(destination, 'new-window')
       }
     ],
     [canOpenTabs, openWorkspace, t]
   )
 
   const getAppContextMenuItems = useCallback(
-    (favorite: SidebarAppId, url: string, title: string): CommandContextMenuExtraItem[] => {
+    (favorite: SidebarAppId, url: string, title: string): MenuAction[] => {
       const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.APP, favorite)
       const pinned = isPinned(target)
 
       return [
         ...getOpenMenuItems({ url, title }, favorite),
         {
-          type: 'item',
+          type: 'command',
           id: `launchpad.${pinned ? 'unpin-from-sidebar' : 'pin-to-sidebar'}.${favorite}`,
           label: t(pinned ? 'launchpad.unpin_from_sidebar' : 'launchpad.pin_to_sidebar'),
           icon: <SidebarShortcutIcon size={14} pinned={pinned} />,
-          onSelect: () => (pinned ? unpinFromSidebar(favorite) : pinToSidebar(favorite))
+          run: () => (pinned ? unpinFromSidebar(favorite) : pinToSidebar(favorite))
         }
       ]
     },
@@ -245,6 +378,48 @@ export default function LaunchpadPage() {
   // Mini app tiles are ordered by their global `orderKey` (shared with the mini
   // app settings page), independent of the sidebar favorites. Every pinned mini
   // app is drag-sortable in one grid; reordering persists purely to `orderKey`.
+  const pluginPageItems = useMemo(() => {
+    void pluginI18nVersion
+    return pluginPageEntries.map((entry) => {
+      const url = buildPluginPageUrl(entry.pluginId, entry.contribution.id)
+      const resourceId = encodePluginPageShortcutResourceId(entry.pluginId, entry.contribution.id)
+      const title = translatePluginNamespaceKey(entry.pluginId, entry.contribution.titleKey)
+      const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.PLUGIN_PAGE, resourceId)
+      const pinnedToSidebar = isPinned(target)
+
+      return {
+        id: `${entry.pluginId}:${entry.contribution.id}`,
+        pluginId: entry.pluginId,
+        pageId: entry.contribution.id,
+        url,
+        text: title,
+        icon: entry.contribution.icon,
+        svgIcon: entry.contribution.svgIcon,
+        menuItems: [
+          ...getOpenMenuItems(
+            {
+              url,
+              title,
+              matchesCurrent: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url,
+              matchesTab: (tabUrl) => parseAppRouteUrl(tabUrl)?.pathname === url
+            },
+            `plugin.${entry.pluginId}.${entry.contribution.id}`
+          ),
+          {
+            type: 'command' as const,
+            id: `launchpad.${pinnedToSidebar ? 'unpin-from-sidebar' : 'pin-to-sidebar'}.plugin.${entry.pluginId}.${entry.contribution.id}`,
+            label: t(pinnedToSidebar ? 'launchpad.unpin_from_sidebar' : 'launchpad.pin_to_sidebar'),
+            icon: <SidebarShortcutIcon size={14} pinned={pinnedToSidebar} />,
+            run: () => {
+              const nextPinned = !pinnedToSidebar
+              setPinned(target, nextPinned, nextPinned ? title : undefined)
+            }
+          }
+        ] satisfies MenuAction[]
+      }
+    })
+  }, [getOpenMenuItems, isPinned, pluginI18nVersion, pluginPageEntries, setPinned, t])
+
   const sortedMiniApps = useMemo(
     () => [...pinned].sort((a, b) => (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0)),
     [pinned]
@@ -283,25 +458,6 @@ export default function LaunchpadPage() {
     [orderedMiniApps, reorderMiniAppsByStatus, t]
   )
 
-  const renderAppMenuItem = (item: (typeof appMenuItems)[number]) => (
-    <CommandContextMenu key={item.id} location="webcontents.context" extraItems={item.menuItems}>
-      <button
-        type="button"
-        data-dnd-row-control
-        onClick={() => openLaunchpadItem(item.id)}
-        className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-2xl px-1 py-2 text-center outline-none motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105 motion-safe:active:scale-95">
-        <span className="relative flex size-14 items-center justify-center">
-          <span className={APP_ICON_SURFACE_CLASS}>
-            <span className={APP_ICON_FRAME_CLASS}>
-              <img src={item.iconSrc} alt="" className={APP_ICON_CLASS} draggable={false} />
-            </span>
-          </span>
-        </span>
-        <span className="w-full truncate text-[13px] leading-[18px] text-foreground">{item.text}</span>
-      </button>
-    </CommandContextMenu>
-  )
-
   const renderMiniAppItem = (app: MiniAppType) => (
     <div
       key={app.appId}
@@ -315,7 +471,7 @@ export default function LaunchpadPage() {
         onHide={hideMiniApp}
         onRemoveCustom={removeCustomMiniApp}
         onToggleSidebarFavorite={toggleMiniApp}
-        extraMenuItems={getOpenMenuItems(
+        openActions={getOpenMenuItems(
           {
             url: `/app/mini-app/${encodeURIComponent(app.appId)}`,
             title: app.nameKey ? t(app.nameKey) : app.name,
@@ -331,6 +487,18 @@ export default function LaunchpadPage() {
     </div>
   )
 
+  const renderPluginPageItem = (item: (typeof pluginPageItems)[number]) => (
+    <div key={item.id} className={LAUNCHPAD_ITEM_CLASS}>
+      <LaunchpadTile
+        resourceId={item.id}
+        text={item.text}
+        menuItems={item.menuItems}
+        icon={<PluginIcon icon={item.icon} svgIcon={item.svgIcon} variant="tile" />}
+        onClick={() => void navigateToUrl(item.url)}
+      />
+    </div>
+  )
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ScrollArea className="min-h-0 flex-1">
@@ -340,6 +508,7 @@ export default function LaunchpadPage() {
             <div className={LAUNCHPAD_GRID_CLASS}>
               <Sortable
                 items={appMenuItems}
+                dragHandle="button"
                 itemKey="id"
                 layout="grid"
                 listStyle={SORTABLE_CONTENTS_STYLE}
@@ -347,10 +516,36 @@ export default function LaunchpadPage() {
                 onDragEnd={handleSortableDragSettled}
                 onDragCancel={handleSortableDragSettled}
                 onSortEnd={handleAppsSortEnd}
-                renderItem={(item) => renderAppMenuItem(item)}
+                renderItem={(item, state) => (
+                  <LaunchpadTile
+                    resourceId={item.id}
+                    text={item.text}
+                    menuItems={item.menuItems}
+                    icon={<img src={item.iconSrc} alt="" className={APP_ICON_CLASS} draggable={false} />}
+                    onClick={() => openLaunchpadItem(item.id)}
+                    draggable
+                    dragHandleRef={state.dragHandleProps?.ref}
+                    suppressTooltip={state.dragging || state.overlay}
+                  />
+                )}
               />
             </div>
           </section>
+
+          {pluginPageItems.length > 0 && (
+            <section className="flex flex-col gap-2">
+              <h2 className="m-0 px-9 py-0 text-sm font-medium text-muted-foreground">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="inline min-h-0 rounded-sm p-0 align-baseline text-inherit [font:inherit] hover:bg-transparent hover:text-foreground focus-visible:bg-transparent focus-visible:text-foreground"
+                  onClick={() => void navigateToUrl('/app/marketplace/plugins')}>
+                  {t('settings.plugins.title')}
+                </Button>
+              </h2>
+              <div className={LAUNCHPAD_GRID_CLASS}>{pluginPageItems.map((item) => renderPluginPageItem(item))}</div>
+            </section>
+          )}
 
           {launchpadMiniAppsVisible && (
             <section className="flex flex-col gap-2">
