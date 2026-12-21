@@ -1851,6 +1851,7 @@
   "deviceConnections.pairing.hint": "在手機的「裝置互連」中點選「掃描 QR 碼」。",
   "deviceConnections.pairing.refresh": "重新整理 QR 碼",
   "deviceConnections.pairing.refreshAddresses": "重新整理位址",
+  "deviceConnections.pairing.replaced": "QR 碼已在其他分頁或視窗中重新產生",
   "deviceConnections.pairing.requiresRunning": "請先允許網路存取，再配對裝置。",
   "deviceConnections.pairing.title": "配對手機",
   "deviceConnections.relay.address": "Relay 服務位址",

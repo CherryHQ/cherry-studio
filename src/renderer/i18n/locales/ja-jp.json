@@ -1851,6 +1851,7 @@
   "deviceConnections.pairing.hint": "スマートフォンのデバイス接続画面でコードをスキャンしてください。",
   "deviceConnections.pairing.refresh": "QR コードを更新",
   "deviceConnections.pairing.refreshAddresses": "アドレスを更新",
+  "deviceConnections.pairing.replaced": "QRコードは別のタブまたはウィンドウで置き換えられました",
   "deviceConnections.pairing.requiresRunning": "デバイスをペアリングするには、ネットワークアクセスを許可してください。",
   "deviceConnections.pairing.title": "スマートフォンをペアリング",
   "deviceConnections.relay.address": "Relay サーバーのアドレス",

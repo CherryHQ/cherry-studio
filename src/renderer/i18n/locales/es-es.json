@@ -1851,6 +1851,7 @@
   "deviceConnections.pairing.hint": "Escanea el código desde Conexión de dispositivos en tu móvil.",
   "deviceConnections.pairing.refresh": "Actualizar código QR",
   "deviceConnections.pairing.refreshAddresses": "Actualizar direcciones",
+  "deviceConnections.pairing.replaced": "El código QR se reemplazó en otra pestaña o ventana",
   "deviceConnections.pairing.requiresRunning": "Permite el acceso a la red para vincular dispositivos.",
   "deviceConnections.pairing.title": "Vincular un teléfono",
   "deviceConnections.relay.address": "Dirección del servidor Relay",

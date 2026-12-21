@@ -1854,6 +1854,7 @@
   "deviceConnections.pairing.hint": "Scanează codul din secțiunea de conectare a dispozitivelor de pe telefon.",
   "deviceConnections.pairing.refresh": "Reîmprospătează codul QR",
   "deviceConnections.pairing.refreshAddresses": "Actualizează adresele",
+  "deviceConnections.pairing.replaced": "Codul QR a fost înlocuit în altă filă sau fereastră",
   "deviceConnections.pairing.requiresRunning": "Permite accesul prin rețea pentru a asocia dispozitive.",
   "deviceConnections.pairing.title": "Asociază un telefon",
   "deviceConnections.relay.address": "Adresa serverului Relay",

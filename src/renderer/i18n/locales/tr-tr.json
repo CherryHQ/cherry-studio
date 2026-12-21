@@ -1851,6 +1851,7 @@
   "deviceConnections.pairing.hint": "Telefonundaki cihaz bağlantıları bölümünden kodu tara.",
   "deviceConnections.pairing.refresh": "QR kodunu yenile",
   "deviceConnections.pairing.refreshAddresses": "Adresleri yenile",
+  "deviceConnections.pairing.replaced": "QR kodu başka bir sekmede veya pencerede değiştirildi",
   "deviceConnections.pairing.requiresRunning": "Cihazları eşleştirmek için ağ erişimine izin verin.",
   "deviceConnections.pairing.title": "Telefon eşleştir",
   "deviceConnections.relay.address": "Relay sunucu adresi",

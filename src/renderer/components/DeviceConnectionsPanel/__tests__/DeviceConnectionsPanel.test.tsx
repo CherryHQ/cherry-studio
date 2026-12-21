@@ -3,7 +3,7 @@ import { mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataA
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render as renderReact, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { PropsWithChildren, ReactElement } from 'react'
+import { Activity, type PropsWithChildren, type ReactElement } from 'react'
 import { type Cache, SWRConfig } from 'swr'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1146,6 +1146,48 @@ describe('DeviceConnectionsPanel', () => {
       desktopIdentity: '12D3KooWDesktop',
       protocolVersions: [1]
     })
+  })
+
+  it('drops its QR and offers a refresh when another panel replaces the single invitation', async () => {
+    invitationMock.mockResolvedValue(createInvitation('own-invitation'))
+    render(<DeviceConnectionsPanel />)
+    await scanLan()
+    await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
+    const emitInvitationCreated = (invitationId: string) =>
+      act(async () => {
+        useIpcOnMock.mock.calls
+          .filter(([event]) => event === 'api_gateway.remote.invitation_created')
+          .at(-1)![1]({ invitationId })
+      })
+
+    await emitInvitationCreated('own-invitation')
+    expect(screen.getByRole('img', { name: enUS['deviceConnections.pairing.title'] })).toBeVisible()
+
+    await emitInvitationCreated('other-invitation')
+    expect(screen.queryByRole('img', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
+    expect(screen.getByText(enUS['deviceConnections.pairing.replaced'])).toBeVisible()
+    expect(screen.getByRole('button', { name: enUS['deviceConnections.pairing.refresh'] })).toBeVisible()
+    expect(invitationMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns to idle instead of creating an invitation when a hidden panel is shown again', async () => {
+    const panel = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <DeviceConnectionsPanel />
+      </Activity>
+    )
+    const view = render(panel('visible'))
+    await scanLan()
+    await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
+
+    view.rerender(panel('hidden'))
+    view.rerender(panel('visible'))
+
+    await waitFor(() =>
+      expect(screen.queryByRole('img', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
+    )
+    expect(screen.getByRole('button', { name: enUS['deviceConnections.setup.scan_action'] })).toBeVisible()
+    expect(invitationMock).toHaveBeenCalledTimes(1)
   })
 
   it('discards a pre-stop QR response without interrupting the new request after restart', async () => {

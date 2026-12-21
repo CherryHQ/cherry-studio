@@ -1854,6 +1854,7 @@
   "deviceConnections.pairing.hint": "Naskenujte kód v části Připojení zařízení v telefonu.",
   "deviceConnections.pairing.refresh": "Obnovit QR kód",
   "deviceConnections.pairing.refreshAddresses": "Obnovit adresy",
+  "deviceConnections.pairing.replaced": "QR kód byl nahrazen v jiné kartě nebo okně",
   "deviceConnections.pairing.requiresRunning": "Pro párování zařízení povolte síťový přístup.",
   "deviceConnections.pairing.title": "Spárovat telefon",
   "deviceConnections.relay.address": "Adresa serveru Relay",

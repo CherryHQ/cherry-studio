@@ -1851,6 +1851,7 @@
   "deviceConnections.pairing.hint": "Scanne den Code auf deinem Smartphone unter Geräteverbindungen.",
   "deviceConnections.pairing.refresh": "QR-Code aktualisieren",
   "deviceConnections.pairing.refreshAddresses": "Adressen aktualisieren",
+  "deviceConnections.pairing.replaced": "QR-Code wurde in einem anderen Tab oder Fenster ersetzt",
   "deviceConnections.pairing.requiresRunning": "Erlauben Sie den Netzwerkzugriff, um Geräte zu koppeln.",
   "deviceConnections.pairing.title": "Telefon koppeln",
   "deviceConnections.relay.address": "Relay-Serveradresse",

@@ -1885,6 +1885,7 @@
   "deviceConnections.pairing.hint": "Zeskanuj kod w sekcji połączeń urządzeń na telefonie.",
   "deviceConnections.pairing.refresh": "Odśwież kod QR",
   "deviceConnections.pairing.refreshAddresses": "Odśwież adresy",
+  "deviceConnections.pairing.replaced": "Kod QR został zastąpiony w innej karcie lub oknie",
   "deviceConnections.pairing.requiresRunning": "Zezwól na dostęp sieciowy, aby parować urządzenia.",
   "deviceConnections.pairing.title": "Sparuj telefon",
   "deviceConnections.relay.address": "Adres serwera Relay",

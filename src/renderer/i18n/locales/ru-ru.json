@@ -1885,6 +1885,7 @@
   "deviceConnections.pairing.hint": "Отсканируйте код в разделе подключения устройств на телефоне.",
   "deviceConnections.pairing.refresh": "Обновить QR-код",
   "deviceConnections.pairing.refreshAddresses": "Обновить адреса",
+  "deviceConnections.pairing.replaced": "QR-код заменён в другой вкладке или окне",
   "deviceConnections.pairing.requiresRunning": "Разрешите сетевой доступ для сопряжения устройств.",
   "deviceConnections.pairing.title": "Привязать телефон",
   "deviceConnections.relay.address": "Адрес сервера Relay",

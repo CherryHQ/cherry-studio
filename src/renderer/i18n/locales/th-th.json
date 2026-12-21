@@ -1851,6 +1851,7 @@
   "deviceConnections.pairing.hint": "สแกนโค้ดจากหน้าการเชื่อมต่ออุปกรณ์บนโทรศัพท์",
   "deviceConnections.pairing.refresh": "รีเฟรชคิวอาร์โค้ด",
   "deviceConnections.pairing.refreshAddresses": "รีเฟรชที่อยู่",
+  "deviceConnections.pairing.replaced": "QR Code ถูกแทนที่ในแท็บหรือหน้าต่างอื่นแล้ว",
   "deviceConnections.pairing.requiresRunning": "เปิดการเข้าถึงผ่าน LAN เพื่อจับคู่อุปกรณ์",
   "deviceConnections.pairing.title": "จับคู่โทรศัพท์",
   "deviceConnections.relay.address": "ที่อยู่เซิร์ฟเวอร์ Relay",

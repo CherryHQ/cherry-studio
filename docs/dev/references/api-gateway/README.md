@@ -571,6 +571,13 @@ key and revokes all Noise grants. On each phone, add the desktop again with a ne
 `api_gateway.remote.pairing_changed` is a payload-free signal that refreshes
 pending claims in every settings window.
 
+Main keeps a single invitation and pending claim, so each `create_invitation`
+replaces the previous ones and broadcasts `api_gateway.remote.invitation_created`
+with the new `invitationId`. Every mounted pairing panel refreshes its claims, and
+a panel showing a different invitation drops that QR code and offers Refresh.
+Panels create invitations only on an explicit scan or refresh; a panel hidden by
+React Activity ends its scan and returns idle when shown again.
+
 ### Preferences (`feature.api_gateway.*`)
 
 | Key | Type | Default | Notes |

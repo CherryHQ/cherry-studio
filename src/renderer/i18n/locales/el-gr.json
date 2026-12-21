@@ -1851,6 +1851,7 @@
   "deviceConnections.pairing.hint": "Σαρώστε τον κωδικό από τις συνδέσεις συσκευών στο τηλέφωνό σας.",
   "deviceConnections.pairing.refresh": "Ανανέωση κωδικού QR",
   "deviceConnections.pairing.refreshAddresses": "Ανανέωση διευθύνσεων",
+  "deviceConnections.pairing.replaced": "Ο κωδικός QR αντικαταστάθηκε σε άλλη καρτέλα ή παράθυρο",
   "deviceConnections.pairing.requiresRunning": "Επιτρέψτε την πρόσβαση δικτύου για σύζευξη συσκευών.",
   "deviceConnections.pairing.title": "Σύζευξη τηλεφώνου",
   "deviceConnections.relay.address": "Διεύθυνση διακομιστή Relay",

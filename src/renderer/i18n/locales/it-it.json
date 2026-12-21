@@ -1851,6 +1851,7 @@
   "deviceConnections.pairing.hint": "Scansiona il codice nella sezione Connessione dispositivi sul telefono.",
   "deviceConnections.pairing.refresh": "Aggiorna codice QR",
   "deviceConnections.pairing.refreshAddresses": "Aggiorna indirizzi",
+  "deviceConnections.pairing.replaced": "Codice QR sostituito in un'altra scheda o finestra",
   "deviceConnections.pairing.requiresRunning": "Attiva l'accesso LAN per associare dispositivi.",
   "deviceConnections.pairing.title": "Associa un telefono",
   "deviceConnections.relay.address": "Indirizzo del server Relay",
