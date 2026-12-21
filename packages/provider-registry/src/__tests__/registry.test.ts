@@ -71,6 +71,36 @@ describe('portable registry', () => {
     })
   })
 
+  it("ships AMD GPU Cloud with only the models in Radeon Cloud's current model list", () => {
+    const registry = createRegistry(bundledCatalog)
+
+    expect(
+      registry
+        .getOverridesForProvider('radeon-cloud')
+        .map((o) => o.apiModelId)
+        .sort()
+    ).toEqual([
+      'DeepSeek-V4-Flash',
+      'DeepSeek-V4.1-Flash',
+      'GLM-5.3-Flash',
+      'Gemma-4-31B-IT',
+      'Hy4-flash',
+      'MiMo-V2.6-Flash',
+      'MiniCPM-V-4.7-1B',
+      'MiniCPM-V-4.7-35B-A3B',
+      'MiniCPM5-2B',
+      'Qwen3-Embedding-8B',
+      'Qwen3.8-27B',
+      'Qwen3.8-Flash-Next',
+      'Qwen4-35B-A3B'
+    ])
+    expect(registry.findOverride('radeon-cloud', 'Inkling-2-Mini')).toBeNull()
+    expect(registry.findOverride('radeon-cloud', 'Qwen3-Embedding-8B')).toMatchObject({
+      modelId: 'qwen3-embedding-8b',
+      endpointTypes: ['openai-embeddings']
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
