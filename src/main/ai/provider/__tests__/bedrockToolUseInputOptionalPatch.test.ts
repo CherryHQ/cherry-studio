@@ -96,6 +96,40 @@ describe('patched @ai-sdk/amazon-bedrock tool-use input', () => {
     ['ESM', createAmazonBedrock],
     ['CJS', createCjsBedrock]
   ] as const)('%s bundle', (_bundle, factory) => {
+    it('signs the final Converse URL including the proxy query', async () => {
+      const requireBedrock = createRequire(createRequire(import.meta.url).resolve('@ai-sdk/amazon-bedrock'))
+      const { AwsV4Signer } = requireBedrock('aws4fetch') as {
+        AwsV4Signer: new (options: Record<string, unknown>) => { signature(): Promise<string> }
+      }
+      const credentials = { region: 'us-east-1', accessKeyId: 'fixture', secretAccessKey: 'fixture' }
+      let request: Request | undefined
+      const sdk = factory({
+        ...credentials,
+        baseURL: 'https://proxy.test/bedrock?tenant=a',
+        fetch: async (input, init) => {
+          request = new Request(input, init)
+          return Response.json({
+            output: { message: { role: 'assistant', content: [{ text: 'ok' }] } },
+            stopReason: 'end_turn',
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 }
+          })
+        }
+      })
+      await sdk('anthropic.claude-3-sonnet').doGenerate({ prompt })
+      if (!request) throw new Error('Missing Bedrock request')
+      expect(request.url).toBe('https://proxy.test/bedrock/model/anthropic.claude-3-sonnet/converse?tenant=a')
+      const signature = await new AwsV4Signer({
+        ...credentials,
+        service: 'bedrock',
+        url: request.url,
+        method: request.method,
+        datetime: request.headers.get('x-amz-date'),
+        headers: request.headers,
+        body: await request.text()
+      }).signature()
+      expect(request.headers.get('authorization')).toContain('Signature=' + signature)
+    })
+
     it.each([false, true])('assembles tool arguments with start input present: %s', async (includeInput) => {
       const parts = await streamEvents(
         factory,

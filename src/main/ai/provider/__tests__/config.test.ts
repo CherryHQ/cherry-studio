@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 
+import { createAzure, type AzureOpenAIProviderSettings } from '@ai-sdk/azure'
 import { createOpenAI, type OpenAIProviderSettings } from '@ai-sdk/openai'
 import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
@@ -32,13 +33,19 @@ import type { AuthConfig } from '@shared/data/types/provider'
 
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
+import { resolveReplayContract } from '../../replay/contracts'
+import { createReplayMiddleware } from '../../replay/middleware'
+import { getReplayRouteId } from '../../replay/routePolicy'
 import { splitParamValues } from '../../utils/imageOptions'
+import { createAihubmix } from '../custom/aihubmix/aihubmixProvider'
+import { buildDashScopeTransport, type DashScopeProviderSettings } from '../custom/dashscope/dashscopeProvider'
+import { createDmxapiProvider } from '../custom/dmxapi/dmxapiProvider'
 import { resolveImageTransport } from '../custom/imageTransportRegistry'
 import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvider'
 import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
 import { WIRE_REGISTRY } from '../custom/wire/wireProfile'
 import { resolveEffectiveEndpoint, resolveWireModelId } from '../endpoint'
-import { resolveSdkConfig } from '../sdkConfig'
+import { resolveReplayRouteId, resolveSdkConfig } from '../sdkConfig'
 
 // Key-backed builders resolve their serving API key lazily; Vertex/Bedrock read
 // provider auth config from the direct-import ProviderService singleton. Mock
@@ -907,7 +914,10 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.baseURL).toMatch(/\/openai$/)
     })
 
-    it('preserves v1 Responses URLs and the configured API version for custom gateways', async () => {
+    it.each([
+      ['', ''],
+      ['?tag=a%20b&tag=c+d&api-version=old', 'tag=a%20b&tag=c+d&']
+    ])('keeps Azure Responses query %s', async (query, expected) => {
       vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
       const provider = makeProvider({
         id: 'azure-openai',
@@ -916,7 +926,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
         endpointConfigs: {
           [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
-            baseUrl: 'https://proxy.example.com',
+            baseUrl: 'https://proxy.example.com' + query,
             adapterFamily: 'azure-responses'
           }
         }
@@ -941,7 +951,7 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(settings.apiVersion).toBe('2025-04-01-preview')
       expect(settings.useDeploymentBasedUrls).toBeUndefined()
       expect(net.fetch).toHaveBeenCalledWith(
-        'https://proxy.example.com/openai/v1/responses?api-version=2025-04-01-preview',
+        `https://proxy.example.com/openai/v1/responses?${expected}api-version=2025-04-01-preview`,
         expect.objectContaining({ method: 'POST' })
       )
     })
@@ -1529,6 +1539,77 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       await expectNativeSubmit(config, 'https://maas.qianwenaiapi.com')
     })
 
+    it('keeps the Responses query when the DashScope image base URL has no query', async () => {
+      vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+      const provider = makeProvider({
+        ...dashscopeProvider,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          ...dashscopeEndpointConfigs,
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+            baseUrl: 'https://responses.example.com/v1?qa=1',
+            adapterFamily: 'openai'
+          }
+        }
+      })
+
+      const config = await providerToAiSdkConfig(provider, imageModel)
+      const settings = config.providerSettings as { baseURL: string; fetch: typeof fetch }
+      await settings.fetch(`${settings.baseURL}/responses`, { method: 'POST' })
+
+      expect(String(vi.mocked(net.fetch).mock.calls[0][0])).toBe('https://responses.example.com/v1/responses?qa=1')
+    })
+
+    it.each([
+      ['https://relay.test', '?tenant=image'],
+      ['https://img.test', '?tenant=image'],
+      ['https://img.test', '']
+    ])('isolates Responses and preserves image fetch wrappers on %s%s', async (origin, query) => {
+      const provider = makeProvider({
+        ...dashscopeProvider,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: origin + '/chat' + query,
+            adapterFamily: 'openai-compatible'
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+            baseUrl: 'https://relay.test/responses/v1?tenant=responses',
+            adapterFamily: 'openai'
+          }
+        }
+      })
+      const { providerId, providerSettings } = await providerToAiSdkConfig(provider, imageModel)
+      expect(providerId).toBe('openai')
+      vi.mocked(net.fetch)
+        .mockResolvedValueOnce(new Response('{}'))
+        .mockResolvedValueOnce(
+          Response.json({
+            output: { choices: [{ message: { content: [{ image: 'https://image.example/result.png' }] } }] }
+          })
+        )
+      await providerSettings.fetch!('https://relay.test/responses/v1/responses')
+      const modelId = 'qwen-image-3.0-pro'
+      const wrapped = vi.fn(providerSettings.fetch)
+      providerSettings.fetch = wrapped
+      await buildDashScopeTransport(providerSettings as DashScopeProviderSettings).submit({
+        modelId,
+        prompt: 'circle',
+        n: 1,
+        size: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        modelDescriptor: { id: modelId, endpoint, isSync: true, mode: 'generate' },
+        providerParams: {}
+      })
+      expect(vi.mocked(net.fetch).mock.calls.map(([url]) => String(url))).toEqual([
+        'https://relay.test/responses/v1/responses?tenant=responses',
+        origin + '/chat/v1' + endpoint + query
+      ])
+      expect(wrapped).toHaveBeenCalledOnce()
+    })
+
     it('propagates the chat-derived image base URL to Responses settings', async () => {
       const provider = makeProvider({ ...dashscopeProvider, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES })
 
@@ -1736,6 +1817,10 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
   describe('generic / openai-compatible fallback', () => {
     it.each([
       [
+        'https://generativelanguage.googleapis.com/v1beta/?qa=1',
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions?qa=1'
+      ],
+      [
         'https://generativelanguage.googleapis.com/v1beta/',
         'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
       ],
@@ -1786,6 +1871,25 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       expect(result.content).toContainEqual({ type: 'text', text: 'OK' })
       expect(vi.mocked(net.fetch).mock.calls.map(([url]) => String(url))).toEqual([expectedUrl])
+    })
+
+    it.each(['', '?qa=1'])('routes a Gemini provider chat override through Google OpenAI %s', async (query) => {
+      const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      const base = 'https://generativelanguage.googleapis.com/v1beta'
+      const provider = makeProvider({
+        id: 'custom-gemini',
+        defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        endpointConfigs: { [chat]: { baseUrl: base + query, adapterFamily: 'openai-compatible' } }
+      })
+      const model = makeModel({ providerId: provider.id, endpointTypes: [chat] })
+      const { providerSettings } = await providerToAiSdkConfig(provider, model)
+      vi.mocked(net.fetch).mockResolvedValueOnce(
+        Response.json({ choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] })
+      )
+      await createOpenAICompatible(providerSettings as OpenAICompatibleProviderSettings)
+        .chatModel('gemini-flash')
+        .doGenerate({ prompt: [] })
+      expect(String(vi.mocked(net.fetch).mock.calls[0][0])).toBe(base + '/openai/chat/completions' + query)
     })
 
     it('keeps the native Gemini endpoint at v1beta', async () => {
@@ -2964,3 +3068,238 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     })
   })
 })
+
+it('keeps Responses api-version in replay identity with the original URL hash', async () => {
+  const endpointType = ENDPOINT_TYPE.OPENAI_RESPONSES
+  const model = makeModel({ providerId: 'custom', apiModelId: 'gpt-4o', endpointTypes: [endpointType] })
+  const ids: string[] = []
+  for (const version of ['2024-10-01', '2025-01-01']) {
+    const baseUrl = 'https://relay.test/v1?api-version=' + version
+    const provider = makeProvider({
+      id: 'custom',
+      defaultChatEndpoint: endpointType,
+      endpointConfigs: { [endpointType]: { baseUrl, adapterFamily: 'openai' } }
+    })
+    const id = await resolveReplayRouteId(provider, model, { endpointType, baseUrl })
+    ids.push(id)
+    expect.soft(id).toBe(
+      getReplayRouteId(provider.id, endpointType, {
+        providerId: 'openai',
+        modelId: 'gpt-4o',
+        providerSettings: { baseURL: baseUrl }
+      })
+    )
+  }
+  expect(ids[0]).not.toBe(ids[1])
+})
+
+it.each(['', '?tenant=A'])('binds AiHubMix images to the chat root %s independently of Gemini', async (query) => {
+  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const google = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+  const provider = makeProvider({
+    id: 'aihubmix',
+    defaultChatEndpoint: chat,
+    endpointConfigs: {
+      [chat]: { baseUrl: 'https://relay.test/team-a/v1' + query, adapterFamily: 'aihubmix' },
+      [google]: { baseUrl: 'https://relay.test/team-b/gemini/v1beta?tenant=B', adapterFamily: 'aihubmix' }
+    }
+  })
+  const apiModelId = 'imagen-4.0-fast-generate-001'
+  const config = await providerToAiSdkConfig(
+    provider,
+    makeModel({ providerId: provider.id, apiModelId, capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION] })
+  )
+  expect(config.providerId).toBe('aihubmix')
+  const sdk = createAihubmix(config.providerSettings as Parameters<typeof createAihubmix>[0])
+  vi.mocked(net.fetch)
+    .mockResolvedValueOnce(Response.json({ predictions: [{ bytesBase64Encoded: 'AQ==' }] }))
+    .mockResolvedValueOnce(
+      Response.json({ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] })
+    )
+  await sdk.imageModel(apiModelId).doGenerate({
+    prompt: 'circle',
+    files: undefined,
+    mask: undefined,
+    n: 1,
+    size: undefined,
+    aspectRatio: undefined,
+    seed: undefined,
+    providerOptions: {}
+  })
+  await sdk
+    .languageModel('gemini-2.5-flash')
+    .doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] })
+  expect(vi.mocked(net.fetch).mock.calls.map(([url]) => String(url))).toEqual([
+    'https://relay.test/team-a/gemini/v1beta/models/' + apiModelId + ':predict' + query,
+    'https://relay.test/team-b/gemini/v1beta/models/gemini-2.5-flash:generateContent?tenant=B'
+  ])
+})
+
+it.each([
+  ['comfyui', ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, 'comfyui', '/proxy', '/proxy/prompt'],
+  [
+    'dashscope',
+    ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    'openai-compatible',
+    '/compatible-mode/v1',
+    '/compatible-api/v1/reranks'
+  ]
+] as const)('preserves query on the derived %s request path', async (id, endpoint, adapterFamily, base, path) => {
+  const provider = makeProvider({
+    id,
+    defaultChatEndpoint: endpoint,
+    endpointConfigs: { [endpoint]: { adapterFamily, baseUrl: 'https://relay.test' + base + '?qa=1' } }
+  })
+  const config = await providerToAiSdkConfig(provider, makeModel({ providerId: id, endpointTypes: [endpoint] }))
+  vi.mocked(net.fetch).mockResolvedValueOnce(new Response('{}'))
+  await config.providerSettings.fetch!('https://relay.test' + path)
+  expect(String(vi.mocked(net.fetch).mock.calls[0][0])).toBe('https://relay.test' + path + '?qa=1')
+})
+
+it('passes the configured IAM proxy query to Bedrock before signing', async () => {
+  getAuthConfigMock.mockReturnValue({
+    type: 'iam-aws',
+    region: 'us-east-1',
+    accessKeyId: 'fixture',
+    secretAccessKey: 'fixture'
+  })
+  const endpoint = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+  const baseUrl = 'https://proxy.test/bedrock?tenant=a'
+  const provider = makeProvider({
+    id: 'bedrock',
+    defaultChatEndpoint: endpoint,
+    endpointConfigs: { [endpoint]: { baseUrl, adapterFamily: 'bedrock' } }
+  })
+  const config = await providerToAiSdkConfig(provider, makeModel({ providerId: 'bedrock', endpointTypes: [endpoint] }))
+  expect(config.providerSettings).toMatchObject({ baseURL: baseUrl })
+})
+
+it.each(['aihubmix', 'dmxapi', 'cherryin'] as const)('keeps late fetch wrappers on copied %s settings', async (id) => {
+  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const provider = makeProvider({
+    id,
+    defaultChatEndpoint: chat,
+    endpointConfigs: { [chat]: { baseUrl: 'https://relay.test/v1?tenant=A', adapterFamily: id } }
+  })
+  const { providerSettings } = await providerToAiSdkConfig(
+    provider,
+    makeModel({ providerId: id, apiModelId: 'gpt-4o-search-preview', endpointTypes: [chat] })
+  )
+  const wrapped = vi.fn(providerSettings.fetch)
+  const settings = { ...providerSettings, fetch: wrapped }
+  const sdk =
+    id === 'aihubmix'
+      ? createAihubmix(settings as Parameters<typeof createAihubmix>[0])
+      : id === 'dmxapi'
+        ? createDmxapiProvider(settings as Parameters<typeof createDmxapiProvider>[0])
+        : createCherryIn(settings as CherryInProviderSettings)
+  vi.mocked(net.fetch).mockResolvedValueOnce(
+    Response.json({ choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] })
+  )
+  await sdk.languageModel('gpt-4o-search-preview').doGenerate({ prompt: [] })
+  expect(String(vi.mocked(net.fetch).mock.calls[0][0])).toBe('https://relay.test/v1/chat/completions?tenant=A')
+  expect(wrapped).toHaveBeenCalledOnce()
+})
+
+it('separates Azure Responses replay routes by the version sent over the gateway', async () => {
+  const endpointType = ENDPOINT_TYPE.OPENAI_RESPONSES
+  const baseUrl = 'https://proxy.example.com?api-version=old'
+  const model = makeModel({ providerId: 'azure-openai', apiModelId: 'gpt-5', endpointTypes: [endpointType] })
+  const routes = new Set<string>()
+  for (const apiVersion of ['2025-04-01-preview', '2025-05-01-preview', undefined, 'old']) {
+    const provider = makeProvider({
+      id: 'azure-openai',
+      authType: 'iam-azure',
+      settings: { apiVersion },
+      defaultChatEndpoint: endpointType,
+      endpointConfigs: { [endpointType]: { baseUrl, adapterFamily: 'azure-responses' } }
+    })
+    const { providerSettings } = await providerToAiSdkConfig(provider, model)
+    vi.mocked(net.fetch).mockResolvedValueOnce(new Response('{}'))
+    await providerSettings.fetch!('https://proxy.example.com/openai/v1/responses', { method: 'POST' })
+    expect(new URL(String(vi.mocked(net.fetch).mock.calls.at(-1)![0])).searchParams.get('api-version')).toBe(
+      apiVersion ?? 'v1'
+    )
+    routes.add(await resolveReplayRouteId(provider, model, { endpointType, baseUrl }))
+  }
+  expect(routes.size).toBe(4)
+})
+
+it('tracks the version sent by Azure deployment chat on a Foundry project', async () => {
+  const endpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const project = 'https://resource.services.ai.azure.com/api/projects/demo'
+  const baseUrl = project + '?api-version=old'
+  const model = makeModel({ providerId: 'azure-openai', apiModelId: 'gpt-4o', endpointTypes: [endpointType] })
+  const routes = new Set<string>()
+  for (const apiVersion of ['2024-10-21', '2025-01-01']) {
+    const provider = makeProvider({
+      id: 'azure-openai',
+      authType: 'iam-azure',
+      settings: { apiVersion },
+      defaultChatEndpoint: endpointType,
+      endpointConfigs: { [endpointType]: { baseUrl, adapterFamily: 'azure' } }
+    })
+    const { providerSettings } = await providerToAiSdkConfig(provider, model)
+    vi.mocked(net.fetch).mockResolvedValueOnce(
+      Response.json({ choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] })
+    )
+    await createAzure(providerSettings as AzureOpenAIProviderSettings)
+      .chat('gpt-4o')
+      .doGenerate({ prompt: [] })
+    expect(String(vi.mocked(net.fetch).mock.calls.at(-1)![0])).toBe(
+      project + '/openai/deployments/gpt-4o/chat/completions?api-version=' + apiVersion
+    )
+    routes.add(await resolveReplayRouteId(provider, model, { endpointType, baseUrl }))
+  }
+  expect(routes.size).toBe(2)
+})
+
+it.each([
+  [ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', 'gpt-5', { itemId: 'item-A', reasoningEncryptedContent: 'encrypted-A' }],
+  [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'anthropic', 'claude-sonnet-4', { signature: 'signature-A' }]
+] as const)(
+  'isolates %s reasoning when the same connection changes tenant',
+  async (endpointType, adapterFamily, apiModelId, opaque) => {
+    const model = makeModel({ providerId: 'custom', apiModelId, endpointTypes: [endpointType] })
+    const route = (query: string) => {
+      const baseUrl = 'https://relay.test/v1' + query
+      const provider = makeProvider({
+        id: 'custom',
+        defaultChatEndpoint: endpointType,
+        endpointConfigs: { [endpointType]: { baseUrl, adapterFamily } }
+      })
+      return resolveReplayRouteId(provider, model, { endpointType, baseUrl })
+    }
+    const [a, b, plain] = await Promise.all(['?tenant=A', '?tenant=B', ''].map(route))
+    expect.soft(new Set([a, b, plain]).size).toBe(3)
+    const contract = resolveReplayContract({
+      model,
+      endpointType,
+      request: {},
+      sdkConfig: { providerId: adapterFamily, providerOptionsKey: adapterFamily, modelId: apiModelId }
+    })
+    assert(contract)
+    const reasoning = {
+      type: 'reasoning' as const,
+      text: 'private',
+      providerOptions: { cherry: { replayRouteId: a }, [adapterFamily]: opaque }
+    }
+    const answer = { type: 'text' as const, text: 'answer' }
+    const replay = async (target: string) => {
+      const middleware = createReplayMiddleware(target, contract)
+      const result = await middleware.transformParams!({
+        type: 'generate',
+        model: {} as never,
+        params: {
+          prompt: [
+            { role: 'assistant', content: [reasoning, answer] },
+            { role: 'user', content: [{ type: 'text', text: 'next' }] }
+          ]
+        }
+      })
+      return result.prompt[0].content
+    }
+    expect(await replay(a)).toEqual([reasoning, answer])
+    expect(await replay(b)).toEqual([answer])
+  }
+)

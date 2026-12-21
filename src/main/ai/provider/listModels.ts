@@ -34,7 +34,15 @@ import {
   MODEL_CAPABILITY
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { formatApiHost, formatOllamaApiHost, withoutTrailingApiVersion, withoutTrailingSlash } from '@shared/utils/api'
+import {
+  appendUrlPath,
+  formatApiHost,
+  formatOllamaApiHost,
+  replaceUrlPathEnd,
+  stripUrlQuery,
+  withoutTrailingApiVersion,
+  withoutTrailingSlash
+} from '@shared/utils/api'
 import { deriveModelGroupName } from '@shared/utils/model'
 import {
   isAIGatewayProvider,
@@ -52,7 +60,9 @@ import {
   getBaseUrl,
   getExtraHeaders,
   getProviderAppHeaders,
-  headersWithoutCredentials
+  headersWithoutCredentials,
+  setProviderQueryParam,
+  withBaseQueryParams
 } from '../utils/provider'
 import { refreshCodexClientVersion } from './codexClientVersion'
 import { buildCodexFetch } from './config'
@@ -272,7 +282,7 @@ async function fetchOllamaContextWindow(
 ): Promise<number | undefined> {
   try {
     const { value } = await postJsonToApi({
-      url: `${baseUrl}/api/show`,
+      url: appendUrlPath(baseUrl, '/api/show'),
       headers: defaultHeaders(provider),
       body: { model },
       successfulResponseHandler: createJsonResponseHandler(zodSchema(OllamaShowResponseSchema)),
@@ -294,11 +304,10 @@ async function fetchOllamaContextWindow(
 const ollamaFetcher: ModelFetcher = {
   match: (p) => isOllamaProvider(p),
   fetch: async (provider, signal) => {
-    const baseUrl = withoutTrailingSlash(getBaseUrl(provider))
-      .replace(/\/v1$/, '')
-      .replace(/\/api$/, '')
+    const host = formatOllamaApiHost(getBaseUrl(provider))
+    const baseUrl = replaceUrlPathEnd(replaceUrlPathEnd(host, /\/v1$/), /\/api$/)
     const response = await getFromApi({
-      url: `${baseUrl}/api/tags`,
+      url: appendUrlPath(baseUrl, '/api/tags'),
       headers: defaultHeaders(provider),
       responseSchema: OllamaTagsResponseSchema,
       abortSignal: signal
@@ -360,13 +369,12 @@ function getGeminiModelMetadata(
 const geminiFetcher: ModelFetcher = {
   match: (p) => isGeminiProvider(p),
   fetch: async (provider, signal) => {
-    let baseUrl = withoutTrailingSlash(getBaseUrl(provider))
-    baseUrl = baseUrl.replace(/\/v1(beta)?$/, '')
+    const baseUrl = replaceUrlPathEnd(withoutTrailingSlash(getBaseUrl(provider)), /\/v1(beta)?$/)
     const apiKey = providerService.getRotatedApiKey(provider.id)
     // Pass the key via the `x-goog-api-key` header (same as `@ai-sdk/google`'s chat path)
     // instead of the `?key=` query param: on failure `APICallError.url` is logged, which
     // would persist the key into local logs users attach to bug reports.
-    const url = new URL(`${baseUrl}/v1beta/models`)
+    const url = new URL(appendUrlPath(baseUrl, '/v1beta/models'))
     const headers = mergeHeaders(
       getProviderAppHeaders(provider),
       { 'x-goog-api-key': apiKey },
@@ -385,7 +393,7 @@ const geminiFetcher: ModelFetcher = {
       if (!page.nextPageToken) break
       if (seenTokens.has(page.nextPageToken)) throw new Error('Gemini model list returned a repeated page token')
       seenTokens.add(page.nextPageToken)
-      url.searchParams.set('pageToken', page.nextPageToken)
+      setProviderQueryParam(url, 'pageToken', page.nextPageToken)
     }
     return listing(
       dedup(models, (m) => m.name).flatMap((m) => {
@@ -429,7 +437,7 @@ const vertexFetcher: ModelFetcher = {
             })
             if (pageToken) searchParams.set('pageToken', pageToken)
             const response = await getFromApi({
-              url: `${request.baseUrl}/v1beta1/publishers/${publisher}/models?${searchParams.toString()}`,
+              url: appendUrlPath(request.baseUrl, `/v1beta1/publishers/${publisher}/models?${searchParams.toString()}`),
               headers: request.headers,
               responseSchema: VertexPublisherModelsResponseSchema,
               abortSignal: signal
@@ -508,7 +516,7 @@ const copilotFetcher: ModelFetcher = {
     // defaultHeaders) — GitHub's token endpoint rejects the conflicting header with 401.
     const { token } = await copilotService.getToken(copilotHeaders)
     const response = await getFromApi({
-      url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))}/models`,
+      url: appendUrlPath(withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)), '/models'),
       headers: mergeHeaders(copilotHeaders, { Authorization: `Bearer ${token}` }),
       responseSchema: CopilotModelsResponseSchema,
       abortSignal: signal
@@ -533,7 +541,10 @@ const codexFetcher: ModelFetcher = {
     const clientVersion = await refreshCodexClientVersion()
     const codexFetch = buildCodexFetch()
     const response = await getFromApi({
-      url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_RESPONSES))}/models?client_version=${clientVersion}`,
+      url: appendUrlPath(
+        withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_RESPONSES)),
+        `/models?client_version=${clientVersion}`
+      ),
       headers: mergeHeaders(getProviderAppHeaders(provider), getExtraHeaders(provider)),
       responseSchema: CodexModelsResponseSchema,
       abortSignal: signal,
@@ -561,7 +572,7 @@ const ovmsFetcher: ModelFetcher = {
     // host carries so the version below is always the one OVMS actually serves this on.
     const baseUrl = formatApiHost(withoutTrailingApiVersion(getBaseUrl(provider)), true, 'v1')
     const response = await getFromApi({
-      url: `${baseUrl}/config`,
+      url: appendUrlPath(baseUrl, '/config'),
       headers: defaultHeaders(provider),
       responseSchema: OVMSConfigResponseSchema,
       abortSignal: signal
@@ -586,12 +597,12 @@ const ovmsFetcher: ModelFetcher = {
 const comfyuiFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.comfyui),
   fetch: async (provider, signal) => {
-    const baseUrl = withoutTrailingSlash(getBaseUrl(provider))
+    const { url: baseUrl, query } = stripUrlQuery(getBaseUrl(provider))
     // The ComfyUI server takes no credentials, and the stored key belongs to
     // some other provider's host: `defaultHeaders` would hand it to this one.
     const workflows = await listWorkflows(baseUrl, signal, {
       headers: headersWithoutCredentials(provider),
-      fetch: modelListFetch
+      fetch: withBaseQueryParams(modelListFetch, query, baseUrl)
     })
     const { listed, skipped } = partitionListableWorkflows(provider.id, workflows)
     const models = dedup(listed, (workflow) => workflow).map((workflow) =>
@@ -616,7 +627,7 @@ const togetherFetcher: ModelFetcher = {
   fetch: async (provider, signal) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
-      url: `${baseUrl}/models`,
+      url: appendUrlPath(baseUrl, '/models'),
       headers: defaultHeaders(provider),
       responseSchema: TogetherModelsResponseSchema,
       abortSignal: signal
@@ -692,7 +703,7 @@ const newApiFetcher: ModelFetcher = {
   fetch: async (provider, signal) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
-      url: `${baseUrl}/models`,
+      url: appendUrlPath(baseUrl, '/models'),
       headers: defaultHeaders(provider),
       responseSchema: NewApiModelsResponseSchema,
       abortSignal: signal
@@ -717,7 +728,7 @@ const tokenDanceFetcher: ModelFetcher = {
   fetch: async (provider, signal) => {
     const modelsUrl =
       provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
-      `${formatApiHost(getBaseUrl(provider))}/models`
+      appendUrlPath(formatApiHost(getBaseUrl(provider)), '/models')
     const response = await getFromApi({
       url: modelsUrl,
       headers: defaultHeaders(provider),
@@ -839,13 +850,13 @@ const ppioFetcher: ModelFetcher = {
     const headers = defaultHeaders(provider)
     const [chat, embed, reranker] = await Promise.all([
       getFromApi({
-        url: `${baseUrl}/models`,
+        url: appendUrlPath(baseUrl, '/models'),
         headers,
         responseSchema: OpenAIModelsResponseSchema,
         abortSignal: signal
       }),
       getFromApi({
-        url: `${baseUrl}/models?model_type=embedding`,
+        url: appendUrlPath(baseUrl, '/models?model_type=embedding'),
         headers,
         responseSchema: OpenAIModelsResponseSchema,
         abortSignal: signal
@@ -856,7 +867,7 @@ const ppioFetcher: ModelFetcher = {
         })
       ),
       getFromApi({
-        url: `${baseUrl}/models?model_type=reranker`,
+        url: appendUrlPath(baseUrl, '/models?model_type=reranker'),
         headers,
         responseSchema: OpenAIModelsResponseSchema,
         abortSignal: signal
@@ -896,7 +907,7 @@ const aiHubMixFetcher: ModelFetcher = {
   match: (p) => p.id === SystemProviderIds.aihubmix,
   fetch: async (provider, signal) => {
     const response = await getFromApi({
-      url: `${withoutTrailingSlash(getBaseUrl(provider)).replace(/\/v1$/, '')}/api/v1/models`,
+      url: appendUrlPath(replaceUrlPathEnd(withoutTrailingSlash(getBaseUrl(provider)), /\/v1$/), '/api/v1/models'),
       headers: defaultHeaders(provider),
       responseSchema: AIHubMixModelsResponseSchema,
       abortSignal: signal
@@ -959,7 +970,7 @@ const anthropicFetcher: ModelFetcher = {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const apiKey = providerService.getRotatedApiKey(provider.id)
     const response = await getFromApi({
-      url: `${baseUrl}/models?limit=1000`,
+      url: appendUrlPath(baseUrl, '/models?limit=1000'),
       headers: mergeHeaders(
         getProviderAppHeaders(provider),
         { 'x-api-key': apiKey, 'anthropic-version': ANTHROPIC_VERSION },
@@ -981,7 +992,7 @@ const jinaFetcher: ModelFetcher = {
   fetch: async (provider, signal) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
-      url: `${baseUrl}/models`,
+      url: appendUrlPath(baseUrl, '/models'),
       headers: defaultHeaders(provider),
       responseSchema: OpenAIModelsResponseSchema,
       abortSignal: signal
@@ -1007,7 +1018,7 @@ const huggingFaceFetcher: ModelFetcher = {
       return listOpenAICompatibleModels(provider, baseUrl, signal)
     }
     const response = await getFromApi({
-      url: `${baseUrl}/models`,
+      url: appendUrlPath(baseUrl, '/models'),
       headers: defaultHeaders(provider),
       responseSchema: OpenAIModelsResponseSchema,
       abortSignal: signal
@@ -1029,7 +1040,7 @@ const openAIFetcher: ModelFetcher = {
   fetch: async (provider, signal) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
-      url: `${baseUrl}/models`,
+      url: appendUrlPath(baseUrl, '/models'),
       headers: defaultHeaders(provider),
       responseSchema: OpenAIModelsResponseSchema,
       abortSignal: signal
@@ -1084,7 +1095,7 @@ async function listOpenAICompatibleModels(
   signal?: AbortSignal
 ): Promise<ProviderModelListing> {
   const response = await getFromApi({
-    url: `${baseUrl}/models`,
+    url: appendUrlPath(baseUrl, '/models'),
     headers: defaultHeaders(provider),
     responseSchema: OpenAIModelsResponseSchema,
     abortSignal: signal
@@ -1171,7 +1182,7 @@ const commandCodeFetcher: ModelFetcher = {
   fetch: async (provider, signal) => {
     const modelsUrl =
       provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
-      `${formatApiHost(getBaseUrl(provider))}/models`
+      appendUrlPath(formatApiHost(getBaseUrl(provider)), '/models')
     const response = await getFromApi({
       url: modelsUrl,
       headers: defaultHeaders(provider),
@@ -1196,7 +1207,7 @@ const poeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.poe),
   fetch: async (provider, signal) => {
     const response = await getFromApi({
-      url: `${formatApiHost(getBaseUrl(provider))}/models`,
+      url: appendUrlPath(formatApiHost(getBaseUrl(provider)), '/models'),
       headers: defaultHeaders(provider),
       responseSchema: PoeModelsResponseSchema,
       abortSignal: signal
@@ -1232,7 +1243,7 @@ const omlxFetcher: ModelFetcher = {
     // v1, so strip any trailing version segment rather than only /v1.
     const root = withoutTrailingApiVersion(formatApiHost(getBaseUrl(provider), false))
     const response = await getFromApi({
-      url: `${root}/v1/models/status`,
+      url: appendUrlPath(root, '/v1/models/status'),
       headers: defaultHeaders(provider),
       responseSchema: OmlxModelStatusResponseSchema,
       abortSignal: signal
@@ -1312,9 +1323,13 @@ const lmStudioFetcher: ModelFetcher = {
     // Both native and OpenAI-compatible endpoints must resolve from the server root.
     const root = resolveLmStudioServerRoot(getBaseUrl(provider))
     let response: z.infer<typeof LMStudioModelsResponseSchema>
+    // The legacy root resolver can strip an /api/v0 suffix from a query value instead of the path.
+    const serverRoot = root.includes('?')
+      ? withoutTrailingApiVersion(replaceUrlPathEnd(formatApiHost(getBaseUrl(provider), false), /\/api\/v[01]$/))
+      : root
     try {
       response = await getFromApi({
-        url: `${root}/api/v1/models`,
+        url: appendUrlPath(serverRoot, '/api/v1/models'),
         headers: defaultHeaders(provider),
         responseSchema: LMStudioModelsResponseSchema,
         abortSignal: signal
@@ -1326,7 +1341,7 @@ const lmStudioFetcher: ModelFetcher = {
         providerId: provider.id,
         errorType: getErrorType(error)
       })
-      return listOpenAICompatibleModels(provider, formatApiHost(root), signal)
+      return listOpenAICompatibleModels(provider, formatApiHost(serverRoot), signal)
     }
 
     return listing(
@@ -1369,7 +1384,7 @@ export async function probeOllamaModel(
     'Content-Type': 'application/json',
     ...(resolved.value ? { Authorization: `Bearer ${resolved.value}`, 'X-Api-Key': resolved.value } : {})
   })
-  const response = await fetch(`${baseUrl}/show`, {
+  const response = await fetch(appendUrlPath(baseUrl, '/show'), {
     method: 'POST',
     headers,
     body: JSON.stringify({ model: modelApiId ?? '' }),
