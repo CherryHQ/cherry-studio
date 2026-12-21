@@ -2,7 +2,7 @@ import { ChevronRight, Loader2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ResourceIdentityRow } from '@renderer/components/chat/messages/tools/agent'
+import { ResourceIdentityRow } from '@renderer/components/chat/messages/tools/agent/ResourceIdentityRow'
 import { cn } from '@renderer/utils/style'
 import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agentConfigToolOutput'
 

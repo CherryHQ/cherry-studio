@@ -47,11 +47,12 @@ function policy(fallbackModelIds: readonly string[], enabled = true): RetryPolic
 }
 
 /** buildAgentParams stub: returns the fallback model's own plugins + params. */
-function stubBuildAgentParams(modelId: string) {
+function stubBuildAgentParams(modelId: string, endpointType?: string) {
   const plugins = [{ name: `mw-${modelId}` }]
   const repairToolCall = vi.fn()
   const credentialReceipt = { attribution: 'matched' as const, id: 'fallback-key', masked: 'sk-f****back' }
   buildAgentParams.mockResolvedValue({
+    endpointType,
     sdkConfig: { providerId: 'anthropic', providerSettings: {}, modelId },
     credentialReceipt,
     plugins,
@@ -79,6 +80,26 @@ describe('buildFallbackModels', () => {
     resolveLanguageModel.mockImplementation(async (_pid, _settings, modelId) => ({ modelId, _resolved: true }))
   })
 
+  it('skips an Astra video fallback because retry retains the primary tools', async () => {
+    getByProviderId.mockReturnValue(makeProvider({ id: 'openai' }))
+    getByKey.mockReturnValue(makeModel({ apiModelId: 'gpt-6.3-astra', capabilities: [VIDEO] }))
+    stubBuildAgentParams('gpt-6.3-astra')
+    const built = await buildAgentParams()
+    buildAgentParams.mockResolvedValue({
+      ...built,
+      endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      sdkConfig: { ...built.sdkConfig, providerId: 'openai' }
+    })
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'google::gemini',
+      requiredNativeFileSupport: { ...NO_NATIVE_SUPPORT, video: true },
+      retryPolicy: policy(['openai::gpt-6.3-astra'])
+    })
+    expect(await resolve()).toBeNull()
+    expect(resolveLanguageModel).not.toHaveBeenCalled()
+  })
+
   it('returns [] when retry is disabled', () => {
     expect(
       buildFallbackModels({
@@ -87,6 +108,27 @@ describe('buildFallbackModels', () => {
         retryPolicy: policy(['anthropic::claude'], false)
       })
     ).toEqual([])
+  })
+
+  it.each([
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined, true],
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'tool_choice', false],
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'tools', false],
+    [ENDPOINT_TYPE.OPENAI_RESPONSES, undefined, false]
+  ] as const)('checks auto tool choice repair for fallback %s with custom %s', async (endpointType, name, expected) => {
+    getByKey.mockReturnValue(
+      makeModel({
+        apiModelId: 'local',
+        customParameters: name ? [{ name, type: 'string', value: name === 'tools' ? '[]' : 'auto' }] : []
+      })
+    )
+    stubBuildAgentParams('local', endpointType)
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'openai::gpt-4',
+      retryPolicy: policy(['anthropic::local'])
+    })
+    expect((await resolve())?.repairUnsupportedAutoToolChoice).toBe(expected)
   })
 
   it('resolves a fallback with its model, plugins and repair function', async () => {
@@ -109,6 +151,7 @@ describe('buildFallbackModels', () => {
 
     const buildOptions = buildAgentParams.mock.calls[0][0]
     expect(buildOptions.getRepairUsagePlugins()).toEqual([usagePlugin])
+    expect(fallback).toMatchObject({ providerId: 'anthropic', modelId: 'claude-x' })
     expect(fallback?.model).toMatchObject({ modelId: 'claude-x' })
     expect(fallback?.repairToolCall).toBe(repairToolCall)
   })
@@ -271,6 +314,32 @@ describe('buildFallbackModels', () => {
     })
 
     expect(await resolve()).toBeNull()
+  })
+
+  it('skips a saved Decisions fallback and resolves the next chat candidate', async () => {
+    const legacy = 'openrouter::typesafe/jev-1.13'
+    const router = 'openrouter::typesafe/jev-router'
+    getByProviderId.mockReturnValue(makeProvider({ id: 'openrouter' }))
+    getByKey
+      .mockReturnValueOnce(
+        makeModel({
+          id: legacy,
+          providerId: 'openrouter',
+          apiModelId: 'typesafe/jev-1.13',
+          supportsChat: false,
+          isEnabled: false
+        })
+      )
+      .mockReturnValueOnce(makeModel({ id: router, providerId: 'openrouter', apiModelId: 'typesafe/jev-router' }))
+    stubBuildAgentParams('typesafe/jev-router')
+    const [first, next] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'openai::gpt-4',
+      retryPolicy: policy([legacy, router])
+    })
+    expect(await first()).toBeNull()
+    expect(buildAgentParams).not.toHaveBeenCalled()
+    expect(await next()).not.toBeNull()
   })
 
   it('gates a fallback on its provider being enabled', async () => {

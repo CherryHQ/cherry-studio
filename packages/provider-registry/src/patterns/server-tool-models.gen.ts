@@ -641,7 +641,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
   deepseek: {
     'web-search': [
       {
-        ids: ['deepseek-flash', 'deepseek-flash-latest', 'deepseek-v4-pro'],
+        ids: ['deepseek-v4-pro'],
         endpointTypes: ['openai-responses']
       }
     ]
@@ -1331,6 +1331,43 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
           'gemini-pro-latest'
+        ]
+      }
+    ]
+  },
+  zai: {
+    'web-search': [
+      {
+        ids: [
+          'glm-4',
+          'glm-4-1v',
+          'glm-4-5',
+          'glm-4-5-air',
+          'glm-4-5-flash',
+          'glm-4-5v',
+          'glm-4-6',
+          'glm-4-6v',
+          'glm-4-7',
+          'glm-4-7-flash',
+          'glm-4-7-flashx',
+          'glm-4-7-maas',
+          'glm-4-air',
+          'glm-4-airx',
+          'glm-4-flash',
+          'glm-4-flashx',
+          'glm-4-long',
+          'glm-4-plus',
+          'glm-5',
+          'glm-5-1',
+          'glm-5-2',
+          'glm-5-2-fast',
+          'glm-5-3',
+          'glm-5-3-fast',
+          'glm-5-3-flash',
+          'glm-5-3-flashx',
+          'glm-5-4',
+          'glm-5-maas',
+          'glm-5-turbo'
         ]
       }
     ]

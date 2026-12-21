@@ -66,6 +66,8 @@ git commit --signoff -m "Your commit message"
 
 ### 代码评审与合并
 
+如果维护者在评审时发现问题，他们会直接在你的 PR 分支上提交修复。
+
 维护者会尽力在合理时间内帮助你实现用例，并及时提供建设性反馈。如果在评审中遇到阻碍，或 PR 长时间没有得到处理，请在相关 Issue 中留言，或通过[社区](README.md#-community)联系我们。
 
 ### 参与 Test Plan

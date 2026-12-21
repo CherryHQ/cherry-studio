@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import type { Model } from '@shared/data/types/model'
 
 import { ChatConversationControls, ChatModelControl } from '../ChatConversationControls'
@@ -10,11 +11,15 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', () => ({
   CherryCloudModelSelector: ({ trigger }: { trigger: React.ReactNode }) => trigger
 }))
 
+vi.mock('@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost', () => ({
+  openResourceEditDialog: vi.fn()
+}))
+
 const renderControls = (
   props: {
     assistantEmoji?: string
     assistantAvatarSrc?: string
-    onAvatarClick?: () => void
+    iconOnly?: boolean
     showModelControl?: boolean
   } = {}
 ) =>
@@ -50,16 +55,13 @@ describe('ChatConversationControls', () => {
     expect(trigger).not.toHaveTextContent('📧')
   })
 
-  it('shows the uploaded avatar on the button that opens the profile pane', () => {
-    renderControls({
-      assistantEmoji: '📧',
-      assistantAvatarSrc: 'file:///avatars/translator.webp',
-      onAvatarClick: vi.fn()
-    })
+  it.each([false, true])('opens the assistant editor from the avatar with iconOnly=%s', async (iconOnly) => {
+    const user = userEvent.setup()
+    renderControls({ assistantAvatarSrc: 'file:///avatars/translator.webp', iconOnly })
 
-    const profileButton = screen.getByRole('button', { name: /的资料|profile/i })
-    expect(profileButton.querySelector('img')).toHaveAttribute('src', 'file:///avatars/translator.webp')
-    expect(profileButton).not.toHaveTextContent('📧')
+    const trigger = screen.getByRole('button', { name: /Translator/ })
+    await user.click(within(trigger).getByRole('presentation'))
+    expect(openResourceEditDialog).toHaveBeenCalledWith({ kind: 'assistant', id: 'assistant-1' })
   })
 
   it('shows the emoji when the Assistant has no uploaded avatar', () => {

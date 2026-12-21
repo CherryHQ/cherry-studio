@@ -86,6 +86,7 @@ export const isTextToImageModel = (model: Model): boolean =>
   !model.capabilities.includes(MODEL_CAPABILITY.REASONING)
 
 export const isNonChatModel = (model: Model): boolean =>
+  model.supportsChat === false ||
   endpointImpliedCapability(model.endpointTypes?.[0]) != null ||
   isEmbeddingModel(model) ||
   isRerankModel(model) ||
@@ -164,7 +165,7 @@ export const isSupportTopPModel = (model: Model): boolean =>
 export const isTemperatureTopPMutuallyExclusiveModel = (model: Model): boolean => {
   // Claude 4.5 reasoning models require this constraint
   const id = stripClaudeContextMarker(getRawModelId(model))
-  return /claude-(sonnet|opus|haiku)-4(-|.)5(?:-[\w-]+)?$/i.test(getLowerBaseModelName(id, '/'))
+  return /claude-(sonnet|opus|haiku)-4[.-]5(?:[@\-:][\w\-:]+)?$/i.test(getLowerBaseModelName(id, '/'))
 }
 
 /** Check if model has max temperature of 1 */
