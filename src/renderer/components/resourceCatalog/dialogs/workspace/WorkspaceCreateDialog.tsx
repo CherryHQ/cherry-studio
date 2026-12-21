@@ -114,6 +114,7 @@ export function WorkspaceCreateDialog({
 
   const initGitSwitchId = useId()
   const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null)
+  const [visitedSources, setVisitedSources] = useState<ReadonlySet<string>>(() => new Set())
   const [openSeq, setOpenSeq] = useState(0)
   const [activeSourceKey, setActiveSourceKey] = useState<string>(HOST_LOCAL_SOURCE_KEY)
   const [name, setName] = useState('')
@@ -209,6 +210,7 @@ export function WorkspaceCreateDialog({
         emptyDefaultsLoadedForOpenSeqRef.current = null
       }
     } else if (!open && prevOpenRef.current) {
+      setVisitedSources(new Set())
       abortControllerRef.current?.abort()
       abortControllerRef.current = null
       setActiveSourceKey(HOST_LOCAL_SOURCE_KEY)
@@ -503,6 +505,11 @@ export function WorkspaceCreateDialog({
 
         if (controller.signal.aborted || !mountedRef.current) return
 
+        if (preflightResult.status === 'rejected') {
+          setErrorMsg(preflightResult.message)
+          return
+        }
+
         if (preflightResult.status === 'ready') {
           await registerAndFinishWorkspace(preflightResult)
           return
@@ -594,6 +601,10 @@ export function WorkspaceCreateDialog({
           value={activeSourceKey}
           onValueChange={(nextKey) => {
             if (submitting) return
+            // Keep the outgoing plugin mounted without starting sources the user hasn't opened.
+            if (activePluginEntry && !visitedSources.has(activeSourceKey)) {
+              setVisitedSources(new Set(visitedSources).add(activeSourceKey))
+            }
             setActiveSourceKey(nextKey)
             setErrorMsg(null)
           }}
@@ -779,7 +790,12 @@ export function WorkspaceCreateDialog({
               const sourceKey = `${entry.pluginId}:${entry.contribution.id}`
               const Component = entry.contribution.component
               return (
-                <TabsContent key={sourceKey} value={sourceKey} className="m-0">
+                <TabsContent
+                  key={sourceKey}
+                  value={sourceKey}
+                  forceMount={visitedSources.has(sourceKey) ? true : undefined}
+                  hidden={activeSourceKey !== sourceKey}
+                  className="m-0">
                   <ErrorBoundary key={`${sourceKey}:${openSeq}`}>
                     <PluginScopeProvider pluginId={entry.pluginId}>
                       <PluginWorkspaceSourceBridge

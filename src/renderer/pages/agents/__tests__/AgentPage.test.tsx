@@ -77,7 +77,7 @@ const agentPageMocks = vi.hoisted(() => ({
   setClassicLayoutRightPaneOpenOverride: vi.fn(),
   setShowSidebar: vi.fn(),
   closeConversationTabs: vi.fn(),
-  sessionDisplayMode: 'time' as 'time' | 'workdir' | 'agent',
+  sessionDisplayMode: 'time' as 'time' | 'workdir' | 'agent' | 'status',
   sessionPanePosition: 'right' as 'left' | 'right',
   isActiveTab: false,
   showSidebar: false,
@@ -175,7 +175,7 @@ vi.mock('@data/hooks/usePreference', async () => {
           agentPageMocks.showSidebar = Boolean(nextValue)
           agentPageMocks.setShowSidebar(nextValue)
         } else if (key === 'agent.session.display_mode') {
-          agentPageMocks.sessionDisplayMode = nextValue as 'time' | 'workdir' | 'agent'
+          agentPageMocks.sessionDisplayMode = nextValue as 'time' | 'workdir' | 'agent' | 'status'
         } else if (key === 'agent.session.position') {
           agentPageMocks.sessionPanePosition = nextValue as 'left' | 'right'
         }
@@ -186,6 +186,10 @@ vi.mock('@data/hooks/usePreference', async () => {
     }
   }
 })
+
+vi.mock('@renderer/hooks/agent/useAgentSessionStreamStatuses', () => ({
+  useAgentSessionStreamStatuses: () => new Map()
+}))
 
 vi.mock('@renderer/data/hooks/useCache', async () => {
   const React = await import('react')

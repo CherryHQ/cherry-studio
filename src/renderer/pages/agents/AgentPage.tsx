@@ -27,6 +27,7 @@ import { usePersistCache } from '@renderer/data/hooks/useCache'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { resolveTemplate } from '@renderer/data/utils/dataApiPath'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { useAgentSessionStreamStatuses } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { useActiveSession, useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useAgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useCloseConversationTabs, useCurrentTab, useCurrentTabId, useTabs } from '@renderer/hooks/tab'
@@ -40,6 +41,7 @@ import type { ResourceListRevealPayload } from '@renderer/services/resourceListR
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
+import { filterSessionList, hasSessionStatusFilter } from '@renderer/utils/chat/sessionListHelpers'
 import { formatErrorMessage, formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { isEmoji } from '@renderer/utils/naming'
 import { getDefaultRouteTitle } from '@renderer/utils/routeTitle'
@@ -1038,11 +1040,24 @@ const AgentPage = () => {
 
   // Classic layout = entity rail + right session panel; modern layout = one left navigation panel (AgentSidePanel).
   const activeResourceAgentId = visibleSession?.agentId ?? null
+  const [panelFilters] = usePreference('agent.session.panel_hidden_filters')
+  const panelSessions = useMemo(
+    () =>
+      isClassicSessionLayout && sessionListPosition === 'right' && activeResourceAgentId
+        ? agentSessions.filter((session) => session.agentId === activeResourceAgentId)
+        : [],
+    [activeResourceAgentId, agentSessions, isClassicSessionLayout, sessionListPosition]
+  )
+  const panelStatusIds = useMemo(
+    () => (hasSessionStatusFilter(panelFilters) ? panelSessions.map((session) => session.id) : []),
+    [panelFilters, panelSessions]
+  )
+  const panelStatuses = useAgentSessionStreamStatuses(panelStatusIds)
   const sessionResourcePaneCount: ResourcePaneCountButtonProps | undefined =
     isClassicSessionLayout && sessionListPosition === 'right' && activeResourceAgentId
       ? {
           label: t('agent.session.list.title'),
-          count: agentSessions.filter((session) => session.agentId === activeResourceAgentId).length
+          count: filterSessionList(panelSessions, panelFilters, panelStatuses).length
         }
       : undefined
   const setSessionListPosition = useCallback(

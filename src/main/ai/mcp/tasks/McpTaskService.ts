@@ -34,7 +34,7 @@ import {
   type TasksClientExtension
 } from '@main/ai/mcp/extensions/tasks'
 import type { McpToolAudience } from '@main/ai/mcp/mcpAppTool'
-import { getCherryBuiltinTaskStore } from '@main/ai/mcp/servers/cherryBuiltinTools'
+import { getCherryBuiltinTaskStore } from '@main/ai/mcp/servers/builtinTaskStore'
 import { validateStructuredContent } from '@main/ai/mcp/toolResult'
 import { resolveLinkedNotifyChannel } from '@main/ai/runtime/linkedNotifyChannel'
 import { createInFlightWorkTracker } from '@main/core/concurrency/inFlightWork'

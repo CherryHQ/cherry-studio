@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as UIModule from '@cherrystudio/ui'
+import archiveIcon from '@renderer/assets/images/apps/launchpad-archive.svg'
+import phoneRemoteIcon from '@renderer/assets/images/apps/launchpad-phone-remote.svg'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
 import esLocale from '@renderer/i18n/locales/es-es.json'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
@@ -163,6 +165,7 @@ vi.mock('react-i18next', () => ({
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
           'code.title': 'Agents',
+          'deviceConnections.title': 'Phone Remote',
           'launchpad.api_gateway': mocks.gatewayLabel,
           'files.title': 'Files',
           'knowledge.title': 'Knowledge',
@@ -177,6 +180,7 @@ vi.mock('react-i18next', () => ({
           'paintings.title': 'Paintings',
           'title.launchpad': 'Launchpad',
           'translate.title': 'Translate',
+          'settings.data.trash.title': 'Archive',
           'settings.usage.title': mocks.useRealSortable ? esLocale['settings.usage.title'] : 'Usage'
         }[key] ??
         options?.defaultValue ??
@@ -309,21 +313,75 @@ describe('LaunchpadPage', () => {
         expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
       })
 
-      it.each(['Space', 'pointer'])('hides the tooltip during a %s drag without opening the gateway', async (input) => {
+      it.each(['Space', 'Escape'])(
+        'restores the focused tile tooltip after ending a keyboard drag with %s',
+        async (key) => {
+          const { user, button } = await tabToGateway()
+          expect(button).toHaveFocus()
+          expect(screen.getByRole('tooltip')).toHaveTextContent(gateway)
+          await user.keyboard('[Space]')
+          await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
+          await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+          await user.keyboard(`[${key}]`)
+          await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'false'))
+          expect(button).toHaveFocus()
+          expect(await screen.findByRole('tooltip')).toHaveTextContent(gateway)
+          expect(mocks.navigate).not.toHaveBeenCalled()
+
+          if (key === 'Escape') {
+            await user.keyboard('{Escape}')
+            await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+          }
+          await user.tab()
+          expect(button).not.toHaveFocus()
+          await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+          await user.tab({ shift: true })
+          expect(button).toHaveFocus()
+          expect(await screen.findByRole('tooltip')).toHaveTextContent(gateway)
+        }
+      )
+
+      it('restores the tooltip when Escape cancels before the exit animation finishes', async () => {
         const { user, button } = await tabToGateway()
         expect(screen.getByRole('tooltip')).toHaveTextContent(gateway)
-        if (input === 'Space') {
-          await user.keyboard('[Space]')
-        } else {
-          await user.pointer([
-            { target: button, keys: '[MouseLeft>]', coords: { x: 10, y: 10 } },
-            { target: button, coords: { x: 25, y: 10 } }
-          ])
-        }
+        await user.keyboard('[Space]')
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
+        await user.keyboard('{Escape}')
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'false'))
+        expect(button).toHaveFocus()
+        await waitFor(() =>
+          expect(button.closest('[data-slot="tooltip-trigger"]')).toHaveAccessibleDescription(gateway)
+        )
+      })
+
+      it('does not show a tooltip after dropping an untruncated tile', async () => {
+        const { user } = await tabToGateway()
+        await user.tab()
+        const chat = screen.getByRole('button', { name: 'Chat' })
+        expect(chat).toHaveFocus()
+        await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+        await user.keyboard('[Space]')
+        await waitFor(() => expect(chat).toHaveAttribute('aria-grabbed', 'true'))
+        await user.keyboard('[Space]')
+        await waitFor(() => expect(chat).toHaveAttribute('aria-grabbed', 'false'))
+        expect(chat).toHaveFocus()
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      })
+
+      it('keeps the focused tile tooltip hidden during and after a canceled pointer drag', async () => {
+        const { user, button } = await tabToGateway()
+        expect(screen.getByRole('tooltip')).toHaveTextContent(gateway)
+        await user.pointer([
+          { target: button, keys: '[MouseLeft>]', coords: { x: 10, y: 10 } },
+          { target: button, coords: { x: 25, y: 10 } }
+        ])
         await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
         await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
         await user.keyboard('{Escape}')
         await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'false'))
+        expect(button).toHaveFocus()
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
         expect(mocks.navigate).not.toHaveBeenCalled()
       })
     })
@@ -364,6 +422,14 @@ describe('LaunchpadPage', () => {
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
   })
 
+  it('opens phone remote from a tile with its own icon', async () => {
+    render(<LaunchpadPage />)
+    const tile = screen.getByRole('button', { name: 'Phone Remote' })
+    expect(tile.querySelector('img')).toHaveAttribute('src', phoneRemoteIcon)
+    await userEvent.click(tile)
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/phone-remote' })
+  })
+
   it('opens a Launchpad app in a new tab without navigating away from Launchpad', async () => {
     const user = userEvent.setup()
     render(<LaunchpadPage />)
@@ -382,6 +448,28 @@ describe('LaunchpadPage', () => {
 
     expect(screen.getByTestId('menu-launchpad.open-in-new-tab.api_gateway')).toBeDisabled()
     expect(screen.getByTestId('menu-launchpad.open-in-new-window.api_gateway')).toBeEnabled()
+  })
+
+  it('opens Archive from its own tile', async () => {
+    render(<LaunchpadPage />)
+    const tile = screen.getByRole('button', { name: 'Archive' })
+    expect(tile.querySelector('img')).toHaveAttribute('src', archiveIcon)
+    await userEvent.click(tile)
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/archive' })
+  })
+
+  it('pins and removes Archive without changing other shortcuts', async () => {
+    const user = userEvent.setup()
+    const existing = [appFavorite('assistants'), appFavorite('knowledge')]
+    mocks.sidebarFavorites = existing
+    const { rerender } = render(<LaunchpadPage />)
+    await user.click(screen.getByTestId('menu-launchpad.pin-to-sidebar.archive'))
+    const pinned = [...existing, { ...appFavorite('archive'), fallbackLabel: 'Archive' }]
+    expect(mocks.setSidebarFavorites).toHaveBeenCalledWith(pinned)
+    mocks.sidebarFavorites = pinned
+    rerender(<LaunchpadPage />)
+    await user.click(screen.getByTestId('menu-launchpad.unpin-from-sidebar.archive'))
+    expect(mocks.setSidebarFavorites).toHaveBeenLastCalledWith(existing)
   })
 
   it('opens the usage page from its launchpad tile', async () => {

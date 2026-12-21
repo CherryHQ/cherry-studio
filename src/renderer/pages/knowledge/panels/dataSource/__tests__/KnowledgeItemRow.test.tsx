@@ -6,10 +6,14 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import csCz from '@renderer/i18n/locales/cs-cz.json'
+import deDe from '@renderer/i18n/locales/de-de.json'
+import elGr from '@renderer/i18n/locales/el-gr.json'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import ptPt from '@renderer/i18n/locales/pt-pt.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
+import { formatRelativeTime } from '@renderer/utils/time'
 import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 
 import KnowledgeItemRow from '../KnowledgeItemRow'
@@ -27,7 +31,7 @@ vi.mock('@renderer/data/hooks/useCache', () => ({
 }))
 
 vi.mock('@renderer/utils/time', () => ({
-  formatRelativeTime: () => '刚刚'
+  formatRelativeTime: vi.fn(() => '刚刚')
 }))
 
 vi.mock('@renderer/utils/error', () => ({
@@ -36,7 +40,7 @@ vi.mock('@renderer/utils/error', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
-  const { NormalTooltip } = await import('@cherrystudio/ui/components/primitives/tooltip')
+  const { NormalTooltip, Tooltip } = await import('@cherrystudio/ui/components/primitives/tooltip')
 
   return {
     Button: ({
@@ -68,7 +72,8 @@ vi.mock('@cherrystudio/ui', async () => {
         onChange={(event) => onCheckedChange?.(event.target.checked)}
       />
     ),
-    NormalTooltip
+    NormalTooltip,
+    Tooltip
   }
 })
 
@@ -222,12 +227,107 @@ describe('KnowledgeItemRow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(useTranslation).mockReset()
+    vi.mocked(formatRelativeTime).mockReset()
     mockUseQuery.mockReturnValue({
       data: undefined,
       isLoading: false,
       error: undefined
     })
     mockUseSharedCacheValue.mockReturnValue(undefined)
+  })
+
+  it.each([
+    {
+      language: 'de-DE',
+      translation: deDe,
+      item: createNoteItem({ id: 'note' }),
+      type: 'Notizen',
+      time: 'vor 2 Minuten'
+    },
+    {
+      language: 'el-GR',
+      translation: elGr,
+      item: createUrlItem({ id: 'url' }),
+      type: 'Διευθύνσεις URL',
+      time: 'πριν από 2 λεπτά'
+    }
+  ])(
+    'shows full $language values on hover in narrow cells without blocking row clicks',
+    async ({ language, translation, item, type, time }) => {
+      const i18n = createInstance()
+      await i18n.init({ lng: language, keySeparator: false, resources: { [language]: { translation } } })
+      const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+        'react-i18next'
+      )
+      vi.mocked(useTranslation).mockImplementation(() => useRealTranslation(undefined, { i18n }))
+      const realTime = await vi.importActual<{ formatRelativeTime: typeof formatRelativeTime }>('@renderer/utils/time')
+      vi.mocked(formatRelativeTime).mockImplementation(realTime.formatRelativeTime)
+
+      using client = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+      using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+      client.mockImplementation(function (this: Element) {
+        return this.textContent === type ? 41 : 62
+      })
+      scroll.mockImplementation(function (this: Element) {
+        return this.textContent === type ? 43 : 75
+      })
+
+      const user = userEvent.setup()
+      const onClick = vi.fn()
+      render(
+        <KnowledgeItemRow
+          {...defaultHandlers}
+          item={{ ...item, updatedAt: new Date(Date.now() - 120_000).toISOString() }}
+          onClick={onClick}
+        />
+      )
+
+      for (const value of [type, time]) {
+        const cell = screen.getByRole('gridcell', { name: value })
+        await user.hover(cell)
+        expect((await screen.findByRole('tooltip')).textContent).toBe(value)
+        await user.click(cell)
+        await user.unhover(cell)
+        await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+      }
+      expect(onClick).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it('keeps fitting cells silent and reveals even one pixel of overflow after resize', async () => {
+    const observers = new Map<Element, () => void>()
+    using observer = vi.spyOn(window, 'ResizeObserver')
+    observer.mockImplementation(
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          observers.set(target, () => this.callback([], this))
+        }
+        unobserve(target: Element) {
+          observers.delete(target)
+        }
+        disconnect() {}
+      }
+    )
+    using client = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+    using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    client.mockReturnValue(64)
+    scroll.mockReturnValue(64)
+    const user = userEvent.setup()
+    render(<KnowledgeItemRow {...defaultHandlers} item={createNoteItem({ id: 'note' })} />)
+
+    for (const name of ['笔记', '刚刚']) {
+      const cell = screen.getByRole('gridcell', { name })
+      await user.hover(cell)
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      await user.unhover(cell)
+    }
+
+    client.mockReturnValue(63)
+    act(() => observers.forEach((resize) => resize()))
+    await user.hover(screen.getByRole('gridcell', { name: '笔记' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('笔记')
   })
 
   it('renders the file title from the knowledge item path', () => {
@@ -523,6 +623,42 @@ describe('KnowledgeItemRow', () => {
     expect(screen.queryByRole('button', { name: '预览原文' })).not.toBeInTheDocument()
     // Chunks remain reachable as a separate advanced action once the note is indexed.
     expect(screen.getByRole('button', { name: '查看 Chunks' })).toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      language: 'cs-CZ',
+      translation: csCz,
+      status: 'Připraveno',
+      item: createDirectoryItem({ id: 'folder-1', status: 'completed' })
+    },
+    {
+      language: 'en-US',
+      translation: enUs,
+      status: 'Processing',
+      item: createFileItem({ id: 'file-1', status: 'processing' })
+    }
+  ])('keeps $status inside the compact status column', async ({ language, translation, status, item }) => {
+    const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+      'react-i18next'
+    )
+    const i18n = createInstance()
+    await i18n.init({ lng: language, keySeparator: false, resources: { [language]: { translation } } })
+
+    vi.mocked(useTranslation).withImplementation(
+      () => useRealTranslation(undefined, { i18n }),
+      () => {
+        render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
+        const row = screen.getByRole('row')
+        const statusCell = within(row).getByRole('gridcell', { name: status })
+        const label = within(statusCell).getByText(status)
+
+        // A capped badge and ellipsized label keep long status text out of the updated-time column.
+        expect(row).toHaveClass('@max-2xl:grid-cols-[2rem_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.5fr)_2rem]')
+        expect(label.parentElement).toHaveClass('@max-2xl:max-w-full')
+        expect(label).toHaveClass('@max-2xl:truncate')
+      }
+    )
   })
 
   it('renders the reading status label for in-flight items', () => {

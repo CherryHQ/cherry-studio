@@ -106,6 +106,8 @@ export interface AgentOptions {
 
 // ── Params ──────────────────────────────────────────────────────────
 
+type ModelErrorContext = { providerId: string; modelId: string }
+
 export interface AgentLoopParams<T extends AppProviderKey = AppProviderKey> {
   contextOwner?: ContextOwner
   endpointType?: EndpointType
@@ -113,7 +115,7 @@ export interface AgentLoopParams<T extends AppProviderKey = AppProviderKey> {
   providerSettings: AppProviderSettingsMap[T]
   modelId: string
   /** App provider/model identifiers attached to normalized stream errors. */
-  errorContext?: { providerId: string; modelId: string }
+  errorContext?: ModelErrorContext | (() => ModelErrorContext)
   /** Stable id for the first assistant UIMessage emitted by this execution. */
   messageId?: string
   plugins?: AiPlugin[]

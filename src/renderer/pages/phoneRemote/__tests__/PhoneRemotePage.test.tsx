@@ -1,0 +1,64 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import enUS from '@renderer/i18n/locales/en-us.json'
+
+import PhoneRemotePage from '../PhoneRemotePage'
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => await importOriginal())
+vi.mock('@renderer/hooks/useApiGateway', () => ({
+  useApiGateway: () => ({
+    apiGatewayConfig: { enabled: false, host: '127.0.0.1', port: 23333, apiKey: '' },
+    apiGatewayRunning: false,
+    apiGatewayLoading: false,
+    startApiGateway: vi.fn()
+  })
+}))
+vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }) }))
+vi.mock('@renderer/hooks/useCherryCloudReceipt', () => ({
+  useCherryCloudReceipt: () => ({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
+}))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn(async () => undefined) }, useIpcOn: vi.fn() }))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => (enUS as Record<string, string>)[key] ?? key })
+}))
+
+describe('PhoneRemotePage', () => {
+  beforeEach(() => {
+    MockUseCacheUtils.resetMocks()
+    MockUseDataApiUtils.resetMocks()
+    MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [])
+  })
+
+  it('opens the shared panel under the Phone Remote title and advances the shared onboarding step', async () => {
+    MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'download')
+    const { container } = render(<PhoneRemotePage />)
+
+    expect(container.querySelector('[data-ui~="phone-remote.view"]')).toBeInTheDocument()
+    expect(screen.getByText(enUS['deviceConnections.title'])).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] }))
+    expect(MockUseCacheUtils.getPersistCacheValue('settings.device_connections.step')).toBe('connect')
+  })
+
+  it('starts the pairing step at the top after scrolling down to continue', async () => {
+    MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'download')
+    const { rerender } = render(<PhoneRemotePage />)
+
+    const continueButton = screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] })
+    const viewport = continueButton.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    assert(viewport, 'The download button is in a scroll viewport')
+    // jsdom has no layout. Seed the scroll offset measured at 800 × 540 and 150% zoom in #29410.
+    viewport.scrollTop = 411.33
+
+    await userEvent.click(continueButton)
+    // The persistent cache mock exposes writes on the next render.
+    rerender(<PhoneRemotePage />)
+
+    expect(screen.getByRole('heading', { name: enUS['deviceConnections.pairing.title'] })).toBeInTheDocument()
+    const method = screen.getByRole('combobox', { name: enUS['deviceConnections.relay.method'] })
+    expect(method.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')?.scrollTop).toBe(0)
+  })
+})

@@ -99,6 +99,15 @@ describe('scheduled task conversation', () => {
     expect(within(status).getByRole('img', { name: i18next.t('message.tools.status.done') })).toBeVisible()
   })
 
+  it('uses the readable dark-theme foreground for the queued label', () => {
+    render(<TaskConversationStatus bindings={[queued]} />)
+    // The tertiary foreground falls below 4.5:1 on a selected dark conversation row (#28976).
+    expect(screen.getByText(i18next.t('scheduledTasks.conversation.queued'))).toHaveClass(
+      'text-foreground-tertiary',
+      'dark:text-foreground'
+    )
+  })
+
   it('prioritizes running over queued and queued over the next scheduled run', () => {
     const { rerender } = render(<TaskConversationStatus bindings={[queued, running]} />)
     const status = screen.getByTestId('scheduled-task-conversation-status')
@@ -134,6 +143,7 @@ describe('scheduled task conversation', () => {
       consecutiveAutoFires: 0,
       status: 'active',
       lastError: null,
+      lastErrorCode: null,
       lastFiredAt: null,
       createdAt: NOW,
       updatedAt: NOW

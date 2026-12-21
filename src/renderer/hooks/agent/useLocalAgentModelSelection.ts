@@ -76,12 +76,12 @@ export function useLocalAgentModelSelection(
   })
   const providerById = new Map(providers.map((provider) => [provider.id, provider]))
   const gatewayProviders = getGatewayProviderIds(providers)
-  const { isModelEntitled } = useCherryCloudModelAvailability(
+  const { isModelGatewayAvailable } = useCherryCloudModelAvailability(
     supportsGateway && [...gatewayProviders].some(isManagedCherryCloudModel)
   )
   const gatewayModels =
     gatewayAtLaunch || (gateway && managedDeepSeekHarness)
-      ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelEntitled(model))
+      ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelGatewayAvailable(model))
       : []
   const gatewayModelId = isDeepSeekHarness
     ? dshSessionAddress

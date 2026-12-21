@@ -1,10 +1,11 @@
-import { ArrowDownUp, ChevronsDownUp, ChevronsUpDown, Group, MoreHorizontal } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { ArrowDownUp, ChevronsDownUp, ChevronsUpDown, Eye, Group, MoreHorizontal } from 'lucide-react'
+import { Fragment, type ReactNode } from 'react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuPortal,
@@ -40,6 +41,27 @@ type ConversationListSectionToggle = {
   ids: readonly string[]
 }
 
+export type ConversationListShowOption = {
+  id: string
+  label: string
+  checked: boolean
+  icon?: ReactNode
+  suppressedByGroup?: boolean
+  suppressedLabel?: string
+  onToggle: (checked: boolean) => void
+}
+
+export type ConversationListShowSection = {
+  id: string
+  options: readonly ConversationListShowOption[]
+}
+
+export type ConversationListShowMenu = {
+  label: string
+  summary?: string
+  sections: readonly ConversationListShowSection[]
+}
+
 type ConversationListOptionsMenuProps<TMode extends string> = {
   createGroupAction?: ConversationListMenuAction
   historyAction?: ConversationListMenuAction
@@ -48,6 +70,8 @@ type ConversationListOptionsMenuProps<TMode extends string> = {
   onChange: (mode: TMode) => void
   options: readonly ConversationListOption<TMode>[]
   sectionToggle?: ConversationListSectionToggle
+  filterMenu?: ReactNode
+  showMenu?: ConversationListShowMenu
   title: string
   sort: ConversationListSort
   onSortChange: (sort: ConversationListSort) => void
@@ -69,6 +93,8 @@ export function ConversationListOptionsMenu<TMode extends string>({
   onChange,
   options,
   sectionToggle,
+  filterMenu,
+  showMenu,
   title,
   sort,
   onSortChange
@@ -77,6 +103,7 @@ export function ConversationListOptionsMenu<TMode extends string>({
   const [open, setOpen] = useState(false)
   const [skipExitAnimation, setSkipExitAnimation] = useState(false)
   const selectedOption = options.find((option) => option.value === mode)
+  const showSections = showMenu?.sections.filter((section) => section.options.length > 0) ?? []
   const runAfterMenuClose = (action: () => void) => {
     setOpen(false)
     window.setTimeout(action, 0)
@@ -182,6 +209,40 @@ export function ConversationListOptionsMenu<TMode extends string>({
             </DropdownMenuSubContent>
           </DropdownMenuPortal>
         </DropdownMenuSub>
+        {filterMenu}
+        {showMenu && showSections.length > 0 && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Eye size={16} />
+              <span className="flex-1">{showMenu.label}</span>
+              {showMenu.summary && (
+                <span className="text-muted-foreground text-xs tabular-nums">{showMenu.summary}</span>
+              )}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuSubContent>
+                {showSections.map((section, sectionIndex) => (
+                  <Fragment key={section.id}>
+                    {sectionIndex > 0 && <DropdownMenuSeparator />}
+                    {section.options.map((option) => (
+                      <DropdownMenuCheckboxItem
+                        key={option.id}
+                        checked={option.checked}
+                        onCheckedChange={(checked) => option.onToggle(checked === true)}
+                        onSelect={(event) => event.preventDefault()}>
+                        {option.icon}
+                        <span className="flex-1">{option.label}</span>
+                        {option.suppressedByGroup && option.suppressedLabel && (
+                          <span className="ml-2 text-muted-foreground text-xs">{option.suppressedLabel}</span>
+                        )}
+                      </DropdownMenuCheckboxItem>
+                    ))}
+                  </Fragment>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuPortal>
+          </DropdownMenuSub>
+        )}
         {sectionToggle && sectionToggle.ids.length > 0 && (
           <DropdownMenuItem asChild>
             <ResourceList.SectionToggleMenuItem

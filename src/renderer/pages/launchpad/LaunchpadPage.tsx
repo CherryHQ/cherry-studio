@@ -9,6 +9,7 @@ import { Button, ScrollArea, Sortable, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import agentsIcon from '@renderer/assets/images/apps/launchpad-agents.svg'
 import apiGatewayIcon from '@renderer/assets/images/apps/launchpad-api-gateway.svg'
+import archiveIcon from '@renderer/assets/images/apps/launchpad-archive.svg'
 import assistantsIcon from '@renderer/assets/images/apps/launchpad-assistants.svg'
 import codeToolsIcon from '@renderer/assets/images/apps/launchpad-code-tools.svg'
 import filesIcon from '@renderer/assets/images/apps/launchpad-files.svg'
@@ -17,6 +18,7 @@ import marketplaceIcon from '@renderer/assets/images/apps/launchpad-marketplace.
 import miniAppIcon from '@renderer/assets/images/apps/launchpad-mini-app.svg'
 import notesIcon from '@renderer/assets/images/apps/launchpad-notes.svg'
 import paintingsIcon from '@renderer/assets/images/apps/launchpad-paintings.svg'
+import phoneRemoteIcon from '@renderer/assets/images/apps/launchpad-phone-remote.svg'
 import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled-tasks.svg'
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
 import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
@@ -69,7 +71,9 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
   code_tools: codeToolsIcon,
   notes: notesIcon,
   api_gateway: apiGatewayIcon,
-  usage: usageIcon
+  phone_remote: phoneRemoteIcon,
+  usage: usageIcon,
+  archive: archiveIcon
 }
 
 function useLabelOverflow(text: string) {
@@ -111,22 +115,72 @@ function LaunchpadTile({
 }) {
   const { labelRef, isOverflowing, remeasure } = useLabelOverflow(text)
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
+  const [restoredTooltipOpen, setRestoredTooltipOpen] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const wasSuppressedRef = useRef(Boolean(suppressTooltip))
+  const lastInputPointerRef = useRef(false)
+  const setButtonRef = useCallback(
+    (button: HTMLButtonElement | null) => {
+      buttonRef.current = button
+      dragHandleRef?.(button)
+    },
+    [dragHandleRef]
+  )
   const canShowTooltip = isOverflowing && !suppressTooltip && !contextMenuOpen
+
+  // Dropping or canceling keeps focus on the handle, so Radix receives no new focus event.
+  useEffect(() => {
+    const wasSuppressed = wasSuppressedRef.current
+    wasSuppressedRef.current = Boolean(suppressTooltip)
+    if (!canShowTooltip) {
+      setRestoredTooltipOpen(false)
+    } else if (wasSuppressed && !lastInputPointerRef.current) {
+      const button = buttonRef.current
+      if (button && document.activeElement === button && button.matches(':focus-visible')) {
+        setRestoredTooltipOpen(true)
+      }
+    }
+  }, [canShowTooltip, suppressTooltip])
+
+  // Activity can hide the page without blurring the handle.
+  useEffect(() => {
+    if (!restoredTooltipOpen) return
+    return () => setRestoredTooltipOpen(false)
+  }, [restoredTooltipOpen])
 
   // Toggling isDisabled would remount the button and interrupt focus, menus or dragging.
   return (
-    <Tooltip content={text} placement="top" delay={300} fullWidthTrigger isOpen={canShowTooltip ? undefined : false}>
+    <Tooltip
+      content={text}
+      placement="top"
+      delay={300}
+      fullWidthTrigger
+      isOpen={canShowTooltip ? restoredTooltipOpen || undefined : false}
+      onOpenChange={(open) => {
+        if (!open) setRestoredTooltipOpen(false)
+      }}>
       <CommandContextMenu
         location="resource.context"
         target={{ resourceId }}
         contributions={menuItems}
         onOpenChange={setContextMenuOpen}>
         <button
-          ref={dragHandleRef}
+          ref={setButtonRef}
           type="button"
           data-dnd-row-control={draggable ? '' : undefined}
           onPointerEnter={remeasure}
+          onPointerDown={() => {
+            lastInputPointerRef.current = true
+          }}
+          onKeyDownCapture={(event) => {
+            // The drag sensor stops Space before it can bubble to React.
+            if (!suppressTooltip && event.code === 'Space') lastInputPointerRef.current = false
+          }}
           onFocus={remeasure}
+          onBlur={() => {
+            lastInputPointerRef.current = false
+            setRestoredTooltipOpen(false)
+          }}
           onClick={onClick}
           className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-2xl px-1 py-2 text-center outline-none motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105 motion-safe:active:scale-95">
           <span className="relative flex size-14 items-center justify-center">

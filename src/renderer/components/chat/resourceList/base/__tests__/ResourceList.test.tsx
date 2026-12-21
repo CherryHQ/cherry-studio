@@ -2622,4 +2622,41 @@ describe('ResourceList', () => {
     expect(unpinButton).toHaveClass('aria-pressed:opacity-100')
     expect(unpinButton).toHaveClass('aria-pressed:pointer-events-auto')
   })
+
+  it.each([false, true])(
+    'keeps the scroll area below the header without a background fade overlay (draggable=%s)',
+    (draggable) => {
+      const Provider = ResourceList.Provider<TestItem>
+
+      render(
+        <Provider items={[ITEMS[0]]}>
+          <ResourceList.Frame>
+            <ResourceList.Header data-testid="resource-list-header">
+              <ResourceList.HeaderItem label="Add Agent" />
+            </ResourceList.Header>
+            <ResourceList.Body<TestItem>
+              draggable={draggable}
+              renderItem={(item) => (
+                <ResourceList.Item item={item}>
+                  <ResourceList.ItemTitle>{item.name}</ResourceList.ItemTitle>
+                </ResourceList.Item>
+              )}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      )
+
+      const header = screen.getByTestId('resource-list-header')
+      expect(header.className).not.toContain('--list-overlap')
+
+      const listbox = screen.getByRole('listbox')
+      expect(listbox).toHaveClass('resource-list-top-fade')
+      expect(listbox.className).not.toContain('--list-overlap')
+      expect(listbox.querySelector('.from-background')).toBeNull()
+
+      const scrollArea = listbox.closest('[data-slot="scroll-area"]')
+      expect(scrollArea).not.toBeNull()
+      expect(scrollArea?.className).not.toContain('--list-overlap')
+    }
+  )
 })

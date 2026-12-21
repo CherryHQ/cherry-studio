@@ -216,7 +216,7 @@ test('replayed session_create names the target Agent and preserves same-Agent co
           if (original.status !== 200) throw new Error(`Message read failed: ${original.status}`)
           const message = original.data as { role: string; data: Record<string, unknown> }
           if (message.role !== 'assistant') throw new Error('Replay requires an assistant message')
-          const metadata = { type: 'mcp', name: 'session_create', serverId: 'cherry-tools', serverName: 'cherry-tools' }
+          const metadata = { type: 'mcp', name: 'session_create', serverId: 'workspace', serverName: 'workspace' }
           return window.api.dataApi.request({
             id: `${messageId}-replay`,
             method: 'PATCH',
@@ -228,7 +228,7 @@ test('replayed session_create names the target Agent and preserves same-Agent co
                   {
                     type: 'dynamic-tool',
                     toolCallId: 'session-create-1',
-                    toolName: 'mcp__cherry-tools__session_create',
+                    toolName: 'mcp__workspace__session_create',
                     providerExecuted: true,
                     state: 'output-available',
                     input: { title: sessionTitle, message: 'Audit the UDP listener and DNS resolver path.' },

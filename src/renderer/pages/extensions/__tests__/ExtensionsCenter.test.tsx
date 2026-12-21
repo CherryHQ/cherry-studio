@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
-import { resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
+import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
 const mocks = vi.hoisted(() => ({
   fileSelect: vi.fn(),
@@ -277,6 +277,33 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
       to: '/app/marketplace/skills/$skillId',
       params: { skillId: 'skill-1' }
     })
+  })
+
+  it('keeps a manifest skill plugin-managed before and after refreshing a system-shaped plugin ID', async () => {
+    const id = 'skill-system-mcv-plugin-deadbeef'
+    const skill = { source: 'plugin' as const, sourcePluginId: id, namespace: id, sourceUrl: null }
+    mocks.pluginsCatalog = [
+      {
+        ...mocks.pluginsCatalog[0],
+        id,
+        manifestSource: '.claude-plugin/plugin.json',
+        skills: [{ id: 'weather', name: 'Weather', relativeDir: 'skills/weather' }]
+      }
+    ]
+    const { result } = renderHook(() => useExtensionsContext(), { wrapper: ExtensionsProvider })
+    const checkOwnership = () => {
+      const context = {
+        truePluginIds: result.current.truePluginIds,
+        standaloneWrapperIds: result.current.standaloneSkillWrapperIds,
+        localStandaloneWrapperIds: result.current.localStandaloneSkillWrapperIds
+      }
+      expect(isPluginManagedSkill(skill, context)).toBe(true)
+      expect(resolveEffectiveSkillSource(skill, context)).toBe('plugin')
+    }
+    await waitFor(() => expect(result.current.truePluginIds.has(id)).toBe(true))
+    checkOwnership()
+    await act(() => result.current.refreshPluginsCatalog())
+    checkOwnership()
   })
 
   it('updates local skill origin when a catalog refresh reveals a full plugin', async () => {
@@ -551,7 +578,11 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
       const dialog = screen.getByTestId('install-extension-dialog')
       expect(dialog).toHaveAccessibleName('Skills')
       expect(dialog).toHaveAccessibleDescription(/does not contain any skills.*SKILL.md/i)
-      expect(within(dialog).getByRole('alert')).toHaveTextContent(/does not contain any skills/i)
+      const viewport = dialog.querySelector('[data-slot="scroll-area-viewport"]')
+      expect(viewport).toContainElement(within(dialog).getByRole('heading', { name: 'Skills' }))
+      const alert = within(dialog).getByRole('alert')
+      expect(viewport).toContainElement(alert)
+      expect(alert).toHaveTextContent(/does not contain any skills/i)
       expect(within(dialog).queryByText('Review Plugin')).not.toBeInTheDocument()
       expect(
         within(dialog).queryByText(/components this plugin package will add before installing/i)
@@ -573,6 +604,52 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'no-skills' })
     }
   )
+
+  it('scrolls the skill review together and keeps compact actions outside the viewport', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const item = {
+      ...mocks.pluginsCatalog[0],
+      manifestSource: 'SKILL.md',
+      display: { displayName: 'Pocket', shortDescription: 'Summarize notes' },
+      skills: [{ ...previewSkill, name: 'pocket' }],
+      mcpServers: []
+    }
+    mocks.ipcRequest.mockResolvedValueOnce({ ...item, previewId: 'pocket' }).mockResolvedValueOnce(item)
+    render(
+      <InstallExtensionDialog
+        open
+        scope="skill"
+        initialTab="local_dir"
+        initialTarget="/skills/pocket"
+        onOpenChange={onOpenChange}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    const title = await screen.findByRole('heading', { name: 'Review skill' })
+    const dialog = screen.getByTestId('install-extension-dialog')
+    expect(dialog).toHaveClass('flex', 'flex-col', 'max-h-[calc(100dvh-2rem)]')
+    const viewport = dialog.querySelector('[data-slot="scroll-area-viewport"]')
+    expect(viewport).toContainElement(title)
+    expect(viewport).toContainElement(screen.getByText('Review this skill before installing it.'))
+    expect(viewport).toContainElement(screen.getByText('Pocket'))
+    expect(viewport).toContainElement(screen.getByText('Summarize notes'))
+    expect(viewport?.closest('[data-slot="scroll-area"]')).toHaveClass('min-h-0', 'mr-7')
+
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]')
+    expect(footer?.parentElement).toBe(dialog)
+    expect(footer).toHaveClass('[&>button:not([aria-label])]:min-w-0', 'sm:[&>button:not([aria-label])]:min-w-16')
+    const install = screen.getByRole('button', { name: 'Install' })
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Back' }))
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Cancel' }))
+    expect(footer).toContainElement(install)
+    await user.click(install)
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.confirm', {
+      previewId: 'pocket',
+      requireSkills: true
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
 
   it.each([
     { scope: 'skill', skills: [previewSkill], mcpServers: [] },
@@ -603,6 +680,59 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
       'plugin.install.confirm',
       scope === 'skill' ? { previewId: 'tools', requireSkills: true } : { previewId: 'tools' }
     )
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('lets the skill registries button wrap in narrow install windows and opens the registries', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onOpenSkillRegistries = vi.fn()
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onOpenSkillRegistries={onOpenSkillRegistries} />)
+
+    const button = screen.getByRole('button', { name: 'Browse skill registries' })
+    // #29423: jsdom cannot measure clipping at 200% zoom. Verify pixel bounds in Electron via CDP.
+    expect(button.closest('[data-slot="scroll-area-viewport"]')).not.toBeNull()
+    expect(button).toHaveClass('whitespace-normal', 'max-w-full', 'min-w-0', 'h-auto', 'min-h-8')
+    expect(button).not.toHaveClass('whitespace-nowrap')
+    expect(within(button).getByText('Browse skill registries')).toHaveClass('min-w-0')
+
+    await user.click(button)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(onOpenSkillRegistries).toHaveBeenCalledOnce()
+  })
+
+  it('keeps Cancel and Preview outside the scrollable batch diagnostics for mcp.json', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onHandoffMcpJson = vi.fn()
+    const aliases = Array.from({ length: 60 }, (_, index) => `kling-${index + 1}`)
+    const mcpServers = Object.fromEntries(aliases.map((alias) => [alias, { name: '@cherry/kling', type: 'inMemory' }]))
+    mocks.ipcRequest.mockResolvedValueOnce(JSON.stringify({ mcpServers }))
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />)
+    const dialog = screen.getByTestId('install-extension-dialog')
+    await user.click(screen.getByRole('tab', { name: 'Archive / JSON' }))
+    await user.type(screen.getByRole('textbox', { name: i18next.t('extensions.install.source_file') }), '/tmp/mcp.json')
+    const preview = screen.getByRole('button', { name: 'Preview' })
+    await user.click(preview)
+
+    const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
+    const diagnostics = error.textContent.split('\n')
+    // Semantically invalid but parseable JSON reports only the per-server diagnostics, without format guidance.
+    expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+    expect(diagnostics.map((line) => line.split(':')[0])).toEqual(aliases.map((alias) => `mcpServers.${alias}`))
+    expect(onHandoffMcpJson).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+
+    // jsdom cannot measure clipping, so check the viewport bound and scroll boundary.
+    expect(dialog).toHaveClass('flex', 'flex-col', 'max-h-[calc(100dvh-2rem)]')
+    expect(error.closest('[data-slot="scroll-area-viewport"]')).not.toBeNull()
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]')
+    expect(footer?.parentElement).toBe(dialog)
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    expect(footer).toContainElement(cancel)
+    expect(footer).toContainElement(preview)
+    expect(preview).toBeEnabled()
+    await user.click(cancel)
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
@@ -643,7 +773,7 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     }
 
     it.each([{ type: 'inMemory' }, { type: 'inMemory', name: '@cherry/kling' }])(
-      'shows the Kling transport diagnostic for %j',
+      'shows the Kling transport diagnostic without JSON format guidance for %j',
       async (server) => {
         const { onOpenChange, onHandoffMcpJson } = await importFile(
           JSON.stringify({ mcpServers: { '@cherry/kling': server } })
@@ -653,11 +783,20 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
         )
         expect(error).toBeVisible()
         expect(error).toHaveTextContent('mcpServers.@cherry/kling')
-        expect(error).toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+        expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
         expect(onHandoffMcpJson).not.toHaveBeenCalled()
         expect(onOpenChange).not.toHaveBeenCalledWith(false)
       }
     )
+
+    it('shows a configuration diagnostic for a JSON null value', async () => {
+      const { onOpenChange, onHandoffMcpJson } = await importFile('null')
+      const error = await screen.findByText(/expected object, received null/i)
+      expect(error).toBeVisible()
+      expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+      expect(onHandoffMcpJson).not.toHaveBeenCalled()
+      expect(onOpenChange).not.toHaveBeenCalledWith(false)
+    })
 
     it('shows only the JSON format error for malformed input', async () => {
       const { onOpenChange, onHandoffMcpJson } = await importFile('{invalid')

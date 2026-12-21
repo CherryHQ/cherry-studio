@@ -3,7 +3,12 @@ import path from 'node:path'
 import type { BundleFile, ModelBundle } from '../catalog/types'
 import { applyDerivation } from './derivations'
 import { fetchTextVerified, streamToFileVerified, withMirrorFallback, writeFileAtomic } from './downloadEngine'
-import { type ModelSourceId, orderDownloadUrls, resolveModelFileUrl } from './modelSource'
+import {
+  type DownloadSourcePreference,
+  type ModelSourceId,
+  orderDownloadUrls,
+  resolveModelFileUrl
+} from './modelSource'
 
 /**
  * Fetching a bundle: one mirror decision for the whole run, one weighted progress bar
@@ -23,8 +28,7 @@ export interface BundleDownloadOptions {
  * Download `files` (a subset of `bundle`'s, normally the ones missing from disk) into
  * `installDir`.
  *
- * The source order is fixed for the run, so files cannot disagree about which mirror to
- * try first.
+ * Keep the last verified region first for regional URL pairs within this run.
  */
 export async function downloadBundleFiles(
   bundle: ModelBundle,
@@ -34,10 +38,11 @@ export async function downloadBundleFiles(
   const { sourceOrder, signal, installDir, onProgress } = options
   const totalWeight = files.reduce((sum, file) => sum + file.weight, 0)
   let doneWeight = 0
+  let region: DownloadSourcePreference = sourceOrder[0] === 'modelscope' ? 'china-first' : 'global-first'
 
   for (const file of files) {
     const urls = file.urls
-      ? orderDownloadUrls(file.urls, sourceOrder[0] === 'modelscope' ? 'china-first' : 'global-first')
+      ? orderDownloadUrls(file.urls, region)
       : file.sources
         ? sourceOrder.flatMap((id) =>
             file.sources
@@ -45,11 +50,14 @@ export async function downloadBundleFiles(
               .map((source) => resolveModelFileUrl(id, source.repo, source.remoteFile, source.revision))
           )
         : sourceOrder.map((id) => resolveModelFileUrl(id, file.repo, file.remoteFile))
-    await withMirrorFallback(urls, signal, `${bundle.id}/${file.key}`, (url) =>
-      writeBundleFile(file, url, path.join(installDir, file.relPath), signal, (fraction) =>
+    await withMirrorFallback(urls, signal, `${bundle.id}/${file.key}`, async (url) => {
+      await writeBundleFile(file, url, path.join(installDir, file.relPath), signal, (fraction) =>
         onProgress?.((doneWeight + file.weight * fraction) / totalWeight)
       )
-    )
+      if (file.urls && 'china' in file.urls) {
+        region = url === file.urls.china ? 'china-first' : 'global-first'
+      }
+    })
     doneWeight += file.weight
     onProgress?.(doneWeight / totalWeight)
   }

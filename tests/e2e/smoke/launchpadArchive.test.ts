@@ -1,0 +1,130 @@
+import type { Page } from '@playwright/test'
+
+import uiLocale from '../../../src/renderer/i18n/locales/en-us.json'
+import { ThemeMode } from '../../../src/shared/data/preference/preferenceTypes'
+import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
+import { expect, test } from './fixtures/electron.fixture'
+import { uiLocator } from './utils/uiLocator'
+
+const archive = uiLocale['settings.data.trash.title']
+const tile = (page: Page, name = archive) =>
+  uiLocator(page, 'app.content').locator('button[data-dnd-row-control]:visible').filter({ hasText: name })
+const shortcuts = (page: Page) => page.evaluate(() => window.api.preference.get('ui.sidebar_shortcut'))
+
+async function openLaunchpad(page: Page) {
+  await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/app/launchpad' }))
+  await expect(tile(page)).toBeVisible()
+}
+
+async function changePin(page: Page, name: string, pin: boolean) {
+  await tile(page, name).click({ button: 'right' })
+  await page
+    .getByRole('menuitem', {
+      name: uiLocale[pin ? 'launchpad.pin_to_sidebar' : 'launchpad.unpin_from_sidebar'],
+      exact: true
+    })
+    .click()
+}
+
+async function reload(page: Page) {
+  await page.reload()
+  await expect(uiLocator(page, 'app.content').first()).toBeVisible({ timeout: 60000 })
+}
+
+test.beforeEach(async ({ mainWindow: page }) => {
+  await page.waitForFunction(() => Boolean(window.api?.preference))
+  await page.evaluate(async (version) => {
+    await window.api.preference.setMultiple({
+      'app.language': 'en-US',
+      'app.onboarding.provider_setup.status': 'skipped',
+      'app.privacy.policy_version': version
+    })
+  }, LATEST_PRIVACY_POLICY_VERSION)
+  await reload(page)
+})
+
+test('Archive stays optional and retains its sidebar position across reload and other pins', async ({
+  mainWindow: page
+}, info) => {
+  const sidebar = uiLocator(page, 'app.sidebar')
+  const entry = sidebar.getByLabel(archive, { exact: true })
+  await expect(sidebar).toBeVisible()
+  await expect(entry).toHaveCount(0)
+  const initial = await shortcuts(page)
+  await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/settings/archive' }))
+  await expect(uiLocator(page, 'settings.content').getByText(uiLocale['settings.data.trash.description'])).toBeVisible()
+  await page.screenshot({ path: info.outputPath('settings.png') })
+  await openLaunchpad(page)
+  await changePin(page, archive, true)
+  await expect(entry).toBeVisible()
+  await expect.poll(async () => (await shortcuts(page)).length).toBe(initial.length + 1)
+  const pinned = await shortcuts(page)
+  await reload(page)
+  await expect(entry).toBeVisible()
+  await openLaunchpad(page)
+  const usage = uiLocale['settings.usage.title']
+  await changePin(page, usage, true)
+  await expect(sidebar.getByLabel(usage, { exact: true })).toBeVisible()
+  await changePin(page, usage, false)
+  await expect.poll(() => shortcuts(page)).toEqual(pinned)
+  await entry.click()
+  await expect(entry).toHaveAttribute('aria-current', 'page')
+  await expect(entry.locator('svg[fill-rule="evenodd"]')).toBeVisible()
+  const tab = uiLocator(page, 'app.tab-bar').locator('[data-active="true"]').filter({ hasText: archive })
+  await expect(tab.locator('svg.lucide-archive')).toBeVisible()
+  const filters = page.getByLabel(uiLocale['settings.data.trash.filter.label'], { exact: true })
+  for (const domain of ['all', 'assistants', 'agents', 'topics', 'sessions', 'paintings', 'files'] as const) {
+    const label = domain === 'all' ? uiLocale['common.all'] : uiLocale[`settings.data.trash.domain.${domain}`]
+    await expect(filters.getByText(label, { exact: true })).toBeVisible()
+  }
+  await page.screenshot({ path: info.outputPath('pinned.png') })
+  await entry.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: uiLocale['launchpad.unpin_from_sidebar'], exact: true }).click()
+  await expect(entry).toHaveCount(0)
+  await expect.poll(() => shortcuts(page)).toEqual(initial)
+  await openLaunchpad(page)
+  await page.screenshot({ path: info.outputPath('unpinned.png') })
+})
+
+test('Archive opens from Launchpad in both themes and restores an archived assistant', async ({
+  mainWindow: page
+}, info) => {
+  const name = 'Archive smoke assistant'
+  await page.evaluate(async (name) => {
+    const created = await window.api.dataApi.request({
+      id: crypto.randomUUID(),
+      method: 'POST',
+      path: '/assistants',
+      body: { name }
+    })
+    if (created.error) throw new Error(created.error.message)
+    const { id } = created.data as { id: string }
+    await window.api.ipcApi.request('trash.assistant.archive', { assistantId: id, deleteTopics: false })
+  }, name)
+  for (const theme of [ThemeMode.light, ThemeMode.dark]) {
+    await page.evaluate((theme) => window.api.preference.set('ui.theme_mode', theme), theme)
+    await reload(page)
+    await openLaunchpad(page)
+    await expect(page.locator('body')).toHaveClass(new RegExp(theme))
+    await expect(tile(page).locator('img')).toHaveJSProperty('complete', true)
+    await page.screenshot({ path: info.outputPath(`launchpad-${theme}.png`) })
+    await tile(page).click()
+    await expect(page.getByRole('listitem').getByText(name, { exact: true })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: uiLocale['settings.data.trash.retention.label'] })).toBeVisible()
+    await expect(page.getByRole('button', { name: uiLocale['settings.data.trash.selection.manage'] })).toBeEnabled()
+    await page.screenshot({ path: info.outputPath(`archive-${theme}.png`) })
+    await page
+      .getByRole('button', { name: uiLocale['settings.data.trash.permanent_delete.label'], exact: true })
+      .click()
+    await expect(page.getByText(uiLocale['settings.data.trash.permanent_delete.confirm_content'])).toBeVisible()
+    await page.screenshot({ path: info.outputPath(`delete-${theme}.png`) })
+    await page.keyboard.press('Escape')
+  }
+  await page.getByRole('button', { name: uiLocale['settings.data.trash.empty_trash.button'] }).click()
+  await expect(page.getByText(uiLocale['settings.data.trash.empty_trash.confirm_title'])).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: uiLocale['settings.data.trash.restore.label'], exact: true }).click()
+  await expect(page.getByText(uiLocale['settings.data.trash.empty.section']).filter({ visible: true })).toBeVisible()
+  await expect(page.getByRole('listitem').getByText(name, { exact: true })).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath('restored.png') })
+})
