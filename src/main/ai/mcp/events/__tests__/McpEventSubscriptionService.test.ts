@@ -1199,6 +1199,69 @@ describe('McpEventSubscriptionService', () => {
     expect(read()).toMatchObject({ status: 'paused', lastErrorCode: null, lastError: null })
   })
 
+  it('preserves the kill_switch pause reason when a late manual pause arrives after killAll (#29069)', async () => {
+    const h = setupHarness()
+    await h.start()
+    const watch = await h.service.createSubscription(externalWatch)
+    const read = () => h.service.listSubscriptions({ agentId: 'agent-1' })[0]
+
+    expect(h.service.killAll()).toBe(1)
+    expect(read()).toMatchObject({ status: 'paused', lastErrorCode: 'kill_switch', lastError: null })
+
+    expect(h.service.pauseSubscription(watch.id)).toBe(false)
+    expect(h.service.pauseSubscription(watch.id, 'late transport error')).toBe(false)
+    expect(read()).toMatchObject({ status: 'paused', lastErrorCode: 'kill_switch', lastError: null })
+    const row = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, watch.id)).get()
+    expect(row?.metadata).toMatchObject({ status: 'paused', lastErrorCode: 'kill_switch', lastError: null })
+  })
+
+  it('preserves server_changed, external error, and circuit_open states when a duplicate pause arrives', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    const serverChangedWatch = await h.service.createSubscription(externalWatch)
+    mcpServerService.update('srv-ext', { isActive: false })
+    expect(h.service.pauseSubscription(serverChangedWatch.id)).toBe(false)
+    expect(
+      h.service.listSubscriptions({ agentId: 'agent-1' }).find((w) => w.id === serverChangedWatch.id)
+    ).toMatchObject({
+      status: 'paused',
+      lastErrorCode: 'server_changed',
+      lastError: null
+    })
+
+    mcpServerService.update('srv-ext', { isActive: true })
+    const errorPausedWatch = await h.service.createSubscription(externalWatch)
+    expect(h.service.pauseSubscription(errorPausedWatch.id, 'Forbidden by upstream')).toBe(true)
+    expect(h.service.pauseSubscription(errorPausedWatch.id)).toBe(false)
+    expect(h.service.listSubscriptions({ agentId: 'agent-1' }).find((w) => w.id === errorPausedWatch.id)).toMatchObject(
+      {
+        status: 'paused',
+        lastErrorCode: null,
+        lastError: 'Forbidden by upstream'
+      }
+    )
+
+    const circuitOpenWatch = await h.service.createSubscription(externalWatch)
+    const row = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, circuitOpenWatch.id)).get()
+    dbh.db
+      .update(jobScheduleTable)
+      .set({
+        enabled: false,
+        metadata: { ...row?.metadata, status: 'circuit_open', lastError: null, lastErrorCode: 'circuit_breaker' }
+      })
+      .where(eq(jobScheduleTable.id, circuitOpenWatch.id))
+      .run()
+    expect(h.service.pauseSubscription(circuitOpenWatch.id)).toBe(false)
+    expect(h.service.listSubscriptions({ agentId: 'agent-1' }).find((w) => w.id === circuitOpenWatch.id)).toMatchObject(
+      {
+        status: 'circuit_open',
+        lastErrorCode: 'circuit_breaker',
+        lastError: null
+      }
+    )
+  })
+
   it('pauses a saved watch when the server identity changed before recovery', async () => {
     const h = setupHarness()
     await h.start()

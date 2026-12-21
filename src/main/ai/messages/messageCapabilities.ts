@@ -18,6 +18,7 @@ import { mcpModelContent } from '@main/ai/mcp/toolResult'
 import { isUsableToolResultImageData } from '@main/ai/utils/imageUrl'
 import {
   hasInlineToolMedia,
+  hasPersistedToolMediaRef,
   inlineToolAudioSchema,
   inlineToolImageSchema,
   inlineToolResourceBlobSchema,
@@ -217,18 +218,26 @@ function unformattedMediaContent(raw: unknown): ToolResultContentItem[] {
 }
 
 /**
- * When a historical tool is absent from the current `tools` set, AI SDK emits `output: { type: 'json' }`
- * without running `toModelOutput`. Convert recognized inline media into `{ type: 'content' }` so
- * downstream routing/gating handles it instead of leaking raw base64 JSON text.
+ * Absent tools skip toModelOutput. Convert inline media, persisted references and
+ * hydration placeholders to text or content without exposing the tool envelope.
  */
-export function normalizeUnformattedToolMediaOutputs(messages: ModelMessage[]): ModelMessage[] {
+export function normalizeUnformattedToolMediaOutputs(
+  messages: ModelMessage[],
+  normalizedMediaToolCallIds?: ReadonlySet<string>
+): ModelMessage[] {
   return messages.map((message) => {
     if (message.role !== 'tool') return message
     let messageChanged = false
     const content = message.content.map((part) => {
       if (part.type !== 'tool-result' || part.output.type !== 'json') return part
       const rawValue = part.output.value
-      if (!hasInlineToolMedia(rawValue)) return part
+      if (
+        !hasInlineToolMedia(rawValue) &&
+        !hasPersistedToolMediaRef(rawValue) &&
+        !normalizedMediaToolCallIds?.has(part.toolCallId)
+      ) {
+        return part
+      }
 
       const value = unformattedMediaContent(rawValue)
       messageChanged = true

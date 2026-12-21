@@ -997,7 +997,8 @@ describe('toolMediaStore', () => {
       video: false
     })
     expect(JSON.stringify(nonVisionMessages)).not.toContain(b64)
-    expect(JSON.stringify(nonVisionMessages)).toContain('"type":"image_ref"')
+    expect(JSON.stringify(nonVisionMessages)).toContain('[Image: image/png — the model cannot see this content]')
+    expect(JSON.stringify(nonVisionMessages)).not.toMatch(/image_ref|fileEntryId/)
 
     const inlineNonVisionMessages = await toModelMessages(
       [
@@ -1024,11 +1025,7 @@ describe('toolMediaStore', () => {
     expect(JSON.stringify(inlineNonVisionMessages)).toContain('image attachment omitted')
   })
 
-  it.each([
-    { bound: false, wire: 'openai' },
-    { bound: false, wire: 'native' },
-    { bound: true, wire: 'openai' }
-  ])('replays the original MCP image and inventory ID once (bound=$bound, wire=$wire)', async ({ bound, wire }) => {
+  function inventoryTool(bound: boolean) {
     const data = PNG_BYTES.toString('base64')
     const structuredContent = { inventoryId: 'INV-123' }
     const part: CherryMessagePart = {
@@ -1044,8 +1041,6 @@ describe('toolMediaStore', () => {
         isError: false
       }
     }
-    const caps = { image: true, audio: false, video: false }
-    const toolCaps = wire === 'openai' ? resolveToolResultMediaCapabilities(caps, 'openai') : caps
     const tools = bound
       ? {
           mcp_inventory: tool({
@@ -1054,6 +1049,78 @@ describe('toolMediaStore', () => {
           })
         }
       : undefined
+
+    return { data, structuredContent, part, tools }
+  }
+
+  it.each([
+    { wire: 'openai', bound: false, scenario: 'saved' },
+    { wire: 'native', bound: false, scenario: 'saved' },
+    { wire: 'openai', bound: true, scenario: 'saved' },
+    { wire: 'native', bound: true, scenario: 'saved' },
+    { wire: 'openai', bound: false, scenario: 'inline' },
+    { wire: 'openai', bound: false, scenario: 'budget' },
+    { wire: 'native', bound: false, scenario: 'missing' }
+  ])(
+    'omits the image and private envelope but keeps inventory ($scenario, bound=$bound, wire=$wire)',
+    async ({ wire, bound, scenario }) => {
+      const { data, part, tools } = inventoryTool(bound)
+      const [result] = scenario === 'inline' ? [part] : await externalizeToolOutputMediaInParts([part])
+      if (scenario === 'missing') {
+        const [id] = collectToolOutputMediaRefIds(result)
+        await rm(fm.getPhysicalPath(id))
+      }
+      const history: UIMessage[] = [
+        { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'show item' }] },
+        { id: 'a0', role: 'assistant', parts: [JSON.parse(JSON.stringify(result))] },
+        { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'which ID?' }] }
+      ]
+      const caps = { image: scenario === 'budget' || scenario === 'missing', audio: false, video: false }
+      const toolCaps = wire === 'openai' ? resolveToolResultMediaCapabilities(caps, 'openai') : caps
+      const bodyLimit = DEFAULT_UPSTREAM_BODY_LIMIT
+      const mediaBudget =
+        scenario === 'budget'
+          ? {
+              bodyLimit,
+              budget: { ...outboundMediaBudgetFor(bodyLimit), highImages: 0, targetImages: 0, stepImages: 1 }
+            }
+          : undefined
+      const messages = await toModelMessages(history, caps, tools, toolCaps, { mediaBudget })
+      let body = JSON.stringify(messages)
+      if (wire === 'openai') {
+        body = ''
+        const model = createOpenAICompatible({
+          name: 'test',
+          baseURL: 'https://example.test/v1',
+          apiKey: 'test',
+          fetch: async (_url, init) => {
+            body = String(init?.body)
+            return Response.json({
+              choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+            })
+          }
+        }).chatModel('inventory')
+        await generateText({ model, messages, maxRetries: 0 })
+      }
+      expect(body).not.toMatch(/_meta|viewOnly|private|metadata|internal|isError|image_ref|fileEntryId|sourcePath/)
+      expect(body).not.toMatch(/"type":"image(-data|_url)?"/)
+      expect(body).not.toContain(data)
+      expect(body.match(/inventoryId/g)).toHaveLength(1)
+      expect(body.match(/INV-123/g)).toHaveLength(1)
+      if (scenario === 'budget') expect(body).toContain('media omitted from this request to fit budget')
+      if (scenario === 'missing') expect(body).toContain('image attachment unavailable')
+    }
+  )
+
+  it.each([
+    { bound: false, wire: 'openai' },
+    { bound: false, wire: 'native' },
+    { bound: true, wire: 'native' },
+    { bound: true, wire: 'openai' }
+  ])('replays the original MCP image and inventory ID once (bound=$bound, wire=$wire)', async ({ bound, wire }) => {
+    const { data, structuredContent, part, tools } = inventoryTool(bound)
+    const caps = { image: true, audio: false, video: false }
+    const toolCaps = wire === 'openai' ? resolveToolResultMediaCapabilities(caps, 'openai') : caps
 
     async function checkReplay(result: CherryMessagePart, followUp: boolean) {
       const history: UIMessage[] = [
