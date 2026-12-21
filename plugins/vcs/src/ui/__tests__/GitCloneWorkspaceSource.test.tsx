@@ -3,11 +3,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { InputHTMLAttributes, LabelHTMLAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { AgentWorkspaceSourceDraft } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../../events'
 import { GitCloneWorkspaceSource } from '../GitCloneWorkspaceSource'
 
+const mockTranslate = vi.fn((key: string) => key)
 const mockGetReposRoot = vi.fn()
 const mockPreflightClone = vi.fn()
 const mockClone = vi.fn()
@@ -33,7 +35,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
       mockUnsubscribe(event)
     }
   },
-  usePluginTranslation: () => ({ t: (key: string) => key })
+  usePluginTranslation: () => ({ t: mockTranslate })
 }))
 
 vi.mock('@cherrystudio/ui', () => ({
@@ -219,6 +221,34 @@ describe('GitCloneWorkspaceSource', () => {
     fireEvent.change(urlInput, { target: { value: 'git@git.example.com:team/app.git' } })
     fireEvent.blur(urlInput)
     expect(probedImages).toHaveLength(2)
+  })
+
+  async function preflightWithError(error: PluginError) {
+    const draftRef: { current: AgentWorkspaceSourceDraft | null } = { current: null }
+    render(
+      <GitCloneWorkspaceSource
+        disabled={false}
+        initialState={{ url: 'https://git.example.com/team/app.git', branch: 'qa/release' }}
+        onDraftChange={(draft) => {
+          draftRef.current = draft
+        }}
+      />
+    )
+    await waitFor(() => expect(draftRef.current?.canSubmit).toBe(true))
+    mockPreflightClone.mockRejectedValueOnce(error)
+    return draftRef.current!.preflight!(new AbortController().signal)
+  }
+
+  it.each(['tag_not_branch', 'branch_not_found'])('localizes %s during preflight', async (reason) => {
+    const error = new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'fallback', { data: { reason } })
+    const key = `workspace.source.git_clone.error.${reason}`
+    await expect(preflightWithError(error)).resolves.toEqual({ status: 'rejected', message: key })
+    expect(mockTranslate).toHaveBeenCalledWith(key, { branch: 'qa/release' })
+  })
+
+  it.each([PluginErrorCode.CONFLICT, PluginErrorCode.CANCELLED])('propagates %s during preflight', async (code) => {
+    const error = new PluginError(code)
+    await expect(preflightWithError(error)).rejects.toBe(error)
   })
 
   it('supports background execution, preflight ready/clone, initialState restoration, and scoped clone progress events', async () => {

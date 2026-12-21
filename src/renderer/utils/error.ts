@@ -53,7 +53,11 @@ export function formatErrorMessageWithPrefix(error: unknown, prefix: string): st
   const actionableMessage = getActionableAiErrorMessage(error)
   if (actionableMessage) return actionableMessage
   const msg = getErrorMessage(error)
-  return `${prefix}: ${msg}`
+  const normalizedPrefix = prefix
+    .trimEnd()
+    .replace(/(?<!\.)\.$/, '')
+    .replace(/。$/, '')
+  return `${normalizedPrefix}: ${msg}`
 }
 
 function getActionableAiErrorMessage(error: unknown): string | undefined {

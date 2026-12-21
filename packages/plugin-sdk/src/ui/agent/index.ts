@@ -178,6 +178,7 @@ export interface AgentWorkspaceSourcePrepareContext {
 export type AgentWorkspaceSourcePreflightResult =
   | ({ readonly status: 'ready' } & AgentWorkspaceSourcePrepared)
   | { readonly status: 'background' }
+  | { readonly status: 'rejected'; readonly message: string }
 
 export interface AgentWorkspaceSourceDraft {
   readonly canSubmit: boolean
