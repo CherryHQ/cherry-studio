@@ -6,6 +6,7 @@ import { getAmdActionLabelKey, openAmdRegistration } from '@renderer/components/
 import { useCommandRuntime } from '@renderer/hooks/command'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { useCherryCloudAmdStatus } from '@renderer/hooks/useCherryCloudAmdStatus'
+import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
@@ -19,6 +20,9 @@ export function CherryCloudQuotaNotice({ exhaustion }: { exhaustion: CherryCloud
   const signIn = reason === 'sign_in_required'
   const session = useCherryAccountSession(signIn)
   const amdStatus = useCherryCloudAmdStatus(reason === 'amd_activation_required')
+  const freeLimitOffersPlan = quota && exhaustion.isFreeModel && exhaustion.isSubscribed !== true
+  const { plansQuery } = useCherryCloudPlans(freeLimitOffersPlan)
+  const planName = plansQuery.data?.available_plans.find((plan) => !plan.is_free)?.display_name
   const offerSubscription = quota
     ? exhaustion.isFreeModel && exhaustion.isSubscribed === false
     : reason === 'subscription_required'
@@ -41,7 +45,13 @@ export function CherryCloudQuotaNotice({ exhaustion }: { exhaustion: CherryCloud
       <Icon className="size-3.5 shrink-0 text-warning" aria-hidden />
       <div className="min-w-0 flex-1 text-xs text-foreground">
         {reason === 'quota_exhausted' && exhaustion.isFreeModel ? (
-          t('chat.input.quota_notice.free_daily_limit')
+          !freeLimitOffersPlan ? (
+            t('chat.input.quota_notice.free_daily_limit_switch')
+          ) : planName ? (
+            t('chat.input.quota_notice.free_daily_limit_subscribe_plan', { plan: planName })
+          ) : (
+            t('chat.input.quota_notice.free_daily_limit_subscribe')
+          )
         ) : reason === 'quota_exhausted' ? (
           <>
             {t('models.detail.quota_exhausted')}
