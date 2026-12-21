@@ -27,6 +27,7 @@ import { documentAttachments } from '../scenarios/documentAttachments'
 import { dragDropPasteAttachments } from '../scenarios/dragDropPasteAttachments'
 import { htmlArtifactPreview } from '../scenarios/htmlArtifactPreview'
 import { imageAttachments } from '../scenarios/imageAttachments'
+import { internalRouteLinks } from '../scenarios/internalRouteLinks'
 import { manageChatContext } from '../scenarios/manageChatContext'
 import { mcpPromptsAndResources } from '../scenarios/mcpPromptsAndResources'
 import { messageBranches } from '../scenarios/messageBranches'
@@ -901,4 +902,9 @@ test(...caseDefinition('MP-160'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-41'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(6 * 60_000)
   await htmlArtifactPreview(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-180'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await internalRouteLinks(app, mainWindow, testInfo)
 })

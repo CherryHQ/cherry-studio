@@ -866,6 +866,13 @@ export const REGRESSION_CASES = [
     tasks: ['mini-app', 'daily-1221', 'daily-20261221'],
     phase: 'basicFeatures',
     capabilities: []
+  },
+  {
+    id: 'MP-180',
+    title: 'Chat links to app routes keep their authored text and navigate buttons show readable labels',
+    tasks: ['chat-core', 'daily-1221', 'daily-20261221'],
+    phase: 'chatCore',
+    capabilities: []
   }
 ] as const
 
