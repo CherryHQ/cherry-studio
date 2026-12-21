@@ -117,7 +117,7 @@ function ProcessHeader({ digest, expanded, props }: { digest: ToolGroupDigest; e
   } else if (working)
     label = thinking && !running ? t('stream.thinking') : t('message.processing').replace(/(?:\.{3}|…)\s*$/u, '')
   else if (unknown) label = t('local_agents.tool_result_unknown')
-  else if (paused) label = t('message.tools.cancelled')
+  else if (paused && (running || digest.total === 0)) label = t('message.tools.cancelled')
   else if (failed)
     label = digest.errorCount
       ? t('message.tools.digest.failedCount', { count: digest.errorCount })
