@@ -845,6 +845,42 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1220', 'daily-20261220'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-177',
+    title: 'Context management flags a saved compression model that no longer exists',
+    tasks: ['settings', 'daily-1221', 'daily-20261221'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-178',
+    title: 'Mark edge Unicode whitespace in knowledge directory titles',
+    tasks: ['knowledge', 'daily-1221', 'daily-20261221'],
+    phase: 'knowledge',
+    capabilities: ['desktopAutomation']
+  },
+  {
+    id: 'MP-179',
+    title: 'Launchpad app tile shows its full name on the first keyboard focus',
+    tasks: ['mini-app', 'daily-1221', 'daily-20261221'],
+    phase: 'basicFeatures',
+    capabilities: []
+  },
+  {
+    id: 'MP-180',
+    title: 'Chat links to app routes keep their authored text and navigate buttons show readable labels',
+    tasks: ['chat-core', 'daily-1221', 'daily-20261221'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-57',
+    title:
+      'Agent memory written by the Memory tool is refreshed on the Memory page, injected into new sessions and listed under context categories, and the tool is no longer discoverable once disabled',
+    tasks: ['agents', 'daily-1221', 'daily-20261221'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 

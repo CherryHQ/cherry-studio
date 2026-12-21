@@ -15,6 +15,7 @@ import { agentFileCopyToClipboard } from '../scenarios/agentFileCopyToClipboard'
 import { agentFilePreview } from '../scenarios/agentFilePreview'
 import { agentGlobalInstallApproval } from '../scenarios/agentGlobalInstallApproval'
 import { agentMemoryEditor } from '../scenarios/agentMemoryEditor'
+import { agentMemoryRecall } from '../scenarios/agentMemoryRecall'
 async function ensureAgentModel(
   app: Parameters<typeof ensureCustomChatProvider>[0],
   page: Parameters<typeof ensureCustomChatProvider>[1]
@@ -172,4 +173,9 @@ test(...caseDefinition('MP-145'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-56'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(15 * 60_000)
   await agentStopTaskCleanup(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-57'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(12 * 60_000)
+  await agentMemoryRecall(app, page, testInfo)
 })
