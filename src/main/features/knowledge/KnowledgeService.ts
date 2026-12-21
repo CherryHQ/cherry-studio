@@ -71,8 +71,7 @@ export class KnowledgeService extends BaseService {
       title: 'Knowledge Base Item Indexed',
       description: 'Emitted when a knowledge base document finishes processing and is ready to query.',
       delivery: ['push', 'poll'],
-      defaultPollIntervalMs: 2_000,
-      heartbeatMs: 30_000
+      defaultPollIntervalMs: 2_000
     })
     this.registerDisposable(indexReadyPublisher)
     jobManager.registerHandler(

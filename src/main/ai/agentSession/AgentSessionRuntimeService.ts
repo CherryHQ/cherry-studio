@@ -16,6 +16,7 @@ import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
+import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
 import {
@@ -165,8 +166,8 @@ import { NativeContextUnavailableError } from '../runtime/types'
 import type { AgentMessageStreamSource, AgentPartChange, ExecutionPart, MessageStreamEvent } from '../streamManager'
 import {
   finalizeInterruptedParts,
+  hasRenderableTurnContent,
   PersistenceListener,
-  type StreamErrorResult,
   type StreamListener,
   type StreamPausedResult,
   TraceFlushListener
@@ -222,6 +223,7 @@ import { RootMessageProjection } from './RootMessageProjection'
 import { readSessionHistory } from './sessionHistory'
 
 const logger = loggerService.withContext('AgentSessionRuntimeService')
+const MAX_SAME_TARGET_CONNECT_ATTEMPTS = 3
 const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
 const CONTEXT_USAGE_REFRESH_THROTTLE_MS = 3_000
 /** Stream abort reasons that mean the user stopped the work, as opposed to teardown. */
@@ -261,6 +263,29 @@ function knowledgeScopeEquals(left: readonly string[], right: readonly string[])
   if (left.length !== right.length) return false
   const rightIds = new Set(right)
   return left.every((id) => rightIds.has(id))
+}
+
+function sameConnectionTarget(
+  current: AgentSessionConnectionTarget,
+  target: AgentSessionConnectionTarget,
+  configuredKnowledgeBaseIds: AgentEntity['knowledgeBaseIds']
+): boolean {
+  return (
+    current.localWorkingDirectory === target.localWorkingDirectory &&
+    current.localPermissionMode === target.localPermissionMode &&
+    current.modelId === target.modelId &&
+    current.reasoningEffort === target.reasoningEffort &&
+    current.serviceTier === target.serviceTier &&
+    current.fastMode === target.fastMode &&
+    (current.headless === true) === (target.headless === true) &&
+    (current.useAgentDefaultModel === true) === (target.useAgentDefaultModel === true) &&
+    current.permissionModeOverride === target.permissionModeOverride &&
+    knowledgeScopeEquals(
+      resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, current.knowledgeBaseIds),
+      resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, target.knowledgeBaseIds)
+    ) &&
+    notifyChannelsEqual(current.trustedNotifyChannels, target.trustedNotifyChannels)
+  )
 }
 
 function notifyChannelsEqual(
@@ -515,8 +540,9 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
     this.service.markTurnTerminal(this.sessionId, 'paused', this.turnId)
   }
 
-  onError(result: StreamErrorResult): void {
-    if (result.isTopicDone === false) return
+  onError(): void {
+    // Always advance the runtime turn, matching onDone: a persistence-downgraded empty turn
+    // during an active handoff or follow-up queue still needs markTurnTerminal to release it.
     this.service.markTurnTerminal(this.sessionId, 'error', this.turnId)
   }
 
@@ -1075,7 +1101,11 @@ export class AgentSessionRuntimeService extends BaseService {
           manager.broadcastTopicError(entry.topicId, effect.turn.modelId, effect.error)
         } else {
           try {
-            agentSessionMessageService.markAssistantMessageTerminalError(entry.sessionId, effect.turn.runId)
+            agentSessionMessageService.markAssistantMessageTerminalError(
+              entry.sessionId,
+              effect.turn.runId,
+              effect.error
+            )
           } catch (persistenceError) {
             logger.warn('Failed to mark unsubmitted reply as error', {
               sessionId: entry.sessionId,
@@ -2901,26 +2931,12 @@ export class AgentSessionRuntimeService extends BaseService {
   private connectionTargetEquals(entry: AgentSessionRuntimeEntry, target: AgentSessionConnectionTarget): boolean {
     const agent = agentService.getAgent(entry.agentId)
     const current = this.connectionTarget(entry, agent)
-    const configuredKnowledgeBaseIds = agent?.knowledgeBaseIds
-    return (
-      current.localWorkingDirectory === target.localWorkingDirectory &&
-      current.localPermissionMode === target.localPermissionMode &&
-      current.modelId === target.modelId &&
-      current.reasoningEffort === target.reasoningEffort &&
-      current.serviceTier === target.serviceTier &&
-      current.fastMode === target.fastMode &&
-      (current.headless === true) === (target.headless === true) &&
-      (current.useAgentDefaultModel === true) === (target.useAgentDefaultModel === true) &&
-      current.permissionModeOverride === target.permissionModeOverride &&
-      knowledgeScopeEquals(
-        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, current.knowledgeBaseIds),
-        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, target.knowledgeBaseIds)
-      ) &&
-      notifyChannelsEqual(current.trustedNotifyChannels, target.trustedNotifyChannels)
-    )
+    return sameConnectionTarget(current, target, agent?.knowledgeBaseIds)
   }
 
   private async ensureConnection(entry: AgentSessionRuntimeEntry): Promise<boolean> {
+    let lastConnectTarget: AgentSessionConnectionTarget | undefined
+    let attempts = 0
     entry.branchHead ??= agentSessionMessageService.captureHead(entry.sessionId)
     while (this.isCurrentEntry(entry)) {
       if (entry.closing) return false
@@ -2942,7 +2958,8 @@ export class AgentSessionRuntimeService extends BaseService {
         continue
       }
 
-      const target = this.connectionTarget(entry)
+      const agent = agentService.getAgent(entry.agentId)
+      const target = this.connectionTarget(entry, agent)
       const connection = this.currentConnection(entry)
       if (connection) {
         // Reconciliation would close an admitted native execution, including its queued Run handoff.
@@ -3032,6 +3049,20 @@ export class AgentSessionRuntimeService extends BaseService {
         continue
       }
 
+      if (!lastConnectTarget || !sameConnectionTarget(target, lastConnectTarget, agent?.knowledgeBaseIds)) {
+        lastConnectTarget = target
+        attempts = 0
+      }
+      if (attempts >= MAX_SAME_TARGET_CONNECT_ATTEMPTS) {
+        logger.error('Agent runtime connection rebuild loop aborted', {
+          sessionId: entry.sessionId,
+          attempts,
+          modelId: target.modelId
+        })
+        this.closeConnectionAsync(entry)
+        throw new Error('Agent runtime connection failed to converge after rebuild')
+      }
+      attempts++
       const attemptId = crypto.randomUUID()
       entry.connectionGeneration = attemptId
       this.applyRuntimeStateEvent(entry, { type: 'connection-started', attemptId })
@@ -5487,6 +5518,11 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  private isExplicitCompactTurn(turn: AgentSessionRun): boolean {
+    if (turn.origin || turn.headless) return false
+    return parseAgentSlashCommand(extractMessageText(turn.userMessage))?.name === 'compact'
+  }
+
   private createPersistenceListener(entry: AgentSessionRuntimeEntry, currentTurn: AgentSessionRun): StreamListener {
     const { runId: assistantMessageId, modelId } = currentTurn
     const userText = extractMessageText(currentTurn.userMessage)
@@ -5498,6 +5534,7 @@ export class AgentSessionRuntimeService extends BaseService {
     return new PersistenceListener({
       topicId: entry.topicId,
       modelId,
+      allowEmptySuccess: this.isExplicitCompactTurn(currentTurn),
       prepareMessage: (message, status) => currentTurn.projection?.prepare(message, status),
       backend: new AgentSessionMessageBackend({
         sessionId: entry.sessionId,
@@ -5878,6 +5915,10 @@ export class AgentSessionRuntimeService extends BaseService {
     await streamDrain
     for (const turn of getAgentSessionRuntimeTurns(entry.runtimeState)) {
       const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
+      if (reply?.delivery.kind === 'settled' && entry.persistedMessageIds?.has(turn.runId)) {
+        this.closeTurn(turn)
+        continue
+      }
       if (
         !turn.projection &&
         !['reserved', 'unopened', 'attaching', 'suspending', 'failed'].includes(reply?.delivery.kind ?? '')
@@ -5885,16 +5926,24 @@ export class AgentSessionRuntimeService extends BaseService {
         continue
       if (reply?.delivery.kind === 'failed') this.applyRuntimeStateEvent(entry, { type: 'retry-reply', turn })
       if (reply?.delivery.kind === 'reserved' || reply?.delivery.kind === 'failed') this.saveReply(entry, turn)
-      const status =
+      let status: 'success' | 'paused' | 'error' =
         reply?.deliveryFailure || reply?.terminal?.status === 'error'
           ? 'error'
           : reply?.delivery.kind === 'settled'
             ? reply.delivery.status
             : (reply?.terminal?.status ?? 'paused')
+      const baseParts = turn.projection?.parts(turn.runId) ?? []
+      let parts = baseParts
+      if (status === 'success' && !this.isExplicitCompactTurn(turn) && !hasRenderableTurnContent(baseParts)) {
+        status = 'error'
+        parts = attachErrorPartIfMissing(baseParts, 'turn.no_content')
+      } else if (status === 'error') {
+        parts = attachErrorPartIfMissing(baseParts, reply?.deliveryFailure?.error ?? 'turn.interrupted')
+      }
       const message: CherryUIMessage = {
         id: turn.runId,
         role: 'assistant',
-        parts: turn.projection?.parts(turn.runId) ?? []
+        parts
       }
       new AgentSessionMessageBackend({
         sessionId: entry.sessionId,

@@ -189,7 +189,14 @@ const mockModel = {
 
 const mini = { ...mockModel, id: 'openai::gpt-4o-mini', name: 'GPT-4o mini' }
 const qwen = { ...mockModel, id: 'dashscope::qwen-mt-turbo', providerId: 'dashscope', name: 'Qwen MT Turbo' }
+const closedCloud = { ...mockModel, id: 'cherryai-subscription::closed', providerId: 'cherryai-subscription' }
+vi.mock('@renderer/hooks/useCherryCloudModelAvailability', () => ({
+  useCherryCloudModelAvailability: () => ({
+    isModelGatewayAvailable: (model: { id: string }) => model.id !== closedCloud.id
+  })
+}))
 const enabledModels = [
+  closedCloud,
   mockModel,
   mini,
   qwen,
@@ -203,6 +210,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
     providers: [
       { id: 'openai' },
       { id: 'dashscope' },
+      { id: closedCloud.providerId },
       { id: 'openrouter' },
       { id: 'cli', authMethods: ['external-cli'] }
     ]
@@ -1303,6 +1311,20 @@ describe('TranslatePage', () => {
     expect(screen.getByRole('button', { name: 'translate.target_language' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeDisabled()
     expect(pdfHandleMock.start).not.toHaveBeenCalled()
+  })
+
+  it('keeps a saved Cloud model for text but blocks picking and starting it for a gateway PDF', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', closedCloud.id)
+    fileMock.getFileExtension.mockReturnValue('.pdf')
+    fileMock.onSelectFile.mockResolvedValue([{ name: 'input.pdf', path: '/tmp/input.pdf', size: 10, type: 'document' }])
+    render(<TranslatePage />)
+    const filter = () => modelSelectorMock.mock.calls.at(-1)?.[0].filter
+    expect(filter()(closedCloud)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'translate.files.upload' }))
+    await screen.findByTestId('pdf-translation-view')
+    expect(filter()(closedCloud)).toBe(false)
+    expect(filter()(mockModel)).toBe(true)
+    expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeDisabled()
   })
 
   it('filters models that the API gateway cannot route while translating PDFs', async () => {

@@ -5,9 +5,9 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
 import { registerMcpToolResources } from '@main/ai/messages/mcpToolResources'
+import { activeMcpServer, decideChatMcpTool } from '@main/ai/toolApproval/mcpAccess'
 import { mcpServerService } from '@main/data/services/McpServerService'
 import { resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
-import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
 import type { McpAppReference } from '@shared/types/mcpApp'
@@ -21,17 +21,6 @@ import { mcpResultToModelOutput, mcpResultToTextSummary } from './utils'
 const logger = loggerService.withContext('mcpTools')
 
 const namespaceForServer = (serverId: string) => `mcp:${serverId}`
-
-function resolveActiveServerById(serverId: string): McpServer | undefined {
-  // Direct point lookup instead of listing every active server on each tool call.
-  let server: McpServer | undefined
-  try {
-    server = mcpServerService.getById(serverId)
-  } catch {
-    server = undefined
-  }
-  return server?.isActive ? server : undefined
-}
 
 function interactionContext(options: Parameters<NonNullable<Tool['execute']>>[1]): McpInteractionContext | undefined {
   const request = getRequestContext(options)
@@ -61,13 +50,20 @@ function createMcpTool(mcpTool: McpTool, forcePrompt: boolean, server: McpServer
     description: mcpTool.description || mcpTool.name,
     metadata: { cherry: { tool: metadata } },
     inputSchema: createMcpInputSchema(mcpTool.inputSchema as JSONSchema7),
-    needsApproval: async () => forcePrompt,
+    needsApproval: async () => {
+      const live = activeMcpServer(mcpTool.serverId)
+      return !live || decideChatMcpTool(live, mcpTool).kind !== 'allow'
+    },
     execute: async (args: Record<string, unknown>, options) => {
       const { toolCallId, abortSignal } = options
-      const server = resolveActiveServerById(mcpTool.serverId)
+      const server = activeMcpServer(mcpTool.serverId)
       if (!server) {
         throw new Error(`MCP server ${mcpTool.serverId} is not active or no longer registered`)
       }
+      const current = decideChatMcpTool(server, mcpTool)
+      if (current.kind === 'block') throw new Error(current.reason)
+      // A deferred handle cannot acquire consent after it has left the SDK's approval path.
+      if (!forcePrompt && current.kind === 'ask') throw new Error('MCP tool approval changed. Retry the call directly.')
       let appReference: McpAppReference | undefined
       const result: CallToolResult = await application.get('McpRuntimeService').callTool({
         serverId: server.id,
@@ -107,11 +103,8 @@ function createMcpTool(mcpTool: McpTool, forcePrompt: boolean, server: McpServer
 }
 
 function toEntry(mcpTool: McpTool, server: McpServer): ToolEntry {
-  // A force-prompt (approval-gated) tool must never defer: deferring removes it from the SDK
-  // tool-set, so the SDK's native `needsApproval` gate never fires and it becomes reachable only
-  // via `tool_invoke` — which would run it with no approval card. Keep it inline. Reading
-  // `forcePrompt` once keeps `defer` and `needsApproval` in lock-step (they must always agree).
-  const forcePrompt = isMcpToolForcePromptBySource(server, mcpTool)
+  // Prompt tools must stay inline so the SDK can collect consent.
+  const forcePrompt = decideChatMcpTool(server, mcpTool).kind !== 'allow'
   return {
     name: mcpTool.id,
     namespace: namespaceForServer(server.id),

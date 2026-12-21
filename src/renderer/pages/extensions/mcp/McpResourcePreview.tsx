@@ -9,7 +9,13 @@ import type { EventPayload } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('McpResourcePreview')
 
-export default function McpResourcePreview({ serverId, uri }: { serverId: string; uri: string }) {
+type PreviewProps = { serverId: string; uri: string }
+
+export default function McpResourcePreview({ serverId, uri }: PreviewProps) {
+  return <ResourcePreview key={`${serverId}\0${uri}`} serverId={serverId} uri={uri} />
+}
+
+function ResourcePreview({ serverId, uri }: PreviewProps) {
   const { t } = useTranslation()
   const [preview, setPreview] = useState<OutputFor<'mcp.server.read_resource_preview'>>()
   const [failed, setFailed] = useState(false)
@@ -20,23 +26,31 @@ export default function McpResourcePreview({ serverId, uri }: { serverId: string
   useEffect(() => {
     let requestId: string
     let active = true
+    let observationState: Exclude<EventPayload<'mcp.resource.changed'>['state'], 'updated'> = 'reconnecting'
+    const updateObservationState = (nextState: Exclude<EventPayload<'mcp.resource.changed'>['state'], 'updated'>) => {
+      observationState = nextState
+      setSubscription(nextState)
+    }
     const observe = () => {
       if (requestId) void ipcApi.request('mcp.request.cancel', { requestId }).catch(() => undefined)
       requestId = crypto.randomUUID()
       const currentRequestId = requestId
-      setSubscription('reconnecting')
+      updateObservationState('reconnecting')
       void ipcApi.request('mcp.resource.observe', { serverId, uri, requestId }).catch(() => {
-        if (active && requestId === currentRequestId) setSubscription('closed')
+        if (active && requestId === currentRequestId) updateObservationState('closed')
       })
     }
     const unsubscribe = ipcApi.on('mcp.resource.changed', (event) => {
       if (event.requestId !== requestId || !active) return
       if (event.state === 'updated' || event.state === 'subscribed') setRevision((value) => value + 1)
-      if (event.state !== 'updated') setSubscription(event.state)
+      if (event.state !== 'updated') updateObservationState(event.state)
     })
     // McpSettings owns the catalog observation for both resource and template previews.
     const unsubscribeCatalog = ipcApi.on('mcp.catalog.changed', (event) => {
       if (!active || event.serverId !== serverId || event.kind !== 'resources') return
+      // Only re-observe and reload after the previous connection closed (for example a server restart).
+      // Live directory notifications on an active connection must not cancel subscriptions or in-flight reads.
+      if (observationState !== 'closed') return
       observe()
       setRevision((value) => value + 1)
     })
@@ -95,24 +109,37 @@ export default function McpResourcePreview({ serverId, uri }: { serverId: string
           {t('common.refresh')}
         </Button>
       </div>
-      {failed ? (
-        <Alert type="error" message={t('common.error')} />
-      ) : !preview ? (
-        <Spinner text={t('common.loading')} />
-      ) : (
-        <>
-          {preview.isBinary ? (
-            <p>{t('settings.mcp.resources.blobInvisible')}</p>
-          ) : (
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-card p-3 text-sm">
-              {preview.text}
-            </pre>
-          )}
-          {preview.totalChars > preview.text.length ? (
-            <Alert type="warning" message={t('settings.mcp.instructions.truncated')} />
+      <div className="flex flex-col">
+        {/* Mount the live region before the warning appears so assistive technology announces the change. */}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {failed && preview ? (
+            <Alert
+              type="warning"
+              role="presentation"
+              className="mb-2"
+              message={t('settings.mcp.resources.refreshFailed')}
+            />
           ) : null}
-        </>
-      )}
+        </div>
+        {failed && !preview ? (
+          <Alert type="error" message={t('common.error')} />
+        ) : !preview ? (
+          <Spinner text={t('common.loading')} />
+        ) : (
+          <>
+            {preview.isBinary ? (
+              <p>{t('settings.mcp.resources.blobInvisible')}</p>
+            ) : (
+              <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-card p-3 text-sm">
+                {preview.text}
+              </pre>
+            )}
+            {preview.totalChars > preview.text.length ? (
+              <Alert type="warning" className="mt-2" message={t('settings.mcp.instructions.truncated')} />
+            ) : null}
+          </>
+        )}
+      </div>
     </section>
   )
 }

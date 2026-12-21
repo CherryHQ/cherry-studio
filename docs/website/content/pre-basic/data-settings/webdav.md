@@ -12,7 +12,7 @@ Cherry Studio 数据备份支持通过 WebDAV 的方式进行备份。你可以�
 
 1. 登录坚果云，点击右上角用户名，选择“账户信息”：
 
-<figure><img src="../../assets/3ab21a0d07bad38773442570.png" alt=""><figcaption></figcaption></figure>
+<figure><img src="../../assets/0d37a2f35f8ebeceec65a59e.webp" alt=""><figcaption></figcaption></figure>
 
 2. 选择“安全选项”，点击“添加应用”
 

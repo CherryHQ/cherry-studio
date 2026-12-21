@@ -51,11 +51,11 @@ import {
   findBuiltinToolPolicy,
   listBuiltinToolPolicies,
   resolveDelegationApproval,
-  resolveMcpSkillToolAccess,
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
 import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall } from '@main/ai/toolApproval/dependencyGuard'
+import { decideCatalogTool } from '@main/ai/toolApproval/mcpAccess'
 import { resolveSandbox } from '@main/ai/toolApproval/sandboxPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
@@ -87,6 +87,7 @@ import {
   approvalRequiredRuntimeNames,
   ASK_USER_QUESTION_TOOL_NAME,
   CLAUDE_FILE_WRITE_TOOLS,
+  CROSS_SESSION_DELEGATION_HEADLESS_DENIAL,
   FILE_WRITE_PLAN_DENIAL,
   GLOBAL_INSTALL_PLAN_DENIAL,
   GLOBAL_INSTALL_UNATTENDED_DENIAL,
@@ -613,7 +614,6 @@ async function buildToolPermissions(
     const finalizeEvaluation = (
       snapshot: ToolPolicySnapshot,
       permissionMode: ReturnType<ToolPolicySnapshot['getPermissionMode']>,
-      skillAccess: ReturnType<typeof resolveMcpSkillToolAccess>,
       checkShell: (command: string, mode: typeof permissionMode) => ReturnType<typeof checkCommand>,
       commandPolicy: Awaited<ReturnType<typeof checkCommand>> | undefined,
       installApprovalHolds: boolean,
@@ -634,6 +634,11 @@ async function buildToolPermissions(
           result: { behavior: 'deny', message: guard.reason } satisfies PermissionResult
         }
       }
+      const access = snapshot.resolve(toolName)
+      const explicitAsk = opts.matchedAskRule !== undefined || guard?.effect === 'ask'
+      const mcp = decideCatalogTool(access, toolName, input, permissionMode, interactionState, explicitAsk)
+      if (mcp?.kind === 'block')
+        return { kind: 'deny' as const, result: { behavior: 'deny', message: mcp.reason } satisfies PermissionResult }
       const commandRequiresApproval = guard?.effect === 'ask'
       const policy = findBuiltinToolPolicy(toolName, mountedServers, input)
       const delegationApproval =
@@ -643,12 +648,13 @@ async function buildToolPermissions(
       if (delegationApproval === 'deny') {
         return {
           kind: 'deny' as const,
-          result: { behavior: 'deny', message: HEADLESS_INTERACTIVE_TOOL_DENIAL } satisfies PermissionResult
+          result: { behavior: 'deny', message: CROSS_SESSION_DELEGATION_HEADLESS_DENIAL } satisfies PermissionResult
         }
       }
       // Ordinary delegation is approved by PreToolUse. Reaching this callback means the SDK still
       // requires a user decision, even when matchedAskRule is absent.
       const approvalHoldsInThisMode =
+        mcp?.kind === 'ask' ||
         commandRequiresApproval ||
         installApprovalHolds ||
         policy?.approval === 'delegation' ||
@@ -665,10 +671,6 @@ async function buildToolPermissions(
         }
       }
 
-      const access =
-        skillAccess && permissionMode === 'bypassPermissions'
-          ? { approval: 'auto' }
-          : (skillAccess ?? snapshot.resolve(toolName))
       // Mirror PreToolUse's `auto` shell allow when snapshot.resolve() does not auto-allow shell
       // tools, so safe Bash/PowerShell calls allow or settle on mode switch while keeping holds.
       const autoModeShellAllow =
@@ -679,8 +681,9 @@ async function buildToolPermissions(
       if (
         toolName !== ASK_USER_QUESTION_TOOL_NAME &&
         !approvalHoldsInThisMode &&
-        (policy?.approval === 'auto' ||
-          (access?.approval === 'auto' && !(escalatedFromAcceptEdits && permissionMode === 'acceptEdits')) ||
+        (mcp?.kind === 'allow' ||
+          policy?.approval === 'auto' ||
+          (!mcp && access?.approval === 'auto' && !(escalatedFromAcceptEdits && permissionMode === 'acceptEdits')) ||
           autoModeShellAllow)
       ) {
         return { kind: 'allow' as const, result: { behavior: 'allow', updatedInput: input } satisfies PermissionResult }
@@ -722,6 +725,7 @@ async function buildToolPermissions(
       }
       return {
         kind: 'ask' as const,
+        sourceId: mcp?.sourceId,
         snapshot,
         permissionMode,
         commandPolicy,
@@ -756,13 +760,6 @@ async function buildToolPermissions(
         return {
           kind: 'deny' as const,
           result: { behavior: 'deny', message: FILE_WRITE_PLAN_DENIAL } satisfies PermissionResult
-        }
-      }
-      const skillAccess = resolveMcpSkillToolAccess(toolName, input)
-      if (skillAccess?.enabled === false) {
-        return {
-          kind: 'deny' as const,
-          result: { behavior: 'deny', message: 'This MCP skill is disabled.' } satisfies PermissionResult
         }
       }
       const dialect = shellToolDialect(toolName)
@@ -802,7 +799,6 @@ async function buildToolPermissions(
           return finalizeEvaluation(
             snapshot,
             permissionMode,
-            skillAccess,
             checkShell,
             commandPolicy,
             installApprovalHolds,
@@ -814,29 +810,11 @@ async function buildToolPermissions(
 
       if (CLAUDE_FILE_WRITE_TOOLS.has(toolName)) {
         return evaluateGuards().then((guard) =>
-          finalizeEvaluation(
-            snapshot,
-            permissionMode,
-            skillAccess,
-            checkShell,
-            undefined,
-            false,
-            interactionState,
-            guard
-          )
+          finalizeEvaluation(snapshot, permissionMode, checkShell, undefined, false, interactionState, guard)
         )
       }
 
-      return finalizeEvaluation(
-        snapshot,
-        permissionMode,
-        skillAccess,
-        checkShell,
-        undefined,
-        false,
-        interactionState,
-        undefined
-      )
+      return finalizeEvaluation(snapshot, permissionMode, checkShell, undefined, false, interactionState, undefined)
     }
 
     const initial = evaluate()
@@ -887,6 +865,31 @@ async function buildToolPermissions(
           if (decision.approved && liveSnapshot.isDisabled(toolName)) {
             resolve({ behavior: 'deny', message: `The ${toolName} tool is disabled for this agent.` })
             return
+          }
+          if (decision.approved && evaluated.sourceId) {
+            const tool = liveSnapshot.resolve(toolName)
+            const permission = decideCatalogTool(
+              tool,
+              toolName,
+              input,
+              currentMode,
+              application.get('AgentSessionRuntimeService').getInteractionState(session.id),
+              opts.matchedAskRule !== undefined
+            )
+            if (
+              JSON.stringify(input) !== originalInput ||
+              JSON.stringify(decision.updatedInput ?? input) !== originalInput ||
+              !permission ||
+              permission.sourceId !== evaluated.sourceId ||
+              permission.kind === 'block' ||
+              (decision.reevaluated && permission.kind !== 'allow')
+            ) {
+              resolve({
+                behavior: 'deny',
+                message: permission?.kind === 'block' ? permission.reason : commandContextChangedReason()
+              })
+              return
+            }
           }
           if (!decision.approved || !commandPolicy) {
             resolve(decisionToPermissionResult(decision, input))

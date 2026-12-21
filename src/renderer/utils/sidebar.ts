@@ -105,6 +105,7 @@ const SIDEBAR_APP_DEFINITIONS = [
     routePrefix: '/app/notes'
   },
   { id: 'api_gateway', routePrefix: '/app/api-gateway' },
+  { id: 'phone_remote', routePrefix: '/app/phone-remote' },
   { id: 'usage', routePrefix: '/app/usage' }
 ] as const satisfies readonly SidebarAppDefinition[]
 

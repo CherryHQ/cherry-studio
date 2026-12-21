@@ -607,12 +607,19 @@ function assertCurrentSessionIdentity(ctx: AutonomyToolsContext): void {
   }
 }
 
-function assertSessionToolsAuthorized(ctx: AutonomyToolsContext): void {
-  const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId)
+type SessionToolAccess = 'interactive' | 'inspect' | 'cancel-own'
+
+function assertSessionToolsAuthorized(ctx: AutonomyToolsContext, access: SessionToolAccess): void {
+  const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
+  if (
+    interaction.currentTurn === 'headless' &&
+    (access === 'inspect' || (access === 'cancel-own' && !interaction.readonlyEventTurn))
+  )
+    return
   if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') {
     throw new AgentSessionDeliveryRoutingError(
       'SESSION_TOOL_FORBIDDEN',
-      'Cross-Session discovery and delegation require an interactive user turn'
+      'Cross-Session discovery and delegation require an interactive user turn and are denied in delivery-, channel-, or scheduled-triggered turns. The call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
     )
   }
 }
@@ -620,11 +627,12 @@ function assertSessionToolsAuthorized(ctx: AutonomyToolsContext): void {
 /** Session tools share the sender gates; routing failures keep a machine-readable code for the model. */
 async function runSessionTool(
   ctx: AutonomyToolsContext,
-  run: () => CallToolResult | Promise<CallToolResult>
+  run: () => CallToolResult | Promise<CallToolResult>,
+  access: SessionToolAccess = 'interactive'
 ): Promise<CallToolResult> {
   try {
     assertCurrentSessionIdentity(ctx)
-    assertSessionToolsAuthorized(ctx)
+    assertSessionToolsAuthorized(ctx, access)
     return await run()
   } catch (error) {
     if (!(error instanceof AgentSessionDeliveryRoutingError)) throw error
@@ -1744,7 +1752,7 @@ export function registerAutonomyTools(
       description: 'List available Cherry Agents with their public identity and runtime readiness.',
       inputSchema: z.object({})
     },
-    () => runSessionTool(ctx, listAgents)
+    () => runSessionTool(ctx, listAgents, 'inspect')
   )
   server.registerTool(
     SESSION_SEARCH_TOOL_NAME,
@@ -1789,10 +1797,14 @@ export function registerAutonomyTools(
       inputSchema: z.strictObject({ request_id: z.string().trim().min(1) })
     },
     (args) =>
-      runSessionTool(ctx, async () => {
-        await application.get('AgentDelegationService').cancel(ctx.sessionId, args.request_id)
-        return { content: [{ type: 'text', text: JSON.stringify({ ok: true, requestId: args.request_id }) }] }
-      })
+      runSessionTool(
+        ctx,
+        async () => {
+          await application.get('AgentDelegationService').cancel(ctx.sessionId, args.request_id)
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: true, requestId: args.request_id }) }] }
+        },
+        'cancel-own'
+      )
   )
   server.registerTool(
     AGENT_DELEGATE_TOOL_NAME,
@@ -1809,7 +1821,7 @@ export function registerAutonomyTools(
       description: 'Inspect durable incoming or outgoing cross-Session requests, results, and delivery state.',
       inputSchema: SessionDeliveriesInputSchema
     },
-    (args) => runSessionTool(ctx, () => listSessionDeliveries(ctx, args))
+    (args) => runSessionTool(ctx, () => listSessionDeliveries(ctx, args), 'inspect')
   )
   server.registerTool(
     SESSION_SEND_TOOL_NAME,
