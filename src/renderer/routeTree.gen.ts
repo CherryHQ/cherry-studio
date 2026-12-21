@@ -13,6 +13,7 @@ import { Route as AppRouteImport } from './routes/app'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AppAgentsRouteImport } from './routes/app/agents'
 import { Route as AppApiGatewayRouteImport } from './routes/app/api-gateway'
+import { Route as AppArchiveRouteImport } from './routes/app/archive'
 import { Route as AppBrowserRouteImport } from './routes/app/browser'
 import { Route as AppChatRouteImport } from './routes/app/chat'
 import { Route as AppCodeRouteImport } from './routes/app/code'
@@ -113,6 +114,11 @@ const AppAgentsRoute = AppAgentsRouteImport.update({
 const AppApiGatewayRoute = AppApiGatewayRouteImport.update({
   id: '/api-gateway',
   path: '/api-gateway',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppArchiveRoute = AppArchiveRouteImport.update({
+  id: '/archive',
+  path: '/archive',
   getParentRoute: () => AppRoute,
 } as any)
 const AppBrowserRoute = AppBrowserRouteImport.update({
@@ -537,6 +543,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
+  '/app/archive': typeof AppArchiveRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -623,6 +630,7 @@ export interface FileRoutesByTo {
   '/app': typeof AppRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
+  '/app/archive': typeof AppArchiveRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -706,6 +714,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
   '/app/api-gateway': typeof AppApiGatewayRoute
+  '/app/archive': typeof AppArchiveRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -795,6 +804,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/app/agents'
     | '/app/api-gateway'
+    | '/app/archive'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -881,6 +891,7 @@ export interface FileRouteTypes {
     | '/app'
     | '/app/agents'
     | '/app/api-gateway'
+    | '/app/archive'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -963,6 +974,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/app/agents'
     | '/app/api-gateway'
+    | '/app/archive'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -1079,6 +1091,13 @@ declare module '@tanstack/react-router' {
       path: '/api-gateway'
       fullPath: '/app/api-gateway'
       preLoaderRoute: typeof AppApiGatewayRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/archive': {
+      id: '/app/archive'
+      path: '/archive'
+      fullPath: '/app/archive'
+      preLoaderRoute: typeof AppArchiveRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/browser': {
@@ -1682,6 +1701,7 @@ const AppMarketplaceRouteWithChildren = AppMarketplaceRoute._addFileChildren(
 interface AppRouteChildren {
   AppAgentsRoute: typeof AppAgentsRoute
   AppApiGatewayRoute: typeof AppApiGatewayRoute
+  AppArchiveRoute: typeof AppArchiveRoute
   AppBrowserRoute: typeof AppBrowserRoute
   AppChatRoute: typeof AppChatRoute
   AppCodeRoute: typeof AppCodeRoute
@@ -1707,6 +1727,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppAgentsRoute: AppAgentsRoute,
   AppApiGatewayRoute: AppApiGatewayRoute,
+  AppArchiveRoute: AppArchiveRoute,
   AppBrowserRoute: AppBrowserRoute,
   AppChatRoute: AppChatRoute,
   AppCodeRoute: AppCodeRoute,

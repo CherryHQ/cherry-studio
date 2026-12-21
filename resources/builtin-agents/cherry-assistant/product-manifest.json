@@ -63,6 +63,10 @@
       {
         "id": "usage",
         "path": "/app/usage"
+      },
+      {
+        "id": "archive",
+        "path": "/app/archive"
       }
     ],
     "all": [
@@ -70,6 +74,7 @@
       "/settings",
       "/app/agents",
       "/app/api-gateway",
+      "/app/archive",
       "/app/browser",
       "/app/chat",
       "/app/code",
