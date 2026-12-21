@@ -1,6 +1,7 @@
 import { authorizeNativeTool } from '../../../src/main/ai/toolApproval/nativeDecision.ts'
 
 // Independent finite-domain model for native tool authorization across Pi Durable and Claude Code profiles.
+// readonlyEventTurn is enforced at the Pi adapter boundary (piToolGate.ts, tested in piApprovalFacts.test.ts), outside pure nativeDecision.ts.
 let category = 0
 let mode = 0
 let interactionKind = 0
@@ -16,7 +17,7 @@ export function nextMode() {
   mode = (mode + 1) % 5
 }
 export function nextInteraction() {
-  interactionKind = (interactionKind + 1) % 5
+  interactionKind = (interactionKind + 1) % 6
 }
 export function togglePlanning() {
   planning = !planning
@@ -35,10 +36,11 @@ function current() {
   const cat = (['read', 'edit', 'shell', 'meta', 'other'] as const)[category]
   const permission = (['default', 'acceptEdits', 'auto', 'bypassPermissions', 'plan'] as const)[mode]
   const isClaude = profile === 1
-  const currentTurn = interactionKind >= 3 ? ('headless' as const) : ('interactive' as const)
+  const currentTurn =
+    interactionKind === 5 ? ('none' as const) : interactionKind >= 3 ? ('headless' as const) : ('interactive' as const)
   const userResponse =
     interactionKind === 0 ? ('stream' as const) : interactionKind <= 2 ? ('message' as const) : ('unavailable' as const)
-  const autoApproveHeadlessTools = interactionKind === 4
+  const autoApproveHeadlessTools = interactionKind === 4 || interactionKind === 5
   const backgroundAgent = isClaude && (interactionKind === 2 || interactionKind === 3)
 
   const insideRoots = cat === 'read' ? qual >= 2 : cat === 'edit' ? qual >= 1 : undefined

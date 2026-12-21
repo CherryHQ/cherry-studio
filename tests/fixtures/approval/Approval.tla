@@ -35,7 +35,7 @@ Switch(m) ==
        IF m="plan" \/ (phase[i]="ready" /\ m#"full") THEN "dead"
        ELSE IF m="full" THEN "ready" ELSE phase[i] ELSE phase[i]]
   /\ UNCHANGED <<automatic,cards,used,proof>>
-\* Restoring a stored message never replenishes spent or revoked consent.
+\* Within a process lifetime (and after terminal persistence across restarts), restoring a stored message never replenishes spent or revoked consent.
 Restore(i) ==
   /\ phase[i] # "new"
   /\ UNCHANGED vars

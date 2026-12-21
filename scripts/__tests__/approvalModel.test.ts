@@ -43,7 +43,7 @@ function run(name: string, file: string, mutation?: [string, string, string]) {
 
 it.each([
   ['decision.tla.ts', 2880],
-  ['nativeDecision.tla.ts', 10000],
+  ['nativeDecision.tla.ts', 12000],
   ['Approval.tla', 957]
 ] as const)(
   'explores the complete %s domain',
@@ -134,6 +134,12 @@ it.each([
     'if ((facts.interactiveOnly || facts.alwaysAsk) && !canAnswer) {',
     "if ((facts.interactiveOnly || facts.alwaysAsk) && !canAnswer && mode !== 'bypassPermissions') {",
     'Invariant interactiveRequiresResponder is violated'
+  ],
+  [
+    'headless edit allowed on ended turn',
+    "interaction.currentTurn === 'headless' &&",
+    '',
+    'Invariant exactNativeContract is violated'
   ]
 ] as const)(
   'detects native policy mutation: %s',

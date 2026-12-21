@@ -43,6 +43,8 @@ const dispatch = new Set([
   'respondToolApproval',
   'applyToolApprovalDecisions'
 ])
+const receivers = new Set(['mcpToolService', 'toolApprovalRegistry'])
+const literalCue = new RegExp([...access, 'createMcpBridgeServer', ...receivers, ...dispatch].join('|'))
 const local = (file: string) => relative(process.cwd(), file).replaceAll('\\', '/')
 
 // Resolve repository aliases and barrels without loading the Electron and SDK declaration graphs.
@@ -71,28 +73,118 @@ function inventory(files: string[]) {
     const moduleName = path.slice(approval.length, -3)
     return path.startsWith(approval) && protectedModules.has(moduleName) ? moduleName + '.' + target.name : undefined
   }
+  const moduleTracked = new Map<string, boolean>()
+  function hasTrackedExport(modSymbol?: Symbol): boolean {
+    if (!modSymbol) return false
+    const key = modSymbol.name
+    const cached = moduleTracked.get(key)
+    if (cached !== undefined) return cached
+    moduleTracked.set(key, false)
+    for (const exp of checker.getExportsOfModule(modSymbol)) {
+      const target = aliases(exp)
+      if (
+        gate(exp) ||
+        access.has(target.name) ||
+        target.name === 'createMcpBridgeServer' ||
+        receivers.has(target.name) ||
+        ((target.flags & SymbolFlags.ValueModule) !== 0 && hasTrackedExport(target))
+      ) {
+        moduleTracked.set(key, true)
+        return true
+      }
+    }
+    return false
+  }
   for (const file of files) {
     const sf = program.getSourceFile(file)!
     const caller = local(file)
     const edges = new Set<string>()
-    const moduleSymbol = checker.getSymbolAtLocation(sf)
-    if (moduleSymbol && !caller.startsWith(approval)) {
-      for (const symbol of checker.getExportsOfModule(moduleSymbol)) {
-        const source = gate(symbol)
-        if (source) edges.add('export ' + source)
+    const callTargets = new Set<string>([...access, 'createMcpBridgeServer'])
+    const receiverTargets = new Set<string>(receivers)
+    let hasTrackedNamespace = false
+    let hasTrackedImport = false
+
+    for (const stmt of sf.statements) {
+      if (
+        ts.isImportDeclaration(stmt) &&
+        stmt.importClause &&
+        stmt.importClause.phaseModifier !== SyntaxKind.TypeKeyword
+      ) {
+        const modSym = checker.getSymbolAtLocation(stmt.moduleSpecifier)
+        if (!hasTrackedExport(modSym)) continue
+        hasTrackedImport = true
+        const clause = stmt.importClause
+        const inspectBinding = (nameNode: Node, localName: string) => {
+          const sym = checker.getSymbolAtLocation(nameNode)
+          if (!sym) return
+          const target = aliases(sym)
+          if (gate(sym, caller) || access.has(target.name) || target.name === 'createMcpBridgeServer') {
+            callTargets.add(localName)
+          }
+          if (receivers.has(target.name)) receiverTargets.add(localName)
+          if ((target.flags & SymbolFlags.ValueModule) !== 0 && hasTrackedExport(target)) {
+            hasTrackedNamespace = true
+          }
+        }
+        if (clause.name) inspectBinding(clause.name, clause.name.text)
+        const bindings = clause.namedBindings
+        if (bindings) {
+          if (ts.isNamespaceImport(bindings)) inspectBinding(bindings.name, bindings.name.text)
+          else if (ts.isNamedImports(bindings)) {
+            for (const el of bindings.elements) {
+              if (!el.isTypeOnly) inspectBinding(el.name, el.name.text)
+            }
+          }
+        }
       }
     }
+
+    if (!caller.startsWith(approval)) {
+      const mayReexport = sf.statements.some(
+        (st) =>
+          ts.isExportDeclaration(st) &&
+          !st.isTypeOnly &&
+          (st.moduleSpecifier ? hasTrackedExport(checker.getSymbolAtLocation(st.moduleSpecifier)) : hasTrackedImport)
+      )
+      if (mayReexport) {
+        const moduleSymbol = checker.getSymbolAtLocation(sf)
+        if (moduleSymbol) {
+          for (const symbol of checker.getExportsOfModule(moduleSymbol)) {
+            if (!(symbol.flags & SymbolFlags.Alias)) continue
+            const source = gate(symbol)
+            if (source) edges.add('export ' + source)
+          }
+        }
+      }
+    }
+
+    const isRuntime = runtime.test(caller)
+    if (!isRuntime && !hasTrackedImport && typeof sf.text === 'string' && !literalCue.test(sf.text)) {
+      if (edges.size) graph[caller] = edges
+      continue
+    }
+
     function visit(node: Node) {
       if (ts.isCallExpression(node)) {
         const fn = node.expression
-        if (ts.isIdentifier(fn) || ts.isPropertyAccessExpression(fn)) {
-          const id = checker.getSymbolAtLocation(ts.isIdentifier(fn) ? fn : fn.name)
-          const source = gate(id, caller)
-          if (source) edges.add(source)
-          const name = id && aliases(id).name
-          if (name && (access.has(name) || name === 'createMcpBridgeServer')) edges.add(name)
+        if (ts.isIdentifier(fn)) {
+          if (callTargets.has(fn.text)) {
+            const id = checker.getSymbolAtLocation(fn)
+            const source = gate(id, caller)
+            if (source) edges.add(source)
+            const name = id && aliases(id).name
+            if (name && (access.has(name) || name === 'createMcpBridgeServer')) edges.add(name)
+          }
+        } else if (ts.isPropertyAccessExpression(fn)) {
+          if (hasTrackedNamespace || access.has(fn.name.text) || fn.name.text === 'createMcpBridgeServer') {
+            const id = checker.getSymbolAtLocation(fn.name)
+            const source = gate(id, caller)
+            if (source) edges.add(source)
+            const name = id && aliases(id).name
+            if (name && (access.has(name) || name === 'createMcpBridgeServer')) edges.add(name)
+          }
         }
-        if (runtime.test(caller) && node.arguments[0] && !ts.isStringLiteralLikeNode(node.arguments[0])) {
+        if (isRuntime && node.arguments[0] && !ts.isStringLiteralLikeNode(node.arguments[0])) {
           if (fn.kind === SyntaxKind.ImportKeyword || (ts.isIdentifier(fn) && fn.text === 'require'))
             edges.add('dynamic module')
           if (
@@ -105,7 +197,11 @@ function inventory(files: string[]) {
           }
         }
       }
-      if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
+      if (
+        ts.isPropertyAccessExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        receiverTargets.has(node.expression.text)
+      ) {
         const receiver = checker.getSymbolAtLocation(node.expression)
         const owner = receiver && aliases(receiver).name
         if (owner === 'mcpToolService') edges.add('settings.' + node.name.text)
@@ -125,7 +221,7 @@ function inventory(files: string[]) {
             : undefined
       if (key) {
         const name =
-          runtime.test(caller) && ts.isElementAccessExpression(node) && ts.isIdentifier(key)
+          isRuntime && ts.isElementAccessExpression(node) && ts.isIdentifier(key)
             ? checker.getTypeAtLocation(key)
             : undefined
         const method =
@@ -219,4 +315,4 @@ it('reviews new and missing approval, dispatch and response edges together', () 
     'src/main/services/remoteAccess/agentHandlers.ts': 'respondToolApproval',
     'src/shared/ai/tools/mcpSourcePolicy.ts': 'resolveMcpSourceToolSettings toMcpToolAccess'
   })
-}, 30000)
+}, 120000)

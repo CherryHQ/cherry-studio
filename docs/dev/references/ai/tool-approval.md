@@ -388,7 +388,7 @@ that an external client dispatched the exact arguments or executed only once.
 | Entry | Who decides and waits | Final check |
 |---|---|---|
 | Claude Code | `claudeGate.ts` connects the SDK hook and permission callback to the same source resolution and decision. Concurrent callbacks with the same ID, caller, input and ask rule share one pending reply. | `mcpApproval.ts` checks the live source, mode, input and cancellation after consent. Each mounted MCP server checks and consumes the matching per-call grant through `request.params._meta['claudecode/toolUseId']` (server, tool, arguments and live policy recheck) before any `tools/call` handler runs. |
-| AI SDK Chat | `chatGate.ts` projects the tool settings into SDK registration and binds built-in tool execution directly. Main binds the final assistant message's answered calls to the continuation context, skipping spent approval IDs. | A manual call must match the approved SDK request and response, including the approval ID, call ID, tool and input. Execution consumes the answer once and records the approval ID as spent across requests so re-binding a persisted message cannot re-execute it. Script calls cannot manufacture a response. |
+| AI SDK Chat | `chatGate.ts` projects the tool settings into SDK registration and binds built-in tool execution directly. Main binds the final assistant message's answered calls to the continuation context, skipping spent approval IDs. | A manual call must match the approved SDK request and response, including the approval ID, call ID, tool and input. Execution consumes the answer once and records the approval ID in an in-process spent set (bounded to the 10,000 most recent IDs) so re-binding an unfinalized message cannot re-execute it within the same process; across restarts, normal terminal persistence transitions the tool part from approval-responded to output-available or output-error (a mid-execution crash before terminal persistence is outside this single-use bound). Script calls cannot manufacture a response. |
 | Local browser lease | ACP, Local Claude, Codex and Cursor supply the live mode to the same leased HTTP endpoint. Its `js` and `reset` calls use the shared decision and the same pending-reply checks as Claude. | The browser controller checks the lease, live turn, Agent, browser switch and read-only constraints. Ending the turn aborts a pending request. |
 
 `ToolApprovalRegistry` correlates pending answers and cancellation. The session
@@ -571,7 +571,7 @@ carries only IDs, the card uses earlier streamed tool input, and a configured
 (`src/main/ai/agentSession/AgentSessionRuntimeService.ts:2582`,
 `src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts`,
 `src/renderer/components/chat/messages/tools/model/projectToolCall.ts`,
-`src/main/ai/runtime/claudeCode/settingsBuilder.ts:335`). The pinned
+`buildToolPermissions` in `src/main/ai/runtime/claudeCode/settingsBuilder.ts`). The pinned
 `@anthropic-ai/claude-agent-sdk` permits this through
 `PreToolUseHookSpecificOutput.updatedInput`. The renderer also
 cannot distinguish every JSON value type: the string `"false"` and boolean
@@ -641,8 +641,7 @@ turn requirements, disabled tools and resource scope still apply. Remote skill r
 use the source server and requested URI. External servers supply their own descriptors.
 The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 `TaskUpdate`, and `TaskList`, filtered by `disallowedTools`
-(`src/main/ai/runtime/claudeCode/settingsBuilder.ts:288`,
-`src/main/ai/runtime/claudeCode/settingsBuilder.ts:356`).
+(`buildClaudeCodeSettings` and `buildToolPermissions` in `src/main/ai/runtime/claudeCode/settingsBuilder.ts`).
 
 ### Boundaries
 
