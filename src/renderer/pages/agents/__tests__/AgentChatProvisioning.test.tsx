@@ -7,7 +7,7 @@ import { Activity } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import { defineUiPlugin, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { cherryPluginWindowCommands } from '@renderer/components/plugins/cherryPluginWindowCommands'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
@@ -48,9 +48,18 @@ vi.mock('@renderer/components/chat/shell/ConversationStageCenter', () => ({
   )
 }))
 
-vi.mock('../AgentChatMain', () => ({
-  default: () => <div data-testid="agent-chat-main" />
-}))
+vi.mock('../messages/AgentPendingAttachments', () => ({ AgentPendingAttachments: () => null }))
+
+vi.mock('../AgentChatMain', () => import('../components/AgentSessionMessages'))
+
+vi.mock('@renderer/components/chat/messages/MessageList', async () => {
+  const { useMessageListData } = await import('@renderer/components/chat/messages/MessageListProvider')
+  return {
+    default: function MessageList() {
+      return <div data-testid="message-list">{useMessageListData().afterMessages}</div>
+    }
+  }
+})
 
 vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls', () => ({
   AgentConversationControls: () => null,
@@ -122,7 +131,11 @@ vi.mock('@renderer/hooks/useHistoryReplies', () => ({ useHistoryReplies: () => [
 vi.mock('@renderer/hooks/useTopicSpeech', () => ({ useTopicSpeech: () => {} }))
 vi.mock('@renderer/hooks/useTopicCompletion', () => ({ useTopicCompletion: () => {} }))
 vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
-  useTopicStreamStatus: () => ({ isPending: false })
+  useTopicStreamStatus: () => ({
+    isPending: false,
+    activeExecutions: mocks.activeExecutions,
+    awaitingApprovalAnchors: []
+  })
 }))
 vi.mock('@renderer/hooks/agent/useAgentWorkspaceWarning', () => ({
   useAgentWorkspaceWarning: () => undefined
@@ -185,6 +198,16 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       return path === '/agent-workspaces' ? { ...result, data: [workspace] } : result
     })
     await i18n.changeLanguage('en-US')
+    i18n.addResourceBundle(
+      'en-US',
+      getPluginI18nNamespace('vcs'),
+      {
+        'stages.fetching': 'Fetching remote branch',
+        'stages.preparing': 'Preparing files'
+      },
+      true,
+      true
+    )
   })
 
   it('sends only one create_session IPC when composer send is double-invoked and lets Cancel abort cleanly', async () => {
@@ -225,6 +248,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
 
     await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
 
+    const list = screen.getByTestId('message-list')
     const sendViaComposer = mocks.sendViaComposer!
 
     let firstPromise!: Promise<boolean>
@@ -234,6 +258,12 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       secondPromise = sendViaComposer({ text: 'Fix CI' })
     })
 
+    expect(screen.getByTestId('message-list')).toBe(list)
+    expect(list).toContainElement(screen.getByText('Fix CI'))
+    expect(screen.getByRole('button', { name: i18n.t('agent.session.derived_workspace.creating') })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
     expect(await secondPromise).toBe(false)
     expect(createRequests).toHaveLength(1)
     expect(mocks.sendMessage).not.toHaveBeenCalled()
@@ -543,6 +573,43 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
   })
 
+  it('opens the bounded diagnostic tail on failure without sending the prompt', async () => {
+    let progress: ((event: { operationId: string; progress: WorkspaceEnvironmentProgress }) => void) | undefined
+    vi.spyOn(ipcApi, 'on').mockImplementation((event, listener) => {
+      if (event === 'agent.workspace.environment.progress') progress = listener as typeof progress
+      return () => {}
+    })
+    vi.spyOn(ipcApi, 'request').mockImplementation((route, input) => {
+      if (route === 'agent.workspace.environment.list_provisioners')
+        return Promise.resolve([{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree' }]) as never
+      if (route === 'agent.workspace.environment.list_by_workspace')
+        return Promise.resolve({ workspacePath: workspace.path, environments: [] }) as never
+      if (route === 'agent.workspace.environment.create_session') {
+        const { operationId } = input as { operationId: string }
+        for (let i = 0; i <= 100; i++)
+          progress?.({ operationId, progress: { stageKey: 'stages.fetching', logLine: 'line-' + i } })
+        return Promise.reject(new Error('offline'))
+      }
+      return Promise.resolve(undefined) as never
+    })
+    const user = userEvent.setup()
+    render(
+      <AgentChat
+        conversationBootstrap={bootstrap}
+        onSessionWorkspaceChange={vi.fn()}
+        showResourceListControls={false}
+      />
+    )
+    await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
+    await user.click(screen.getByTestId('composer-send'))
+    const output = await screen.findByText(/line-100/)
+    expect(output.textContent?.split('\n')).toHaveLength(100)
+    expect(output.textContent).not.toContain('line-0')
+    expect(screen.getByRole('button', { name: i18n.t('common.detail') })).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByRole('button', { name: i18n.t('common.cancel') }))
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
+  })
+
   it('preserves active provisioning operation ownership, progress, and Cancel across Activity hide and reveal', async () => {
     const createRequests: Array<{ operationId: string }> = []
     let rejectCreate: ((error: unknown) => void) | undefined
@@ -606,7 +673,10 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
     )
 
     act(() => {
-      progressHandler?.({ operationId: createRequests[0].operationId, progress: { stageKey: 'stages.fetching' } })
+      progressHandler?.({
+        operationId: createRequests[0].operationId,
+        progress: { stageKey: 'stages.fetching', logLine: 'Receiving objects: 42% (42/100)', completed: 42, total: 100 }
+      })
     })
 
     rerender(
@@ -619,7 +689,14 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       </Activity>
     )
 
-    expect(await screen.findByText('stages.fetching')).toBeInTheDocument()
+    await user.click(await screen.findByText('Fetching remote branch'))
+    const details = screen.getByRole('button', { name: i18n.t('common.detail') })
+    expect(details).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Receiving objects: 42% (42/100)')).toBeNull()
+    await user.click(details)
+    expect(screen.getByText('Receiving objects: 42% (42/100)')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: i18n.t('common.copy') }))
+    expect(await navigator.clipboard.readText()).toBe('Receiving objects: 42% (42/100)')
     const cancelButton = await screen.findByRole('button', {
       name: i18n.t('agent.session.derived_workspace.cancel')
     })
@@ -891,7 +968,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       />
     )
 
-    expect(await screen.findByText('stages.preparing')).toBeInTheDocument()
+    expect(await screen.findByText('Preparing files')).toBeInTheDocument()
     const cancelButton = await screen.findByRole('button', {
       name: i18n.t('agent.session.derived_workspace.cancel')
     })
@@ -1019,12 +1096,23 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
       // Dismissing confirmation aborts before provisioning or dispatching.
       await expect(pluginApi.agent.turns.submit(baseSession.id, 'Fix CI prompt')).resolves.toBe(false)
       expect(confirmSpy).toHaveBeenCalledTimes(1)
+      const confirmation = render(confirmSpy.mock.calls[0][0].content)
+      expect(confirmation.container).toHaveTextContent(baseSession.name)
+      expect(confirmation.container).toHaveTextContent(workspace.name)
+      expect(confirmation.container).toHaveTextContent(workspace.path)
       expect(callOrder).toEqual([])
 
       // Approving confirmation provisions pending worktree before dispatching plugin turn.
       await expect(pluginApi.agent.turns.submit(baseSession.id, 'Fix CI prompt')).resolves.toBe(true)
       expect(confirmSpy).toHaveBeenCalledTimes(2)
       expect(callOrder).toEqual(['create_session', 'plugin.agent.turns.submit'])
+      expect(ipcApi.request).toHaveBeenCalledWith(
+        'plugin.host.call',
+        expect.objectContaining({
+          path: ['agent', 'turns', 'submit'],
+          input: { sessionId: baseSession.id, text: 'Fix CI prompt' }
+        })
+      )
       expect(onEnvironmentSessionUpdated).toHaveBeenCalledTimes(1)
 
       // Hidden empty session with a new pending worktree selection must not bypass provisioning.

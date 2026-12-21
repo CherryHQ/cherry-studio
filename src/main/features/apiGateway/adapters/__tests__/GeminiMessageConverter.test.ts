@@ -198,6 +198,169 @@ describe('GeminiMessageConverter.toUIMessages', () => {
     ])
   })
 
+  it('labels relocated tool images with the emitted call ID after cross-turn ID collision (#28646)', async () => {
+    const pngAlpha = 'QUxQSEE='
+    const pngBeta = 'QkVUQQ=='
+    const msgs = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [readCall('alpha')] },
+          {
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  id: 'read_file-0',
+                  name: 'read_file',
+                  response: { content: 'A' },
+                  parts: [{ inlineData: { mimeType: 'image/png', data: pngAlpha } }]
+                }
+              }
+            ]
+          },
+          { role: 'model', parts: [readCall('beta', 'read_file-0')] },
+          {
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  id: 'read_file-0',
+                  name: 'read_file',
+                  response: { content: 'B' },
+                  parts: [{ inlineData: { mimeType: 'image/png', data: pngBeta } }]
+                }
+              }
+            ]
+          }
+        ]
+      })
+    )
+
+    const alphaCall = msgs[0].parts[0] as { toolCallId?: string; output?: string }
+    const betaCall = msgs[2].parts[0] as { toolCallId?: string; output?: string }
+    expect(alphaCall.toolCallId).toBe('read_file-1')
+    expect(betaCall.toolCallId).toBe('read_file-0')
+    expect(alphaCall.output).toContain('[tool-result attachment call_id="read_file-1" media=1] (image/png)')
+    expect(alphaCall.output).not.toContain('call_id="read_file-0"')
+    expect(betaCall.output).toContain('[tool-result attachment call_id="read_file-0" media=1] (image/png)')
+    expect(msgs[1].parts).toEqual([
+      { type: 'text', text: '[tool-result attachment call_id="read_file-1" media=1]' },
+      { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${pngAlpha}` }
+    ])
+    expect(msgs[3].parts).toEqual([
+      { type: 'text', text: '[tool-result attachment call_id="read_file-0" media=1]' },
+      { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${pngBeta}` }
+    ])
+
+    const modelMessages = await toModelMessages(msgs)
+    const toolResults = modelMessages.flatMap((message) =>
+      message.role === 'tool' ? message.content.filter((part) => part.type === 'tool-result') : []
+    )
+    expect(toolResults).toMatchObject([
+      {
+        toolCallId: 'read_file-1',
+        output: { type: 'text', value: expect.stringContaining('call_id="read_file-1"') }
+      },
+      {
+        toolCallId: 'read_file-0',
+        output: { type: 'text', value: expect.stringContaining('call_id="read_file-0"') }
+      }
+    ])
+  })
+
+  it('labels relocated tool images with the synthesized ID when a later id-less turn reuses an earlier explicit ID (#28646)', () => {
+    const msgs = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [readCall('alpha', 'read_file-0')] },
+          {
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  id: 'read_file-0',
+                  name: 'read_file',
+                  response: { content: 'A' },
+                  parts: [{ inlineData: { mimeType: 'image/png', data: 'AAAA' } }]
+                }
+              }
+            ]
+          },
+          { role: 'model', parts: [readCall('beta')] },
+          {
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  id: 'read_file-0',
+                  name: 'read_file',
+                  response: { content: 'B' },
+                  parts: [{ inlineData: { mimeType: 'image/png', data: 'BBBB' } }]
+                }
+              }
+            ]
+          }
+        ]
+      })
+    )
+
+    expect(msgs[0].parts[0]).toMatchObject({
+      toolCallId: 'read_file-0',
+      output: expect.stringContaining('call_id="read_file-0"')
+    })
+    expect(msgs[1].parts[0]).toEqual({ type: 'text', text: '[tool-result attachment call_id="read_file-0" media=1]' })
+    expect(msgs[2].parts[0]).toMatchObject({
+      toolCallId: 'read_file-1',
+      output: expect.stringContaining('call_id="read_file-1"')
+    })
+    expect((msgs[2].parts[0] as { output?: string }).output).not.toContain('call_id="read_file-0"')
+    expect(msgs[3].parts[0]).toEqual({ type: 'text', text: '[tool-result attachment call_id="read_file-1" media=1]' })
+  })
+
+  it('uses the synthesized call ID for matched id-less media responses and keeps fallback markers for orphan responses', () => {
+    const msgs = converter.toUIMessages(
+      request({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  name: 'read_file',
+                  response: { content: 'orphan' },
+                  parts: [{ inlineData: { mimeType: 'image/png', data: 'T1JQ' } }]
+                }
+              }
+            ]
+          },
+          { role: 'model', parts: [readCall('alpha')] },
+          {
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  name: 'read_file',
+                  response: { content: 'A' },
+                  parts: [{ inlineData: { mimeType: 'image/png', data: 'QUxQ' } }]
+                }
+              }
+            ]
+          }
+        ]
+      })
+    )
+
+    expect(msgs[0].parts[0]).toEqual({
+      type: 'text',
+      text: '[tool-result attachment call_name="read_file" response_index=1 media=1]'
+    })
+    expect(msgs[1].parts[0]).toMatchObject({
+      toolCallId: 'read_file-0',
+      output: expect.stringContaining('call_id="read_file-0"')
+    })
+    expect(msgs[2].parts[0]).toEqual({ type: 'text', text: '[tool-result attachment call_id="read_file-0" media=1]' })
+  })
+
   it('pairs a later id-less call with a reused backfilled ID after an earlier explicit-ID turn', async () => {
     const msgs = converter.toUIMessages(
       request({

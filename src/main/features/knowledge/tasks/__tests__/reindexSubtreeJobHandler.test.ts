@@ -743,7 +743,7 @@ describe('reindex-subtree job handler', () => {
 
   it.each([
     ['zh-CN', '重置后调度重新索引失败：', '请前往「设置 → 本地模型 → 本地 OCR 模型」下载'],
-    ['en-US', 'Failed to schedule reindex after reset: ', 'Open Settings → Local Models → OCR to download it']
+    ['en-US', 'Failed to schedule reindex after reset: ', 'Open Settings → Local Models → Local OCR to download it']
   ] as const)('stores the reindex failure and OCR guidance in %s', async (language, prefix, guidance) => {
     const handler = createReindexSubtreeJobHandler(
       knowledgeLockManager as never,

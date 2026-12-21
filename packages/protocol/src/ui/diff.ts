@@ -18,6 +18,8 @@ export interface DiffFileSummary {
   readonly path: string
   readonly previousPath: string | null
   readonly kind: DiffFileChangeKind
+  /** Counts exclude edits without an observed before/after pair. */
+  readonly partial?: boolean
   readonly additions: number
   readonly deletions: number
   readonly binary: boolean

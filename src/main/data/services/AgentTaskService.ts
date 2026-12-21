@@ -644,8 +644,10 @@ export class AgentTaskService {
       .filter((message) => message.role === 'assistant')
       .flatMap((message) => message.data.parts ?? [])
       .flatMap((part): AgentTaskRunProcessStep[] => {
-        if (part.type === 'text')
-          return part.text.trim() ? [{ kind: 'text', text: truncate(part.text.trim(), 400) }] : []
+        if (part.type === 'text') {
+          const text = part.text.trim()
+          return text ? [{ kind: 'text', text }] : []
+        }
         if (!isToolUIPart(part)) return []
         const input = part.input === undefined ? null : truncate(JSON.stringify(part.input), 160)
         return [{ kind: 'tool', name: getToolName(part), input, failed: part.state === 'output-error' }]
