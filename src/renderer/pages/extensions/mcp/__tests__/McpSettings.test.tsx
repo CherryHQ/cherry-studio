@@ -727,6 +727,51 @@ describe('McpSettings', () => {
     expect(mocks.popupError).not.toHaveBeenCalled()
   })
 
+  it.each(['tab', 'activation'])(
+    'retries templates after a transient %s failure when returning to Resources',
+    async (entry) => {
+      currentSearch = {}
+      currentServer = { ...currentServer, isActive: entry === 'tab', isTrusted: true }
+      mocks.runtimeStatus = { state: entry === 'tab' ? 'connected' : 'disabled' }
+      let failing = true
+      mocks.request.mockImplementation((channel: string) => {
+        if (channel === 'mcp.server.get_version') return Promise.resolve('11.0.0')
+        if (channel === 'mcp.server.list_resources')
+          return Promise.resolve([
+            { uri: 'docs://guide', name: 'Guide', serverId: currentServer.id, serverName: currentServer.name }
+          ])
+        if (channel === 'mcp.server.list_resource_templates')
+          return failing
+            ? Promise.reject(new Error('Temporary template failure'))
+            : Promise.resolve([
+                {
+                  name: 'Recovered template',
+                  uriTemplate: 'docs://{id}',
+                  serverId: currentServer.id,
+                  serverName: currentServer.name
+                }
+              ])
+        return Promise.resolve([])
+      })
+      const user = userEvent.setup()
+      const { rerender } = render(<McpSettings />)
+      if (entry === 'activation') {
+        await user.click(screen.getByRole('switch'))
+        await waitFor(() => expect(screen.getByRole('switch')).toBeEnabled())
+        currentServer = { ...currentServer, isActive: true }
+        mocks.runtimeStatus = { state: 'connected' }
+        rerender(<McpSettings />)
+      }
+      await user.click(screen.getByRole('radio', { name: /settings\.mcp\.tabs\.resources/ }))
+      expect(await screen.findByText('Guide')).toBeInTheDocument()
+      await user.click(screen.getByRole('radio', { name: 'Logs' }))
+      failing = false
+      await user.click(screen.getByRole('radio', { name: /settings\.mcp\.tabs\.resources/ }))
+      expect(await screen.findByRole('heading', { name: 'Recovered template' })).toBeInTheDocument()
+      expect(screen.getByText('Guide')).toBeInTheDocument()
+    }
+  )
+
   it('replaces resources after restart despite template failure and still clears a failed resource catalog', async () => {
     currentSearch = {}
     currentServer = { ...currentServer, isActive: true }
