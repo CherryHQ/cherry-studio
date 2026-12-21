@@ -1,5 +1,6 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Activity, type ComponentProps, type HTMLAttributes, type ReactNode } from 'react'
@@ -692,11 +693,15 @@ vi.mock('react-i18next', () => ({
         'agent.session.get.error.failed': 'Failed to get tasks',
         'agent.session.group.collapse': 'Collapse display',
         'agent.session.group.collapse_all': 'Collapse all',
+        'agent.session.display.status': 'Status',
         'agent.session.group.conversation': 'Conversations',
         'agent.session.group.earlier': 'Earlier',
         'agent.session.group.expand_all': 'Expand all',
         'agent.session.group.no_workdir': 'No work directory',
         'agent.session.group.show_more': 'Expand display',
+        'agent.session.group.status.active': 'Active',
+        'agent.session.group.status.done': 'Done',
+        'agent.session.group.status.needs_you': 'Needs you',
         'agent.session.group.tasks': 'Tasks',
         'agent.session.group.this_week': 'This week',
         'agent.session.group.today': 'Today',
@@ -704,6 +709,8 @@ vi.mock('react-i18next', () => ({
         'agent.session.group.unknown_agent_tip': 'Historical sessions without an agent',
         'agent.session.group.yesterday': 'Yesterday',
         'agent.session.list.title': 'Tasks',
+        'agent.session.mark_active': 'Mark as active',
+        'agent.session.mark_done': 'Mark as done',
         'agent.session.new': 'New task',
         'agent.pin.title': 'Pin Agent',
         'agent.session.pin.title': 'Pin task',
@@ -5870,5 +5877,75 @@ describe('Sessions', () => {
     const onModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
     expect(onModelCalls.length).toBeGreaterThan(0)
     expect(onModelCalls.every(([, options]) => options?.enabled === true && options?.query === undefined)).toBe(true)
+  })
+
+  it('groups sessions by status with Done collapsed by default and toggles completion via context menu', async () => {
+    const user = userEvent.setup()
+    MockUseCacheUtils.setSharedCacheValue('topic.stream.statuses.agent-session:session-needs', {
+      status: 'error',
+      activeExecutions: [],
+      awaitingApprovalAnchors: []
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-needs',
+          name: 'Needs attention task',
+          orderKey: 'a',
+          lastActivityAt: '2026-12-19T12:00:00.000Z'
+        }),
+        createSession({
+          id: 'session-active',
+          name: 'Active task',
+          orderKey: 'b',
+          lastActivityAt: '2026-12-19T11:00:00.000Z'
+        }),
+        createSession({
+          id: 'session-done',
+          name: 'Finished task',
+          orderKey: 'c',
+          lastActivityAt: '2026-12-19T10:00:00.000Z',
+          completedAt: '2026-12-19T10:05:00.000Z'
+        })
+      ]
+    })
+    preferenceMocks.values.set('agent.session.display_mode', 'status')
+    topicStreamStatusMocks.useTopicStreamStatus.mockImplementation((topicId: string) =>
+      createTopicStreamStatusMock(topicId === 'agent-session:session-needs' ? { status: 'error' } : {})
+    )
+
+    try {
+      const view = render(<SessionsForTest />)
+      for (const label of ['Needs you', 'Active', 'Done']) {
+        const headerButton = screen.getByRole('button', { name: label })
+        expect(headerButton.parentElement).toHaveClass('text-muted-foreground')
+        const groupContainer = headerButton.closest('[class*="group/resource-list-group"]') as HTMLElement
+        expect(within(groupContainer).queryByRole('button', { name: 'New task' })).not.toBeInTheDocument()
+      }
+      expect(screen.getByText('Needs attention task')).toBeInTheDocument()
+      expect(screen.getByText('Active task')).toBeInTheDocument()
+      // Done group is collapsed by default.
+      expect(screen.queryByText('Finished task')).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: /Done/ }))
+      expect(cacheMocks.values.get('ui.agent.session.expansion.status')).toEqual([])
+      view.rerender(<SessionsForTest key="expanded-done" />)
+      expect(screen.getByText('Finished task')).toBeInTheDocument()
+
+      const activeLabel = screen.getByText('Active task')
+      fireEvent.contextMenu(activeLabel)
+      const activeMenuContent = activeLabel
+        .closest('[data-testid="context-menu"]')
+        ?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+      fireEvent.click(within(activeMenuContent).getByRole('menuitem', { name: 'Mark as done' }))
+      await vi.waitFor(() =>
+        expect(sessionDataMocks.updateSession).toHaveBeenCalledWith(
+          { id: 'session-active', completed: true },
+          { showSuccessToast: false }
+        )
+      )
+    } finally {
+      MockUseCacheUtils.setSharedCacheValue('topic.stream.statuses.agent-session:session-needs', null)
+    }
   })
 })

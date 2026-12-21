@@ -196,7 +196,13 @@ export class PersistenceListener implements StreamListener {
         status
       })
     } catch (err) {
-      const serialized = { ...serializeError(err), errorSource: 'local' as const }
+      const raw = serializeError(err)
+      const serialized: SerializedError = {
+        ...raw,
+        stack: null,
+        errorSource: 'local',
+        i18nKey: raw.i18nKey || 'turn.persist_failed'
+      }
       result.persistence = {
         status: 'failed',
         failure: toExecutionFailure(serialized, this.opts.modelId, 'host')

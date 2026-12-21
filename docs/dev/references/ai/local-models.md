@@ -138,7 +138,9 @@ acquisition never depend on `RegionService` or geography.
 
 One path is then used by model files and runtime tarballs alike:
 
-1. **Mirror fallback** (`withMirrorFallback`) — try each mirror in region order.
+1. **Mirror fallback** (`withMirrorFallback`) — start in region order.
+   For files with paired China and global URLs, try the last verified region first
+   for the rest of this bundle download. Keep the other region as a fallback.
 2. **Stream and verify** (`streamToFileVerified`) — hash while the bytes stream by.
 3. **Atomic install** — write `${dest}.tmp-<uuid>`, rename only after the digest matches.
    A writer that is aborted unlinks its own tmp file; one that dies with the process cannot,
@@ -341,7 +343,11 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 
 Live state is not a second command response or a custom event. `LocalModelService` is the
 only writer of the session-only Shared Cache map `local_model.statuses`; each entry contains
-`status`, `percent` and an optional `errorCode`. `BundleInstaller` publishes lifecycle
+`status`, `percent` and optional `errorCode`, `errorDetail` and `hintCode` fields.
+When all mirrors fail, the snapshot and `get_status` include the target and up to four
+attempts in `errorDetail`. The Local Models row shows each source's origin and path
+with its HTTP status or diagnostic code. Retrying clears the previous failure.
+`BundleInstaller` publishes lifecycle
 changes through that facade, which merges one bundle without replacing the others.
 
 The renderer observes the map with the read-only `useSharedCacheValue` hook. On mount,

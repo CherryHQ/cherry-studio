@@ -77,6 +77,7 @@ interface SessionItemProps {
   onOpenRenameDialog: (session: AgentSessionEntity) => void
   onPress: (id: string) => void
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
+  onToggleDone?: (session: AgentSessionEntity, completed: boolean) => void | Promise<void>
   onTogglePin?: (id: string) => void | Promise<unknown>
   onToggleSidebar?: (session: AgentSessionEntity) => void
   panePosition?: TopicTabPosition
@@ -117,6 +118,7 @@ const SessionItem = ({
   onPress,
   onSetPanePosition,
   panePosition,
+  onToggleDone,
   onTogglePin,
   onToggleSidebar,
   pinned = false,
@@ -187,15 +189,18 @@ const SessionItem = ({
   // opened (`!isActive`). It yields to hover actions. While awaiting approval
   // the pill alone is shown — no spinner: a paused turn is blocked, not
   // running, so a spinner would send the opposite signal ("wait" vs "act").
+  const isCompleted = session.completedAt != null
   const conversationRowStatus = showAwaitingApprovalBadge
     ? 'approval'
     : isStreamPending
       ? 'pending'
-      : isStreamErrored
-        ? 'error'
-        : !isActive && isStreamFulfilled
-          ? 'done'
-          : null
+      : isCompleted
+        ? null
+        : isStreamErrored
+          ? 'error'
+          : !isActive && isStreamFulfilled
+            ? 'done'
+            : null
   // A bound task's status keeps the row end while the conversation is merely unread; it shows the unread dot.
   const showTaskStatus =
     !shortcutHint && !!taskConversations?.length && (conversationRowStatus === null || conversationRowStatus === 'done')
@@ -273,6 +278,7 @@ const SessionItem = ({
     permanentDeleteShortcut,
     isDeleting,
     isBusy,
+    completed: isCompleted,
     panePosition,
     pinned,
     sidebarPinned,
@@ -282,6 +288,7 @@ const SessionItem = ({
     canOpenInNewTab: !!onOpenInNewTab,
     canOpenInNewWindow: !!onOpenInNewWindow,
     canSetPanePosition: !!onSetPanePosition,
+    canToggleDone: !!onToggleDone,
     canTogglePin: !!onTogglePin,
     canToggleSidebar: !!onToggleSidebar
   }
@@ -298,6 +305,8 @@ const SessionItem = ({
             return onDelete(session.id)
           case 'session.delete-permanently':
             return onDeletePermanently?.(session.id)
+          case 'session.toggle-done':
+            return onToggleDone?.(session, !isCompleted)
           case 'session.toggle-pin':
             return onTogglePin?.(session.id)
           case 'session.toggle-sidebar':
