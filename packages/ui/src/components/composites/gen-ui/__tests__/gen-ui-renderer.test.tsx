@@ -103,13 +103,6 @@ describe('GenUiRenderer', () => {
     expect(chartProps?.legendLabel).toBe('Légende du graphique')
   })
 
-  it("keeps a Chart node's own legendLabel over the renderer default", () => {
-    const input = pieInput([2, 0])
-    ;(input.elements[1].props as Record<string, unknown>).legendLabel = 'Filtres de catégorie'
-    renderUi(input, { chartLegendLabel: 'Légende du graphique' })
-    expect(chartProps?.legendLabel).toBe('Filtres de catégorie')
-  })
-
   it('updates the pie chart as streamed values become complete and then positive', () => {
     const onSend = vi.fn()
     const { rerender } = render(<GenUiRenderer input={pieInput([0])} interactive={false} onSend={onSend} />)

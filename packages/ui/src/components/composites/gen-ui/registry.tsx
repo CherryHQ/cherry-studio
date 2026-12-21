@@ -325,7 +325,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     },
     Divider: () => <Separator />,
     Chart: ({ props }) => {
-      const { chartLegendLabel, chartUnnamedCategoryLabel } = useGenUi()
+      const { chartLegendLabel } = useGenUi()
       const className = cn('w-full', CHART_HEIGHT[props.height])
       const ariaLabel = props.title ?? props.type
       let chart: ReactNode
@@ -347,8 +347,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
               ariaLabel={ariaLabel}
               className={className}
               data={props.categories.map((name, index) => ({ name, value: props.series[0]?.values[index] ?? 0 }))}
-              legendLabel={props.legendLabel ?? chartLegendLabel}
-              unnamedCategoryLabel={chartUnnamedCategoryLabel}
+              legendLabel={chartLegendLabel}
             />
           )
       } else {
