@@ -23,13 +23,14 @@ function needsDotenvQuoting(value: string): boolean {
   return value === '' || /^\s|\s$|[\n\r"'#\\]/.test(value)
 }
 
-// The real `dotenv` package (used by the CLI tools that read these files back) only re-expands
-// literal `\n`/`\r` sequences inside a double-quoted value on read — it does NOT unescape `\\` or
-// `\"`, so injecting those escapes here would corrupt the value on read-back instead of preserving
-// it. A single-quoted value, by contrast, is taken back 100% literally with no escape processing at
-// all, so prefer it whenever the value has no embedded single quote to conflict with the wrapper.
+// dotenv re-expands literal `\n`/`\r` sequences inside double quotes and normalizes raw CR line
+// endings, so pick a delimiter that survives read-back: single quote, then double quote, then backtick.
 function quoteDotenvValue(value: string): string {
-  if (!value.includes("'")) return `'${value}'`
+  if (!value.includes("'") && !value.includes('\r')) return `'${value}'`
+  if (!value.includes('"') && !/\\[nr]/.test(value)) {
+    return `"${value.replace(/\r/g, '\\r').replace(/\n/g, '\\n')}"`
+  }
+  if (!value.includes('`') && !value.includes('\r')) return `\`${value}\``
   return `"${value.replace(/\r/g, '\\r').replace(/\n/g, '\\n')}"`
 }
 

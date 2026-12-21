@@ -47,7 +47,10 @@ describe('renderDotenvFile output round-trips through the real dotenv package', 
     'say "hi"',
     '',
     'C:\\Users\\me',
-    'sk-proj-\\backslash\\and-hash#mixed'
+    'sk-proj-\\backslash\\and-hash#mixed',
+    `a'b"#c`,
+    "it's\\n",
+    'carriage\rreturn'
   ]
 
   it.each(cases)('renders %j so the real dotenv package reads it back unchanged', (value) => {
