@@ -61,6 +61,7 @@ const KNOWN_NAVIGATION_ROUTES = [
   '/app/local-agents',
   '/app/launchpad',
   '/app/api-gateway',
+  '/app/phone-remote',
   '/app/usage',
   '/app/agents',
   '/settings/browser',

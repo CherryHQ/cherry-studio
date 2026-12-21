@@ -34,6 +34,12 @@ import { usePersistCache, useSharedCacheValue } from '@data/hooks/useCache'
 import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { usePreference } from '@data/hooks/usePreference'
 import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
+} from '@renderer/components/settingsLayoutStyles'
+import {
   SettingDivider,
   SettingGroup,
   SettingRow,
@@ -44,12 +50,6 @@ import {
 import { useApiGateway } from '@renderer/hooks/useApiGateway'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import {
-  settingsControlClasses,
-  settingsFlatDividerClassName,
-  settingsFlatGroupClassName,
-  settingsSelectContentClassName
-} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
 import { isMac } from '@renderer/utils/platform'
@@ -72,14 +72,19 @@ const CAPABILITY_LABEL = {
   configuration: 'deviceConnections.capabilities.configuration',
   agent: 'deviceConnections.capabilities.agent'
 } as const
+const INVITATION_END_LABEL = {
+  expired: 'deviceConnections.pairing.expired',
+  replaced: 'deviceConnections.pairing.replaced'
+} as const
 
 type Invitation = OutputFor<'api_gateway.remote.create_invitation'>
 type PairingClaim = OutputFor<'api_gateway.remote.list_claims'>[number]
 
-const DeviceConnectionsSettings: FC = () => {
+export const DeviceConnectionsPanel: FC = () => {
   const { theme } = useTheme()
   const { t } = useTranslation()
   const lanDescriptionId = useId()
+  const addressOptionsId = useId()
   const [step, setStep] = usePersistCache('settings.device_connections.step')
   const { apiGatewayConfig, apiGatewayRunning, apiGatewayLoading, startApiGateway } = useApiGateway()
   const [advertisedEndpoint, setAdvertisedEndpoint] = usePreference(
@@ -216,11 +221,7 @@ const DeviceConnectionsSettings: FC = () => {
   const activePathKey = activePath === 'lan' ? lanPathKey : relayPathKey
   const isScanning = isPairingActive && isActivePathReady && scanKey === activePathKey
   if (scanKey !== undefined && !isScanning) setScanKey(undefined)
-  const beginScan = () => {
-    if (isOnboardingComplete) setPreferredQrChannel(managedQrChannel)
-    setScanKey(activePathKey)
-  }
-  const [isInvitationExpired, setIsInvitationExpired] = useState(false)
+  const [invitationEnd, setInvitationEnd] = useState<keyof typeof INVITATION_END_LABEL>()
   const [claims, setClaims] = useState<PairingClaim[]>([])
   const [selectedCapabilities, setSelectedCapabilities] = useState<Record<string, RemoteCapability[]>>({})
   const [decidingClaimId, setDecidingClaimId] = useState<string>()
@@ -249,12 +250,18 @@ const DeviceConnectionsSettings: FC = () => {
 
   useDataChange('/api-gateway/paired-devices', () => void refetchDevices())
   useIpcOn('api_gateway.remote.pairing_changed', () => void refreshClaims())
+  useIpcOn('api_gateway.remote.invitation_created', ({ invitationId }) => {
+    void refreshClaims()
+    if (!invitation || invitation.invitationId === invitationId) return
+    clearInvitation()
+    setInvitationEnd('replaced')
+  })
 
+  // Invitations are created only on an explicit user action: each one replaces Main's single pairing slot.
   const showPairingQr = useCallback(async () => {
-    if (!isScanning) return
     const requestId = ++invitationRequestId.current
     setIsCreatingInvitation(true)
-    setIsInvitationExpired(false)
+    setInvitationEnd(undefined)
     setInvitation(undefined)
     try {
       const result = await ipcApi.request('api_gateway.remote.create_invitation')
@@ -266,7 +273,12 @@ const DeviceConnectionsSettings: FC = () => {
     } finally {
       if (requestId === invitationRequestId.current) setIsCreatingInvitation(false)
     }
-  }, [isScanning, t])
+  }, [t])
+  const beginScan = () => {
+    if (isOnboardingComplete) setPreferredQrChannel(managedQrChannel)
+    setScanKey(activePathKey)
+    void showPairingQr()
+  }
 
   useEffect(() => {
     setClaims([])
@@ -284,18 +296,16 @@ const DeviceConnectionsSettings: FC = () => {
   }, [claims, refreshClaims])
 
   useEffect(() => {
-    clearInvitation()
-    void showPairingQr()
-    return () => {
-      invitationRequestId.current += 1
-    }
-  }, [isScanning, clearInvitation, showPairingQr, activePathKey])
+    if (!isScanning) clearInvitation()
+  }, [isScanning, clearInvitation])
+  // Hiding the panel (React Activity) ends its scan, so showing it again never creates an invitation by itself.
+  useEffect(() => () => setScanKey(undefined), [])
   useEffect(() => {
     if (!invitation) return
     const timer = setTimeout(
       () => {
         clearInvitation()
-        setIsInvitationExpired(true)
+        setInvitationEnd('expired')
       },
       Math.max(0, Date.parse(invitation.expiresAt) - Date.now())
     )
@@ -399,7 +409,7 @@ const DeviceConnectionsSettings: FC = () => {
   const addressControls = (
     <>
       <AddressRow className={isOnboardingComplete ? undefined : 'gap-1.5'}>
-        <FieldLabel htmlFor="pairing-address-options">{t('deviceConnections.pairing.address')}</FieldLabel>
+        <FieldLabel htmlFor={addressOptionsId}>{t('deviceConnections.pairing.address')}</FieldLabel>
         <div className={cn('flex items-center gap-2', addressControlClassName)}>
           <Select
             value={isEditingEndpoint ? 'manual' : advertisedEndpoint ? 'configured' : selectedAddress}
@@ -422,7 +432,7 @@ const DeviceConnectionsSettings: FC = () => {
             disabled={isRefreshingAddresses}>
             <SelectTrigger
               ref={addressSelector}
-              id="pairing-address-options"
+              id={addressOptionsId}
               size={isOnboardingComplete ? 'sm' : 'default'}
               className="min-w-0 flex-1"
               title={
@@ -655,7 +665,7 @@ const DeviceConnectionsSettings: FC = () => {
           ) : (
             <>
               <span aria-live="polite" className="text-xs">
-                {t(isInvitationExpired ? 'deviceConnections.pairing.expired' : 'deviceConnections.pairing.failed')}
+                {t(invitationEnd ? INVITATION_END_LABEL[invitationEnd] : 'deviceConnections.pairing.failed')}
               </span>
               <Button
                 variant="outline"
@@ -690,7 +700,7 @@ const DeviceConnectionsSettings: FC = () => {
         ) : (
           <>
             <span aria-live="polite">
-              {t(isInvitationExpired ? 'deviceConnections.pairing.expired' : 'deviceConnections.pairing.failed')}
+              {t(invitationEnd ? INVITATION_END_LABEL[invitationEnd] : 'deviceConnections.pairing.failed')}
             </span>
             <Button variant="outline" size="sm" disabled={isUpdatingLan} onClick={() => void showPairingQr()}>
               {t('deviceConnections.pairing.refresh')}
@@ -1018,5 +1028,3 @@ const DeviceConnectionsSettings: FC = () => {
     </SettingsContentColumn>
   )
 }
-
-export default DeviceConnectionsSettings

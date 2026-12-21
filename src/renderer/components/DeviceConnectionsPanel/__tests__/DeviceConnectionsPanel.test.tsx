@@ -3,7 +3,7 @@ import { mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataA
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render as renderReact, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { PropsWithChildren, ReactElement } from 'react'
+import { Activity, type PropsWithChildren, type ReactElement } from 'react'
 import { type Cache, SWRConfig } from 'swr'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -56,7 +56,7 @@ vi.mock('react-i18next', () => {
   return { useTranslation: () => ({ t }) }
 })
 
-import DeviceConnectionsSettings from '../DeviceConnectionsSettings'
+import { DeviceConnectionsPanel } from '../DeviceConnectionsPanel'
 
 const androidDownloadUrl =
   'https://github.com/CherryHQ/cherry-studio-app/releases/download/v0.1.2/cherry-studio-0.1.2-android.apk'
@@ -146,14 +146,14 @@ async function editDirectAddress(user: ReturnType<typeof userEvent.setup>) {
 }
 const directSettings = () => within(screen.getByRole('region', { name: enUS['deviceConnections.lan.title'] }))
 
-describe('DeviceConnectionsSettings', () => {
+describe('DeviceConnectionsPanel', () => {
   it('can save a self-hosted address, enable it, and switch back without losing the address', async () => {
     const user = userEvent.setup()
     const origin = 'https://relay.example.com'
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', '')
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', false)
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'custom')
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await user.click(screen.getByRole('radio', { name: enUS['deviceConnections.setup.self_hosted'] }))
     const address = screen.getByRole('textbox', { name: enUS['deviceConnections.relay.address'] })
     await user.type(address, origin)
@@ -184,12 +184,37 @@ describe('DeviceConnectionsSettings', () => {
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(origin)
   })
 
+  it('saves only its own self-hosted draft while another panel instance stays mounted', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', '')
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', false)
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'custom')
+    // The app tab and the Settings tab can both keep a panel mounted in one document.
+    const hiddenTab = within(render(<DeviceConnectionsPanel />).container)
+    const activeTab = within(render(<DeviceConnectionsPanel />).container)
+    for (const [tab, origin] of [
+      [hiddenTab, 'https://hidden.example.com'],
+      [activeTab, 'https://active.example.com']
+    ] as const) {
+      await user.click(tab.getByRole('radio', { name: enUS['deviceConnections.setup.self_hosted'] }))
+      await user.type(tab.getByPlaceholderText('https://relay.example.com'), origin)
+    }
+
+    await user.click(activeTab.getByRole('button', { name: enUS['common.save'] }))
+
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(
+        'https://active.example.com'
+      )
+    )
+  })
+
   it('keeps the active Relay when the menu is dismissed and stops it when choosing an unconfigured service', async () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'official')
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', true)
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', '')
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     const method = await screen.findByRole('combobox', { name: enUS['deviceConnections.relay.method'] })
 
     await user.click(method)
@@ -207,10 +232,10 @@ describe('DeviceConnectionsSettings', () => {
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'auto')
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', '')
     const user = userEvent.setup()
-    const { rerender } = render(<DeviceConnectionsSettings />)
+    const { rerender } = render(<DeviceConnectionsPanel />)
     expect(screen.queryByRole('combobox', { name: enUS['deviceConnections.relay.method'] })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] }))
-    rerender(<DeviceConnectionsSettings />)
+    rerender(<DeviceConnectionsPanel />)
 
     await openCustomSettings(user)
     await user.click(screen.getByRole('radio', { name: enUS['deviceConnections.setup.self_hosted'] }))
@@ -253,7 +278,7 @@ describe('DeviceConnectionsSettings', () => {
       addresses: [],
       addressOptions: []
     })
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     expect(screen.queryByRole('list', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: enUS['deviceConnections.showcase.title'] })).not.toBeInTheDocument()
     await userEvent.setup().click(screen.getByRole('button', { name: enUS['deviceConnections.pairing.title'] }))
@@ -274,7 +299,7 @@ describe('DeviceConnectionsSettings', () => {
       ...createInvitation('relay-with-lan'),
       relay
     })
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await userEvent.setup().click(screen.getByRole('button', { name: enUS['deviceConnections.pairing.title'] }))
     const qr = await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
     const payload = JSON.parse(qr.getAttribute('data-value')!)
@@ -293,7 +318,7 @@ describe('DeviceConnectionsSettings', () => {
       addressOptions: []
     })
     const user = userEvent.setup()
-    const view = render(<DeviceConnectionsSettings />)
+    const view = render(<DeviceConnectionsPanel />)
 
     expect(screen.getByRole('list', { name: enUS['deviceConnections.pairing.title'] })).toBeVisible()
     expect(screen.getByRole('region', { name: enUS['deviceConnections.showcase.title'] })).toBeInTheDocument()
@@ -306,7 +331,7 @@ describe('DeviceConnectionsSettings', () => {
       status: 'connected',
       endpoint: officialRelay
     })
-    view.rerender(<DeviceConnectionsSettings />)
+    view.rerender(<DeviceConnectionsPanel />)
 
     expect(screen.queryByRole('list', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: enUS['deviceConnections.showcase.title'] })).not.toBeInTheDocument()
@@ -328,7 +353,7 @@ describe('DeviceConnectionsSettings', () => {
       expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
     )
     MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'disabled' })
-    view.rerender(<DeviceConnectionsSettings />)
+    view.rerender(<DeviceConnectionsPanel />)
 
     expect(screen.queryByRole('list', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: enUS['deviceConnections.showcase.title'] })).not.toBeInTheDocument()
@@ -359,7 +384,7 @@ describe('DeviceConnectionsSettings', () => {
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
 
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
 
     const lanSwitch = screen.getByRole('switch', { name: enUS['deviceConnections.lan.title'] })
     expect(lanSwitch).not.toBeChecked()
@@ -397,7 +422,7 @@ describe('DeviceConnectionsSettings', () => {
     })
 
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
 
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.pairing.title'] }))
     const qr = await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
@@ -427,7 +452,7 @@ describe('DeviceConnectionsSettings', () => {
       apiGatewayConfig: { ...useApiGatewayMock().apiGatewayConfig, host: '127.0.0.1' }
     })
 
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
 
     expect(screen.getByRole('button', { name: enUS['deviceConnections.pairing.title'] })).toBeDisabled()
     expect(screen.getByText(enUS['deviceConnections.pairing.enableChannelHint'])).toBeVisible()
@@ -450,7 +475,7 @@ describe('DeviceConnectionsSettings', () => {
       addressOptions: []
     })
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
 
     expect(screen.queryByRole('list', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: enUS['deviceConnections.showcase.title'] })).not.toBeInTheDocument()
@@ -469,7 +494,7 @@ describe('DeviceConnectionsSettings', () => {
   it('lets a signed-out user start pairing with a single sign-in action', async () => {
     accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] }))
     await vi.waitFor(() => expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.start'))
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(true)
@@ -477,7 +502,7 @@ describe('DeviceConnectionsSettings', () => {
 
   it('lets users enable Relay and see account actions while direct pairing is available', async () => {
     const user = userEvent.setup()
-    const view = render(<DeviceConnectionsSettings />)
+    const view = render(<DeviceConnectionsPanel />)
     const pairingQr = { name: enUS['deviceConnections.pairing.title'] }
     expect(screen.queryByRole('img', pairingQr)).not.toBeInTheDocument()
 
@@ -487,12 +512,12 @@ describe('DeviceConnectionsSettings', () => {
     )
 
     MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'sign_in_required' })
-    view.rerender(<DeviceConnectionsSettings />)
+    view.rerender(<DeviceConnectionsPanel />)
     expect(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] })).toBeVisible()
     expect(screen.queryByRole('img', pairingQr)).not.toBeInTheDocument()
 
     MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'entitlement_required' })
-    view.rerender(<DeviceConnectionsSettings />)
+    view.rerender(<DeviceConnectionsPanel />)
     expect(screen.getByRole('button', { name: enUS['deviceConnections.relay.view_plans'] })).toBeVisible()
     expect(screen.queryByRole('img', pairingQr)).not.toBeInTheDocument()
   })
@@ -514,7 +539,7 @@ describe('DeviceConnectionsSettings', () => {
       automatic.addresses.push('100.94.33.58')
       automatic.addressOptions.push({ address: '100.94.33.58', interfaceName: 'utun6' })
       invitationMock.mockResolvedValue(automatic)
-      const { rerender } = render(<DeviceConnectionsSettings />)
+      const { rerender } = render(<DeviceConnectionsPanel />)
       await openCustomSettings(user)
       await user.click(screen.getByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
       await user.click(screen.getByRole('option', { name: '192.168.1.8 (en0)' }))
@@ -534,7 +559,7 @@ describe('DeviceConnectionsSettings', () => {
           inputUrl
         })
       )
-      rerender(<DeviceConnectionsSettings />)
+      rerender(<DeviceConnectionsPanel />)
       await scanLan(user)
       await vi.waitFor(() => {
         const qr = JSON.parse(
@@ -574,7 +599,7 @@ describe('DeviceConnectionsSettings', () => {
       await vi.waitFor(() =>
         expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.advertised_endpoint')).toBeNull()
       )
-      rerender(<DeviceConnectionsSettings />)
+      rerender(<DeviceConnectionsPanel />)
       await scanLan(user)
       await vi.waitFor(() =>
         expect(
@@ -599,7 +624,7 @@ describe('DeviceConnectionsSettings', () => {
       endpoints: [endpoint]
     })
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await openCustomSettings(user)
     await editDirectAddress(user)
     expect(screen.getByRole('textbox', { name: enUS['deviceConnections.pairing.address'] })).toHaveValue(
@@ -609,7 +634,7 @@ describe('DeviceConnectionsSettings', () => {
 
   it('keeps the saved destination unchanged after an invalid loopback edit', async () => {
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await openCustomSettings(user)
     await editDirectAddress(user)
     await user.type(
@@ -657,7 +682,7 @@ describe('DeviceConnectionsSettings', () => {
       revision: 'offer'
     })
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     const button = screen.getByRole('button', { name: enUS['deviceConnections.identity.reset'] })
     await user.click(button)
     const dialog = await screen.findByRole('dialog')
@@ -676,7 +701,7 @@ describe('DeviceConnectionsSettings', () => {
   it('only offers retry while the key store is unavailable', async () => {
     MockUseCacheUtils.setSharedCacheValue('feature.remote_access.identity_failure', { status: 'retry' })
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     expect(screen.queryByRole('button', { name: enUS['deviceConnections.identity.reset'] })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: enUS['common.retry'] }))
     expect(requestMock).toHaveBeenCalledWith('api_gateway.remote.recover_identity', { action: 'retry' })
@@ -698,7 +723,7 @@ describe('DeviceConnectionsSettings', () => {
       MockUseCacheUtils.resetMocks()
       MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', true)
       const user = userEvent.setup()
-      const first = render(<DeviceConnectionsSettings />)
+      const first = render(<DeviceConnectionsPanel />)
       expect(screen.getByRole('button', { name: enUS['deviceConnections.download.openAppStore'] })).toBeVisible()
       expect(screen.getByRole('button', { name: enUS['deviceConnections.download.copyLink'] })).toBeVisible()
       expect(screen.queryByText(enUS['deviceConnections.pairing.title'])).not.toBeInTheDocument()
@@ -747,7 +772,7 @@ describe('DeviceConnectionsSettings', () => {
       expect(screen.getByRole('button', { name: enUS['deviceConnections.download.openAppStore'] })).toBeVisible()
       expect(requestMock).not.toHaveBeenCalledWith('api_gateway.remote.create_invitation')
       await user.click(screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] }))
-      first.rerender(<DeviceConnectionsSettings />)
+      first.rerender(<DeviceConnectionsPanel />)
       await scanLan(user)
       expect(await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })).toHaveAttribute(
         'data-value',
@@ -755,13 +780,13 @@ describe('DeviceConnectionsSettings', () => {
       )
       first.unmount()
 
-      const second = render(<DeviceConnectionsSettings />)
+      const second = render(<DeviceConnectionsPanel />)
       expect(screen.queryByRole('button', { name: enUS['deviceConnections.guide.continue'] })).not.toBeInTheDocument()
       expect(screen.getByText(enUS['deviceConnections.pairing.title'])).toBeVisible()
       await user.click(screen.getByRole('button', { name: enUS['deviceConnections.downloadMobile'] }))
       second.unmount()
 
-      render(<DeviceConnectionsSettings />)
+      render(<DeviceConnectionsPanel />)
       expect(screen.getByRole('button', { name: enUS['deviceConnections.download.openAppStore'] })).toBeVisible()
       expect(screen.queryByText(enUS['deviceConnections.pairing.title'])).not.toBeInTheDocument()
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -777,7 +802,7 @@ describe('DeviceConnectionsSettings', () => {
       })
     )
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
 
     await user.click(screen.getByRole('tab', { name: 'Android' }))
     expect(screen.getByRole('status')).toHaveTextContent(enUS['common.loading'])
@@ -797,7 +822,7 @@ describe('DeviceConnectionsSettings', () => {
       .mockRejectedValueOnce(new Error('Network unavailable'))
       .mockResolvedValueOnce(androidDownloadUrl)
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
 
     await user.click(screen.getByRole('tab', { name: 'Android' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(enUS['deviceConnections.download.loadFailed'])
@@ -814,7 +839,7 @@ describe('DeviceConnectionsSettings', () => {
     MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'complete')
     invitationMock.mockResolvedValue(createInvitation('active-invitation'))
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await scanLan(user)
     const pairingQr = await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
     const payload = pairingQr.getAttribute('data-value')
@@ -857,18 +882,18 @@ describe('DeviceConnectionsSettings', () => {
     MockUseCacheUtils.resetMocks()
     MockUseDataApiUtils.mockQueryLoading('/api-gateway/paired-devices')
     const user = userEvent.setup()
-    const view = render(<DeviceConnectionsSettings />)
+    const view = render(<DeviceConnectionsPanel />)
     expect(screen.getByRole('status')).toHaveTextContent(enUS['common.loading'])
     expect(screen.queryByRole('button', { name: enUS['deviceConnections.guide.continue'] })).not.toBeInTheDocument()
 
     MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [device])
-    view.rerender(<DeviceConnectionsSettings />)
+    view.rerender(<DeviceConnectionsPanel />)
     expect(screen.getByText(device.name)).toBeVisible()
     expect(screen.queryByRole('button', { name: enUS['deviceConnections.guide.continue'] })).not.toBeInTheDocument()
     MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [])
     view.unmount()
 
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     expect(screen.getByText(enUS['deviceConnections.devices.empty'])).toBeVisible()
     expect(screen.queryByRole('region', { name: enUS['deviceConnections.showcase.title'] })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: enUS['deviceConnections.guide.continue'] })).not.toBeInTheDocument()
@@ -884,16 +909,16 @@ describe('DeviceConnectionsSettings', () => {
       return undefined
     })
     const user = userEvent.setup()
-    const first = render(<DeviceConnectionsSettings />)
+    const first = render(<DeviceConnectionsPanel />)
     await screen.findByRole('group', { name: 'Pairing request' })
     await user.click(screen.getByRole('button', { name: outcome === 'reject' ? 'Reject' : 'Approve' }))
     first.unmount()
 
-    const second = render(<DeviceConnectionsSettings />)
+    const second = render(<DeviceConnectionsPanel />)
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.downloadMobile'] }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     second.unmount()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     expect(screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] })).toBeVisible()
   })
 
@@ -901,7 +926,7 @@ describe('DeviceConnectionsSettings', () => {
     MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', step)
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     const region = screen.getByRole('region', { name: enUS['deviceConnections.showcase.title'] })
     const showcase = within(region)
     expect(showcase.getByRole('img', { name: enUS['deviceConnections.showcase.chat'] })).toBeInTheDocument()
@@ -925,7 +950,7 @@ describe('DeviceConnectionsSettings', () => {
     invitation.addressOptions.push({ address: '100.94.33.58', interfaceName: 'utun6' })
     addressOptionsMock.mockResolvedValue(invitation.addressOptions)
     invitationMock.mockResolvedValue(invitation)
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await scanLan(user)
     await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
     const qr = () =>
@@ -949,7 +974,7 @@ describe('DeviceConnectionsSettings', () => {
 
   it('lets the user retry a failed invitation without retrying on its own', async () => {
     invitationMock.mockRejectedValueOnce(new Error('Unavailable'))
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await scanLan()
     const refresh = await screen.findByRole('button', { name: enUS['deviceConnections.pairing.refresh'] })
     expect(screen.queryByRole('img', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
@@ -962,7 +987,7 @@ describe('DeviceConnectionsSettings', () => {
   it('does not restore a stale QR when refreshing addresses fails', async () => {
     const user = userEvent.setup()
     invitationMock.mockResolvedValueOnce(createInvitation('original'))
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await scanLan(user)
     await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
     addressOptionsMock.mockRejectedValue(new Error('No connection address is available'))
@@ -975,7 +1000,7 @@ describe('DeviceConnectionsSettings', () => {
   it('waits for address discovery before reporting a missing selection', async () => {
     const user = userEvent.setup()
     const cache = new Map()
-    render(<DeviceConnectionsSettings />, cache)
+    render(<DeviceConnectionsPanel />, cache)
     await openCustomSettings(user)
     await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.pairing.address'] }))
     await user.click(screen.getByRole('option', { name: '192.168.1.8 (en0)' }))
@@ -1001,7 +1026,7 @@ describe('DeviceConnectionsSettings', () => {
   it('hides the QR when refresh removes the selected address until the user selects again', async () => {
     const user = userEvent.setup()
     invitationMock.mockResolvedValueOnce(createInvitation('original'))
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await scanLan(user)
     await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
     await openCustomSettings(user)
@@ -1040,13 +1065,13 @@ describe('DeviceConnectionsSettings', () => {
     const user = userEvent.setup()
     const description = enUS['deviceConnections.toggle.description']
     const enableLabel = enUS['deviceConnections.lan.enable']
-    const { rerender } = render(<DeviceConnectionsSettings />)
+    const { rerender } = render(<DeviceConnectionsPanel />)
     await openCustomSettings(user)
     expect(directSettings().getByText(description)).toBeVisible()
     expect(directSettings().getByRole('button', { name: enableLabel })).toHaveAccessibleDescription(description)
 
     MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'complete')
-    rerender(<DeviceConnectionsSettings />)
+    rerender(<DeviceConnectionsPanel />)
     const lan = directSettings()
     const toggle = lan.getByRole('switch', { name: enUS['deviceConnections.lan.title'] })
     expect(lan.getByText(description)).not.toBeVisible()
@@ -1071,7 +1096,7 @@ describe('DeviceConnectionsSettings', () => {
       if (name === 'api_gateway.lan.set_enabled' && !listening) throw new Error('Gateway stopped')
     })
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await openCustomSettings(user)
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.lan.enable'] }))
     const lanRequests = requestMock.mock.calls.filter(([name]) => name === 'api_gateway.lan.set_enabled')
@@ -1081,7 +1106,7 @@ describe('DeviceConnectionsSettings', () => {
 
   it('blocks changing LAN access while a gateway command is in flight', async () => {
     useApiGatewayMock.mockReturnValue({ ...useApiGatewayMock(), apiGatewayLoading: true })
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await openCustomSettings(userEvent.setup())
 
     expect(screen.getByRole('button', { name: 'Disable network access' })).toBeDisabled()
@@ -1093,7 +1118,7 @@ describe('DeviceConnectionsSettings', () => {
       apiGatewayConfig: { ...useApiGatewayMock().apiGatewayConfig, host: enabled ? '127.0.0.1' : '0.0.0.0' }
     })
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
 
     await openCustomSettings(user)
     await user.click(screen.getByRole('button', { name: enabled ? 'Allow network access' : 'Disable network access' }))
@@ -1105,7 +1130,7 @@ describe('DeviceConnectionsSettings', () => {
 
   it('renders the QR on explicit request from the Main-owned invitation', async () => {
     invitationMock.mockResolvedValue(createInvitation('live-invitation'))
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
 
     expect(invitationMock).not.toHaveBeenCalled()
     await scanLan()
@@ -1123,6 +1148,48 @@ describe('DeviceConnectionsSettings', () => {
     })
   })
 
+  it('drops its QR and offers a refresh when another panel replaces the single invitation', async () => {
+    invitationMock.mockResolvedValue(createInvitation('own-invitation'))
+    render(<DeviceConnectionsPanel />)
+    await scanLan()
+    await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
+    const emitInvitationCreated = (invitationId: string) =>
+      act(async () => {
+        useIpcOnMock.mock.calls
+          .filter(([event]) => event === 'api_gateway.remote.invitation_created')
+          .at(-1)![1]({ invitationId })
+      })
+
+    await emitInvitationCreated('own-invitation')
+    expect(screen.getByRole('img', { name: enUS['deviceConnections.pairing.title'] })).toBeVisible()
+
+    await emitInvitationCreated('other-invitation')
+    expect(screen.queryByRole('img', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
+    expect(screen.getByText(enUS['deviceConnections.pairing.replaced'])).toBeVisible()
+    expect(screen.getByRole('button', { name: enUS['deviceConnections.pairing.refresh'] })).toBeVisible()
+    expect(invitationMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns to idle instead of creating an invitation when a hidden panel is shown again', async () => {
+    const panel = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <DeviceConnectionsPanel />
+      </Activity>
+    )
+    const view = render(panel('visible'))
+    await scanLan()
+    await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
+
+    view.rerender(panel('hidden'))
+    view.rerender(panel('visible'))
+
+    await waitFor(() =>
+      expect(screen.queryByRole('img', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
+    )
+    expect(screen.getByRole('button', { name: enUS['deviceConnections.setup.scan_action'] })).toBeVisible()
+    expect(invitationMock).toHaveBeenCalledTimes(1)
+  })
+
   it('discards a pre-stop QR response without interrupting the new request after restart', async () => {
     let resolveOld!: (invitation: OutputFor<'api_gateway.remote.create_invitation'>) => void
     let resolveNew!: (invitation: OutputFor<'api_gateway.remote.create_invitation'>) => void
@@ -1137,13 +1204,13 @@ describe('DeviceConnectionsSettings', () => {
           resolveNew = resolve
         })
       )
-    const { rerender } = render(<DeviceConnectionsSettings />)
+    const { rerender } = render(<DeviceConnectionsPanel />)
 
     await scanLan()
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
-    rerender(<DeviceConnectionsSettings />)
+    rerender(<DeviceConnectionsPanel />)
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', true)
-    rerender(<DeviceConnectionsSettings />)
+    rerender(<DeviceConnectionsPanel />)
 
     await scanLan()
     await act(async () => resolveOld(createInvitation('old-invitation')))
@@ -1166,7 +1233,7 @@ describe('DeviceConnectionsSettings', () => {
       return undefined
     })
     const user = userEvent.setup()
-    const view = render(<DeviceConnectionsSettings />)
+    const view = render(<DeviceConnectionsPanel />)
     await scanLan(user)
     await screen.findByRole('img', { name: enUS['deviceConnections.pairing.title'] })
     pending = true
@@ -1195,7 +1262,7 @@ describe('DeviceConnectionsSettings', () => {
     expect(screen.queryByRole('region', { name: enUS['deviceConnections.showcase.title'] })).not.toBeInTheDocument()
     view.unmount()
 
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await user.click(screen.getByRole('button', { name: enUS['deviceConnections.downloadMobile'] }))
     expect(screen.getByRole('dialog', { name: enUS['deviceConnections.downloadMobile'] })).toBeVisible()
     expect(screen.queryByRole('button', { name: enUS['deviceConnections.guide.continue'] })).not.toBeInTheDocument()
@@ -1206,7 +1273,7 @@ describe('DeviceConnectionsSettings', () => {
       name === 'api_gateway.remote.list_claims' ? [claim] : undefined
     )
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     expect(await screen.findByRole('group', { name: 'Pairing request' })).toHaveTextContent('123456')
 
     await user.click(screen.getByRole('button', { name: 'Reject' }))
@@ -1227,9 +1294,9 @@ describe('DeviceConnectionsSettings', () => {
           })
         : Promise.resolve(createInvitation('live'))
     )
-    const { rerender } = render(<DeviceConnectionsSettings />)
+    const { rerender } = render(<DeviceConnectionsPanel />)
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
-    rerender(<DeviceConnectionsSettings />)
+    rerender(<DeviceConnectionsPanel />)
     await act(async () => resolve([claim]))
     expect(screen.queryByRole('group', { name: 'Pairing request' })).not.toBeInTheDocument()
   })
@@ -1244,7 +1311,7 @@ describe('DeviceConnectionsSettings', () => {
           })
       )
       .mockResolvedValue([])
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await act(async () => {
       useIpcOnMock.mock.calls.find(([event]) => event === 'api_gateway.remote.pairing_changed')![1]()
     })
@@ -1254,13 +1321,13 @@ describe('DeviceConnectionsSettings', () => {
 
   it('shows loading until an empty device list has actually been fetched', () => {
     MockUseDataApiUtils.mockQueryLoading('/api-gateway/paired-devices')
-    const { rerender } = render(<DeviceConnectionsSettings />)
+    const { rerender } = render(<DeviceConnectionsPanel />)
 
     expect(screen.getByRole('status')).toHaveTextContent('Loading...')
     expect(screen.queryByText('No devices have been paired yet.')).not.toBeInTheDocument()
 
     MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [])
-    rerender(<DeviceConnectionsSettings />)
+    rerender(<DeviceConnectionsPanel />)
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(screen.queryByText(enUS['deviceConnections.devices.title'])).not.toBeInTheDocument()
@@ -1275,13 +1342,13 @@ describe('DeviceConnectionsSettings', () => {
       refetch
     })
     const user = userEvent.setup()
-    const { rerender } = render(<DeviceConnectionsSettings />)
+    const { rerender } = render(<DeviceConnectionsPanel />)
 
     expect(screen.getByText(enUS['deviceConnections.devices.loadError'])).toBeVisible()
     expect(screen.queryByText('No devices have been paired yet.')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    rerender(<DeviceConnectionsSettings />)
+    rerender(<DeviceConnectionsPanel />)
 
     expect(screen.queryByText(enUS['deviceConnections.devices.loadError'])).not.toBeInTheDocument()
     expect(screen.getByText('My phone')).toBeInTheDocument()
@@ -1292,7 +1359,7 @@ describe('DeviceConnectionsSettings', () => {
     MockUseCacheUtils.setSharedCacheValue('feature.remote_access.identity_failure', { status: 'retry' })
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     await user.click(directSettings().getByRole('button', { name: 'Retry' }))
     expect(requestMock).toHaveBeenCalledWith('api_gateway.lan.set_enabled', { enabled: true })
     expect(requestMock).not.toHaveBeenCalledWith('api_gateway.remote.recover_identity', { action: 'retry' })
@@ -1306,7 +1373,7 @@ describe('DeviceConnectionsSettings', () => {
     ])
     MockUseDataApiUtils.mockMutationWithTrigger('DELETE', '/api-gateway/paired-devices/:id', trigger)
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
     expect(mockUseQuery).toHaveBeenCalledWith('/api-gateway/paired-devices', { query: { includeRetired: true } })
     expect(screen.queryByRole('button', { name: enUS['deviceConnections.devices.revoke'] })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: enUS['common.delete'] }))
@@ -1321,7 +1388,7 @@ describe('DeviceConnectionsSettings', () => {
   it('retries an unavailable LAN listener and keeps recovery available after failure', async () => {
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
     const user = userEvent.setup()
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
 
     await openCustomSettings(user)
     expect(screen.getByRole('button', { name: 'Disable network access' })).toBeEnabled()
@@ -1340,7 +1407,7 @@ describe('DeviceConnectionsSettings', () => {
         resolveInvitation = resolve
       })
     )
-    render(<DeviceConnectionsSettings />)
+    render(<DeviceConnectionsPanel />)
 
     await scanLan()
     // Simulate expiry without waiting for the invitation's lifetime.
@@ -1377,7 +1444,7 @@ describe('DeviceConnectionsSettings', () => {
     MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [device])
     MockUseDataApiUtils.mockMutationWithTrigger('DELETE', '/api-gateway/paired-devices/:id', trigger)
     const user = userEvent.setup()
-    const { rerender } = render(<DeviceConnectionsSettings />)
+    const { rerender } = render(<DeviceConnectionsPanel />)
 
     const revokeLabel = enUS['deviceConnections.devices.revoke']
     const row = screen.getByRole('listitem')
@@ -1393,7 +1460,7 @@ describe('DeviceConnectionsSettings', () => {
     await user.click(revoke)
     confirmation = await screen.findByRole('dialog', { name: revokeLabel })
     await user.click(within(confirmation).getByRole('button', { name: revokeLabel }))
-    rerender(<DeviceConnectionsSettings />)
+    rerender(<DeviceConnectionsPanel />)
 
     expect(trigger).toHaveBeenCalledWith({ params: { id: device.id } })
     if (success) {
