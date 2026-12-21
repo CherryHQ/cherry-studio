@@ -16,6 +16,7 @@
 
 import { hash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { crc32 } from 'node:zlib'
 
 import mime from 'mime'
 
@@ -30,6 +31,7 @@ const logger = loggerService.withContext('ai:fileProcessor')
 // Ark documents edges >14 px; 15 also satisfies an inclusive 14 px floor.
 // This is an attachment compatibility target, not a universal provider minimum.
 const MIN_ATTACHMENT_IMAGE_EDGE = 15
+const PNG_IHDR_END = 33
 const MAX_IMAGE_VALIDATIONS = 512
 /** Lightweight validation/padding decisions by data URL digest: `null` rejects, otherwise carries padded URL/mediaType. */
 const imageValidations = new Map<string, { url?: string; mediaType?: string } | null>()
@@ -289,6 +291,27 @@ function resolveCompressedDimensions(
   }
 }
 
+function readPngGamma(bytes: Buffer): { chunk: Buffer; chromaticity: boolean } | undefined {
+  if (!bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return
+  let chunk: Buffer | undefined
+  let chromaticity = false
+  for (let offset = 8; offset + 12 <= bytes.length; offset += bytes.readUInt32BE(offset) + 12) {
+    const type = bytes.toString('ascii', offset + 4, offset + 8)
+    if (type === 'sRGB') return
+    if (type === 'IDAT') break
+    if (type === 'cHRM') chromaticity = true
+    if (
+      type === 'gAMA' &&
+      bytes.readUInt32BE(offset) === 4 &&
+      offset + 16 <= bytes.length &&
+      crc32(bytes.subarray(offset + 4, offset + 12)) === bytes.readUInt32BE(offset + 12)
+    ) {
+      chunk = bytes.subarray(offset, offset + 16)
+    }
+  }
+  return chunk ? { chunk, chromaticity } : undefined
+}
+
 /**
  * Compress an inline attachment image for CherryIN requests, returning the
  * rewritten base64 payload + MIME when strictly smaller, or `null` to keep the
@@ -316,6 +339,7 @@ export async function compressImagePayload(
       cache.recordUnchanged(cacheKey)
       return null
     }
+    const gamma = metadata.format === 'png' && !metadata.hasProfile ? readPngGamma(bytes) : undefined
     const width = metadata.width
     const height = metadata.pageHeight ?? metadata.height
     if (!width || !height) return null
@@ -346,6 +370,11 @@ export async function compressImagePayload(
       return null
     }
 
+    if (gamma && (needsResize || isOpaque || metadata.bitsPerSample !== 8 || gamma.chromaticity)) {
+      cache.recordUnchanged(cacheKey)
+      return null
+    }
+
     const pipeline = sharp(bytes, decodeOptions).rotate()
     if (needsResize) {
       pipeline.resize(targetWidth, targetHeight, { fit: 'inside', withoutEnlargement: true })
@@ -356,7 +385,11 @@ export async function compressImagePayload(
     const encoded = isOpaque
       ? pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: COMPRESSED_JPEG_QUALITY })
       : pipeline.png({ compressionLevel: 9 })
-    const { data: candidateBytes, info: candidateInfo } = await encoded.toBuffer({ resolveWithObject: true })
+    const { data: encodedBytes, info: candidateInfo } = await encoded.toBuffer({ resolveWithObject: true })
+    // Lossless 8-bit PNG encoding preserves samples but strips their gamma interpretation.
+    const candidateBytes = gamma
+      ? Buffer.concat([encodedBytes.subarray(0, PNG_IHDR_END), gamma.chunk, encodedBytes.subarray(PNG_IHDR_END)])
+      : encodedBytes
 
     if (candidateInfo.width < MIN_ATTACHMENT_IMAGE_EDGE || candidateInfo.height < MIN_ATTACHMENT_IMAGE_EDGE) {
       cache.recordUnchanged(cacheKey)
