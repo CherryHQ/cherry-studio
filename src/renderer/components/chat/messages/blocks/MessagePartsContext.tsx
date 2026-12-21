@@ -90,16 +90,17 @@ export function ToolPartScopeProvider({
 }
 
 // The message outlives a shell moving between its process and the background rows.
-export function useTerminalReading(enabled = false) {
+export function useTerminalReading(enabled = false, slot?: string) {
   const scope = enabled && use(MessageIdentityContext)
   const parts = use(ToolPartScopeContext)
   const part = parts && scope ? messagePartsAt(parts, scope.messageId)?.[0] : undefined
   const id = part && 'toolCallId' in part ? part.toolCallId : undefined
+  const key = id ? JSON.stringify([id, slot]) : undefined
   const terminals = scope ? scope.terminals : undefined
-  const reading = useMemo(() => (id && terminals ? (terminals.get(id) ?? { shown: 0 }) : undefined), [id, terminals])
+  const reading = useMemo(() => (key && terminals ? (terminals.get(key) ?? { shown: 0 }) : undefined), [key, terminals])
   useLayoutEffect(() => {
-    if (reading && id) terminals?.set(id, reading)
-  }, [id, reading, terminals])
+    if (reading && key) terminals?.set(key, reading)
+  }, [key, reading, terminals])
   return reading
 }
 
