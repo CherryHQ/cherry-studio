@@ -26,7 +26,9 @@ import {
   agentRightPanelSlot,
   agentSessionDetailsSlot,
   agentSessionHeaderSlot,
+  agentSessionSidebarBadgeSlot,
   type AgentSessionScope,
+  agentWorkspaceSourceSlot,
   useAgentSessionActions
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import { RightPanelProvider, RightPanelViewport, useRightPanelActions } from '@renderer/components/chat/panes/Shell'
@@ -40,8 +42,11 @@ import { attachPluginI18nBridge, UiPluginRegistry, uiPluginRegistry } from '@ren
 import { toast } from '@renderer/services/toast'
 import * as websiteService from '@renderer/services/website'
 
-import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
-import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
+import { useAgentOverviewSlots } from '../AgentOverviewSlots'
+import {
+  AgentSessionSidebarBadgeSlots,
+  useAgentSessionSidebarBadgeContributions
+} from '../AgentSessionSidebarBadgeSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { PluginAppPage } from '../PluginAppPage'
 import { PluginIcon, PluginPageTabIcon } from '../PluginIcon'
@@ -58,6 +63,11 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
   getBuiltinUiPlugins: vi.fn(() => [])
 }))
+
+function OverviewSlots({ registry }: { registry: UiPluginRegistry }) {
+  const slots = useAgentOverviewSlots((_title, body) => body, registry)
+  return slots.map((slot) => slot.content)
+}
 
 describe('Renderer plugin host bridges', () => {
   beforeEach(() => {
@@ -1088,7 +1098,7 @@ describe('Renderer plugin host bridges', () => {
     warnSpy.mockRestore()
   })
 
-  it('renders AgentSessionHeaderSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
+  it('renders OverviewSlots inside scope, isolates throwing header slots, and forwards session actions', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const registry = new UiPluginRegistry()
     const openRightPanel = vi.fn()
@@ -1147,7 +1157,7 @@ describe('Renderer plugin host bridges', () => {
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
           <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel, openFileInEditor }}>
-            <AgentSessionHeaderSlots registry={registry} />
+            <OverviewSlots registry={registry} />
           </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
@@ -1162,7 +1172,7 @@ describe('Renderer plugin host bridges', () => {
     spy.mockRestore()
   })
 
-  it('renders AgentSessionDetailsSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
+  it('renders OverviewSlots sections with the session scope, hides crashing sections, and renders nothing without a scope', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const registry = new UiPluginRegistry()
     const scope: AgentSessionScope = {
@@ -1208,7 +1218,7 @@ describe('Renderer plugin host bridges', () => {
         <CherryPluginUiHostProvider>
           <AgentSessionPluginProvider scope={scope}>
             <div data-testid="host-details-sibling">Host section</div>
-            <AgentSessionDetailsSlots registry={registry} />
+            <OverviewSlots registry={registry} />
           </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
@@ -1222,12 +1232,88 @@ describe('Renderer plugin host bridges', () => {
     render(
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
-          <AgentSessionDetailsSlots registry={registry} />
+          <OverviewSlots registry={registry} />
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
     )
 
     expect(screen.queryByTestId('details-scope-workspace')).not.toBeInTheDocument()
+    spy.mockRestore()
+  })
+
+  it('renders AgentSessionSidebarBadgeSlots with error isolation and projects metadata from the registry', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const registry = new UiPluginRegistry()
+    const scope: AgentSessionScope = {
+      sessionId: 'sess-badge',
+      workspaceId: 'ws-badge',
+      workspacePath: '/workspace',
+      environment: {
+        id: 'env-1',
+        name: 'feat/demo',
+        path: '/worktrees/demo',
+        pluginId: 'fixture.env',
+        provisionerId: 'isolated'
+      },
+      isStreaming: false
+    }
+
+    function ThrowingBadge(): ReactNode {
+      throw new Error('badge crash')
+    }
+
+    function WorkingBadge({ scope: s }: { readonly scope: AgentSessionScope }): ReactNode {
+      return <span data-testid="sidebar-badge-env">{s.environment?.name}</span>
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.crash-badge',
+        setup(ctx) {
+          ctx.slots.register(agentSessionSidebarBadgeSlot, {
+            id: 'crash-badge',
+            order: 1,
+            labelKey: 'badge.crash',
+            component: ThrowingBadge
+          })
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.good-badge',
+        setup(ctx) {
+          ctx.slots.register(agentSessionSidebarBadgeSlot, {
+            id: 'good-badge',
+            order: 2,
+            labelKey: 'badge.good',
+            defaultVisible: true,
+            component: WorkingBadge
+          })
+        }
+      })
+    )
+
+    function Harness() {
+      const entries = useAgentSessionSidebarBadgeContributions(registry)
+      return (
+        <div data-testid="badge-count" data-count={entries.length}>
+          <AgentSessionSidebarBadgeSlots entries={entries} scope={scope} />
+        </div>
+      )
+    }
+
+    render(
+      <CommandContextKeyProvider>
+        <CherryPluginUiHostProvider>
+          <Harness />
+        </CherryPluginUiHostProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.getByTestId('badge-count')).toHaveAttribute('data-count', '2')
+    expect(screen.getByTestId('sidebar-badge-env')).toHaveTextContent('feat/demo')
+    expect(screen.queryByText('badge crash')).not.toBeInTheDocument()
     spy.mockRestore()
   })
 
@@ -1579,12 +1665,23 @@ describe('Renderer plugin host bridges', () => {
       expect(registry.getSettingsPage('builtin.github')?.contribution.titleKey).toBe('plugin.title')
       expect(registry.getPluginIcon('builtin.vcs')?.svgIcon).toBeTruthy()
       expect(registry.getPluginIcon('builtin.github')?.svgIcon).toBeTruthy()
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([
+        expect.objectContaining({
+          pluginId: 'builtin.vcs',
+          contribution: expect.objectContaining({ id: 'git-clone', order: 10 })
+        }),
+        expect.objectContaining({
+          pluginId: 'builtin.github',
+          contribution: expect.objectContaining({ id: 'github-repo', order: 20 })
+        })
+      ])
 
       view.unmount()
       expect(registry.isRegistered('builtin.vcs')).toBe(false)
       expect(registry.isRegistered('builtin.github')).toBe(false)
       expect(registry.getSettingsPage('builtin.vcs')).toBeUndefined()
       expect(registry.getSettingsPage('builtin.github')).toBeUndefined()
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([])
     } finally {
       view.unmount()
     }
@@ -1666,6 +1763,87 @@ describe('Renderer plugin host bridges', () => {
       expect(registryA.isRegistered(pluginId)).toBe(false)
       expect(registryB.getSettingsPage(pluginId)?.contribution.titleKey).toBe('v2.title')
       expect(setupV2).toHaveBeenCalledTimes(2)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('withholds builtin UI contributions while backend runtimeState is faulted until state_changed recovers', async () => {
+    const handlers = new Map<string, (payload: any) => void>()
+    vi.spyOn(ipcApi, 'on').mockImplementation(((event: string, listener: (payload: any) => void) => {
+      handlers.set(event, listener)
+      return () => {
+        if (handlers.get(event) === listener) handlers.delete(event)
+      }
+    }) as typeof ipcApi.on)
+
+    const pluginId = 'fixture.faulted-source'
+    const StubSource = () => <div>stub</div>
+    const getFaultedBuiltins = () => [
+      defineUiPlugin({
+        id: pluginId,
+        setup(ctx) {
+          ctx.contribute(agentWorkspaceSourceSlot, {
+            id: 'stub-source',
+            labelKey: 'stub.label',
+            component: StubSource
+          })
+        }
+      })
+    ]
+
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'plugin.list') {
+        return [
+          {
+            id: pluginId,
+            version: '0.0.1',
+            builtin: true,
+            installState: 'installed-enabled' as const,
+            runtimeState: 'faulted' as const,
+            lastError: 'Setup fault',
+            revision: 1,
+            generation: 1
+          }
+        ] satisfies PluginDescriptorSummary[]
+      }
+      return undefined
+    })
+
+    const registry = new UiPluginRegistry()
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry} getBuiltins={getFaultedBuiltins}>
+        <div>host</div>
+      </CherryPluginUiHostProvider>
+    )
+
+    try {
+      await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('plugin.list'))
+      await Promise.resolve()
+
+      expect(registry.isRegistered(pluginId)).toBe(true)
+      expect(registry.isEnabled(pluginId)).toBe(false)
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([])
+
+      act(() => {
+        handlers.get('plugin.state_changed')?.({
+          id: pluginId,
+          version: '0.0.1',
+          builtin: true,
+          installState: 'installed-enabled',
+          runtimeState: 'active',
+          revision: 2,
+          generation: 2
+        } satisfies PluginDescriptorSummary)
+      })
+
+      await waitFor(() => expect(registry.isEnabled(pluginId)).toBe(true))
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([
+        expect.objectContaining({
+          pluginId,
+          contribution: expect.objectContaining({ id: 'stub-source' })
+        })
+      ])
     } finally {
       view.unmount()
     }

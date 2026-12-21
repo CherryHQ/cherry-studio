@@ -1749,6 +1749,53 @@ describe('QuickPanelView', () => {
     expect(onNavigate).toHaveBeenCalledTimes(1)
   })
 
+  it('absorbs confirmation keys until the pending search resolves and activates the first match', async () => {
+    const action = vi.fn()
+    let panel: QuickPanelContextType
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel
+          onCapture={(context) => {
+            panel = context
+          }}
+        />
+        <QuickPanelView
+          inputAdapter={{
+            deleteTriggerRange: vi.fn(),
+            focus: vi.fn(),
+            getCursorOffset: () => 7,
+            getText: () => '/Zephyr',
+            insertText: vi.fn()
+          }}
+        />
+      </QuickPanelProvider>
+    )
+    act(() =>
+      panel.open({
+        symbol: '/',
+        list: [],
+        isLoading: true,
+        trackInputQuery: true,
+        triggerInfo: { type: 'input', position: 0, originalText: '/Zephyr' }
+      })
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('Loading')
+    expect(screen.queryByText('No results')).toBeNull()
+    for (const key of ['Enter', 'Tab']) {
+      act(() => {
+        expect(panel.dispatchKeyDown(createKeyDownEvent(key).event)).toBe(true)
+      })
+    }
+    act(() => panel.updateList([]))
+    expect(await screen.findByText('No results')).toBeVisible()
+    act(() => panel.updateList([{ id: 'prompt', label: 'ZephyrUniqueMCV', icon: 'icon', action }]))
+    expect(await screen.findByText('ZephyrUniqueMCV')).toBeVisible()
+    act(() => {
+      panel.dispatchKeyDown(createKeyDownEvent('Enter').event)
+    })
+    expect(action).toHaveBeenCalledOnce()
+  })
+
   it('does not select always-visible items with Tab when the panel is collapsed', async () => {
     const action = vi.fn()
     const captureDispatch = vi.fn()

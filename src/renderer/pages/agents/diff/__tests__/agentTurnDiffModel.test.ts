@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
+import { computeHunkLineStats, getCanonicalDiffBlocks } from '@renderer/components/chat/messages/tools/model/fileEdits'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { withCherryCallMeta } from '@shared/data/types/uiParts'
 
 import {
   buildAgentSessionTurnDiffModel,
-  computeHunkLineStats,
   createBuiltInSessionDiffSource,
-  getCanonicalDiffBlocks,
   isAgentDiffToolPart,
   normalizeDiffDisplayPath,
   reconstructScopedFileContents,
@@ -92,6 +91,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
         input: {},
         canonicalTool: {
           kind: 'write',
+          created: true,
           filePath: '/ws/src/new.ts',
           content: 'line1\nline2',
           status: 'completed'
@@ -186,6 +186,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
     ]
     const model = buildAgentSessionTurnDiffModel(messages, {}, '/ws')
     const source = createBuiltInSessionDiffSource(model, {
+      partial: 'Partial',
       sessionAll: 'All session changes',
       turnLabel: (n, count) => `Turn ${n} (${count})`,
       emptyMessage: 'No changes'
@@ -233,7 +234,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
         writtenPaths: ['/ws/src/updated.ts', '/ws/src/added.ts'],
         blocks: [
           { type: 'diff', path: '/ws/src/updated.ts', oldText: 'const v = 1', newText: 'const v = 2' },
-          { type: 'diff', path: '/ws/src/added.ts', newText: 'export const added = true\nline 2' }
+          { type: 'diff', path: '/ws/src/added.ts', changeKind: 'added', newText: 'export const added = true\nline 2' }
         ]
       }
     })
@@ -247,7 +248,9 @@ describe('buildAgentSessionTurnDiffModel', () => {
         title: '/ws/src/obsolete.ts',
         category: 'file',
         status: 'completed',
-        blocks: [{ type: 'diff', path: '/ws/src/obsolete.ts', oldText: 'old1\nold2', newText: '' }]
+        blocks: [
+          { type: 'diff', path: '/ws/src/obsolete.ts', changeKind: 'deleted', oldText: 'old1\nold2', newText: '' }
+        ]
       }
     })
 
@@ -269,6 +272,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
     expect(toolEntry?.files.map((f) => f.path)).toEqual(['src/updated.ts', 'src/added.ts'])
 
     const source = createBuiltInSessionDiffSource(model, {
+      partial: 'Partial',
       sessionAll: 'All changes',
       turnLabel: (n) => `Turn ${n}`,
       emptyMessage: 'Empty'
@@ -355,7 +359,108 @@ describe('buildAgentSessionTurnDiffModel', () => {
     ])
   })
 
-  it('supports legacy non-canonical pi-durable lowercase write and edit inputs', () => {
+  it('marks scopes partial without counting a replace-all snippet or an unknown overwrite', async () => {
+    const edit = makeToolPart({
+      toolName: 'Edit',
+      toolCallId: 'edit',
+      input: { file_path: 'a.ts', old_string: 'a', new_string: 'b' }
+    })
+    const replace = makeToolPart({
+      toolName: 'Edit',
+      toolCallId: 'replace',
+      input: { file_path: 'b.ts', old_string: 'a', new_string: 'b', replace_all: true }
+    })
+    const write = makeToolPart({
+      toolName: 'Write',
+      toolCallId: 'write',
+      input: { file_path: 'c.ts', content: 'unknown' }
+    })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('mixed', 'assistant', [edit, replace, write])], {})
+    expect(model.turns[0]).toMatchObject({ partial: true, totalAdditions: 1, totalDeletions: 1 })
+    expect(model.toolDiffById.get('replace')?.files).toMatchObject([
+      { path: 'b.ts', partial: true, additions: 0, deletions: 0 }
+    ])
+    expect(model.toolDiffById.get('replace')?.hunks).toHaveLength(1)
+    const source = createBuiltInSessionDiffSource(model, {
+      sessionAll: 'All',
+      turnLabel: () => 'Mixed',
+      emptyMessage: 'Empty',
+      partial: 'Partial'
+    })
+    const scopes = await source.listScopes({
+      scope: { sessionId: 's', workspaceId: 'w', workspacePath: '/ws', isStreaming: false },
+      signal: new AbortController().signal
+    })
+    expect(scopes.map((s) => s.badge)).toEqual(['Partial +1 -1', 'Partial +1 -1'])
+  })
+
+  it('keeps an unknown-only turn out of the diff list but marks the session incomplete', () => {
+    const edit = makeToolPart({
+      toolName: 'Edit',
+      toolCallId: 'patch',
+      input: {},
+      canonicalTool: {
+        kind: 'edit',
+        filePath: 'a.ts',
+        replaceAll: true,
+        hunks: [
+          { oldString: 'a', newString: 'b' },
+          { oldString: 'a', newString: 'b' }
+        ]
+      }
+    })
+    const write = makeToolPart({
+      toolName: 'Write',
+      toolCallId: 'write',
+      input: { file_path: 'b.ts', content: 'unknown' }
+    })
+    const model = buildAgentSessionTurnDiffModel(
+      [makeMessage('one', 'assistant', [edit]), makeMessage('two', 'assistant', [write])],
+      {}
+    )
+    expect(model.turns).toMatchObject([{ partial: false, totalAdditions: 2, totalDeletions: 2 }])
+    expect(model.partial).toBe(true)
+  })
+
+  it('does not unwind edits across an overwrite with an unknown baseline', () => {
+    const edit = makeToolPart({
+      toolCallId: 'e',
+      toolName: 'Edit',
+      input: { file_path: '/ws/a.ts', old_string: 'old', new_string: 'new' }
+    })
+    const write = makeToolPart({
+      toolCallId: 'w',
+      toolName: 'Write',
+      input: {},
+      canonicalTool: { kind: 'write', filePath: '/ws/a.ts', content: 'new in unrelated text' }
+    })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', [edit, write])], {}, '/ws')
+    expect(model.toolDiffById.has('w')).toBe(false)
+    expect(
+      reconstructScopedFileContents(model, TOOL_CALL_SCOPE_PREFIX + 'e', 'a.ts', 'new in unrelated text')
+    ).toBeNull()
+  })
+
+  it('keeps emptied files editable and hides totals for ambiguous additions', () => {
+    const edit = makeToolPart({
+      toolCallId: 'e',
+      toolName: 'fileChange',
+      input: {},
+      canonicalTool: {
+        kind: 'generic',
+        name: 'fileChange',
+        title: 'Edit files',
+        blocks: [
+          { type: 'diff', path: '/ws/a.ts', oldText: 'before', newText: '' },
+          { type: 'diff', path: '/ws/b.ts', changeKind: 'unknown', newText: 'replacement' }
+        ]
+      }
+    })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', [edit])], {}, '/ws')
+    expect(model.sessionFiles).toMatchObject([{ path: 'a.ts', kind: 'modified', deletions: 1 }])
+  })
+
+  it('counts legacy edits without assuming an unqualified write created a file', () => {
     const legacyWrite = makeToolPart({
       toolCallId: 'tc-pi-write',
       toolName: 'write',
@@ -379,7 +484,6 @@ describe('buildAgentSessionTurnDiffModel', () => {
       '/ws'
     )
     expect(model.sessionFiles).toEqual([
-      expect.objectContaining({ path: 'src/new-pi.ts', kind: 'added', additions: 2, deletions: 0 }),
       expect.objectContaining({ path: 'src/edit-pi.ts', kind: 'modified', additions: 2, deletions: 1 })
     ])
   })
@@ -392,6 +496,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
       input: {},
       canonicalTool: {
         kind: 'write',
+        created: true,
         filePath: '/ws/src/diff.fixture.ts',
         content: literalPatchFixture
       }
@@ -457,6 +562,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
       input: {},
       canonicalTool: {
         kind: 'write',
+        created: true,
         filePath: '/ws/src/version.ts',
         content: "export const VERSION = '1.0.0'\n"
       }
@@ -535,7 +641,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
 
     const source = createBuiltInSessionDiffSource(
       model,
-      { sessionAll: 'All', turnLabel: (n) => `Turn ${n}`, emptyMessage: 'Empty' },
+      { partial: 'Partial', sessionAll: 'All', turnLabel: (n) => `Turn ${n}`, emptyMessage: 'Empty' },
       {
         readWorkspaceFile: async (path) => (path === 'src/math.ts' ? finalMath : null)
       }
@@ -581,6 +687,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
       input: {},
       canonicalTool: {
         kind: 'write',
+        created: true,
         filePath: '/ws/src/written.ts',
         content: 'hello'
       }
@@ -616,6 +723,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
     })
     const writeFile = makeToolPart({
       toolCallId: 'tc-write-file',
+      canonicalTool: { kind: 'write', created: true, filePath: '/ws/src/created.ts', content: 'line 1\nline 2' },
       toolName: 'Write',
       input: {
         file_path: '/ws/src/created.ts',

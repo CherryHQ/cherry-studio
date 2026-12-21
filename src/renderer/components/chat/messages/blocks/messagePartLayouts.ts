@@ -135,7 +135,7 @@ function isReportToolPart(part: CherryMessagePart): boolean {
   )
 }
 
-function isAskUserQuestionPart(part: CherryMessagePart): boolean {
+export function isAskUserQuestionPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part)) return false
   const canonical = readCachedCherryMeta(part)?.canonicalTool
   if (canonical?.kind === 'ask_user_question') return true
@@ -219,6 +219,13 @@ function findInlineResultIntroductions(entries: readonly PartEntry[]): Set<PartE
   return introductions
 }
 
+function isOutputTruncationErrorPart(part: CherryMessagePart): boolean {
+  return (
+    part.type === 'data-error' &&
+    (part.data?.i18nKey === 'output_token_limit_reached' || part.data?.finishReason === 'length')
+  )
+}
+
 function projectOrderedMessageParts(
   entries: readonly PartEntry[],
   keepIntermediateAssistantText: boolean,
@@ -242,7 +249,8 @@ function projectOrderedMessageParts(
     inlineValue = associated || (part.type !== 'text' && isSubstantiveAnswerPart(part))
     const role = classifyMessagePart(part, { keepIntermediateAssistantText })
     if (
-      (position > lastProcessIndex && !(part.type === 'data-error' && process.length)) ||
+      (position > lastProcessIndex &&
+        (!process.length || part.type !== 'data-error' || isOutputTruncationErrorPart(part))) ||
       (visibleAnswer && position >= visibleAnswer.start && position <= visibleAnswer.end) ||
       associated ||
       role === 'inline' ||
@@ -360,7 +368,8 @@ export function projectCompletedMessageParts(
     return false
   })
   const lastNonReasoningPosition = content.findLastIndex(
-    ({ part }) => part.type !== 'reasoning' && part.type !== 'data-agent-session-fork'
+    ({ part }) =>
+      part.type !== 'reasoning' && part.type !== 'data-agent-session-fork' && !isOutputTruncationErrorPart(part)
   )
   const lastNonReasoningPart = content[lastNonReasoningPosition]?.part
   let visibleAnswer: { start: number; end: number } | undefined
