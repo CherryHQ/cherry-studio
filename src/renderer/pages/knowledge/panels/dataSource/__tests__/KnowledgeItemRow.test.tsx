@@ -441,6 +441,30 @@ describe('KnowledgeItemRow', () => {
     expect(screen.getByText('就绪')).toBeInTheDocument()
   })
 
+  it('reveals the full Czech ready status on hover when clipped', async () => {
+    const i18n = createInstance()
+    await i18n.init({ lng: 'cs-CZ', keySeparator: false, resources: { 'cs-CZ': { translation: csCz } } })
+    const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+      'react-i18next'
+    )
+    vi.mocked(useTranslation).mockImplementation(() => useRealTranslation(undefined, { i18n }))
+
+    const status = 'Připraveno'
+    using client = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+    using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    client.mockReturnValue(48)
+    scroll.mockImplementation(function (this: Element) {
+      return this.textContent === status ? 61 : 48
+    })
+
+    const user = userEvent.setup()
+    render(<KnowledgeItemRow item={createNoteItem({ id: 'note-1', status: 'completed' })} {...defaultHandlers} />)
+
+    await user.hover(screen.getByText(status))
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+  })
+
   it('shows the failure reason in the name cell before hover or focus', () => {
     const failureReason = 'Embedding request failed: provider quota exceeded (request kb-22396).'
     const item = { ...createFileItem({ id: 'file-1' }), status: 'failed' as const, error: failureReason }

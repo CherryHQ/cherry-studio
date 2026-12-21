@@ -1,6 +1,6 @@
 import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useLayoutEffect, useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
@@ -70,6 +70,28 @@ const KnowledgeDirectoryCopyStatus = ({ itemId }: { itemId: string }) => {
   return t('knowledge.data_source.status.copying', { percent: progress })
 }
 
+const TruncatedStatusLabel = ({ children }: { children: ReactNode }) => {
+  const labelRef = useRef<HTMLSpanElement>(null)
+  const [open, setOpen] = useState(false)
+
+  return (
+    <Tooltip
+      content={children}
+      placement="top"
+      delay={300}
+      isOpen={open}
+      onOpenChange={(nextOpen) => {
+        const label = labelRef.current
+        setOpen(nextOpen && !!label && label.scrollWidth > label.clientWidth)
+      }}
+      asChild>
+      <span ref={labelRef} className="@max-2xl:truncate">
+        {children}
+      </span>
+    </Tooltip>
+  )
+}
+
 const KnowledgeItemStatusBadge = ({
   failureReason,
   status,
@@ -98,7 +120,11 @@ const KnowledgeItemStatusBadge = ({
       tabIndex={failureReason ? 0 : undefined}
       aria-label={failureReason ?? undefined}>
       {icon}
-      <span className="@max-2xl:truncate">{statusText}</span>
+      {failureReason ? (
+        <span className="@max-2xl:truncate">{statusText}</span>
+      ) : (
+        <TruncatedStatusLabel>{statusText}</TruncatedStatusLabel>
+      )}
     </span>
   )
 
