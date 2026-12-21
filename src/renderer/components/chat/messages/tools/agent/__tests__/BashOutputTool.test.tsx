@@ -1,21 +1,29 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentToolsType } from '../../shared/agentToolTypes'
 import { AgentToolCallCard } from '../AgentToolCallCard'
+
+// The app language the mocked i18next instance reports, independent of the runner's system locale.
+const { i18nMock } = vi.hoisted(() => ({ i18nMock: { language: 'en-US' } }))
 
 vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }) }))
 vi.mock('react-i18next', async () => {
   const { default: messages } = await import('@renderer/i18n/locales/en-us.json')
   return {
     initReactI18next: { type: '3rdParty', init: vi.fn() },
-    useTranslation: () => ({ t: (key: keyof typeof messages) => messages[key] ?? key })
+    useTranslation: () => ({ t: (key: keyof typeof messages) => messages[key] ?? key, i18n: i18nMock })
   }
 })
 
 const timestamp = '2025-01-21T17:23:45Z'
 const streams = '<stdout>ok</stdout><stderr>boom</stderr>'
+const localizedTimestamp = (language: string) => new Date(timestamp).toLocaleString(language)
+
+beforeEach(() => {
+  i18nMock.language = 'en-US'
+})
 
 async function expandOutput(output: string, canonical = false) {
   const user = userEvent.setup()
@@ -39,7 +47,7 @@ describe('BashOutput history', () => {
       true
     )
     expect(screen.getByText('Exit Code: 7')).toBeVisible()
-    const time = within(body).getByText(new Date(timestamp).toLocaleString())
+    const time = within(body).getByText(localizedTimestamp('en-US'))
     expect(time).toBeVisible()
     expect(time).toHaveAttribute('datetime', timestamp)
     await waitFor(() => expect(body).toHaveTextContent('ok'))
@@ -52,7 +60,17 @@ describe('BashOutput history', () => {
     )
     expect(screen.getByText('Failed')).toBeVisible()
     expect(screen.getByText('Exit Code: 7')).toBeVisible()
-    expect(within(body).getByText(new Date(timestamp).toLocaleString())).toBeVisible()
+    expect(within(body).getByText(localizedTimestamp('en-US'))).toBeVisible()
+  })
+
+  it.each(['fr-FR', 'zh-CN'])('formats the timestamp with the %s app language', async (language) => {
+    i18nMock.language = language
+    const body = await expandOutput(`<status>completed</status>${streams}<timestamp>${timestamp}</timestamp>`)
+    const time = within(body).getByText(localizedTimestamp(language))
+    expect(time).toBeVisible()
+    // Same instant after time zone conversion: the raw ISO value stays machine-readable.
+    expect(time).toHaveAttribute('datetime', timestamp)
+    expect(time.textContent).not.toBe(localizedTimestamp('en-US'))
   })
 
   it.each(['<status>completed</status>', ''])('labels each stream separately with prefix "%s"', async (prefix) => {
@@ -102,6 +120,6 @@ describe('BashOutput history', () => {
   it('allows expansion of metadata alone and keeps exit code zero', async () => {
     const body = await expandOutput(`<exit_code>0</exit_code><timestamp>${timestamp}</timestamp>`)
     expect(screen.getByText('Exit Code: 0')).toBeVisible()
-    expect(within(body).getByText(new Date(timestamp).toLocaleString())).toBeVisible()
+    expect(within(body).getByText(localizedTimestamp('en-US'))).toBeVisible()
   })
 })
