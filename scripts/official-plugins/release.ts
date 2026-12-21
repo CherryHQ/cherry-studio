@@ -68,26 +68,31 @@ async function updateCatalog(action: string, previous: string, out: string, args
         minimumSafeVersions: {},
         revocations: []
       }
+  // A push may have succeeded even though the runner missed the public readback.
+  async function replay(bytes: Buffer) {
+    const { sequence, expiresAt } = await verifyCatalog(bytes, key)
+    writeFileSync(out, bytes, { flag: 'wx' })
+    return { sequence, expiresAt }
+  }
+
   const [first, second] = args
   if (action === 'append' && args.length === 2) {
     const release = packageRelease(first, second)
-    // A push may have succeeded even though the runner missed the public readback.
     if (checkpoint && current.releases.some((entry) => isDeepStrictEqual(entry, release))) {
-      await verifyCatalog(checkpoint, key)
       if (
         current.revocations.some((r) => r.pluginId === release.pluginId && r.integrity === release.integrity) ||
         semver.lt(release.version, current.minimumSafeVersions[release.pluginId])
       )
         throw new Error('Release unavailable')
-      writeFileSync(out, checkpoint, { flag: 'wx' })
-      return { sequence: current.sequence, expiresAt: current.expiresAt }
+      return replay(checkpoint)
     }
     current.releases.push(release)
     current.minimumSafeVersions[release.pluginId] ??= release.version
   } else if (action === 'revoke' && args.length === 2) {
     const target = current.releases.find((r) => r.pluginId === first && r.integrity === second)
-    if (!target || current.revocations.some((r) => r.pluginId === first && r.integrity === second))
-      throw new Error('Expected an unrevoked target')
+    if (!target) throw new Error('Unknown revocation target')
+    if (checkpoint && current.revocations.some((r) => r.pluginId === first && r.integrity === second))
+      return replay(checkpoint)
     current.revocations.push({ pluginId: first, integrity: second })
   } else if (action === 'floor' && args.length === 2) {
     if (!current.releases.some((r) => r.pluginId === first && r.version === second))

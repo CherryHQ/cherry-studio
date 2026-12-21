@@ -95,6 +95,22 @@ it('checks an npm tarball and publishes a catalog that the host can renew and re
   )
 }, 60000)
 
+it('replays a confirmed revocation without changing the signed catalog or accepting stale policy', async () => {
+  const { archive, path, out } = fixture()
+  const { pluginId } = archive.manifest
+  const revoked = out + '.revoked'
+  const retry = out + '.retry'
+  cli(catalog.privateKey, 'append', '-', out, path, sha)
+  const result = cli(catalog.privateKey, 'revoke', out, revoked, pluginId, archive.integrity)
+  expect(() => cli(catalog.privateKey, 'revoke', revoked, retry, 'cherry.other', archive.integrity)).toThrow()
+  expect(cli(catalog.privateKey, 'revoke', revoked, retry, pluginId, archive.integrity)).toEqual(result)
+  expect(readFileSync(retry)).toEqual(readFileSync(revoked))
+  await checkpoint(revoked, { ...(await verifyCatalog(readFileSync(revoked), key)), expiresAt: 1 })
+  expect(() => cli(catalog.privateKey, 'revoke', revoked, out + '.stale', pluginId, archive.integrity)).toThrow(
+    'Expired catalog'
+  )
+}, 60000)
+
 it('replays an identical append but rejects other sources, signing keys or bytes for the same version', () => {
   const { path, out } = fixture()
   expect(() => cli(catalog.privateKey, 'append', '-', out, path, 'b'.repeat(40))).toThrow('identity')
