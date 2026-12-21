@@ -1,17 +1,33 @@
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { normalizePath, type Plugin } from 'vite'
 
-/** Check source imports here, before bundling erases the provenance of the VCS helpers. */
-export function sourceBoundary(root: string, dependencies: string[], side: 'server' | 'ui'): Plugin {
-  const local = normalizePath(realpathSync(root)) + '/'
-  const contracts = new Set(dependencies.map((name) => name + '/contract'))
+import { allowedImports, type PluginSide } from '@cherrystudio/plugin-sdk/build'
+
+/** Check contract provenance before bundling erases the source paths. */
+export function cherryPlugin(): Plugin {
+  let local: string
+  let side: PluginSide
+  let allowed: ReadonlySet<string>
+  let opposite: ReadonlySet<string>
+  let contracts: Set<string>
   const contractFiles = new Map<string, string>()
   return {
-    name: 'github-source-boundary',
+    name: 'cherry-plugin',
+    apply: 'build',
     enforce: 'pre',
+    configResolved({ root, mode }) {
+      if (mode !== 'server' && mode !== 'ui') throw new Error('Use --mode server or --mode ui for a Cherry plugin')
+      side = mode
+      allowed = allowedImports(side)
+      opposite = allowedImports(side === 'ui' ? 'server' : 'ui')
+      local = normalizePath(realpathSync(root)) + '/'
+      const { dependencies } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+      contracts = new Set(Object.keys(dependencies ?? {}).map((name) => name + '/contract'))
+      contractFiles.clear()
+    },
     async resolveId(id, importer) {
       const parent = importer && contractFiles.get(importer)
       const entry = contracts.has(id)
@@ -24,16 +40,8 @@ export function sourceBoundary(root: string, dependencies: string[], side: 'serv
         return resolved
       }
       if (parent && id !== '@cherrystudio/plugin-sdk') throw new Error(`Unsupported contract import: ${id}`)
-      if (
-        id === '@cherrystudio/plugin-sdk' ||
-        id === '@cherrystudio/plugin-sdk/api' ||
-        id === `@cherrystudio/plugin-sdk/${side}` ||
-        id === `@cherrystudio/plugin-sdk/${side}/agent` ||
-        (side === 'ui' && ['react', 'react/jsx-runtime', 'react-dom', '@cherrystudio/ui'].includes(id)) ||
-        (side === 'server' && id.startsWith('node:'))
-      )
-        return { id, external: true }
-      if (isBuiltin(id) || id.startsWith('node:') || id.startsWith('@cherrystudio/')) {
+      if (allowed.has(id)) return { id, external: true }
+      if (opposite.has(id) || isBuiltin(id) || id.startsWith('node:') || id.startsWith('@cherrystudio/')) {
         throw new Error(`Unsupported ${side} import: ${id}`)
       }
       return null

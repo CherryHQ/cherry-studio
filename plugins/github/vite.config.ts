@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
+import { cherryPlugin } from '@cherrystudio/plugin-cli/vite'
+
 import pkg from './package.json' with { type: 'json' }
 import manifest from './plugin.json' with { type: 'json' }
-import { sourceBoundary } from './sourceBoundary.ts'
 
 const namespace = 'com.cherryai.studio'
 const { native } = manifest.extensions[namespace]
@@ -18,7 +19,7 @@ export default defineConfig(({ mode }) => {
     envDir: false,
     define: { __GITHUB_RELEASE__: JSON.stringify({ id: manifest.name, version: manifest.version }) },
     plugins: [
-      sourceBoundary(import.meta.dirname, Object.keys(pkg.dependencies), side),
+      cherryPlugin(),
       ui && tailwindcss(),
       {
         name: 'github-release',
