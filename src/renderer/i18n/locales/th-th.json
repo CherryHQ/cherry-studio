@@ -2908,6 +2908,8 @@
   "library.config.dialogs.edit.count.linked": "เชื่อมโยงแล้ว {{on}} / {{total}}",
   "library.config.dialogs.edit.count.none": "ยังไม่ได้เพิ่ม",
   "library.config.dialogs.edit.knowledge_tab": "ความรู้",
+  "library.config.dialogs.edit.max_tokens_adjusted": "โมเดลนี้ต้องใช้โทเคนเอาต์พุตอย่างน้อย {{min}} โทเคน เมื่อส่งคำขอจะใช้ขีดจำกัด {{min}} โทเคน",
+  "library.config.dialogs.edit.max_tokens_min": "ขั้นต่ำ {{min}}",
   "library.config.dialogs.edit.page.channels": "ช่องทาง",
   "library.config.dialogs.edit.page.context": "บริบทที่กำหนดเอง",
   "library.config.dialogs.edit.page.mcp": "เซิร์ฟเวอร์ MCP",

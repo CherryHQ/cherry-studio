@@ -2908,6 +2908,8 @@
   "library.config.dialogs.edit.count.linked": "Đã liên kết {{on}} / {{total}}",
   "library.config.dialogs.edit.count.none": "Chưa thêm",
   "library.config.dialogs.edit.knowledge_tab": "Kiến thức",
+  "library.config.dialogs.edit.max_tokens_adjusted": "Mô hình này yêu cầu ít nhất {{min}} token đầu ra. Yêu cầu sẽ dùng giới hạn {{min}}.",
+  "library.config.dialogs.edit.max_tokens_min": "Tối thiểu {{min}}",
   "library.config.dialogs.edit.page.channels": "Kênh",
   "library.config.dialogs.edit.page.context": "Ngữ cảnh tùy chỉnh",
   "library.config.dialogs.edit.page.mcp": "Máy chủ MCP",

@@ -2908,6 +2908,8 @@
   "library.config.dialogs.edit.count.linked": "Vinculadas {{on}} / {{total}}",
   "library.config.dialogs.edit.count.none": "Sin añadir",
   "library.config.dialogs.edit.knowledge_tab": "Conocimiento",
+  "library.config.dialogs.edit.max_tokens_adjusted": "Este modelo requiere al menos {{min}} tokens de salida. Las solicitudes usarán un límite de {{min}}.",
+  "library.config.dialogs.edit.max_tokens_min": "Mínimo {{min}}",
   "library.config.dialogs.edit.page.channels": "Canales",
   "library.config.dialogs.edit.page.context": "Contexto personalizado",
   "library.config.dialogs.edit.page.mcp": "Servidores MCP",

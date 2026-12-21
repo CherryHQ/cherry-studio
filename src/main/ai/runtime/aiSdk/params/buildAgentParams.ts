@@ -23,6 +23,7 @@ import {
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
+import { clampMinOutputTokens } from '@shared/ai/outputTokenLimits'
 import type { WebSearchCapability } from '@shared/data/preference/preferenceTypes'
 import { isCodexProviderId } from '@shared/data/presets/codex'
 import {
@@ -815,6 +816,10 @@ function buildAgentOptions(
   let { providerParams } = customParameters
   if (Object.keys(providerParams).length > 0) {
     bodyParams = selectCustomBodyParameters(providerParams, providerOptions, provider.id)
+    for (const key of ['max_tokens', 'max_output_tokens']) {
+      const value = bodyParams[key]
+      if (typeof value === 'number') bodyParams[key] = clampMinOutputTokens(value, model, endpointType)
+    }
     if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
       delete bodyParams.store
     }
