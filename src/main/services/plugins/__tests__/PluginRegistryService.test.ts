@@ -185,6 +185,49 @@ describe('PluginRegistryService', () => {
     await next.dispose()
   })
 
+  it('retries abandoned setup cleanup before allowing a replacement to start', async () => {
+    const id = 'fixture.abandoned'
+    const signal = new AbortController().signal
+    const released = vi.fn()
+    let busy = true
+    const broken = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.onDispose(() => {
+          if (busy) throw new Error('busy')
+          released()
+        })
+        throw new Error('setup failed')
+      }
+    })
+    const setup = vi.fn()
+    const replacement = defineServerPlugin({ id, setup })
+    await expect(service.preparePlugin(broken, 1, signal)).rejects.toThrow()
+    await expect(service.preparePlugin(replacement, 2, signal)).rejects.toThrow()
+    expect(setup).not.toHaveBeenCalled()
+    busy = false
+    const next = await service.preparePlugin(replacement, 3, signal)
+    expect(released).toHaveBeenCalledBefore(setup)
+    await next.dispose()
+  })
+
+  it('still disposes later plugins when one official cleanup fails during shutdown', async () => {
+    const first = defineServerPlugin({
+      id: 'fixture.first',
+      setup(ctx) {
+        ctx.onDispose(async () => {
+          throw new Error('busy')
+        })
+      }
+    })
+    const prepared = await service.preparePlugin(first, 1, new AbortController().signal)
+    prepared.publish()
+    const cleanup = vi.fn()
+    await service.registerPlugin(defineServerPlugin({ id: 'fixture.second', setup: () => cleanup }))
+    await service._doDestroy()
+    expect(cleanup).toHaveBeenCalledOnce()
+  })
+
   it('cancels pending setup through its disposal callback before awaiting setup completion', async () => {
     const controller = new AbortController()
     const gate = Promise.withResolvers<void>()

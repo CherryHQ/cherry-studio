@@ -72,6 +72,7 @@ interface ActivationSession {
 interface PluginRecord {
   staged: boolean
   failedCleanups?: ActivationSession['asyncCleanups']
+  retrySetupCleanup?: () => Promise<void>
   readonly module: ServerPluginModule
   readonly version: string
   runtimeState: PluginRuntimeState
@@ -115,7 +116,9 @@ export class PluginRegistryService extends BaseService {
     for (const call of this.activeCalls.values()) call.abort()
     this.activeCalls.clear()
     for (const pluginId of [...this.plugins.keys()]) {
-      await this.deactivatePlugin(pluginId, 'disposed')
+      await this.runAsyncCleanup(pluginId, async () => {
+        await this.deactivatePlugin(pluginId, 'disposed')
+      })
     }
   }
 
@@ -153,6 +156,11 @@ export class PluginRegistryService extends BaseService {
   /** Register privately until the manager commits the verified installation. */
   async preparePlugin(mod: ServerPluginModule, generation: number, signal: AbortSignal) {
     signal.throwIfAborted()
+    const retry = this.plugins.get(mod.id)?.retrySetupCleanup
+    if (retry) {
+      await retry()
+      signal.throwIfAborted()
+    }
     const record = this.reserve(mod)
     const id = mod.id
     record.staged = true
@@ -188,6 +196,8 @@ export class PluginRegistryService extends BaseService {
         dispose
       }
     } catch (error) {
+      // Setup failed before the caller received a disposal handle. Keep it until cleanup succeeds.
+      record.retrySetupCleanup = dispose
       await dispose()
       throw error
     } finally {
