@@ -50,44 +50,52 @@ export function useConversationNavigationOwner({
     reportOwnership(requestId, findConversationTab(candidates, target) !== undefined)
   })
 
-  useIpcOn('navigation.conversation_focus_or_open_requested', ({ requestId, target, title, draft, messageId }) => {
-    // Only agent composers take a handed-over draft today.
-    if (draft && target.conversationType === 'agent') handOffAgentDraft(target.conversationId, draft)
+  useIpcOn(
+    'navigation.conversation_focus_or_open_requested',
+    ({ requestId, target, title, draft, messageId, existingOnly }) => {
+      const existingTab = findConversationTab(tabs, target)
+      if (existingOnly && !existingTab) {
+        reportOwnership(requestId, false)
+        return
+      }
 
-    const existingTab = findConversationTab(tabs, target)
-    if (existingTab) {
-      if (messageId !== undefined) requestConversationLocate(existingTab.id, target.conversationId, messageId)
-      setActiveTab(existingTab.id)
-      reportOwnership(requestId, true)
-      return
-    }
+      // Only agent composers take a handed-over draft today.
+      if (draft && target.conversationType === 'agent') handOffAgentDraft(target.conversationId, draft)
 
-    const key = targetKey(target)
-    const pending = pendingNavigationsRef.current.get(key)
-    if (pending) {
-      pending.requestIds.add(requestId)
-      if (messageId !== undefined) pending.messageId = messageId
-      return
-    }
+      if (existingTab) {
+        if (messageId !== undefined) requestConversationLocate(existingTab.id, target.conversationId, messageId)
+        setActiveTab(existingTab.id)
+        reportOwnership(requestId, true)
+        return
+      }
 
-    const app = getConversationSidebarApp(target)
-    if (!app?.conversationRoute) {
-      reportOwnership(requestId, false)
-      return
-    }
+      const key = targetKey(target)
+      const pending = pendingNavigationsRef.current.get(key)
+      if (pending) {
+        pending.requestIds.add(requestId)
+        if (messageId !== undefined) pending.messageId = messageId
+        return
+      }
 
-    pendingNavigationsRef.current.set(key, { requestIds: new Set([requestId]), target, messageId })
-    try {
-      openTab(app.conversationRoute.urlForKey(target.conversationId), {
-        forceNew: true,
-        title
-      })
-    } catch (error) {
-      pendingNavigationsRef.current.delete(key)
-      logger.warn('Failed to open conversation tab', { requestId, target, err: error })
-      reportOwnership(requestId, false)
+      const app = getConversationSidebarApp(target)
+      if (!app?.conversationRoute) {
+        reportOwnership(requestId, false)
+        return
+      }
+
+      pendingNavigationsRef.current.set(key, { requestIds: new Set([requestId]), target, messageId })
+      try {
+        openTab(app.conversationRoute.urlForKey(target.conversationId), {
+          forceNew: true,
+          title
+        })
+      } catch (error) {
+        pendingNavigationsRef.current.delete(key)
+        logger.warn('Failed to open conversation tab', { requestId, target, err: error })
+        reportOwnership(requestId, false)
+      }
     }
-  })
+  )
 
   useEffect(() => {
     for (const [key, pending] of pendingNavigationsRef.current) {

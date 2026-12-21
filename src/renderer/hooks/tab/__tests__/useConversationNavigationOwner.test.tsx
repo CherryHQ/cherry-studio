@@ -270,4 +270,88 @@ describe('useConversationNavigationOwner', () => {
       })
     })
   })
+
+  it('reports false without opening a tab when existingOnly is set and ownership was lost', () => {
+    const owner = {
+      activeTabId: 'agent-tab',
+      tabs: [
+        {
+          id: 'agent-tab',
+          type: 'route' as const,
+          url: '/app/agents?sessionId=session-1',
+          title: 'Original session'
+        }
+      ],
+      openTab: vi.fn(),
+      setActiveTab: vi.fn()
+    }
+    const rendered = renderHook(({ value }) => useConversationNavigationOwner(value), {
+      initialProps: { value: owner }
+    })
+
+    // The user navigates the detached tab to a different conversation before commit arrives.
+    rendered.rerender({
+      value: {
+        ...owner,
+        tabs: [
+          {
+            id: 'agent-tab',
+            type: 'route',
+            url: '/app/agents?sessionId=session-2',
+            title: 'Other session'
+          }
+        ]
+      }
+    })
+
+    emit('navigation.conversation_focus_or_open_requested', {
+      requestId: 'existing-only-1',
+      target,
+      title: 'Original session',
+      messageId: 'msg-1',
+      existingOnly: true
+    })
+
+    expect(owner.openTab).not.toHaveBeenCalled()
+    expect(owner.setActiveTab).not.toHaveBeenCalled()
+    expect(cacheService.getCasual('navigation.conversation.locate.agent-tab')).toBeUndefined()
+    expect(mocks.request).toHaveBeenCalledWith('navigation.report_conversation_ownership', {
+      requestId: 'existing-only-1',
+      ownsTarget: false
+    })
+  })
+
+  it('activates and confirms an existing tab when existingOnly is set and ownership still holds', () => {
+    const owner = {
+      activeTabId: 'other-tab',
+      tabs: [
+        {
+          id: 'agent-tab',
+          type: 'route' as const,
+          url: '/app/agents?sessionId=session-1',
+          title: 'Original session'
+        }
+      ],
+      openTab: vi.fn(),
+      setActiveTab: vi.fn()
+    }
+    renderHook(({ value }) => useConversationNavigationOwner(value), {
+      initialProps: { value: owner }
+    })
+
+    emit('navigation.conversation_focus_or_open_requested', {
+      requestId: 'existing-only-2',
+      target,
+      title: 'Original session',
+      messageId: 'msg-1',
+      existingOnly: true
+    })
+
+    expect(owner.openTab).not.toHaveBeenCalled()
+    expect(owner.setActiveTab).toHaveBeenCalledWith('agent-tab')
+    expect(mocks.request).toHaveBeenCalledWith('navigation.report_conversation_ownership', {
+      requestId: 'existing-only-2',
+      ownsTarget: true
+    })
+  })
 })

@@ -12,6 +12,7 @@ const {
   conversationNavigationServiceMock: {
     focusOrOpen: vi.fn(),
     focusExisting: vi.fn(),
+    cancelFocusExisting: vi.fn(),
     reportOwnership: vi.fn()
   },
   openRouteInMainWindowMock: vi.fn(),
@@ -139,7 +140,7 @@ describe('navigationHandlers', () => {
     conversationNavigationServiceMock.focusExisting.mockResolvedValueOnce(true)
 
     const focused = await navigationHandlers['navigation.focus_existing_conversation'](
-      { target, title: 'QA Morning Report', messageId: 'msg-1' },
+      { requestId: 'focus-1', target, title: 'QA Morning Report', messageId: 'msg-1' },
       ctx
     )
 
@@ -148,8 +149,15 @@ describe('navigationHandlers', () => {
       target,
       'QA Morning Report',
       'msg-1',
-      'w1'
+      'w1',
+      'focus-1'
     )
+  })
+
+  it('delegates cancelling an in-flight focus-existing request with the trusted caller window id', async () => {
+    await navigationHandlers['navigation.cancel_focus_existing_conversation']({ requestId: 'focus-1' }, ctx)
+
+    expect(conversationNavigationServiceMock.cancelFocusExisting).toHaveBeenCalledWith('focus-1', 'w1')
   })
 
   it('reports conversation ownership against the trusted caller window id', async () => {

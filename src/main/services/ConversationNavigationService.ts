@@ -19,6 +19,7 @@ interface PendingOwnershipQuery {
   respondingWindowIds: Set<WindowId>
   resolve: (snapshot: OwnershipSnapshot | null) => void
   timer: ReturnType<typeof setTimeout>
+  cleanup?: () => void
 }
 
 interface OwnershipSnapshot {
@@ -26,14 +27,21 @@ interface OwnershipSnapshot {
   respondingWindowIds: WindowId[]
 }
 
+type NavigationCommandOutcome = 'completed' | 'rejected' | 'timed_out' | 'aborted'
+
 interface PendingNavigationCommand {
   destinationWindowId: WindowId
-  resolve: (completed: boolean) => void
+  resolve: (outcome: NavigationCommandOutcome) => void
   timer: ReturnType<typeof setTimeout>
+  cleanup?: () => void
 }
 
 function conversationTargetKey(target: ConversationNavigationTarget): string {
   return `${target.conversationType}:${target.conversationId}`
+}
+
+function focusExistingRequestKey(senderId: WindowId | null, requestId: string): string {
+  return `${senderId ?? ''}:${requestId}`
 }
 
 function compareWindowPriority(left: WindowInfo, right: WindowInfo): number {
@@ -58,6 +66,7 @@ function compareWindowPriority(left: WindowInfo, right: WindowInfo): number {
 export class ConversationNavigationService extends BaseService {
   private readonly pendingQueries = new Map<string, PendingOwnershipQuery>()
   private readonly pendingCommands = new Map<string, PendingNavigationCommand>()
+  private readonly activeFocusExistingRequests = new Map<string, AbortController>()
   private readonly inFlightTargets = new Map<
     string,
     {
@@ -101,13 +110,15 @@ export class ConversationNavigationService extends BaseService {
     target: ConversationNavigationTarget,
     title: string,
     messageId?: string | null,
-    excludeWindowId: WindowId | null = null
+    excludeWindowId: WindowId | null = null,
+    clientRequestId?: string
   ): Promise<boolean> {
     if (this.isStopping) return Promise.resolve(false)
 
     const targetKey = conversationTargetKey(target)
     const existing = this.inFlightTargets.get(targetKey)
     if (
+      !clientRequestId &&
       existing &&
       existing.mode === 'focusExisting' &&
       existing.messageId === messageId &&
@@ -116,12 +127,52 @@ export class ConversationNavigationService extends BaseService {
       return existing.promise as Promise<boolean>
     }
 
-    const navigate = () => this.focusExistingDirect(target, title, messageId, excludeWindowId)
+    const requestKey = clientRequestId ? focusExistingRequestKey(excludeWindowId, clientRequestId) : null
+    if (requestKey) this.activeFocusExistingRequests.get(requestKey)?.abort()
+    const controller = requestKey ? new AbortController() : undefined
+    if (requestKey && controller) this.activeFocusExistingRequests.set(requestKey, controller)
+
+    const navigate = () => {
+      if (controller?.signal.aborted) return Promise.resolve(false)
+      return this.focusExistingDirect(target, title, messageId, excludeWindowId, controller?.signal)
+    }
     const operation = (existing ? existing.promise.then(navigate, navigate) : navigate()).finally(() => {
+      if (requestKey && this.activeFocusExistingRequests.get(requestKey) === controller) {
+        this.activeFocusExistingRequests.delete(requestKey)
+      }
       if (this.inFlightTargets.get(targetKey)?.promise === operation) this.inFlightTargets.delete(targetKey)
     })
     this.inFlightTargets.set(targetKey, { mode: 'focusExisting', messageId, excludeWindowId, promise: operation })
-    return operation
+
+    if (!controller) return operation
+
+    return new Promise<boolean>((resolve, reject) => {
+      const onAbort = () => resolve(false)
+      if (controller.signal.aborted) {
+        resolve(false)
+        return
+      }
+      controller.signal.addEventListener('abort', onAbort, { once: true })
+      operation.then(
+        (result) => {
+          controller.signal.removeEventListener('abort', onAbort)
+          resolve(result)
+        },
+        (error) => {
+          controller.signal.removeEventListener('abort', onAbort)
+          if (controller.signal.aborted) resolve(false)
+          else reject(error)
+        }
+      )
+    })
+  }
+
+  public cancelFocusExisting(clientRequestId: string, senderId: WindowId | null = null): void {
+    const requestKey = focusExistingRequestKey(senderId, clientRequestId)
+    const controller = this.activeFocusExistingRequests.get(requestKey)
+    if (!controller) return
+    this.activeFocusExistingRequests.delete(requestKey)
+    controller.abort()
   }
 
   public reportOwnership(requestId: string, windowId: WindowId, ownsTarget: boolean): void {
@@ -134,7 +185,9 @@ export class ConversationNavigationService extends BaseService {
     }
 
     const command = this.pendingCommands.get(requestId)
-    if (command?.destinationWindowId === windowId) this.settleNavigationCommand(requestId, ownsTarget)
+    if (command?.destinationWindowId === windowId) {
+      this.settleNavigationCommand(requestId, ownsTarget ? 'completed' : 'rejected')
+    }
   }
 
   public async isActiveInFocusedWindow(target: ConversationNavigationTarget): Promise<boolean> {
@@ -154,12 +207,14 @@ export class ConversationNavigationService extends BaseService {
 
   protected onStop(): void {
     this.isStopping = true
+    this.cancelFocusExistingRequests()
     this.cancelOwnershipQueries()
     this.cancelNavigationCommands()
   }
 
   protected onDestroy(): void {
     this.isStopping = true
+    this.cancelFocusExistingRequests()
     this.cancelOwnershipQueries()
     this.cancelNavigationCommands()
   }
@@ -244,36 +299,60 @@ export class ConversationNavigationService extends BaseService {
     target: ConversationNavigationTarget,
     title: string,
     messageId?: string | null,
-    excludeWindowId: WindowId | null = null
+    excludeWindowId: WindowId | null = null,
+    signal?: AbortSignal
   ): Promise<boolean> {
     const discoveryDeadline = Date.now() + NAVIGATION_DISCOVERY_TIMEOUT_MS
     const candidateWindows = () => getFullChromeWindowInfos().filter((window) => window.id !== excludeWindowId)
 
-    while (!this.isStopping) {
+    while (!this.isStopping && !signal?.aborted) {
       const windows = candidateWindows()
       if (windows.length === 0) return false
 
-      const query = await this.queryOwners(windows, target)
-      if (!query || this.isStopping) return false
+      const query = await this.queryOwners(windows, target, false, signal)
+      if (!query || this.isStopping || signal?.aborted) return false
 
       const liveWindows = candidateWindows()
       const windowById = new Map(liveWindows.map((window) => [window.id, window]))
       const respondingWindowIds = new Set(query.respondingWindowIds)
 
       if (liveWindows.some((window) => !respondingWindowIds.has(window.id))) {
-        await this.waitBeforeOwnershipRetry(discoveryDeadline, target)
+        await this.waitBeforeOwnershipRetry(discoveryDeadline, target, signal)
         continue
       }
 
-      const owner = query.ownerWindowIds
+      const owners = query.ownerWindowIds
         .map((windowId) => windowById.get(windowId))
         .filter((window): window is WindowInfo => window !== undefined)
-        .sort(compareWindowPriority)[0]
+        .sort(compareWindowPriority)
 
-      if (!owner) return false
+      if (owners.length === 0) return false
 
-      await this.commitFocusOrOpen(owner, query.requestId, target, title, undefined, messageId)
-      return true
+      for (const [index, owner] of owners.entries()) {
+        if (this.isStopping || signal?.aborted) return false
+        if (index > 0 && !candidateWindows().some((window) => window.id === owner.id)) continue
+        const commandRequestId = index === 0 ? query.requestId : `conversation-navigation:${this.nextRequestId++}`
+        const outcome = await this.sendFocusOrOpenCommand(owner, commandRequestId, target, title, {
+          messageId,
+          existingOnly: true,
+          signal
+        })
+        if (outcome === 'completed') {
+          if (this.isStopping || signal?.aborted) return false
+          this.focusWindow(owner)
+          return true
+        }
+        if (outcome === 'aborted') return false
+        if (outcome === 'timed_out') {
+          if (!candidateWindows().some((window) => window.id === owner.id)) continue
+          if (!this.isStopping) {
+            throw new Error(`Conversation navigation was not completed: ${conversationTargetKey(target)}`)
+          }
+          return false
+        }
+      }
+
+      return false
     }
 
     return false
@@ -287,8 +366,8 @@ export class ConversationNavigationService extends BaseService {
     draft: ConversationDraft | undefined,
     messageId?: string | null
   ): Promise<void> {
-    const completed = await this.sendFocusOrOpenCommand(destination, requestId, target, title, draft, messageId)
-    if (!completed && !this.isStopping) {
+    const outcome = await this.sendFocusOrOpenCommand(destination, requestId, target, title, { draft, messageId })
+    if (outcome !== 'completed' && !this.isStopping) {
       throw new Error(`Conversation navigation was not completed: ${conversationTargetKey(target)}`)
     }
   }
@@ -298,45 +377,75 @@ export class ConversationNavigationService extends BaseService {
     requestId: string,
     target: ConversationNavigationTarget,
     title: string,
-    draft?: ConversationDraft,
-    messageId?: string | null
-  ): Promise<boolean> {
+    options: {
+      draft?: ConversationDraft
+      messageId?: string | null
+      existingOnly?: boolean
+      signal?: AbortSignal
+    } = {}
+  ): Promise<NavigationCommandOutcome> {
+    const { draft, messageId, existingOnly = false, signal } = options
+    if (signal?.aborted) return Promise.resolve('aborted')
+
     return new Promise((resolve) => {
-      const timer = setTimeout(() => this.settleNavigationCommand(requestId, false), NAVIGATION_COMMAND_TIMEOUT_MS)
+      const timer = setTimeout(
+        () => this.settleNavigationCommand(requestId, 'timed_out'),
+        NAVIGATION_COMMAND_TIMEOUT_MS
+      )
       timer.unref()
-      this.pendingCommands.set(requestId, { destinationWindowId: destination.id, resolve, timer })
+      const onAbort = () => this.settleNavigationCommand(requestId, 'aborted')
+      signal?.addEventListener('abort', onAbort, { once: true })
+      const cleanup = signal ? () => signal.removeEventListener('abort', onAbort) : undefined
+      this.pendingCommands.set(requestId, { destinationWindowId: destination.id, resolve, timer, cleanup })
 
       application.get('IpcApiService').send(destination.id, 'navigation.conversation_focus_or_open_requested', {
         requestId,
         target,
         title,
         ...(draft && { draft }),
-        ...(messageId !== undefined ? { messageId } : {})
+        ...(messageId !== undefined ? { messageId } : {}),
+        ...(existingOnly ? { existingOnly: true } : {})
       })
-      this.focusWindow(destination)
+      // Existing-only commands wait for owner confirmation so a former owner cannot steal focus.
+      if (!existingOnly) this.focusWindow(destination)
     })
   }
 
   private async waitBeforeOwnershipRetry(
     discoveryDeadline: number,
-    target: ConversationNavigationTarget
+    target: ConversationNavigationTarget,
+    signal?: AbortSignal
   ): Promise<void> {
+    if (signal?.aborted) return
     const remainingMs = discoveryDeadline - Date.now()
     if (remainingMs <= 0) {
       throw new Error(`Timed out waiting for conversation owners: ${conversationTargetKey(target)}`)
     }
 
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, Math.min(OWNERSHIP_RETRY_DELAY_MS, remainingMs))
+      const onAbort = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(
+        () => {
+          signal?.removeEventListener('abort', onAbort)
+          resolve()
+        },
+        Math.min(OWNERSHIP_RETRY_DELAY_MS, remainingMs)
+      )
       timer.unref()
+      signal?.addEventListener('abort', onAbort, { once: true })
     })
   }
 
   private queryOwners(
     windows: WindowInfo[],
     target: ConversationNavigationTarget,
-    activeOnly = false
+    activeOnly = false,
+    signal?: AbortSignal
   ): Promise<({ requestId: string } & OwnershipSnapshot) | null> {
+    if (signal?.aborted) return Promise.resolve(null)
     const requestId = `conversation-navigation:${this.nextRequestId++}`
     if (windows.length === 0) {
       return Promise.resolve({ requestId, ownerWindowIds: [], respondingWindowIds: [] })
@@ -345,12 +454,16 @@ export class ConversationNavigationService extends BaseService {
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settleOwnershipQuery(requestId), OWNERSHIP_RESPONSE_TIMEOUT_MS)
       timer.unref()
+      const onAbort = () => this.abortOwnershipQuery(requestId)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      const cleanup = signal ? () => signal.removeEventListener('abort', onAbort) : undefined
       this.pendingQueries.set(requestId, {
         expectedWindowIds: new Set(windows.map((window) => window.id)),
         ownerWindowIds: new Set(),
         respondingWindowIds: new Set(),
         resolve: (snapshot) => resolve(snapshot ? { requestId, ...snapshot } : null),
-        timer
+        timer,
+        cleanup
       })
 
       for (const window of windows) {
@@ -363,11 +476,22 @@ export class ConversationNavigationService extends BaseService {
     })
   }
 
+  private abortOwnershipQuery(requestId: string): void {
+    const pending = this.pendingQueries.get(requestId)
+    if (!pending) return
+
+    clearTimeout(pending.timer)
+    pending.cleanup?.()
+    this.pendingQueries.delete(requestId)
+    pending.resolve(null)
+  }
+
   private settleOwnershipQuery(requestId: string): void {
     const pending = this.pendingQueries.get(requestId)
     if (!pending) return
 
     clearTimeout(pending.timer)
+    pending.cleanup?.()
     this.pendingQueries.delete(requestId)
     pending.resolve({
       ownerWindowIds: [...pending.ownerWindowIds],
@@ -375,18 +499,27 @@ export class ConversationNavigationService extends BaseService {
     })
   }
 
-  private settleNavigationCommand(requestId: string, completed: boolean): void {
+  private settleNavigationCommand(requestId: string, outcome: NavigationCommandOutcome): void {
     const pending = this.pendingCommands.get(requestId)
     if (!pending) return
 
     clearTimeout(pending.timer)
+    pending.cleanup?.()
     this.pendingCommands.delete(requestId)
-    pending.resolve(completed)
+    pending.resolve(outcome)
+  }
+
+  private cancelFocusExistingRequests(): void {
+    for (const [requestKey, controller] of this.activeFocusExistingRequests) {
+      this.activeFocusExistingRequests.delete(requestKey)
+      controller.abort()
+    }
   }
 
   private cancelOwnershipQueries(): void {
     for (const [requestId, pending] of this.pendingQueries) {
       clearTimeout(pending.timer)
+      pending.cleanup?.()
       this.pendingQueries.delete(requestId)
       pending.resolve(null)
     }
@@ -395,8 +528,9 @@ export class ConversationNavigationService extends BaseService {
   private cancelNavigationCommands(): void {
     for (const [requestId, pending] of this.pendingCommands) {
       clearTimeout(pending.timer)
+      pending.cleanup?.()
       this.pendingCommands.delete(requestId)
-      pending.resolve(false)
+      pending.resolve('aborted')
     }
   }
 

@@ -39,6 +39,7 @@ const SelectableTaskFormDialog = lazy(() =>
   }))
 )
 const routeApi = getRouteApi('/app/scheduled-tasks')
+let nextFocusRequestId = 0
 
 export default function ScheduledTasksPage() {
   const { t } = useTranslation()
@@ -120,14 +121,6 @@ export default function ScheduledTasksPage() {
       (openedConversation.reuseRevision !== undefined &&
         conversationTask.reuseRevision !== openedConversation.reuseRevision))
   const conversation = bindingChanged ? null : openedConversation
-  // Rebinding the same session later should not reopen it.
-  useEffect(() => {
-    if (bindingChanged) {
-      openRequestSeqRef.current += 1
-      setConversation(null)
-    }
-  }, [bindingChanged])
-
   const conversationTitle = conversation
     ? (conversationTask?.name ??
       [...recent.runs, ...taskRuns.runs].find((run) => run.scheduleId === conversation.taskId)?.taskName ??
@@ -136,24 +129,43 @@ export default function ScheduledTasksPage() {
   useMarkConversationRead('agent', isActiveTab ? conversation?.sessionId : undefined)
   const mountedRef = useRef(true)
   const openRequestSeqRef = useRef(0)
+  const activeFocusRequestIdRef = useRef<string | null>(null)
+  const cancelPendingFocus = useCallback(() => {
+    openRequestSeqRef.current += 1
+    const requestId = activeFocusRequestIdRef.current
+    if (!requestId) return
+    activeFocusRequestIdRef.current = null
+    void ipcApi.request('navigation.cancel_focus_existing_conversation', { requestId }).catch(() => undefined)
+  }, [])
+  // Rebinding the same session later should not reopen it.
+  useEffect(() => {
+    if (bindingChanged) {
+      cancelPendingFocus()
+      setConversation(null)
+    }
+  }, [bindingChanged, cancelPendingFocus])
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      cancelPendingFocus()
     }
-  }, [])
+  }, [cancelPendingFocus])
   const closeConversation = useCallback(() => {
-    openRequestSeqRef.current += 1
+    cancelPendingFocus()
     setConversation(null)
-  }, [])
+  }, [cancelPendingFocus])
   // <Activity> re-runs effects when the tab returns, even without a route change.
   const conversationRouteRef = useRef({ taskId, runId })
   useEffect(() => {
     if (conversationRouteRef.current.taskId === taskId && conversationRouteRef.current.runId === runId) return
     conversationRouteRef.current = { taskId, runId }
-    openRequestSeqRef.current += 1
+    cancelPendingFocus()
     setConversation(null)
-  }, [taskId, runId])
+  }, [cancelPendingFocus, taskId, runId])
+  useEffect(() => {
+    if (!isActiveTab) cancelPendingFocus()
+  }, [cancelPendingFocus, isActiveTab])
   const [paneOpen, setPaneOpen] = usePreference('topic.tab.show')
   const shell = useConversationShellPaneState({ persistedPaneOpen: paneOpen, setPersistedPaneOpen: setPaneOpen })
   useCommandHandler('app.sidebar.toggle', shell.toggleShellPane, { enabled: isActiveTab })
@@ -198,19 +210,25 @@ export default function ScheduledTasksPage() {
     reuseRevision?: number
   ) => {
     // Reuse an already-detached window before opening the conversation inline in this tab.
-    const requestSeq = ++openRequestSeqRef.current
+    cancelPendingFocus()
+    const requestSeq = openRequestSeqRef.current
+    const requestId = `scheduled-task-focus:${++nextFocusRequestId}`
+    activeFocusRequestIdRef.current = requestId
     const locateArgs = messageId ? { messageId } : {}
     void ipcApi
       .request('navigation.focus_existing_conversation', {
+        requestId,
         target: { conversationType: 'agent', conversationId: sessionId },
         title,
         ...locateArgs
       })
       .then((focused) => {
+        if (activeFocusRequestIdRef.current === requestId) activeFocusRequestIdRef.current = null
         if (focused || !mountedRef.current || openRequestSeqRef.current !== requestSeq) return
         setConversation({ source, reuseRevision, sessionId, taskId, title, messageId: messageId ?? undefined })
       })
       .catch((error) => {
+        if (activeFocusRequestIdRef.current === requestId) activeFocusRequestIdRef.current = null
         if (!mountedRef.current || openRequestSeqRef.current !== requestSeq) return
         toast.error(formatErrorMessage(error))
       })
