@@ -64,13 +64,23 @@ describe('withMirrorFallback', () => {
     expect(attempt).toHaveBeenCalledTimes(2)
   })
 
-  it('throws the last mirror error once every mirror has failed', async () => {
-    const attempt = vi.fn(async (url: string) => {
-      throw new Error(`failed ${url}`)
+  it('reports every failed source without exposing credentials or raw network messages', async () => {
+    const urls = ['https://user:secret@github.com/file?token=secret', 'https://mirror.test/file#secret']
+    vi.mocked(net.fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockRejectedValueOnce(new Error('net::ERR_ADDRESS_INVALID https://cdn.test/?secret /Users/private'))
+    const download = withMirrorFallback(urls, signal, 'fixture', (url) =>
+      fetchTextVerified(url, { signal, sha256: PAYLOAD_SHA256 })
+    )
+    await expect(download).rejects.toMatchObject({
+      target: 'fixture',
+      attempts: [
+        { url: 'https://github.com/file', status: 404, reason: 'HTTP 404' },
+        { url: 'https://mirror.test/file', reason: 'net::ERR_ADDRESS_INVALID' }
+      ]
     })
-
-    await expect(withMirrorFallback(['a', 'b'], signal, 'fixture', attempt)).rejects.toThrow('failed b')
-    expect(attempt).toHaveBeenCalledTimes(2)
+    await expect(download).rejects.toThrow(/HTTP 404.*github.com.*ERR_ADDRESS_INVALID.*mirror.test/)
+    await expect(download).rejects.not.toThrow(/secret|private/)
   })
 
   it('stops at the first attempt once the download is aborted, instead of re-issuing it per mirror', async () => {

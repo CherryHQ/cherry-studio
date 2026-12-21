@@ -96,6 +96,8 @@ const WorkspaceEnvironmentReleaseOptionSchema = z.object({
 
 export const WorkspaceEnvironmentProgressSchema = z.object({
   stageKey: z.string(),
+  logLine: z.string().max(512).optional(),
+  warningKey: z.string().optional(),
   completed: z.number().optional(),
   total: z.number().optional()
 }) satisfies z.ZodType<AgentProtocol.WorkspaceEnvironmentProgress>

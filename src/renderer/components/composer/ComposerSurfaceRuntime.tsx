@@ -88,7 +88,7 @@ import {
 } from './composerPaste'
 import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
-import { ComposerSurfaceFrame } from './ComposerSurfaceFrame'
+import { ComposerSurfaceFrame, ComposerTools } from './ComposerSurfaceFrame'
 import { createComposerTokenContent } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
 import {
@@ -119,7 +119,6 @@ import {
   ComposerPanelSymbol,
   type ComposerSuggestionSource,
   type ComposerUnifiedPanelControl,
-  type ComposerUnifiedPanelResourceProvider,
   type ComposerUnifiedPanelSelectHandler,
   createComposerSuggestionQuickPanelItem,
   createUnifiedPanelSubmenuItems,
@@ -390,7 +389,6 @@ export interface ComposerSurfaceProps {
   resolveKnowledgeBaseMarker?: (marker: string) => ComposerDraftToken | null | undefined
   suggestionSources?: readonly ComposerSuggestionSource[]
   agentSlashCommands?: readonly SlashCompletionCommand[]
-  resourceProvider?: ComposerUnifiedPanelResourceProvider
   queueContent?: React.ReactNode
   rootPanelLeadingItems?: readonly QuickPanelListItem[]
   rootPanelAdditionalItems?: readonly QuickPanelListItem[]
@@ -519,26 +517,6 @@ function hasComposerTokenBeforeSelection(editor: Editor) {
   if (!selection.empty) return false
 
   return selection.$from.nodeBefore?.type.name === COMPOSER_TOKEN_NODE_NAME
-}
-
-function getComposerUnifiedPanelSearchText(
-  inputAdapter: QuickPanelInputAdapter | undefined,
-  queryAnchor: number | undefined,
-  triggerInfo: QuickPanelTriggerInfo | undefined
-) {
-  if (!inputAdapter || queryAnchor === undefined) return ''
-
-  const text = inputAdapter.getText()
-  const cursorOffset = inputAdapter.getCursorOffset?.() ?? text.length
-  if (cursorOffset <= queryAnchor) return ''
-
-  const rawSearchText = text.slice(queryAnchor, cursorOffset)
-  const triggerSymbol = triggerInfo?.type === 'input' ? triggerInfo.originalText?.slice(0, 1) : undefined
-
-  if (triggerSymbol && rawSearchText.startsWith(triggerSymbol)) {
-    return rawSearchText.slice(triggerSymbol.length)
-  }
-  return rawSearchText
 }
 
 const getTokenIds = (tokens: readonly ComposerDraftToken[]) => new Set(tokens.map((token) => token.id))
@@ -746,7 +724,6 @@ export default function ComposerSurfaceRuntime({
   resolveKnowledgeBaseMarker,
   suggestionSources = EMPTY_SUGGESTION_SOURCES,
   agentSlashCommands,
-  resourceProvider,
   queueContent,
   rootPanelLeadingItems,
   rootPanelAdditionalItems,
@@ -1214,7 +1191,6 @@ export default function ComposerSurfaceRuntime({
   ])
 
   const rootPanelOpenRefreshRequestedRef = useRef(false)
-  const unifiedResourceRequestRef = useRef(0)
   const unifiedPanelListRefreshKeyRef = useRef<
     | {
         signature: string
@@ -1223,7 +1199,6 @@ export default function ComposerSurfaceRuntime({
       }
     | undefined
   >(undefined)
-  const [unifiedResourceItems, setUnifiedResourceItems] = useState<QuickPanelListItem[]>()
   // Per-pluginKey record of the last generation the source itself was active at.
   // Read by onExit so a stale exit cannot borrow another source's active generation
   // (e.g. when two root sources' onActiveChange/onExit interleave across microtasks).
@@ -1239,7 +1214,6 @@ export default function ComposerSurfaceRuntime({
     getToolLaunchers,
     onRootPanelOpen,
     onToolLauncherSelect,
-    resourceProvider,
     rootPanelLeadingItems,
     rootPanelAdditionalItems,
     pinnedLauncherIdSet
@@ -1254,14 +1228,12 @@ export default function ComposerSurfaceRuntime({
       initialSearchText,
       inputAdapter,
       queryAnchor,
-      resourceItems,
       triggerInfo,
       includePinnedLaunchers = false
     }: {
       initialSearchText?: string
       inputAdapter?: QuickPanelInputAdapter
       queryAnchor?: number
-      resourceItems?: readonly QuickPanelListItem[]
       triggerInfo?: QuickPanelTriggerInfo
       includePinnedLaunchers?: boolean
     }): QuickPanelOpenOptions => {
@@ -1282,7 +1254,6 @@ export default function ComposerSurfaceRuntime({
         title: t('settings.quickPanel.title'),
         leadingItems: rootPanelLeadingItems,
         additionalItems: rootPanelAdditionalItems,
-        resourceItems,
         queryAnchor,
         triggerInfo,
         initialSearchText,
@@ -1290,81 +1261,6 @@ export default function ComposerSurfaceRuntime({
       })
     },
     [getQuickPanel, rootSuggestionStateRef, t]
-  )
-
-  const loadUnifiedResourceItems = useCallback(
-    async ({
-      inputAdapter,
-      queryAnchor,
-      searchText,
-      triggerInfo
-    }: {
-      inputAdapter?: QuickPanelInputAdapter
-      queryAnchor?: number
-      searchText: string
-      triggerInfo?: QuickPanelTriggerInfo
-    }) => {
-      const trimmedQuery = searchText.trim()
-      const requestId = ++unifiedResourceRequestRef.current
-      const { resourceProvider } = rootSuggestionStateRef.current
-      const quickPanel = getQuickPanel()
-      const panelGeneration = quickPanel.getPanelGeneration()
-
-      if (!resourceProvider || trimmedQuery.length === 0) {
-        setUnifiedResourceItems(undefined)
-        return
-      }
-
-      let resourceItems: QuickPanelListItem[]
-      try {
-        resourceItems = await resourceProvider(trimmedQuery, {
-          inputAdapter,
-          quickPanel,
-          queryAnchor,
-          searchText: trimmedQuery,
-          triggerInfo
-        })
-      } catch {
-        if (requestId !== unifiedResourceRequestRef.current) return
-        if (
-          quickPanel.getPanelGeneration() !== panelGeneration ||
-          !quickPanel.isVisible ||
-          quickPanel.symbol !== ComposerPanelSymbol.Root
-        ) {
-          return
-        }
-
-        setUnifiedResourceItems(undefined)
-        quickPanel.updateList(
-          createUnifiedPanelOptions({
-            inputAdapter,
-            queryAnchor,
-            resourceItems: [],
-            triggerInfo
-          }).list
-        )
-        return
-      }
-      if (requestId !== unifiedResourceRequestRef.current) return
-      if (
-        quickPanel.getPanelGeneration() !== panelGeneration ||
-        !quickPanel.isVisible ||
-        quickPanel.symbol !== ComposerPanelSymbol.Root
-      ) {
-        return
-      }
-
-      setUnifiedResourceItems(resourceItems.length ? resourceItems : undefined)
-      quickPanel.updateList(
-        createUnifiedPanelOptions({
-          inputAdapter,
-          queryAnchor,
-          resourceItems,
-          triggerInfo
-        }).list
-      )
-    },
-    [createUnifiedPanelOptions, getQuickPanel, rootSuggestionStateRef]
   )
 
   const openUnifiedComposerPanel = useCallback(
@@ -1383,12 +1279,10 @@ export default function ComposerSurfaceRuntime({
     }) => {
       const { onRootPanelOpen } = rootSuggestionStateRef.current
       if (triggerInfo.type === 'button' && onRootPanelOpen) startTransition(onRootPanelOpen)
-      setUnifiedResourceItems(undefined)
       const options = createUnifiedPanelOptions({
         initialSearchText,
         inputAdapter,
         queryAnchor,
-        resourceItems: [],
         triggerInfo
       })
       getQuickPanel().open({ ...options, onClose, footerActions: getFooterActions(options.symbol) })
@@ -1417,7 +1311,6 @@ export default function ComposerSurfaceRuntime({
         initialSearchText: searchText,
         inputAdapter,
         queryAnchor,
-        resourceItems: [],
         triggerInfo,
         includePinnedLaunchers: true
       })
@@ -2391,17 +2284,18 @@ export default function ComposerSurfaceRuntime({
     }
 
     const currentQuickPanel = getQuickPanel()
-    const nextList = createUnifiedPanelOptions({
+    const nextOptions = createUnifiedPanelOptions({
       inputAdapter,
-      resourceItems: unifiedResourceItems,
       initialSearchText: rootQuickPanelInitialSearchText,
       queryAnchor: rootQuickPanelQueryAnchor,
       triggerInfo: rootQuickPanelTriggerInfo
-    }).list
+    })
+    const nextList = nextOptions.list
+    const nextIsLoading = Boolean(nextOptions.isLoading)
     // Fold the launcher registry version into the dedup key so a launcher that re-registers with an
     // identical display signature but a different action payload (e.g. the MCP status launcher after a
     // status/scope change) still refreshes the open root panel instead of keeping its stale action closure.
-    const nextListSignature = `${toolLaunchersVersion}${getQuickPanelItemsSignature(nextList)}`
+    const nextListSignature = `${toolLaunchersVersion}${nextIsLoading ? '1' : '0'}${getQuickPanelItemsSignature(nextList)}`
     const previous = unifiedPanelListRefreshKeyRef.current
     // Display-only signatures cannot see a static root item (e.g. an agent skill row) that is rebuilt with
     // an unchanged display but a new action closure capturing fresh state (selectedSkills, active topic, ...).
@@ -2419,7 +2313,8 @@ export default function ComposerSurfaceRuntime({
       leadingItems: rootPanelLeadingItems,
       additionalItems: rootPanelAdditionalItems
     }
-    currentQuickPanel.updateList(nextList)
+    if (nextIsLoading) currentQuickPanel.updateList(nextList, { isLoading: true })
+    else currentQuickPanel.updateList(nextList)
   }, [
     createUnifiedPanelOptions,
     getQuickPanel,
@@ -2431,44 +2326,7 @@ export default function ComposerSurfaceRuntime({
     rootPanelAdditionalItems,
     rootPanelLeadingItems,
     pinnedLauncherIdSet,
-    toolLaunchersVersion,
-    unifiedResourceItems
-  ])
-
-  useEffect(() => {
-    if (!isRootQuickPanelVisible || !inputAdapter) return
-
-    if (!resourceProvider) {
-      unifiedResourceRequestRef.current += 1
-      setUnifiedResourceItems(undefined)
-      return
-    }
-
-    const syncResourceItems = () => {
-      void loadUnifiedResourceItems({
-        inputAdapter,
-        queryAnchor: rootQuickPanelQueryAnchor,
-        searchText: getComposerUnifiedPanelSearchText(
-          inputAdapter,
-          rootQuickPanelQueryAnchor,
-          rootQuickPanelTriggerInfo
-        ),
-        triggerInfo: rootQuickPanelTriggerInfo
-      })
-    }
-
-    syncResourceItems()
-    return inputAdapter.subscribeInput?.((event) => {
-      if (event?.isComposing) return
-      syncResourceItems()
-    })
-  }, [
-    inputAdapter,
-    isRootQuickPanelVisible,
-    loadUnifiedResourceItems,
-    resourceProvider,
-    rootQuickPanelQueryAnchor,
-    rootQuickPanelTriggerInfo
+    toolLaunchersVersion
   ])
 
   useEffect(() => {
@@ -2834,6 +2692,7 @@ export default function ComposerSurfaceRuntime({
         </div>
         {/* Keep the trailing actions container mounted at one child index across compact transitions so
             stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}
+
         <div
           data-ui="part:composer-actions"
           data-composer-actions=""
@@ -2843,25 +2702,27 @@ export default function ComposerSurfaceRuntime({
               ? 'flex shrink-0 flex-row items-center gap-1'
               : 'relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25'
           }>
-          {isCompact ? null : (
-            <div
-              data-composer-fit-group=""
-              className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
-              {leftControls}
+          <ComposerTools left={leftControls} accessory={sendAccessoryElement}>
+            {isCompact ? null : (
+              <div
+                data-composer-fit-group=""
+                className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
+                {leftControls}
+              </div>
+            )}
+            <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
+              {isCompact ? compactControls : null}
+              <div
+                data-composer-fit-group=""
+                className={cn(
+                  'flex items-center gap-1',
+                  isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
+                )}>
+                {sendAccessoryElement}
+              </div>
+              <div className="flex shrink-0 items-center">{sendAction}</div>
             </div>
-          )}
-          <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
-            {isCompact ? compactControls : null}
-            <div
-              data-composer-fit-group=""
-              className={cn(
-                'flex items-center gap-1',
-                isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
-              )}>
-              {sendAccessoryElement}
-            </div>
-            <div className="flex shrink-0 items-center">{sendAction}</div>
-          </div>
+          </ComposerTools>
         </div>
       </div>
     </ComposerSurfaceFrame>
