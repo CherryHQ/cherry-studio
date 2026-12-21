@@ -142,10 +142,22 @@ export function DeviceDownloadStep({ onContinue }: DeviceDownloadStepProps) {
           </div>
         </div>
 
-        <div className="flex aspect-square w-[200px] max-w-full shrink-0 items-center justify-center rounded-[20px] bg-[#efefef] p-3.5 dark:bg-muted">
-          <div className="flex size-full flex-col items-center justify-center rounded-[13px] bg-white p-2.5 text-center">
+        <div
+          className={cn(
+            'flex max-w-full shrink-0 justify-center bg-[#efefef] dark:bg-muted',
+            currentUrl
+              ? 'aspect-square w-[min(200px,calc(100cqh-8px))] rounded-[clamp(10px,10cqh,20px)] p-[clamp(6px,7cqh,14px)]'
+              : 'min-h-[min(200px,calc(100cqh-8px))] w-[200px] rounded-[20px] p-3.5'
+          )}>
+          <div
+            className={cn(
+              'flex flex-col items-center justify-center bg-white text-center',
+              currentUrl
+                ? 'size-full rounded-[clamp(7px,6.5cqh,13px)] p-[clamp(5px,5cqh,10px)]'
+                : 'w-full rounded-[13px] p-2.5'
+            )}>
             {currentUrl ? (
-              <QRCodeSVG value={currentUrl} size={152} className="size-full" title={qrTitle} />
+              <QRCodeSVG value={currentUrl} size={152} className="size-full min-h-0 min-w-0" title={qrTitle} />
             ) : error && !isValidating ? (
               <div className="flex flex-col items-center justify-center gap-2.5 text-xs text-neutral-600">
                 <p role="alert" className="m-0">
