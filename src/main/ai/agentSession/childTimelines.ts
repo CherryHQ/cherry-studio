@@ -1,10 +1,9 @@
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { readChildPage } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ProjectionSubscriptions } from '@main/ai/messages/ProjectionSubscriptions'
 import type { AgentChildUpdate, AgentChildView } from '@shared/ai/agentChildProjection'
 import type { ProjectionNotification } from '@shared/ai/messageProjection'
-
-import { readChildPage } from './childArchive'
 
 interface ChildWriter {
   snapshot(): AgentChildView

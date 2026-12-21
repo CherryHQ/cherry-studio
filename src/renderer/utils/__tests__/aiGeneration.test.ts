@@ -155,6 +155,37 @@ describe('fetchGenerate streaming', () => {
   })
 })
 
+it.each([
+  { prefix: 'a'.repeat(2000), tail: 'omitted text' },
+  { prefix: 'a'.repeat(1999), tail: '🎉omitted text' }
+])('bounds title input without cutting a Unicode character', async ({ prefix, tail }) => {
+  const messageFields = { topicId: 'topic', createdAt: '2026-12-04T00:00:00.000Z', status: 'success' } as const
+  await fetchMessagesSummary({
+    messages: [
+      {
+        ...messageFields,
+        id: 'user-message',
+        role: 'user',
+        parts: [{ type: 'text', text: prefix + tail }]
+      },
+      {
+        ...messageFields,
+        id: 'assistant-message',
+        role: 'assistant',
+        parts: [
+          { type: 'text', text: 'Short reply' },
+          { type: 'file', mediaType: 'text/plain', filename: 'summary.txt', url: 'file:///summary.txt' }
+        ]
+      }
+    ]
+  })
+
+  expect(JSON.parse(generateTextMock.mock.calls[0][0].prompt!)).toEqual([
+    { role: 'user', mainText: prefix },
+    { role: 'assistant', mainText: 'Short reply', files: ['summary.txt'] }
+  ])
+})
+
 // Catch unbounded/Markdown output and cross-talk from the conversation preference.
 describe('note naming boundary', () => {
   it.each([

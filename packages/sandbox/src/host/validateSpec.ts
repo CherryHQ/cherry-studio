@@ -65,6 +65,22 @@ export function validateSpec(spec: SandboxSpec): SandboxSpec {
       )
     )
       invalid()
+    if (spec.network.upstreamProxyUrl !== undefined) {
+      if (
+        !string(spec.network.upstreamProxyUrl) ||
+        spec.network.upstreamProxyUrl.length > 2048 ||
+        [...spec.network.upstreamProxyUrl].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+      )
+        invalid()
+      const parsed = URL.parse(spec.network.upstreamProxyUrl)
+      if (
+        !parsed ||
+        !['http:', 'https:', 'socks4:', 'socks4a:', 'socks5:', 'socks5h:'].includes(parsed.protocol) ||
+        !parsed.hostname ||
+        parsed.hash
+      )
+        invalid()
+    }
   }
   for (const key of [
     'startupTimeoutMs',
@@ -99,7 +115,11 @@ export function validateSpec(spec: SandboxSpec): SandboxSpec {
     ...(spec.mounts ? { mounts: spec.mounts.map(({ source, target, access }) => ({ source, target, access })) } : {}),
     network:
       spec.network.mode === 'proxy'
-        ? { mode: 'proxy', targets: spec.network.targets.map(({ host, port }) => ({ host, port })) }
+        ? {
+            mode: 'proxy',
+            targets: spec.network.targets.map(({ host, port }) => ({ host, port })),
+            ...(spec.network.upstreamProxyUrl !== undefined ? { upstreamProxyUrl: spec.network.upstreamProxyUrl } : {})
+          }
         : { mode: spec.network.mode },
     channel: spec.channel,
     limits: { ...spec.limits }

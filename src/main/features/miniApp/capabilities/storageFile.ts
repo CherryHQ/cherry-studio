@@ -1,7 +1,5 @@
 import fs from 'node:fs'
 
-import * as z from 'zod'
-
 import { loggerService } from '@logger'
 
 import { MiniAppUnavailableError } from '../errors'
@@ -14,7 +12,23 @@ const logger = loggerService.withContext('miniAppStorage')
 export const MINI_APP_STORAGE_MAX_BYTES = MINI_APP_QUOTAS.storage.bytes
 export const MINI_APP_STORAGE_MAX_KEYS = MINI_APP_QUOTAS.storage.count
 
-const StorageSchema = z.record(z.string(), z.string())
+function emptyStorage(): Record<string, string> {
+  return Object.create(null) as Record<string, string>
+}
+
+function parseStorageMap(parsed: unknown): Record<string, string> {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('Save file must be a JSON object')
+  }
+  const map = emptyStorage()
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value !== 'string') {
+      throw new Error(`Save file entry "${key}" must be a string`)
+    }
+    map[key] = value
+  }
+  return map
+}
 
 export function readStorage(appId: string): Record<string, string> {
   let raw: string
@@ -31,15 +45,15 @@ export function readStorage(appId: string): Record<string, string> {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw new MiniAppUnavailableError(`Save file for ${appId} could not be read`)
     }
-    return {}
+    return emptyStorage()
   }
   try {
-    return StorageSchema.parse(JSON.parse(raw))
+    return parseStorageMap(JSON.parse(raw))
   } catch (error) {
     // Read but unparseable: hand-edited, or torn by something below this process. The
     // data is already unusable, so starting over loses nothing that was still there.
     logger.warn('Discarding an unreadable mini app save file', { appId, error })
-    return {}
+    return emptyStorage()
   }
 }
 
@@ -80,7 +94,7 @@ function sizeOnDisk(file: string): number {
 }
 
 export function storageUsage(appId: string) {
-  let map: Record<string, string> = {}
+  let map: Record<string, string> = emptyStorage()
   let bytes = 0
   try {
     map = readStorage(appId)

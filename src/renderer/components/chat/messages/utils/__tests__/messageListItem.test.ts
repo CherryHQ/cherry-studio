@@ -80,6 +80,20 @@ describe('toMessageListItem', () => {
 
     expect(toMessageListItem(message, { topicId: 'topic-1' }).isContextBoundary).toBe(true)
   })
+
+  it('derives scheduledRunReport from a data-scheduled-run-report part', () => {
+    const run = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const message = {
+      id: 'report-1',
+      role: 'user',
+      parts: [{ type: 'data-scheduled-run-report', data: { ...run, report: 'PR #12 needs review.' } }],
+      metadata: { status: 'success' }
+    } as CherryUIMessage
+
+    const item = toMessageListItem(message, { topicId: 'topic-1' })
+    expect(item.scheduledRunReport).toEqual(run)
+    expect(item.presentation).toBe('marker')
+  })
 })
 
 describe('getDirectAssistantModelsByUserId', () => {

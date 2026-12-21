@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import type {
   SDKAssistantMessage,
+  SDKMessage,
   SDKPartialAssistantMessage,
   SDKResultMessage,
   SDKUserMessage,
@@ -53,7 +54,7 @@ export class ClaudeProjection {
   readonly feed: ClaudeFeed
   private readonly invocations = new ClaudeInvocations()
   private readonly pendingControls: ClaudeControl[] = []
-  readonly control = new ClaudeControlState((event) => this.pendingControls.push(event))
+  readonly control: ClaudeControlState
   readonly retracted = new Set<string>()
   private readonly sources = new Set<string>()
   private readonly legacy: Record<string, { messageId: string; parts: number[] }> = {}
@@ -83,8 +84,10 @@ export class ClaudeProjection {
 
   constructor(
     readonly thread: Thread,
-    report: (error: unknown) => void
+    report: (error: unknown) => void,
+    readSkills?: () => ReadonlySet<string> | undefined
   ) {
+    this.control = new ClaudeControlState((event) => this.pendingControls.push(event), readSkills)
     this.feed = new ClaudeFeed(report, this.control)
   }
 
@@ -517,20 +520,28 @@ export class ClaudeProjection {
 
   async close(): Promise<void> {
     this.stream = undefined
-    this.feed.publish([], [], this.legacy, this.invocations.close())
+    this.control.flushPendingResults()
+    this.feed.publish([], [], this.legacy, this.invocations.close(), this.pendingControls.splice(0))
+  }
+
+  publishCompactionUsage(message: SDKMessage): void {
+    const invocations = this.invocations.accept(message)
+    if (invocations.length) this.feed.publish([], [], undefined, invocations)
   }
 
   publish(
     events: readonly ObservationPayload[],
     message?: ClaudeNativeMessage,
-    controls: readonly ClaudeControl[] = []
+    controls: readonly ClaudeControl[] = [],
+    compactionSummary?: string
   ): void {
     const invocations =
       message?.source === 'live' && message.message.type !== 'command_lifecycle'
         ? this.invocations.accept(message.message)
         : []
     if (controls.some((control) => control.type === 'input-boundary')) this.control.beginTurn()
-    if (message?.source === 'live' && message.message.type !== 'command_lifecycle') this.control.accept(message.message)
+    if (message?.source === 'live' && message.message.type !== 'command_lifecycle')
+      this.control.accept(message.message, compactionSummary)
     this.feed.publish(events, message ? [message] : [], this.legacyChanged ? this.legacy : undefined, invocations, [
       ...controls,
       ...this.pendingControls.splice(0)

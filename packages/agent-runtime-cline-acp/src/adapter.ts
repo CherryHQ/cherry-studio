@@ -4,8 +4,10 @@ import {
   type AcpLaunch,
   type AcpModelSelection
 } from '@cherrystudio/agent-runtime-acp/profile'
+import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { clineCli } from './cli'
+import { projectClineToolCall } from './tools'
 
 function readProvider(config: Record<string, unknown>) {
   const lastUsed = config.lastUsedProvider
@@ -53,8 +55,13 @@ function clineSelection(configured: string | undefined, launch: AcpLaunch): AcpM
   return { model: configured ?? (launch.env.CLINE_MODEL || undefined), allowUnlisted: true }
 }
 
+export const clineAcpAdapter: AcpHarnessAdapter = {
+  projectToolCall: projectClineToolCall
+}
+
 export const clinePreset = {
   id: clineCli.id,
   profile: clineProfile,
-  selectModel: clineSelection
+  selectModel: clineSelection,
+  protocol: clineAcpAdapter
 } as const

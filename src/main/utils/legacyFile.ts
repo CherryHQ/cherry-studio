@@ -1,6 +1,5 @@
 import * as fs from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 
 import chardet from 'chardet'
@@ -68,7 +67,7 @@ export function resolveAndValidatePath(baseDir: string, relativePath: string): s
 
 export function untildify(pathWithTilde: string) {
   if (pathWithTilde.startsWith('~')) {
-    const homeDirectory = os.homedir()
+    const homeDirectory = application.getPath('sys.home')
     return pathWithTilde.replace(/^~(?=$|\/|\\)/, homeDirectory)
   }
   return pathWithTilde

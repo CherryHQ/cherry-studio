@@ -17,14 +17,6 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-vi.mock('../ToolBlockGroup', () => ({
-  ToolBlockGroupHeaderContent: ({ elapsedText, summary }: { elapsedText?: string; summary?: string }) => (
-    <div data-testid="process-header">
-      {summary} {elapsedText}
-    </div>
-  )
-}))
-
 describe('MessageProcessGroup', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -71,9 +63,11 @@ describe('MessageProcessGroup', () => {
       </MessageProcessGroup>
     )
 
+    expect(screen.getByTestId('process-header')).toHaveAttribute('data-live-progress', 'true')
     expect(screen.getByTestId('process-header')).toHaveTextContent('0 seconds')
 
     void act(() => vi.advanceTimersByTime(399))
+    expect(screen.getByTestId('process-header')).toHaveAttribute('data-live-progress', 'true')
     expect(screen.getByTestId('process-header')).toHaveTextContent('0 seconds')
 
     void act(() => vi.advanceTimersByTime(1))
@@ -136,7 +130,7 @@ describe('MessageProcessGroup', () => {
       status: 'success'
     } as MessageListItem
 
-    const renderCompleted = (syncExpanded?: boolean, defaultExpanded = false) =>
+    const renderCompleted = (defaultExpanded = false) =>
       render(
         <MessagePartsScopeProvider messageId={message.id} parts={[]}>
           <MessageProcessGroup
@@ -144,26 +138,25 @@ describe('MessageProcessGroup', () => {
             outcome="success"
             message={message}
             toolItems={[]}
-            defaultExpanded={defaultExpanded}
-            syncExpanded={syncExpanded}>
+            defaultExpanded={defaultExpanded}>
             {() => <div>Process history</div>}
           </MessageProcessGroup>
         </MessagePartsScopeProvider>
       )
 
     it('expands a stale collapsed group when the thinking preference turns off', () => {
-      const { unmount } = renderCompleted(false, false)
+      const { unmount } = renderCompleted(false)
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
       unmount()
 
       // A cached collapsed disclosure from when auto-collapse was on must
       // reconcile on remount once the preference turns off.
-      renderCompleted(true, true)
+      renderCompleted(true)
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
     })
 
     it('collapses an expanded group when the thinking preference turns on', () => {
-      const { rerender } = renderCompleted(true, true)
+      const { rerender } = renderCompleted(true)
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
 
       rerender(
@@ -173,8 +166,7 @@ describe('MessageProcessGroup', () => {
             outcome="success"
             message={message}
             toolItems={[]}
-            defaultExpanded={false}
-            syncExpanded={false}>
+            defaultExpanded={false}>
             {() => <div>Process history</div>}
           </MessageProcessGroup>
         </MessagePartsScopeProvider>
@@ -183,9 +175,33 @@ describe('MessageProcessGroup', () => {
     })
 
     it('leaves tool-only histories alone when no reasoning sync target is provided', () => {
-      renderCompleted(undefined, false)
+      renderCompleted(false)
       fireEvent.click(screen.getByTestId('completed-process-trigger'))
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
     })
+  })
+
+  it('retains the trigger and an explicit close through a failure and remount', () => {
+    const message = { id: 'message-1', createdAt: '2026-01-01T00:00:00Z' } as MessageListItem
+    const view = (phase: 'active' | 'completed') => (
+      <MessageProcessGroup
+        phase={phase}
+        message={message}
+        defaultExpanded={phase === 'active'}
+        outcome={phase === 'active' ? 'success' : 'error'}
+        toolItems={[]}>
+        {() => <div>Details</div>}
+      </MessageProcessGroup>
+    )
+    const { rerender, unmount } = render(view('active'))
+    const trigger = screen.getByRole('button')
+    fireEvent.click(trigger)
+    rerender(view('completed'))
+    expect(screen.getByRole('button')).toBe(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveTextContent('message.tools.error')
+    unmount()
+    render(view('completed'))
+    expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'false')
   })
 })

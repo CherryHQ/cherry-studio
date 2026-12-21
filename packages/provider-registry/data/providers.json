@@ -760,13 +760,34 @@
       "id": "radeon-cloud",
       "metadata": {
         "website": {
-          "apiKey": "https://developer.amd.com.cn/radeon/tokenfactory?source=cherry-studio",
+          "apiKey": "https://developer.amd.com.cn/login?source=pJDtMPfnY&returnUrl=https%3A%2F%2Fdeveloper.amd.com.cn%2Fradeon%2Ftokenfactory",
           "docs": "https://developer.amd.com.cn/radeon/",
-          "models": "https://developer.amd.com.cn/radeon/tokenfactory?source=cherry-studio",
+          "models": "https://developer.amd.com.cn/login?source=pJDtMPfnY&returnUrl=https%3A%2F%2Fdeveloper.amd.com.cn%2Fradeon%2Ftokenfactory",
           "official": "https://developer.amd.com.cn/radeon/"
         }
       },
       "name": "AMD GPU Cloud"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "AMD GPU Cloud (Global) - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.tokenlab.amd.com/v1"
+        }
+      },
+      "id": "amd-tokenlab",
+      "metadata": {
+        "website": {
+          "apiKey": "https://notebooks.amd.com/tokenlab",
+          "docs": "https://notebooks.amd.com/tokenlab",
+          "models": "https://notebooks.amd.com/tokenlab",
+          "official": "https://notebooks.amd.com/tokenlab"
+        }
+      },
+      "name": "AMD GPU Cloud (Global)"
     },
     {
       "availableInEditions": ["global", "cn"],
@@ -1077,7 +1098,6 @@
           "official": "https://openai.com/codex"
         }
       },
-      "modelListSource": "registry",
       "name": "OpenAI Codex"
     },
     {
@@ -2940,7 +2960,14 @@
         }
       },
       "name": "zai",
-      "presetProviderId": "zhipu"
+      "presetProviderId": "zhipu",
+      "serverTools": [
+        {
+          "id": "web-search",
+          "modelScope": "model-dependent",
+          "vendors": ["zhipu"]
+        }
+      ]
     },
     {
       "availableInEditions": ["global"],
@@ -3001,5 +3028,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "838dd44dfad6e333"
+  "version": "4a5c189a267b8c77"
 }

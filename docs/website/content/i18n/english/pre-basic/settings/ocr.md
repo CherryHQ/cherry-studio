@@ -39,10 +39,10 @@ When System OCR is selected, the panel displays <mark style="color:green;">macOS
 
 ### Difference from Document Processing
 
-Many people confuse OCR with [Document Processing](doc-process.md). Here is the distinction:
+Many people confuse OCR with [Doc Parsing](doc-process.md). Here is the distinction:
 
 * **OCR**: Handles text recognition in **images / scans** (Image → Text).
-* **Document Processing**: Handles structured parsing of **PDFs / complex layout documents** (PDFs with tables/multi-columns → Clean text).
+* **Doc Parsing**: Handles structured parsing of **PDFs / complex layout documents** (PDFs with tables/multi-columns → Clean text).
 
 They are independent and configured separately. Text paragraphs in plain text PDFs, `.md`/`.txt`/`.docx` are read directly without passing through either process.
 
