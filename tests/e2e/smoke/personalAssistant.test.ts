@@ -5,6 +5,8 @@ import { join } from 'node:path'
 
 import type { Page } from '@playwright/test'
 
+import type { IpcResult } from '../../../src/shared/ipc/errors/IpcError'
+import type { PersonalAssistantApproval } from '../../../src/shared/ipc/schemas/ai'
 import { expect } from './fixtures/electron.fixture'
 import {
   answerStatus,
@@ -36,6 +38,7 @@ import {
   title
 } from './fixtures/personalAssistantDesktop'
 import {
+  acceptedShape,
   artifactShape,
   callTool,
   inspectRequest,
@@ -156,6 +159,223 @@ test.describe('Worker tool approvals', () => {
     toolJson(published.request, published.call, publicationShape)
     model.answer(published.request, 'finish receipt', privateText)
     await expect(surface(page).getByText(answer, { exact: true })).toBeVisible({ timeout })
+  })
+
+  test('routes concurrent Worker questions and approval without consuming the Personal Assistant draft', async ({
+    desktop
+  }, testInfo) => {
+    const { first, model, record } = desktop
+    const page = first.page
+    await openAssistant(page)
+    const binding = await assistantBinding(page)
+    const dispatch = async (workTitle: string, prompt: string) => {
+      await send(page, prompt)
+      const turn = await model.user('receive ' + workTitle, prompt)
+      const result = await callTool(model, turn, 'assign ' + workTitle, paTools.dispatch, {
+        input_id: modelInputId(inspectRequest(turn).currentUserText),
+        title: workTitle,
+        item: 1,
+        message: prompt
+      })
+      const work = toolJson(result.request, result.call, acceptedShape)
+      const worker = await workerRequest(model, prompt)
+      model.answer(result.request, 'finish assignment of ' + workTitle, privateText)
+      const input = (await conversation(page)).entries.find(({ text }) => text === prompt)
+      if (!input) throw new Error('The assignment did not originate from a PA input')
+      await expectWorkerInput({ sessionId: binding.mainSessionId, deliveryId: input.id }, 'done')
+      return { request: worker, work, workTitle, prompt }
+    }
+    const audience = await dispatch('Release audience', 'Clarify who should receive the release notes.')
+    const format = await dispatch('Report format', 'Clarify the release report format.')
+    const file = await dispatch('Release checklist', 'Save the reviewed release checklist.')
+    expect(new Set([audience.work.session_id, format.work.session_id, file.work.session_id]).size).toBe(3)
+
+    const publishCompletion = async (
+      job: Awaited<ReturnType<typeof dispatch>>,
+      result: Awaited<ReturnType<typeof model.follow>>
+    ) => {
+      const answer = job.workTitle + ' completed.'
+      model.answer(result, 'finish ' + job.workTitle, answer)
+      const receipt = await model.next('receive ' + job.workTitle + ' completion', isCompletion)
+      const version = modelWorkVersion(inspectRequest(receipt).currentUserText, 'result')
+      expect(version).toEqual({ work_id: job.work.work_id, expected_revision: job.work.revision })
+      const published = await callTool(model, receipt, 'publish ' + job.workTitle, paTools.publish, {
+        message: answer,
+        ...version
+      })
+      toolJson(published.request, published.call, publicationShape)
+      model.answer(published.request, 'finish receipt for ' + job.workTitle, privateText)
+      await expect(surface(page).getByText(answer, { exact: true })).toHaveCount(1, { timeout })
+      await expect
+        .poll(() => receiptRows(job.work.delivery_id).map(({ status }) => status), { timeout })
+        .toEqual(['consumed'])
+      return answer
+    }
+
+    const input = surface(page).getByRole('textbox', { name: 'Ask a question or give me a task' })
+    const draft = 'Unsent request about next week'
+    await input.fill(draft)
+    const audienceQuestion = 'Who should receive the release notes?'
+    const formatQuestion = 'Which report format should I use?'
+    const audienceCall = model.call(audience.request, 'ask the audience', 'AskUserQuestion', {
+      questions: [
+        {
+          header: 'Audience',
+          question: audienceQuestion,
+          options: [
+            { label: 'Engineering', description: 'Product engineering' },
+            { label: 'Design', description: 'Product design' }
+          ],
+          multiSelect: true
+        }
+      ]
+    })
+    const questionCard = (view: Page, workTitle: string) =>
+      surface(view).getByRole('region', { name: 'Questions from Agent', exact: true }).filter({ hasText: workTitle })
+    const firstAnswer = model.follow('receive the audience selection', audienceCall)
+    await Promise.race([
+      expect(questionCard(page, audience.workTitle).getByText(audienceQuestion, { exact: true })).toBeVisible({
+        timeout
+      }),
+      firstAnswer.then((result) => {
+        throw new Error(`The Worker finished asking before the user answered: ${toolText(result, audienceCall)}`)
+      })
+    ])
+    await expect(input).toBeFocused()
+    const formatCall = model.call(format.request, 'ask the report format', 'AskUserQuestion', {
+      questions: [
+        {
+          header: 'Format',
+          question: formatQuestion,
+          options: [
+            { label: 'Brief', description: 'One page' },
+            { label: 'Detailed', description: 'Full report' }
+          ]
+        }
+      ]
+    })
+    const secondAnswer = model.follow('receive the format selection', formatCall)
+    await Promise.race([
+      expect(questionCard(page, format.workTitle).getByText(formatQuestion, { exact: true })).toBeVisible({ timeout }),
+      secondAnswer.then((result) => {
+        throw new Error(`The Worker finished asking before the user answered: ${toolText(result, formatCall)}`)
+      })
+    ])
+    const final = { path: 'release-checklist.md', content: 'The release checklist is reviewed.' }
+    const writeCall = model.call(file.request, 'request write approval', paTools.write, final)
+    const approval = (view: Page) => surface(view).getByRole('region', { name: 'Approval required', exact: true })
+    await expect(approval(page)).toContainText(final.path, { timeout })
+    await expect(input).toBeFocused()
+    await expect(input).toHaveText(draft)
+    await expect(surface(page).getByRole('region', { name: 'Questions from Agent', exact: true })).toHaveCount(2)
+    await page.screenshot({ path: testInfo.outputPath('concurrent-requests.png') })
+    const log = surface(page).getByRole('log', { name: 'Conversation', exact: true })
+    await expect(log.getByRole('region', { name: 'Questions from Agent', exact: true })).toHaveCount(2)
+    await expect(log.getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(1)
+    const firstPrompt = log.getByText(audience.prompt, { exact: true })
+    await firstPrompt.scrollIntoViewIfNeeded()
+    await expect(firstPrompt).toBeInViewport()
+    await expect(approval(page)).not.toBeInViewport()
+    await approval(page).scrollIntoViewIfNeeded()
+    await expect(approval(page)).toBeInViewport()
+    await expect(input).toBeInViewport()
+    await expect(input).toBeFocused()
+    await expect(input).toHaveText(draft)
+    const [{ path }] = profileRows<{ path: string }>(
+      `SELECT ws.path FROM agent_session s JOIN agent_workspace ws ON ws.id = s.workspace_id WHERE s.id = ?`,
+      file.work.session_id
+    )
+    expect(existsSync(join(path, final.path))).toBe(false)
+    record('Two Worker questions and one write approval are pending while the PA draft is focused')
+
+    const other = await openSecond(first)
+    const audienceCard = questionCard(other, audience.workTitle)
+    const formatCard = questionCard(other, format.workTitle)
+    const permission = approval(other)
+    await expect(audienceCard.getByText(audienceQuestion, { exact: true })).toBeVisible({ timeout })
+    await expect(formatCard.getByText(formatQuestion, { exact: true })).toBeVisible({ timeout })
+    await expect(permission).toContainText(final.content, { timeout })
+    const pending = (await other.evaluate(() =>
+      window.api.ipcApi.request('ai.personal_assistant.approvals.list')
+    )) as IpcResult<PersonalAssistantApproval[]>
+    if (!pending.ok) throw new Error('Could not list the live approvals')
+    const stale = pending.data.find(({ source }) => source?.workTitle === audience.workTitle)?.approvalId
+    if (!stale) throw new Error('Missing live approval ID for the audience question')
+    const malformed = await other.evaluate(
+      (approvalId) =>
+        window.api.ipcApi.request('ai.personal_assistant.approvals.respond', { approvalId, approved: true }),
+      stale
+    )
+    expect(malformed).toEqual({ ok: true, data: { ok: false, reason: 'rejected' } })
+    await expect(audienceCard).toBeVisible()
+
+    const engineering = audienceCard.getByRole('button', { name: /Engineering/ })
+    const note = 'Include the platform team'
+    const notes = audienceCard.getByRole('textbox', { name: 'Enter your answer...' })
+    await engineering.click()
+    await notes.fill(note)
+    const toggle = audienceCard.getByRole('button', { expanded: true })
+    await toggle.click()
+    await expect(engineering).toBeHidden()
+    await expect(formatCard.getByText(formatQuestion, { exact: true })).toBeVisible()
+    await expect(permission.getByRole('button', { name: 'Approve', exact: true })).toBeVisible()
+    await other.screenshot({ path: testInfo.outputPath('independently-collapsed.png') })
+
+    await formatCard.getByRole('button', { name: /Brief/ }).click()
+    const formatResult = await secondAnswer
+    expect(toolText(formatResult, formatCall)).toContain(`"${formatQuestion}" = "Brief"`)
+    expect(toolText(formatResult, formatCall)).not.toContain(audienceQuestion)
+    await expect(questionCard(page, format.workTitle)).toHaveCount(0)
+    await expect(audienceCard).toBeVisible()
+    const completion = await publishCompletion(format, formatResult)
+    await expect(
+      questionCard(page, audience.workTitle)
+        .or(approval(page))
+        .or(log.getByText(completion, { exact: true }))
+    ).toHaveText([/Release audience/, /release-checklist\.md/, completion])
+    await log.getByText(completion, { exact: true }).scrollIntoViewIfNeeded()
+    await page.screenshot({ path: testInfo.outputPath('message-after-requests.png') })
+    await permission.getByRole('button', { name: 'Approve', exact: true }).click()
+    const writeResult = await model.follow('receive the authorized write', writeCall)
+    expect(toolText(writeResult, writeCall)).toMatch(/successfully wrote/i)
+    expect(await readFile(join(path, final.path), 'utf8')).toBe(final.content)
+    await expect(approval(page)).toHaveCount(0)
+
+    await audienceCard.getByRole('button', { expanded: false }).click()
+    await expect(engineering).toHaveAttribute('aria-pressed', 'true')
+    await expect(notes).toHaveValue(note)
+    await audienceCard.getByRole('button', { name: 'Submit', exact: true }).filter({ hasText: 'Submit' }).click()
+    const audienceResult = await firstAnswer
+    expect(toolText(audienceResult, audienceCall)).toContain(`"${audienceQuestion}" = "Engineering"`)
+    expect(toolText(audienceResult, audienceCall)).toContain(note)
+    expect(toolText(audienceResult, audienceCall)).not.toContain(formatQuestion)
+    await expect(questionCard(page, audience.workTitle)).toHaveCount(0)
+    await expect(audienceCard).toHaveCount(0)
+    const duplicate = await other.evaluate(
+      ({ approvalId, question }) =>
+        window.api.ipcApi.request('ai.personal_assistant.approvals.respond', {
+          approvalId,
+          approved: true,
+          updatedInput: { answers: { [question]: 'Design' } }
+        }),
+      { approvalId: stale, question: audienceQuestion }
+    )
+    expect(duplicate).toEqual({ ok: true, data: { ok: false, reason: 'rejected' } })
+    await expect(input).toHaveText(draft)
+
+    await publishCompletion(audience, audienceResult)
+    await publishCompletion(file, writeResult)
+    expect((await conversation(page)).entries.filter(({ kind }) => kind === 'input').map(({ text }) => text)).toEqual([
+      audience.prompt,
+      format.prompt,
+      file.prompt
+    ])
+    await expect(input).toHaveText(draft)
+    expect(model.unexpectedRequests()).toBe(0)
+    await other.close()
+    record(
+      'Each Worker received only its own response, each work produced one receipt, and no new PA input was created'
+    )
   })
 })
 

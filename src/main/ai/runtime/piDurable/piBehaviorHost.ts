@@ -14,6 +14,7 @@ import { resolveWorkerApprovalRoute } from '@main/ai/agentSession/paAccess'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { WindowType } from '@main/core/window/types'
 import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
+import { AskUserQuestionResponseSchema, PersonalAssistantQuestionPreviewSchema } from '@shared/ai/nativeInteraction'
 import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
@@ -50,10 +51,6 @@ type HostOptions = {
   observe(event: BehaviorEvent): void
 }
 const recordSchema = z.record(z.string(), z.json())
-const answerSchema = z.object({
-  answers: z.record(z.string(), z.string()),
-  annotations: z.record(z.string(), z.object({ notes: z.string().optional() })).optional()
-})
 const verdictSchema = z.object({ verdict: z.enum(['met', 'not_met', 'impossible']), reason: z.string() })
 // A CallRef repeats across Durable stores, including a fresh store after an edit and resend in the same session.
 const approvalId = () => `behavior:${randomUUID()}`
@@ -63,7 +60,7 @@ type InteractionOptions = Pick<
   'input' | 'root' | 'approval' | 'emit' | 'toolCallIdentity' | 'contextId' | 'coordinatorRoot' | 'workApprovals'
 >
 
-/** Only tool approvals can use the PA responder. The worker stays headless for all other purposes. */
+/** A worker can route tool approvals and root questions to its PA while staying headless. */
 function workerApprovalRoute(options: InteractionOptions) {
   const { input, contextId, coordinatorRoot, approval } = options
   if (!contextId || coordinatorRoot || input.managedSchedule) return
@@ -316,7 +313,7 @@ export function createPiInteractionPorts(options: InteractionOptions): Pick<Host
     }
   ) {
     signal.throwIfAborted()
-    const route = modeReevaluation && bindWorkerApproval(options, signal)
+    const route = bindWorkerApproval(options, signal)
     const { toolCallId, parentToolCallId } = await options.toolCallIdentity(call)
     signal.throwIfAborted()
     const immediate =
@@ -328,7 +325,20 @@ export function createPiInteractionPorts(options: InteractionOptions): Pick<Host
     const presentation = route ? 'stream' : approval.getInteractionState().userResponse
     if (presentation === 'unavailable') return undefined
     let coordinator: Parameters<typeof toolApprovalRegistry.register>[0]['coordinator']
-    if (route) {
+    if (route && !modeReevaluation) {
+      const preview = PersonalAssistantQuestionPreviewSchema.safeParse({
+        kind: 'question',
+        questions: args.questions
+      }).data
+      if (!preview) return undefined
+      coordinator = {
+        contextId: route.contextId,
+        turnRef: route.turnRef,
+        preview,
+        worker: route,
+        canApprove: () => false
+      }
+    } else if (route) {
       const preview = personalAssistantToolPreview(name, args, approval, 'worker')
       if (!preview) return unreviewableCall
       const policy = durableToolPolicySnapshot(approval, name)
@@ -493,12 +503,12 @@ export function createPiInteractionPorts(options: InteractionOptions): Pick<Host
     },
     questions: {
       async ask({ call, questions }, signal) {
-        if (options.coordinatorRoot) return { status: 'unavailable' }
+        if (options.coordinatorRoot || call.thread !== options.root()) return { status: 'unavailable' }
         const decision = await ask(call, 'AskUserQuestion', recordSchema.parse({ questions }), signal)
         if (!decision || 'kind' in decision) return { status: 'unavailable' }
         if (!decision.approved)
           return { status: 'declined', feedback: decision.reasonSource === 'user' ? decision.reason : undefined }
-        return { status: 'answered', ...answerSchema.parse(decision.updatedInput) }
+        return { status: 'answered', ...AskUserQuestionResponseSchema.parse(decision.updatedInput) }
       }
     }
   }

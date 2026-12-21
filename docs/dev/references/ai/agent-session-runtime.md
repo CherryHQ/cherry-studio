@@ -667,14 +667,15 @@ rechecks the recorded target, revision and access at claim time and when
 reading the completion. A work delivery grants
 neither unattended approval nor access to notification channels.
 
-Internal routing does not prompt the user. When the worker needs a tool
-decision, Main follows the current delivery and its parent assignment
-back to the initiating PA conversation. The worker owns the pending call
-while the coordinator can finish or accept other input. The work card and
-`list_work` show `blocked` with `awaiting_approval` for the current work and
-its parent assignment. The blocker exposes no tool arguments. When the
-last live request is answered or withdrawn, both views return to the
-underlying delivery state. See
+Internal routing does not prompt the user. Main follows the current delivery
+and its parent assignment back to the PA conversation that started the work.
+The worker owns the pending call while the coordinator can finish or accept
+other input. The work card and `list_work` show `blocked` with `awaiting_answer`
+for a live worker question or `awaiting_approval` for a tool decision. If a
+parent assignment has both, its summary shows `awaiting_answer`. Each request
+remains independently actionable. The summary exposes no questions, answers
+or tool arguments. Once the last request settles or is withdrawn, both views
+return to the underlying delivery state. See
 [Personal Assistant approvals](./tool-approval.md#personal-assistant-approvals).
 
 `cancel_work` targets one `delivery_id`. Under the session lock, Main checks
@@ -917,7 +918,8 @@ request. A queued input or a crash may prevent a claimed correction from
 running. If the reply settles without a valid outlet, the public view exposes
 a retry state. It never substitutes the model's private final text.
 
-An ordinary conversation used for PA work keeps its local questions. Desktop history
+An ordinary conversation used for PA work keeps its own interactive questions.
+Questions from a PA delivery return to the originating PA entry. Desktop history
 can show the authorized handoff in its original session. A copy in a fork
 does not authorize the attachment tools. External history, diagnostics and
 exports exclude private work. For a mixed session, Doctor retains ordinary
@@ -1162,7 +1164,7 @@ with the Agent default as a fallback. Claude Code delivery connections retain th
 Plan and Small models when the captured primary still matches that effective target model.
 Headless execution keeps interactive prompt suggestions off. Ordinary
 headless sessions have no approval responder. A verified PA worker can
-route tool approvals to the originating PA conversation.
+route root questions and tool approvals to the originating PA conversation.
 
 `agent_delegate` uses an enabled local target's Agent Services configuration. It
 uses the caller's user project or an explicitly selected existing user workspace.

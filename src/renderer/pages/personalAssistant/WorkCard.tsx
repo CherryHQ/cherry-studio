@@ -25,7 +25,8 @@ const blockerKeys = {
   needs_review: 'personal_assistant.work.blocker.needs_review',
   execution_failed: 'personal_assistant.work.blocker.execution_failed',
   approval: 'personal_assistant.work.blocker.approval',
-  awaiting_approval: 'personal_assistant.work.awaiting_approval'
+  awaiting_approval: 'personal_assistant.work.awaiting_approval',
+  awaiting_answer: 'personal_assistant.work.awaiting_answer'
 } as const
 
 const statusIcons = {

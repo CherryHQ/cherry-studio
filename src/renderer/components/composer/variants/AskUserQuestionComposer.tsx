@@ -24,9 +24,15 @@ type AskUserQuestionComposerProps = {
   className?: string
 }
 
-type AskUserQuestionComposerOverrideOptions = {
-  request: AskUserQuestionComposerRequest
-  onRespond: (input: MessageToolApprovalInput) => void | Promise<void>
+type QuestionResponse = Omit<MessageToolApprovalInput, 'match'>
+
+type AskUserQuestionFormProps = {
+  request: Pick<AskUserQuestionComposerRequest, 'approvalId' | 'input'> &
+    Partial<Pick<AskUserQuestionComposerRequest, 'messageId' | 'toolCallId'>>
+  /** Return false for a handled rejection that leaves the question open. */
+  onRespond: (input: QuestionResponse) => void | Promise<void | boolean>
+  className?: string
+  embedded?: boolean
 }
 
 type AnswersByIndex = Record<number, string[]>
@@ -34,7 +40,7 @@ type AnswersByIndex = Record<number, string[]>
 export function createAskUserQuestionComposerOverride({
   request,
   onRespond
-}: AskUserQuestionComposerOverrideOptions): ComposerOverride {
+}: Omit<AskUserQuestionComposerProps, 'className'>): ComposerOverride {
   return {
     id: `ask-user-question:${request.approvalId}`,
     priority: 100,
@@ -43,6 +49,16 @@ export function createAskUserQuestionComposerOverride({
 }
 
 export default function AskUserQuestionComposer({ request, onRespond, className }: AskUserQuestionComposerProps) {
+  return (
+    <AskUserQuestionForm
+      request={request}
+      onRespond={(decision) => onRespond({ match: request.match, ...decision })}
+      className={className}
+    />
+  )
+}
+
+export function AskUserQuestionForm({ request, onRespond, className, embedded }: AskUserQuestionFormProps) {
   const { t } = useTranslation()
   const questions = request.input.questions
   const form = request.input.elicitation?.schema
@@ -78,6 +94,7 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
   const [panelMaxHeight, setPanelMaxHeight] = useState<number | null>(null)
 
   useLayoutEffect(() => {
+    if (embedded) return
     const stage = rootRef.current?.closest<HTMLElement>('[data-composer-stage]')
     if (!stage) return
 
@@ -100,7 +117,7 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
     const observer = new ResizeObserver(update)
     observer.observe(stage)
     return () => observer.disconnect()
-  }, [])
+  }, [embedded])
 
   useEffect(() => {
     writeAskUserQuestionDraftCache(request.approvalId, { selectedAnswers, customAnswers, currentIndex })
@@ -178,10 +195,10 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
   )
 
   const respond = useCallback(
-    async (input: MessageToolApprovalInput) => {
+    async (input: QuestionResponse) => {
       setIsSubmitting(true)
       try {
-        await onRespond(input)
+        if ((await onRespond(input)) === false) setIsSubmitting(false)
       } catch (error) {
         logger.error('Failed to send ask-user-question response', error as Error, {
           approvalId: request.approvalId,
@@ -225,7 +242,6 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
             }
           : undefined
       await respond({
-        match: request.match,
         approved: true,
         updatedInput: {
           ...request.input,
@@ -246,7 +262,6 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
       hasAnyAnswer,
       isSubmitting,
       request.input,
-      request.match,
       respond,
       selectedAnswers
     ]
@@ -262,7 +277,6 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
       })
     }
     return respond({
-      match: request.match,
       approved: true,
       updatedInput: { questions, responseMode: request.input.responseMode, interviewActions, ...reply }
     })
@@ -272,11 +286,10 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
     if (isSubmitting) return
 
     await respond({
-      match: request.match,
       approved: false,
       ...(form && { updatedInput: { elicitationAction: 'cancel' } })
     })
-  }, [form, isSubmitting, request.match, respond])
+  }, [form, isSubmitting, respond])
 
   const completeCurrentQuestion = useCallback(
     (answersByIndex: AnswersByIndex) => {
@@ -341,16 +354,28 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
   return (
     <div
       ref={rootRef}
-      data-composer-viewport-inset-target=""
+      data-composer-viewport-inset-target={embedded ? undefined : ''}
       // pointer-events-auto: the composer dock stack is click-through; override
       // composers re-enable interaction on their own root.
-      className={cn('pointer-events-auto relative z-2 flex min-w-0 flex-col px-4.5 pt-0 pb-4.5', className)}>
+      className={cn(
+        'flex min-w-0 flex-col',
+        !embedded && 'pointer-events-auto relative z-2 px-4.5 pt-0 pb-4.5',
+        className
+      )}>
       <div
-        className="flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain rounded-[17px] border-[0.5px] border-border p-2.5 backdrop-blur"
-        style={{
-          backgroundColor: 'color-mix(in srgb, var(--background) 88%, transparent)',
-          maxHeight: panelMaxHeight ?? undefined
-        }}>
+        className={cn(
+          'flex min-h-0 min-w-0 flex-col',
+          !embedded &&
+            'overflow-x-hidden overflow-y-auto overscroll-contain rounded-[17px] border-[0.5px] border-border p-2.5 backdrop-blur'
+        )}
+        style={
+          embedded
+            ? undefined
+            : {
+                backgroundColor: 'color-mix(in srgb, var(--background) 88%, transparent)',
+                maxHeight: panelMaxHeight ?? undefined
+              }
+        }>
         {request.input.elicitation && (
           <div className="min-w-0 px-1 pb-2 text-sm">
             <div className="text-xs text-muted-foreground">{request.input.elicitation.agentName}</div>
@@ -359,8 +384,12 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
             </div>
           </div>
         )}
-        <div className="flex shrink-0 items-center justify-between gap-3 px-1">
-          <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-semibold text-foreground text-sm leading-5">
+        <div className={cn('flex shrink-0 items-center justify-between gap-3 px-1', embedded && 'flex-wrap')}>
+          <h2
+            className={cn(
+              'max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-semibold text-foreground text-sm leading-5',
+              embedded && 'basis-44'
+            )}>
             {currentQuestion.question}
             {form?.required?.includes(currentQuestion.id ?? '') ? ' *' : ''}
           </h2>
@@ -506,7 +535,6 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
                 disabled={isSubmitting}
                 onClick={() =>
                   void respond({
-                    match: request.match,
                     approved: false,
                     updatedInput: { elicitationAction: 'decline' }
                   })

@@ -253,7 +253,7 @@ describe('Personal Assistant public conversation', () => {
     }
   }
   it.each(['direct', 'delegated'])(
-    'shows only the live approval blocker for %s work until withdrawal',
+    'projects live questions and approvals without exposing their payloads for %s work',
     async (route) => {
       const project = route === 'delegated' ? await startAssignment() : undefined
       const origin = project?.origin ?? input('request')
@@ -271,29 +271,41 @@ describe('Personal Assistant public conversation', () => {
       const runtime = application.get('AgentSessionRuntimeService')
       MockApplicationUtils.setService('AgentSessionRuntimeService', {
         ...runtime,
-        hasPendingWorkApproval: (id: string) => toolApprovalRegistry.hasPendingWorkApproval(id)
+        pendingWorkInteraction: (id: string) => toolApprovalRegistry.pendingWorkInteraction(id)
       })
       const workRef = project?.workRef ?? worker.workRef
       expect(publications.work(workRef).status).toBe('running')
       let current = true
       const args = { path: 'secret-path', content: 'secret-content' }
-      const register = (approvalId: string) =>
+      const register = (approvalId: string, question = false) =>
         toolApprovalRegistry.register({
           sessionId,
           approvalId,
           toolCallId: approvalId + '-call',
-          toolName: 'write',
+          toolName: question ? 'AskUserQuestion' : 'write',
           originalInput: args,
           resolve: vi.fn(),
           coordinator: {
             contextId: 'secret-context',
             turnRef: answer.id,
-            preview: {
-              kind: 'tool',
-              toolName: 'write',
-              input: args,
-              canonicalTool: { kind: 'write', filePath: args.path, content: args.content }
-            },
+            preview: question
+              ? {
+                  kind: 'question',
+                  questions: [
+                    {
+                      header: 'Report',
+                      question: 'secret-question',
+                      multiSelect: false,
+                      options: [{ label: 'A' }, { label: 'B' }]
+                    }
+                  ]
+                }
+              : {
+                  kind: 'tool',
+                  toolName: 'write',
+                  input: args,
+                  canonicalTool: { kind: 'write', filePath: args.path, content: args.content }
+                },
             canApprove: () => current,
             worker: {
               ownerSessionId: origin.sessionId,
@@ -312,6 +324,16 @@ describe('Personal Assistant public conversation', () => {
       if (project) expect(publications.work(worker.workRef, project.workspaceId)).toMatchObject(waiting)
       expect(listed).toMatchObject([{ ...waiting, outcome: null }])
       expect(JSON.stringify([card, listed])).not.toContain('secret')
+      register('secret-question', true)
+      const asking = { status: 'blocked', blocker: 'awaiting_answer' }
+      const mixed = publications.conversation().work
+      const queried = await listWork(origin)
+      expect(mixed).toMatchObject([asking])
+      if (project) expect(publications.work(worker.workRef, project.workspaceId)).toMatchObject(asking)
+      expect(queried).toMatchObject([{ ...asking, outcome: null }])
+      expect(JSON.stringify([mixed, queried])).not.toContain('secret')
+      toolApprovalRegistry.withdraw('secret-question', 'closed')
+      expect(publications.work(workRef)).toMatchObject(waiting)
       current = false
       expect(publications.work(workRef).status).toBe('running')
       current = true

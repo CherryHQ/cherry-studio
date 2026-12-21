@@ -141,6 +141,7 @@ import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY } from '@shared/ai/agentSessionFollow
 import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import type { AskUserQuestionResponse } from '@shared/ai/nativeInteraction'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
 import { ENDPOINT_TYPE, ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
@@ -854,8 +855,8 @@ describe('desktop Pi Durable connection', () => {
         )
       return {
         list,
-        respond: (approvalId: string, approved: boolean) =>
-          router.dispatch('ai.personal_assistant.approvals.respond', { approvalId, approved }, context),
+        respond: (approvalId: string, approved: boolean, updatedInput?: AskUserQuestionResponse) =>
+          router.dispatch('ai.personal_assistant.approvals.respond', { approvalId, approved, updatedInput }, context),
         respondFromChat: (approvalId: string) =>
           router.dispatch('ai.tool.respond_approval', { approvalId, approved: true }, context),
         async pending(callId: string) {
@@ -918,6 +919,77 @@ describe('desktop Pi Durable connection', () => {
         await expect(desktop.respond(approvalId, true)).resolves.toEqual(rejected)
         if (decision === 'approve') expect(readFileSync(file, 'utf8')).toBe(args.content)
         else expect(existsSync(file)).toBe(false)
+      }
+    )
+
+    const workerQuestions = [
+      {
+        question: 'Which figures?',
+        header: 'Figures',
+        options: [
+          { label: 'Gross', description: 'Before deductions' },
+          { label: 'Net', description: 'After deductions' }
+        ],
+        multiSelect: false
+      }
+    ]
+
+    function askForFigures() {
+      setScript([
+        assistantReply([toolCallPart('worker-ask', 'AskUserQuestion', { questions: workerQuestions })], 'toolUse'),
+        assistantReply('Worker finished')
+      ])
+    }
+
+    it('returns an unavailable question result for a headless turn without PA work', async () => {
+      askForFigures()
+      const { settled } = await mainTurn(message('Compare figures'), 'bypassPermissions', true)
+      expect((await settled).threw).toBeUndefined()
+      expect(findToolOutput('worker-ask')).toMatchObject({ isError: true, details: { outcome: 'unavailable' } })
+    })
+
+    it.each(['answer', 'dismiss', 'stop'] as const)(
+      'routes a worker question only to its original PA and settles the same native call (%s)',
+      async (action) => {
+        const { delivery, coordinatorId } = await setupManagedWorker()
+        const desktop = await approvalDesktop()
+        askForFigures()
+        const { settled, service } = await mainTurn(delivery, 'bypassPermissions', true)
+        const pending = await desktop.pending('worker-ask')
+        expect(pending).toMatchObject({
+          source: { workTitle: 'Compare figures', agentName: 'Pi' },
+          preview: { kind: 'question', questions: workerQuestions }
+        })
+        expect(service.getInteractionState(coordinatorId).currentTurn).toBe('none')
+        expect(service.getInteractionState(input.sessionId)).toMatchObject({
+          currentTurn: 'headless',
+          userResponse: 'unavailable'
+        })
+        const { approvalId } = pending
+        const rejected = { ok: false, reason: 'rejected' }
+        const updatedInput = {
+          answers: { 'Which figures?': 'Net' },
+          annotations: { 'Which figures?': { notes: 'Use April figures only.' } }
+        }
+        await expect(desktop.respondFromChat(approvalId)).resolves.toEqual(rejected)
+        await expect(desktop.respond(approvalId, true)).resolves.toEqual(rejected)
+        expect(service.respondToolApproval(approvalId, { approved: true, updatedInput })).toEqual(rejected)
+        if (action === 'stop') {
+          await Promise.all([service.stopSession(input.sessionId, 'user-requested'), settled])
+        } else {
+          const response =
+            action === 'answer' ? desktop.respond(approvalId, true, updatedInput) : desktop.respond(approvalId, false)
+          await expect(response).resolves.toEqual({ ok: true })
+          expect((await settled).threw).toBeUndefined()
+          const result = findToolOutput('worker-ask')!
+          expect(result).toMatchObject({
+            isError: action === 'dismiss',
+            details: action === 'answer' ? { outcome: 'answered', ...updatedInput } : { outcome: 'declined' }
+          })
+          if (action === 'answer') expect(messageText(result)).toContain('Use April figures only.')
+        }
+        await expect(desktop.list()).resolves.toEqual([])
+        await expect(desktop.respond(approvalId, true, updatedInput)).resolves.toEqual(rejected)
       }
     )
 

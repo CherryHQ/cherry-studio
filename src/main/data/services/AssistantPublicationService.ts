@@ -146,13 +146,10 @@ function resultsTx(tx: DbOrTx, work: AssistantWorkRow, receiptId: string): WorkA
 
 function workCard(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | null): WorkCardData {
   const card = currentCardTx(tx, work, projectId)
-  if (
-    card.status === 'running' &&
-    application.getExisting('AgentSessionRuntimeService')?.hasPendingWorkApproval?.(work.deliveryId)
-  ) {
-    return { ...card, status: 'blocked', blocker: 'awaiting_approval' }
-  }
-  return card
+  if (card.status !== 'running') return card
+  const pending = application.getExisting('AgentSessionRuntimeService')?.pendingWorkInteraction?.(work.deliveryId)
+  if (!pending) return card
+  return { ...card, status: 'blocked', blocker: pending === 'question' ? 'awaiting_answer' : 'awaiting_approval' }
 }
 
 function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | null): WorkCardData {

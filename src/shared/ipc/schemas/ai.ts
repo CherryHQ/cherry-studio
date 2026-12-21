@@ -26,6 +26,7 @@ import {
   type LocalAgentDetection
 } from '@shared/ai/localAgent'
 import type { ProjectionNotification, MessageProjectionView, ProjectionTarget } from '@shared/ai/messageProjection'
+import { AskUserQuestionResponseSchema, PersonalAssistantQuestionPreviewSchema } from '@shared/ai/nativeInteraction'
 import { ProfileStarterModeSchema, ProfileStartersSchema } from '@shared/ai/profileStarters'
 import type {
   AiStreamAttachResponse,
@@ -262,6 +263,7 @@ const personalAssistantSubmitInputSchema = z
   })
 
 const personalAssistantApprovalPreviewSchema = z.discriminatedUnion('kind', [
+  PersonalAssistantQuestionPreviewSchema,
   z.strictObject({
     kind: z.literal('shell'),
     shell: z.enum(['bash', 'powershell']),
@@ -298,6 +300,7 @@ export type PersonalAssistantApprovalPreview = z.infer<typeof personalAssistantA
 
 const personalAssistantApprovalSchema = z.strictObject({
   approvalId: z.string(),
+  createdAt: z.number(),
   preview: personalAssistantApprovalPreviewSchema,
   source: z.strictObject({ workTitle: z.string(), agentName: z.string() }).optional()
 })
@@ -575,6 +578,7 @@ export const aiRequestSchemas = {
       approvalId: z.string().min(1),
       approved: z.boolean(),
       reason: z.string().optional(),
+      updatedInput: AskUserQuestionResponseSchema.optional(),
       ...CoordinatorQuerySchema.shape
     }),
     output: z.custom<AiToolApprovalRespondResponse>()

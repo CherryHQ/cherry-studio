@@ -29,7 +29,7 @@ import type {
 } from '@shared/data/api/schemas/personalAssistant'
 import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
-import { PersonalAssistantApprovals } from './PersonalAssistantApprovals'
+import { ApprovalCard, usePersonalAssistantApprovals } from './PersonalAssistantApprovals'
 import PersonalAssistantComposer, { type PersonalAssistantComposerProps } from './PersonalAssistantComposer'
 import { PlansButton } from './PlanCard'
 import { ProjectScopePicker, ProjectSettings } from './ProjectSettings'
@@ -171,6 +171,7 @@ const PublicMessage = memo(function PublicMessage({
 
 function Timeline({
   conversation,
+  approvals,
   workspaceLabels,
   artifactScope,
   onRefresh,
@@ -178,6 +179,7 @@ function Timeline({
   onPreview
 }: {
   conversation: AssistantConversation
+  approvals: ReturnType<typeof usePersonalAssistantApprovals>
   workspaceLabels: ReadonlyMap<string, string>
   onContinue: (work: WorkCardData) => void
   onPreview: (workRef: string) => void
@@ -190,21 +192,25 @@ function Timeline({
     const delivered = new Set(
       entries.flatMap((entry) => (entry.kind === 'answer' ? entry.attachments.map((file) => file.fileEntryId) : []))
     )
-    const cards = work
-      .map((card) => ({
+    const cards = [
+      ...work.map((card) => ({
         ...card,
         artifacts: card.artifacts.filter((file) => !delivered.has(file.fileEntryId))
+      })),
+      ...(approvals.pending ?? []).map((request, index, all) => ({
+        ...request,
+        position: all.length > 1 ? `${index + 1} / ${all.length}` : undefined
       }))
-      .sort((a, b) => a.createdAt - b.createdAt)
+    ].sort((a, b) => a.createdAt - b.createdAt)
     // Entries already follow declaration order. A later completion time must not move a block.
-    const timeline: (AssistantEntry | WorkCardData)[] = []
+    const timeline: (AssistantEntry | (typeof cards)[number])[] = []
     let next = 0
     for (const entry of entries) {
       while (next < cards.length && cards[next].createdAt < entry.createdAt) timeline.push(cards[next++])
       timeline.push(entry)
     }
     return timeline.concat(cards.slice(next))
-  }, [conversation])
+  }, [conversation, approvals.pending])
   useLayoutEffect(() => {
     const view = viewport.current
     if (!view?.firstElementChild) return
@@ -227,10 +233,22 @@ function Timeline({
         role="log"
         aria-label={t('personal_assistant.conversation')}
         className="mx-auto flex max-w-3xl flex-col gap-5 px-1 py-6">
-        {items.map((item) =>
-          'kind' in item ? (
-            <PublicMessage key={item.id} entry={item} artifactScope={artifactScope} onRefresh={onRefresh} />
-          ) : (
+        {items.map((item) => {
+          if ('kind' in item) {
+            return <PublicMessage key={item.id} entry={item} artifactScope={artifactScope} onRefresh={onRefresh} />
+          }
+          if ('approvalId' in item) {
+            return (
+              <ApprovalCard
+                key={item.approvalId}
+                approval={item}
+                position={item.position}
+                respond={(approved, updatedInput) => approvals.respond(item.approvalId, approved, updatedInput)}
+                onPreviewWork={onPreview}
+              />
+            )
+          }
+          return (
             <WorkCard
               key={item.workRef}
               work={item}
@@ -244,7 +262,15 @@ function Timeline({
               onPreview={onPreview}
             />
           )
-        )}
+        })}
+        {approvals.error ? (
+          <div role="alert" className="flex items-center gap-2 text-sm text-muted-foreground">
+            {t('personal_assistant.approval.load_error')}
+            <Button size="sm" variant="ghost" onClick={() => void approvals.retry()}>
+              {t('common.retry')}
+            </Button>
+          </div>
+        ) : null}
       </div>
     </div>
   )
@@ -374,7 +400,8 @@ export function CoordinatorConversation({
         : unavailable
           ? t('personal_assistant.project.scope_blocked')
           : undefined
-  const empty = data && !data.entries.length && !data.work.length
+  const approvals = usePersonalAssistantApprovals(coordinatorWorkspaceId)
+  const empty = data && !data.entries.length && !data.work.length && !approvals.pending?.length && !approvals.error
   const preview = (ref: string) => {
     setWorkOpen(false)
     // Project previews and active continuations must leave the composer route intact.
@@ -526,6 +553,7 @@ export function CoordinatorConversation({
       ) : (
         <Timeline
           conversation={data}
+          approvals={approvals}
           workspaceLabels={workspaceLabels}
           artifactScope={coordinatorWorkspaceId}
           onRefresh={!modelId || continuationPending || (isProject && blocked) ? undefined : refetch}
@@ -534,7 +562,6 @@ export function CoordinatorConversation({
         />
       )}
       <div className="mx-auto w-full max-w-[52rem] shrink-0 px-3 pb-4">
-        <PersonalAssistantApprovals onPreviewWork={preview} coordinatorWorkspaceId={coordinatorWorkspaceId} />
         {!modelId ? (
           <p className="mb-2 text-center text-sm text-muted-foreground" role="status">
             {t('personal_assistant.model_required')}

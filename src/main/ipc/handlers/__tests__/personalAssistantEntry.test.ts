@@ -802,11 +802,15 @@ describe('Personal Assistant command and approval boundaries', () => {
 
   it('shows the exact PA shell approval and resolves only the live registered call once', async () => {
     const { ask, ready } = prepareApproval()
+    const registeredAt = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(registeredAt)
     const result = ask('bash', { command: 'printf ready > report.txt' })
     const approvalId = await ready
+    clock.mockReturnValue(registeredAt + 1000)
     await expect(list()).resolves.toEqual([
       {
         approvalId,
+        createdAt: registeredAt,
         preview: {
           kind: 'shell',
           shell: 'bash',
@@ -818,12 +822,21 @@ describe('Personal Assistant command and approval boundaries', () => {
         }
       }
     ])
+    clock.mockReturnValue(registeredAt + 2000)
+    await expect(
+      router.dispatch('ai.personal_assistant.approvals.list', undefined, otherWindow)
+    ).resolves.toMatchObject([{ approvalId, createdAt: registeredAt }])
+    clock.mockRestore()
     const decision = { approvalId, approved: true }
     await expect(router.dispatch('ai.tool.respond_approval', decision, window)).rejects.toMatchObject({
       code: 'NOT_FOUND'
     })
     await expect(respond({ ...decision, updatedInput: { command: 'printf replacement' } })).rejects.toMatchObject({
       code: 'VALIDATION_FAILED'
+    })
+    await expect(respond({ ...decision, updatedInput: { answers: { Language: 'English' } } })).resolves.toEqual({
+      ok: false,
+      reason: 'rejected'
     })
     liveReply = 'successor'
     await expect(respond(decision)).resolves.toEqual({ ok: false, reason: 'rejected' })
@@ -838,6 +851,68 @@ describe('Personal Assistant command and approval boundaries', () => {
       [WindowType.Main, 'ai.personal_assistant.approvals.changed', undefined],
       [WindowType.SubWindow, 'ai.personal_assistant.approvals.changed', undefined]
     ])
+  })
+
+  it('accepts only an answer for the live question in its original project, once across windows', async () => {
+    const coordinatorWorkspaceId = await project('Reports')
+    const owner = personalAssistantService.ensureProjectCoordinator(coordinatorWorkspaceId)
+    const approvalId = 'worker-questions'
+    const questions = [
+      {
+        header: 'Report',
+        question: 'Language',
+        multiSelect: false,
+        options: [{ label: 'English' }, { label: 'German' }]
+      }
+    ]
+    const resolve = vi.fn()
+    toolApprovalRegistry.register({
+      sessionId: 'worker',
+      toolCallId: 'ask',
+      toolName: 'AskUserQuestion',
+      originalInput: { questions },
+      approvalId,
+      resolve,
+      coordinator: {
+        contextId: 'context',
+        turnRef: 'turn',
+        preview: { kind: 'question', questions },
+        canApprove: () => false,
+        worker: {
+          ownerSessionId: owner.mainSessionId,
+          deliveryId: 'report',
+          rootDeliveryId: 'report',
+          source: { agentName: 'Assistant', workTitle: 'Report' },
+          isCurrent: () => true
+        }
+      }
+    })
+    const decision = { approvalId, approved: true, coordinatorWorkspaceId }
+    const answers = { Language: 'French' }
+    const annotations = { Language: { notes: 'Use formal language.' } }
+    const updatedInput = { answers, annotations }
+    const rejected = { ok: false, reason: 'rejected' }
+    await expect(list()).resolves.toEqual([])
+    await expect(respond({ approvalId, approved: true, updatedInput })).resolves.toEqual(rejected)
+    await expect(respond(decision)).resolves.toEqual(rejected)
+    await expect(respond({ ...decision, approved: false, updatedInput })).resolves.toEqual(rejected)
+    await expect(respond({ ...decision, updatedInput: { answers: {} } })).resolves.toEqual(rejected)
+    await expect(respond({ ...decision, updatedInput: { answers: { Audience: 'Developers' } } })).resolves.toEqual(
+      rejected
+    )
+    await expect(
+      respond({ ...decision, updatedInput: { answers, annotations: { Audience: { notes: 'Developers' } } } })
+    ).resolves.toEqual(rejected)
+    await expect(
+      router.dispatch('ai.tool.respond_approval', { approvalId, approved: true, updatedInput }, window)
+    ).resolves.toEqual(rejected)
+    expect(resolve).not.toHaveBeenCalled()
+    const response = { ...decision, updatedInput: { ...updatedInput, questions: [] } }
+    await expect(router.dispatch('ai.personal_assistant.approvals.respond', response, otherWindow)).resolves.toEqual({
+      ok: true
+    })
+    await expect(respond(response)).resolves.toEqual(rejected)
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ approved: true, updatedInput })
   })
 
   it('lists and resolves a live project approval only from that project scope', async () => {

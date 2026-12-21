@@ -984,8 +984,8 @@ export class AgentSessionRuntimeService extends BaseService {
     if (previous) notifyDataApiDataChange([{ endpoint: '/pa/conversation' }])
   }
 
-  hasPendingWorkApproval(deliveryId: string): boolean {
-    return toolApprovalRegistry.hasPendingWorkApproval(deliveryId)
+  pendingWorkInteraction(deliveryId: string) {
+    return toolApprovalRegistry.pendingWorkInteraction(deliveryId)
   }
 
   isDeliverySettlementPending(sessionId: string, turnRef: string): boolean {

@@ -13,7 +13,7 @@ import en from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { AgentConfigChangePreview } from '@shared/ai/agentConfigToolOutput'
-import type { WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type { AssistantEntry, WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import type { PersonalAssistantApproval, PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 import type { PersonalAssistantComposerProps } from '../PersonalAssistantComposer'
@@ -66,26 +66,27 @@ async function openPage({
   url = '/app/personal-assistant',
   failAgentOnce = false,
   attachments = [],
+  entries = [{ id: 'msg', kind: 'input', text: 'Make the reports', attachments, createdAt: 300 }],
   work = [makeWork('first', 1), makeWork('second', 2)],
   approval,
   approvalSource,
+  approvals,
   configPreview
 }: {
   url?: string
   failAgentOnce?: boolean
   attachments?: WorkArtifact[]
+  entries?: AssistantEntry[]
   work?: WorkCardData[]
   approval?: PersonalAssistantApprovalPreview | Promise<PersonalAssistantApprovalPreview>
   approvalSource?: PersonalAssistantApproval['source']
+  approvals?: PersonalAssistantApproval[]
   configPreview?: Promise<AgentConfigChangePreview>
 } = {}) {
   MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::chat')
   MockDataApiUtils.resetMocks()
   MockDataApiUtils.setCustomResponse('/pa/scopes/ensure', 'POST', { agentId: 'pa', mainSessionId: 'root' })
-  const conversation = {
-    entries: [{ id: 'msg', kind: 'input', text: 'Make the reports', attachments, createdAt: 300 }],
-    work
-  }
+  const conversation = { entries, work }
   const reads: Record<string, unknown> = {
     '/pa/conversation': conversation,
     '/pa/scopes': [],
@@ -111,7 +112,10 @@ async function openPage({
   })
   const send = vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
     if (route === 'ai.personal_assistant.approvals.list') {
-      return approval ? [{ approvalId: 'preview', preview: await approval, source: approvalSource }] : []
+      if (approvals) return approvals
+      return approval
+        ? [{ approvalId: 'preview', createdAt: 600, preview: await approval, source: approvalSource }]
+        : []
     }
     if (route === 'ai.agent.preview_config_change') return configPreview
     if (route === 'ai.personal_assistant.approvals.respond') return { ok: true }
@@ -233,6 +237,92 @@ it('retries the agent lookup when configuration failed to load', async () => {
   expect(await screen.findByRole('textbox', { name: 'Message' })).toBeEnabled()
 })
 
+it('keeps pending worker decisions in conversation order as later messages arrive and decisions settle', async () => {
+  const user = userEvent.setup()
+  const permission: PersonalAssistantApproval = {
+    approvalId: 'export',
+    createdAt: 400,
+    source: { workTitle: 'Draft export', agentName: 'Writer' },
+    preview: {
+      kind: 'shell',
+      shell: 'bash',
+      command: 'pwd',
+      cwd: '/tmp',
+      scope: 'sandbox',
+      timeoutSeconds: 60,
+      risks: []
+    }
+  }
+  const question: PersonalAssistantApproval = {
+    approvalId: 'format',
+    createdAt: 500,
+    source: { workTitle: 'Choose format', agentName: 'Writer' },
+    preview: {
+      kind: 'question',
+      questions: [
+        {
+          question: 'Which format?',
+          header: 'Format',
+          multiSelect: false,
+          options: [{ label: 'PDF' }, { label: 'HTML' }]
+        }
+      ]
+    }
+  }
+  let pending = [question, permission]
+  const { send, reads, conversation } = await openPage({ work: [makeWork('first', 1)], approvals: pending })
+  send.mockImplementation(async (route) => {
+    if (route === 'ai.personal_assistant.approvals.list') return pending
+    if (route === 'ai.personal_assistant.approvals.respond') {
+      pending = [question]
+      return { ok: true }
+    }
+    throw new Error('Unexpected request ' + route)
+  })
+  const approvalCard = await screen.findByRole('region', { name: en['personal_assistant.approval.title'] })
+  const questionCard = await screen.findByRole('region', { name: en['agent.askUserQuestion.title'] })
+  const log = screen.getByRole('log')
+  expect(log).toContainElement(approvalCard)
+  expect(log).toContainElement(questionCard)
+  expect(log).toHaveTextContent(/Make the reports.*Draft export.*Weekly report.*Choose format/)
+
+  reads['/pa/conversation'] = {
+    ...conversation,
+    entries: [
+      ...conversation.entries,
+      { id: 'later', kind: 'input', text: 'Send another report', attachments: [], createdAt: 700 }
+    ]
+  }
+  act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/pa/conversation' }]))
+  expect(await within(log).findByText('Send another report')).toBeVisible()
+  expect(log).toHaveTextContent(/Make the reports.*Draft export.*Weekly report.*Choose format.*Send another report/)
+
+  await user.click(within(approvalCard).getByRole('button', { name: 'Approve' }))
+  expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', {
+    approvalId: 'export',
+    approved: true
+  })
+  await waitFor(() => expect(approvalCard).not.toBeInTheDocument())
+  expect(log).toHaveTextContent(/Make the reports.*Weekly report.*Choose format.*Send another report/)
+  expect(questionCard).toBeVisible()
+})
+
+it('shows a pending approval in the conversation when there is no message or work history', async () => {
+  await openPage({
+    entries: [],
+    work: [],
+    approval: {
+      kind: 'tool',
+      toolName: 'read',
+      input: { path: '/tmp/report.md' },
+      canonicalTool: { kind: 'read', filePath: '/tmp/report.md' }
+    }
+  })
+  const approval = await screen.findByRole('region', { name: en['personal_assistant.approval.title'] })
+  expect(screen.getByRole('log')).toContainElement(approval)
+  expect(screen.queryByRole('heading', { name: en['personal_assistant.welcome'] })).not.toBeInTheDocument()
+})
+
 it.each([
   { result: { ok: true }, expired: false },
   { result: { ok: true, approved: false }, expired: true },
@@ -240,10 +330,10 @@ it.each([
 ] as const)('reports an expired approval only when the approval failed ($result)', async ({ result, expired }) => {
   const user = userEvent.setup()
   const notify = vi.spyOn(toast, 'error').mockReturnValue('approval-toast')
-  const { send } = await openPage()
   let pending = true
-  const approval = {
+  const approval: PersonalAssistantApproval = {
     approvalId: 'a',
+    createdAt: 600,
     preview: {
       kind: 'dispatch-work',
       effect: 'create',
@@ -253,7 +343,8 @@ it.each([
       instructions: [],
       attachments: []
     }
-  } as const
+  }
+  const { send } = await openPage({ approvals: [approval] })
   send.mockImplementation(async (route) => {
     if (route === 'ai.personal_assistant.approvals.list') return pending ? [approval] : []
     pending = false
@@ -265,6 +356,87 @@ it.each([
   expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', { approvalId: 'a', approved: true })
   if (expired) expect(notify).toHaveBeenCalledWith(en['personal_assistant.approval.unavailable'])
   else expect(notify).not.toHaveBeenCalled()
+})
+
+it('allows a second worker decision while the first permission is being delivered', async () => {
+  const user = userEvent.setup()
+  const permission = (approvalId: string, createdAt: number): PersonalAssistantApproval => ({
+    approvalId,
+    createdAt,
+    source: { workTitle: approvalId, agentName: 'Report writer' },
+    preview: {
+      kind: 'shell',
+      shell: 'bash',
+      scope: 'sandbox',
+      command: 'pwd',
+      cwd: '/tmp',
+      timeoutSeconds: 60,
+      risks: []
+    }
+  })
+  const response = Promise.withResolvers<{ ok: true }>()
+  let requests = [permission('Draft', 600), permission('Review', 700)]
+  const { send } = await openPage({ approvals: requests })
+  send.mockImplementation(async (route, input) => {
+    if (route === 'ai.personal_assistant.approvals.list') return requests
+    if (route === 'ai.personal_assistant.approvals.respond') {
+      if (input && typeof input === 'object' && 'approvalId' in input && input.approvalId === 'Draft')
+        return response.promise
+      requests = [permission('Draft', 600)]
+      return { ok: true }
+    }
+    throw new Error('Unexpected request ' + route)
+  })
+  const regions = await screen.findAllByRole('region', { name: 'Approval required' })
+  const draft = within(regions.find((region) => within(region).queryByText('Draft'))!)
+  const review = within(regions.find((region) => within(region).queryByText('Review'))!)
+  await user.click(draft.getByRole('button', { name: 'Approve' }))
+  expect(draft.getByRole('button', { name: 'Deny' })).toBeDisabled()
+  expect(review.getByRole('button', { name: 'Deny' })).toBeEnabled()
+  await user.click(draft.getByRole('button', { expanded: true }))
+  await user.click(review.getByRole('button', { name: 'Deny' }))
+  expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', {
+    approvalId: 'Review',
+    approved: false
+  })
+  await waitFor(() => expect(screen.queryByText('Review')).not.toBeInTheDocument())
+  await user.click(draft.getByRole('button', { expanded: false }))
+  expect(draft.getByRole('button', { name: 'Approve' })).toBeDisabled()
+  requests = []
+  await act(async () => response.resolve({ ok: true }))
+  await waitFor(() => expect(screen.queryByText('Draft')).not.toBeInTheDocument())
+})
+
+it('keeps a rejected answer editable and dismisses the question without sending the draft', async () => {
+  const user = userEvent.setup()
+  const notify = vi.spyOn(toast, 'error').mockReturnValue('question-toast')
+  const { send } = await openPage({
+    approval: {
+      kind: 'question',
+      questions: [
+        {
+          question: 'What should we publish?',
+          header: 'Scope',
+          multiSelect: false,
+          options: [{ label: 'All' }, { label: 'Summary' }]
+        }
+      ]
+    }
+  })
+  const card = within(await screen.findByRole('region', { name: en['agent.askUserQuestion.title'] }))
+  const answer = card.getByRole('textbox')
+  await user.type(answer, 'Appendix')
+  send.mockResolvedValueOnce({ ok: false, reason: 'rejected' })
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(notify).toHaveBeenCalledWith(en['personal_assistant.approval.unavailable']))
+  expect(answer).toBeEnabled()
+  expect(answer).toHaveValue('Appendix')
+  await user.click(card.getByRole('button', { name: en['agent.askUserQuestion.close'] }))
+  expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', {
+    approvalId: 'preview',
+    approved: false
+  })
+  expect(send).not.toHaveBeenCalledWith('ai.personal_assistant.submit', expect.anything())
 })
 
 it('identifies the worker awaiting shell permission and submits its decision from the Personal Assistant', async () => {

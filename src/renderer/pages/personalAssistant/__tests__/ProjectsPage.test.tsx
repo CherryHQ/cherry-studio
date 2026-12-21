@@ -1,5 +1,5 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
 import en from '@renderer/i18n/locales/en-us.json'
@@ -7,7 +7,7 @@ import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/servic
 import { toast } from '@renderer/services/toast'
 import type { DataResponse } from '@shared/data/api/types'
 
-import { commandRequest, dataReply, emitDataChange } from './personalAssistantTransport'
+import { commandReply, commandRequest, dataReply, emitDataChange } from './personalAssistantTransport'
 import { alpha, alphaWork, beta, broken, startProjects } from './projectsTestFixture'
 
 vi.unmock('@cherrystudio/ui')
@@ -64,6 +64,97 @@ it('only opens fixed project conversations explicitly and drops a late response 
   expect(commandRequest).toHaveBeenCalledWith('ai.personal_assistant.approvals.list', {
     coordinatorWorkspaceId: beta.workspaceId
   })
+})
+
+it('keeps the project editor active and sends only the chosen worker’s answer across updates', async () => {
+  let notify!: () => void
+  using events = vi.spyOn(window.api.ipcApi, 'on')
+  events.mockImplementation((name, callback) => {
+    if (name === 'ai.personal_assistant.approvals.changed') notify = () => callback(undefined)
+    return () => {}
+  })
+  const coordinatorWorkspaceId = beta.workspaceId
+  const page = await startProjects(`/app/projects?workspaceId=${coordinatorWorkspaceId}&view=conversation`)
+  await page.type('Independent message')
+  const editor = screen.getByRole('textbox', { name: en['personal_assistant.input.placeholder'] })
+  const selection = window.getSelection()!
+  selection.selectAllChildren(editor)
+  expect(selection.toString()).toBe('Independent message')
+  const question = (approvalId: string, createdAt: number) => ({
+    approvalId,
+    createdAt,
+    source: { workTitle: approvalId, agentName: 'Writer' },
+    preview: {
+      kind: 'question',
+      questions: [
+        {
+          question: 'Format?',
+          header: 'Format',
+          multiSelect: false,
+          options: [
+            { label: 'PDF', description: 'For print' },
+            { label: 'HTML', description: 'For web' }
+          ]
+        }
+      ]
+    }
+  })
+  const first = question('Report', 10)
+  const second = question('Appendix', 20)
+  let requests = [first]
+  commandRequest.mockImplementation(async (route) => {
+    if (route === 'ai.personal_assistant.approvals.list') return commandReply(requests)
+    if (route === 'ai.personal_assistant.submit') return commandReply({ mode: 'accepted' })
+    if (route === 'ai.personal_assistant.approvals.respond') {
+      requests = [first]
+      return commandReply({ ok: true })
+    }
+    throw new Error('Unexpected command ' + route)
+  })
+  act(notify)
+  const reportCard = await screen.findByRole('region', { name: en['agent.askUserQuestion.title'] })
+  const log = screen.getByRole('log')
+  expect(log).toContainElement(reportCard)
+  const report = within(reportCard)
+  expect(report.getByText('Report')).toBeVisible()
+  expect(editor).toHaveFocus()
+  expect(selection.toString()).toBe('Independent message')
+  await page.user.keyboard('{Enter}')
+  await waitFor(() =>
+    expect(page.sends()).toEqual([
+      { coordinatorWorkspaceId, userMessageParts: [{ type: 'text', text: 'Independent message' }] }
+    ])
+  )
+
+  await page.user.type(report.getByRole('textbox'), 'Spreadsheet')
+  await page.user.click(report.getByRole('button', { expanded: true }))
+  await page.type('Continue writing')
+  fireEvent.compositionStart(editor)
+  requests = [second, first]
+  act(notify)
+  expect(log).toContainElement(await screen.findByText('Appendix'))
+  expect(editor).toHaveFocus()
+  fireEvent.keyDown(editor, { key: 'Enter', isComposing: true })
+  fireEvent.compositionEnd(editor)
+  expect(editor).toHaveTextContent('Continue writing')
+  expect(report.getByRole('button', { expanded: false })).toBeVisible()
+  const answer = screen.getByRole('textbox', { name: en['agent.askUserQuestion.customPlaceholder'] })
+  expect(answer).toHaveValue('')
+  await page.user.type(answer, 'Landscape')
+  await page.user.click(screen.getByRole('button', { name: /PDF/ }))
+  expect(commandRequest).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', {
+    approvalId: 'Appendix',
+    coordinatorWorkspaceId,
+    approved: true,
+    updatedInput: expect.objectContaining({
+      answers: { 'Format?': 'PDF' },
+      annotations: { 'Format?': { notes: 'Landscape' } }
+    })
+  })
+  await waitFor(() => expect(screen.queryByText('Appendix')).not.toBeInTheDocument())
+  await page.user.click(report.getByRole('button', { expanded: false }))
+  expect(report.getByRole('textbox')).toHaveValue('Spreadsheet')
+  expect(page.sends()).toHaveLength(1)
 })
 
 it('shows a repair state for a damaged binding without ensure or a composer', async () => {

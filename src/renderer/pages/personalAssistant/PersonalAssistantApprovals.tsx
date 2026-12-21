@@ -1,5 +1,5 @@
-import { ShieldCheck } from 'lucide-react'
-import { type ComponentProps, useState } from 'react'
+import { ChevronDown, MessageCircleQuestionMark, ShieldCheck } from 'lucide-react'
+import { type ComponentProps, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 import useSWRImmutable from 'swr/immutable'
@@ -9,6 +9,8 @@ import { Button } from '@cherrystudio/ui'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'
+import { AskUserQuestionForm } from '@renderer/components/composer/variants/AskUserQuestionComposer'
+import { clearAskUserQuestionDraftCache } from '@renderer/components/composer/variants/askUserQuestionDraftCache'
 import {
   PermissionPreview,
   PermissionRiskSummary,
@@ -17,6 +19,7 @@ import {
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
+import { type AskUserQuestionResponse, AskUserQuestionResponseSchema } from '@shared/ai/nativeInteraction'
 import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { PersonalAssistantApproval, PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
@@ -40,7 +43,7 @@ const workScopeKeys = {
 } as const
 
 type PreviewProps = {
-  preview: PersonalAssistantApprovalPreview
+  preview: Exclude<PersonalAssistantApprovalPreview, { kind: 'question' }>
   toolCall: ToolCallView | null
   configPreview: ComponentProps<typeof PermissionPreview>['configPreview']
   onPreviewWork: (workRef: string) => void
@@ -133,18 +136,21 @@ function Preview({ preview, toolCall, configPreview, onPreviewWork }: PreviewPro
   )
 }
 
-function ApprovalCard({
-  approval,
-  pending,
+function PermissionDecision({
+  approvalId,
+  preview,
   respond,
   onPreviewWork
-}: Pick<PreviewProps, 'onPreviewWork'> & {
-  approval: PersonalAssistantApproval
-  pending: boolean
-  respond: (approvalId: string, approved: boolean) => Promise<void>
+}: Pick<PreviewProps, 'preview' | 'onPreviewWork'> & {
+  approvalId: string
+  respond: (approved: boolean) => Promise<boolean>
 }) {
   const { t } = useTranslation()
-  const { approvalId, preview, source } = approval
+  const [pending, setPending] = useState(false)
+  const decide = async (approved: boolean) => {
+    setPending(true)
+    if (!(await respond(approved))) setPending(false)
+  }
   const canonical = preview.kind === 'tool' ? z.json().safeParse(preview.canonicalTool) : undefined
   const toolCall =
     preview.kind === 'tool' && canonical?.success
@@ -166,22 +172,7 @@ function ApprovalCard({
   )
   const cannotApprove = pending || Boolean(configKind && (!toolCall || configPreviewError || !configPreview?.ok))
   return (
-    <section
-      data-ui="personal-assistant.approval"
-      className="rounded-xl border border-border-strong bg-card px-4 py-3 text-sm"
-      aria-label={t('personal_assistant.approval.title')}>
-      <h3 className="mb-2 flex items-center gap-2 font-medium">
-        <ShieldCheck aria-hidden size={16} className="text-muted-foreground" />
-        {t('personal_assistant.approval.title')}
-      </h3>
-      {source ? (
-        <p className="mb-1.5 flex flex-wrap items-baseline gap-x-1.5 break-all text-xs text-muted-foreground">
-          <span>{t('agent.toolPermission.source')}</span>
-          <span className="text-foreground">{source.agentName}</span>
-          <span aria-hidden="true">·</span>
-          <span>{source.workTitle}</span>
-        </p>
-      ) : null}
+    <>
       <div className="max-h-40 space-y-1.5 overflow-auto p-0.5">
         <Preview
           preview={preview}
@@ -191,25 +182,105 @@ function ApprovalCard({
         />
       </div>
       <div className="mt-3 flex justify-end gap-2">
-        <Button variant="outline" disabled={pending} onClick={() => void respond(approvalId, false)}>
+        <Button variant="outline" disabled={pending} onClick={() => void decide(false)}>
           {t('agent.toolPermission.button.deny')}
         </Button>
         {preview.kind !== 'preview-unavailable' ? (
-          <Button disabled={cannotApprove} onClick={() => void respond(approvalId, true)}>
+          <Button disabled={cannotApprove} onClick={() => void decide(true)}>
             {t('personal_assistant.approval.accept')}
           </Button>
         ) : null}
       </div>
+    </>
+  )
+}
+
+export function ApprovalCard({
+  approval,
+  position,
+  respond,
+  onPreviewWork
+}: Pick<PreviewProps, 'onPreviewWork'> & {
+  approval: PersonalAssistantApproval
+  position?: string
+  respond: (approved: boolean, updatedInput?: AskUserQuestionResponse) => Promise<boolean>
+}) {
+  const { t } = useTranslation()
+  const { approvalId, preview, source } = approval
+  const [expanded, setExpanded] = useState(true)
+  const panelId = useId()
+  const question = preview.kind === 'question'
+  const title = question ? t('agent.askUserQuestion.title') : t('personal_assistant.approval.title')
+  const Icon = question ? MessageCircleQuestionMark : ShieldCheck
+  const content = (
+    <>
+      <h3>
+        <Button
+          type="button"
+          variant="ghost"
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          className="h-auto w-full gap-2 whitespace-normal px-1 py-1.5 text-left"
+          onClick={() => setExpanded(!expanded)}>
+          <Icon aria-hidden />
+          <span className="min-w-0 flex-1">{title}</span>
+          {position ? (
+            <span
+              className="shrink-0 whitespace-nowrap text-xs font-normal text-muted-foreground tabular-nums"
+              dir="ltr">
+              {position}
+            </span>
+          ) : null}
+          <ChevronDown aria-hidden className={expanded ? undefined : '-rotate-90'} />
+        </Button>
+      </h3>
+      {source ? (
+        <p className="flex flex-wrap items-baseline gap-x-1.5 break-all px-1 text-xs text-muted-foreground">
+          <span>{t('agent.toolPermission.source')}</span>
+          <span className="text-foreground">{source.agentName}</span>
+          <span aria-hidden="true">·</span>
+          <span>{source.workTitle}</span>
+        </p>
+      ) : null}
+      <div id={panelId} hidden={!expanded} className="mt-2">
+        {question ? (
+          <AskUserQuestionForm
+            embedded
+            request={{ approvalId, input: { questions: preview.questions } }}
+            onRespond={async ({ approved, updatedInput }) => {
+              const delivered = await respond(
+                approved,
+                approved ? AskUserQuestionResponseSchema.parse(updatedInput) : undefined
+              )
+              if (delivered) clearAskUserQuestionDraftCache(approvalId)
+              return delivered
+            }}
+          />
+        ) : (
+          <PermissionDecision
+            approvalId={approvalId}
+            preview={preview}
+            onPreviewWork={onPreviewWork}
+            respond={respond}
+          />
+        )}
+      </div>
+    </>
+  )
+  const className = 'min-w-0 shrink-0 rounded-xl border border-border-strong bg-card px-3 py-2.5 text-sm'
+  return question ? (
+    <section data-ui="personal-assistant.question" className={className} aria-label={title}>
+      {content}
+    </section>
+  ) : (
+    <section data-ui="personal-assistant.approval" className={className} aria-label={title}>
+      {content}
     </section>
   )
 }
 
-export function PersonalAssistantApprovals({
-  onPreviewWork,
-  coordinatorWorkspaceId
-}: Pick<PreviewProps, 'onPreviewWork'> & { coordinatorWorkspaceId?: string }) {
+export function usePersonalAssistantApprovals(coordinatorWorkspaceId?: string) {
   const { t } = useTranslation()
-  const [pending, setPending] = useState<string>()
   const { data, error, mutate } = useSWR(
     coordinatorWorkspaceId === undefined
       ? 'ai.personal_assistant.approvals.list'
@@ -222,44 +293,25 @@ export function PersonalAssistantApprovals({
     { dedupingInterval: 0, keepPreviousData: false }
   )
   useIpcOn('ai.personal_assistant.approvals.changed', () => void mutate())
-  const respond = async (approvalId: string, approved: boolean) => {
-    setPending(approvalId)
+  const respond = async (approvalId: string, approved: boolean, updatedInput?: AskUserQuestionResponse) => {
     try {
       const result = await ipcApi.request('ai.personal_assistant.approvals.respond', {
         approvalId,
         approved,
+        ...(updatedInput && { updatedInput }),
         ...(coordinatorWorkspaceId !== undefined && { coordinatorWorkspaceId })
       })
-      if (!result.ok || (approved && result.approved === false))
+      if (!result.ok || (approved && result.approved === false)) {
         toast.error(t('personal_assistant.approval.unavailable'))
+        return false
+      }
+      return true
     } catch {
       toast.error(t('agent.toolPermission.error.sendFailed'))
+      return false
     } finally {
-      setPending(undefined)
       void mutate()
     }
   }
-  if (error)
-    return (
-      <div role="alert" className="flex items-center gap-2 text-sm text-muted-foreground">
-        {t('personal_assistant.approval.load_error')}
-        <Button size="sm" variant="ghost" onClick={() => void mutate()}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    )
-  if (!data?.length) return null
-  return (
-    <div className="mx-auto mb-3 flex max-h-[40vh] w-full max-w-3xl flex-col gap-2 overflow-y-auto p-1">
-      {data.map((approval) => (
-        <ApprovalCard
-          key={approval.approvalId}
-          approval={approval}
-          pending={!!pending}
-          respond={respond}
-          onPreviewWork={onPreviewWork}
-        />
-      ))}
-    </div>
-  )
+  return { pending: error ? undefined : data, error, retry: mutate, respond }
 }

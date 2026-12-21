@@ -58,8 +58,9 @@ The global and project coordinator roots omit `AskUserQuestion` from
 their tool sets. A coordinator can clarify a direct request with
 `send_to_user` or an available `render_ui` view and end the turn. The reply
 arrives as a new input. An assigned project reports the blocker through
-`reply`. Ordinary sessions keep their existing question flow. Worker
-tool approvals still go to the original user entry.
+`reply`. Ordinary sessions keep their existing question flow. A worker's
+`AskUserQuestion` and tool approvals go to the original user entry.
+Answering a worker does not start a coordinator turn or add a reminder.
 
 Each user message has an `input_id`. A card selection adds the stable
 `work_id` and its observed `revision`. A project selection adds the

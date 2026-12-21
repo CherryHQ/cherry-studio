@@ -102,11 +102,16 @@ conversation before resending.
 
 `ai.personal_assistant.approvals.changed` carries no arguments. Windows
 read pending previews through `ai.personal_assistant.approvals.list` and
-respond through `ai.personal_assistant.approvals.respond`. For worker tools,
-the list includes the work title and agent name at the originating PA
-entry. Main routes the decision to the worker's original live tool call
-even if the coordinator is idle. The ordinary session receiving the work cannot submit the
-decision through `ai.tool.respond_approval`. See [Tool approval](./tool-approval.md#personal-assistant-approvals).
+respond through `ai.personal_assistant.approvals.respond`. Each live request
+keeps the `createdAt` timestamp Main assigned on registration so a refresh
+preserves its position in the conversation. The originating
+PA entry receives the worker's name and work title. For a `question`
+preview, submit `approved: true` with `updatedInput.answers` and optional
+`updatedInput.annotations`, or decline with `approved: false` and no input.
+Permission decisions reject `updatedInput`. Main checks the live request and
+returns the response to that worker even if the coordinator is idle.
+The ordinary session cannot respond through `ai.tool.respond_approval`.
+See [Tool approval](./tool-approval.md#personal-assistant-approvals).
 
 ## Tool result reads
 

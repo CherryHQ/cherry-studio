@@ -446,18 +446,44 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     return toolApprovalRegistry.listCoordinatorApprovalIds(sessionId).flatMap((approvalId) => {
       const pending = currentPersonalAssistantApproval(approvalId, sessionId)
       return pending
-        ? [{ approvalId, preview: pending.preview, ...(pending.worker && { source: pending.worker.source }) }]
+        ? [
+            {
+              approvalId,
+              createdAt: pending.createdAt,
+              preview: pending.preview,
+              ...(pending.worker && { source: pending.worker.source })
+            }
+          ]
         : []
     })
   },
   'ai.personal_assistant.approvals.respond': async (
-    { approvalId, approved, reason, coordinatorWorkspaceId },
+    { approvalId, approved, reason, updatedInput, coordinatorWorkspaceId },
     { senderId }
   ) => {
     requirePersonalAssistantSender(senderId)
     const sessionId = personalAssistantApprovalSession(coordinatorWorkspaceId)
     const pending = sessionId && currentPersonalAssistantApproval(approvalId, sessionId)
-    if (!pending || (approved && !pending.canApprove())) return { ok: false, reason: 'rejected' }
+    if (!pending) return { ok: false, reason: 'rejected' }
+    if (pending.preview.kind === 'question') {
+      if (approved !== !!updatedInput) return { ok: false, reason: 'rejected' }
+      if (updatedInput) {
+        const { answers, annotations } = updatedInput
+        const questions = new Set(pending.preview.questions.map((item) => item.question))
+        if (
+          !Object.values(answers).some((answer) => answer.trim()) ||
+          Object.keys(answers).some((key) => !questions.has(key)) ||
+          Object.keys(annotations ?? {}).some((key) => !Object.hasOwn(answers, key))
+        )
+          return { ok: false, reason: 'rejected' }
+      }
+      const answered = toolApprovalRegistry.dispatchWorkerQuestion(
+        approvalId,
+        updatedInput ? { approved: true, updatedInput } : { approved: false, reason, reasonSource: 'user' }
+      )
+      return answered ? { ok: true } : { ok: false, reason: 'rejected' }
+    }
+    if (updatedInput || (approved && !pending.canApprove())) return { ok: false, reason: 'rejected' }
     return application.get('AgentSessionRuntimeService').respondToolApproval(approvalId, { approved, reason })
   },
   'ai.stream.open': async (request, { senderId }) => {

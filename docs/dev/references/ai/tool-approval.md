@@ -350,9 +350,22 @@ the original tool call for both approval and denial. It verifies the
 current turn, delivery, target access and project chain again before accepting
 the decision. Stopping the turn, cancelling the work or pausing the project
 withdraws affected requests. A second click cannot repeat the action.
-The PA route handles tool decisions only. Unsupported shell previews
-and agent configuration changes that require a separate review cannot
+Unsupported shell previews and agent configuration changes that require a separate review cannot
 be authorized through a generic worker preview.
+
+A Pi worker's root `AskUserQuestion` uses the same live route. Its answer
+resumes only that question. It grants no tool permission. Native subagents
+and unattended schedules gain no question responder. Closing a question
+declines it. Collapsing a card leaves the request pending.
+
+Each pending question or approval appears in the PA conversation at its
+registration time. Cards scroll with the conversation as new messages
+arrive below them. Each card starts expanded, keeps its own expansion
+state and disappears when resolved or withdrawn. New cards leave keyboard
+focus where it is. The composer
+continues to send messages to the coordinator. Windows re-read live
+requests on opening. Pi Durable can register a fresh request after restart.
+The usual stream idle timeout still applies. Expired calls stay closed.
 
 In a live interactive root with a responder, Pi can read a managed plan's
 status using the [native status tool](./agent-session-runtime.md#personal-assistant-managed-plans).
@@ -376,8 +389,7 @@ direct caller.
 
 The local publication tool `send_to_user` cannot address an external
 recipient. It does not satisfy a separate tool's approval requirement.
-The Personal Assistant composer remains available while approval is
-pending. An explicit question can be published through the conversation.
+Coordinators ask their own questions in the conversation.
 
 ## Pi Durable headless tool approval
 
@@ -385,7 +397,7 @@ Ordinary scheduled tasks (including Heartbeat) and ordinary validated
 cross-session deliveries grant `autoApproveHeadlessTools` for their active
 headless turn. Managed Personal Assistant work and its completion receipts
 do not acquire that grant. Only a live worker on a user-initiated PA request
-can route a tool decision to the owning conversation. Scheduled work and its
+can route a tool decision or question to the owning conversation. Scheduled work and its
 descendants have no such responder. With the unattended grant, Pi can run native file
 tools within their allowed roots without a card. The same applies to mounted
 external MCP tools with Auto Approve enabled. Tools in `disabledAutoApproveTools`
