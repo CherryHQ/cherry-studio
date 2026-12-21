@@ -1,4 +1,3 @@
-import type { VoiceVendorId } from '@cherrystudio/voice-runtime/contracts'
 import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
@@ -13,14 +12,9 @@ export interface RealtimeMicPrimer {
 export interface ActiveRealtimeVoiceCall {
   readonly id: string
   readonly topicId: string
-  readonly agentName?: string
   readonly modelName: string
-  readonly providerName: string
-  readonly vendorId: VoiceVendorId
   readonly options: RealtimeVoiceOptions
   readonly controller: RealtimeVoiceController
-  readonly startedAt: number
-  readonly connectedAt?: number
   readonly sessionVisible: boolean
   readonly primer?: RealtimeMicPrimer
   readonly startError?: VoiceErrorReason
@@ -29,14 +23,11 @@ export interface ActiveRealtimeVoiceCall {
 
 export interface OpenRealtimeVoiceCallInput {
   readonly topicId: string
-  readonly agentName?: string
   readonly modelName: string
-  readonly providerName: string
-  readonly vendorId: VoiceVendorId
   readonly options: RealtimeVoiceOptions
 }
 
-export function isMediaPermissionDeniedError(error: unknown): boolean {
+function isMediaPermissionDeniedError(error: unknown): boolean {
   if (
     error instanceof DOMException &&
     ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error.name)
@@ -77,7 +68,6 @@ export class RealtimeVoiceService {
   private readonly listeners = new Set<() => void>()
   private readonly sessionVisibleCounts = new Map<string, number>()
   private readonly sessionReturnHandlers = new Map<string, Set<() => void>>()
-  private readonly failedArchiveSessions = new Set<string>()
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -106,7 +96,6 @@ export class RealtimeVoiceService {
   }
 
   private notifyPersistFailed(sessionId?: string): void {
-    if (sessionId) this.failedArchiveSessions.add(sessionId)
     toast.error({
       title: i18n.t('voice.realtime.end_failed'),
       ...(sessionId && {
@@ -125,7 +114,6 @@ export class RealtimeVoiceService {
         this.notifyPersistFailed(sessionId)
         return false
       }
-      this.failedArchiveSessions.delete(sessionId)
       toast.success(i18n.t('common.success'))
       return true
     } catch {
@@ -154,13 +142,9 @@ export class RealtimeVoiceService {
     const call: ActiveRealtimeVoiceCall = {
       id: crypto.randomUUID(),
       topicId: input.topicId,
-      agentName: input.agentName,
       modelName: input.modelName,
-      providerName: input.providerName,
-      vendorId: input.vendorId,
       options: input.options,
       controller: controllerFactory(),
-      startedAt: Date.now(),
       sessionVisible: false,
       busy: true
     }
@@ -255,7 +239,6 @@ export class RealtimeVoiceService {
     this.pendingOpenTopicId = undefined
     this.sessionVisibleCounts.clear()
     this.sessionReturnHandlers.clear()
-    this.failedArchiveSessions.clear()
     this.listeners.clear()
   }
 
@@ -285,7 +268,7 @@ export class RealtimeVoiceService {
         })
         return
       }
-      if (!this.patch(callId, { primer: undefined, startedAt: Date.now(), connectedAt: undefined })) return
+      if (!this.patch(callId, { primer: undefined })) return
       await target.controller.start(target.options)
       if (this.active?.id !== callId) {
         // Release microphone and Main lease if another call replaced or ended this one mid-start.
@@ -304,7 +287,7 @@ export class RealtimeVoiceService {
       }
       this.unsubscribeController = target.controller.subscribe(onChange)
       onChange()
-      this.patch(callId, { busy: false, connectedAt: Date.now() })
+      this.patch(callId, { busy: false })
     } catch (error) {
       if (this.active?.id !== callId) return
       if (isMediaPermissionDeniedError(error)) {

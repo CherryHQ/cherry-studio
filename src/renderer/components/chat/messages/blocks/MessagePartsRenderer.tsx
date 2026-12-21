@@ -22,11 +22,7 @@ import type { ChatTokenView } from '@renderer/components/composer/chatTokenView'
 import type { ReadOnlyComposerFileTokenPreview } from '@renderer/components/composer/tokenView'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { StreamStartContext } from '@renderer/components/StreamText'
-import {
-  isValidVoiceTranscript,
-  VoiceSessionMarker,
-  VoiceTranscriptCard
-} from '@renderer/components/voice/VoiceTranscriptCard'
+import { VoiceSessionMarker } from '@renderer/components/voice/VoiceSessionMarker'
 import { ProjectionLayoutContext } from '@renderer/hooks/agent/ProjectionReaderProvider'
 import { ProjectionPartContext, useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
 import { messageProjectionService } from '@renderer/services/aiTransport'
@@ -945,12 +941,6 @@ function renderPart(
 
     case 'text': {
       const cherryMeta = getCherryMeta(part)
-      const transcript = cherryMeta?.voiceTranscript
-      if (transcript && isValidVoiceTranscript(part.text, transcript)) {
-        return (
-          <VoiceTranscriptCard key={partId} text={part.text} transcript={transcript} createdAt={message.createdAt} />
-        )
-      }
       const references = cherryMeta?.references as ContentReference[] | undefined
       let converted = references ? referenceCitationsCache.get(references) : undefined
       if (references && !converted) {

@@ -20,7 +20,6 @@ export function voiceVisualMode(phase: VoiceRealtimePhase, muted: boolean): Voic
 
 export interface VoiceEnvelopeState {
   level: number
-  peak: number
   time: number
 }
 
@@ -34,18 +33,7 @@ export function advanceVoiceEnvelope(
   // Fast attack catches the start of speech; smooth release settles calmly back to baseline.
   const tau = target > state.level ? 0.05 : 0.2
   const level = target + (state.level - target) * Math.exp(-dt / tau)
-  const peak = level + Math.max(0, state.peak - level) * Math.exp(-dt / 0.45)
-  return { level, peak, time: (state.time + dt) % 1200 }
-}
-
-export function sampleAnalyserLevel(analyser: AnalyserNode, buffer: Uint8Array<ArrayBuffer>): number {
-  analyser.getByteTimeDomainData(buffer)
-  let sumSquares = 0
-  for (const sample of buffer) sumSquares += ((sample - 128) / 128) ** 2
-  const rms = Math.sqrt(sumSquares / buffer.length)
-  if (!rms) return 0
-  // Map the useful speech range (-50 to -6 dB) onto the normalized 0..1 envelope.
-  return Math.max(0, Math.min(1, (20 * Math.log10(rms) + 50) / 44))
+  return { level, time: (state.time + dt) % 1200 }
 }
 
 const NOISE_FLOOR = 0.045

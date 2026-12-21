@@ -191,8 +191,6 @@ function FloatingVoicePillContent({ call }: { call: ActiveRealtimeVoiceCall }) {
             size="sm"
             phase={phase === 'idle' ? (call.startError ? 'error' : 'connecting') : phase}
             muted={muted}
-            inputAnalyser={snapshot.inputAnalyser}
-            outputAnalyser={snapshot.outputAnalyser}
             getInputLevel={snapshot.getInputLevel}
             getOutputLevel={snapshot.getOutputLevel}
           />

@@ -1,13 +1,8 @@
 import { getToolName, isToolUIPart } from 'ai'
 
-import { isValidVoiceTranscript } from '@renderer/components/voice/VoiceTranscriptCard'
 import type { LocalAgentPlan } from '@shared/ai/localAgent'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import {
-  isStaticHiddenPart,
-  isTimelineMarkerPart as isSharedTimelineMarkerPart,
-  readCherryMeta
-} from '@shared/data/types/uiParts'
+import { isStaticHiddenPart, isTimelineMarkerPart } from '@shared/data/types/uiParts'
 
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
 import { projectToolCall } from '../tools/model/projectToolCall'
@@ -50,15 +45,7 @@ export function isVisibleAgentPlan(plan: LocalAgentPlan | undefined): boolean {
   return Boolean(plan.markdown?.content.trim())
 }
 
-export function isVoiceTranscriptTextPart(part: CherryMessagePart): boolean {
-  if (part.type !== 'text') return false
-  const transcript = readCherryMeta(part)?.voiceTranscript
-  return Boolean(transcript && isValidVoiceTranscript(part.text, transcript))
-}
-
-export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
-  return isSharedTimelineMarkerPart(part) || isVoiceTranscriptTextPart(part)
-}
+export { isTimelineMarkerPart }
 
 export function isHiddenPart(part: CherryMessagePart): boolean {
   const meta = 'providerMetadata' in part ? part.providerMetadata : undefined

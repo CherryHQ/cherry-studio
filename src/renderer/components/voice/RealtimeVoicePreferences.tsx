@@ -14,12 +14,10 @@ const FOLLOW_INTERFACE = '__interface__'
 export function RealtimeVoicePreferences({
   vendorId,
   modelId,
-  compact = false,
   savePreference
 }: {
   vendorId?: VoiceVendorId
   modelId?: string
-  compact?: boolean
   savePreference: (write: () => Promise<void>) => void
 }) {
   const { t, i18n } = useTranslation()
@@ -37,19 +35,14 @@ export function RealtimeVoicePreferences({
   const follow = t('settings.voice.language.follow_interface', { language: names.of(new Intl.Locale(locale).language) })
   const languageLabel = t('settings.voice.realtime.language')
   const sensitivityLabel = t('settings.voice.realtime.vad_sensitivity')
-  const rowClass = compact ? 'grid min-w-0 gap-1.5 justify-stretch' : 'scroll-mt-6 gap-3'
-  const trigger = {
-    size: 'sm',
-    variant: compact ? 'default' : 'ghost',
-    className: compact ? 'w-full min-w-0' : settingsControlClasses.select
-  } as const
+  const trigger = { size: 'sm', variant: 'ghost', className: settingsControlClasses.select } as const
 
   return (
     <>
       {capabilities.supportsLanguage && (
         <>
-          {!compact && <SettingDivider />}
-          <SettingRow className={rowClass}>
+          <SettingDivider />
+          <SettingRow className="scroll-mt-6 gap-3">
             <SettingRowTitle>{languageLabel}</SettingRowTitle>
             <Select
               value={language || FOLLOW_INTERFACE}
@@ -75,8 +68,8 @@ export function RealtimeVoicePreferences({
       )}
       {capabilities.supportsVadEagerness && (
         <>
-          {!compact && <SettingDivider />}
-          <SettingRow className={rowClass}>
+          <SettingDivider />
+          <SettingRow className="scroll-mt-6 gap-3">
             <SettingRowTitle>{sensitivityLabel}</SettingRowTitle>
             <Select
               value={sensitivity}
@@ -97,8 +90,8 @@ export function RealtimeVoicePreferences({
       )}
       {capabilities.supportsNoiseReduction && (
         <>
-          {!compact && <SettingDivider />}
-          <SettingRow className={rowClass}>
+          <SettingDivider />
+          <SettingRow className="scroll-mt-6 gap-3">
             <SettingRowTitle>{t('settings.voice.realtime.noise_reduction')}</SettingRowTitle>
             <Select
               value={noiseReduction}
@@ -116,7 +109,6 @@ export function RealtimeVoicePreferences({
           </SettingRow>
         </>
       )}
-      {compact && <p className="text-xs text-muted-foreground">{t('settings.voice.realtime.next_call')}</p>}
     </>
   )
 }

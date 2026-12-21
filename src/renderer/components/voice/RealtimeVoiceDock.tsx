@@ -9,13 +9,7 @@ import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useCurrentTabId, useIsActiveTab, useOptionalTabsContext } from '@renderer/hooks/tab'
 import { useRealtimeMuteShortcut } from '@renderer/hooks/useRealtimeVoice'
-import {
-  type ActiveRealtimeVoiceCall,
-  isMediaPermissionDeniedError,
-  type RealtimeMicPrimer,
-  realtimeVoiceService,
-  voiceService
-} from '@renderer/services/voice'
+import { type ActiveRealtimeVoiceCall, realtimeVoiceService, voiceService } from '@renderer/services/voice'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
 import { RealtimeVoiceOrb } from './RealtimeVoiceVisualizer'
@@ -72,11 +66,10 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
   const isActiveTab = useIsActiveTab()
   const inlineVisible = tabs && currentTabId ? isActiveTab : true
 
-  const { controller, busy } = call
+  const { controller, busy, primer } = call
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const { phase, muted } = snapshot
 
-  const [micPrimer, setMicPrimer] = useState<RealtimeMicPrimer>()
   const [actionFailed, setActionFailed] = useState(false)
 
   useEffect(() => {
@@ -87,29 +80,16 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
   const active = phase === 'listening' || phase === 'speaking' || phase === 'thinking' || phase === 'interrupted'
   const canInterrupt = phase === 'speaking' || phase === 'thinking'
   const running = active || phase === 'connecting' || phase === 'reconnecting'
-  const primer = micPrimer ?? call.primer
 
   // Enable mute shortcut whenever the call is running (including connecting/reconnecting).
   useRealtimeMuteShortcut(controller, running, muted)
 
-  async function perform(operation: () => Promise<unknown>, checkMicrophonePermission = false) {
+  async function perform(operation: () => Promise<unknown>) {
     setActionFailed(false)
     try {
       await operation()
-      return true
-    } catch (error) {
-      if (checkMicrophonePermission && isMediaPermissionDeniedError(error)) setMicPrimer({ denied: true })
-      else setActionFailed(true)
-      return false
-    }
-  }
-
-  function continuePrimer(activePrimer: RealtimeMicPrimer) {
-    if (activePrimer.denied) {
-      setMicPrimer(undefined)
-      void realtimeVoiceService.retryMicStart(call.id)
-    } else {
-      void realtimeVoiceService.continueMicPrimer(call.id)
+    } catch {
+      setActionFailed(true)
     }
   }
 
@@ -160,7 +140,11 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
                     size="sm"
                     variant={primer.denied ? 'ghost' : 'outline'}
                     disabled={busy}
-                    onClick={() => continuePrimer(primer)}>
+                    onClick={() =>
+                      void (primer.denied
+                        ? realtimeVoiceService.retryMicStart(call.id)
+                        : realtimeVoiceService.continueMicPrimer(call.id))
+                    }>
                     {t(primer.denied ? 'common.retry' : 'voice.realtime.permission.continue')}
                   </Button>
                 </div>
@@ -187,9 +171,7 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
                   </Button>
                 )
               }
-              message={t(
-                errorReason && !primer ? realtimeErrorKey(errorReason) : 'settings.voice.status.operation_failed'
-              )}
+              message={t(errorReason ? realtimeErrorKey(errorReason) : 'settings.voice.status.operation_failed')}
             />
           </motion.div>
         ) : (
@@ -213,8 +195,6 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
                 <RealtimeVoiceOrb
                   phase={displayPhase === 'ready' ? 'idle' : displayPhase}
                   muted={muted}
-                  inputAnalyser={snapshot.inputAnalyser}
-                  outputAnalyser={snapshot.outputAnalyser}
                   getInputLevel={snapshot.getInputLevel}
                   getOutputLevel={snapshot.getOutputLevel}
                 />

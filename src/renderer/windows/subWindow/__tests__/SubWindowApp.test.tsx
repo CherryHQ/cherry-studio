@@ -132,10 +132,8 @@ describe('SubWindowApp', () => {
     await i18n.changeLanguage('en-US')
     const snapshot = {
       phase: 'listening' as const,
-      supportsWork: false,
       muted: false,
       outputMuted: false,
-      outputDeviceId: null,
       turns: [],
       userTranscript: '',
       assistantTranscript: ''
@@ -156,10 +154,7 @@ describe('SubWindowApp', () => {
     await realtimeVoiceService.openCall(
       {
         topicId: 'agent-session:detached-1',
-        agentName: 'Detached Agent',
         modelName: 'GPT Realtime',
-        vendorId: 'openai',
-        providerName: 'OpenAI',
         options: { topicId: 'agent-session:detached-1', modelId: 'openai::gpt-realtime' }
       },
       () => controller as never

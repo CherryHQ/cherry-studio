@@ -9,7 +9,6 @@ import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { useActiveRealtimeVoice } from '@renderer/hooks/useRealtimeVoice'
 import { type ActiveRealtimeVoiceCall, realtimeVoiceService } from '@renderer/services/voice'
-import { getProviderDisplayName } from '@renderer/utils/naming'
 import { isMac } from '@renderer/utils/platform'
 import { resolveCloudVoiceVendor, supportsCloudRealtime } from '@shared/ai/voice'
 import { MODEL_CAPABILITY } from '@shared/data/types/model'
@@ -97,11 +96,9 @@ function ActiveRealtimeInlineControls({
 
 export function ComposerRealtimeButton({
   topicId,
-  agentName,
   showInlineEndButton
 }: {
   topicId: string
-  agentName?: string
   showInlineEndButton?: boolean
 }) {
   const { t, i18n } = useTranslation()
@@ -135,10 +132,7 @@ export function ComposerRealtimeButton({
   const handleClick = () => {
     void realtimeVoiceService.openCall({
       topicId,
-      agentName,
       modelName: model.name,
-      vendorId: resolveCloudVoiceVendor(provider),
-      providerName: getProviderDisplayName(provider),
       options: {
         topicId,
         modelId: model.id,

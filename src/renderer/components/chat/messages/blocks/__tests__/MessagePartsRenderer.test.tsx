@@ -134,11 +134,6 @@ vi.mock('react-i18next', () => {
       if (key === 'voice.realtime.call') return 'Voice call'
       if (key === 'voice.realtime.started_at') return `Started voice chat · ${params?.time ?? ''}`
       if (key === 'voice.realtime.stopped_at') return `Stopped voice chat · ${params?.duration ?? ''}`
-      if (key === 'voice.realtime.transcript_title') return 'Voice transcript'
-      if (key === 'voice.realtime.speaker.user') return 'You'
-      if (key === 'voice.realtime.speaker.assistant') return 'Assistant'
-      if (key === 'common.open') return 'Open'
-      if (key === 'voice.realtime.phase.interrupted') return 'Interrupted'
       if (key === 'message.processing') return 'Processing'
       if (key === 'agent_session_fork.continue_in_source') return 'Continue in the original chat'
       if (key === 'message.tools.processed') return 'Processed'
@@ -471,8 +466,7 @@ describe('MessagePartsRenderer', () => {
   })
 
   describe('leaf rendering', () => {
-    it('renders voice start dividers and stopped transcript cards that open the full transcript dialog', async () => {
-      const user = userEvent.setup()
+    it('renders voice start and stop dividers without dialog chrome', () => {
       const startedAt = new Date(2026, 11, 15, 17, 31).getTime()
       const { unmount } = renderParts([{ type: 'data-voice-session', data: { status: 'started', startedAt } }])
       expect(screen.getByRole('separator', { name: 'Started voice chat · 17:31' })).toBeVisible()
@@ -486,39 +480,12 @@ describe('MessagePartsRenderer', () => {
             status: 'stopped',
             startedAt,
             endedAt: startedAt + 122_000,
-            durationMs: 122_000,
-            summary: 'Reviewed the Voxlet engine for optimization.',
-            modelName: 'Gemini Live',
-            turns: [
-              { role: 'user', text: 'Hi 👋' },
-              { role: 'assistant', text: 'Hello', interrupted: true },
-              { role: 'user', text: 'Later' }
-            ]
+            durationMs: 122_000
           }
         }
       ])
       expect(screen.getByRole('separator', { name: 'Stopped voice chat · 2m 02s' })).toBeVisible()
-      expect(screen.getByText('Voice transcript')).toBeVisible()
-      expect(screen.getByText('17:31 · 2m 02s')).toBeVisible()
-      expect(screen.getByText('Reviewed the Voxlet engine for optimization.')).toBeVisible()
-      expect(screen.queryByText('Later')).not.toBeInTheDocument()
-
-      await user.click(screen.getByRole('button', { name: 'Open' }))
-      expect(await screen.findByText('Hi 👋')).toBeVisible()
-      expect(screen.getByText('Hello')).toBeVisible()
-      expect(screen.getByText('Later')).toBeVisible()
-      expect(screen.getByText('Interrupted')).toBeVisible()
-    })
-
-    it.each([
-      { text: '<details>Legacy call</details>', turns: undefined },
-      { text: 'Empty call', turns: [] },
-      { text: 'Out of bounds', turns: [{ role: 'user', start: 0, end: 42 }] },
-      { text: '👋 Hello', turns: [{ role: 'assistant', start: 1, end: 4 }] }
-    ])('keeps the original text for $text when there are no usable turns', ({ text, turns }) => {
-      const cherry = turns ? { voiceTranscript: { turns, durationMs: 5000 } } : {}
-      renderParts([{ type: 'text', text, providerMetadata: { cherry } }])
-      expect(screen.getByText(text)).toBeVisible()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
     })
 
     it('does not rerender unrelated message content when another message becomes active', () => {

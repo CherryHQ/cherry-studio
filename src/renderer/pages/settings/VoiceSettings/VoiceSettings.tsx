@@ -31,7 +31,7 @@ import {
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
-import { RealtimeVoicePreferences } from '@renderer/components/voice/RealtimeVoiceDevices'
+import { RealtimeVoicePreferences } from '@renderer/components/voice/RealtimeVoicePreferences'
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { useTheme } from '@renderer/hooks/useTheme'

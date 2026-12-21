@@ -14,17 +14,15 @@ import type * as VoiceServiceModule from '@renderer/services/voice/VoiceService'
 
 import { RealtimeVoiceDock } from '../RealtimeVoiceDock'
 import { RealtimeVoiceFloatingPill } from '../RealtimeVoiceFloatingPill'
-import { advanceVoiceEnvelope, gateVoiceEnergy, sampleAnalyserLevel } from '../voiceAudioEnvelope'
-import { formatCompactDuration, VoiceSessionMarker } from '../VoiceTranscriptCard'
+import { advanceVoiceEnvelope, gateVoiceEnergy } from '../voiceAudioEnvelope'
+import { formatCompactDuration, VoiceSessionMarker } from '../VoiceSessionMarker'
 
 vi.unmock('@cherrystudio/ui')
 
 const initial: RealtimeVoiceSnapshot = {
   phase: 'idle',
-  supportsWork: false,
   muted: false,
   outputMuted: false,
-  outputDeviceId: null,
   turns: [],
   userTranscript: '',
   assistantTranscript: ''
@@ -36,20 +34,14 @@ const runtime = vi.hoisted(() => ({
   end: vi.fn(async () => ({})),
   setMuted: vi.fn(),
   setOutputMuted: vi.fn(),
-  setOutput: vi.fn(async () => {}),
-  setMicrophone: vi.fn(async () => {}),
-  interrupt: vi.fn(async () => {}),
-  sendText: vi.fn(async () => {}),
-  stopWork: vi.fn(async () => {})
+  interrupt: vi.fn(async () => {})
 }))
 const hoisted = vi.hoisted(() => {
   const listeners = new Set<() => void>()
   let state: RealtimeVoiceSnapshot = {
     phase: 'idle',
-    supportsWork: false,
     muted: false,
     outputMuted: false,
-    outputDeviceId: null,
     turns: [],
     userTranscript: '',
     assistantTranscript: ''
@@ -65,11 +57,7 @@ const hoisted = vi.hoisted(() => {
     end = runtime.end
     setMuted = runtime.setMuted
     setOutputMuted = runtime.setOutputMuted
-    setOutputDevice = runtime.setOutput
-    setMicrophoneDevice = runtime.setMicrophone
     interrupt = runtime.interrupt
-    sendText = runtime.sendText
-    stopWork = runtime.stopWork
   }
   return {
     FakeController,
@@ -155,10 +143,7 @@ async function openDockSession(callTopicId = topicId) {
   const user = userEvent.setup()
   await realtimeVoiceService.openCall({
     topicId: callTopicId,
-    agentName: 'Cherry Assistant',
     modelName: 'GPT Realtime',
-    vendorId: 'openai',
-    providerName: 'OpenAI',
     options: { ...options, topicId: callTopicId }
   })
   const call = realtimeVoiceService.getSnapshot()!
@@ -170,23 +155,14 @@ async function openDockSession(callTopicId = topicId) {
 
 describe('voiceAudioEnvelope', () => {
   it('responds to input levels with a quicker attack than release and gates ambient silence', () => {
-    const idle = { level: 0, peak: 0, time: 0 }
+    const idle = { level: 0, time: 0 }
     const attack = advanceVoiceEnvelope(idle, 0.05, 1)
     const release = advanceVoiceEnvelope(attack, 0.05, 0)
     expect(attack.level).toBeGreaterThan(0.5)
     expect(release.level).toBeGreaterThan(0.4)
-    expect(release.peak).toBeGreaterThanOrEqual(release.level)
 
     expect(gateVoiceEnergy(0.02)).toBe(0)
     expect(gateVoiceEnergy(0.5)).toBeGreaterThan(0.4)
-
-    const fakeAnalyser = {
-      fftSize: 8,
-      getByteTimeDomainData(target: Uint8Array) {
-        target.fill(192)
-      }
-    } as unknown as AnalyserNode
-    expect(sampleAnalyserLevel(fakeAnalyser, new Uint8Array(8))).toBeGreaterThan(0.5)
   })
 })
 
@@ -207,24 +183,11 @@ describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
     expect(runtime.interrupt).toHaveBeenCalledTimes(1)
   })
 
-  it('uses only the current speaker’s audio analyser, even while the microphone is muted', async () => {
-    await openDockSession()
-    const input = { fftSize: 8, getByteTimeDomainData: vi.fn() }
-    const output = { fftSize: 8, getByteTimeDomainData: vi.fn() }
-    update({ inputAnalyser: input as unknown as AnalyserNode, outputAnalyser: output as unknown as AnalyserNode })
-    await waitFor(() => expect(input.getByteTimeDomainData).toHaveBeenCalled())
-    expect(output.getByteTimeDomainData).not.toHaveBeenCalled()
-    input.getByteTimeDomainData.mockClear()
-    update({ phase: 'speaking', muted: true })
-    await waitFor(() => expect(output.getByteTimeDomainData).toHaveBeenCalled())
-    expect(input.getByteTimeDomainData).not.toHaveBeenCalled()
-  })
-
-  it('reads WebRTC audio levels for the active speaker when AnalyserNode is unavailable', async () => {
+  it('reads only the active speaker audio level, even while the microphone is muted', async () => {
     await openDockSession()
     const getInputLevel = vi.fn(() => 0.6)
     const getOutputLevel = vi.fn(() => 0.7)
-    update({ inputAnalyser: undefined, outputAnalyser: undefined, getInputLevel, getOutputLevel })
+    update({ getInputLevel, getOutputLevel })
     await waitFor(() => expect(getInputLevel).toHaveBeenCalled())
     expect(getOutputLevel).not.toHaveBeenCalled()
     getInputLevel.mockClear()
@@ -263,8 +226,6 @@ describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
     await realtimeVoiceService.openCall({
       topicId,
       modelName: 'GPT Realtime',
-      vendorId: 'openai',
-      providerName: 'OpenAI',
       options
     })
     render(<DockHost />)
@@ -325,8 +286,6 @@ describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
     await realtimeVoiceService.openCall({
       topicId: 'agent-session:sess-2',
       modelName: 'GPT Realtime',
-      vendorId: 'openai',
-      providerName: 'OpenAI',
       options: { ...options, topicId: 'agent-session:sess-2' }
     })
     await waitFor(() => expect(toastMocks.error).toHaveBeenCalled())
@@ -339,33 +298,15 @@ describe('RealtimeVoiceDock and RealtimeVoiceFloatingPill', () => {
 })
 
 describe('VoiceSessionMarker', () => {
-  it('renders a lightweight divider for stopped sessions without embedded turns and preserves legacy transcript dialogs', async () => {
-    const user = userEvent.setup()
-    const { rerender } = render(
-      <VoiceSessionMarker
-        data={{ status: 'stopped', startedAt: 1_700_000_000_000, endedAt: 1_700_000_072_000, durationMs: 72_000 }}
-      />
+  it('renders lightweight dividers for started and stopped voice sessions', () => {
+    const startedAt = new Date(2026, 11, 15, 17, 31).getTime()
+    const { rerender } = render(<VoiceSessionMarker data={{ status: 'started', startedAt }} />)
+    expect(screen.getByRole('separator', { name: 'Started voice chat · 17:31' })).toBeVisible()
+
+    rerender(
+      <VoiceSessionMarker data={{ status: 'stopped', startedAt, endedAt: startedAt + 72_000, durationMs: 72_000 }} />
     )
     expect(screen.getByRole('separator')).toHaveTextContent(formatCompactDuration(72_000, 'en-US'))
-    expect(screen.queryByRole('button', { name: 'Open' })).not.toBeInTheDocument()
-
-    // Legacy archived calls with embedded turns still remain viewable.
-    rerender(
-      <VoiceSessionMarker
-        data={{
-          status: 'stopped',
-          startedAt: 1_700_000_000_000,
-          endedAt: 1_700_000_072_000,
-          durationMs: 72_000,
-          summary: 'Checked tests',
-          turns: [
-            { role: 'user', text: 'Check tests' },
-            { role: 'assistant', text: 'All green' }
-          ]
-        }}
-      />
-    )
-    await user.click(screen.getByRole('button', { name: 'Open' }))
-    expect(await screen.findByText('Check tests')).toBeVisible()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 })

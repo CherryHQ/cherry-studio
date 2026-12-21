@@ -4,13 +4,11 @@ import { useEffect, useRef } from 'react'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import type { VoiceRealtimePhase } from '@shared/ai/voice'
 
-import { advanceVoiceEnvelope, gateVoiceEnergy, sampleAnalyserLevel, voiceVisualMode } from './voiceAudioEnvelope'
+import { advanceVoiceEnvelope, gateVoiceEnergy, voiceVisualMode } from './voiceAudioEnvelope'
 
 export interface RealtimeVoiceOrbProps {
   phase: VoiceRealtimePhase
   muted: boolean
-  inputAnalyser?: AnalyserNode
-  outputAnalyser?: AnalyserNode
   getInputLevel?: () => number
   getOutputLevel?: () => number
   size?: 'md' | 'sm'
@@ -163,33 +161,23 @@ function createSkyGlRenderer(canvas: HTMLCanvasElement): SkyGlRenderer | undefin
 
   const vs = compile(gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE)
   const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE)
-  if (!vs || !fs) {
-    if (vs) gl.deleteShader(vs)
-    if (fs) gl.deleteShader(fs)
-    return undefined
+  const program = vs && fs ? gl.createProgram() : null
+  if (program && vs && fs) {
+    gl.attachShader(program, vs)
+    gl.attachShader(program, fs)
+    gl.linkProgram(program)
   }
+  if (vs) gl.deleteShader(vs)
+  if (fs) gl.deleteShader(fs)
 
-  const program = gl.createProgram()
-  if (!program) {
-    gl.deleteShader(vs)
-    gl.deleteShader(fs)
-    return undefined
-  }
-  gl.attachShader(program, vs)
-  gl.attachShader(program, fs)
-  gl.linkProgram(program)
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    gl.deleteProgram(program)
-    gl.deleteShader(vs)
-    gl.deleteShader(fs)
+  if (!program || !gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    if (program) gl.deleteProgram(program)
     return undefined
   }
 
   const buffer = gl.createBuffer()
   if (!buffer) {
     gl.deleteProgram(program)
-    gl.deleteShader(vs)
-    gl.deleteShader(fs)
     return undefined
   }
 
@@ -206,14 +194,11 @@ function createSkyGlRenderer(canvas: HTMLCanvasElement): SkyGlRenderer | undefin
   gl.enableVertexAttribArray(posLoc)
   gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0)
   gl.disable(gl.DEPTH_TEST)
-  gl.clearColor(0, 0, 0, 0)
 
   return {
     draw(time, energy, modeCode, backingSize) {
       if (gl.isContextLost()) return
       gl.viewport(0, 0, backingSize, backingSize)
-      gl.clear(gl.COLOR_BUFFER_BIT)
-      gl.useProgram(program)
       gl.uniform1f(timeLoc, time)
       gl.uniform1f(energyLoc, energy)
       gl.uniform1f(modeLoc, modeCode)
@@ -223,8 +208,6 @@ function createSkyGlRenderer(canvas: HTMLCanvasElement): SkyGlRenderer | undefin
     dispose() {
       gl.deleteBuffer(buffer)
       gl.deleteProgram(program)
-      gl.deleteShader(vs)
-      gl.deleteShader(fs)
     }
   }
 }
@@ -237,8 +220,6 @@ function createSkyGlRenderer(canvas: HTMLCanvasElement): SkyGlRenderer | undefin
 export function RealtimeVoiceOrb({
   phase,
   muted,
-  inputAnalyser,
-  outputAnalyser,
   getInputLevel,
   getOutputLevel,
   size = 'md',
@@ -250,10 +231,8 @@ export function RealtimeVoiceOrb({
   const rendererRef = useRef<SkyGlRenderer | undefined>(undefined)
   const clockRef = useRef(1.2)
 
-  const isConnecting = phase === 'connecting' || phase === 'reconnecting'
   const isError = phase === 'error'
   const mode = voiceVisualMode(phase, muted)
-  const analyser = mode === 'speaking' ? outputAnalyser : mode === 'listening' ? inputAnalyser : undefined
   const levelGetter = mode === 'speaking' ? getOutputLevel : mode === 'listening' ? getInputLevel : undefined
 
   const px = size === 'sm' ? 32 : 56
@@ -282,21 +261,15 @@ export function RealtimeVoiceOrb({
       canvas.height = backing
     }
 
-    const buffer = analyser ? new Uint8Array(analyser.fftSize) : undefined
     const modeCode = isError ? 3 : mode === 'muted' || mode === 'idle' ? 2 : mode === 'pulse' ? 1 : 0
-    let state = { level: 0, peak: 0, time: 0 }
-    let sawOutputSignal = false
+    const animated = !reducedMotion && mode !== 'muted' && mode !== 'idle'
+    let state = { level: 0, time: 0 }
 
     const paint = (dt: number) => {
-      const effectiveLevel =
-        mode === 'speaking' && !analyser && !sawOutputSignal
-          ? Math.max(state.level, 0.34 + 0.18 * (0.5 + 0.5 * Math.sin(state.time * 4.4)))
-          : state.level
-
-      const activeEnergy = gateVoiceEnergy(effectiveLevel)
+      const activeEnergy = gateVoiceEnergy(state.level)
       const shaderEnergy = mode === 'pulse' ? 0.22 + 0.14 * (0.5 + 0.5 * Math.sin(state.time * 3.0)) : activeEnergy
 
-      if (!reducedMotion && !isError && mode !== 'muted' && mode !== 'idle') {
+      if (animated) {
         const flowSpeed =
           mode === 'speaking' ? 0.55 + activeEnergy * 1.45 : mode === 'pulse' ? 0.7 : 0.24 + activeEnergy * 1.15
         clockRef.current = (clockRef.current + dt * flowSpeed) % 600
@@ -304,7 +277,7 @@ export function RealtimeVoiceOrb({
 
       rendererRef.current?.draw(clockRef.current, shaderEnergy, modeCode, backing)
 
-      if (!reducedMotion && (mode === 'listening' || mode === 'speaking' || mode === 'pulse')) {
+      if (animated) {
         const scale =
           mode === 'speaking'
             ? 1 + activeEnergy * 0.065
@@ -317,7 +290,7 @@ export function RealtimeVoiceOrb({
       }
     }
 
-    if (reducedMotion || isError || (!isConnecting && (mode === 'idle' || mode === 'muted'))) {
+    if (!animated) {
       paint(0)
       return
     }
@@ -326,25 +299,16 @@ export function RealtimeVoiceOrb({
     let frame = 0
     const tick = (now: number) => {
       const dt = Math.min(0.064, Math.max(0, (now - lastTime) / 1000))
-      let rawLevel = 0
-      if (analyser && buffer) {
-        rawLevel = sampleAnalyserLevel(analyser, buffer)
-      } else if (levelGetter) {
-        rawLevel = levelGetter()
-        if (mode === 'speaking' && rawLevel > 0.03) sawOutputSignal = true
-      }
-
+      const rawLevel = levelGetter ? levelGetter() : 0
       state =
-        mode === 'pulse'
-          ? { level: 0, peak: 0, time: (state.time + dt) % 1200 }
-          : advanceVoiceEnvelope(state, dt, rawLevel)
+        mode === 'pulse' ? { level: 0, time: (state.time + dt) % 1200 } : advanceVoiceEnvelope(state, dt, rawLevel)
       lastTime = now
       paint(dt)
       frame = window.requestAnimationFrame(tick)
     }
     tick(lastTime)
     return () => window.cancelAnimationFrame(frame)
-  }, [analyser, isConnecting, isError, levelGetter, mode, px, reducedMotion])
+  }, [isError, levelGetter, mode, px, reducedMotion])
 
   const fallbackBackground = isError
     ? 'linear-gradient(135deg, #cc454d 0%, #e87a7f 52%, #f9cfd0 100%)'

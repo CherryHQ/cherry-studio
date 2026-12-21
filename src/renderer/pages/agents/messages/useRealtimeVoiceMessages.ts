@@ -14,10 +14,8 @@ export function isLiveVoiceMessageId(messageId: string): boolean {
 
 const EMPTY_SNAPSHOT: RealtimeVoiceSnapshot = {
   phase: 'idle',
-  supportsWork: false,
   muted: false,
   outputMuted: false,
-  outputDeviceId: null,
   turns: [],
   userTranscript: '',
   assistantTranscript: ''

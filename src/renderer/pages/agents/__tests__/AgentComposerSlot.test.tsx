@@ -33,8 +33,6 @@ async function openCall() {
     {
       topicId: 'agent-session:session-1',
       modelName: 'GPT Realtime',
-      providerName: 'OpenAI',
-      vendorId: 'openai',
       options: { modelId: 'openai::gpt-realtime' }
     },
     () => controller

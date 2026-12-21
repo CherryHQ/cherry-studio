@@ -2449,11 +2449,7 @@ const AgentComposerInner = ({
         <AgentComposerContextUsage model={model} sessionId={sessionId} />
         {!hasActiveRealtimeVoice && <ComposerDictationButton inputAdapter={inputAdapter} />}
         {!launchOptions?.editing && (
-          <ComposerRealtimeButton
-            topicId={sessionTopicId}
-            agentName={agent?.name}
-            showInlineEndButton={isStreaming || !composerSendDisabled}
-          />
+          <ComposerRealtimeButton topicId={sessionTopicId} showInlineEndButton={isStreaming || !composerSendDisabled} />
         )}
       </>
     ),

@@ -110,8 +110,7 @@ describe('ComposerRealtimeButton', () => {
     await user.click(screen.getByRole('button', { name: 'Start realtime conversation' }))
     expect(realtimeVoiceService.getSnapshot()).toMatchObject({
       topicId,
-      modelName: 'GPT Realtime',
-      providerName: 'OpenAI'
+      modelName: 'GPT Realtime'
     })
     const options = realtimeVoiceService.getSnapshot()?.options
     expect(options?.language).toBe(expected)

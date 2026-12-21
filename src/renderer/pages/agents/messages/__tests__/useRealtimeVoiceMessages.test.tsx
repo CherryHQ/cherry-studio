@@ -13,10 +13,8 @@ const hoisted = vi.hoisted(() => {
   let state: RealtimeVoiceSnapshot = {
     sessionId: 'call-live-1',
     phase: 'listening',
-    supportsWork: true,
     muted: false,
     outputMuted: false,
-    outputDeviceId: null,
     turns: [],
     userTranscript: '',
     assistantTranscript: ''
@@ -43,10 +41,8 @@ const hoisted = vi.hoisted(() => {
       state = {
         sessionId: 'call-live-1',
         phase: 'listening',
-        supportsWork: true,
         muted: false,
         outputMuted: false,
-        outputDeviceId: null,
         turns: [],
         userTranscript: '',
         assistantTranscript: ''
@@ -88,8 +84,6 @@ describe('useRealtimeVoiceMessages', () => {
     await realtimeVoiceService.openCall({
       topicId,
       modelName: 'GPT Realtime',
-      vendorId: 'openai',
-      providerName: 'OpenAI',
       options: { topicId, modelId: 'openai::gpt-realtime' }
     })
 
