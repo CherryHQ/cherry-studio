@@ -19,7 +19,6 @@ import {
   SelectValue
 } from '@cherrystudio/ui'
 import { useSharedCacheValue } from '@data/hooks/useCache'
-import { settingsSelectContentClassName } from '@renderer/components/settingsLayoutStyles'
 import { SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
@@ -129,7 +128,8 @@ export function RemoteRelaySettings({
           <span className="block min-w-0 truncate text-start">{selectedMethodLabel}</span>
         </SelectValue>
       </SelectTrigger>
-      <SelectContent className={settingsSelectContentClassName} align="end" position="popper">
+      {/* Item alignment lets the menu open over the trigger when the window is short. */}
+      <SelectContent className="max-w-[calc(100vw-20px)]" position="item-aligned">
         <SelectItem value="official">{t('deviceConnections.relay.title')}</SelectItem>
         <SelectItem value="custom">{t('deviceConnections.relay.customize')}</SelectItem>
       </SelectContent>
