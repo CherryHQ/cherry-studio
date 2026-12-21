@@ -10,6 +10,7 @@ import {
   genUiCatalog,
   type GenUiComponentName,
   genUiMetricTone,
+  genUiPlaceholders,
   type GenUiProps,
   type GenUiView
 } from '@cherrystudio/gen-ui-protocol'
@@ -30,6 +31,7 @@ import {
   SelectValue
 } from '@cherrystudio/ui/components/primitives/select'
 import { Separator } from '@cherrystudio/ui/components/primitives/separator'
+import { Skeleton } from '@cherrystudio/ui/components/primitives/skeleton'
 import {
   Table,
   TableBody,
@@ -45,15 +47,23 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { Chart } from '../chart'
 import { useGenUi } from './context'
 import { genUiIcons } from './icons'
+import { GenUiImage } from './image'
+
+const DEFAULT_MISSING_FIELD_HINT =
+  'A field this button needs is missing from the form. Reply in the chat input instead.'
 
 type Cell = string | number | null
 
 /**
- * Props the desktop components receive. Tabs gets its Tab labels, and Table gets cells ordered by column,
- * so no model-written object reaches json-render's `$`-expression resolution.
+ * Props the desktop components receive. Tabs gets its Tab labels, Grid learns which cells are still to
+ * come, Image and Chart learn whether they are still being written, and Table gets cells ordered by
+ * column, so no model-written object reaches json-render's `$`-expression resolution.
  */
 type RenderProps = { [K in GenUiComponentName]: GenUiProps<K> } & {
+  Grid: { waiting: number[] }
   Tabs: { labels: string[] }
+  Image: { pending: boolean }
+  Chart: { pending: boolean }
   Table: Omit<GenUiProps<'Table'>, 'rows'> & { cells: Cell[][] }
 }
 
@@ -66,22 +76,45 @@ const catalog = defineCatalog(schema, {
 })
 
 /** Converts a protocol view into the json-render spec the desktop registry renders. */
-export function toRenderSpec(view: GenUiView): Spec {
-  const elements: Spec['elements'] = {}
-  for (const element of Object.values(view.elements)) {
-    let props: Record<string, unknown> = element.props
-    if (element.type === 'Tabs') {
-      const labels = element.children.map((id) => {
-        const tab = view.elements[id]
-        return tab?.type === 'Tab' ? tab.props.label : ''
-      })
-      props = { labels }
-    } else if (element.type === 'Table') {
-      const { rows, ...rest } = element.props
-      props = { ...rest, cells: rows.map((row) => rest.columns.map((column) => row[column.key] ?? null)) }
-    }
-    elements[element.id] = { type: element.type, props, children: element.children }
-  }
+export function toRenderSpec(view: GenUiView, streaming = false): Spec {
+  const elements: Spec['elements'] = Object.fromEntries(
+    Object.values(view.elements).map((element) => {
+      let props: Record<string, unknown> = element.props
+      if (
+        element.type === 'Stack' &&
+        element.props.direction === 'horizontal' &&
+        element.props.wrap === undefined &&
+        element.children.length > 1 &&
+        element.children.every((id) => Object.hasOwn(view.elements, id) && view.elements[id].type === 'Button')
+      ) {
+        props = { ...element.props, wrap: true }
+      } else if (element.type === 'Tabs') {
+        const labels = element.children.map((id) => {
+          const tab = Object.hasOwn(view.elements, id) ? view.elements[id] : undefined
+          return tab?.type === 'Tab' ? tab.props.label : ''
+        })
+        props = { labels }
+      } else if (element.type === 'Grid') {
+        // Only the row being written: a growing card would push the placeholders of later rows down.
+        const { columns } = element.props
+        const shown = element.children.length
+        const rowLeft = shown > 0 ? (columns - (shown % columns)) % columns : columns
+        const count = streaming ? Math.min(view.waiting?.get(element.id) ?? 0, rowLeft) : 0
+        props = { ...element.props, waiting: Array.from({ length: count }, (_, index) => shown + index) }
+      } else if (element.type === 'Image' || element.type === 'Chart') {
+        props = { ...element.props, pending: streaming && element.id === view.last }
+      } else if (element.type === 'Table') {
+        const { rows, ...rest } = element.props
+        props = {
+          ...rest,
+          cells: rows.map((row) =>
+            rest.columns.map((column) => (Object.hasOwn(row, column.key) ? (row[column.key] ?? null) : null))
+          )
+        }
+      }
+      return [element.id, { type: element.type, props, children: element.children }]
+    })
+  )
   return { root: view.root, elements }
 }
 
@@ -176,6 +209,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Grid: ({ props, children }) => (
       <div className={cn('grid min-w-0', COLUMNS[props.columns as keyof typeof COLUMNS], GAP[props.gap])}>
         {children}
+        {props.waiting.map((cell) => (
+          <Skeleton key={cell} className="min-h-16 rounded-lg" />
+        ))}
       </div>
     ),
     Card: ({ props, children }) => (
@@ -231,6 +267,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const Glyph = genUiIcons[props.name]
       return <Glyph aria-hidden size={ICON_SIZE[props.size]} className={cn('shrink-0', TEXT_TONE[props.tone])} />
     },
+    Image: ({ props }) => <GenUiImage {...props} />,
     Metric: ({ props }) => {
       const Icon = props.trend && TREND_ICON[props.trend]
       return (
@@ -312,7 +349,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const className = cn('w-full', CHART_HEIGHT[props.height])
       const ariaLabel = props.title ?? props.type
       let chart: ReactNode
-      if (props.type === 'pie') {
+      if (props.pending) {
+        chart = <Skeleton className={cn(className, 'rounded-lg')} />
+      } else if (props.type === 'pie') {
         const values = props.series[0]?.values
         chart =
           values !== undefined && values.length === props.categories.length && values.every((v) => v === 0) ? (
@@ -452,16 +491,33 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       )
     },
     Button: ({ props }) => {
+      const hintId = useId()
       const form = useGenUi()
       const message = composeGenUiMessage(props.message, form.fields, form.valueOf)
-      return (
+      const showMissingFieldHint =
+        !form.streaming &&
+        message === undefined &&
+        props.message !== undefined &&
+        genUiPlaceholders(props.message).some((name) => !form.fields.has(name))
+      const button = (
         <Button
-          className="w-fit shrink whitespace-normal"
+          className="w-fit max-w-full min-w-0 shrink wrap-anywhere whitespace-normal"
           variant={BUTTON_VARIANT[props.variant]}
           disabled={!form.interactive || message === undefined}
+          aria-describedby={showMissingFieldHint ? hintId : undefined}
           onClick={() => message !== undefined && form.send(message)}>
           {props.label}
         </Button>
+      )
+      if (!showMissingFieldHint) return button
+
+      return (
+        <div className="flex min-w-min flex-col gap-1">
+          {button}
+          <p id={hintId} className="text-sm wrap-anywhere text-muted-foreground">
+            {form.missingFieldHint ?? DEFAULT_MISSING_FIELD_HINT}
+          </p>
+        </div>
       )
     }
   }

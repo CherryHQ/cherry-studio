@@ -51,11 +51,11 @@ import {
   findBuiltinToolPolicy,
   listBuiltinToolPolicies,
   resolveDelegationApproval,
-  resolveMcpSkillToolAccess,
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
 import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall } from '@main/ai/toolApproval/dependencyGuard'
+import { decideCatalogTool } from '@main/ai/toolApproval/mcpAccess'
 import { resolveSandbox } from '@main/ai/toolApproval/sandboxPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
@@ -66,7 +66,9 @@ import { t } from '@main/i18n'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
+import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { CherryToolMeta } from '@shared/data/types/uiParts'
@@ -85,6 +87,7 @@ import {
   approvalRequiredRuntimeNames,
   ASK_USER_QUESTION_TOOL_NAME,
   CLAUDE_FILE_WRITE_TOOLS,
+  CROSS_SESSION_DELEGATION_HEADLESS_DENIAL,
   FILE_WRITE_PLAN_DENIAL,
   GLOBAL_INSTALL_PLAN_DENIAL,
   GLOBAL_INSTALL_UNATTENDED_DENIAL,
@@ -96,6 +99,7 @@ import { buildMcpServers, buildMcpToolMetadata, warmAgentMcpToolCaches } from '.
 import {
   checkClaudeCodeSandboxAvailability,
   claudeCodeSandboxTempRoots,
+  SANDBOX_PROMPT_GUIDANCE,
   toClaudeCodeSandboxSettings
 } from './sandboxSettings'
 import { buildPluginDirectoryIndex } from './skillDependencies'
@@ -206,7 +210,7 @@ export async function buildClaudeCodeSessionSettings(
   })
 
   // Validate before opening MCP connections, then overlap the independent setup work.
-  const cwd = session.workspace.path
+  const cwd = getSessionWorkingDirectory(session)
   await prepareClaudeCodeWorkspaceDirectory(session)
   // Sealed agents exclude filesystem settings and native workspace instructions.
   const settingSources = capabilities.environment === 'sealed' ? [] : getSettingSources(provider)
@@ -253,6 +257,8 @@ export async function buildClaudeCodeSessionSettings(
           ]
         : workspacePlugins
 
+  const { skills, skillRoots } = await buildClaudeSkillScope(agent, cwd, linkedChannelSnapshot !== null)
+
   // 4. Tool permissions — shared emitter holder between settings and
   // `canUseTool` so the language model's stream controller can populate
   // `emit` per-stream (see AgentSessionRuntimeService's stream adapter setup).
@@ -266,6 +272,7 @@ export async function buildClaudeCodeSessionSettings(
     agent,
     mountedServers,
     agentDataPath,
+    skillRoots,
     await buildPluginDirectoryIndex(plugins?.map((plugin) => plugin.path) ?? []),
     options?.supportsImages !== false,
     sandboxPolicy !== undefined
@@ -283,7 +290,10 @@ export async function buildClaudeCodeSessionSettings(
     disallowedTools,
     options?.effectiveLanguage,
     options?.promptModelName,
-    linkedChannelSnapshot !== null
+    linkedChannelSnapshot !== null,
+    skillRoots,
+    sandboxPolicy !== undefined,
+    session.workspace?.type
   )
 
   // 6. MCP servers (session + built-in)
@@ -335,12 +345,7 @@ export async function buildClaudeCodeSessionSettings(
     ...adjustAllowedToolsForMcp(mountedServers, disallowedTools)
   ]
 
-  // 9. Skills — pass the SDK skill-name whitelist (managed skills enabled for this
-  // agent + the workspace's own .claude/skills). The CLAUDE_CONFIG_DIR/skills mirror
-  // is maintained by SkillService (install/uninstall/startup), not here.
-  const skills = await buildSkillWhitelist(agent, cwd, linkedChannelSnapshot !== null)
-
-  // 10. Build settings
+  // 9. Build settings
   const declaredContextWindow = options?.contextWindow
   const requestedOutputTokens = resolveRequestedOutputTokens(
     declaredContextWindow,
@@ -373,7 +378,7 @@ export async function buildClaudeCodeSessionSettings(
 
   const settings: ClaudeCodeSettings = {
     cwd,
-    additionalDirectories: [agentDataPath],
+    additionalDirectories: [...new Set([agentDataPath, ...skillRoots])],
     env,
     pathToClaudeCodeExecutable: resolveClaudeExecutablePath(),
     systemPrompt,
@@ -431,7 +436,7 @@ export { getClaudeCodeLoginShellEnvironment, resolveClaudeExecutablePath } from 
 export { buildMcpServers } from './mcpCatalog'
 
 /**
- * Compute the SDK `Options.skills` whitelist for a session.
+ * Compute the SDK skill whitelist and the managed writable roots for a session.
  *
  * Cherry Support is intentionally limited to canonical names from its bundled
  * plugin. Plugin qualification prevents project or managed skills with the
@@ -452,14 +457,15 @@ export { buildMcpServers } from './mcpCatalog'
  * Read-only: the filesystem mirror is maintained at install / uninstall /
  * startup reconcile, never here — so concurrent session builds never race.
  */
-export async function buildSkillWhitelist(
+export async function buildClaudeSkillScope(
   agent: Pick<AgentEntity, 'id' | 'configuration' | 'disabledTools'>,
   cwd: string,
-  channelLinked = false
-): Promise<string[]> {
+  channelLinked: boolean
+): Promise<{ skills: string[]; skillRoots: string[] }> {
   const builtinRole = agent.configuration?.builtin_role as string | undefined
   const bundledNames = builtinRole ? (loadBuiltinAgentDefinition(builtinRole)?.skills ?? []) : []
   let names = bundledNames.map((skill) => `${BUILTIN_AGENT_PLUGIN_NAME}:${skill}`)
+  let managedSkills: InstalledSkill[] = []
   if (resolveAgentCapabilities(agent).environment !== 'sealed') {
     const [installedSkills, workspaceNames] = await Promise.all([
       skillService.list({ agentId: agent.id }),
@@ -470,14 +476,12 @@ export async function buildSkillWhitelist(
       browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
       computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
     })
-    const enabledNames = installedSkills
-      .filter((skill) => skill.isEnabled && isAutomationSkillAvailable(skill, access))
-      .map((skill) => skill.folderName)
-    names = [...enabledNames, ...workspaceNames, ...bundledNames]
+    managedSkills = installedSkills.filter((skill) => skill.isEnabled && isAutomationSkillAvailable(skill, access))
+    names = [...managedSkills.map((skill) => skill.folderName), ...workspaceNames, ...bundledNames]
   }
 
   // The SDK validates the entire list before spawning; never rewrite a name into a different skill.
-  return [...new Set(names)].filter((name) => {
+  const skills = [...new Set(names)].filter((name) => {
     const valid =
       name.length > 0 &&
       name === name.trim() &&
@@ -498,6 +502,39 @@ export async function buildSkillWhitelist(
     }
     return valid
   })
+  const allowedNames = new Set(skills)
+  // Keep built-ins and plugin-managed skills discoverable without granting write access to their immutable roots.
+  const writableSkills = managedSkills.filter(
+    ({ folderName, source, sourcePluginId }) =>
+      source !== 'builtin' && source !== 'plugin' && !sourcePluginId && allowedNames.has(folderName)
+  )
+  const skillRoots = await resolveWritableSkillRoots(writableSkills)
+  return { skills, skillRoots }
+}
+
+async function resolveWritableSkillRoots(skills: readonly InstalledSkill[]): Promise<string[]> {
+  if (skills.length === 0) return []
+  // A linked mirror already resolves to the library; detached mirrors are replaced by reconciliation.
+  const library = await existingDirectory(application.getPath('feature.agents.skills'))
+  if (!library) return []
+  const roots = await Promise.all(
+    skills.map(async ({ folderName }) => {
+      if (folderName !== path.basename(folderName) || folderName === '.' || folderName === '..') return undefined
+      return existingDirectory(path.join(library, folderName))
+    })
+  )
+  return [...new Set(roots.filter((root) => root !== undefined))]
+}
+
+async function existingDirectory(directory: string): Promise<string | undefined> {
+  if (!path.isAbsolute(directory)) return undefined
+  try {
+    // Do not grant a folder symlink authority over its target.
+    if ((await fs.promises.lstat(directory)).isDirectory()) return await fs.promises.realpath(directory)
+  } catch {
+    return undefined
+  }
+  return undefined
 }
 
 async function discoverPlugins(cwd: string, agentId: string): Promise<SdkPluginConfig[] | undefined> {
@@ -527,6 +564,7 @@ async function buildToolPermissions(
   agent: AgentEntity,
   mountedServers: ReadonlySet<string>,
   agentDataPath: string,
+  skillRoots: readonly string[],
   pluginDirectories: ReadonlyMap<string, string>,
   supportsImages: boolean,
   sandboxed: boolean
@@ -540,7 +578,7 @@ async function buildToolPermissions(
   const builtinRole = agentConfig?.builtin_role as string | undefined
 
   // Raw session context for tool enable-predicates (worktree tools need a .git dir).
-  const cwd = session.workspace?.path
+  const cwd = session.environment?.path ?? session.workspace?.path
   const conditionContext: ClaudeToolContext | undefined = cwd ? { cwd } : undefined
   const approvalRequiredTools = approvalRequiredRuntimeNames(mountedServers)
 
@@ -567,25 +605,41 @@ async function buildToolPermissions(
     // while the tool row is live, before approval or a headless denial settles the call.
     surfaceExitPlanModeInput(session.id, toolName, input, opts.toolUseID)
 
+    // acceptEdits edits inside the SDK's working directories never reach this callback, so one that
+    // arrives in acceptEdits was escalated by the SDK (outside them, or a sensitive file like .git/config).
+    const escalatedFromAcceptEdits =
+      CLAUDE_FILE_WRITE_TOOLS.has(toolName) &&
+      sessionState().getToolPolicySnapshot(session.id)?.getPermissionMode() === 'acceptEdits'
+
     const finalizeEvaluation = (
       snapshot: ToolPolicySnapshot,
       permissionMode: ReturnType<ToolPolicySnapshot['getPermissionMode']>,
-      skillAccess: ReturnType<typeof resolveMcpSkillToolAccess>,
       checkShell: (command: string, mode: typeof permissionMode) => ReturnType<typeof checkCommand>,
       commandPolicy: Awaited<ReturnType<typeof checkCommand>> | undefined,
       installApprovalHolds: boolean,
       interactionState: ReturnType<
         ReturnType<typeof application.get<'AgentSessionRuntimeService'>>['getInteractionState']
       >,
-      shellGuard: Awaited<ReturnType<typeof evaluateToolGuards>> | undefined
+      guard: Awaited<ReturnType<typeof evaluateToolGuards>> | undefined
     ) => {
-      if (shellGuard?.effect === 'deny') {
+      if (snapshot.permissionModePending || snapshot.getPermissionMode() !== permissionMode) {
         return {
           kind: 'deny' as const,
-          result: { behavior: 'deny', message: shellGuard.reason } satisfies PermissionResult
+          result: { behavior: 'deny', message: commandContextChangedReason() } satisfies PermissionResult
         }
       }
-      const commandRequiresApproval = shellGuard?.effect === 'ask'
+      if (guard?.effect === 'deny') {
+        return {
+          kind: 'deny' as const,
+          result: { behavior: 'deny', message: guard.reason } satisfies PermissionResult
+        }
+      }
+      const access = snapshot.resolve(toolName)
+      const explicitAsk = opts.matchedAskRule !== undefined || guard?.effect === 'ask'
+      const mcp = decideCatalogTool(access, toolName, input, permissionMode, interactionState, explicitAsk)
+      if (mcp?.kind === 'block')
+        return { kind: 'deny' as const, result: { behavior: 'deny', message: mcp.reason } satisfies PermissionResult }
+      const commandRequiresApproval = guard?.effect === 'ask'
       const policy = findBuiltinToolPolicy(toolName, mountedServers, input)
       const delegationApproval =
         policy?.approval === 'delegation'
@@ -594,12 +648,13 @@ async function buildToolPermissions(
       if (delegationApproval === 'deny') {
         return {
           kind: 'deny' as const,
-          result: { behavior: 'deny', message: HEADLESS_INTERACTIVE_TOOL_DENIAL } satisfies PermissionResult
+          result: { behavior: 'deny', message: CROSS_SESSION_DELEGATION_HEADLESS_DENIAL } satisfies PermissionResult
         }
       }
       // Ordinary delegation is approved by PreToolUse. Reaching this callback means the SDK still
       // requires a user decision, even when matchedAskRule is absent.
       const approvalHoldsInThisMode =
+        mcp?.kind === 'ask' ||
         commandRequiresApproval ||
         installApprovalHolds ||
         policy?.approval === 'delegation' ||
@@ -616,22 +671,20 @@ async function buildToolPermissions(
         }
       }
 
-      const access =
-        skillAccess && permissionMode === 'bypassPermissions'
-          ? { approval: 'auto' }
-          : (skillAccess ?? snapshot.resolve(toolName))
-      // PreToolUse allows guard-cleared Bash calls in `auto` mode even when snapshot.resolve('Bash')
-      // returns `prompt`; mirror that here so parked safe Bash calls settle on mode switch while
-      // preserving explicit approval holds.
-      const autoModeBashAllow =
-        toolName === 'Bash' && permissionMode === 'auto' && !shellGuard && opts.matchedAskRule === undefined
+      // Mirror PreToolUse's `auto` shell allow when snapshot.resolve() does not auto-allow shell
+      // tools, so safe Bash/PowerShell calls allow or settle on mode switch while keeping holds.
+      const autoModeShellAllow =
+        commandPolicy !== undefined && permissionMode === 'auto' && !guard && opts.matchedAskRule === undefined
       // AskUserQuestion produces user-authored tool input; it is not an operation that a permission
       // mode can meaningfully approve on the user's behalf. Keep it on the response path even when
       // bypassPermissions marks every ordinary tool as auto-approved.
       if (
         toolName !== ASK_USER_QUESTION_TOOL_NAME &&
         !approvalHoldsInThisMode &&
-        (policy?.approval === 'auto' || access?.approval === 'auto' || autoModeBashAllow)
+        (mcp?.kind === 'allow' ||
+          policy?.approval === 'auto' ||
+          (!mcp && access?.approval === 'auto' && !(escalatedFromAcceptEdits && permissionMode === 'acceptEdits')) ||
+          autoModeShellAllow)
       ) {
         return { kind: 'allow' as const, result: { behavior: 'allow', updatedInput: input } satisfies PermissionResult }
       }
@@ -672,9 +725,11 @@ async function buildToolPermissions(
       }
       return {
         kind: 'ask' as const,
+        sourceId: mcp?.sourceId,
         snapshot,
+        permissionMode,
         commandPolicy,
-        shellGuard,
+        guard,
         checkShell,
         presentation: !hasLiveTurnStream || isBackgroundAgent ? ('message' as const) : ('stream' as const)
       }
@@ -684,8 +739,8 @@ async function buildToolPermissions(
       // Resolve the snapshot by id at fire-time — a warm-pooled query's baked `canUseTool` must read
       // the live session snapshot, not a per-build instance the running subprocess never sees.
       const snapshot = sessionState().getToolPolicySnapshot(session.id)
-      if (!snapshot) {
-        logger.warn('canUseTool fired with no live tool-policy snapshot — denying', { toolName })
+      if (!snapshot || snapshot.permissionModePending) {
+        logger.warn('Tool policy is not ready', { toolName })
         return {
           kind: 'deny' as const,
           result: { behavior: 'deny', message: 'Tool policy not ready' } satisfies PermissionResult
@@ -700,19 +755,11 @@ async function buildToolPermissions(
           } satisfies PermissionResult
         }
       }
-
       const permissionMode = snapshot.getPermissionMode()
       if (permissionMode === 'plan' && CLAUDE_FILE_WRITE_TOOLS.has(toolName)) {
         return {
           kind: 'deny' as const,
           result: { behavior: 'deny', message: FILE_WRITE_PLAN_DENIAL } satisfies PermissionResult
-        }
-      }
-      const skillAccess = resolveMcpSkillToolAccess(toolName, input)
-      if (skillAccess?.enabled === false) {
-        return {
-          kind: 'deny' as const,
-          result: { behavior: 'deny', message: 'This MCP skill is disabled.' } satisfies PermissionResult
         }
       }
       const dialect = shellToolDialect(toolName)
@@ -723,6 +770,21 @@ async function buildToolPermissions(
       // lifts it for `bypassApproval: 'lift'` tools — instead of relying on the SDK skipping
       // `canUseTool` under bypassPermissions.
       const interactionState = application.get('AgentSessionRuntimeService').getInteractionState(session.id)
+      const evaluateGuards = () =>
+        evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
+          toolName,
+          input,
+          permissionMode,
+          builtinRole,
+          mountedServers,
+          pluginDirectories,
+          cwd,
+          agentDataPath,
+          skillRoots,
+          interaction: interactionState,
+          sandboxed,
+          isDisabled: (name) => snapshot.isDisabled(name)
+        })
       if (dialect && typeof input.command === 'string') {
         const commandStr = input.command
         return checkShell(commandStr, permissionMode).then(async (commandPolicy) => {
@@ -734,49 +796,32 @@ async function buildToolPermissions(
             }
           }
           const installApprovalHolds = globalInstall && permissionMode !== 'bypassPermissions'
-          const shellGuard = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
-            toolName,
-            input,
-            permissionMode,
-            builtinRole,
-            mountedServers,
-            pluginDirectories,
-            cwd,
-            agentDataPath,
-            interaction: interactionState,
-            sandboxed,
-            isDisabled: (name) => snapshot.isDisabled(name)
-          })
           return finalizeEvaluation(
             snapshot,
             permissionMode,
-            skillAccess,
             checkShell,
             commandPolicy,
             installApprovalHolds,
             interactionState,
-            shellGuard
+            await evaluateGuards()
           )
         })
       }
 
-      return finalizeEvaluation(
-        snapshot,
-        permissionMode,
-        skillAccess,
-        checkShell,
-        undefined,
-        false,
-        interactionState,
-        undefined
-      )
+      if (CLAUDE_FILE_WRITE_TOOLS.has(toolName)) {
+        return evaluateGuards().then((guard) =>
+          finalizeEvaluation(snapshot, permissionMode, checkShell, undefined, false, interactionState, guard)
+        )
+      }
+
+      return finalizeEvaluation(snapshot, permissionMode, checkShell, undefined, false, interactionState, undefined)
     }
 
     const initial = evaluate()
     const evaluated = initial instanceof Promise ? await initial : initial
     if (evaluated.kind !== 'ask') return evaluated.result
 
-    const { snapshot, commandPolicy, shellGuard, checkShell, presentation } = evaluated
+    const { snapshot, permissionMode, commandPolicy, guard, checkShell, presentation } = evaluated
     const originalInput = JSON.stringify(input)
     const approvalId = randomUUID()
     const emit = sessionState().peekToolApprovalEmitter(session.id)?.emit
@@ -809,24 +854,56 @@ async function buildToolPermissions(
             }),
         resolve: (decision) => {
           const liveSnapshot = sessionState().getToolPolicySnapshot(session.id) ?? snapshot
+          const currentMode = liveSnapshot.getPermissionMode()
+          if (
+            decision.approved &&
+            (liveSnapshot.permissionModePending || (!decision.reevaluated && currentMode !== permissionMode))
+          ) {
+            resolve({ behavior: 'deny', message: commandContextChangedReason() })
+            return
+          }
           if (decision.approved && liveSnapshot.isDisabled(toolName)) {
             resolve({ behavior: 'deny', message: `The ${toolName} tool is disabled for this agent.` })
             return
+          }
+          if (decision.approved && evaluated.sourceId) {
+            const tool = liveSnapshot.resolve(toolName)
+            const permission = decideCatalogTool(
+              tool,
+              toolName,
+              input,
+              currentMode,
+              application.get('AgentSessionRuntimeService').getInteractionState(session.id),
+              opts.matchedAskRule !== undefined
+            )
+            if (
+              JSON.stringify(input) !== originalInput ||
+              JSON.stringify(decision.updatedInput ?? input) !== originalInput ||
+              !permission ||
+              permission.sourceId !== evaluated.sourceId ||
+              permission.kind === 'block' ||
+              (decision.reevaluated && permission.kind !== 'allow')
+            ) {
+              resolve({
+                behavior: 'deny',
+                message: permission?.kind === 'block' ? permission.reason : commandContextChangedReason()
+              })
+              return
+            }
           }
           if (!decision.approved || !commandPolicy) {
             resolve(decisionToPermissionResult(decision, input))
             return
           }
           const updated = decision.updatedInput ?? input
-          void checkShell(
-            typeof updated.command === 'string' ? updated.command : '',
-            sessionState().getToolPolicySnapshot(session.id)?.getPermissionMode()
-          )
+          void checkShell(typeof updated.command === 'string' ? updated.command : '', currentMode)
             .then((checked) => {
               if (checked.effect === 'deny')
                 resolve({ behavior: 'deny', message: checked.reason ?? t('command_approval.configuration_error') })
               else if (
                 opts.signal.aborted ||
+                liveSnapshot.permissionModePending ||
+                liveSnapshot.getPermissionMode() !== currentMode ||
                 (!decision.reevaluated && checked.context !== commandPolicy.context) ||
                 snapshot.isDisabled(toolName) ||
                 JSON.stringify(input) !== originalInput
@@ -853,7 +930,7 @@ async function buildToolPermissions(
                   commandPolicy: {
                     ...commandPolicy.evidence,
                     reason:
-                      shellGuard?.reason ??
+                      guard?.reason ??
                       commandPolicy.reason ??
                       opts.decisionReason ??
                       t('command_approval.permission_required')
@@ -870,6 +947,7 @@ async function buildToolPermissions(
     sessionId: session.id,
     cwd,
     agentDataPath,
+    skillRoots,
     builtinRole,
     mountedServers,
     pluginDirectories,
@@ -901,11 +979,15 @@ export async function buildSystemPrompt(
   effectiveLanguage?: string | null,
   /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
   promptModelName?: string | null,
-  channelLinked = false
+  channelLinked = false,
+  skillRoots: readonly string[] = [],
+  sandboxed = false,
+  workspaceType?: AgentWorkspaceType
 ): Promise<ClaudeCodeSettings['systemPrompt']> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
     cwd,
+    workspaceType,
     agentDataPath,
     knowledgeBaseIds,
     disallowedTools,
@@ -915,13 +997,22 @@ export async function buildSystemPrompt(
     genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
   })
 
+  const skillGuidance = skillRoots.length
+    ? [
+        '## Managed Skill Directories',
+        'For the managed skills listed below, use the matching installed directory as the base for file operations and script commands, even if the Skill tool reports a different discovery directory.',
+        ...skillRoots.map((root) => `- ${JSON.stringify(root)}`)
+      ].join('\n')
+    : ''
+  const append = [prompt.append, skillGuidance, sandboxed ? SANDBOX_PROMPT_GUIDANCE : ''].filter(Boolean).join('\n\n')
+
   // Rebuilding and resuming must apply changed Cherry instructions without waiting for compaction.
   if (prompt.base.kind === 'native') {
-    return { type: 'preset', preset: 'claude_code', append: prompt.append, snapshot: false }
+    return { type: 'preset', preset: 'claude_code', append, snapshot: false }
   }
   return {
     type: 'custom',
-    prompt: prompt.base.content ? `${prompt.base.content}\n\n${prompt.append}` : prompt.append,
+    prompt: prompt.base.content ? `${prompt.base.content}\n\n${append}` : append,
     snapshot: false
   }
 }
@@ -929,6 +1020,7 @@ export async function buildSystemPrompt(
 export function buildClaudeAgentPrompt({
   agent,
   cwd,
+  workspaceType,
   agentDataPath,
   knowledgeBaseIds = agent.knowledgeBaseIds ?? [],
   disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, { cwd }),
@@ -943,6 +1035,7 @@ export function buildClaudeAgentPrompt({
     'type' | 'name' | 'instructions' | 'configuration' | 'modelName' | 'disabledTools' | 'knowledgeBaseIds'
   >
   cwd: string
+  workspaceType?: AgentWorkspaceType
   agentDataPath: string
   knowledgeBaseIds?: readonly string[]
   disallowedTools?: readonly string[]
@@ -962,8 +1055,10 @@ export function buildClaudeAgentPrompt({
   ].join('\n')
   return buildAgentPrompt({
     workspacePath: cwd,
+    workspaceType,
     agentDataPath,
     agent,
+    channelLinked,
     referenceTool(server, tool) {
       const name = toMcpRuntimeName({ serverName: server, toolName: tool })
       return allowsTool(server, tool) && !isToolDisallowed(name, disallowedTools) ? `\`${name}\`` : undefined

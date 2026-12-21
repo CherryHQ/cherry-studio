@@ -87,48 +87,9 @@ pnpm --filter @cherrystudio/sandbox demo:rpc --python
 Windows streams require Node 24.21+ (24.x) or 26.8+. This checkout uses Electron
 44.9.3 with Node 24.22.0. Older embedded runtimes fail closed at probe/start.
 
-## Application diagnostics
+## Diagnostics and Electron integration
 
-Open **Settings → About & Feedback → Sandbox diagnostics** for four capability test
-groups. Each group describes its coverage and retains its own results; rerunning a
-group replaces only that group’s results. Localized case names lead to expandable
-expected/actual evidence and reports. Run and stop controls remain above the scrollable
-content. RPC and network groups also accept interactive input: edit the numeric value
-and callback authorization, or edit a request URL and origin allowlist, then **Send
-request**. The completed trace shows the effective policy, request, host callbacks,
-response and cleanup; it is not a live event stream. The separate **Custom script** tab probes the backend or runs JavaScript
-with the bundled Electron executable in Node mode. `SandboxService` owns the manager
-through the application lifecycle. The typed `sandbox.probe`, `sandbox.run` and
-`sandbox.stop` IPC routes expose a fixed script policy: no network, an isolated temporary
-write directory, runtime-file read grants, 30 seconds maximum and 64 KiB output.
-The renderer cannot choose an executable, environment, owner or filesystem grants.
-Only one run per managed window is allowed; stop affects that window's run.
-Window destruction and application shutdown cancel active runs. Completed cleanup
-removes temporary files; uncertain cleanup retains the directory and logs its path.
-Source is staged as a CommonJS file inside the per-run workspace, keeping accepted
-32,768-character scripts out of the Windows command line. The file follows workspace
-cleanup: uncertain cleanup retains it with the workspace. Memory/process quotas are
-not enforced by this adapter.
-
-The same dialog offers fixed **File permissions**, **Bidirectional RPC**, **Instance
-management**, and **Network allowlist** diagnostics, individually or sequentially
-with **Run all**. `sandbox.diagnose` accepts only a group name; the host chooses
-fixtures and grants. Results distinguish passed, failed, unsupported, cancelled,
-and inconclusive, and expose expected/actual evidence. Stop, window destruction,
-and shutdown cancel the active group. One operation per window (four windows
-maximum) owns up to two sandbox instances, with a 30-second group deadline.
-
-The separate `sandbox.request` IPC accepts bounded RPC numbers and callback authorization,
-or an HTTP(S) URL and up to 64 origin URLs. URL credentials are rejected; executable,
-owner, host method names and filesystem grants remain host-owned. Interactive RPC runs
-`compute(value) → host.double(value) → +1`. Network requests execute GET inside the guest
-using the instance proxy, with normal TLS certificate verification, a 4 KiB response
-preview and no automatic redirects. Certificate identity is checked against the destination
-hostname or IP, including when the proxy supplies the underlying socket. Host/port grants ignore the origin URL's scheme.
-An empty allowlist denies all targets. A manual response is not an isolation verdict;
-unreachable external services can fail independently of sandbox policy.
-
-The `/diagnostics` package entry runs these fixtures through `SandboxManager`.
+The `/diagnostics` package entry runs fixed capability fixtures (`files`, `rpc`, `instances`, `network`) through `SandboxManager`.
 Its Node guest is bundled at build time with the existing RPC peer; it needs no
 read grant to the checkout or development dependencies. File tests use separate
 read-only, writable and private directories, verify denied files remain unchanged,
@@ -146,10 +107,10 @@ proxy mode is currently unsupported and reported as such. These results do not
 certify hard-link isolation or complete descendant cleanup.
 
 The package builds during installation. Rebuild it after editing sandbox source:
-`pnpm --filter @cherrystudio/sandbox build`. Windows packaging unpacks the MXC SDK
-and Koffi; the service supplies MXC's supported `MXC_FFI_DIR` override for native
-loading outside ASAR. Python RPC remains available through the package examples;
-the application diagnostics entry executes JavaScript only, including its bundled RPC guest.
+`pnpm --filter @cherrystudio/sandbox build`. `SandboxService` owns the manager
+through the Electron main-process lifecycle; Windows packaging unpacks the MXC SDK
+and Koffi, and the service supplies MXC's supported `MXC_FFI_DIR` override for native
+loading outside ASAR. Python RPC remains available through the package examples.
 
 Electron 44.7 validates its installation directory ACL. A development checkout
 inheriting package-specific AppContainer entries may need `ALL APPLICATION PACKAGES`
@@ -261,8 +222,7 @@ trust boundary.
 
 Stopping an instance closes the proxy and its active client connections; failed
 cleanup remains owned for retry. Unexpected proxy server failure stops the target.
-Windows proxy policy and unrestricted networking remain rejected. The editable
-JavaScript runner continues to use `network: deny`.
+Windows proxy policy and unrestricted networking remain rejected.
 
 ## Accepted backend semantics
 

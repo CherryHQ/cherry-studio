@@ -45,13 +45,11 @@ async function showDatabaseUpgradeWindow(
   if (signal.aborted) return
   const settings = readSnapshot([
     'app.language',
-    'app.tray.on_launch',
     'app.zoom_factor',
     'ui.theme_mode',
     'ui.theme_user.color_primary',
     'ui.theme_user.font_family'
   ])
-  if (settings['app.tray.on_launch']) return
 
   const theme = settings['ui.theme_mode']
   if (theme === 'dark' || theme === 'light') nativeTheme.themeSource = theme
@@ -77,7 +75,10 @@ async function showDatabaseUpgradeWindow(
   signal.addEventListener('abort', release, { once: true })
   try {
     await Promise.all([once(window, 'ready-to-show', { signal }), loadWindowEntry(window, metadata.htmlPath, query)])
-    if (!signal.aborted && !window.isDestroyed()) application.showStartupPanel(window)
+    if (!signal.aborted && !window.isDestroyed()) {
+      application.showStartupPanel(window)
+      logger.info('Database upgrade window shown', { usedDatabaseBytes: settings.usedDatabaseBytes })
+    }
   } catch (error) {
     signal.removeEventListener('abort', release)
     release()

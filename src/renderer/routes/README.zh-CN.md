@@ -188,8 +188,9 @@ src/renderer/
 │   ├── settings.tsx          # /settings
 │   ├── settings.index.tsx    # /settings/ 索引路由（平铺点记法——禁止裸 index.tsx）
 │   └── README.md             # 本文档
+├── windows/main/
+│   └── AppShell.tsx          # 主布局（Sidebar + TabBar + Content）
 ├── components/layout/
-│   ├── AppShell.tsx          # 主布局（Sidebar + TabBar + Content）
 │   └── TabRouter.tsx         # Tab 路由容器（MemoryRouter + Activity）
 ├── hooks/
 │   └── useTabs.ts            # Tab 状态管理 Hook

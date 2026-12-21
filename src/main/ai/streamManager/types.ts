@@ -3,6 +3,7 @@ import type { UIMessageChunk } from 'ai'
 
 import type { ExecutionFailure } from '@cherrystudio/remote-protocol/failure'
 import type { AcceptedToolResults } from '@main/ai/messages/AcceptedToolResults'
+import type { ProviderExchangeAttempt } from '@main/ai/observability'
 import type { AgentControlChunk } from '@main/ai/runtime/types'
 import type { Event } from '@main/core/lifecycle'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
@@ -61,6 +62,8 @@ export interface StreamDoneResult extends TerminalOutcome {
   isTopicDone?: boolean
   timings?: TransportTimings
   runtimeTiming?: MessageRuntimeTiming
+  /** Populated by PersistenceListener when a seemingly successful turn had no renderable output. */
+  downgradedError?: { error: SerializedError; failure: ExecutionFailure }
 }
 
 export interface StreamPausedResult extends TerminalOutcome {
@@ -159,6 +162,8 @@ export interface StreamListener {
  */
 export interface StreamExecution {
   readMessage?: () => CherryUIMessage
+  providerExchangeAttempt?: ProviderExchangeAttempt
+  nativeTurnId?: string
   /** Stable user-task identity across retries and tool-approval continuations. */
   taskIds?: readonly string[]
   /** Agent input identity survives a queued turn receiving a new execution attempt. */

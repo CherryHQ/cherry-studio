@@ -2,6 +2,7 @@
 description: Precedence and lifecycle of agent prompt sources — System Prompt, workspace system.md, SOUL.md persona, and variables
 sources:
   - src/main/ai/agents/prompt
+  - packages/plugin-sdk/src/server/agent/index.ts
   - src/main/ai/runtime
   - src/main/ai/runtime/claudeCode/settingsBuilder.ts
   - src/main/ai/runtime/claudeCode/identityHooks.ts
@@ -66,9 +67,37 @@ loads the tool, because Durable defers MCP tools while Pi exposes them to
 codemode only and leaves `tool_search` inactive. With no path left, the
 guidance that names those tools is omitted. The Inline UI section is the exception:
 `render_ui` carries the always-load key, so Pi Durable offers it upfront and the
-section names a direct call on every runtime. Scripts cannot call it.
+section names a direct call on every runtime. Scripts cannot call it. The Pictures
+section names no tool. It appears when the session can reach `web_search` or
+`web_fetch` and has no linked channel, whatever the Inline UI switch says.
 
 Pi and Pi Durable send the current workspace path in a `<cwd>` section.
+Pi Durable also sends the user's local date, weekday and time zone in a
+`<current_date>` section, to roots and isolated subagents. The harness sends a
+section again only when its value changes, so the date patches at most once a
+day. On a provider without mid-conversation system messages, that patch
+rewrites the system prompt, and the conversation's prompt cache rebuilds once.
+
+Plugins add workspace context through `agentContextProviderHook`
+(`@cherrystudio/plugin-sdk/server/agent`). `buildAgentPrompt` collects it for
+open Agents on Cherry's managed Agent runtimes (`claude-code`, `pi`, and
+`pi-durable` — not local Codex, local Claude, or ACP connections) as the
+read-only `plugin_context` live block, one `<plugin_context id="…">` section
+per item ordered by id; sealed built-in Agents (`environment: 'sealed'`, such as
+Cherry Support and Cherry Doctor) and `system` workspaces
+(`AGENT_WORKSPACE_TYPE.SYSTEM`) skip collection across all runtimes. Each
+plugin has a 1.5-second deadline. On failure or timeout, a hook declaring
+`onError: 'pass'` skips only its own contribution. A hook declaring
+`onError: 'deny'` rejects collection and stops prompt construction. On Pi Durable,
+`buildDurablePrompt` passes `pluginContext: null` to `buildAgentPrompt` and
+supplies `plugin_context` as an untagged live `PromptSection` (returning an
+empty string for open Agents in user workspaces when no plugin contributes so
+the section keeps a stable slot before `instructions`), so the harness re-collects
+it before each
+model request — including idle and native queued follow-ups — and emits a
+single-section patch across absent-to-present and present-to-absent transitions
+without rewriting unrelated system sections, rebuilding `instructions`, or
+re-resolving connection-scoped prompt variables.
 The Agent editor shows the workspace path as read-only. A preview opened from
 a conversation uses that session's workspace. The catalog uses the Agent's
 latest session or the system workspace.
@@ -135,9 +164,9 @@ Saving `agent.instructions` invalidates the connection rebuild signature. Change
 
 System Prompt variables are resolved by `buildAgentPrompt` when an Agent
 runtime connection is created or rebuilt. `{{model_name}}` uses the effective connection model name: the session override
-when configured for an interactive turn, otherwise the Agent default. Headless
-(scheduled or responder-less) runs use the Agent default and ignore session
-overrides. Volatile values such as `{{date}}`, `{{time}}`,
+when configured for an interactive turn or a cross-session delivery, otherwise
+the Agent default. Other headless runs, including scheduled turns, use the Agent
+default and ignore session overrides. Volatile values such as `{{date}}`, `{{time}}`,
 and `{{datetime}}` remain connection snapshots until another rebuild; they do
 not force a rebuild every turn.
 

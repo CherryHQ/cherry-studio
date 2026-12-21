@@ -63,18 +63,26 @@ export function readDatabaseUpgradeSnapshot<K extends PreferenceKeyType>(
 }
 
 export function runDatabaseUpgrade(sqlite: Database.Database, migrationsFolder: string): Promise<void> {
+  const startedAt = performance.now()
+  logger.info('Starting database upgrade worker', { migrationsFolder })
   const worker = createDatabaseUpgradeWorker({ workerData: { databasePath: sqlite.name, migrationsFolder } })
   const completion = new Promise<void>((resolve, reject) => {
     let result: ReturnType<typeof runMigrations> | undefined
     worker.once('message', (message: ReturnType<typeof runMigrations>) => {
       result = message
     })
-    worker.once('error', reject)
+    worker.once('error', (error: unknown) => {
+      logger.error('Database upgrade worker failed', { durationMs: Math.round(performance.now() - startedAt), error })
+      reject(error)
+    })
     worker.once('exit', (code: number) => {
+      const durationMs = Math.round(performance.now() - startedAt)
       if (code !== 0 || !result) {
+        logger.error('Database upgrade worker exited without completing', { code, durationMs })
         reject(new Error(`Database upgrade worker exited without completing (code ${code})`))
         return
       }
+      logger.info('Database upgrade worker completed', { durationMs })
       reportMigrationResult(result)
       resolve()
     })

@@ -15,7 +15,13 @@ import {
 } from '@cherrystudio/ui'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import Selector from '@renderer/components/Selector'
-import { SettingGroup as PageSettingGroup, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatFieldClassName,
+  settingsFlatGroupClassName
+} from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider, SettingGroup, SettingRow, SettingTitle } from '@renderer/components/SettingsPrimitives'
 import { useCodeStyleThemeCatalog } from '@renderer/hooks/useCodeStyle'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { CodeStyleVarious } from '@renderer/types/app'
@@ -28,16 +34,15 @@ import {
   resolveSteerShortcut
 } from '@renderer/utils/input'
 import { isMac } from '@renderer/utils/platform'
-import type { ComposerShortcut, ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
+import { cn } from '@renderer/utils/style'
+import type {
+  ComposerShortcut,
+  ContextUsageDisplayFormat,
+  HtmlArtifactDefaultView
+} from '@shared/data/preference/preferenceTypes'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
-import {
-  SettingDivider,
-  SettingGroup,
-  SettingRow,
-  SettingRowTitleSmall,
-  SettingSwitch
-} from './settingsPanelPrimitives'
+import { SettingRowTitleSmall, SettingSwitch } from './settingsPanelPrimitives'
 
 type SelectOption<T extends string = string> = {
   value: T
@@ -73,7 +78,6 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const resolvedSendShortcut = resolveSendShortcut(storedSendShortcut)
   const resolvedNewlineShortcut = resolveNewlineShortcut(newlineShortcut, resolvedSendShortcut)
   const resolvedSteerShortcut = resolveSteerShortcut(steerShortcut, resolvedSendShortcut, resolvedNewlineShortcut)
-  const [promptSuggestions, setPromptSuggestions] = usePreference('agent.input.suggestions.enabled')
   const [enableSpellCheck, setEnableSpellCheck] = usePreference('app.spell_check.enabled')
   const [spellCheckLanguages, setSpellCheckLanguages] = usePreference('app.spell_check.languages')
   const [messageFont, setMessageFont] = usePreference('chat.message.font')
@@ -115,6 +119,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
     themeLight: 'chat.code.viewer.theme_light',
     themeDark: 'chat.code.viewer.theme_dark'
   })
+  const [htmlDefaultView, setHtmlDefaultView] = usePreference('chat.code.html_artifact.default_view')
   const [codeFancyBlock, setCodeFancyBlock] = usePreference('chat.code.fancy_block')
   const wideMode = !narrowMode
   const setWideMode = (checked: boolean) => setNarrowMode(!checked)
@@ -186,10 +191,14 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   )
 
   const renderSection = (title: string, children: ReactNode) => (
-    <PageSettingGroup theme={theme} className={sectionClassName}>
-      <SettingTitle>{title}</SettingTitle>
-      <SettingGroup>{children}</SettingGroup>
-    </PageSettingGroup>
+    <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, sectionClassName)}>
+      <SettingTitle role="heading" aria-level={2}>
+        {title}
+      </SettingTitle>
+      <SettingDivider className={settingsFlatDividerClassName} />
+      {children}
+      <SettingDivider className={settingsFlatDividerClassName} />
+    </SettingGroup>
   )
 
   return (
@@ -202,7 +211,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
             <Select
               value={composerShortcutId(resolvedSendShortcut)}
               onValueChange={setShortcutById(setSendMessageShortcut)}>
-              <SelectTrigger size="sm" className="w-[220px] text-sm">
+              <SelectTrigger size="sm" className={settingsFlatFieldClassName}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="text-sm">
@@ -214,13 +223,13 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-newline-shortcuts" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('settings.messages.input.newline_shortcuts')}</SettingRowTitleSmall>
             <Select
               value={composerShortcutId(resolvedNewlineShortcut)}
               onValueChange={setShortcutById(setNewlineShortcut)}>
-              <SelectTrigger size="sm" className="w-[220px] text-sm">
+              <SelectTrigger size="sm" className={settingsFlatFieldClassName}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="text-sm">
@@ -232,13 +241,13 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-steer-shortcuts" className="scroll-mt-6">
             <SettingRowTitleSmall hint={t('settings.messages.input.steer_shortcuts_hint')}>
               {t('settings.messages.input.steer_shortcuts')}
             </SettingRowTitleSmall>
             <Select value={composerShortcutId(resolvedSteerShortcut)} onValueChange={setShortcutById(setSteerShortcut)}>
-              <SelectTrigger size="sm" className="w-[220px] text-sm">
+              <SelectTrigger size="sm" className={settingsFlatFieldClassName}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="text-sm">
@@ -250,20 +259,9 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingDivider />
-          <SettingRow id="setting-agent-prompt-suggestions" className="scroll-mt-6">
-            <SettingRowTitleSmall hint={t('agent.input.suggestions.hint')}>
-              {t('agent.input.suggestions.label')}
-            </SettingRowTitleSmall>
-            <Switch
-              aria-label={t('agent.input.suggestions.label')}
-              checked={promptSuggestions}
-              onCheckedChange={(checked) => void setPromptSuggestions(checked)}
-            />
-          </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-spell-check" className="scroll-mt-6">
-            <Flex className="mr-4 flex-1 items-center justify-between">
+            <Flex className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 [&_[role=combobox]]:h-8">
               <SettingRowTitleSmall>{t('settings.general.spell_check.label')}</SettingRowTitleSmall>
               {enableSpellCheck && !isMac && (
                 <Selector<string>
@@ -288,7 +286,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
             </Flex>
             <Switch checked={enableSpellCheck} onCheckedChange={(checked) => void setEnableSpellCheck(checked)} />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-show-estimated-tokens" className="scroll-mt-6">
             <SettingSwitch
               checked={showInputEstimatedTokens}
@@ -296,7 +294,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               label={t('settings.messages.input.show_estimated_tokens')}
             />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-context-usage-format" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('settings.messages.input.context_usage_format.label')}</SettingRowTitleSmall>
             <Select
@@ -305,7 +303,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               <SelectTrigger
                 aria-label={t('settings.messages.input.context_usage_format.label')}
                 size="sm"
-                className="w-[220px] text-sm">
+                className={settingsFlatFieldClassName}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="text-sm">
@@ -314,7 +312,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-markdown-rendering-input-message" className="scroll-mt-6">
             <SettingSwitch
               checked={renderInputMessageAsMarkdown}
@@ -322,7 +320,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               label={t('settings.messages.markdown_rendering_input_message')}
             />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow className="scroll-mt-6">
             <SettingSwitch
               checked={pasteLongTextAsFile}
@@ -332,12 +330,12 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
           </SettingRow>
           {pasteLongTextAsFile && (
             <>
-              <SettingDivider />
+              <SettingDivider className={settingsFlatDividerClassName} />
               <SettingRow>
                 <SettingRowTitleSmall>{t('settings.messages.input.paste_long_text_threshold')}</SettingRowTitleSmall>
                 <InputNumber
                   size="small"
-                  className="w-20 text-sm"
+                  className={cn(settingsControlClasses.compact, 'h-8 text-right text-sm')}
                   aria-label={t('settings.messages.input.paste_long_text_threshold')}
                   min={500}
                   max={10000}
@@ -348,7 +346,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               </SettingRow>
             </>
           )}
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-confirm-delete-message" className="scroll-mt-6">
             <SettingSwitch
               checked={confirmDeleteMessage}
@@ -364,20 +362,21 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
           <SettingRow id="setting-appearance-wide-mode" className="scroll-mt-6">
             <SettingSwitch checked={wideMode} onCheckedChange={setWideMode} label={t('settings.messages.wide_mode')} />
           </SettingRow>
-          {!wideMode && (
-            <>
-              <SettingDivider />
-              <SettingRow id="setting-appearance-narrow-mode-resizable" className="scroll-mt-6 pl-2">
-                <SettingSwitch
-                  checked={narrowModeResizable}
-                  onCheckedChange={setNarrowModeResizable}
-                  label={t('settings.messages.narrow_mode_resizable.label')}
-                  hint={t('settings.messages.narrow_mode_resizable.hint')}
-                />
-              </SettingRow>
-            </>
-          )}
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow id="setting-appearance-narrow-mode-resizable" className="scroll-mt-6">
+            <SettingRowTitleSmall
+              className={wideMode ? 'text-muted-foreground' : undefined}
+              hint={t('settings.messages.narrow_mode_resizable.hint')}>
+              {t('settings.messages.narrow_mode_resizable.label')}
+            </SettingRowTitleSmall>
+            <Switch
+              checked={narrowModeResizable}
+              disabled={wideMode}
+              onCheckedChange={setNarrowModeResizable}
+              aria-label={t('settings.messages.narrow_mode_resizable.label')}
+            />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-use-serif-font" className="scroll-mt-6">
             <SettingSwitch
               checked={messageFont === 'serif'}
@@ -385,7 +384,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               label={t('settings.messages.use_serif_font')}
             />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-thought-auto-collapse" className="scroll-mt-6">
             <SettingSwitch
               checked={thoughtAutoCollapse}
@@ -394,7 +393,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               hint={t('chat.settings.thought_auto_collapse.tip')}
             />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-keep-intermediate-text" className="scroll-mt-6">
             <SettingSwitch
               checked={keepIntermediateAssistantText}
@@ -403,7 +402,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               hint={t('settings.messages.keep_intermediate_text.hint')}
             />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-user-message-default-expanded" className="scroll-mt-6">
             <SettingSwitch
               checked={userMessageDefaultExpanded}
@@ -412,7 +411,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               hint={t('settings.messages.user_content.default_expanded.hint')}
             />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-scroll-to-bottom-on-send" className="scroll-mt-6">
             <SettingSwitch
               checked={scrollToBottomOnSend}
@@ -421,7 +420,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               hint={t('settings.messages.scroll_to_bottom_on_send.hint')}
             />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-show-message-outline" className="scroll-mt-6">
             <SettingSwitch
               checked={showMessageOutline}
@@ -429,11 +428,11 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               label={t('settings.messages.show_message_outline')}
             />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-message-style" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('message.message.style.label')}</SettingRowTitleSmall>
             <Select value={messageStyle} onValueChange={setMessageStyle}>
-              <SelectTrigger size="sm" className="w-[220px] text-sm">
+              <SelectTrigger size="sm" className={settingsFlatFieldClassName}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="text-sm">
@@ -445,11 +444,11 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-multi-model-style" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('message.message.multi_model_style.label')}</SettingRowTitleSmall>
             <Select value={multiModelMessageStyle} onValueChange={setMultiModelMessageStyle}>
-              <SelectTrigger size="sm" className="w-[220px] text-sm">
+              <SelectTrigger size="sm" className={settingsFlatFieldClassName}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="text-sm">
@@ -468,11 +467,11 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-message-navigation" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('settings.messages.navigation.label')}</SettingRowTitleSmall>
             <Select value={messageNavigation} onValueChange={setMessageNavigation}>
-              <SelectTrigger size="sm" className="w-[220px] text-sm">
+              <SelectTrigger size="sm" className={settingsFlatFieldClassName}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="text-sm">
@@ -484,7 +483,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-message-font-size" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('settings.font_size.title')}</SettingRowTitleSmall>
           </SettingRow>
@@ -524,7 +523,10 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
           <SettingRow id="setting-appearance-code-style" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('message.message.code_style')}</SettingRowTitleSmall>
             <Select value={codeStyle} onValueChange={onCodeStyleChange}>
-              <SelectTrigger aria-label={t('message.message.code_style')} size="sm" className="w-[220px] text-sm">
+              <SelectTrigger
+                aria-label={t('message.message.code_style')}
+                size="sm"
+                className={settingsFlatFieldClassName}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="text-sm">
@@ -536,7 +538,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-code-editor-style" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('chat.settings.code_editor.title')}</SettingRowTitleSmall>
             <Select
@@ -544,7 +546,10 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               onValueChange={(value) =>
                 void setCodeEditor({ [theme === ThemeMode.light ? 'themeLight' : 'themeDark']: value })
               }>
-              <SelectTrigger aria-label={t('chat.settings.code_editor.title')} size="sm" className="w-[220px] text-sm">
+              <SelectTrigger
+                aria-label={t('chat.settings.code_editor.title')}
+                size="sm"
+                className={settingsFlatFieldClassName}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="text-sm">
@@ -556,7 +561,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               </SelectContent>
             </Select>
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-code-fancy-block" className="scroll-mt-6">
             <SettingSwitch
               checked={codeFancyBlock}
@@ -565,7 +570,30 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               hint={t('chat.settings.code_fancy_block.tip')}
             />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow id="setting-appearance-html-artifact-default-view" className="scroll-mt-6">
+            <SettingRowTitleSmall
+              className={codeFancyBlock ? undefined : 'text-muted-foreground'}
+              hint={t('chat.settings.html_artifact_default_view.tip')}>
+              {t('chat.settings.html_artifact_default_view.label')}
+            </SettingRowTitleSmall>
+            <Select
+              value={htmlDefaultView}
+              onValueChange={(value) => void setHtmlDefaultView(value as HtmlArtifactDefaultView)}>
+              <SelectTrigger
+                disabled={!codeFancyBlock}
+                aria-label={t('chat.settings.html_artifact_default_view.label')}
+                size="sm"
+                className={settingsFlatFieldClassName}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="text-sm">
+                <SelectItem value="preview">{t('html_artifacts.preview')}</SelectItem>
+                <SelectItem value="code">{t('html_artifacts.code')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-code-editor-enabled" className="scroll-mt-6">
             <SettingSwitch
               checked={codeEditor.enabled}
@@ -575,7 +603,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
           </SettingRow>
           {codeEditor.enabled && (
             <>
-              <SettingDivider />
+              <SettingDivider className={settingsFlatDividerClassName} />
               <SettingRow className="pl-2">
                 <SettingSwitch
                   checked={codeEditor.highlightActiveLine}
@@ -583,7 +611,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
                   label={t('chat.settings.code_editor.highlight_active_line')}
                 />
               </SettingRow>
-              <SettingDivider />
+              <SettingDivider className={settingsFlatDividerClassName} />
               <SettingRow className="pl-2">
                 <SettingSwitch
                   checked={codeEditor.foldGutter}
@@ -591,7 +619,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
                   label={t('chat.settings.code_editor.fold_gutter')}
                 />
               </SettingRow>
-              <SettingDivider />
+              <SettingDivider className={settingsFlatDividerClassName} />
               <SettingRow className="pl-2">
                 <SettingSwitch
                   checked={codeEditor.autocompletion}
@@ -599,7 +627,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
                   label={t('chat.settings.code_editor.autocompletion')}
                 />
               </SettingRow>
-              <SettingDivider />
+              <SettingDivider className={settingsFlatDividerClassName} />
               <SettingRow className="pl-2">
                 <SettingSwitch
                   checked={codeEditor.keymap}
@@ -609,7 +637,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               </SettingRow>
             </>
           )}
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-show-line-numbers" className="scroll-mt-6">
             <SettingSwitch
               checked={codeShowLineNumbers}
@@ -617,7 +645,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               label={t('chat.settings.show_line_numbers')}
             />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-code-collapsible" className="scroll-mt-6">
             <SettingSwitch
               checked={codeCollapsible}
@@ -625,7 +653,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               label={t('chat.settings.code_collapsible')}
             />
           </SettingRow>
-          <SettingDivider />
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-code-wrappable" className="scroll-mt-6">
             <SettingSwitch
               checked={codeWrappable}

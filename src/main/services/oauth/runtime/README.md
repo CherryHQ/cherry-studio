@@ -29,7 +29,7 @@ create a leaky mega-abstraction:
 
 | Flow | Where | Why separate |
 | --- | --- | --- |
-| MCP remote servers | `src/main/ai/mcp/oauth/` | SDK-driven (`@modelcontextprotocol/client` `OAuthClientProvider`) + dynamic client registration (RFC 7591); control is inverted — the SDK drives, we implement an interface. Storage is per-server-URL JSON files. |
+| MCP remote servers | `src/main/ai/mcp/oauth/` | SDK-driven (`@modelcontextprotocol/client` `OAuthClientProvider`) using Client ID Metadata Documents (CIMD / SEP-991) with dynamic client registration (RFC 7591) fallback; control is inverted — the SDK drives, we implement an interface. Storage is per-server-URL JSON files. |
 | GitHub Copilot | `src/main/services/CopilotService.ts` | Device flow (RFC 8628) — no redirect/callback; encrypted-file storage. |
 | Nutstore | `src/main/services/nutstore/` | Proprietary SSO with custom encryption — not standard OAuth. |
 | Feishu / WeChat | `src/main/ai/channels/adapters/` | Proprietary device/binary protocols — not OAuth. |
@@ -91,8 +91,9 @@ provider also touches:
 5. **Chat runtime** — `src/main/ai/provider/config.ts` (`buildXxxConfig` /
    `buildXxxFetch`) + per-provider request shaping. This is a *separate axis*
    from OAuth (every upstream API differs) and cannot be made config-only.
-6. **Model catalog** — the registry row + `provider-models.json`
-   (`modelListSource: 'registry'` for subscription providers).
+6. **Model catalog** — the registry row + `provider-models.json`. Set
+   `modelListSource: 'registry'` when the upstream has no model list API. Codex has
+   one, so `src/main/ai/provider/listModels.ts` fetches it with the OAuth session.
 
 ## Extending
 

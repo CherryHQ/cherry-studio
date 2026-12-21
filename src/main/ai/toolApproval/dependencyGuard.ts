@@ -129,7 +129,9 @@ export async function detectMiseMutation(command: string, dialect: CommandDialec
   for (const executed of await executedCommands(command, dialect)) {
     if (executed.executable !== 'mise') continue
     const [first, second] = executed.subcommands
-    if (MISE_MUTATIONS.has(first) || MISE_NESTED_MUTATIONS[first]?.includes(second)) {
+    const nested =
+      first !== undefined && Object.hasOwn(MISE_NESTED_MUTATIONS, first) ? MISE_NESTED_MUTATIONS[first] : undefined
+    if (MISE_MUTATIONS.has(first) || nested?.includes(second)) {
       return 'direct mise mutation (use cli_search / cli_install)'
     }
   }

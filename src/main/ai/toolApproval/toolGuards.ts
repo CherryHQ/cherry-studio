@@ -21,6 +21,8 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 const logger = loggerService.withContext('ClaudeCodeToolGuards')
 
 export interface ToolGuardInteractionState {
+  readonly autoApproveHeadlessTools?: boolean
+  readonly readonlyEventTurn?: boolean
   readonly currentTurn: 'none' | 'interactive' | 'headless'
   readonly userResponse: 'unavailable' | 'stream' | 'message'
 }
@@ -37,6 +39,8 @@ export interface ToolGuardContext {
   readonly pluginDirectories: ReadonlyMap<string, string>
   readonly cwd: string
   readonly agentDataPath: string
+  /** Canonical roots for the enabled managed Skills in this connection. */
+  readonly skillRoots?: readonly string[]
   readonly signal?: AbortSignal
   /** Whether the connection model accepts native image input. Undefined preserves legacy behavior. */
   readonly supportsImages?: boolean

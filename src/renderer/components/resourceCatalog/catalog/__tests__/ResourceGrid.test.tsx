@@ -14,11 +14,32 @@ import { ResourceCardMenu } from '../ResourceCardMenu'
 import { ResourceCard } from '../ResourceCards'
 import { ResourceGrid } from '../ResourceGrid'
 
-const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobalEnabledMock } = vi.hoisted(() => ({
-  deleteGroupMock: vi.fn(),
-  updateGroupMock: vi.fn(),
-  updateAssistantMock: vi.fn(),
-  updateSkillGlobalEnabledMock: vi.fn()
+const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobalEnabledMock, extensionsContextMock } =
+  vi.hoisted(() => ({
+    deleteGroupMock: vi.fn(),
+    updateGroupMock: vi.fn(),
+    updateAssistantMock: vi.fn(),
+    updateSkillGlobalEnabledMock: vi.fn(),
+    extensionsContextMock: {
+      value: {
+        truePluginIds: new Set(['skill-system-mcv-plugin-deadbeef']),
+        localStandaloneSkillWrapperIds: new Set([
+          'qa-skill-1215',
+          'skill-mcv-origin-deadbeef',
+          'skill-system-mcv-origin-deadbeef'
+        ]),
+        standaloneSkillWrapperIds: new Set([
+          'cherryin-writer-1a2b3c4d',
+          'qa-skill-1215',
+          'skill-mcv-origin-deadbeef',
+          'skill-system-mcv-origin-deadbeef'
+        ])
+      }
+    }
+  }))
+
+vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
+  useOptionalExtensionsContext: () => extensionsContextMock.value
 }))
 
 vi.mock('react-i18next', () => ({
@@ -54,6 +75,8 @@ vi.mock('react-i18next', () => ({
           'library.type.skill': '技能',
           'settings.skills.globalEnabled': '全局启用',
           'settings.skills.globalToggle': '全局启用技能',
+          'settings.skills.source.plugin': 'Plugin',
+          'settings.skills.source.system': 'System import',
           'settings.skills.source.local': '本地',
           'settings.skills.tryNow': '立即试用',
           'settings.skills.toggleFailed': '更新技能全局状态失败'
@@ -516,7 +539,7 @@ describe('ResourceGrid empty state copy', () => {
     renderResourceGrid({ activeResourceType: 'skill', onSearchChange, variant: 'settings', title: '技能' })
     await userEvent.setup().click(screen.getByRole('button', { name: 'common.search' }))
 
-    fireEvent.change(screen.getByPlaceholderText('library.toolbar.search_placeholder'), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'common.search' }), {
       target: { value: 'creator' }
     })
     expect(onSearchChange).toHaveBeenCalledWith('creator')
@@ -571,6 +594,34 @@ describe('ResourceGrid empty state copy', () => {
 
     expect(screen.getByText('library.empty_state.no_match_title')).toBeInTheDocument()
     expect(screen.getByText('library.empty_state.no_match_description')).toBeInTheDocument()
+  })
+
+  it('partitions secondary plugin skills under the splitSecondarySection heading in settings layout', () => {
+    const primary = {
+      ...(createSkillResource() as Extract<ResourceItem, { type: 'skill' }>),
+      id: 'direct-skill',
+      name: 'Direct Skill'
+    }
+    const baseBundled = createSkillResource() as Extract<ResourceItem, { type: 'skill' }>
+    const bundled = {
+      ...baseBundled,
+      id: 'bundled-skill',
+      name: 'Bundled Skill',
+      raw: { ...baseBundled.raw, source: 'plugin' as const, sourcePluginId: 'acme-tools' }
+    }
+
+    renderResourceGrid({
+      activeResourceType: 'skill',
+      variant: 'settings',
+      resources: [primary, bundled],
+      splitSecondarySection: {
+        title: 'From Plugins',
+        predicate: (r) => r.type === 'skill' && r.raw.sourcePluginId === 'acme-tools'
+      }
+    })
+
+    expect(screen.getByText('From Plugins')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Bundled Skill' })).toBeInTheDocument()
   })
 })
 
@@ -830,6 +881,29 @@ describe('ResourceGrid card actions', () => {
     expect(screen.queryByText('1.2.3')).not.toBeInTheDocument()
   })
 
+  it.each(['qa-skill-1215', 'skill-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef'])(
+    'labels local standalone skill %s by its catalog origin in the settings list',
+    (id) => {
+      const skill = createSkillResource()
+      skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: id, namespace: id }
+      render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
+
+      expect(screen.getByText('本地')).toBeVisible()
+    }
+  )
+
+  it('shows Plugin and offers plugin management for a manifest skill with a system wrapper ID', async () => {
+    const id = 'skill-system-mcv-plugin-deadbeef'
+    const skill = createSkillResource()
+    skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: id, namespace: id }
+    render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
+
+    expect(screen.queryByText('System import')).not.toBeInTheDocument()
+    expect(screen.getByText('Plugin')).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.getByRole('menuitem', { name: 'settings.skills.manageInPlugins' })).toBeInTheDocument()
+  })
+
   it('keeps Try Now and More visible on every settings Skill card', async () => {
     const user = userEvent.setup()
     const skill = createSkillResource()
@@ -1063,6 +1137,85 @@ describe('ResourceCardMenu group binding', () => {
 
     await user.click(screen.getByRole('button', { name: /common.more/ }))
     expect(screen.getByRole('menuitem', { name: /library.action.uninstall/ })).toBeInTheDocument()
+  })
+
+  it('replaces uninstall with Manage in Plugins for plugin-managed skills', async () => {
+    const user = userEvent.setup()
+    const onManagePlugin = vi.fn()
+    const pluginSkill = createSkillResource()
+    pluginSkill.raw = {
+      ...pluginSkill.raw,
+      source: 'plugin',
+      sourcePluginId: 'acme-tools'
+    }
+
+    render(
+      <ResourceCardMenu
+        resource={pluginSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={onManagePlugin}
+        allGroups={[]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.queryByRole('menuitem', { name: /library.action.uninstall/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: /settings.skills.manageInPlugins/ }))
+    await waitFor(() => expect(onManagePlugin).toHaveBeenCalledWith('acme-tools'))
+  })
+
+  it('keeps uninstall available for standalone marketplace wrapper skills', async () => {
+    const user = userEvent.setup()
+    const wrapperSkill = createSkillResource()
+    wrapperSkill.raw = {
+      ...wrapperSkill.raw,
+      source: 'plugin',
+      sourcePluginId: 'cherryin-writer-1a2b3c4d'
+    }
+
+    extensionsContextMock.value = {
+      ...extensionsContextMock.value,
+      localStandaloneSkillWrapperIds: new Set<string>(),
+      standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
+    }
+    const { rerender } = render(
+      <ResourceCardMenu
+        resource={wrapperSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={vi.fn()}
+        allGroups={[]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.getByRole('menuitem', { name: /library.action.uninstall/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /settings.skills.manageInPlugins/ })).not.toBeInTheDocument()
+
+    // Failing closed when expanded or wrapper ownership is absent hides direct uninstall.
+    extensionsContextMock.value = {
+      ...extensionsContextMock.value,
+      localStandaloneSkillWrapperIds: new Set<string>(),
+      standaloneSkillWrapperIds: new Set()
+    }
+    rerender(
+      <ResourceCardMenu
+        resource={wrapperSkill}
+        onClose={vi.fn()}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+        onExport={vi.fn()}
+        onManagePlugin={vi.fn()}
+        allGroups={[]}
+      />
+    )
+    expect(screen.queryByRole('menuitem', { name: /library.action.uninstall/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /settings.skills.manageInPlugins/ })).toBeInTheDocument()
   })
 
   it('offers archive without permanent deletion for assistant resources', async () => {

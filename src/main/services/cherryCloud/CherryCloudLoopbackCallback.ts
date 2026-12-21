@@ -1,9 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 
-const LOOPBACK_HOST = '127.0.0.1'
-const CALLBACK_PATH = '/cloud-auth/callback'
+export const LOOPBACK_HOST = '127.0.0.1'
+export const CALLBACK_PATH = '/cloud-auth/callback'
 const STARTUP_TIMEOUT_MS = 60_000
 type CompletionResult = 'success' | 'failure' | 'invalid'
+/** Handles the callback; resolves to the signed-in account ID, if any, for the completion page. */
+type LoopbackHandler = (url: URL) => Promise<string | null | void>
 
 export class CherryCloudLoopbackCallback {
   private timeout: NodeJS.Timeout | null = null
@@ -13,16 +15,13 @@ export class CherryCloudLoopbackCallback {
   private constructor(
     private readonly server: Server,
     public readonly port: number,
-    private readonly callback: (url: URL) => Promise<void>,
-    private readonly completionOrigin: string
+    private readonly callback: LoopbackHandler,
+    private completionOrigin: string
   ) {
     this.setTimeout(STARTUP_TIMEOUT_MS)
   }
 
-  public static async open(
-    callback: (url: URL) => Promise<void>,
-    completionOrigin: string
-  ): Promise<CherryCloudLoopbackCallback> {
+  public static async open(callback: LoopbackHandler, completionOrigin: string): Promise<CherryCloudLoopbackCallback> {
     const server = createServer()
 
     await new Promise<void>((resolve, reject) => {
@@ -45,6 +44,11 @@ export class CherryCloudLoopbackCallback {
       void receiver.handleRequest(request, response)
     })
     return receiver
+  }
+
+  /** The Cloud API origin whose completion page the browser lands on. */
+  public setCompletionOrigin(origin: string): void {
+    this.completionOrigin = origin
   }
 
   public setExpiresAt(value: string): void {
@@ -75,18 +79,22 @@ export class CherryCloudLoopbackCallback {
     }
 
     try {
-      await this.callback(target)
+      const accountId = await this.callback(target)
       this.handled = true
       this.dispose()
-      this.redirectToCompletion(response, target.searchParams.has('error') ? 'failure' : 'success')
+      if (target.searchParams.has('error')) this.redirectToCompletion(response, 'failure')
+      else this.redirectToCompletion(response, 'success', accountId || undefined)
     } catch {
       this.redirectToCompletion(response, 'invalid')
     }
   }
 
-  private redirectToCompletion(response: ServerResponse, result: CompletionResult): void {
+  private redirectToCompletion(response: ServerResponse, result: CompletionResult, accountId?: string): void {
     const location = new URL('/login/complete', this.completionOrigin)
-    location.hash = new URLSearchParams({ desktop_result: result }).toString()
+    const fragment = new URLSearchParams({ desktop_result: result })
+    // The browser is signed in at accounts-portal, not on Cloud; the profile lets the page open the account center.
+    if (accountId) fragment.set('profile', accountId)
+    location.hash = fragment.toString()
     response
       .writeHead(303, {
         'Cache-Control': 'no-store',
