@@ -76,6 +76,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
   let tempRoot: string
   let manager: PluginManagerService
   let registry: PluginRegistryService
+  let externalExportEnabled: boolean
   let persistStore: Record<string, unknown>
 
   async function createTempDir(prefix: string): Promise<string> {
@@ -98,6 +99,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
     MockMainPreferenceServiceUtils.resetMocks()
     tempRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'plugin-skill-dist-'))
     persistStore = {}
+    externalExportEnabled = false
 
     registry = new PluginRegistryService()
     manager = new PluginManagerService()
@@ -128,7 +130,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => {
-            if (key === 'agent.skills.external_export.enabled') return false
+            if (key === 'agent.skills.external_export.enabled') return externalExportEnabled
             if (key === 'feature.plugins.disabled_ids') return []
             return undefined
           },
@@ -353,6 +355,56 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
         expect(agentGlobalSkillService.getById(installed.id)).toBeNull()
       }
     )
+
+    it('round-trips an unnamed root skill from a long Unicode ZIP without changing its identity', async () => {
+      const stem = '𐐀'.repeat(62)
+      const zipPath = path.join(tempRoot, stem + '.zip')
+      const zip = new JSZip()
+      zip.file('SKILL.md', '# Original')
+      await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+      const installed = await installSkillFromZip(manager, { zipFilePath: zipPath })
+      expect(installed.name).toBe(stem)
+      expect(Buffer.byteLength(`.${installed.folderName}.cleanup`)).toBeLessThanOrEqual(255)
+      await fs.promises.writeFile(zipPath, await skillService.exportArchive(installed.id))
+      const reimported = await installSkillFromZip(manager, { zipFilePath: zipPath })
+      expect(reimported).toMatchObject({
+        id: installed.id,
+        sourcePluginId: installed.sourcePluginId,
+        folderName: installed.folderName,
+        name: stem
+      })
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(dbh.db.select().from(agentGlobalSkillTable).all()).toHaveLength(1)
+      expect(
+        await fs.promises.readFile(path.join(skillService.getInstalledSkillDirectory(reimported), 'SKILL.md'), 'utf8')
+      ).toBe('# Original')
+    })
+
+    it('rejects an external export collision without committing the ZIP install or touching user files', async () => {
+      externalExportEnabled = true
+      const zipPath = path.join(tempRoot, 'work.zip')
+      const zip = new JSZip()
+      zip.file('SKILL.md', '---\nname: planner\n---\n# Planner')
+      await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+      const initial = await installSkillFromZip(manager, { zipFilePath: zipPath })
+      await manager.uninstall(initial.sourcePluginId!)
+      const target = application.getPath('external.agents.skills', initial.folderName)
+      await fs.promises.mkdir(target, { recursive: true })
+      const userFile = path.join(target, 'notes.txt')
+      await fs.promises.writeFile(userFile, 'keep')
+
+      await expect(installSkillFromZip(manager, { zipFilePath: zipPath })).rejects.toThrow(
+        /conflicts with an existing user entry/
+      )
+      expect(await fs.promises.readFile(userFile, 'utf8')).toBe('keep')
+      expect(pluginInstallationService.listAll()).toHaveLength(0)
+      expect(dbh.db.select().from(agentGlobalSkillTable).all()).toHaveLength(0)
+      expect(fs.existsSync(application.getPath('feature.plugins.packages', initial.sourcePluginId!))).toBe(false)
+      await expect(
+        fs.promises.lstat(application.getPath('feature.agents.claude.skills', initial.folderName))
+      ).rejects.toMatchObject({ code: 'ENOENT' })
+    })
 
     it('uses canonical ZIP path provenance for symlinks and installs repo zipballs within per-skill limits', async () => {
       const realZipPath = path.join(tempRoot, 'source.zip')
