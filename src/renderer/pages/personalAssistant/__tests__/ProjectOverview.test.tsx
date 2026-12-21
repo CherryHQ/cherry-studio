@@ -52,7 +52,7 @@ it('keeps work and plans from a late project response out of the current overvie
   expect(page.ensures()).toEqual([])
 })
 
-it('shows distinct references for same-title work and plans in a project overview', async () => {
+it('keeps same-title work identifiable in its details and retains plan references in the overview', async () => {
   const first = { ...betaWork, workRef: 'first-87654321' }
   const second = { ...betaWork, workRef: 'second-87654321' }
   const third = { ...betaWork, workRef: 'third-12345678' }
@@ -63,13 +63,16 @@ it('shows distinct references for same-title work and plans in a project overvie
     if (req.path === '/pa/schedules') return dataReply(req.id, [firstPlan, secondPlan])
     return undefined
   })
-  const firstCard = await screen.findByRole('article', { name: `${first.title} #${first.workRef}` })
-  const secondCard = screen.getByRole('article', { name: `${second.title} #${second.workRef}` })
-  expect(firstCard).toBeVisible()
-  expect(screen.getByRole('article', { name: `${third.title} #12345678` })).toBeVisible()
+  page.work.push(second)
+  const cards = await screen.findAllByRole('article', { name: first.title })
+  expect(cards).toHaveLength(3)
+  for (const card of cards) expect(card).not.toHaveTextContent(/#|Version/)
   expect(await screen.findByRole('article', { name: /#plan-one-87654321/ })).toBeVisible()
   expect(screen.getByRole('article', { name: /#plan-two-87654321/ })).toBeVisible()
-  await page.user.click(within(secondCard).getByRole('button', { name: /#second-87654321/ }))
+  await page.user.click(within(cards[1]).getByRole('button', { name: second.title }))
+  const details = await screen.findByRole('dialog', { name: second.title })
+  expect(await within(details).findByText(`#${second.workRef}`)).toBeVisible()
+  expect(within(details).getByText(`Version ${second.revision}`)).toBeVisible()
   expect(page.router.state.location.search.workRef).toEqual(second.workRef)
   expect(page.ensures()).toEqual([])
 })
@@ -214,7 +217,7 @@ it.each([
     await page.type(draft)
 
     const timeline = await screen.findByRole('log', { name: en['personal_assistant.conversation'] })
-    await page.user.click(within(timeline).getByRole('button', { name: second.title }))
+    await page.user.click(within(timeline).getByRole('button', { name: (name) => name.startsWith(second.title) }))
     const preview = await screen.findByRole('dialog', { name: second.title })
     if (coordinatorWorkspaceId) {
       page.work[page.work.indexOf(second)] = { ...second, artifacts: [] }
@@ -274,7 +277,7 @@ it('closes a timeline preview after the pending revision is accepted', async () 
     ])
   )
   const timeline = await screen.findByRole('log', { name: en['personal_assistant.conversation'] })
-  await page.user.click(within(timeline).getByRole('button', { name: second.title }))
+  await page.user.click(within(timeline).getByRole('button', { name: (name) => name.startsWith(second.title) }))
   await screen.findByRole('dialog', { name: second.title })
 
   await act(async () => {

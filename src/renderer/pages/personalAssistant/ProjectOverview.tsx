@@ -9,7 +9,6 @@ import type { InputFor } from '@shared/ipc/types'
 import { PlanCards } from './PlanCard'
 import { useProjectWork } from './useProjectWork'
 import { WorkCard, WorkDetails } from './WorkCard'
-import { workReferences } from './workReference'
 
 export type PendingPlanRuns = Map<string, Extract<InputFor<'ai.pa.schedule.change'>, { action: 'run' }>>
 
@@ -57,7 +56,6 @@ export function ProjectOverview({
   const { work, waiting } = useProjectWork(workspaceId, workRef)
   const scopedWork = works.data?.filter((item) => item.workspaceId === workspaceId) ?? []
   const scopedPlans = plans.data?.filter((item) => item.workspaceId === workspaceId) ?? []
-  const references = workReferences(scopedWork)
   const refreshPlans = async () => {
     await refetchPlans()
   }
@@ -91,13 +89,7 @@ export function ProjectOverview({
             </p>
           ) : scopedWork.length ? (
             scopedWork.map((item) => (
-              <WorkCard
-                key={item.workRef}
-                work={item}
-                reference={references.get(item.workRef)}
-                artifactScope={workspaceId}
-                onPreview={onPreview}
-              />
+              <WorkCard key={item.workRef} work={item} artifactScope={workspaceId} onPreview={onPreview} />
             ))
           ) : (
             <p className="text-sm text-muted-foreground">{t('personal_assistant.projects.no_work')}</p>
@@ -121,7 +113,6 @@ export function ProjectOverview({
         <WorkDetails
           key={workRef}
           work={work}
-          reference={work && references.get(work.workRef)}
           loading={waiting}
           artifactScope={workspaceId}
           onContinue={authorizedContinuation ? onContinue : undefined}

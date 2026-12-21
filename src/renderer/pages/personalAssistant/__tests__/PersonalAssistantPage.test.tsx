@@ -46,6 +46,8 @@ vi.mock('../PersonalAssistantComposer', () => ({
 
 const i18n = createInstance()
 beforeAll(async () => {
+  // The edit approval preview mounts @pierre/diffs, which adopts a stylesheet in its shadow root.
+  CSSStyleSheet.prototype.replaceSync ??= () => {}
   window.scrollTo = vi.fn()
   HTMLElement.prototype.hasPointerCapture ??= () => false
   HTMLElement.prototype.setPointerCapture ??= () => {}
@@ -164,11 +166,24 @@ it('shows the missing parts of a joint request even after this worker completed'
 it('revises the chosen same-name item and can remove the selection to send independent work', async () => {
   const user = userEvent.setup()
   const { send } = await openPage({ work: [makeWork('first-12345678', 1), makeWork('second-12345678', 2)] })
-  expect(await screen.findByRole('article', { name: 'Weekly report #first-12345678' })).toBeVisible()
-  expect(screen.getAllByRole('article')).toHaveLength(2)
+  const cards = await screen.findAllByRole('article', { name: 'Weekly report' })
+  expect(cards).toHaveLength(2)
   expect(screen.getAllByRole('textbox')).toHaveLength(1)
-  const second = screen.getByRole('article', { name: 'Weekly report #second-12345678' })
-  expect(within(second).getByText('Version 2')).toBeVisible()
+  const [first, second] = cards
+  for (const [card, ref, revision] of [
+    [first, 'first-12345678', 1],
+    [second, 'second-12345678', 2]
+  ] as const) {
+    expect(card).toBeVisible()
+    expect(card).not.toHaveTextContent(/#12345678|#first-12345678|#second-12345678|Version/)
+    const preview = within(card).getByRole('button', { name: /^Weekly report/ })
+    expect(preview).not.toHaveAccessibleName(/#|Version/)
+    await user.click(preview)
+    const details = await screen.findByRole('dialog', { name: 'Weekly report' })
+    expect(within(details).getByText(`#${ref}`)).toBeVisible()
+    expect(within(details).getByText(`Version ${revision}`)).toBeVisible()
+    await user.click(within(details).getByRole('button', { name: 'Close' }))
+  }
   await user.click(within(second).getByRole('button', { name: 'Continue Editing' }))
   await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Translate')
   await user.click(screen.getByRole('button', { name: 'Send' }))
@@ -187,9 +202,10 @@ it('revises the chosen same-name item and can remove the selection to send indep
 it('does not silently retarget a selected version after another window publishes a revision', async () => {
   const user = userEvent.setup()
   const { send, conversation, reads } = await openPage()
-  const first = await screen.findByRole('article', { name: 'Weekly report #first' })
-  expect(within(first).getByText('Version 1')).toBeVisible()
+  const [first] = await screen.findAllByRole('article', { name: 'Weekly report' })
   await user.click(within(first).getByRole('button', { name: 'Continue Editing' }))
+  expect(screen.getByRole('button', { name: 'Remove work reference' })).toBeEnabled()
+  expect(screen.queryByText('Version 1')).not.toBeInTheDocument()
   reads['/pa/conversation'] = { ...conversation, work: [makeWork('first', 3)] }
   act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/pa/conversation' }]))
   expect(await screen.findByText(en['personal_assistant.work.changed'])).toBeInTheDocument()
@@ -209,8 +225,10 @@ it('loads the selected work model on demand and confirms a session-only reset', 
   }
   const card = await screen.findByRole('article', { name: 'Weekly report' })
   expect(vi.mocked(dataApiService.get).mock.calls.some(([path]) => path.endsWith('/model'))).toBe(false)
-  await user.click(within(card).getByRole('button', { name: 'Weekly report' }))
+  await user.click(within(card).getByRole('button', { name: /^Weekly report/ }))
   const dialog = await screen.findByRole('dialog', { name: 'Weekly report' })
+  expect(within(dialog).getByText('#first')).toBeVisible()
+  expect(within(dialog).getByText('Version 3')).toBeVisible()
   expect(await within(dialog).findByText('p::old')).toBeVisible()
   await user.click(within(dialog).getByRole('button', { name: en['personal_assistant.model.default'] }))
   expect(dataApiService.put).not.toHaveBeenCalled()
@@ -228,6 +246,7 @@ it('loads the selected work model on demand and confirms a session-only reset', 
 it('opens a read-only deep link with no extra composer or access to a worker session', async () => {
   await openPage({ url: '/app/personal-assistant?workRef=second' })
   const dialog = await screen.findByRole('dialog', { name: 'Weekly report' })
+  expect(within(dialog).getByText('#second')).toBeVisible()
   expect(within(dialog).getByText('Version 2')).toBeInTheDocument()
   expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument()
   expect(vi.mocked(dataApiService.get).mock.calls.some(([path]) => path.startsWith('/agent-sessions/'))).toBe(false)
@@ -725,7 +744,9 @@ it('opens the exact work named in a revision approval for two same-name, same-ve
   await user.click(within(region).getByRole('button', { name: 'Work details #abc123ef' }))
   const dialog = await screen.findByRole('dialog', { name: 'Weekly report' })
   expect(within(dialog).getByText('Research')).toBeVisible()
-  expect(within(dialog).getByText('#abc123ef')).toBeVisible()
+  expect(within(dialog).getByText('#work-second-abc123ef')).toBeVisible()
+  expect(within(dialog).getByText('Version 2')).toBeVisible()
+  expect(within(dialog).queryByText('#abc123ef')).not.toBeInTheDocument()
   expect(send).not.toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', expect.anything())
 })
 

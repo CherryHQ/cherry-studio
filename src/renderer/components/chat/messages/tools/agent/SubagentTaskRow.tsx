@@ -1,14 +1,11 @@
-import { Check, ChevronRight, Circle, CircleStop, Loader2, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
-import { Button, Tooltip } from '@cherrystudio/ui'
-import { cn } from '@renderer/utils/style'
 
-import { PlaceholderShimmerText } from '../../blocks/PlaceholderShimmerText'
 import { useOptionalIsAgentToolFlowActive } from '../../MessageListProvider'
 import type { ToolInput } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
+import { TaskStatusRow } from '../shared/TaskStatusRow'
 
 export interface SubagentTaskRowProps {
   toolCallId?: string
@@ -40,66 +37,35 @@ export function SubagentTaskRow({
     (input && typeof input === 'object' && 'model' in input && typeof input.model === 'string'
       ? input.model.trim()
       : '')
-  const running = status === 'streaming' || status === 'invoking'
-  const stopped = status === 'cancelled'
-  const failed = hasError || status === 'error'
-  const working = !failed && !stopped && (running || status === 'pending')
-  const Icon = failed ? TriangleAlert : working ? Loader2 : status === 'done' ? Check : stopped ? CircleStop : Circle
-  const label = canonicalTool?.turnEnded
-    ? t('local_agents.tool_result_unknown')
-    : failed
-      ? t('message.tools.status.failed')
-      : running
-        ? t('message.tools.status.running')
-        : status === 'done'
-          ? t('common.completed')
-          : stopped
-            ? t('message.tools.cancelled')
-            : t('message.tools.pending')
+  const presentation = subagentStatus(hasError ? 'error' : status)
 
   return (
-    <Tooltip content={title} delay={600} asChild>
-      <Button
-        variant="ghost"
-        aria-pressed={isSelected}
-        onClick={onOpenFlow}
-        className={cn(
-          'h-8 w-full justify-start gap-2 rounded-md px-2 text-sm font-normal',
-          (working || stopped) && 'text-muted-foreground',
-          isSelected && 'bg-accent'
-        )}>
-        <span
-          className={cn(
-            'flex shrink-0 items-center',
-            failed ? 'text-error' : status === 'done' ? 'text-success' : 'text-muted-foreground'
-          )}>
-          <Icon aria-hidden="true" className={cn('size-3.5', working && 'motion-safe:animate-spin')} />
-        </span>
-        {working ? (
-          <PlaceholderShimmerText className="min-w-0 flex-1 truncate text-left text-muted-foreground">
-            {title}
-          </PlaceholderShimmerText>
-        ) : (
-          <span className="min-w-0 flex-1 truncate text-left">{title}</span>
-        )}
-        {requestedModel && (
-          <span className="max-w-[55%] truncate text-xs text-muted-foreground" title={requestedModel}>
-            {t('message.tools.subagent.requestedModel', { model: requestedModel })}
-          </span>
-        )}
-        {status === 'done' && !failed && !canonicalTool?.turnEnded ? (
-          <span className="sr-only">{label}</span>
-        ) : (
-          <span
-            className={cn(
-              'shrink-0 text-xs',
-              failed ? 'text-error' : working ? 'text-foreground-tertiary' : 'text-muted-foreground'
-            )}>
-            {label}
-          </span>
-        )}
-        <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      </Button>
-    </Tooltip>
+    <TaskStatusRow
+      title={title}
+      detail={requestedModel ? t('message.tools.subagent.requestedModel', { model: requestedModel }) : undefined}
+      status={presentation.status}
+      statusLabel={canonicalTool?.turnEnded ? t('local_agents.tool_result_unknown') : t(presentation.label)}
+      hideStatusLabel={presentation.status === 'completed' && !canonicalTool?.turnEnded}
+      selected={isSelected}
+      onOpen={onOpenFlow}
+    />
   )
+}
+
+function subagentStatus(status: ToolStatus | undefined) {
+  switch (status) {
+    case 'error':
+      return { status: 'failed', label: 'message.tools.status.failed' } as const
+    case 'cancelled':
+      return { status: 'cancelled', label: 'message.tools.cancelled' } as const
+    case 'invoking':
+    case 'streaming':
+      return { status: 'running', label: 'message.tools.status.running' } as const
+    case 'pending':
+      return { status: 'running', label: 'message.tools.pending' } as const
+    case 'done':
+      return { status: 'completed', label: 'common.completed' } as const
+    default:
+      return { status: 'pending', label: 'message.tools.pending' } as const
+  }
 }

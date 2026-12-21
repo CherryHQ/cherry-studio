@@ -549,7 +549,7 @@ async function previewDuringRevision(page: Page, view: Locator) {
   const reference = view.getByRole('button', { name: 'Remove work reference', exact: true })
   await expect(reference).toBeVisible()
   await input(view).fill(draft)
-  await timeline(view).getByRole('button', { name: title, exact: true }).click()
+  await timeline(view).getByRole('button', { name: title }).click()
   const preview = page.getByRole('dialog', { name: title, exact: true })
   await preview.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(reference).toBeVisible()
@@ -577,7 +577,7 @@ async function dispatchWork(view: Locator, model: PersonalAssistantModel, prompt
     ...(revise && modelWorkVersion(current, 'work'))
   })
   const worker = await workerRequest(model, prompt)
-  const card = timeline(view).getByRole('article', { name: title, exact: true })
+  const card = timeline(view).getByRole('article', { name: title })
   await expect(card).toBeVisible()
   const workRef = await card.getAttribute('data-work-ref')
   if (!workRef) throw new Error('The assigned work has no reference in the source conversation')
@@ -700,7 +700,8 @@ test('keeps same-name project and global work on their original authorized paths
   const before = { local: revisions(local.workRef), global: revisions(global.workRef) }
   await deliverDeepLink(app, projectUrl(owner.workspaceId))
   const work = projectsView(page).getByRole('region', { name: 'Project work', exact: true })
-  await expect(work.getByRole('article', { name: /^Weekly report #/ })).toHaveCount(2)
+  await expect(work.getByRole('article', { name: title, exact: true })).toHaveCount(2)
+  await expect(work).not.toContainText(/#|Version/)
   await expect(
     projectsView(page).getByRole('region', { name: 'Plans', exact: true }).getByText(reminder, { exact: true })
   ).toBeVisible()

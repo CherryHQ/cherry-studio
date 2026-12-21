@@ -168,11 +168,22 @@ test.describe('Worker tool approvals', () => {
     const page = first.page
     await openAssistant(page)
     const binding = await assistantBinding(page)
-    const dispatch = async (workTitle: string, prompt: string) => {
+    const dispatch = async (workTitle: string, prompt: string, progress?: string) => {
       await send(page, prompt)
       const turn = await model.user('receive ' + workTitle, prompt)
-      const result = await callTool(model, turn, 'assign ' + workTitle, paTools.dispatch, {
-        input_id: modelInputId(inspectRequest(turn).currentUserText),
+      const inputId = modelInputId(inspectRequest(turn).currentUserText)
+      let request = turn
+      if (progress) {
+        const update = await callTool(model, turn, 'show release checklist', paTools.publish, {
+          input_id: inputId,
+          kind: 'progress',
+          message: progress
+        })
+        toolJson(update.request, update.call, publicationShape)
+        request = update.request
+      }
+      const result = await callTool(model, request, 'assign ' + workTitle, paTools.dispatch, {
+        input_id: inputId,
         title: workTitle,
         item: 1,
         message: prompt
@@ -187,7 +198,9 @@ test.describe('Worker tool approvals', () => {
     }
     const audience = await dispatch('Release audience', 'Clarify who should receive the release notes.')
     const format = await dispatch('Report format', 'Clarify the release report format.')
-    const file = await dispatch('Release checklist', 'Save the reviewed release checklist.')
+    // Give both windows enough history to scroll past a full viewport regardless of the work row height.
+    const checklist = Array.from({ length: 20 }, (_, i) => `- Release check ${i + 1} reviewed`).join('\n')
+    const file = await dispatch('Release checklist', 'Save the reviewed release checklist.', checklist)
     expect(new Set([audience.work.session_id, format.work.session_id, file.work.session_id]).size).toBe(3)
 
     const publishCompletion = async (
@@ -336,6 +349,8 @@ test.describe('Worker tool approvals', () => {
     await expect(firstPrompt).toBeInViewport()
     await expect(approval(page)).not.toBeInViewport()
     const backToBottom = surface(page).getByRole('button', { name: 'Back to bottom', exact: true })
+    const { height, viewport, top } = await position(page)
+    expect(height - viewport - top).toBeGreaterThan(viewport)
     await expect(backToBottom).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('return-to-latest.png') })
     await backToBottom.click()
@@ -634,8 +649,17 @@ test('publishes one revisable result across two Personal Assistant windows and r
   const otherWork = (await conversation(firstPage)).work.find((work) => work.workRef !== original.workRef)
   if (!otherWork) throw new Error('The independent deliverable did not receive its own work card')
   expect(otherWork.title).toBe(title)
-  for (const { workRef } of [original, otherWork]) {
-    await expect(card(firstPage, workRef)).toHaveAccessibleName(`${title} #${workRef.slice(-8)}`)
+  for (const { workRef, revision } of [original, otherWork]) {
+    const row = card(firstPage, workRef)
+    await expect(row).toHaveAccessibleName(title)
+    await expect(row).not.toContainText(`#${workRef.slice(-8)}`)
+    await expect(row).not.toContainText(`Version ${revision}`)
+    await expect(row.getByText(/^(Completed|Accepted|In progress)$/)).toBeVisible()
+    await row.getByRole('button', { name: /^Weekly report/ }).click()
+    const details = firstPage.getByRole('dialog', { name: title })
+    await expect(details.getByText(`#${workRef}`, { exact: true })).toBeVisible()
+    await expect(details.getByText(`Version ${revision}`, { exact: true })).toBeVisible()
+    await details.getByRole('button', { name: 'Close', exact: true }).click()
   }
   const untouched = revisions(otherWork.workRef)[0]
   expect(untouched.sessionId).not.toBe(original.sessionId)

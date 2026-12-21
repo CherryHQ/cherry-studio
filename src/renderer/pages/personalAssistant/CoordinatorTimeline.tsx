@@ -37,7 +37,7 @@ import type { AssistantConversation, AssistantEntry, WorkCardData } from '@share
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { ApprovalCard, type usePersonalAssistantApprovals } from './PersonalAssistantApprovals'
-import { AttachmentButtons, WorkCard } from './WorkCard'
+import { AttachmentButtons, WorkRow } from './WorkCard'
 
 const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
   const { default: popup } = await import('@renderer/components/ObsidianExportPopup')
@@ -215,7 +215,6 @@ const PublicMessage = memo(function PublicMessage({
 export default function CoordinatorTimeline({
   sessionId,
   agent,
-  references,
   conversation,
   approvals,
   workspaceLabels,
@@ -225,7 +224,6 @@ export default function CoordinatorTimeline({
   onPreview
 }: {
   agent: AgentEntity
-  references: ReadonlyMap<string, string>
   conversation: AssistantConversation
   approvals: ReturnType<typeof usePersonalAssistantApprovals>
   workspaceLabels: ReadonlyMap<string, string>
@@ -343,9 +341,8 @@ export default function CoordinatorTimeline({
       )
     }
     return (
-      <WorkCard
+      <WorkRow
         work={item}
-        reference={references.get(item.workRef)}
         artifactScope={artifactScope}
         workspaceLabel={item.workspaceId ? workspaceLabels.get(item.workspaceId) : undefined}
         onContinue={
@@ -407,7 +404,7 @@ export default function CoordinatorTimeline({
             <NarrowLayout
               narrowMode={renderConfig.narrowMode && !forceWideLayout}
               withSidePadding
-              className={'message' in item ? undefined : 'py-2.5'}>
+              className={'approvalId' in item ? 'py-2.5' : undefined}>
               {row(item)}
             </NarrowLayout>
           )}

@@ -24,7 +24,6 @@ import { PlansButton } from './PlanCard'
 import { ProjectScopePicker, ProjectSettings } from './ProjectSettings'
 import { useProjectScopes, workspaceLabel } from './useProjectScopes'
 import { WorkDetails, workStatusKeys } from './WorkCard'
-import { workReferences } from './workReference'
 
 interface CoordinatorConversationProps {
   binding: PersonalAssistantBinding
@@ -68,7 +67,6 @@ export function CoordinatorConversation({
   const hasWorkspaces = !isProject && !!data?.work.some((work) => work.workspaceId)
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces', { enabled: hasWorkspaces })
   useDataChange(hasWorkspaces ? '/agent-workspaces' : [], () => void refetchWorkspaces())
-  const references = useMemo(() => workReferences(data?.work ?? []), [data?.work])
   const workspaceLabels = useMemo(() => {
     const names = new Map(workspaces?.map(({ id, name }) => [id, { workspaceId: id, name }]))
     for (const project of projects) names.set(project.workspaceId, project)
@@ -205,24 +203,16 @@ export function CoordinatorConversation({
       />
     )
   if (!data || !agent || (isProject && !projectConversationReady)) return <Loading />
-  const workLabel = (work: WorkCardData) => {
-    const reference = references.get(work.workRef)
-    return (
-      <span className="min-w-0 flex-1 text-left">
-        <span className="flex items-baseline gap-1.5">
-          <span className="truncate text-sm font-medium">{work.title || t('personal_assistant.work.placeholder')}</span>
-          {reference ? (
-            <span className="max-w-1/2 shrink-0 font-mono text-xs whitespace-normal text-muted-foreground [overflow-wrap:anywhere]">
-              {reference}
-            </span>
-          ) : null}
-        </span>
-        {work.workspaceId ? (
-          <span className="block truncate text-xs text-muted-foreground">{workspaceLabels.get(work.workspaceId)}</span>
-        ) : null}
+  const workLabel = (work: WorkCardData) => (
+    <span className="min-w-0 flex-1 text-left">
+      <span className="block truncate text-sm font-medium">
+        {work.title || t('personal_assistant.work.placeholder')}
       </span>
-    )
-  }
+      {work.workspaceId && (
+        <span className="block truncate text-xs text-muted-foreground">{workspaceLabels.get(work.workspaceId)}</span>
+      )}
+    </span>
+  )
   const topBar = !isProject ? (
     <NavbarHeader className="min-w-0 gap-2">
       <ConversationTopBarPortalHost className="ml-0">
@@ -288,7 +278,6 @@ export function CoordinatorConversation({
       sessionId={binding.mainSessionId}
       conversation={data}
       approvals={approvals}
-      references={references}
       workspaceLabels={workspaceLabels}
       artifactScope={coordinatorWorkspaceId}
       onRefresh={!modelId || continuationPending || (isProject && blocked) ? undefined : refetch}
@@ -327,9 +316,6 @@ export function CoordinatorConversation({
             {selected ? (
               <div className="mt-2 mr-10 ml-3 flex items-center gap-2">
                 {workLabel(selected)}
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {t('personal_assistant.work.revision', { revision: selected.revision })}
-                </span>
                 <Tooltip content={t('personal_assistant.work.remove')} asChild>
                   <Button
                     variant="ghost"
@@ -361,7 +347,6 @@ export function CoordinatorConversation({
       {previewRef ? (
         <WorkDetails
           work={detailWork}
-          reference={detailWork && references.get(detailWork.workRef)}
           artifactScope={coordinatorWorkspaceId}
           workspaceLabel={detailWork?.workspaceId ? workspaceLabels.get(detailWork.workspaceId) : undefined}
           onContinue={(item) => {

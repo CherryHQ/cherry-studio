@@ -1,5 +1,3 @@
-import type { WorkCardData } from '@shared/data/api/schemas/personalAssistant'
-
 export function referencesFor<T>(items: readonly T[], getId: (item: T) => string, getName: (item: T) => string) {
   const references = new Map<string, string>()
   for (const sameName of Map.groupBy(items, getName).values()) {
@@ -18,12 +16,4 @@ export function referencesFor<T>(items: readonly T[], getId: (item: T) => string
     }
   }
   return references
-}
-
-export function workReferences(works: readonly WorkCardData[]): ReadonlyMap<string, string> {
-  return referencesFor(
-    works,
-    (work) => work.workRef,
-    (work) => work.title
-  )
 }
