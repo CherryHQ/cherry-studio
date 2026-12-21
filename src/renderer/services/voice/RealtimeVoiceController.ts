@@ -40,6 +40,8 @@ export interface RealtimeVoiceSnapshot {
   outputDeviceId: string | null
   inputAnalyser?: AnalyserNode
   outputAnalyser?: AnalyserNode
+  getInputLevel?: () => number
+  getOutputLevel?: () => number
   turns: readonly VoiceRealtimeTurn[]
   userTranscript: string
   assistantTranscript: string
@@ -458,6 +460,8 @@ export class RealtimeVoiceController {
       supportsWork,
       inputAnalyser: capture.analyser,
       outputAnalyser: output.analyser,
+      getInputLevel: undefined,
+      getOutputLevel: undefined,
       error: undefined
     })
     logger.info('Realtime voice connected', { transport: 'ws', supportsWork })
@@ -493,6 +497,8 @@ export class RealtimeVoiceController {
       supportsWork: Boolean(setup.supportsWork),
       inputAnalyser: undefined,
       outputAnalyser: undefined,
+      getInputLevel: rtc.getInputLevel,
+      getOutputLevel: rtc.getOutputLevel,
       error: undefined
     })
     logger.info('Realtime voice connected', { transport: 'webrtc', supportsWork: Boolean(setup.supportsWork) })
@@ -618,7 +624,9 @@ export class RealtimeVoiceController {
     this.publish({
       phase: 'reconnecting',
       inputAnalyser: undefined,
-      outputAnalyser: undefined
+      outputAnalyser: undefined,
+      getInputLevel: undefined,
+      getOutputLevel: undefined
     })
     void (async () => {
       try {
@@ -686,7 +694,9 @@ export class RealtimeVoiceController {
     call.mic.close()
     this.publish({
       inputAnalyser: undefined,
-      outputAnalyser: undefined
+      outputAnalyser: undefined,
+      getInputLevel: undefined,
+      getOutputLevel: undefined
     })
   }
 }

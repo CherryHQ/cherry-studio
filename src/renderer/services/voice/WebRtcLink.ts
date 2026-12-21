@@ -14,6 +14,12 @@ import { VoiceDomainError, voiceService } from './VoiceService'
 
 const logger = loggerService.withContext('WebRtcLink')
 const WEBRTC_DISCONNECT_GRACE_MS = 5_000
+const WEBRTC_METER_INTERVAL_MS = 100
+
+function audioLevelToNormalized(rms: number): number {
+  if (!Number.isFinite(rms) || rms <= 0) return 0
+  return Math.max(0, Math.min(1, (20 * Math.log10(rms) + 50) / 44))
+}
 type RtcSetup = Extract<OutputFor<'ai.voice.realtime.start'>, { transport: 'webrtc' }>
 type WorkAnnouncement = Extract<InputFor<'ai.voice.realtime.work'>, { action: 'announce' }>['update']
 
@@ -110,10 +116,60 @@ export class WebRtcLink {
   private readonly peer = new RTCPeerConnection()
   private readonly abort = new AbortController()
   private established = false
+  private inputLevel = 0
+  private outputLevel = 0
+
+  readonly getInputLevel = (): number => this.inputLevel
+  readonly getOutputLevel = (): number => this.outputLevel
 
   close() {
+    this.inputLevel = 0
+    this.outputLevel = 0
     this.abort.abort()
     this.peer.close()
+  }
+
+  private startAudioMeter(sender: RTCRtpSender, getReceiver: () => RTCRtpReceiver | undefined) {
+    const { signal } = this.abort
+    const canReadSender = typeof sender.getStats === 'function'
+    if (!canReadSender) return
+    let polling = false
+    const timer = setInterval(() => {
+      if (polling || signal.aborted) return
+      polling = true
+      const receiver = getReceiver()
+      const reads: Promise<RTCStatsReport>[] = [sender.getStats()]
+      if (receiver && typeof receiver.getStats === 'function') reads.push(receiver.getStats())
+      void Promise.all(reads)
+        .then(([senderStats, receiverStats]) => {
+          if (signal.aborted) return
+          let nextInput = 0
+          let nextOutput = 0
+          senderStats.forEach((report: Record<string, unknown>) => {
+            if (report.type === 'media-source' && report.kind === 'audio' && typeof report.audioLevel === 'number') {
+              nextInput = Math.max(nextInput, audioLevelToNormalized(report.audioLevel))
+            }
+          })
+          receiverStats?.forEach((report: Record<string, unknown>) => {
+            if (report.type === 'inbound-rtp' && report.kind === 'audio' && typeof report.audioLevel === 'number') {
+              nextOutput = Math.max(nextOutput, audioLevelToNormalized(report.audioLevel))
+            }
+          })
+          this.inputLevel = nextInput
+          this.outputLevel = nextOutput
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          polling = false
+        })
+    }, WEBRTC_METER_INTERVAL_MS)
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearInterval(timer)
+      },
+      { once: true }
+    )
   }
 
   async connect(
@@ -132,7 +188,15 @@ export class WebRtcLink {
     const channel = peer.createDataChannel('oai-events')
     const driver = bindOpenAiChannel(channel, signal, setup.sessionId, receive, generation, beforeSubmitWork)
     const sender = peer.addTrack(track, stream)
-    peer.addEventListener('track', (event) => output.attachRemoteTrack(event.track), { signal })
+    let remoteReceiver: RTCRtpReceiver | undefined
+    peer.addEventListener(
+      'track',
+      (event) => {
+        remoteReceiver = event.receiver
+        output.attachRemoteTrack(event.track)
+      },
+      { signal }
+    )
     const negotiationTimeout = createTimeoutAbort(AbortSignal.any([parent, signal]), 12_000)
     const negotiation = negotiationTimeout.signal
     const ready = Promise.withResolvers<void>()
@@ -214,6 +278,7 @@ export class WebRtcLink {
     }
     negotiation.throwIfAborted()
     this.established = true
+    this.startAudioMeter(sender, () => remoteReceiver)
     return {
       replaceMicrophone: async (_stream: MediaStream, track: MediaStreamTrack) => {
         await sender.replaceTrack(track)
