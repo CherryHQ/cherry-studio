@@ -1,6 +1,6 @@
 import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useLayoutEffect, useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
@@ -140,12 +140,15 @@ const DirectoryStatus = ({
 
 const TruncatedGridCell = ({ text, className }: { text: string; className: string }) => {
   const [element, setElement] = useState<HTMLDivElement | null>(null)
+  const textRef = useRef<HTMLSpanElement>(null)
   const [overflowing, setOverflowing] = useState(false)
 
   useLayoutEffect(() => {
-    if (!element) return undefined
+    const label = textRef.current
+    if (!element || !label) return undefined
 
-    const update = () => setOverflowing(element.scrollWidth > element.clientWidth)
+    // Compare fractional widths so a visible ellipsis cannot be lost to integer rounding.
+    const update = () => setOverflowing(label.getBoundingClientRect().width > element.getBoundingClientRect().width)
     update()
 
     if (typeof ResizeObserver === 'undefined') return undefined
@@ -156,8 +159,12 @@ const TruncatedGridCell = ({ text, className }: { text: string; className: strin
 
   return (
     <Tooltip content={text} placement="top" delay={300} isDisabled={!overflowing} asChild>
-      <div role="gridcell" ref={setElement} className={cn('truncate', className)}>
-        {text}
+      <div
+        role="gridcell"
+        ref={setElement}
+        className={cn('truncate', className)}
+        tabIndex={overflowing ? 0 : undefined}>
+        <span ref={textRef}>{text}</span>
       </div>
     </Tooltip>
   )
