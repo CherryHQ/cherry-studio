@@ -31,13 +31,13 @@ jobs:
       - uses: ./.github/actions/setup-validation
       - name: Check offline validation
         run: |
-          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive}.test.ts scripts/official-plugins/{schemas,package,build}.test.ts
+          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive}.test.ts scripts/official-plugins/{schemas,package}.test.ts
       - name: Load the workspace GitHub package against the host SDK
-        run: pnpm exec vitest run plugins/github/tests/officialPackage.test.ts
+        run: pnpm exec vitest run plugins/github/tests/{build,officialPackage}.test.ts
       - name: Compare independent unsigned GitHub packages
         run: |
           for run in a b; do
-            pnpm plugin:build plugins/github "$RUNNER_TEMP/build-$run"
+            GITHUB_PLUGIN_OUT_DIR="$RUNNER_TEMP/build-$run" pnpm --dir plugins/github run build
             pnpm plugin:pack "$RUNNER_TEMP/build-$run" "$RUNNER_TEMP/pack-$run"
           done
           first=("$RUNNER_TEMP/pack-a/"*.cherry)
