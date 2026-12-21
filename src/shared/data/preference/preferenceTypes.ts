@@ -163,6 +163,16 @@ export type TopicDisplayMode = 'time' | 'assistant'
 
 export type TopicTabPosition = 'left' | 'right'
 
+export type AgentSessionFilter =
+  | 'ordinary'
+  | 'scheduled'
+  | 'channel'
+  | 'imported'
+  | 'active'
+  | 'needs-you'
+  | 'done'
+  | 'system'
+  | 'user'
 export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir' | 'status'
 
 export type BrowserStartPageMode = 'blank' | 'last' | 'custom'

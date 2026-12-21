@@ -1838,6 +1838,20 @@
       "description": "Independent conversation list sorting"
     },
     {
+      "targetKey": "agent.session.hidden_filters",
+      "type": "PreferenceTypes.AgentSessionFilter[]",
+      "defaultValue": ["scheduled"],
+      "status": "classified",
+      "description": "Hidden session categories in the main list"
+    },
+    {
+      "targetKey": "agent.session.panel_hidden_filters",
+      "type": "PreferenceTypes.AgentSessionFilter[]",
+      "defaultValue": ["scheduled"],
+      "status": "classified",
+      "description": "Hidden session categories in the single-agent list"
+    },
+    {
       "targetKey": "agent.session.sort",
       "type": "PreferenceTypes.ConversationListSort",
       "defaultValue": {
