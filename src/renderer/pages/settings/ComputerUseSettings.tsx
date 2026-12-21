@@ -143,7 +143,7 @@ export function ComputerUseSettings() {
               <SettingDivider className={settingsFlatDividerClassName} />
               <SettingRow className="flex-nowrap">
                 <div className="min-w-0 flex-1">
-                  <SettingRowTitle className={cn(disabled && 'text-foreground-tertiary')}>
+                  <SettingRowTitle className={cn(disabled && 'text-muted-foreground')}>
                     <span id={id}>{label}</span>
                     <HelpTooltip content={help} />
                   </SettingRowTitle>

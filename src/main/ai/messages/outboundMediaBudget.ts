@@ -124,10 +124,14 @@ export function computeBudgetOmissionTargets(
   const prunableImages = Math.max(0, prunable.images)
   const maxStableOmitBytes = Math.floor(prunableBytes / budget.stepBytes) * budget.stepBytes
   const protectedImages = Math.max(0, totalImages - prunableImages)
+  const minImagesToDrop = Math.max(0, totalImages - budget.highImages)
   const maxStableOmitImages =
     protectedImages >= budget.highImages
       ? prunableImages
-      : Math.floor(prunableImages / budget.stepImages) * budget.stepImages
+      : Math.min(
+          prunableImages,
+          Math.max(minImagesToDrop, Math.floor(prunableImages / budget.stepImages) * budget.stepImages)
+        )
 
   return {
     toOmitBytes: Math.min(rawToOmitBytes, maxStableOmitBytes),
@@ -482,6 +486,20 @@ export function formatRejectedMediaPlaceholder(meta: {
   return `[media omitted because the provider rejected this ${meta.modality} payload (${meta.reason}); ${identity} (${details}).]`
 }
 
+export function formatUnavailableMediaPlaceholder(meta: {
+  modality: 'image' | 'pdf' | 'video' | 'audio'
+  name?: string
+  mimeType: string
+  width?: number
+  height?: number
+  sourcePath?: string
+}): string {
+  const identity = meta.name ? JSON.stringify(meta.name) : '"media"'
+  const details = formatMediaDetails(meta)
+  const suffix = meta.sourcePath ? ` Original path: ${JSON.stringify(meta.sourcePath)}.` : ''
+  return `[${meta.modality} attachment unavailable: the stored ${meta.modality} file could not be read; ${identity} (${details}).${suffix}]`
+}
+
 /** Extracts a readable file path from tool arguments objects (`read`, `view_image`, etc.). */
 export function extractPathFromToolArgs(args: unknown): string | undefined {
   if (!args || typeof args !== 'object') return undefined
@@ -549,7 +567,6 @@ export async function compactOutboundMedia<T extends UIMessage>(
 
   // Pass 2: if protected current-turn media alone exceeds the hard wire cap, fit oversized images.
   const hardCap = hardOutboundPayloadCapFor(options.bodyLimit)
-  const nonMediaBytes = estimateSerializedNonMediaBytes(working)
   let protectedNonImageMediaBytes = 0
   const protectedImages: Array<{
     messageIndex: number
@@ -573,6 +590,8 @@ export async function compactOutboundMedia<T extends UIMessage>(
   }
 
   const protectedImageBytes = protectedImages.reduce((sum, item) => sum + item.wireBytes, 0)
+  // Avoid serializing structured text/tool outputs when there are no protected images to fit.
+  const nonMediaBytes = protectedImages.length > 0 ? estimateSerializedNonMediaBytes(working) : 0
   const availableForProtectedImages = Math.max(0, hardCap - nonMediaBytes - protectedNonImageMediaBytes)
   if (protectedImages.length > 0 && protectedImageBytes > availableForProtectedImages) {
     const perImageTargets = allocateImageWireBudgets(
@@ -641,7 +660,8 @@ export function pruneOutboundMedia<T extends UIMessage>(
   })
 
   const hardCap = options?.bodyLimit !== undefined ? hardOutboundPayloadCapFor(options.bodyLimit) : undefined
-  const nonMediaBytes = hardCap !== undefined ? estimateSerializedNonMediaBytes(messages) : 0
+  // Skip non-media payload estimation when no inline media exists for pruning to act on.
+  const nonMediaBytes = hardCap !== undefined && totalBytes > 0 ? estimateSerializedNonMediaBytes(messages) : 0
   const exceedsSoftBudget = totalBytes > budget.highBytes || totalImages > budget.highImages
   const exceedsHardCap = hardCap !== undefined && totalBytes + nonMediaBytes > hardCap
   if (!exceedsSoftBudget && !exceedsHardCap) {

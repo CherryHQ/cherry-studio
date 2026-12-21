@@ -22,7 +22,6 @@ import {
   findBuiltinToolPolicy,
   listBuiltinToolPolicies,
   resolveDelegationApproval,
-  resolveMcpSkillToolAccess,
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
 import {
@@ -32,11 +31,13 @@ import {
   isReadOnlyCommand
 } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
+import { decideCatalogTool } from '@main/ai/toolApproval/mcpAccess'
 import {
   isAllowedInReadonlyEventTurn,
   READONLY_EVENT_TURN_BLOCK_REASON
 } from '@main/ai/toolApproval/readonlyEventPolicy'
 import {
+  evaluateToolGuards,
   type GuardHit,
   SANDBOX_ESCAPE_GUARD_RULE,
   type ToolGuardContext,
@@ -46,6 +47,7 @@ import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@mai
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
+import type { Tool } from '@shared/ai/tool'
 import { imageExts } from '@shared/utils/file'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD } from './bashNoProgress'
@@ -63,6 +65,13 @@ export const SHELL_PLAN_DENIAL =
 export const CLAUDE_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
 export const GLOBAL_INSTALL_UNATTENDED_DENIAL =
   'Global package installation requires approval and cannot run without a responder. Retry interactively or use Full Access.'
+/**
+ * Session-delegation twin of {@link HEADLESS_INTERACTIVE_TOOL_DENIAL}: tells delivered Agents the
+ * call did not run under the one-hop interactive-turn ceiling and points completion replies at
+ * normal assistant output.
+ */
+export const CROSS_SESSION_DELEGATION_HEADLESS_DENIAL =
+  'Cross-Session delegation (session_send, session_create, agent_delegate) requires an interactive user turn and is denied in delivery-, channel-, or scheduled-triggered turns. The tool call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
 export const WORKSPACE_PATH_FIELDS = {
   Edit: 'file_path',
   Glob: 'path',
@@ -232,12 +241,7 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
   {
     id: 'disabled-tool',
     bypassBehavior: 'enforce',
-    match: {
-      when: (ctx) =>
-        ctx.isDisabled(ctx.toolName) || resolveMcpSkillToolAccess(ctx.toolName, ctx.input ?? {})?.enabled === false
-          ? {}
-          : null
-    },
+    match: { when: (ctx) => (ctx.isDisabled(ctx.toolName) ? {} : null) },
     effect: 'deny',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool is disabled for this agent.`
   },
@@ -354,7 +358,8 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     },
     effect: 'ask',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool requires approval in this permission mode.`,
-    headless: { predicate: 'either', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
+    // Delegation cannot be answered by "proceed without asking the user".
+    headless: { predicate: 'either', reason: CROSS_SESSION_DELEGATION_HEADLESS_DENIAL }
   },
   {
     id: 'non-bypassable-approval',
@@ -401,3 +406,20 @@ export const CLAUDE_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
   ...CROSS_CUTTING_TOOL_GUARD_RULES,
   ...BUILTIN_AGENT_TOOL_GUARD_RULES
 ]
+
+/** Claude can skip canUseTool. Apply the same live MCP decision at the hook boundary. */
+export async function evaluateClaudeToolGuards(ctx: ToolGuardContext, resolve: (toolName: string) => Tool | undefined) {
+  const guard = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, ctx)
+  if (guard?.effect === 'deny') return guard
+  const source = decideCatalogTool(
+    resolve(ctx.toolName),
+    ctx.toolName,
+    ctx.input ?? {},
+    ctx.permissionMode,
+    ctx.interaction
+  )
+  if (source?.kind === 'block') return { effect: 'deny' as const, ruleId: 'mcp-access', reason: source.reason }
+  if (source?.kind === 'ask')
+    return { effect: 'ask' as const, ruleId: 'mcp-access', reason: 'This MCP tool requires approval.' }
+  return guard
+}

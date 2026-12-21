@@ -1,6 +1,6 @@
 import { type ComponentType, createElement, Suspense, type ReactNode, use } from 'react'
 
-import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { AgentSessionEnvironmentScope, AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
   DiffFileChangeKind,
   DiffFileContent,
@@ -42,6 +42,7 @@ export type {
   AgentChatSlotProps,
   AgentConversationProps,
   AgentSessionActions,
+  AgentSessionEnvironmentScope,
   AgentSessionScope,
   DiffFileChangeKind,
   DiffFileContent,
@@ -78,6 +79,8 @@ export interface AgentRightPanelProps {
 }
 
 export type AgentRightPanelSlotContribution = SlotContributionBase & {
+  /** Opt into overview shortcuts independently of workbench order. */
+  readonly overview?: { readonly order?: number; readonly defaultVisible?: boolean }
   readonly whenHidden?: 'close' | 'keep'
   readonly widthPreset?: RightPanePublicWidthPreset
   readonly icon?: PluginIconComponent
@@ -95,12 +98,27 @@ export interface AgentSessionListSlotContribution extends SlotContributionBase {
 }
 
 /**
- * A section contributed to the Agent session details card, rendered after the
- * host's own groups. The component owns its accordion item so it can decide its
- * own summary and body, and must render nothing when it has no data to show.
+ * A badge contributed into Agent session sidebar rows and surfaced in the
+ * sidebar Show menu. Components must return `null` when they have nothing to display.
  */
+export interface AgentSessionSidebarBadgeSlotContribution extends AgentSessionListSlotContribution {
+  /** Plugin i18n key for the toggle label in the sidebar Show menu. Falls back to `id`. */
+  readonly labelKey?: string
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
+  /** Whether this badge is shown before the user explicitly toggles it. Defaults to `false`. */
+  readonly defaultVisible?: boolean
+}
+
+/** Return null for empty data. Use renderSection for host layout once data is available. */
 export interface AgentSessionDetailsSectionContribution extends SlotContributionBase {
-  readonly component: ComponentType<{ readonly scope: AgentSessionScope }>
+  readonly labelKey?: string
+  readonly icon?: PluginIconComponent
+  readonly defaultVisible?: boolean
+  readonly component: ComponentType<{
+    readonly scope: AgentSessionScope
+    readonly renderSection?: (body: ReactNode, count?: number) => ReactNode
+  }>
 }
 
 export interface AgentWorkspaceProvisionerOptionsProps {
@@ -160,6 +178,7 @@ export interface AgentWorkspaceSourcePrepareContext {
 export type AgentWorkspaceSourcePreflightResult =
   | ({ readonly status: 'ready' } & AgentWorkspaceSourcePrepared)
   | { readonly status: 'background' }
+  | { readonly status: 'rejected'; readonly message: string }
 
 export interface AgentWorkspaceSourceDraft {
   readonly canSubmit: boolean
@@ -197,8 +216,11 @@ export interface AgentWorkspaceSourceContribution extends SlotContributionBase {
 }
 
 export const agentRightPanelSlot = defineSlot<AgentRightPanelSlotContribution>('agent.rightPanel')
-export const agentSessionHeaderSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.header')
-export const agentSessionSidebarBadgeSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.sidebarBadge')
+export const agentSessionHeaderSlot = defineSlot<AgentSessionDetailsSectionContribution & { readonly when?: string }>(
+  'agent.session.header'
+)
+export const agentSessionSidebarBadgeSlot =
+  defineSlot<AgentSessionSidebarBadgeSlotContribution>('agent.session.sidebarBadge')
 export const agentSessionDetailsSlot = defineSlot<AgentSessionDetailsSectionContribution>('agent.session.details')
 export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspaceProvisionerOptionsContribution>(
   'agent.workspace.provisionerOptions'

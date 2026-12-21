@@ -15,7 +15,7 @@ import {
 
 import { isValidGitBranchName, parseGitRemoteUrl } from '../../remoteUrl'
 import { cloneGitRepository, getCloneLockPath, preflightGitClone } from '../clone'
-import { createGit } from '../git'
+import { createGit, GitCommandError } from '../git'
 
 const cleanXdgConfigHome = mkdtempSync(path.join(tmpdir(), 'vcs-clone-xdg-'))
 afterAll(() => {
@@ -146,6 +146,109 @@ describe('cloneGitRepository', () => {
 
     return { tmp, bare, reposRoot }
   }
+
+  const url = 'https://github.com/acme/refs-demo.git'
+
+  async function createBranchFixture() {
+    const { bare, reposRoot } = await createBareRepo('vcs-clone-refs-')
+    sh(bare, 'tag', 'qa-release', 'main')
+    sh(bare, 'tag', '-a', 'qa-annotated', '-m', 'release', 'main')
+    sh(bare, 'branch', 'dual-ref', 'feat/demo')
+    sh(bare, 'tag', 'dual-ref', 'main')
+    const git = makeGit({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`,
+      GIT_CONFIG_VALUE_0: url
+    })
+    return { bare, reposRoot, git }
+  }
+
+  it.each(['qa-release', 'qa-annotated', 'missing'])(
+    'rejects %s before creating any directories on every submission',
+    async (branch) => {
+      const { git, reposRoot } = await createBranchFixture()
+      const input = { url, branch, reposRoot }
+      const error = {
+        code: PluginErrorCode.INVALID_ARGUMENT,
+        outcome: 'not-dispatched',
+        data: { reason: branch === 'missing' ? 'branch_not_found' : 'tag_not_branch', branch },
+        message:
+          branch === 'missing'
+            ? 'Remote branch "missing" was not found.'
+            : `"${branch}" is a Git tag, not a branch. Enter a remote branch name.`
+      }
+      await expect(preflightGitClone(git, input)).rejects.toMatchObject(error)
+      await expect(cloneGitRepository(git, input)).rejects.toMatchObject(error)
+      await expect(cloneGitRepository(git, input)).rejects.toMatchObject(error)
+      expect(existsSync(reposRoot)).toBe(false)
+    }
+  )
+
+  it.each(['feat/demo', 'dual-ref', undefined])('clones %s and reuses the checkout offline', async (branch) => {
+    const { git, bare, reposRoot } = await createBranchFixture()
+    const input = { url, branch, reposRoot }
+    const first = await cloneGitRepository(git, input)
+    expect(first.reused).toBe(false)
+    expect(sh(first.path, 'branch', '--show-current')).toBe(branch ?? 'main')
+    await rm(bare, { recursive: true })
+    await expect(preflightGitClone(git, input)).resolves.toMatchObject({ status: 'ready', path: first.path })
+    await expect(cloneGitRepository(git, input)).resolves.toEqual({ ...first, reused: true })
+  })
+
+  it('rejects a tag on an existing detached checkout without disturbing it', async () => {
+    const { git, bare, reposRoot } = await createBranchFixture()
+    const { path: cwd } = await cloneGitRepository(git, { url, reposRoot })
+    sh(cwd, 'checkout', '--detach', 'qa-release')
+    const input = { url, reposRoot, branch: 'qa-release' }
+    const error = {
+      code: PluginErrorCode.INVALID_ARGUMENT,
+      message: '"qa-release" is a Git tag, not a branch. Enter a remote branch name.'
+    }
+    await expect(preflightGitClone(git, input)).rejects.toMatchObject(error)
+    await expect(cloneGitRepository(git, input)).rejects.toMatchObject(error)
+    expect(sh(cwd, 'branch', '--show-current')).toBe('')
+    expect(sh(cwd, 'rev-parse', 'HEAD')).toBe(sh(bare, 'rev-parse', 'qa-release'))
+    await rm(bare, { recursive: true })
+    await expect(preflightGitClone(git, input)).rejects.toMatchObject({
+      code: PluginErrorCode.CONFLICT,
+      message: expect.stringContaining('detached HEAD')
+    })
+  })
+
+  it('never publishes a detached checkout if the branch disappears after preflight', async () => {
+    const { git, bare, reposRoot } = await createBranchFixture()
+    const runStreaming = git.runStreaming!
+    vi.spyOn(git, 'runStreaming').mockImplementationOnce((args, options) => {
+      sh(bare, 'branch', '-D', 'dual-ref')
+      return runStreaming(args, options)
+    })
+    await expect(cloneGitRepository(git, { url, reposRoot, branch: 'dual-ref' })).rejects.toMatchObject({
+      code: PluginErrorCode.INVALID_ARGUMENT
+    })
+    expect(await readdir(path.join(reposRoot, 'acme'))).toEqual([])
+  })
+
+  it('sanitizes remote lookup failures and distinguishes timeout and cancellation', async () => {
+    const { git, reposRoot } = await createBranchFixture()
+    const input = { url, reposRoot, branch: 'main' }
+    const run = vi.spyOn(git, 'run')
+    run.mockRejectedValueOnce(
+      new GitCommandError('failed', [], 128, '\x1b[31mfatal: https://user:secret@example.com/demo.git\x1b[0m')
+    )
+    await expect(preflightGitClone(git, input)).rejects.toMatchObject({
+      code: PluginErrorCode.INTERNAL,
+      message: 'fatal: https://***@example.com/demo.git'
+    })
+    run.mockRejectedValueOnce(
+      new GitCommandError('timeout', [], null, '', '', { cause: { killed: true, signal: 'SIGTERM' } })
+    )
+    await expect(preflightGitClone(git, input)).rejects.toMatchObject({ code: PluginErrorCode.TIMEOUT })
+    run.mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'))
+    await expect(preflightGitClone(git, input)).rejects.toMatchObject({ code: PluginErrorCode.CANCELLED })
+    await expect(preflightGitClone(git, { ...input, signal: AbortSignal.abort() })).rejects.toMatchObject({
+      code: PluginErrorCode.CANCELLED
+    })
+  })
 
   it('clones a repository into reposRoot, reuses matching clones, and cleans up failed clones', async () => {
     const { bare, reposRoot } = await createBareRepo('vcs-clone-ok-')

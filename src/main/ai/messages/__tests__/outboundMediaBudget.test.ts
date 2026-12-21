@@ -8,6 +8,7 @@ import {
   compactOutboundMedia,
   currentTurnMaxImageBytesFor,
   DEFAULT_UPSTREAM_BODY_LIMIT,
+  formatUnavailableMediaPlaceholder,
   HISTORICAL_IMAGE_COMPACT_THRESHOLD,
   inlineMediaWireBytes,
   outboundMediaBudgetFor,
@@ -439,5 +440,59 @@ describe('pruneOutboundMedia', () => {
       text: expect.stringContaining('"giant.pdf" (application/pdf')
     })
     expect((result.messages[0].parts[1] as { text: string }).text).toContain('exceeds provider payload limit')
+  })
+
+  it('keeps the image count within highImages when historical images can be removed', () => {
+    const budget = outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT) // highImages=20, targetImages=10, stepImages=5
+    const messages: CherryUIMessage[] = [
+      ...Array.from({ length: 2 }, (_, index) => ({
+        id: `h${index}`,
+        role: 'user' as const,
+        parts: [{ type: 'file' as const, mediaType: 'image/png', url: fakeDataUrl('image/png', 1024, 'H') }]
+      })),
+      { id: 'a0', role: 'assistant', parts: [{ type: 'text', text: 'Reviewed.' }] },
+      {
+        id: 'cur',
+        role: 'user',
+        parts: Array.from({ length: 19 }, (_, index) => ({
+          type: 'file' as const,
+          mediaType: 'image/png',
+          filename: `cur-${index}.png`,
+          url: fakeDataUrl('image/png', 1024, 'C')
+        }))
+      }
+    ]
+
+    const result = pruneOutboundMedia(messages, budget)
+    expect(result.omittedCount).toBeGreaterThanOrEqual(1)
+    const remainingImages = result.messages.reduce(
+      (sum, message) => sum + message.parts.filter((part) => part.type === 'file').length,
+      0
+    )
+    expect(remainingImages).toBeLessThanOrEqual(budget.highImages)
+  })
+
+  it('formats unavailable media placeholders with optional name, dimensions, and sourcePath', () => {
+    expect(formatUnavailableMediaPlaceholder({ modality: 'image', mimeType: 'image/png' })).toBe(
+      '[image attachment unavailable: the stored image file could not be read; "media" (image/png).]'
+    )
+    expect(
+      formatUnavailableMediaPlaceholder({
+        modality: 'image',
+        name: 'chart.png',
+        mimeType: 'image/png',
+        width: 800,
+        height: 600,
+        sourcePath: '/tmp/chart.png'
+      })
+    ).toBe(
+      '[image attachment unavailable: the stored image file could not be read; "chart.png" (image/png, 800x600px). Original path: "/tmp/chart.png".]'
+    )
+    expect(formatUnavailableMediaPlaceholder({ modality: 'audio', mimeType: 'audio/mpeg' })).toBe(
+      '[audio attachment unavailable: the stored audio file could not be read; "media" (audio/mpeg).]'
+    )
+    expect(formatUnavailableMediaPlaceholder({ modality: 'video', mimeType: 'video/mp4' })).toBe(
+      '[video attachment unavailable: the stored video file could not be read; "media" (video/mp4).]'
+    )
   })
 })

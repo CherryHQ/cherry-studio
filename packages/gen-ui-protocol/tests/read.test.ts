@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
+import * as z from 'zod'
 
-import { buildGenUiView, composeGenUiMessage } from '../src'
+import comparison from '../fixtures/comparison.json'
+import dashboard from '../fixtures/dashboard.json'
+import form from '../fixtures/form.json'
+import pictures from '../fixtures/pictures.json'
+import { buildGenUiView, composeGenUiMessage, genUiCatalog, type GenUiComponentName } from '../src'
+
+function isToken(schema: z.ZodType): boolean {
+  if (schema instanceof z.ZodDefault || schema instanceof z.ZodOptional) return isToken(schema.unwrap() as z.ZodType)
+  return [z.ZodEnum, z.ZodBoolean, z.ZodNumber].some((token) => schema instanceof token)
+}
 
 function view(elements: unknown[] | string) {
   const built = buildGenUiView({ elements })
@@ -213,5 +223,97 @@ describe('streaming input', () => {
     ])
     expect(built.elements.root.children).toEqual(['first'])
     expect(built.elements.first.props).toMatchObject({ text: 'Half a sen' })
+  })
+
+  const streamed = (elements: unknown[]) => buildGenUiView({ elements }, { streaming: true })
+
+  // Catches a content prop placed before the tokens that style it, which restyles text already on screen.
+  it.each(Object.entries({ comparison, dashboard, form, pictures }))(
+    'keeps the look of each %s element once its content shows, when props arrive in catalog order',
+    (_, { elements }) => {
+      for (const { id, type, props } of elements as { id: string; type: GenUiComponentName; props: object }[]) {
+        const shape = Object.entries(genUiCatalog[type].props.shape) as [string, z.ZodType][]
+        // `required` only adds a mark to the label.
+        const tokens = shape.filter(([key, schema]) => key !== 'required' && isToken(schema)).map(([key]) => key)
+        const written = shape.map(([key]) => key).filter((key) => Object.hasOwn(props, key))
+        const look = (count: number) => {
+          const arrived = Object.fromEntries(
+            written.slice(0, count).map((key) => [key, props[key as keyof typeof props]])
+          )
+          const element = streamed([{ id, type, props: arrived }])?.elements[id]
+          return element && tokens.map((key) => [key, element.props[key as keyof typeof element.props]])
+        }
+        const final = look(written.length)
+        const firstContent = written.findIndex((key) => !tokens.includes(key))
+        if (firstContent < 0) continue
+        for (let count = firstContent + 1; count <= written.length; count++) {
+          const shown = look(count)
+          if (shown) expect(shown, `${id} after ${written[count - 1]}`).toEqual(final)
+        }
+      }
+    }
+  )
+
+  it.each([
+    ['Progress', { value: 8 }],
+    ['Metric', { label: 'Revenue', value: '$1' }],
+    ['Badge', { label: 'Del' }],
+    ['Button', { label: 'Send' }],
+    ['Icon', { name: 'sun' }]
+  ])('holds back a %s until the next element starts', (type, props) => {
+    const card = { id: 'card', type: 'Card', props: {}, children: ['short', 'next'] }
+    const short = { id: 'short', type, props }
+    expect(streamed([card, short])?.elements.card.children).toEqual([])
+    expect(streamed([card, short, {}])?.elements.card.children).toEqual(['short'])
+  })
+
+  it.each([
+    ['Chart', { type: 'bar' }],
+    ['Chart', { type: 'bar', height: 'l' }],
+    ['Chart', { type: 'ba', height: 'lg' }],
+    ['Image', { aspect: 'square' }],
+    ['Image', { aspect: 'square', size: 'thumb' }]
+  ])('waits for a complete type and size before showing %s with %j', (type, props) => {
+    expect(streamed([{ id: 'a', type, props }])).toBeUndefined()
+  })
+
+  it.each([
+    ['Chart', { type: 'bar', height: 'sm' }, { height: 'sm' }],
+    ['Chart', { type: 'bar', height: 'md' }, { height: 'md' }],
+    ['Chart', { type: 'bar', height: 'lg' }, { height: 'lg' }],
+    ['Chart', { type: 'bar', height: 'lg', title: 'Sales' }, { height: 'lg', title: 'Sales' }],
+    ['Chart', { type: 'bar', height: 'lg', categories: [] }, { height: 'lg' }],
+    ['Chart', { type: 'bar', title: 'Sales' }, { height: 'md' }],
+    ['Chart', { type: 'bar', horizontal: true }, { height: 'md' }],
+    ['Image', { aspect: 'square', size: 'thumbnail' }, { aspect: 'square', size: 'thumbnail' }],
+    ['Image', { size: 'thumbnail' }, { aspect: 'auto', size: 'thumbnail' }],
+    ['Image', { aspect: 'landscape', size: 'full' }, { aspect: 'landscape', size: 'full' }],
+    ['Image', { aspect: 'landscape', src: 'https://exam' }, { aspect: 'landscape', size: 'full' }],
+    ['Image', { src: 'https://exam' }, { aspect: 'auto', size: 'full' }],
+    ['Image', { aspect: 'square', src: 'https://exam' }, { aspect: 'square' }],
+    ['Chart', { type: 'bar', height: 'lg', categories: ['Q1'] }, { height: 'lg' }],
+    ['Chart', { type: 'bar', height: 'lg', categories: ['Q1'], series: [] }, { height: 'lg' }]
+  ])('lists an unfinished %s as the last element, with the size its placeholder needs', (type, props, size) => {
+    const built = streamed([{ id: 'a', type, props }])
+    expect(built?.last).toBe('a')
+    expect(built?.elements.a.props).toMatchObject(size)
+    expect(buildGenUiView({ elements: [{ id: 'a', type, props }] })).toBeUndefined()
+  })
+
+  it('counts the children of a Grid that have nothing to show yet', () => {
+    const grid = { id: 'grid', type: 'Grid', props: { columns: 2 }, children: ['a', 'b', 'c'] }
+    const a = { id: 'a', type: 'Text', props: { text: 'A' } }
+    expect(streamed([grid])?.waiting?.get('grid')).toBe(3)
+    expect(streamed([grid, a])?.waiting?.get('grid')).toBe(2)
+    // A held-back Badge still leaves its cell empty.
+    expect(streamed([grid, a, { id: 'b', type: 'Badge', props: { label: 'New' } }])?.waiting?.get('grid')).toBe(2)
+    // A finished UI with a missing child has nothing to wait for.
+    expect(view([grid, a]).waiting).toBeUndefined()
+  })
+
+  it('reports nothing to render while only Stacks have arrived', () => {
+    const stack = { id: 'root', type: 'Stack', props: {}, children: ['a'] }
+    expect(streamed([stack])).toBeUndefined()
+    expect(streamed([stack, { id: 'a', type: 'Text', props: { text: 'A' } }])?.root).toBe('root')
   })
 })

@@ -23,6 +23,7 @@ import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
 import {
   compactOutboundMedia,
+  declaredUpstreamBodyLimit,
   outboundMediaBudgetFor,
   pruneOutboundMedia,
   upstreamBodyLimit
@@ -162,6 +163,7 @@ export async function prepareGatewayMessage(config: MessageConfig) {
   // compaction & offloading runs upstream in `durableMediaExtension`. Runs before the synthetic
   // continuation so the real latest user message keeps its images.
   const bodyLimit = upstreamBodyLimit(provider)
+  const hardBodyLimit = declaredUpstreamBodyLimit(provider)
   const compacted = internal ? await compactOutboundMedia(positionedMessages, { bodyLimit }) : undefined
   if (compacted?.reencodedCount) {
     logger.info('Compacted oversized outbound images', {
@@ -171,7 +173,7 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     })
   }
   const imageBudget = compacted
-    ? pruneOutboundMedia(compacted.messages, outboundMediaBudgetFor(bodyLimit, model), { bodyLimit })
+    ? pruneOutboundMedia(compacted.messages, outboundMediaBudgetFor(bodyLimit, model), { bodyLimit: hardBodyLimit })
     : undefined
   if (imageBudget?.omittedCount) {
     logger.info('Omitted historical outbound media over request budget', {

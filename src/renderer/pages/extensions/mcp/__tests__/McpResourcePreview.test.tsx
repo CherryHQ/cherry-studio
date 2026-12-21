@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs'
 
 import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
@@ -19,7 +20,8 @@ const observers = new Set<string>()
 let body: string
 let cachedBody: string
 let pendingStarted: boolean
-let supported: boolean
+let confirmation: 'subscribed' | 'unsupported' | undefined
+let rateLimited: boolean
 let pendingRead: Promise<unknown> | undefined
 const preview = (text: string) => ({ text, totalChars: text.length, isBinary: false })
 const emit = (channel: string, event: unknown) => {
@@ -40,7 +42,8 @@ beforeEach(async () => {
   body = 'Resource body v8.0.0'
   cachedBody = body
   pendingStarted = false
-  supported = true
+  confirmation = 'subscribed'
+  rateLimited = false
   pendingRead = undefined
   ipc.on.mockImplementation((channel, listener) => {
     const entries = listeners.get(channel) ?? new Set()
@@ -51,10 +54,11 @@ beforeEach(async () => {
   ipc.request.mockImplementation(async (channel, input) => {
     if (channel === 'mcp.resource.observe') {
       observers.add(input.requestId)
-      notify(supported ? 'subscribed' : 'unsupported', input.requestId)
+      if (confirmation) notify(confirmation, input.requestId)
     }
     if (channel === 'mcp.request.cancel') observers.delete(input.requestId)
     if (channel === 'mcp.server.read_resource_preview') {
+      if (rateLimited) throw new Error('Rate limited')
       if (pendingRead) {
         pendingStarted = true
         return pendingRead
@@ -92,11 +96,119 @@ describe('McpResourcePreview restart recovery', () => {
     expect(observers.size).toBe(1)
   })
 
+  async function restartBeforeConfirmation() {
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    act(() => notify('closed'))
+    confirmation = undefined
+    body = '5.0.0'
+    act(() => catalog())
+    await screen.findByText(body)
+  }
+
+  it('keeps the restarted body on a rate-limited confirmation read and recovers via refresh and updates', async () => {
+    const user = userEvent.setup()
+    await restartBeforeConfirmation()
+    rateLimited = true
+    await act(async () => notify('subscribed'))
+
+    expect(screen.getByText('5.0.0')).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(i18n.t('settings.mcp.resources.refreshFailed'))
+    expect(screen.getByText('Live updates enabled')).toBeVisible()
+
+    rateLimited = false
+    body = '5.0.1'
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByText(body)).toBeVisible()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(screen.queryByText(i18n.t('settings.mcp.resources.refreshFailed'))).not.toBeInTheDocument()
+
+    body = '5.0.2'
+    act(() => notify('updated'))
+    expect(await screen.findByText(body)).toBeVisible()
+  })
+
+  it('picks up changes between the restart read and subscription confirmation', async () => {
+    await restartBeforeConfirmation()
+    body = '5.0.1'
+    act(() => notify('subscribed'))
+    expect(await screen.findByText(body)).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(screen.queryByText(i18n.t('settings.mcp.resources.refreshFailed'))).not.toBeInTheDocument()
+  })
+
+  it('updates the existing live region on refresh failure and keeps keyboard focus on Refresh', async () => {
+    const user = userEvent.setup()
+    const warning = i18n.t('settings.mcp.resources.refreshFailed')
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    const region = screen.getByRole('status')
+    expect(region).toHaveAttribute('aria-live', 'polite')
+    expect(region).toHaveAttribute('aria-atomic', 'true')
+    expect(region).toBeEmptyDOMElement()
+
+    const refresh = screen.getByRole('button', { name: 'Refresh' })
+    refresh.focus()
+    rateLimited = true
+    await user.keyboard('{Enter}')
+
+    const message = await screen.findByText(warning)
+    expect(message).toBeVisible()
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region).toContainElement(message)
+    expect(screen.getByText(body)).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(refresh).toHaveFocus()
+
+    rateLimited = false
+    body = 'Resource body v8.0.1'
+    await user.keyboard('{Enter}')
+    expect(await screen.findByText(body)).toBeVisible()
+    expect(screen.queryByText(warning)).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region).toBeEmptyDOMElement()
+
+    body = 'Resource body v8.0.2'
+    act(() => notify('updated'))
+    expect(await screen.findByText(body)).toBeVisible()
+  })
+
+  it('keeps the truncation notice separate from refresh failures', async () => {
+    pendingRead = Promise.resolve({ ...preview(body), totalChars: body.length + 1 })
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    const notice = await screen.findByText(i18n.t('settings.mcp.instructions.truncated'))
+    expect(notice).toBeVisible()
+    const statuses = screen.getAllByRole('status')
+    expect(statuses).toHaveLength(2)
+    expect(statuses[0]).toBeEmptyDOMElement()
+    expect(statuses[1]).toContainElement(notice)
+  })
+
+  it('shows an error when the first read fails', async () => {
+    rateLimited = true
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+  })
+
+  it.each([
+    ['another-server', 'docs://version'],
+    ['server', 'docs://other']
+  ])('never shows the previous body after switching to %s %s', async (serverId, uri) => {
+    const view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    rateLimited = true
+    view.rerender(<McpResourcePreview serverId={serverId} uri={uri} />)
+    expect(screen.queryByText(body)).not.toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toBeVisible()
+  })
+
   it('reads the new body when the restarted server no longer supports subscriptions', async () => {
     render(<McpResourcePreview serverId="server" uri="docs://version" />)
     await screen.findByText(body)
     act(() => notify('closed'))
-    supported = false
+    confirmation = 'unsupported'
     body = 'Resource body v9.0.0 without subscriptions'
     act(() => catalog())
     await screen.findByText(body)
@@ -127,5 +239,101 @@ describe('McpResourcePreview restart recovery', () => {
     await act(async () => finish(preview('Late old body')))
     expect(screen.queryByText('Late old body')).not.toBeInTheDocument()
     expect(screen.getByText(body)).toBeInTheDocument()
+  })
+
+  it('keeps an active live subscription intact when unrelated directory entries change', async () => {
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    const initialObserver = [...observers][0]
+    const observeCallsBefore = ipc.request.mock.calls.filter(([channel]) => channel === 'mcp.resource.observe').length
+    const readCallsBefore = ipc.request.mock.calls.filter(
+      ([channel]) => channel === 'mcp.server.read_resource_preview'
+    ).length
+
+    act(() => catalog('server', 'resources'))
+
+    expect(observers.has(initialObserver)).toBe(true)
+    expect(observers.size).toBe(1)
+    expect(ipc.request).not.toHaveBeenCalledWith('mcp.request.cancel', { requestId: initialObserver })
+    expect(ipc.request.mock.calls.filter(([channel]) => channel === 'mcp.resource.observe')).toHaveLength(
+      observeCallsBefore
+    )
+    expect(ipc.request.mock.calls.filter(([channel]) => channel === 'mcp.server.read_resource_preview')).toHaveLength(
+      readCallsBefore
+    )
+    expect(screen.getByText('Live updates enabled')).toBeInTheDocument()
+
+    body = 'Resource body v8.0.1'
+    act(() => notify('updated', initialObserver))
+    expect(await screen.findByText(body)).toBeVisible()
+  })
+
+  it('completes a manual refresh under repeated directory notifications when subscriptions are unsupported', async () => {
+    const user = userEvent.setup()
+    confirmation = 'unsupported'
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    expect(screen.getByText('Live updates unavailable; refresh manually')).toBeInTheDocument()
+
+    const initialObserver = [...observers][0]
+    let finishRefresh!: (value: unknown) => void
+    pendingRead = new Promise((resolve) => {
+      finishRefresh = resolve
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(pendingStarted).toBe(true))
+    const refreshReadCall = ipc.request.mock.calls
+      .filter(([channel]) => channel === 'mcp.server.read_resource_preview')
+      .at(-1)
+    const refreshRequestId = refreshReadCall?.[1]?.requestId as string
+
+    act(() => {
+      catalog('server', 'resources')
+      catalog('server', 'resources')
+      catalog('server', 'resources')
+    })
+
+    expect(observers.has(initialObserver)).toBe(true)
+    expect(ipc.request).not.toHaveBeenCalledWith('mcp.request.cancel', { requestId: initialObserver })
+    expect(ipc.request).not.toHaveBeenCalledWith('mcp.request.cancel', { requestId: refreshRequestId })
+
+    await act(async () => finishRefresh(preview('Resource body v8.1.0')))
+    expect(await screen.findByText('Resource body v8.1.0')).toBeVisible()
+    expect(screen.queryByText('Resource body v8.0.0')).not.toBeInTheDocument()
+  })
+
+  it('does not reset an in-flight reconnecting observation on directory notifications', async () => {
+    confirmation = undefined
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    const initialObserver = [...observers][0]
+
+    act(() => catalog('server', 'resources'))
+
+    expect(observers.has(initialObserver)).toBe(true)
+    expect(observers.size).toBe(1)
+    expect(ipc.request).not.toHaveBeenCalledWith('mcp.request.cancel', { requestId: initialObserver })
+
+    act(() => notify('subscribed', initialObserver))
+    expect(screen.getByText('Live updates enabled')).toBeInTheDocument()
+  })
+
+  it('re-observes and reloads after a restart when the previous connection did not support subscriptions', async () => {
+    confirmation = 'unsupported'
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    expect(screen.getByText('Live updates unavailable; refresh manually')).toBeInTheDocument()
+
+    const oldObserver = [...observers][0]
+    act(() => notify('closed', oldObserver))
+    confirmation = 'subscribed'
+    body = 'Resource body v9.0.0 with subscriptions'
+    act(() => catalog('server', 'resources'))
+
+    expect(await screen.findByText(body)).toBeVisible()
+    expect(observers.has(oldObserver)).toBe(false)
+    expect(observers.size).toBe(1)
+    expect(screen.getByText('Live updates enabled')).toBeInTheDocument()
   })
 })

@@ -3,6 +3,7 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { OverviewDisclosureContext } from '@renderer/components/chat/agent/useOverviewDisclosure'
 import { cn } from '@renderer/utils/style'
 
 import { useOptionalSessionMcpActivity } from './SessionMcpConnectorsSection'
@@ -19,13 +20,32 @@ export function AgentSessionDetailsProvider({
   indicator?: 'warning' | 'active' | null
   children: ReactNode
 }) {
-  const [presentation, setPresentation] = useState({ sessionId, available, popupOpen: false })
+  const [presentation, setPresentation] = useState({
+    sessionId,
+    available,
+    overrides: {},
+    popupOpen: false
+  })
   const triggerRef = useRef<HTMLButtonElement>(null)
   const suppressCloseFocusRef = useRef(false)
   const sessionChanged = presentation.sessionId !== sessionId
   if (sessionChanged || presentation.available !== available) {
-    setPresentation({ sessionId, available, popupOpen: !sessionChanged && available && presentation.popupOpen })
+    setPresentation({
+      sessionId,
+      available,
+      overrides: sessionChanged ? {} : presentation.overrides,
+      popupOpen: !sessionChanged && available && presentation.popupOpen
+    })
   }
+  const disclosure = useMemo(
+    () => ({
+      overrides: presentation.overrides,
+      setExpanded(id: string, expanded: boolean) {
+        setPresentation((previous) => ({ ...previous, overrides: { ...previous.overrides, [id]: expanded } }))
+      }
+    }),
+    [presentation.overrides]
+  )
   const setOpen = useCallback((open: boolean) => {
     if (open) suppressCloseFocusRef.current = false
     setPresentation((previous) => (previous.popupOpen === open ? previous : { ...previous, popupOpen: open }))
@@ -54,7 +74,7 @@ export function AgentSessionDetailsProvider({
   return (
     <AgentSessionDetailsContext value={state}>
       <Popover open={state.popupOpen} onOpenChange={setOpen}>
-        {children}
+        <OverviewDisclosureContext value={disclosure}>{children}</OverviewDisclosureContext>
       </Popover>
     </AgentSessionDetailsContext>
   )

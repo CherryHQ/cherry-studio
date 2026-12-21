@@ -411,6 +411,48 @@ describe('projectPiDurableRequestMessages', () => {
       expect(content[2].type).toBe('image')
     }
   })
+
+  it('preserves pixel dimensions of automation observation screenshots during Radeon hard-cap fitting', async () => {
+    const shotA = await densePngBase64(2600, 1600, 21)
+    const shotB = await densePngBase64(2600, 1600, 22)
+    const messages: Message[] = [
+      {
+        role: 'toolResult',
+        toolCallId: 'auto-1',
+        toolName: 'automation_repl',
+        isError: false,
+        timestamp: 1,
+        content: [
+          { type: 'text', text: 'OBSERVATION 1\n{"id":"1","width":2600,"height":1600,"sequence":1}' },
+          { type: 'image', mimeType: 'image/png', data: shotA },
+          { type: 'image', mimeType: 'image/png', data: shotB }
+        ]
+      }
+    ]
+    const radeonPolicy = {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      hardBodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      budget: outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT),
+      supportsImage: true
+    }
+
+    const projected = await projectPiDurableRequestMessages(messages, radeonPolicy)
+    expect(Buffer.byteLength(JSON.stringify(projected), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
+    const content = projected[0].content
+    expect(Array.isArray(content)).toBe(true)
+    if (Array.isArray(content)) {
+      // Never silently downscale automation screenshots: either keep exact 2600x1600 geometry or omit with a placeholder.
+      for (const idx of [1, 2]) {
+        const block = content[idx]
+        if (block.type === 'image') {
+          const meta = await sharp(Buffer.from(block.data, 'base64')).metadata()
+          expect([meta.width, meta.height]).toEqual([2600, 1600])
+        } else {
+          expect(block).toMatchObject({ type: 'text', text: expect.stringContaining('exceeds provider payload limit') })
+        }
+      }
+    }
+  })
 })
 
 describe('DurableBackend multi-root task registration', () => {

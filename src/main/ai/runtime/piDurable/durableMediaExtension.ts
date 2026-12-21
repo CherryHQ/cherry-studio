@@ -43,6 +43,7 @@ import {
   computeBudgetOmissionTargets,
   computeShortSha256,
   currentTurnMaxImageBytesFor,
+  declaredUpstreamBodyLimit,
   extractPathFromToolArgs,
   fitOutboundImageBase64,
   formatBudgetOmittedMediaPlaceholder,
@@ -66,6 +67,8 @@ const BOUNDED_ENTRY_SCAN_PAGE_SIZE = 50
 
 export interface PiDurableMediaPolicy {
   bodyLimit: number
+  /** Explicit provider hard wire cap; omit when using only the default planning budget. */
+  hardBodyLimit?: number
   budget: OutboundMediaBudget
   supportsImage: boolean
 }
@@ -79,9 +82,11 @@ export function resolvePiDurableMediaPolicy(
   provider: Pick<Provider, 'id' | 'presetProviderId'>,
   model: Model
 ): PiDurableMediaPolicy {
+  const hardBodyLimit = declaredUpstreamBodyLimit(provider)
   const bodyLimit = upstreamBodyLimit(provider)
   return {
     bodyLimit,
+    ...(hardBodyLimit !== undefined ? { hardBodyLimit } : {}),
     budget: outboundMediaBudgetFor(bodyLimit, model),
     supportsImage: isVisionModel(model)
   }
@@ -332,21 +337,33 @@ export async function projectPiDurableRequestMessages(
   const candidate: Message[] = compactedAny ? compacted : [...messages]
 
   // Pass 2: if protected current-turn images alone exceed the hard wire cap, fit oversized images.
-  const hardCap = hardOutboundPayloadCapFor(policy.bodyLimit)
-  const nonMediaBytes = estimatePiNonImageBytes(candidate)
+  const effectiveHardLimit =
+    policy.hardBodyLimit ?? (policy.bodyLimit <= 5 * 1024 * 1024 ? policy.bodyLimit : undefined)
+  const hardCap = effectiveHardLimit !== undefined ? hardOutboundPayloadCapFor(effectiveHardLimit) : undefined
   const protectedBlocks: Array<{ messageIndex: number; blockIndex: number; data: string; mimeType: string }> = []
   for (let messageIndex = protectedIndex; messageIndex < candidate.length; messageIndex++) {
     const message = candidate[messageIndex]
     if ((message.role !== 'user' && message.role !== 'toolResult') || typeof message.content === 'string') continue
+    // Preserve exact pixel geometry of automation observation screenshots used for coordinate clicks.
+    const isAutomationObservation =
+      message.role === 'toolResult' &&
+      message.content.some((block) => block.type === 'text' && block.text.startsWith('OBSERVATION '))
+    if (isAutomationObservation) continue
     message.content.forEach((block, blockIndex) => {
       if (block.type === 'image' && block.mimeType !== 'image/svg+xml') {
         protectedBlocks.push({ messageIndex, blockIndex, data: block.data, mimeType: block.mimeType })
       }
     })
   }
+  let cachedNonMediaBytes: number | undefined
+  const getNonMediaBytes = (): number => (cachedNonMediaBytes ??= estimatePiNonImageBytes(candidate))
   const protectedBytes = protectedBlocks.reduce((sum, item) => sum + item.data.length, 0)
-  const availableForProtected = Math.max(0, hardCap - nonMediaBytes)
-  if (protectedBlocks.length > 0 && protectedBytes > availableForProtected) {
+  if (
+    hardCap !== undefined &&
+    protectedBlocks.length > 0 &&
+    protectedBytes > Math.max(0, hardCap - getNonMediaBytes())
+  ) {
+    const availableForProtected = Math.max(0, hardCap - getNonMediaBytes())
     const perImageTargets = allocateImageWireBudgets(
       protectedBlocks.map((item) => item.data.length),
       availableForProtected
@@ -370,7 +387,7 @@ export async function projectPiDurableRequestMessages(
   const { bytes: totalBytes, images: totalImages } = countImageBlocksInMessages(candidate)
   const { budget } = policy
   const exceedsSoftBudget = totalBytes > budget.highBytes || totalImages > budget.highImages
-  const exceedsHardCap = totalBytes + nonMediaBytes > hardCap
+  const exceedsHardCap = hardCap !== undefined && totalBytes > 0 && totalBytes + getNonMediaBytes() > hardCap
   if (!exceedsSoftBudget && !exceedsHardCap) return compactedAny ? candidate : messages
 
   const prunable = countImageBlocksInMessages(candidate.slice(0, protectedIndex))
@@ -380,7 +397,8 @@ export async function projectPiDurableRequestMessages(
     budget,
     prunable
   )
-  const hardExcessBytes = Math.max(0, totalBytes + nonMediaBytes - hardCap)
+  const hardExcessBytes =
+    hardCap !== undefined && totalBytes > 0 ? Math.max(0, totalBytes + getNonMediaBytes() - hardCap) : 0
   const toOmitBytes = Math.max(softOmitBytes, hardExcessBytes)
 
   let omittedBytes = 0
@@ -413,8 +431,8 @@ export async function projectPiDurableRequestMessages(
   })
 
   // If protected current-turn images alone still breach `hardCap`, replace largest blocks with visible notes.
-  if (totalBytes - omittedBytes + nonMediaBytes > hardCap) {
-    let remainingTotal = totalBytes - omittedBytes + nonMediaBytes
+  if (hardCap !== undefined && totalBytes > 0 && totalBytes - omittedBytes + getNonMediaBytes() > hardCap) {
+    let remainingTotal = totalBytes - omittedBytes + getNonMediaBytes()
     const currentCandidates: Array<{ messageIndex: number; blockIndex: number; bytes: number }> = []
     for (let messageIndex = protectedIndex; messageIndex < pruned.length; messageIndex++) {
       const message = pruned[messageIndex]
