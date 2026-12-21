@@ -91,6 +91,7 @@ export type OfficialFields = z.infer<typeof officialFields>
 export const officialFieldsSchema = z.toJSONSchema(officialFields, { io: 'input' })
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
+const integrity = z.string().regex(/^sha512-[a-zA-Z0-9+/]{86}==$/)
 const id = pluginName.meta({ allOf: [rootSchema.properties.name] })
 
 // The catalog describes the signed payload. Key selection and signature verification belong to the release verifier.
@@ -119,14 +120,12 @@ export const catalog = z.strictObject({
         .regex(
           /^https:\/\/registry\.npmjs\.org\/@cherrystudio\/official-[a-z0-9.-]+\/-\/official-[a-zA-Z0-9.-]+\.tgz$/
         ),
-      integrity: z.string().regex(/^sha512-[a-zA-Z0-9+/]{86}==$/),
-      tarballLength: z.int().positive(),
-      length: z.int().positive(),
-      sha256: digest
+      integrity,
+      tarballLength: z.int().positive()
     })
   ),
   minimumSafeVersions: z.record(id, releaseVersion),
-  revocations: z.array(z.strictObject({ pluginId: id, sha256: digest }))
+  revocations: z.array(z.strictObject({ pluginId: id, integrity }))
 })
 
 export type Catalog = z.infer<typeof catalog>

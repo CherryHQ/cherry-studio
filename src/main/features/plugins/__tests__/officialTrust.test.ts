@@ -4,21 +4,21 @@ import { readFileSync } from 'node:fs'
 import { FlattenedSign } from 'jose'
 import { expect, it } from 'vitest'
 
-import { packOfficialArchive } from '../package/official/archive'
+import { npmPackage } from '../package/official/archive'
 import type { Catalog, Release } from '../package/official/contracts'
 import {
   assetUrl,
   capabilityDigest,
   catalogHeader,
-  npmPackage,
   verifyCatalog,
   verifyOfficialRelease
 } from '../package/official/trust'
+import { packFixture } from './npmFixture'
 
 const catalog = generateKeyPairSync('ed25519')
 const development = generateKeyPairSync('ed25519')
 const key = catalog.publicKey
-const archive = packOfficialArchive(
+const archive = packFixture(
   new Map([
     ['plugin.json', readFileSync('plugins/github/plugin.json')],
     ...['server', 'ui'].map(
@@ -36,10 +36,8 @@ const release: Release = {
   engines: extension.engines,
   capabilityDigest: capabilityDigest(archive),
   assetUrl: assetUrl(archive.manifest),
-  integrity: 'sha512-' + Buffer.alloc(64).toString('base64'),
-  tarballLength: 1024,
-  length: archive.bytes.length,
-  sha256: archive.sha256
+  integrity: archive.integrity,
+  tarballLength: archive.bytes.length
 }
 const current: Catalog = {
   sequence: 5,
@@ -74,10 +72,10 @@ it('derives the registry target from the manifest alone', () => {
 
 it('binds the package to its signed catalog and host engines before execution', async () => {
   const input = await candidate()
-  expect((await verifyOfficialRelease(input)).sha256).toBe(release.sha256)
+  expect((await verifyOfficialRelease(input)).integrity).toBe(release.integrity)
   const bytes = Buffer.from(input.bytes)
   bytes[42] ^= 1
-  await expect(verifyOfficialRelease({ ...input, bytes })).rejects.toThrow('SHA-256')
+  await expect(verifyOfficialRelease({ ...input, bytes })).rejects.toThrow('integrity')
   await expect(verifyOfficialRelease({ ...input, bytes: bytes.subarray(1) })).rejects.toThrow('length')
   await expect(verifyOfficialRelease({ ...input, request: { ...request, sdk: '2.0.0' } })).rejects.toThrow(
     'compatibility'
@@ -119,13 +117,13 @@ it('retains immutable releases, monotonic floors and revocations beyond checkpoi
     [],
     [{ ...release, integrity: 'sha512-' + Buffer.alloc(64, 1).toString('base64') }],
     [{ ...release, sourceSha: 'b'.repeat(40) }],
-    [{ ...release, sha256: '0'.repeat(64) }]
+    [{ ...release, tarballLength: release.tarballLength + 1 }]
   ]) {
     await expect(verifyCatalog(await signed({ sequence: 6, releases }), key, expired)).rejects.toThrow('replaced')
   }
   for (const policy of [
     { minimumSafeVersions: { [pluginId]: '2.0.0' } },
-    { revocations: [{ pluginId, sha256: archive.sha256 }] }
+    { revocations: [{ pluginId, integrity: archive.integrity }] }
   ]) {
     const restricted = await signed({ ...policy, sequence: 4 })
     await expect(verifyCatalog(latest, key, restricted)).rejects.toThrow('rollback')
