@@ -14,6 +14,7 @@ import { createMiniApp, createPresetMiniApp } from '@renderer/hooks/__tests__/fi
 import { useTabs } from '@renderer/hooks/tab'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useMiniAppRuntime } from '@renderer/hooks/useMiniAppRuntime'
+import { __resetRegionDetectionForTesting } from '@renderer/hooks/useMiniApps'
 import MiniAppPane from '@renderer/pages/miniApps/components/MiniAppPane'
 import { webviewRuntimeService } from '@renderer/services/WebviewRuntimeService'
 
@@ -21,7 +22,10 @@ import MiniAppTabsPool from '../MiniAppTabsPool'
 
 vi.unmock('@renderer/data/hooks/useCache')
 
-const ipc = vi.hoisted(() => ({ request: vi.fn(async () => true), events: new Map<string, (payload: any) => void>() }))
+const ipc = vi.hoisted(() => ({
+  request: vi.fn<(route?: string) => Promise<unknown>>(async () => true),
+  events: new Map<string, (payload: any) => void>()
+}))
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: ipc.request },
   useIpcOn: (name: string, fn: (payload: any) => void) => {
@@ -136,6 +140,7 @@ function Controls() {
 }
 
 beforeEach(() => {
+  __resetRegionDetectionForTesting()
   MockCacheUtils.resetMocks()
   MockUseDataApiUtils.resetMocks()
   MockUsePreferenceUtils.resetMocks()
@@ -153,6 +158,24 @@ const mount = () =>
   )
 
 describe('MiniApp guest ownership', () => {
+  it('waits for Auto region detection before restoring a regional guest', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', 'auto')
+    MockUseDataApiUtils.mockQueryData('/mini-apps', [{ ...createPresetMiniApp('kling'), appId: 'a' }])
+    const detection = Promise.withResolvers<string>()
+    ipc.request.mockImplementation((route) =>
+      route === 'system.get_ip_country' ? detection.promise : Promise.resolve(true)
+    )
+    const user = userEvent.setup()
+    mount()
+    await user.click(screen.getByText('Open A'))
+    expect(queryGuest('a')).toBeNull()
+    await act(async () => {
+      detection.resolve('US')
+      await detection.promise
+    })
+    expect(getGuest('a')).toHaveAttribute('src', 'https://kling.ai/app/')
+  })
+
   it.each([
     ['Global', 'kling', 'https://kling.ai/app/'],
     ['CN', 'kling', 'https://app.klingai.com/'],

@@ -17,7 +17,7 @@ import {
 
 function useMiniAppDescriptors(appIds: string[]) {
   const { data: apps } = useQuery('/mini-apps')
-  const { effectiveRegion } = useMiniAppRegion()
+  const { effectiveRegion, regionReady } = useMiniAppRegion(appIds.length > 0)
   const descriptors = useSharedCacheSelector(
     appIds.map((id) => `mini_app.transient_descriptor.${id}` as const),
     (values) => values
@@ -28,10 +28,15 @@ function useMiniAppDescriptors(appIds: string[]) {
         appIds.map((id, index) => {
           const descriptor = descriptors[index]
           const app = apps?.find((app) => app.appId === id) ?? (descriptor ? toTransientMiniApp(descriptor) : undefined)
-          return [id, app && resolveMiniAppForRegion(app, effectiveRegion)]
+          return [
+            id,
+            app && (regionReady || app.kind !== 'site' || !app.regionalUrls)
+              ? resolveMiniAppForRegion(app, effectiveRegion)
+              : undefined
+          ]
         })
       ),
-    [appIds, apps, descriptors, effectiveRegion]
+    [appIds, apps, descriptors, effectiveRegion, regionReady]
   )
   return { apps, byId }
 }
