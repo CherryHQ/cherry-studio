@@ -22,6 +22,13 @@ describe('PRESET_MCP_SERVERS', () => {
     expect(preset(BuiltinMcpServerNames.flomo)).toEqual(
       expect.objectContaining({ type: 'streamableHttp', baseUrl: 'https://flomoapp.com/mcp' })
     )
+    expect(preset(BuiltinMcpServerNames.healthVietnam)).toEqual(
+      expect.objectContaining({
+        type: 'streamableHttp',
+        baseUrl: 'https://healthvietnam.com/mcp',
+        isActive: false
+      })
+    )
     expect(preset(BuiltinMcpServerNames.nowledgeMem)).toEqual(
       expect.objectContaining({ type: 'streamableHttp', baseUrl: 'http://127.0.0.1:14242/mcp' })
     )
