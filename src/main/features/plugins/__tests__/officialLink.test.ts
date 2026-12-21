@@ -13,8 +13,10 @@ it('uses the host SDK and resolves all bindings before evaluating an entry', () 
     const plugin = define({ id: "cherry.test", execution: "trusted-worker" });
     export { plugin, plugin as default };`)
   expect(sdk.isDefinedServerPlugin(instantiatePluginModule(entry, host) as sdk.ServerPluginModule)).toBe(true)
-  const missing = link(`import {absent} from "${from}"; throw Error("ran"); export default absent`)
-  expect(() => instantiatePluginModule(missing, host)).toThrow('Missing host export')
+  expect(() => link(`import {absent} from "${from}"; throw Error("ran"); export default absent`)).toThrow(
+    'Missing host export'
+  )
+  expect(() => instantiatePluginModule(entry, new Map())).toThrow('Missing host export')
 })
 
 it.each([
@@ -61,4 +63,9 @@ it('leaves await inside async methods intact without executing the entry during 
   const entry = linkPluginEntry('export default async () => await Promise.resolve(42)', 'ui')
   const invoke = instantiatePluginModule(entry, new Map()) as () => Promise<number>
   expect(await invoke()).toBe(42)
+})
+
+it('hoists a named default function and returns the same binding', () => {
+  const entry = linkPluginEntry('plugin.label = "ready"; export default function plugin() {}', 'ui')
+  expect(instantiatePluginModule(entry, new Map())).toHaveProperty('label', 'ready')
 })

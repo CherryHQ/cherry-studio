@@ -74,6 +74,8 @@ describe('package directory', () => {
 
   it.each([
     ['import fs from "node:fs"; export default fs', 'Unexpected external import'],
+    ['import { absent } from "react"; export default absent', 'Missing host export'],
+    ['import { absent } from "@cherrystudio/ui"; export default absent', 'Missing host export'],
     ['export default import("./lazy.mjs")', 'Unexpected dynamic import'],
     ['const x = 1; export {x}', 'Missing default plugin export']
   ])('rejects incompatible UI modules at both package boundaries (%s)', async (source, reason) => {
@@ -88,6 +90,11 @@ describe('package directory', () => {
 
   const scope = '@scope ([data-cherry-plugin="cherry.github"])'
   it.each([
+    `${scope} { @property --app-user-font-family { syntax: "*"; inherits: true; initial-value: serif; } }`,
+    `${scope} { @media screen { @supports (display: grid) { @font-face { font-family: host } } } }`,
+    `${scope} { @keyframes spin { to { opacity: 0 } } }`,
+    `${scope} { @layer reset, base; }`,
+    `${scope} { @media screen { @property --cherry_other__size { syntax: "*"; inherits: true } } }`,
     '@scope ([data-cherry-plugin="cherry.other"]) {\nbutton {}\n}',
     `${scope} {\n}\nbody { display: none }`,
     `${scope} {\nbutton {}\n}\n@media print { body {} }`,
@@ -100,6 +107,18 @@ describe('package directory', () => {
     expect.soft(() => verifyPackage(path)).toThrow('Expected scoped plugin CSS')
     await expect(packageDirectory(build, out)).rejects.toThrow('Expected scoped plugin CSS')
     expect(existsSync(out)).toBe(false)
+  })
+
+  it('keeps plugin-specific registrations and animation names inside a complete scope', async () => {
+    const { build, out, root } = fixture()
+    const css = `${scope} {
+      @property --cherry_github__size { syntax: "*"; inherits: false }
+      @keyframes cherry_github__pulse { to { opacity: 0.5 } }
+      @layer cherry_github__utilities { button { animation: cherry_github__pulse 1s } }
+    }`
+    writeFileSync(join(root, 'ui/styles.css'), css)
+    const packed = await packageDirectory(build, out)
+    expect(verifyPackage(packed.path).inventory.map((item) => item.path)).toContain('com.cherryai.studio/ui/styles.css')
   })
 
   it('accepts a complete scope with nested rules, comments and literal braces', async () => {

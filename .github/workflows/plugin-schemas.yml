@@ -35,8 +35,8 @@ jobs:
       - name: Check offline validation
         run: |
           pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive,officialTrust}.test.ts scripts/official-plugins/{schemas,package,release}.test.ts
-      - name: Check the optional Vite adapter
-        run: pnpm exec vitest run packages/plugin-cli/tests/vite.test.ts
+      - name: Check host exports and the optional Vite adapter
+        run: pnpm exec vitest run packages/plugin-cli/tests/*.test.ts
       - name: Check plugin selection and reject changed outputs
         run: bash scripts/official-plugins/reproduce.test.sh
       - name: Reproduce each official plugin and test publication locally

@@ -8,10 +8,11 @@ import { StringDecoder } from 'node:string_decoder'
 import { parse, tokTypes } from 'acorn'
 import { parse as parseCss } from 'postcss'
 
-import { allowedImports, type HostModules, type PluginSide } from '@cherrystudio/plugin-sdk/build'
+import { allowedImports, type HostModules, pluginCssPrefix, type PluginSide } from '@cherrystudio/plugin-sdk/build'
 
 import { compilePluginFactory, type LinkedPluginModule } from '../../../../../shared/utils/officialPluginModule'
 import { namespace } from './contracts'
+import hostExports from './hostExports.json'
 import type { parseOfficialManifest } from './manifest'
 
 /** The linker and server loader must expose exactly the same Node exports. */
@@ -24,7 +25,11 @@ export const serverNodeModules = {
   'node:path': path
 } satisfies Record<Extract<keyof HostModules<'server'>, `node:${string}`>, object>
 
-const nodeModules = new Map<string, object>(Object.entries(serverNodeModules))
+// Renderer modules cannot be loaded in main. The plugin CLI test checks the generated names against the host.
+const exportsByModule = new Map<string, Set<string>>([
+  ...Object.entries(hostExports).map(([id, names]) => [id, new Set(names)] as const),
+  ...Object.entries(serverNodeModules).map(([id, mod]) => [id, new Set(Object.getOwnPropertyNames(mod))] as const)
+])
 
 /** Link only the flat ESM subset emitted by the builder. Never resolve a path or invoke a global module loader. */
 export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginModule {
@@ -47,7 +52,7 @@ export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginM
       const from = node.source.value
       if (typeof from !== 'string' || !allowed.has(from) || node.attributes.length || !node.specifiers.length)
         throw new Error(`Unexpected external import: ${from}`)
-      const host = nodeModules.get(from)
+      const names = exportsByModule.get(from)
       for (const spec of node.specifiers) {
         const name =
           spec.type === 'ImportNamespaceSpecifier'
@@ -57,7 +62,7 @@ export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginM
               : spec.imported.type === 'Identifier'
                 ? spec.imported.name
                 : String(spec.imported.value)
-        if (host && name !== null && !Object.hasOwn(host, name)) throw new Error(`Missing host export: ${from}/${name}`)
+        if (name !== null && !names?.has(name)) throw new Error(`Missing host export: ${from}/${name}`)
         bindings.push({ from, local: spec.local.name, name })
       }
     } else if (node.type === 'ExportNamedDeclaration' && !node.source && !node.declaration) {
@@ -66,7 +71,15 @@ export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginM
           result = local.name
       }
     } else if (node.type === 'ExportDefaultDeclaration' && node === program.body.at(-1)) {
-      result = source.slice(node.declaration.start, node.declaration.end)
+      const declaration = node.declaration
+      if ((declaration.type === 'FunctionDeclaration' || declaration.type === 'ClassDeclaration') && declaration.id) {
+        // Keep named declarations in module scope so earlier statements see the hoisted function.
+        body += source.slice(cursor, node.start) + ';' + source.slice(declaration.start, declaration.end)
+        cursor = node.end
+        result = declaration.id.name
+        continue
+      }
+      result = source.slice(declaration.start, declaration.end)
     } else if (node.type.startsWith('Export')) throw new Error('Unsupported plugin export')
     else continue
     body += source.slice(cursor, node.start) + ';'
@@ -96,6 +109,17 @@ function checkScopedStyles(css: string, pluginId: string) {
   ) {
     throw new Error('Expected scoped plugin CSS')
   }
+  // @scope confines selectors, but registrations such as @property still affect the document.
+  const prefix = pluginCssPrefix(pluginId)
+  scope.walkAtRules((rule) => {
+    const kind = rule.name.toLowerCase()
+    if (['media', 'supports', 'container', 'starting-style', 'scope'].includes(kind)) return
+    if (['property', 'keyframes', 'layer'].includes(kind) && rule.nodes) {
+      const start = kind === 'property' ? '--' + prefix : prefix
+      if (rule.params.startsWith(start) && /^[a-zA-Z0-9-]+$/.test(rule.params.slice(start.length))) return
+    }
+    throw new Error('Expected scoped plugin CSS: @' + rule.name)
+  })
 }
 
 /** Link completed entries without evaluating plugin code or consulting the author's build tool. */
