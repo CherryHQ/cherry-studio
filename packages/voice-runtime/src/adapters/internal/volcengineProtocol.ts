@@ -13,7 +13,6 @@ export type VolcMessageType = (typeof VolcMessageType)[keyof typeof VolcMessageT
 export const VolcMessageFlags = {
   NONE: 0x0,
   POS_SEQUENCE: 0x1,
-  LAST_NO_SEQUENCE: 0x2,
   LAST_NEG_SEQUENCE: 0x3,
   WITH_EVENT: 0x4
 } as const

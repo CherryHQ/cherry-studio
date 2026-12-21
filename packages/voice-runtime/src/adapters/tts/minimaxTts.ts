@@ -9,7 +9,8 @@ import {
   normalizeBaseUrl,
   parseSseDataStream,
   requestStreamResponse,
-  requireApiKey
+  requireApiKey,
+  stripV1Suffix
 } from '../../internal/http'
 
 interface MiniMaxTtsChunkPayload {
@@ -20,7 +21,7 @@ interface MiniMaxTtsChunkPayload {
 export function createMiniMaxTtsAdapter(credential: VoiceCredential, deps?: VoiceTransportDeps): TtsStreamAdapter {
   const vendor = getVoiceVendor('minimax')
   const fallbackBase = (credential.region && vendor.regionalBaseUrls?.[credential.region]) ?? vendor.defaultBaseUrl
-  const baseUrl = normalizeBaseUrl(credential.baseUrl, fallbackBase, 'minimax')
+  const baseUrl = stripV1Suffix(normalizeBaseUrl(credential.baseUrl, fallbackBase, 'minimax'))
 
   return {
     async *synthesizeStream(options: TtsSynthesizeOptions): AsyncIterable<AudioChunk> {

@@ -5,8 +5,7 @@ import {
   createOpenAiRealtimeSession,
   createOpenAiRealtimeSessionConfig,
   createOpenAiWebRtcOfferExchange,
-  createVolcengineRealtimeSession,
-  VolcRealtimeEvent
+  createVolcengineRealtimeSession
 } from '../index'
 import {
   decodeVolcFrame,
@@ -18,6 +17,7 @@ import {
   VolcMessageType,
   VolcSerialization
 } from '../internal/volcengineProtocol'
+import { VolcRealtimeEvent } from '../realtime/volcengineRealtime'
 import { createMockWsFactory } from './mockWebSocket'
 
 describe('Realtime S2S adapters', () => {
@@ -334,7 +334,7 @@ describe('Realtime S2S adapters', () => {
     expect(() => decodeVolcFrame(frame)).toThrow(/compression/i)
   })
 
-  it('rejects a compressed handshake immediately instead of waiting for a timeout', async () => {
+  it('rejects a malformed gzip handshake frame immediately instead of waiting for a timeout', async () => {
     const { sockets, createWebSocket } = createMockWsFactory()
     const session = createVolcengineRealtimeSession(
       { credential: { appId: 'app', accessToken: 'token' } },
@@ -346,12 +346,41 @@ describe('Realtime S2S adapters', () => {
       encodeVolcJsonFrame({
         messageType: VolcMessageType.FULL_SERVER_RESPONSE,
         flags: VolcMessageFlags.WITH_EVENT,
-        event: 51,
-        compression: 1,
-        json: { error: 'denied' }
+        event: VolcRealtimeEvent.CONNECTION_STARTED,
+        compression: VolcCompression.GZIP,
+        json: { ok: true }
       })
     )
-    await expect(connecting).rejects.toMatchObject({ code: 'protocol' })
+    await expect(connecting).rejects.toMatchObject({
+      code: 'protocol',
+      message: expect.stringMatching(/invalid gzip/i)
+    })
+    expect(sockets[0]?.readyState).toBe(3)
+  })
+
+  it('decodes a gzip-compressed handshake failure frame and rejects with the server error', async () => {
+    const { sockets, createWebSocket } = createMockWsFactory()
+    const session = createVolcengineRealtimeSession(
+      { credential: { appId: 'app', accessToken: 'token' } },
+      { createWebSocket }
+    )
+    const connecting = session.connect()
+    await vi.waitFor(() => expect(sockets[0]?.sent.length).toBe(1))
+    const rawJson = new TextEncoder().encode(JSON.stringify({ error: 'denied' }))
+    const compressed = new Uint8Array(
+      await new Response(new Blob([rawJson]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
+    )
+    sockets[0]!.emitMessage(
+      encodeVolcFrame({
+        messageType: VolcMessageType.FULL_SERVER_RESPONSE,
+        flags: VolcMessageFlags.WITH_EVENT,
+        serialization: VolcSerialization.JSON,
+        compression: VolcCompression.GZIP,
+        event: VolcRealtimeEvent.CONNECTION_FAILED,
+        payload: compressed
+      })
+    )
+    await expect(connecting).rejects.toMatchObject({ code: 'protocol', message: expect.stringMatching(/denied/) })
     expect(sockets[0]?.readyState).toBe(3)
   })
 

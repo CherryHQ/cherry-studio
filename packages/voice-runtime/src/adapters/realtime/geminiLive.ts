@@ -26,14 +26,13 @@ export interface GeminiLiveSessionOptions {
 }
 
 interface GeminiLivePart {
-  readonly text?: string
   readonly inlineData?: { readonly mimeType?: string; readonly data?: string }
 }
 
 interface GeminiLiveServerMessage {
   readonly toolCallCancellation?: { readonly ids: readonly string[] }
   readonly sessionResumptionUpdate?: { readonly resumable?: boolean; readonly newHandle?: string }
-  readonly goAway?: { readonly timeLeft?: string }
+  readonly goAway?: Record<string, unknown>
   readonly setupComplete?: Record<string, unknown>
   readonly serverContent?: {
     readonly modelTurn?: { readonly parts?: readonly GeminiLivePart[] }

@@ -164,7 +164,7 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
   name: 'Volcengine Doubao Speech',
   capabilities: ['realtime-s2s', 'tts-stream', 'tts-batch'],
   defaultBaseUrl: 'https://openspeech.bytedance.com',
-  requiredCredentialFields: ['appId', 'accessToken'],
+  requiredCredentialFields: ['apiKey'],
   chatAccountLinks: [],
   supportsModelDiscovery: false,
   supportsVoiceDiscovery: false,
@@ -185,8 +185,10 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       name: 'Doubao Seed TTS 2.0',
       vendorId: 'volcengine',
       capabilities: ['tts-stream', 'tts-batch'],
+      recommended: true,
       defaultVoiceId: 'zh_female_vv_uranus_bigtts',
       sampleRate: 24000,
+      languages: ['zh-CN', 'en-US'],
       source: 'builtin'
     },
     {
@@ -196,17 +198,6 @@ const VOLCENGINE_VENDOR: VoiceVendorDescriptor = {
       capabilities: ['tts-batch'],
       defaultVoiceId: 'zh_male_M392_conversation_wvae_bigtts',
       sampleRate: 24000,
-      source: 'builtin'
-    },
-    {
-      id: 'doubao-tts-bigmodel',
-      name: 'Doubao BigModel TTS',
-      vendorId: 'volcengine',
-      capabilities: ['tts-stream', 'tts-batch'],
-      recommended: true,
-      defaultVoiceId: 'zh_female_vv_uranus_bigtts',
-      sampleRate: 24000,
-      languages: ['zh-CN', 'en-US'],
       source: 'builtin'
     }
   ],
@@ -353,24 +344,6 @@ const MINIMAX_VENDOR: VoiceVendorDescriptor = {
     {
       id: 'speech-2.6-turbo',
       name: 'MiniMax Speech 2.6 Turbo',
-      vendorId: 'minimax',
-      capabilities: ['tts-stream', 'tts-batch'],
-      defaultVoiceId: 'female-shaonv',
-      sampleRate: 24000,
-      source: 'builtin'
-    },
-    {
-      id: 'speech-02-hd',
-      name: 'MiniMax Speech 02 HD',
-      vendorId: 'minimax',
-      capabilities: ['tts-stream', 'tts-batch'],
-      defaultVoiceId: 'female-shaonv',
-      sampleRate: 24000,
-      source: 'builtin'
-    },
-    {
-      id: 'speech-02-turbo',
-      name: 'MiniMax Speech 02 Turbo',
       vendorId: 'minimax',
       capabilities: ['tts-stream', 'tts-batch'],
       defaultVoiceId: 'female-shaonv',
