@@ -2,9 +2,9 @@
 
 This persistent standard-JavaScript environment works independently of Code Mode.
 Only the host APIs enabled for this session are available. Node modules, filesystem,
-subprocesses, fetch and timers are unavailable. Use the live API documentation.
+subprocesses, fetch and timers are unavailable. Use the live API guidance.
 
-First bind a target in its own cell, then read the documentation and initial state.
+First bind a target in its own cell, then read the returned guide and initial state.
 Reuse the handle. Batch sequential actions whose targets are already known, ending
 with the observation needed for the next decision. Do not guess unseen controls.
 Observation methods emit state/images automatically; use `console.log` or a final

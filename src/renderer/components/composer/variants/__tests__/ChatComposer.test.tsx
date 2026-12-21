@@ -27,10 +27,11 @@ import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import en from '@renderer/i18n/locales/en-us.json'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
-import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
+import type { ContextUsageDisplayFormat, WebSearchProvider } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
+import { PRESETS_WEB_SEARCH_PROVIDERS } from '@shared/data/presets/webSearchProviders'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
-import { createUniqueModelId, type Model, MODEL_CAPABILITY, ENDPOINT_TYPE } from '@shared/data/types/model'
+import { createUniqueModelId, type Model, MODEL_CAPABILITY, ENDPOINT_TYPE, SERVER_TOOL } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type * as SharedModelUtils from '@shared/utils/model'
 
@@ -50,6 +51,8 @@ const wireFollowupQueueToChatSend = (send: (text: string, payload: any) => unkno
 const mocks = vi.hoisted(() => ({
   contextUsageFormat: undefined as ContextUsageDisplayFormat | undefined,
   contextWindow: 100,
+  webSearchProviders: [] as WebSearchProvider[],
+  webSearchProvidersLoading: false,
   quotaExhaustion: null as CherryCloudQuotaExhaustion | null,
   exhaustedTargets: new Set<string>(),
   availabilityRevision: 1,
@@ -85,6 +88,7 @@ const mocks = vi.hoisted(() => ({
   assistantLoading: false,
   modelPending: false,
   lastModelAudio: false,
+  historicalModel: undefined as Model | undefined,
   modelMissing: undefined as boolean | undefined,
   selectedModel: undefined as Model | undefined,
   modelSelectorProps: [] as any[],
@@ -357,6 +361,7 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
       })
     },
     triggers: {
+      getFooterActions: () => [],
       getLaunchers: vi.fn(() => []),
       version: 0
     }
@@ -497,12 +502,6 @@ vi.mock('@renderer/components/ModelSelector', () => ({
           }}>
           select model 2
         </button>
-        <button type="button" onClick={() => props.reasoning?.onSelect(modelB, 'high')}>
-          select model 2 with high reasoning
-        </button>
-        <button type="button" onClick={() => props.reasoning?.onSelect(model, 'low')}>
-          select model 1 with low reasoning
-        </button>
         {multiple ? (
           <>
             <button type="button" onClick={() => onMultiSelectModeChange?.(!multiSelectMode)}>
@@ -567,6 +566,7 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
       'app.spell_check.enabled': true,
       'chat.message.font_size': 14,
       'chat.narrow_mode': false,
+      'chat.web_search.model_tools_preferred': true,
       'chat.input.send_message_shortcut': 'Enter',
       'chat.input.context_usage_format': mocks.contextUsageFormat,
       'chat.input.toolbar.pinned_tools': mocks.pinnedToolIds,
@@ -579,6 +579,15 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
 
 vi.mock('@renderer/hooks/chat/ChatWriteContext', () => ({
   useChatWrite: () => mocks.chatWrite ?? { pause: vi.fn(), startNewContext: vi.fn() }
+}))
+
+vi.mock('@renderer/hooks/useWebSearch', () => ({
+  useWebSearchProviders: () => ({
+    providers: mocks.webSearchProviders,
+    defaultSearchKeywordsProvider: mocks.webSearchProviders[0],
+    defaultFetchUrlsProvider: undefined,
+    isLoading: mocks.webSearchProvidersLoading
+  })
 }))
 
 vi.mock('@renderer/hooks/useAssistant', () => ({
@@ -613,7 +622,7 @@ vi.mock('@renderer/hooks/useModel', () => ({
   useModelById: (modelId?: string) => ({
     model: modelId
       ? {
-          ...(modelId === modelB.id ? modelB : model),
+          ...(modelId === mocks.historicalModel?.id ? mocks.historicalModel : modelId === modelB.id ? modelB : model),
           ...(mocks.lastModelAudio ? { capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION] } : {}),
           id: modelId,
           contextWindow: mocks.contextWindow
@@ -644,6 +653,10 @@ vi.mock('@renderer/hooks/useProvider', async (importOriginal) => {
                   id: 'provider',
                   name: 'Provider',
                   presetProviderId: mocks.providerPreset,
+                  serverTools:
+                    mocks.providerPreset === 'openai'
+                      ? [{ id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent' }]
+                      : [],
                   defaultChatEndpoint:
                     mocks.providerPreset === 'aihubmix'
                       ? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
@@ -712,6 +725,7 @@ vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
 vi.mock('@shared/utils/model', async (importOriginal) => {
   const actual = await importOriginal<typeof SharedModelUtils>()
   return {
+    ...actual,
     isAudioModel: actual.isAudioModel,
     isFunctionCallingModel: (currentModel?: Model) =>
       currentModel?.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL) ?? false,
@@ -804,7 +818,10 @@ const originalFetch = globalThis.fetch
 
 describe('ChatComposer', () => {
   beforeEach(() => {
+    mocks.webSearchProvidersLoading = false
+    mocks.webSearchProviders = []
     mocks.providerPreset = undefined
+    mocks.historicalModel = undefined
     mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
     mocks.contextWindow = 100
     mocks.quotaExhaustion = null
@@ -1338,7 +1355,7 @@ describe('ChatComposer', () => {
     expect(onSend).toHaveBeenCalledWith('fast please', expect.objectContaining({ fastMode: true }))
   })
 
-  it('preserves Default when a multi-tier model has no declared default effort', async () => {
+  it('submits the lower middle application tier when the model has no declared default', async () => {
     mocks.model = {
       ...model,
       capabilities: [MODEL_CAPABILITY.REASONING],
@@ -1354,7 +1371,7 @@ describe('ChatComposer', () => {
       await mocks.surfaceProps?.onSendDraft({ text: 'match the UI', tokens: [] })
     })
 
-    expect(onSend).toHaveBeenCalledWith('match the UI', expect.objectContaining({ reasoningEffort: 'default' }))
+    expect(onSend).toHaveBeenCalledWith('match the UI', expect.objectContaining({ reasoningEffort: 'low' }))
   })
 
   it('derives Fast from the explicitly submitted unlinked-home model', async () => {
@@ -1392,26 +1409,70 @@ describe('ChatComposer', () => {
     expect(onSend).toHaveBeenCalledWith('compare', expect.not.objectContaining({ fastMode: true }))
   })
 
-  it('rejects minimal reasoning while OpenAI web search is enabled', () => {
+  it('sends the visible available default without persisting it, and restores the range when search is off', async () => {
+    mocks.providerPreset = 'openai'
     mocks.model = {
       ...model,
-      id: 'openai::gpt-5',
-      providerId: 'openai',
       apiModelId: 'gpt-5',
-      capabilities: [MODEL_CAPABILITY.REASONING],
-      reasoning: {
-        controls: [{ kind: 'effort' as const, values: ['minimal' as const, 'high' as const] }],
-        selectableEfforts: ['minimal' as const, 'high' as const]
-      }
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      reasoning: { selectableEfforts: ['minimal', 'low', 'medium', 'high'] }
     }
-
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    act(() => mocks.speedControlProps?.onReasoningEffortChange('minimal'))
-
-    expect(toast.warning).toHaveBeenCalledWith('chat.web_search.warning.openai')
+    const onSend = vi.fn()
+    const { rerender } = render(<ChatComposer topic={topic} onSend={onSend} />)
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'search on', tokens: [] })
+    })
+    expect(onSend).toHaveBeenLastCalledWith('search on', expect.objectContaining({ reasoningEffort: 'medium' }))
     expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
-    expect(mocks.speedControlProps?.reasoningEffort).toBe('default')
+
+    mocks.assistant = { ...mocks.assistant, settings: { enableWebSearch: false } }
+    rerender(<ChatComposer topic={topic} onSend={onSend} />)
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'search off', tokens: [] })
+    })
+    expect(onSend).toHaveBeenLastCalledWith('search off', expect.objectContaining({ reasoningEffort: 'low' }))
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
+  })
+
+  it('restores a hidden saved Minimal when client search becomes available, and accepts selecting it', async () => {
+    mocks.providerPreset = 'openai'
+    mocks.model = {
+      ...model,
+      apiModelId: 'gpt-5',
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      reasoning: { selectableEfforts: ['minimal', 'low', 'medium', 'high'] }
+    }
+    mocks.webSearchProvidersLoading = true
+    mocks.assistant.settings.reasoning_effort = 'minimal'
+    const onSend = vi.fn()
+    const { rerender } = render(<ChatComposer topic={topic} onSend={onSend} />)
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'native only', tokens: [] })
+    })
+    expect(onSend).toHaveBeenLastCalledWith('native only', expect.objectContaining({ reasoningEffort: 'medium' }))
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
+
+    mocks.webSearchProvidersLoading = false
+    const searchProvider = PRESETS_WEB_SEARCH_PROVIDERS.find((provider) => provider.id === 'tavily')!
+    mocks.webSearchProviders = [
+      {
+        ...searchProvider,
+        capabilities: [...searchProvider.capabilities],
+        apiKeys: ['test-key'],
+        engines: [],
+        basicAuthUsername: '',
+        basicAuthPassword: ''
+      }
+    ]
+    rerender(<ChatComposer topic={topic} onSend={onSend} />)
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'client fallback', tokens: [] })
+    })
+    expect(onSend).toHaveBeenLastCalledWith('client fallback', expect.objectContaining({ reasoningEffort: 'minimal' }))
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
+    act(() => mocks.speedControlProps?.onReasoningEffortChange('minimal'))
+    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'minimal' })
+    expect(toast.warning).not.toHaveBeenCalled()
   })
 
   it('rolls back a local reasoning selection when its assistant PATCH fails', async () => {
@@ -2062,6 +2123,38 @@ describe('ChatComposer', () => {
     })
 
     expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBase])
+  })
+
+  it('keeps the saved Default choice when editing a queued request whose available range is filtered', async () => {
+    mocks.topicPending = true
+    mocks.providerPreset = 'openai'
+    mocks.model = {
+      ...model,
+      apiModelId: 'gpt-5',
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      reasoning: {
+        selectableEfforts: ['minimal', 'low', 'medium', 'high']
+      }
+    }
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'queued with Default', tokens: [] })
+    })
+
+    const dock = getFollowupsDock()!
+    expect(dock.props.items[0].payload.reasoningEffort).toBe('medium')
+    mocks.updateAssistantSettings.mockClear()
+    await act(async () => dock.props.onEdit(dock.props.items[0].id))
+
+    expect(mocks.speedControlProps?.reasoningEffort).toBe('default')
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalledWith({ reasoning_effort: expect.anything() })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'edited text only', tokens: [] })
+    })
+    expect(getFollowupsDock()!.props.items[0].payload).toMatchObject({
+      reasoningEffort: 'medium',
+      reasoningEffortSelection: 'default'
+    })
   })
 
   it('restores queued model, reasoning, and Fast controls when editing the item', async () => {
@@ -4669,6 +4762,42 @@ describe('ChatComposer', () => {
     expect(resend).not.toHaveBeenCalled()
   })
 
+  it('resends edited messages with the available default while retaining a hidden saved effort', async () => {
+    const forkAndResend = vi.fn().mockResolvedValue(undefined)
+    mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), forkAndResend }
+    mocks.providerPreset = 'openai'
+    mocks.model = {
+      ...model,
+      apiModelId: 'gpt-5',
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      reasoning: { selectableEfforts: ['minimal', 'low', 'medium', 'high'] }
+    }
+    mocks.assistant.settings.reasoning_effort = 'minimal'
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    }
+    render(
+      <MessageEditingProvider>
+        <StartEditingOnMount message={message as any} parts={[{ type: 'text', text: 'old' }] as any} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'edited', tokens: [] })
+    })
+    expect(forkAndResend).toHaveBeenCalledWith(
+      'message-1',
+      [{ type: 'text', text: 'edited' }],
+      expect.objectContaining({ reasoningEffort: 'medium' })
+    )
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
+  })
+
   it('forks and resends the edited message with current turn controls and without boundary blank lines', async () => {
     const editMessage = vi.fn().mockResolvedValue(undefined)
     const resend = vi.fn().mockResolvedValue(undefined)
@@ -4986,11 +5115,22 @@ describe('ChatComposer', () => {
 
   it.each(
     ['openai', 'aihubmix'].flatMap((preset) =>
-      [false, true].flatMap((editing) => ['.aac', '.flac', '.wav'].map((ext) => ({ preset, editing, ext })))
+      [false, true].flatMap((editing) =>
+        (preset === 'aihubmix' ? ['.aac', '.flac', '.wav', '.mp4'] : ['.aac', '.flac', '.wav']).map((ext) => ({
+          preset,
+          editing,
+          ext
+        }))
+      )
     )
-  )('rejects incompatible synced $preset audio $ext on edit=$editing', async ({ preset, editing, ext }) => {
+  )('rejects incompatible synced $preset media $ext on edit=$editing', async ({ preset, editing, ext }) => {
     mocks.providerPreset = preset
-    mocks.model = { ...model, apiModelId: 'gpt-6.3-astra', capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION] }
+    const video = ext === '.mp4'
+    mocks.model = {
+      ...model,
+      apiModelId: 'gpt-6.3-astra',
+      capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION, MODEL_CAPABILITY.VIDEO_RECOGNITION]
+    }
     const onSend = vi.fn()
     const editMessage = vi.fn()
     const forkAndResend = vi.fn()
@@ -5016,7 +5156,7 @@ describe('ChatComposer', () => {
       path: '/tmp/recording' + ext,
       ext,
       size: ext === '.wav' ? 40 * 1024 * 1024 : 1024,
-      type: 'audio'
+      type: video ? 'video' : 'audio'
     } as any
     act(() => {
       mocks.files = [file]
@@ -5028,11 +5168,192 @@ describe('ChatComposer', () => {
         tokens: [{ id: 'file:audio-source', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
       })
     })
-    expect(toast.error).toHaveBeenCalledWith('chat.input.unsupported_audio_file')
+    expect(toast.error).toHaveBeenCalledWith(
+      video ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'
+    )
     expect(onSend).not.toHaveBeenCalled()
     expect(editMessage).not.toHaveBeenCalled()
     expect(forkAndResend).not.toHaveBeenCalled()
   })
+
+  type ReopenedTopic = 'assistant' | 'unanswered'
+
+  async function startAstraEdit(original: string, parts: unknown[], reopened?: ReopenedTopic) {
+    const direct: Model = {
+      ...model,
+      id: 'openai::gpt-6.3-astra',
+      providerId: 'openai',
+      apiModelId: 'gpt-6.3-astra',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+      capabilities: [MODEL_CAPABILITY.VIDEO_RECOGNITION, MODEL_CAPABILITY.AUDIO_RECOGNITION]
+    }
+    const gateway: Model = { ...direct, id: 'provider::gpt-6.3-astra', providerId: 'provider' }
+    mocks.providerPreset = 'aihubmix'
+    mocks.model = original === 'openai' ? gateway : direct
+    mocks.historicalModel = original === 'openai' ? direct : gateway
+    const editTopic = reopened === 'assistant' ? topic : unlinkedTopic
+    if (reopened) {
+      mocks.assistant = editTopic.assistantId ? { ...mocks.assistant, modelId: mocks.model.id } : undefined
+    }
+    const forkAndResend = vi.fn().mockResolvedValue(undefined)
+    const editMessage = vi.fn()
+    const onSend = vi.fn()
+    mocks.chatWrite = { pause: vi.fn(), editMessage, forkAndResend }
+    render(
+      <MessageEditingProvider>
+        <StartEditingWithLockedModelsOnMount
+          message={{
+            id: 'old-turn',
+            role: 'user',
+            topicId: editTopic.id,
+            status: 'success',
+            createdAt: '2026-01-01'
+          }}
+          parts={parts}
+          lockedMentionedModels={reopened === 'unanswered' ? [] : [{ ...mocks.historicalModel, capabilities: [] }]}
+        />
+        <ChatComposer
+          topic={editTopic}
+          onSend={onSend}
+          useMentionedModelSelector={!!reopened}
+          lastUsedModelId={reopened && mocks.historicalModel.id}
+        />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn'))
+    return { forkAndResend, editMessage, onSend }
+  }
+
+  async function editRetainedMedia(
+    original: string,
+    {
+      audio = false,
+      snapshot = false,
+      reopened
+    }: { audio?: boolean; snapshot?: boolean; reopened?: ReopenedTopic } = {}
+  ) {
+    const ext = audio ? '.wav' : '.mp4'
+    const filename = 'clip' + ext
+    const file = {
+      type: 'file',
+      filename,
+      url: 'file:///tmp/' + filename,
+      mediaType: audio ? 'audio/wav' : 'video/mp4',
+      providerMetadata: { cherry: { fileEntryId: 'entry-1' } }
+    }
+    const token = {
+      id: 'file:entry-1',
+      kind: 'file',
+      label: filename,
+      index: 0,
+      textOffset: 0,
+      payload: { ext, size: 1024 }
+    }
+    const text = {
+      type: 'text',
+      text: 'old',
+      providerMetadata: snapshot ? { cherry: { composer: { version: 1, tokens: [token] } } } : undefined
+    }
+    const actions = await startAstraEdit(original, [text, file], reopened)
+    const retained = mocks.surfaceProps!.tokens.find((token) => token.kind === 'file')!
+    const draft = { text: 'old updated', tokens: [serializeComposerToken(retained)] }
+    return { ...actions, draft, file }
+  }
+
+  it.each([
+    { reopened: 'assistant', lastUsed: 'aihubmix', allowsVideo: true },
+    { reopened: 'assistant', lastUsed: 'openai', allowsVideo: false },
+    { reopened: 'unanswered', lastUsed: 'openai', allowsVideo: false }
+  ] as const)(
+    'checks retained Astra video against the resend target on reopening ($reopened, last used $lastUsed)',
+    async ({ reopened, lastUsed, allowsVideo }) => {
+      const { forkAndResend, draft, file } = await editRetainedMedia(lastUsed, { reopened })
+      expect.soft(mocks.derivedToolState?.extensions.includes('.mp4')).toBe(allowsVideo)
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft(draft)
+      })
+
+      if (allowsVideo) {
+        expect.soft(toast.error).not.toHaveBeenCalled()
+        expect(forkAndResend.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+      } else {
+        expect.soft(forkAndResend).not.toHaveBeenCalled()
+        expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+        expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn')
+      }
+    }
+  )
+
+  it.each([true, false])('blocks retained AiHubMix Astra video until removed (snapshot=%s)', async (snapshot) => {
+    const { forkAndResend, editMessage, onSend, draft } = await editRetainedMedia('aihubmix', { snapshot })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft(draft)
+    })
+    expect(forkAndResend).not.toHaveBeenCalled()
+    expect(editMessage).not.toHaveBeenCalled()
+    expect(onSend).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+    expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn')
+
+    mocks.reconcileTokens.mockImplementationOnce(() => mocks.setFiles([]))
+    act(() => {
+      mocks.surfaceProps?.onTokensChange([])
+    })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: draft.text, tokens: [] })
+    })
+    expect(forkAndResend.mock.calls[0]?.slice(0, 2)).toEqual(['old-turn', [{ type: 'text', text: draft.text }]])
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+  })
+
+  it.each([
+    { original: 'openai', audio: false },
+    { original: 'aihubmix', audio: true }
+  ])('resends retained $original Astra media (audio=$audio)', async ({ original, audio }) => {
+    const { forkAndResend, draft, file } = await editRetainedMedia(original, { audio })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft(draft)
+    })
+    expect(forkAndResend.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+  })
+
+  it('saves retained AiHubMix Astra video in place without resending', async () => {
+    const { forkAndResend, editMessage, draft, file } = await editRetainedMedia('aihubmix')
+    await act(async () => {
+      await mocks.surfaceProps?.editingState?.onSave?.(draft)
+    })
+    expect(editMessage.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+    expect(forkAndResend).not.toHaveBeenCalled()
+  })
+
+  it.each(['openai', 'aihubmix'])(
+    'uses the original Astra provider %s for video on assistant-free resends',
+    async (original) => {
+      const { forkAndResend } = await startAstraEdit(original, [{ type: 'text', text: 'old' }])
+      expect(mocks.derivedToolState?.extensions.includes('.mp4')).toBe(original === 'openai')
+      const file = {
+        fileTokenSourceId: 'clip',
+        name: 'clip.mp4',
+        origin_name: 'clip.mp4',
+        path: '/tmp/clip.mp4',
+        ext: '.mp4',
+        size: 1024,
+        type: 'video'
+      }
+      act(() => {
+        mocks.files = [file]
+        mocks.surfaceProps?.onTextChange('watch')
+      })
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({
+          text: 'watch',
+          tokens: [{ id: 'file:clip', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
+        })
+      })
+      expect(forkAndResend).toHaveBeenCalledTimes(original === 'openai' ? 1 : 0)
+      if (original === 'aihubmix') expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+    }
+  )
 
   it('does not fork and resend an edited file-only draft before the file token is reflected in the editor', async () => {
     const editMessage = vi.fn().mockResolvedValue(undefined)
@@ -6852,38 +7173,6 @@ describe('ChatComposer', () => {
       )
       expect(screen.getByText(entryText)).toBeVisible()
     })
-  })
-
-  it('persists model and reasoning effort atomically from the composer model selector', async () => {
-    const user = userEvent.setup()
-    mocks.model = {
-      ...model,
-      capabilities: ['reasoning'],
-      reasoning: {
-        controls: [{ kind: 'effort', values: ['low', 'high'] }],
-        selectableEfforts: ['low', 'high']
-      }
-    }
-    const modelBWithReasoning: Model = {
-      ...modelB,
-      capabilities: ['reasoning'],
-      reasoning: {
-        controls: [{ kind: 'effort', values: ['low', 'high'] }],
-        selectableEfforts: ['low', 'high']
-      }
-    }
-    mocks.updateAssistantSettings.mockResolvedValue(undefined)
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    await user.click(screen.getByText('select model 1 with low reasoning'))
-    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'low' })
-    expect(mocks.setModel).not.toHaveBeenCalled()
-
-    const latestModelSelector = mocks.modelSelectorProps.at(-1)
-    act(() => {
-      latestModelSelector?.reasoning?.onSelect(modelBWithReasoning, 'high')
-    })
-    expect(mocks.setModel).toHaveBeenCalledWith(modelBWithReasoning, { reasoning_effort: 'high' })
   })
 
   it('renders a standalone compact speed control beside the composer model trigger', () => {

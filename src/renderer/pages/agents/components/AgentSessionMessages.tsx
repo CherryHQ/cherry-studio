@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo } from 'react'
 
+import { BackgroundShellProvider } from '@renderer/components/chat/messages/blocks/BackgroundShellContext'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
 import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent/AskUserQuestionOptimisticContext'
@@ -13,6 +14,7 @@ import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
+import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
 import { useSession } from '@renderer/hooks/agent/useSession'
 import { useStableStringArray } from '@renderer/hooks/useStableStringArray'
 import { ipcApi } from '@renderer/ipc'
@@ -33,6 +35,7 @@ import {
 import { AgentPendingAttachments } from '../messages/AgentPendingAttachments'
 import AgentSessionBackgroundTasks from '../messages/AgentSessionBackgroundTasks'
 import { useRealtimeVoiceMessages } from '../messages/useRealtimeVoiceMessages'
+import { WorkspaceProvisioningCard } from './WorkspaceProvisioningCard'
 
 type Props = {
   agentId?: string
@@ -55,6 +58,7 @@ type Props = {
   isAgentToolFlowActive?: MessageListActions['isAgentToolFlowActive']
   openAgentToolFlow?: MessageListActions['openAgentToolFlow']
   openArtifactFile?: MessageListActions['openArtifactFile']
+  openDiffReview?: MessageListActions['openDiffReview']
   openBrowserUrl?: MessageListActions['openBrowserUrl']
   openExternalUrl?: MessageListActions['openExternalUrl']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
@@ -90,6 +94,7 @@ const AgentSessionMessages = ({
   isAgentToolFlowActive,
   openAgentToolFlow,
   openArtifactFile,
+  openDiffReview,
   openBrowserUrl,
   openExternalUrl,
   openDiagnosticReport,
@@ -181,12 +186,34 @@ const AgentSessionMessages = ({
   const diagnosticReport = useMemo(() => ({ location: 'agent' }), [])
 
   const messageIds = useStableStringArray(messages.map((message) => message.id))
+  const { activity } = useAgentWorkspaceProvisioning(sessionId)
+  const pendingActivity = messages.length === 0 ? activity : undefined
   const afterMessages = useMemo(
-    () => <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />,
-    [messageIds, sessionId]
+    () => (
+      <>
+        {pendingActivity && (
+          <WorkspaceProvisioningCard key={pendingActivity.status} sessionId={sessionId} activity={pendingActivity} />
+        )}
+        <AgentPendingAttachments key={sessionId} sessionId={sessionId} messageIds={messageIds} />
+      </>
+    ),
+    [messageIds, pendingActivity, sessionId]
+  )
+  const firstMessageId = !hasOlder && messages[0]?.role === 'user' ? messages[0].id : undefined
+  const firstTurnActivity = useMemo(
+    () =>
+      activity?.status === 'completed' && firstMessageId && activity.messageId === firstMessageId
+        ? {
+            messageId: firstMessageId,
+            content: <WorkspaceProvisioningCard sessionId={sessionId} activity={activity} />
+          }
+        : undefined,
+    [activity, firstMessageId, sessionId]
   )
   const messageList = useAgentMessageListProviderValue({
+    firstTurnActivity,
     topic: derivedTopic,
+    forkSource: session,
     projectionTarget: target,
     messages: displayMessages,
     historyActions,
@@ -207,6 +234,7 @@ const AgentSessionMessages = ({
     isAgentToolFlowActive,
     openAgentToolFlow,
     openArtifactFile,
+    openDiffReview,
     openBrowserUrl,
     openExternalUrl,
     openDiagnosticReport,
@@ -231,7 +259,13 @@ const AgentSessionMessages = ({
     <AskUserQuestionOptimisticInputProvider value={optimisticAskUserQuestionInputsByToolCallId}>
       <ProjectionReaderProvider reader={partReader}>
         <MessageListProvider value={messageList} taskRows={displayParts} taskTarget={target}>
-          <MessageList enableSearch />
+          <BackgroundShellProvider
+            sessionId={sessionId}
+            messageIds={messageIds}
+            rows={partsByMessageId}
+            target={target}>
+            <MessageList enableSearch showAiDisclaimer />
+          </BackgroundShellProvider>
         </MessageListProvider>
       </ProjectionReaderProvider>
     </AskUserQuestionOptimisticInputProvider>

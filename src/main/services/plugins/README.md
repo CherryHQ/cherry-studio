@@ -1,9 +1,26 @@
 # Main-Process Plugin Host (`src/main/services/plugins/`)
 
-`PluginRegistryService` owns server-side plugin registration, installation/runtime lifecycle states, monotonic `generation` anti-zombie fencing, typed `HookRegistry`, provider lookup, and oRPC dispatch over `IpcApi`.
+`PluginRegistryService` owns server registration and activation sessions, including hooks, providers, trusted caller verification, and plugin RPC dispatch. An RPC or Host API IPC call belongs to its sending window and activation generation. Closing or pooling a window, cancelling a call, or deactivating the caller aborts its in-flight calls and cleans up listeners.
+
+[Host API](host/) serves trusted server plugins in process and trusted renderer clients through IpcApi. The renderer binds the plugin ID and generation published by the catalog. Main checks both against the active trusted registration. A delayed call from a previous generation fails even after reactivation. The host page binding is reserved for trusted renderer code. It does not grant access to isolated guests.
+
+- [host/runtime.ts](host/runtime.ts) defines typed oRPC-backed host operations (`defineHostOperation`), error normalization, local transport creation, and runtime path/schema validation with zero business-domain imports.
+- [host/ipcTransport.ts](host/ipcTransport.ts) tracks sender-scoped active calls, caller authorization, per-call cancellation, and sender-directed `plugin.host.progress` delivery with zero business-domain imports.
+- [host/hostApi.ts](host/hostApi.ts) is the single static composition root wiring domain-owned routers (such as `src/main/ai/agents/agentPluginApi.ts` and `workspacePluginApi.ts`) behind private runtime wiring, exporting only bound factories (`createHostLocalTransport` and `createHostApiDispatcher`). `PluginRegistryService` owns and disposes the active Host API IPC dispatcher on shutdown.
+
+`plugin.rpc.*` targets a plugin's server router. `plugin.host.*` targets the static host API. The sender's managed window determines the interaction context.
+
+### Extend the host API
+
+1. Declare the operation under its domain in [the SDK](../../../../packages/plugin-sdk/src/api/). Its tuple path selects the input, result and optional progress type. Put shared public values in the protocol package.
+2. Implement the operation in its owning Main domain. Validate incoming values at the operation boundary and return only public fields. Keep window commands in the renderer.
+3. For a new domain, add it to the SDK and [Main composition root](host/hostApi.ts). Adding an operation to an existing domain leaves both transports and the registry unchanged.
+4. Run the [type fixtures](../../../../packages/plugin-sdk/tests/boundary/api.consumer.ts) and [transport tests](host/__tests__/hostApi.test.ts). Include a rejected request and verify disposal.
+
+[PluginManagerService](../../features/plugins/PluginManagerService.ts) reserves built-in IDs from the bootstrap list. It combines the user’s Preference with `getRuntime()` to describe each built-in and reads installation rows for external packages. Only the manager publishes catalog revisions. These order changes within a main process, including reinstalls that reset the activation generation.
 
 ## Rules
 
-1. **Concrete plugins enter in one file only**: `registerBuiltinPlugins.ts` is the sole file under `src/main/**` allowed by `.oxlintrc.json` to import `@cherrystudio/plugin-*` packages.
-2. **Zero concrete plugin or domain leaks**: `PluginRegistryService.ts` and `src/main/ipc/handlers/plugin.ts` must pass the Second-Plugin Test (no hardcoded plugin IDs, domain prefixes, or vendor checks; mechanically enforced by `packages/plugin-sdk/tests/boundary/dependencies.test.ts`). Cross-plugin collaboration uses `defineProvider<T>(id)` tokens via `ctx.getProviders(token)`.
+1. **Concrete plugins enter in one file only**: `registerBuiltinPlugins.ts` is the sole file under `src/main/**` allowed by Oxlint to import `@cherrystudio/plugin-*` packages.
+2. **Zero concrete plugin or domain leaks**: `PluginRegistryService.ts`, `serverPluginApi.ts`, `host/runtime.ts`, `host/ipcTransport.ts`, and `src/main/ipc/handlers/plugin.ts` must stay independent of concrete host business domains and pass the Second-Plugin Test (enforced by `plugin-contract/host-boundary` and `packages/plugin-sdk/tests/boundary/dependencies.test.ts`). Only `host/hostApi.ts` statically composes host domain routers; cross-plugin collaboration uses `defineProvider<T>(id)` tokens via `ctx.getProviders(token)`.
 3. **Fixture-only host tests**: write `PluginRegistryService.test.ts` against synthetic `fixture.*` plugins rather than real product plugins.

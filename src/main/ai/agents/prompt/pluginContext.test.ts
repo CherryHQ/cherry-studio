@@ -1,3 +1,4 @@
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -13,6 +14,7 @@ describe('collectAgentPluginContext', () => {
 
   beforeEach(() => {
     BaseService.resetInstances()
+    mockMainLoggerService.warn.mockClear()
     registry = new PluginRegistryService()
     vi.spyOn(application, 'getExisting').mockImplementation((name: string) =>
       name === 'PluginRegistryService' ? registry : undefined
@@ -24,14 +26,14 @@ describe('collectAgentPluginContext', () => {
   function register(id: string, handler: (input: { workspacePath: string }, signal: AbortSignal) => Promise<unknown>) {
     return registry.registerPlugin(
       defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id,
         setup: (ctx) =>
           void ctx.hooks.tap(
             agentContextProviderHook,
             async (input, call) => (await handler(input, call.signal)) as AgentContextItem | null
           )
-      }),
-      { builtin: true }
+      })
     )
   }
 
@@ -50,6 +52,21 @@ describe('collectAgentPluginContext', () => {
         '<plugin_context id="zeta">\nbranch in /repo\n</plugin_context>'
       ].join('\n\n')
     )
+  })
+
+  it('drops a late contribution after the source plugin has been reactivated', async () => {
+    const pending = Promise.withResolvers<AgentContextItem>()
+    const entered = Promise.withResolvers<void>()
+    await register('fixture.late', async () => {
+      entered.resolve()
+      return pending.promise
+    })
+    const first = collectAgentPluginContext('/repo')
+    await entered.promise
+    await registry.deactivatePlugin('fixture.late')
+    await registry.activatePlugin('fixture.late')
+    pending.resolve({ id: 'stale', content: 'from the old activation' })
+    expect(await first).toBeUndefined()
   })
 
   it('adds nothing when no plugin contributes', async () => {
@@ -72,5 +89,35 @@ describe('collectAgentPluginContext', () => {
       '## Workspace Context from Plugins\n\n<plugin_context id="fast">\nbranch=feat\n</plugin_context>'
     )
     expect(slowSignal?.aborted).toBe(true)
+  })
+
+  it('logs only a timeout warning when a slow plugin rejects synchronously on abort', async () => {
+    vi.useFakeTimers()
+    await register('fixture.fast', async () => ({ id: 'fast', content: 'branch=feat' }))
+    await registry.registerPlugin(
+      defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
+        id: 'fixture.slow',
+        setup: (ctx) =>
+          void ctx.hooks.tap(
+            agentContextProviderHook,
+            (_input, call) =>
+              new Promise<AgentContextItem | null>((_resolve, reject) => {
+                call.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+                  once: true
+                })
+              })
+          )
+      })
+    )
+
+    const pending = collectAgentPluginContext('/repo')
+    await vi.advanceTimersByTimeAsync(PLUGIN_CONTEXT_TIMEOUT_MS)
+
+    expect(await pending).toBe(
+      '## Workspace Context from Plugins\n\n<plugin_context id="fast">\nbranch=feat\n</plugin_context>'
+    )
+    expect(mockMainLoggerService.warn).toHaveBeenCalledTimes(1)
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith('Agent context from plugin "fixture.slow" timed out')
   })
 })

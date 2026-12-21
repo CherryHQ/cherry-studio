@@ -1345,3 +1345,12 @@ describe('agent right pane projections', () => {
     expect(clearedByEmpty.tasks).toEqual([])
   })
 })
+
+it('keeps the earlier plan when a later optimistic slot rolls back', () => {
+  const first: CherryMessagePart[] = [
+    { type: 'data-agent-plan', id: 'task-plan', data: { entries: [{ content: 'Step 1', status: 'pending' }] } }
+  ]
+  const second: CherryMessagePart[] = [{ type: 'data-agent-plan', id: 'task-plan', data: {} }]
+  const status = buildAgentRightPaneStatus([message('first', first), message('second', second)], { first, second })
+  expect(status.tasks).toMatchObject([{ title: 'Step 1' }])
+})

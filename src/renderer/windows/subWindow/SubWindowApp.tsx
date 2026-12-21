@@ -10,6 +10,7 @@ import { TabsProvider } from '@renderer/components/layout/TabsProvider'
 import { McpInteractionHost } from '@renderer/components/McpInteractionHost'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
+import { WorkspaceCreationTaskDock } from '@renderer/components/resourceCatalog/WorkspaceCreationTaskDock'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import ToastHost from '@renderer/components/ToastHost'
 import { RealtimeVoiceFloatingPill } from '@renderer/components/voice/RealtimeVoiceFloatingPill'
@@ -58,6 +59,7 @@ function SubWindowApp(): React.ReactElement {
                     <McpInteractionHost />
                     <PopupHost />
                     <ToastHost />
+                    <WorkspaceCreationTaskDock />
                     <WindowFileEditRecovery />
                     <DictationShortcutHost />
                     <VoicePlaybackHost />

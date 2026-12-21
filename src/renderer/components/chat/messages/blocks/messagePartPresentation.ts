@@ -3,19 +3,14 @@ import { getToolName, isToolUIPart } from 'ai'
 import { isValidVoiceTranscript } from '@renderer/components/voice/VoiceTranscriptCard'
 import type { LocalAgentPlan } from '@shared/ai/localAgent'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import {
+  isStaticHiddenPart,
+  isTimelineMarkerPart as isSharedTimelineMarkerPart,
+  readCherryMeta
+} from '@shared/data/types/uiParts'
 
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
-
-const HIDDEN_PART_TYPES = new Set([
-  'step-start',
-  'source-url',
-  'source-document',
-  'data-citation',
-  'data-agent-task-event',
-  'data-knowledge-scope',
-  'data-clear'
-])
+import { projectToolCall } from '../tools/model/projectToolCall'
 
 const HIDDEN_TASK_PLAN_TOOL_NAMES = new Set([
   'TodoWrite',
@@ -26,8 +21,8 @@ const HIDDEN_TASK_PLAN_TOOL_NAMES = new Set([
   'TaskGet'
 ])
 
-function isHiddenTaskPlanToolPart(part: CherryMessagePart): boolean {
-  if (!isToolUIPart(part) || part.state === 'approval-requested') return false
+function isTaskPlanToolPart(part: CherryMessagePart): boolean {
+  if (!isToolUIPart(part)) return false
   const canonical = readCachedCherryCallMeta(part)?.canonicalTool
   if (canonical) {
     if (canonical.kind === 'todo_write') return true
@@ -44,6 +39,12 @@ function isHiddenTaskPlanToolPart(part: CherryMessagePart): boolean {
   return HIDDEN_TASK_PLAN_TOOL_NAMES.has(getToolName(part))
 }
 
+function isHiddenTaskPlanToolPart(part: CherryMessagePart): boolean {
+  if (!isTaskPlanToolPart(part)) return false
+  const phase = projectToolCall(part, 'task-plan-visibility')?.execution.phase
+  return phase !== 'awaiting-approval' && phase !== 'error' && phase !== 'denied'
+}
+
 export function isVisibleAgentPlan(plan: LocalAgentPlan | undefined): boolean {
   if (!plan || plan.removed) return false
   return Boolean(plan.markdown?.content.trim())
@@ -56,11 +57,7 @@ export function isVoiceTranscriptTextPart(part: CherryMessagePart): boolean {
 }
 
 export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
-  return (
-    (part.type === 'data-compaction-anchor' && part.data.phase !== 'in-loop') ||
-    part.type === 'data-voice-session' ||
-    isVoiceTranscriptTextPart(part)
-  )
+  return isSharedTimelineMarkerPart(part) || isVoiceTranscriptTextPart(part)
 }
 
 export function isHiddenPart(part: CherryMessagePart): boolean {
@@ -72,5 +69,5 @@ export function isHiddenPart(part: CherryMessagePart): boolean {
   if (cherry?.hidden === true) return true
   if (part.type === 'data-agent-plan') return !isVisibleAgentPlan(part.data)
   if (isHiddenTaskPlanToolPart(part)) return true
-  return HIDDEN_PART_TYPES.has(part.type)
+  return isStaticHiddenPart(part)
 }

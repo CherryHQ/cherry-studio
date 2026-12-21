@@ -1,7 +1,13 @@
 import type { ReactNode } from 'react'
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
-import { ComposerLayerActiveProvider, useActiveComposerOverride, useComposerLayerActive } from './ComposerContext'
+import {
+  DecisionToolbarTargetContext,
+  DecisionToolbarRefContext,
+  ComposerLayerActiveProvider,
+  useActiveComposerOverride,
+  useComposerLayerActive
+} from './ComposerContext'
 
 type ComposerCoreProps = {
   dock?: ReactNode
@@ -11,6 +17,7 @@ type ComposerCoreProps = {
 
 export default function ComposerCore({ fallback, className, dock }: ComposerCoreProps) {
   const activeOverride = useActiveComposerOverride()
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const layerActive = useComposerLayerActive()
   const primaryLayerRef = useRef<HTMLDivElement>(null)
   const previousOverrideIdRef = useRef<string | null>(null)
@@ -80,7 +87,9 @@ export default function ComposerCore({ fallback, className, dock }: ComposerCore
             primaryHadFocusRef.current = false
           }
         }}>
-        <ComposerLayerActiveProvider value={layerActive && primaryActive}>{fallback}</ComposerLayerActiveProvider>
+        <ComposerLayerActiveProvider value={layerActive && primaryActive}>
+          <DecisionToolbarTargetContext value={toolbar}>{fallback}</DecisionToolbarTargetContext>
+        </ComposerLayerActiveProvider>
       </div>
 
       {activeOverride ? (
@@ -90,7 +99,9 @@ export default function ComposerCore({ fallback, className, dock }: ComposerCore
           data-composer-active-layer=""
           className="relative z-1 w-full">
           <ComposerLayerActiveProvider value={layerActive}>
-            {activeOverride.render({ className })}
+            <DecisionToolbarRefContext value={setToolbar}>
+              {activeOverride.render({ className })}
+            </DecisionToolbarRefContext>
           </ComposerLayerActiveProvider>
         </div>
       ) : null}
