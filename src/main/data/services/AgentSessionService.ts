@@ -40,7 +40,7 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { providerService } from '@data/services/ProviderService'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
-import { Emitter, type Event } from '@main/core/lifecycle'
+import { Emitter } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
 import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
@@ -165,6 +165,7 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     // agentId is legitimately nullable (orphans only via cascade) — preserve T | null.
     agentId: row.session.agentId,
     groupId: row.session.groupId ?? null,
+    permissionMode: row.session.permissionMode ?? null,
     model: (row.session.model ?? null) as UniqueModelId | null,
     name: clean.name,
     isNameManuallyEdited: clean.isNameManuallyEdited,
@@ -277,8 +278,12 @@ export class AgentSessionService {
       .get()
     if (row?.owner) throw new Error('Child execution must be accessed through its native owner')
   }
-  private readonly sessionUpdated = new Emitter<{ sessionId: string; messagesChanged?: boolean }>()
-  readonly onSessionUpdated: Event<{ sessionId: string; messagesChanged?: boolean }> = this.sessionUpdated.event
+  private readonly sessionUpdated = new Emitter<{
+    sessionId: string
+    messagesChanged?: boolean
+    permissionModeChanged?: boolean
+  }>()
+  readonly onSessionUpdated = this.sessionUpdated.event
 
   notifyModelUpdated(sessionId: string): void {
     this.notifyReadModelChange([sessionId], 'projection')
@@ -485,6 +490,12 @@ export class AgentSessionService {
     const [owner] = tx.select({ type: agentsTable.type }).from(agentsTable).where(eq(agentsTable.id, dto.agentId)).all()
     if (owner?.type === 'local' && !agentProviderService.isEnabledTx(tx, dto.agentId))
       throw DataApiErrorFactory.invalidOperation('create session', 'Local agent is disabled')
+    if (dto.permissionMode != null && (owner?.type !== 'local' || type !== 'conversation')) {
+      throw DataApiErrorFactory.invalidOperation(
+        'create session',
+        'Only local conversations accept a permission override'
+      )
+    }
     if (owner?.type === 'local' && dto.model != null) {
       throw DataApiErrorFactory.invalidOperation(
         'create session',
@@ -545,6 +556,7 @@ export class AgentSessionService {
       name: dto.name,
       description: dto.description,
       model: dto.model,
+      permissionMode: dto.permissionMode,
       ...(localModel ? { localModel } : {}),
       taskId,
       workspaceId,
@@ -1031,6 +1043,7 @@ export class AgentSessionService {
                 dto.excludeSessionId ? notInArray(sessionsTable.id, [dto.excludeSessionId]) : undefined,
                 isNull(sessionsTable.model),
                 isNull(sessionsTable.localModel),
+                isNull(sessionsTable.permissionMode),
                 eq(sessionsTable.isNameManuallyEdited, false),
                 sql`trim(${sessionsTable.name}) = ''`,
                 sql`NOT EXISTS (
@@ -1405,6 +1418,7 @@ export class AgentSessionService {
     if (dto.agentId !== undefined) patch.agentId = dto.agentId
     if (dto.groupId !== undefined) patch.groupId = dto.groupId
     if (dto.model !== undefined) patch.model = dto.model
+    if (dto.permissionMode !== undefined) patch.permissionMode = dto.permissionMode
     if (Object.keys(patch).length === 0) return this.getById(id)
 
     const result = withSqliteErrors(
@@ -1417,7 +1431,10 @@ export class AgentSessionService {
     if (result.artifactOwnershipChanged) effects.push({ endpoint: '/agents/:agentId/artifacts', kind: 'membership' })
     if (dto.name !== undefined) effects.push({ endpoint: '/ai-usage-records/local', kind: 'projection' })
     notifyDataApiDataChange(effects)
-    this.sessionUpdated.fire({ sessionId: id })
+    this.sessionUpdated.fire({
+      sessionId: id,
+      ...(patch.permissionMode !== undefined && { permissionModeChanged: true })
+    })
     return this.getById(id)
   }
 
@@ -1429,6 +1446,8 @@ export class AgentSessionService {
     const [current] = tx
       .select({
         agentId: sessionsTable.agentId,
+        type: sessionsTable.type,
+        ownerSessionId: sessionsTable.ownerSessionId,
         model: sessionsTable.model
       })
       .from(sessionsTable)
@@ -1438,6 +1457,17 @@ export class AgentSessionService {
     if (!current) return { row: undefined, clearedTaskScheduleIds: [], artifactOwnershipChanged: false }
     if (patch.agentId !== undefined) this.assertAgentExistsTx(tx, patch.agentId)
     if (patch.groupId !== undefined) validateSessionGroupTx(tx, patch.groupId)
+    if (patch.permissionMode != null) {
+      const agentId = patch.agentId ?? current.agentId
+      const owner =
+        agentId && tx.select({ type: agentsTable.type }).from(agentsTable).where(eq(agentsTable.id, agentId)).get()
+      if (!owner || owner.type !== 'local' || current.type !== 'conversation' || current.ownerSessionId) {
+        throw DataApiErrorFactory.invalidOperation(
+          'update session',
+          'Only local conversations accept a permission override'
+        )
+      }
+    }
     if (patch.model !== undefined && patch.model !== null) {
       if (!isUniqueModelId(patch.model)) {
         throw DataApiErrorFactory.invalidOperation('update session', `unknown model: ${patch.model}`)
@@ -1498,7 +1528,7 @@ export class AgentSessionService {
     if (reassigned) agentTaskConversationService.unbindSessionsTx(tx, [id])
     const [row] = tx
       .update(sessionsTable)
-      .set(reassigned ? { ...patch, localModel: null } : patch)
+      .set(reassigned ? { ...patch, localModel: null, permissionMode: patch.permissionMode ?? null } : patch)
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .returning()
       .all()
@@ -1660,6 +1690,7 @@ export class AgentSessionService {
       name: string
       description?: string
       model?: UniqueModelId | null
+      permissionMode?: AgentSessionEntity['permissionMode']
       workspaceId: string
       environmentId?: string | null
       createdAt: number

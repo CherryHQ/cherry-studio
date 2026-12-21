@@ -219,6 +219,7 @@ import {
 } from './nativeSubmission'
 import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend'
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
+import { resolveEffectiveSessionPermissionMode } from './resolveEffectiveSessionPermissionMode'
 import { RootMessageProjection } from './RootMessageProjection'
 import { readSessionHistory } from './sessionHistory'
 
@@ -570,6 +571,8 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly forks = new AgentSessionForkOperations()
   private readonly interactiveLocalSessions = new Map<WindowId, string>()
   private readonly failedClosures = new Map<string, Set<AgentRuntimeConnection>>()
+  // Native CLI defaults can only be restored by replacing a configured connection.
+  private readonly configuredLocalConnections = new WeakSet<AgentRuntimeConnection>()
   private readonly localPermissionUpdates = new WeakMap<AgentRuntimeConnection, Promise<AgentRuntimeReconcileResult>>()
   private readonly failedClosureResumeTokens = new WeakMap<AgentRuntimeConnection, string>()
   private readonly presentedApprovals = new Set<string>()
@@ -767,6 +770,16 @@ export class AgentSessionRuntimeService extends BaseService {
 
     this.registerDisposable(
       application.get('WindowManager').onWindowDestroyed(({ id }) => this.releaseLocalSessionInterest(id))
+    )
+    this.registerDisposable(
+      agentSessionService.onSessionUpdated(({ sessionId, permissionModeChanged }) => {
+        if (!permissionModeChanged) return
+        const entry = this.entries.get(sessionId)
+        if (entry?.agentType !== 'local' || entry.secondaryContextId) return
+        void this.reconcileEntryConnection(entry).catch((error) =>
+          logger.warn('Failed to apply session permission update', { sessionId, error })
+        )
+      })
     )
     this.registerDisposable(
       agentService.onAgentUpdated(({ agentId, updates, agent }) => {
@@ -988,8 +1001,15 @@ export class AgentSessionRuntimeService extends BaseService {
     const localModelId = connection.localSessionInfo?.activeModel?.id
     if (entry.agentType === 'local' && !localModelId) return
     const allowsSuggestions = () => {
-      const config = agentService.getAgent(entry.agentId)?.configuration
-      return config?.permission_mode !== 'plan' && connection.effectivePermissionMode !== 'plan'
+      const agent = agentService.getAgent(entry.agentId)
+      const session =
+        entry.agentType === 'local' && !entry.secondaryContextId
+          ? agentSessionService.getById(entry.sessionId)
+          : undefined
+      return (
+        resolveEffectiveSessionPermissionMode(session, agent) !== 'plan' &&
+        connection.effectivePermissionMode !== 'plan'
+      )
     }
     const eligible = () =>
       entry.modelId === modelId &&
@@ -1727,7 +1747,7 @@ export class AgentSessionRuntimeService extends BaseService {
       verdict = await connection.reconcile(target)
       if (
         (verdict === 'current' || verdict === 'patched') &&
-        target.localPermissionMode &&
+        entry.agentType === 'local' &&
         !this.liveTurn(entry) &&
         !isAgentSessionRuntimeTransitioning(entry.runtimeState) &&
         !hasAgentSessionRuntimeBackgroundWork(entry.runtimeState)
@@ -2892,11 +2912,11 @@ export class AgentSessionRuntimeService extends BaseService {
     // one agent and already has the updated entity.
     agent: AgentEntity | null = agentService.getAgent(entry.agentId)
   ): AgentSessionConnectionTarget {
-    const localWorkingDirectory =
-      entry.agentType === 'local' ? getSessionWorkingDirectory(agentSessionService.getById(entry.sessionId)) : undefined
+    const session = entry.agentType === 'local' ? agentSessionService.getById(entry.sessionId) : undefined
+    const localWorkingDirectory = session && getSessionWorkingDirectory(session)
     const turn = this.currentTurn(entry)
     const localPermissionMode =
-      entry.agentType === 'local' && !entry.secondaryContextId ? agent?.configuration?.permission_mode : undefined
+      session && !entry.secondaryContextId ? resolveEffectiveSessionPermissionMode(session, agent) : undefined
     const live =
       turn &&
       (this.isTurnLive(entry, turn) ||
@@ -2983,7 +3003,7 @@ export class AgentSessionRuntimeService extends BaseService {
             entry.localWorkingDirectory !== target.localWorkingDirectory
               ? 'rebuild'
               : await connection.reconcile(target)
-          if ((verdict === 'current' || verdict === 'patched') && target.localPermissionMode) {
+          if ((verdict === 'current' || verdict === 'patched') && entry.agentType === 'local') {
             verdict = await this.reconcileLocalPermission(entry, connection, target)
           }
         } catch (error) {
@@ -3195,12 +3215,13 @@ export class AgentSessionRuntimeService extends BaseService {
       throw error
     }
     if (
-      ((localOverrides || target.localPermissionMode) && !this.connectionTargetEquals(entry, target)) ||
+      (entry.agentType === 'local' && !this.connectionTargetEquals(entry, target)) ||
       !this.observeConnection(entry, connection, target.modelId, attemptId)
     ) {
       await this.closeRuntimeConnection(connection, entry, false, interrupt)
       return false
     }
+    if (target.localPermissionMode) this.configuredLocalConnections.add(connection)
     if (connection.localSessionInfo) this.publishLocalSessionInfo(entry, connection.localSessionInfo)
     await this.reconcilePendingInputs(entry, connection, attemptId)
     return (
@@ -5738,16 +5759,14 @@ export class AgentSessionRuntimeService extends BaseService {
       if ((await previous) === 'rebuild') return 'rebuild'
       previous = this.localPermissionUpdates.get(connection)
     }
-    if (
-      !target.localPermissionMode ||
-      this.currentConnection(entry) !== connection ||
-      !this.connectionTargetEquals(entry, target)
-    )
-      return 'current'
+    if (this.currentConnection(entry) !== connection || !this.connectionTargetEquals(entry, target)) return 'current'
+    if (!target.localPermissionMode) return this.configuredLocalConnections.has(connection) ? 'rebuild' : 'current'
     const update = this.applyLocalPermission(connection, target.localPermissionMode)
     this.localPermissionUpdates.set(connection, update)
     try {
-      return await update
+      const verdict = await update
+      if (verdict === 'current' || verdict === 'patched') this.configuredLocalConnections.add(connection)
+      return verdict
     } finally {
       if (this.localPermissionUpdates.get(connection) === update) this.localPermissionUpdates.delete(connection)
     }

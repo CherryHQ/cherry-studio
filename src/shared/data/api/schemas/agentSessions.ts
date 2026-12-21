@@ -12,6 +12,7 @@ import { TraceIdSchema } from '@shared/data/types/trace'
 import { ConversationListSortBySchema, ConversationListSortLocaleSchema } from '../../types/conversationList'
 import type { CursorPaginationResponse } from '../types'
 import { type OrderEndpoints, OrderRequestSchema } from './_endpointHelpers'
+import { AgentPermissionModeSchema } from './agents'
 import { AgentWorkspaceEnvironmentEntitySchema } from './agentWorkspaceEnvironments'
 import {
   type AgentSessionWorkspaceSource,
@@ -35,7 +36,8 @@ export const AgentSessionEntitySchema = z.strictObject({
   agentId: z.string().nullable(),
   /** Optional custom group ID. */
   groupId: GroupIdSchema.nullable().optional(),
-  /** Per-session model override; null/missing follows the parent agent's model. */
+  /** Null or missing overrides inherit the parent agent defaults. */
+  permissionMode: AgentPermissionModeSchema.nullable().optional(),
   model: UniqueModelIdSchema.nullable().optional(),
   /** May be empty for an untitled placeholder session, matching topic.name semantics. */
   name: SessionNameEntitySchema,
@@ -71,6 +73,7 @@ export const CreateAgentSessionSchema = z.strictObject({
   agentId: z.string().min(1),
   name: SessionNameEntitySchema,
   description: z.string().optional(),
+  permissionMode: AgentPermissionModeSchema.nullable().optional(),
   model: UniqueModelIdSchema.nullable().optional(),
   workspace: AgentSessionWorkspaceSourceSchema
 })
@@ -81,6 +84,7 @@ export const UpdateAgentSessionSchema = z.strictObject({
   isNameManuallyEdited: z.boolean().optional(),
   description: z.string().optional(),
   groupId: GroupIdSchema.nullable().optional(),
+  permissionMode: AgentPermissionModeSchema.nullable().optional(),
   model: UniqueModelIdSchema.nullable().optional()
 })
 

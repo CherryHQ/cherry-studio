@@ -13,6 +13,7 @@ import {
   PermissionModeWarning
 } from '@renderer/components/PermissionModeOption'
 import { useAgent, useUpdateAgent } from '@renderer/hooks/agent/useAgent'
+import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { PermissionMode, PermissionModeCard } from '@renderer/types/agent'
@@ -39,6 +40,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
   const localPermission = sessionContext?.localPermission
   const localHost = localPermission?.mode?.hostManaged === true
   const { agent } = useAgent(agentId ?? '')
+  const { updateSession } = useUpdateSession()
   const { updateAgent } = useUpdateAgent()
   const presetId = localPermission?.providerId ? localPermission.presetId : agent?.localRuntime?.presetId
 
@@ -47,7 +49,9 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
     [isLocal, localPermission?.mode, t]
   )
 
-  const savedMode = agent?.configuration?.permission_mode
+  const agentDefault = agent?.configuration?.permission_mode
+  const override = isLocal ? (sessionContext?.permissionMode ?? undefined) : undefined
+  const savedMode = override ?? agentDefault
   const currentMode: PermissionMode = savedMode ?? unifiedLocalMode?.currentCanonicalMode ?? 'default'
   const currentValue = isLocal
     ? savedMode
@@ -83,7 +87,7 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
     const safeNativeOption = findLocalDefaultNonPlanOption(localPermission.mode, planCard.value, presetId)
     return permissionModeCards.find((card) => card.value === safeNativeOption?.value)
   }, [localPermission?.mode, permissionModeCards, planCard, presetId])
-  const [fullAccessPending, setFullAccessPending] = useState<PermissionMenuCard>()
+  const [fullAccessPending, setFullAccessPending] = useState<PermissionMenuCard | 'reset'>()
   const [configPending, setConfigPending] = useState<LocalConfigChange>()
 
   const applyConfig = useCallback(
@@ -102,18 +106,28 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
 
   // Returns false when the selection cannot apply right now so the confirm dialog stays open.
   const applyMode = useCallback(
-    (nextMode: PermissionMenuCard) => {
+    (nextMode: PermissionMenuCard | 'reset') => {
       if (!agentId || !agent || isDisabled) return false
-      if (isLocal && !unifiedLocalMode?.options.some(({ value }) => value === nextMode.value)) return false
+      if (isLocal) {
+        if (!sessionId || !unifiedLocalMode) return false
+        if (nextMode === 'reset' ? !override : !unifiedLocalMode.options.some(({ value }) => value === nextMode.value))
+          return false
+        void updateSession(
+          { id: sessionId, permissionMode: nextMode === 'reset' ? null : nextMode.mode },
+          { showSuccessToast: false }
+        )
+        return true
+      }
+      if (nextMode === 'reset') return false
       void updateAgent({ id: agentId, configuration: { permission_mode: nextMode.mode } }, { showSuccessToast: false })
       return true
     },
-    [agent, agentId, isDisabled, isLocal, unifiedLocalMode, updateAgent]
+    [agent, agentId, isDisabled, isLocal, unifiedLocalMode, updateAgent, override, sessionId, updateSession]
   )
 
   const handleSelectMode = useCallback(
     (nextMode: PermissionMenuCard) => {
-      if (isDisabled || (nextMode.value === currentValue && (!isLocal || savedMode === nextMode.mode))) return
+      if (isDisabled || (nextMode.value === currentValue && (!isLocal || override === nextMode.mode))) return
       setConfigPending(undefined)
       if (isAgentFullAccessMode(nextMode.mode)) {
         setFullAccessPending(nextMode)
@@ -122,14 +136,14 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
       setFullAccessPending(undefined)
       applyMode(nextMode)
     },
-    [applyMode, currentValue, isDisabled, isLocal, savedMode]
+    [applyMode, currentValue, isDisabled, isLocal, override]
   )
 
   // Any newer mode (local or incoming) wins; confirming must never apply a stale dialog over it.
   useEffect(() => {
     setFullAccessPending(undefined)
     setConfigPending(undefined)
-  }, [agentId, currentValue, savedMode, sessionId, unifiedLocalMode?.id])
+  }, [agentId, currentValue, agentDefault, override, sessionId, unifiedLocalMode?.id])
   useEffect(() => {
     setConfigPending(undefined)
   }, [localPermission?.options])
@@ -147,7 +161,14 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
       ? (modeCard.nativeName ?? t(modeCard.titleKey, modeCard.titleFallback))
       : (connectionStatus ?? workflowName ?? '')
   const launcherLabel = t('agent.settings.permissionMode.title', 'Permission Mode')
-  const launcherTooltip = tooltipTitle ? `${launcherLabel} · ${tooltipTitle}` : launcherLabel
+  const launcherTooltip = [
+    launcherLabel,
+    tooltipTitle,
+    override && t('agent.settings.permissionMode.session', 'Only this conversation')
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const defaultCard = getPermissionModeCards(undefined).find((card) => card.mode === agentDefault)
   const disabledReason = isDisabled
     ? t(localPermission?.connecting ? 'common.loading' : 'local_agents.configuration_read_only')
     : undefined
@@ -207,40 +228,70 @@ const usePermissionModeToolController = (context: PermissionModeContext) => {
     }
     return { security, session }
   }, [applyConfig, disabledReason, isDisabled, localPermission?.options, presetId, t])
-  const modeSubmenu = useMemo(
-    () =>
-      permissionModeCards
-        .filter((card) => card.mode !== 'plan')
-        .map((card, index) => {
-          const description =
-            card.nativeDescription ?? (card.nativeName ? undefined : t(card.descriptionKey, card.descriptionFallback))
-          const warningKey =
-            card.dangerous || (!card.nativeName && !card.nativeDescription) ? card.warningKey : undefined
-          return {
-            id: `permission-mode-${card.nativeName ? card.value : card.mode}`,
-            kind: 'command' as const,
-            sources: ['popover'] as const,
-            order: 80 + index / 100,
-            // The quick panel row stays single-line; the full warning remains available on demand.
-            label: card.nativeName ?? <PermissionModeOptionLabel card={card} t={t} withDescription={false} />,
-            // label/description are React nodes, which yield no searchable text — provide it explicitly.
-            searchAliases: getQuickPanelSearchAliases(t, card.titleKey, [
-              card.nativeName ?? t(card.titleKey, card.titleFallback),
-              description ?? ''
-            ]),
-            description: description && (
-              <span className={card.dangerous ? 'text-destructive' : undefined}>{description}</span>
-            ),
-            tooltip: warningKey ? t(warningKey, card.warningFallback ?? '') : undefined,
-            tooltipAnchor: warningKey ? <PermissionModeWarning card={card} showTooltip={false} t={t} /> : undefined,
-            icon: <PermissionModeIcon mode={card.mode} />,
-            active: card.value === currentValue,
-            ...(isDisabled ? { disabled: true, disabledReason } : {}),
-            action: () => handleSelectMode(card)
-          }
-        }),
-    [currentValue, disabledReason, handleSelectMode, isDisabled, permissionModeCards, t]
-  )
+  const modeSubmenu = useMemo((): ComposerToolLauncher[] => {
+    const modes: ComposerToolLauncher[] = permissionModeCards
+      .filter((card) => card.mode !== 'plan')
+      .map((card, index) => {
+        const description =
+          card.nativeDescription ?? (card.nativeName ? undefined : t(card.descriptionKey, card.descriptionFallback))
+        const warningKey = card.dangerous || (!card.nativeName && !card.nativeDescription) ? card.warningKey : undefined
+        return {
+          id: `permission-mode-${card.nativeName ? card.value : card.mode}`,
+          kind: 'command' as const,
+          sources: ['popover'] as const,
+          order: 80 + index / 100,
+          // The quick panel row stays single-line; the full warning remains available on demand.
+          label: card.nativeName ?? <PermissionModeOptionLabel card={card} t={t} withDescription={false} />,
+          // label/description are React nodes, which yield no searchable text — provide it explicitly.
+          searchAliases: getQuickPanelSearchAliases(t, card.titleKey, [
+            card.nativeName ?? t(card.titleKey, card.titleFallback),
+            description ?? ''
+          ]),
+          description: description && (
+            <span className={card.dangerous ? 'text-destructive' : undefined}>{description}</span>
+          ),
+          tooltip: warningKey ? t(warningKey, card.warningFallback ?? '') : undefined,
+          tooltipAnchor: warningKey ? <PermissionModeWarning card={card} showTooltip={false} t={t} /> : undefined,
+          icon: <PermissionModeIcon mode={card.mode} />,
+          active: card.value === currentValue,
+          ...(isDisabled ? { disabled: true, disabledReason } : {}),
+          action: () => handleSelectMode(card)
+        }
+      })
+    if (override && unifiedLocalMode) {
+      modes.push({
+        id: 'permission-mode-reset-default',
+        kind: 'command',
+        sources: ['popover'],
+        label: t('agent.settings.permissionMode.reset', 'Reset to agent default'),
+        description: defaultCard
+          ? t(defaultCard.titleKey, defaultCard.titleFallback)
+          : t('agent.settings.permissionMode.cli', 'Use CLI default'),
+        icon: <Settings2 size={16} />,
+        disabled: isDisabled,
+        disabledReason,
+        action: () => {
+          if (isDisabled) return
+          setConfigPending(undefined)
+          if (agentDefault === 'bypassPermissions' && override !== 'bypassPermissions') setFullAccessPending('reset')
+          else applyMode('reset')
+        }
+      })
+    }
+    return modes
+  }, [
+    currentValue,
+    disabledReason,
+    handleSelectMode,
+    isDisabled,
+    permissionModeCards,
+    t,
+    override,
+    unifiedLocalMode,
+    defaultCard,
+    agentDefault,
+    applyMode
+  ])
 
   useEffect(() => {
     if (
@@ -381,6 +432,7 @@ const PermissionModeComposerRuntime = ({ context }: { context: PermissionModeCon
         configPending ? applyConfig(configPending) : !!fullAccessPending && applyMode(fullAccessPending)
       }
       scopeName={agentName}
+      scopeKind={context.session?.agentType === 'local' ? 'session' : 'agent'}
       localHost={localHost}
       t={t}
     />

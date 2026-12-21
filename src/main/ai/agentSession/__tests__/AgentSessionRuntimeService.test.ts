@@ -96,6 +96,9 @@ const mocks = vi.hoisted(() => ({
 
   closeWarmSession: vi.fn().mockResolvedValue(undefined),
   getSessionById: vi.fn(),
+  onSessionUpdated: vi.fn<
+    (listener: (event: { sessionId: string; permissionModeChanged: boolean }) => void) => () => void
+  >(() => () => {}),
   getAgent: vi.fn(),
   ensureTraceId: vi.fn(),
   recordUsage: vi.fn(),
@@ -140,6 +143,7 @@ vi.mock('@data/services/AgentSessionService', async (importOriginal) => {
   const actual = await importOriginal<typeof SessionModule>()
   return {
     agentSessionService: Object.assign(Object.create(actual.agentSessionService), {
+      onSessionUpdated: mocks.onSessionUpdated,
       getById: (id: string) => ({ workspace: { path: '/workspace' }, ...mocks.getSessionById(id) }),
       ensureTraceId: mocks.ensureTraceId
     })
@@ -2598,6 +2602,28 @@ describe('AgentSessionRuntimeService', () => {
         .filter((m: any) => m.role === 'assistant')
       expect(assistantSaves.at(-1)?.messageSnapshot).toMatchObject({ name: 'New' })
     })
+
+    it.each([undefined, 'plan'] as const)(
+      'excludes the local session choice from headless turns with override %s',
+      async (permissionModeOverride) => {
+        mocks.getAgent.mockReturnValue({
+          id: 'agent-1',
+          type: 'local',
+          configuration: { permission_mode: 'acceptEdits' }
+        })
+        mocks.getSessionById.mockReturnValue({
+          id: 'session-1',
+          agentId: 'agent-1',
+          permissionMode: 'bypassPermissions'
+        })
+        const service = new AgentSessionRuntimeService()
+        service.beginTurn({ ...baseTurnInput, agentType: 'local', headless: true, permissionModeOverride })
+        const target = (service as any).connectionTarget(getEntry(service))
+        expect(target.localPermissionMode).toBeUndefined()
+        expect(target.permissionModeOverride).toBe(permissionModeOverride)
+        await service.closeSession('session-1')
+      }
+    )
 
     it('sets current turn headless from beginTurn input', () => {
       const service = new AgentSessionRuntimeService()
@@ -6490,6 +6516,119 @@ describe('AgentSessionRuntimeService', () => {
     expect(replayedInfo.thoughtLevel.currentValue).toBe('high')
     await service.closeSession('session-1')
   })
+
+  it.each(['claude', 'qwen'])(
+    'isolates live %s permission changes, reconnects and restores CLI defaults',
+    async (presetId) => {
+      dbh.db
+        .insert(agentTable)
+        .values({ id: 'local', type: 'local', name: 'Local', instructions: '', orderKey: 'a0' })
+        .run()
+      dbh.db
+        .insert(agentWorkspaceTable)
+        .values({ id: 'ws', name: 'Workspace', path: '/workspace', type: 'user', orderKey: 'a0' })
+        .run()
+      const choices = new Map<string, AgentPermissionMode | null>([
+        ['a', 'plan'],
+        ['b', null]
+      ])
+      for (const id of choices.keys())
+        dbh.db
+          .insert(agentSessionTable)
+          .values({ id, agentId: 'local', workspaceId: 'ws', name: id, orderKey: 'a0' })
+          .run()
+      const agent = {
+        id: 'local',
+        type: 'local',
+        model: baseTurnInput.modelId,
+        configuration: { permission_mode: 'acceptEdits' as AgentPermissionMode | undefined },
+        localRuntime: { providerId: 'fixture', presetId, enabled: true, args: [], env: {} }
+      }
+      mocks.getAgent.mockReturnValue(agent)
+      mocks.getSessionById.mockImplementation((id: string) => ({
+        id,
+        agentId: 'local',
+        permissionMode: choices.get(id)
+      }))
+      const service = new AgentSessionRuntimeService()
+      await (service as any).onInit()
+      const opened: Array<[string, AgentPermissionMode | undefined]> = []
+      const changed: Array<[string, string]> = []
+      runtimeDriverRegistry.register({
+        type: 'local',
+        commands: () => ({ liveCatalog: 'push' }),
+        validateSession: vi.fn(),
+        async connect({ sessionId, localPermissionMode }: AgentRuntimeConnectInput) {
+          opened.push([sessionId, localPermissionMode])
+          const mode = {
+            id: 'mode',
+            currentValue: 'default',
+            options: (['default', 'plan', 'acceptEdits', 'bypassPermissions'] as const).map((value) => ({
+              value,
+              name: value,
+              permissionMode: value
+            }))
+          }
+          const setMode = async (_id: string, value: string) => {
+            changed.push([sessionId, value])
+            mode.currentValue = value
+            return info
+          }
+          const info = { models: [], images: false, resume: true, mode }
+          return {
+            ...createAsyncQueue<AgentRuntimeEvent>(),
+            send: vi.fn(),
+            reconcile: async () => 'current' as const,
+            localSessionInfo: info,
+            setMode,
+            ...(presetId === 'qwen'
+              ? {
+                  applyPermissionMode: async (value: AgentPermissionMode) => {
+                    if (mode.currentValue === value) return 'current' as const
+                    await setMode(mode.id, value)
+                    return 'patched' as const
+                  }
+                }
+              : {})
+          }
+        }
+      })
+      try {
+        for (const id of choices.keys()) await service.refreshSessionCommands(id)
+        expect(opened).toEqual([
+          ['a', 'plan'],
+          ['b', 'acceptEdits']
+        ])
+        changed.length = 0
+        const select = (value: AgentPermissionMode | null) => {
+          choices.set('a', value)
+          mocks.onSessionUpdated.mock.calls.at(-1)![0]({ sessionId: 'a', permissionModeChanged: true })
+        }
+        select('bypassPermissions')
+        await vi.waitFor(() => expect(changed).toEqual([['a', 'bypassPermissions']]))
+        agent.configuration.permission_mode = 'plan'
+        await (service as any).handleAgentUpdated('local', { configuration: agent.configuration }, agent)
+        expect(changed).toEqual([
+          ['a', 'bypassPermissions'],
+          ['b', 'plan']
+        ])
+        await service.closeSession('a')
+        if (presetId === 'qwen') await service.setLocalSessionInteractive('window', 'a', true)
+        else await service.refreshSessionCommands('a')
+        expect(opened.at(-1)).toEqual(['a', 'bypassPermissions'])
+        select(null)
+        await vi.waitFor(() => expect(changed.at(-1)).toEqual(['a', 'plan']))
+        select('bypassPermissions')
+        await vi.waitFor(() => expect(changed.at(-1)).toEqual(['a', 'bypassPermissions']))
+        agent.configuration.permission_mode = undefined
+        select(null)
+        if (presetId === 'claude') await service.refreshSessionCommands('a')
+        await vi.waitFor(() => expect(opened.at(-1)).toEqual(['a', undefined]))
+      } finally {
+        for (const id of choices.keys()) await service.closeSession(id)
+      }
+    }
+  )
 
   it('restores the open ACP conversation with the selected launch-time permission', async () => {
     dbh.db

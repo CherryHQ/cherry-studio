@@ -2,6 +2,7 @@ import { asc, desc, sql } from 'drizzle-orm'
 import { type AnySQLiteColumn, check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
 import { agentTable } from './agent'
@@ -26,6 +27,8 @@ export const agentSessionTable = sqliteTable(
     model: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     /** Per-session Local Agent model override; null follows the Local Agent's default. */
     localModel: text({ mode: 'json' }).$type<LocalAgentModelSelection>(),
+    /** Null inherits the parent agent's permission mode. */
+    permissionMode: text().$type<AgentPermissionMode | null>(),
     name: text().notNull(),
     // Whether the name was manually edited by user.
     isNameManuallyEdited: integer({ mode: 'boolean' }).notNull().default(false),

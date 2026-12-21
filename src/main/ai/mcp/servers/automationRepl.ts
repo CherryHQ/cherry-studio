@@ -6,6 +6,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities, resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveEffectiveSessionPermissionMode } from '@main/ai/agentSession/resolveEffectiveSessionPermissionMode'
 import {
   automationReplInput,
   automationReplResetInput,
@@ -65,10 +66,11 @@ export function createAutomationReplController(
   }
   const access = (): AutomationAccess => {
     const agent = agentService.getAgent(agentId)
+    const session = agentSessionService.getById(sessionId)
     if (
       closed ||
       !agent ||
-      agentSessionService.getById(sessionId).agentId !== agentId ||
+      session.agentId !== agentId ||
       !runtime.getLiveAssistantMessageId(sessionId) ||
       resolveAgentCapabilities(agent).environment !== 'open' ||
       agentChannelService.findBySessionId(sessionId)
@@ -90,7 +92,13 @@ export function createAutomationReplController(
             .recordComputerOperation(buildAgentSessionTopicId(sessionId), replyId, attributes)
       },
       computerApproval: {
-        bypass: agent.configuration?.permission_mode === 'bypassPermissions',
+        bypass:
+          resolveEffectiveSessionPermissionMode(
+            agent.type === 'local' && runtime.getInteractionState(sessionId).currentTurn === 'interactive'
+              ? session
+              : undefined,
+            agent
+          ) === 'bypassPermissions',
         windowId: runtime.getMcpInteractionHost(sessionId)?.windowId
       }
     }

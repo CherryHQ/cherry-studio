@@ -1,7 +1,7 @@
 /**
  * DataApi-backed session queries and data mutations; lifecycle commands use IpcApi.
  *
- * Sessions are pure agent instances — only `id / agentId / model / name / description /
+ * Session fields include `id / agentId / model / permissionMode / name / description /
  * orderKey / timestamps` live here. For remaining config (instructions /
  * configuration / ...) call {@link import('./useAgent').useAgent}
  * with `session.agentId`.
@@ -553,7 +553,7 @@ export const useSessions = (
 }
 
 /**
- * Patch session-level fields (`name`, `description`, `model`). Remaining
+ * Patch session-level fields (`name`, `description`, `model`, `permissionMode`). Remaining
  * config fields (instructions, configuration, ...) live on the parent agent — use
  * {@link import('./useAgent').useUpdateAgent} for those. The workspace binding
  * is changed separately via {@link setSessionWorkspace} (only while empty), and

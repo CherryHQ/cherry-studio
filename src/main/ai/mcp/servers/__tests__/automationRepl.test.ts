@@ -21,6 +21,8 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
   let output: CallToolResult
   let terminal: Emitter<{ sessionId: string; boundary: string }>
   let live: string
+  let headless = false
+  let readAccess: () => AutomationAccess
   let trace: AutomationAccess['traceOperation']
   const recordComputerOperation = vi.fn()
   let idle: Emitter<never>
@@ -39,6 +41,7 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
       .values({ id: 'session', agentId: 'agent', workspaceId: 'workspace', name: 'Task', orderKey: 'a0' })
       .run()
     live = 'message'
+    headless = false
     trace = undefined
     recordComputerOperation.mockClear()
     terminal = new Emitter()
@@ -51,6 +54,7 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
       if (name === 'AutomationReplService')
         return {
           beginRun: (_owner: unknown, _id: string, access: () => AutomationAccess) => {
+            readAccess = access
             trace = access().traceOperation
             return { execute: async () => output, reset: async () => output, finish: async () => {} }
           },
@@ -58,6 +62,7 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
         }
       if (name === 'AgentSessionRuntimeService')
         return {
+          getInteractionState: () => ({ currentTurn: headless ? 'headless' : 'interactive' }),
           getMcpInteractionHost: () => ({ windowId: 'window' }),
           getLiveAssistantMessageId: () => live,
           onTurnTerminal: terminal.event,
@@ -82,6 +87,26 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
     terminal?.dispose()
     idle?.dispose()
     vi.restoreAllMocks()
+  })
+
+  it('uses the local session choice for computer approval on every access', async () => {
+    dbh.db
+      .update(agentTable)
+      .set({ type: 'local', configuration: { permission_mode: 'bypassPermissions' } })
+      .run()
+    output = { content: [] }
+    await client.callTool({ name: 'js', arguments: { code: '1' } })
+    expect(readAccess().computerApproval?.bypass).toBe(true)
+    dbh.db.update(agentSessionTable).set({ permissionMode: 'plan' }).run()
+    expect(readAccess().computerApproval?.bypass).toBe(false)
+    dbh.db
+      .update(agentTable)
+      .set({ configuration: { permission_mode: 'default' } })
+      .run()
+    dbh.db.update(agentSessionTable).set({ permissionMode: 'bypassPermissions' }).run()
+    expect(readAccess().computerApproval?.bypass).toBe(true)
+    headless = true
+    expect(readAccess().computerApproval?.bypass).toBe(false)
   })
 
   it('routes retained operations to the new reply after a row roll and drops late events after finish', async () => {
