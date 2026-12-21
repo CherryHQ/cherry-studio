@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -88,6 +89,20 @@ describe('applyMigrations', () => {
     for (const name of ftsObjectNames) {
       expect(masterNames).toContain(name)
     }
+  })
+
+  it('summarizes large remaining foreign key violations by table with bounded samples', () => {
+    const staged = stageMigrations()
+    appendMigration(staged, 'dangling', [
+      'CREATE TABLE leftovers (id INTEGER REFERENCES agent_session(id))',
+      'WITH RECURSIVE rows(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM rows WHERE i<60000) INSERT INTO leftovers SELECT i FROM rows'
+    ])
+    sqlite.pragma('foreign_keys=ON')
+    applyMigrations(db, staged)
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith('Migration left dangling foreign key references', {
+      counts: { leftovers: 60000 },
+      samples: expect.objectContaining({ length: 10 })
+    })
   })
 
   it('is idempotent when run again on an already-migrated database', () => {

@@ -96,6 +96,7 @@ function isCompletedDynamicTool(part: RuntimeMessage['parts'][number] | undefine
 }
 
 export interface PiDurableRuntimeOptions {
+  readonly isShuttingDown?: () => boolean
   readonly backendId: BackendId
   /** Returns exclusively owned storage; shutdown closes it together with its Harness. */
   readonly openStorage: () => Promise<Storage>
@@ -185,6 +186,7 @@ interface Entry {
   followupsPaused(): boolean
   admission: Promise<void>
   contextEpoch: number
+  contextTimer?: ReturnType<typeof setTimeout>
   contextRead?: Promise<void>
   contextDirty?: boolean
   handles: number
@@ -301,6 +303,7 @@ export async function createPiDurableRuntime(
       : change
   }
   const live = new Map<number, Entry>()
+  let archiveDeadline = Infinity
   const pending = new Set<Promise<unknown>>()
   let storage: Storage | undefined
   let harness: Harness | undefined
@@ -320,15 +323,19 @@ export async function createPiDurableRuntime(
       get(target, key) {
         if (key === 'close')
           return async () => {
+            const budgetExhausted = new Error('Final archive time budget exhausted')
             try {
               while (pending.size) await Promise.allSettled([...pending])
               for (const entry of live.values()) {
                 if (!entry.handles) continue
-                const value = await readArchive(entry, (query, limit, cursor, ctx) =>
-                  owned.scanEntries({ conversationId: entry.conversation.id, ...query }, limit, cursor, ctx)
-                )
+                const value = await readArchive(entry, (query, limit, cursor, ctx) => {
+                  if (performance.now() >= archiveDeadline) throw budgetExhausted
+                  return owned.scanEntries({ conversationId: entry.conversation.id, ...query }, limit, cursor, ctx)
+                })
                 if (entry.handles) entry.archive = { state: 'closed', value: immutable(value) }
               }
+            } catch (cause) {
+              if (cause !== budgetExhausted) throw cause
             } finally {
               await owned.close(context)
             }
@@ -473,7 +480,11 @@ export async function createPiDurableRuntime(
             type: 'context.changed',
             result: { status: 'unknown', error: error('contextUsage', 'context-changed') }
           })
-          refreshContext(entry)
+          entry.contextDirty = true
+          entry.contextTimer ??= setTimeout(() => {
+            entry.contextTimer = undefined
+            if (!closing && live.get(id) === entry) refreshContext(entry)
+          }, 100)
         }
       }
     },
@@ -510,7 +521,7 @@ export async function createPiDurableRuntime(
     if (entry.contextRead || closing) return
     entry.contextRead = track(
       (async () => {
-        while (entry.contextDirty && !closing) {
+        if (entry.contextDirty && !closing) {
           entry.contextDirty = false
           const result = await readContextUsage(entry.conversation)
           if (!entry.contextDirty && !closing) entry.projection.feed.publish({ type: 'context.changed', result })
@@ -525,7 +536,7 @@ export async function createPiDurableRuntime(
         })
         .finally(() => {
           entry.contextRead = undefined
-          if (entry.contextDirty && !closing) refreshContext(entry)
+          if (entry.contextDirty && !entry.contextTimer && !closing) refreshContext(entry)
         })
     )
   }
@@ -776,6 +787,7 @@ export async function createPiDurableRuntime(
           contextEpoch: 0,
           handles: 0,
           unload: () => {
+            clearTimeout(entry.contextTimer)
             entry.unloaded = true
             if (live.get(conversation.id) === entry) live.delete(conversation.id)
             if (entries.get(conversation.id) === loading) entries.delete(conversation.id)
@@ -1321,7 +1333,10 @@ export async function createPiDurableRuntime(
             report(cause)
           }
         }
-        await runStep(() => behavior?.close())
+        for (const entry of live.values()) clearTimeout(entry.contextTimer)
+        const quitting = options.isShuttingDown?.()
+        if (quitting) archiveDeadline = performance.now() + 3500
+        await runStep(() => behavior?.close(quitting ? performance.now() + 1000 : Infinity))
         await Promise.allSettled([...pending])
         await runStep(() => native.close(context))
         await runStep(() => stopRegistry?.())

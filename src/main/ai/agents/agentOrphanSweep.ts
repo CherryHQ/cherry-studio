@@ -148,7 +148,6 @@ async function reclaimRuntimeSessions(
   signal?: AbortSignal
 ): Promise<{ runtimeSessions: Record<string, number>; failedDrivers: string[] }> {
   const drivers = runtimeDriverRegistry.getAgentSessionDrivers().filter((driver) => driver.reclaimOrphanSessions)
-  const piDurableDriver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
 
   const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
   const keptResumeTokens = new Set([
@@ -158,18 +157,9 @@ async function reclaimRuntimeSessions(
   const runtimeSessions: Record<string, number> = {}
   const failedDrivers: string[] = []
 
-  if (piDurableDriver?.reclaimDurableBackend) {
-    for (const store of agentSessionContextService.reclaimableDurableStores()) {
-      signal?.throwIfAborted()
-      try {
-        const paths = await piDurableDriver.reclaimDurableBackend(store.id)
-        removed.push(...paths)
-        runtimeSessions['pi-durable'] = (runtimeSessions['pi-durable'] ?? 0) + paths.length
-      } catch (error) {
-        logger.warn('Durable store autoGC failed — residue retried next sweep', { durableStoreId: store.id, error })
-      }
-    }
-  }
+  const reclaimed = await reclaimDurableStores(false, signal)
+  removed.push(...reclaimed)
+  if (reclaimed.length) runtimeSessions['pi-durable'] = reclaimed.length
 
   for (const driver of drivers) {
     signal?.throwIfAborted()
@@ -184,6 +174,32 @@ async function reclaimRuntimeSessions(
   }
 
   return { runtimeSessions, failedDrivers }
+}
+
+export async function reclaimDurableStores(scanDisk: boolean, signal?: AbortSignal) {
+  const removed: string[] = []
+  if (hasPendingRestore()) return removed
+  const piDurableDriver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
+  if (piDurableDriver?.reclaimDurableBackend) {
+    for (const store of agentSessionContextService.reclaimableDurableStores()) {
+      signal?.throwIfAborted()
+      try {
+        const paths = await piDurableDriver.reclaimDurableBackend(store.id)
+        removed.push(...paths)
+      } catch (error) {
+        logger.warn('Durable store autoGC failed — residue retried next sweep', { durableStoreId: store.id, error })
+      }
+    }
+  }
+
+  if (scanDisk && piDurableDriver?.reclaimOrphanSessions) {
+    const result = await piDurableDriver.reclaimOrphanSessions(new Set(), {
+      now: Date.now(),
+      freshnessGateMs: FRESHNESS_GATE_MS
+    })
+    removed.push(...result.removed)
+  }
+  return removed
 }
 
 export type ScopedAutoGcTarget = {

@@ -34,7 +34,12 @@ import {
   AGENT_WORKSPACE_ARCHIVE_QUEUE,
   ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX
 } from './agentArchiveWorkspaceJobHandler'
-import { enqueueScopedAutoGc, reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
+import {
+  enqueueScopedAutoGc,
+  reclaimDurableStores,
+  reclaimPurgedRuntimeSessions,
+  sweepAgentOrphans
+} from './agentOrphanSweep'
 import { workspaceEnvironmentService } from './WorkspaceEnvironmentService'
 
 const logger = loggerService.withContext('AgentLifecycleService')
@@ -73,6 +78,7 @@ export class AgentLifecycleService extends BaseService {
   private readonly sessionLocks = new KeyedMutex()
   private readonly ingressHolds = new Set<symbol>()
   private readonly inFlight = new Map<Promise<unknown>, string>()
+  private durableSweep?: ReturnType<typeof setTimeout>
   private isShuttingDown = false
 
   protected override onInit(): void {
@@ -90,9 +96,18 @@ export class AgentLifecycleService extends BaseService {
   protected override onReady(): void {
     application.get('DbService').withWriteTx((tx) => this.reconcileSchedulesTx(tx))
     agentSessionContextService.setReclaimableObserver((targets) => enqueueScopedAutoGc(targets))
+    this.durableSweep = setTimeout(() => this.scheduleDurableCleanup(true), 5 * 60 * 1000)
+    this.durableSweep.unref()
+  }
+
+  private scheduleDurableCleanup(scanDisk = false) {
+    void this.runOperation('durable-cleanup', () => reclaimDurableStores(scanDisk)).catch((error) =>
+      logger.warn('Deferred durable cleanup', { error })
+    )
   }
 
   protected override async onStop(): Promise<void> {
+    clearTimeout(this.durableSweep)
     this.isShuttingDown = true
     agentSessionContextService.setReclaimableObserver(undefined)
     while (this.inFlight.size > 0) await Promise.allSettled([...this.inFlight.keys()])
@@ -605,6 +620,7 @@ export class AgentLifecycleService extends BaseService {
         const deferredWorkspacePaths = await this.removePurgedSystemWorkspaces(
           workspaces.filter(({ path }) => purgedSystemWorkspacePaths.includes(path))
         )
+        if (purgedIds.length) this.scheduleDurableCleanup()
         await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(purgedIds, tokensBySession))
         const purgedEnvIds = collectEnvironmentIds(envBySession, purgedIds)
         if (purgedEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(purgedEnvIds)
@@ -649,6 +665,7 @@ export class AgentLifecycleService extends BaseService {
           workspaces.filter(({ path }) => result.purgedSystemWorkspacePaths.includes(path))
         )
         if (permanent) {
+          this.scheduleDurableCleanup()
           await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(result.deletedIds, tokensBySession))
           // Direct permanent deletion asks the user about the workspace environment instead.
           if (releaseEnvironments && result.deletedIds.length > 0) {
@@ -748,6 +765,7 @@ export class AgentLifecycleService extends BaseService {
           workspaces.filter(({ path }) => result.purgedSystemWorkspacePaths.includes(path))
         )
         if (permanent && purgedSessionIds.length > 0) {
+          this.scheduleDurableCleanup()
           await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(purgedSessionIds, tokensBySession))
         }
         if (permanent && deleteSessions) {

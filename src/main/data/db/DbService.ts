@@ -188,10 +188,11 @@ export class DbService extends BaseService {
       return
     }
 
+    this.sqlite.pragma('foreign_keys = ON')
+    if (this.sqlite.pragma('foreign_keys', { simple: true }) !== 1) throw new Error('SQLite foreign keys are disabled')
     try {
       this.sqlite.pragma('journal_mode = WAL')
       this.sqlite.pragma('synchronous = NORMAL')
-      this.sqlite.pragma('foreign_keys = ON')
       this.sqlite.pragma('busy_timeout = 5000')
       this.sqlite.pragma('cache_size = -64000')
       this.sqlite.pragma('temp_store = MEMORY')

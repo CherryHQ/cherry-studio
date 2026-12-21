@@ -38,6 +38,8 @@ export async function openDurableHarness(
     settings?: HarnessOptions['settings']
     configureChild?: PiDurableBehaviorOptions['configureChild']
     modelId?: string
+    streamText?: boolean
+    owns?: (thread: ThreadId) => boolean
     folds?: () => DurableFolds
     env?: HarnessOptions['env']
   } = {}
@@ -88,7 +90,21 @@ export async function openDurableHarness(
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: usage?.costUsd ?? 0 }
           }
           const stream = createAssistantMessageEventStream()
-          stream.push({ type: 'start', partial: message })
+          if (options.streamText && message.stopReason === 'stop' && reply && 'text' in reply) {
+            const partial: AssistantMessage = { ...message, content: [{ type: 'text', text: '' }] }
+            stream.push({ type: 'start', partial })
+            stream.push({ type: 'text_start', contentIndex: 0, partial })
+            for (let i = 0; i < reply.text.length; i += 512) {
+              const delta = reply.text.slice(i, i + 512)
+              stream.push({
+                type: 'text_delta',
+                contentIndex: 0,
+                delta,
+                partial: { ...message, content: [{ type: 'text', text: reply.text.slice(0, i + 512) }] }
+              })
+            }
+            stream.push({ type: 'text_end', contentIndex: 0, content: reply.text, partial: message })
+          } else stream.push({ type: 'start', partial: message })
           if (message.stopReason === 'error') stream.push({ type: 'error', reason: 'error', error: message })
           else stream.push({ type: 'done', reason: message.stopReason as 'stop' | 'toolUse', message })
           stream.end(message)
@@ -112,6 +128,7 @@ export async function openDurableHarness(
     behavior = createPiDurableBehavior({
       folds: options.folds?.() ?? new DurableFolds(),
       handlers: testHandlers(install),
+      owns: options.owns,
       configureChild: options.configureChild ?? ((child) => ({ model: modelOf(child) })),
       onError: (error) => errors.push(error)
     })

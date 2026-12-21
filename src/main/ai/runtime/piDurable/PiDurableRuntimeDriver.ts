@@ -1,12 +1,13 @@
 import fs from 'node:fs/promises'
 
 import type { Cursor, Storage } from '@earendil-works/pi-durable'
+import { eq } from 'drizzle-orm'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import type { DurableRecoveryWork } from '@cherrystudio/agent-runtime-pi-durable'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
-import type { AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
+import { agentDurableStoreTable, type AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
@@ -19,9 +20,11 @@ import { SequencerByKey } from '@shared/utils/async'
 
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { AgentSessionForkError, type RuntimeForkInput } from '../fork'
+import { listEntries } from '../orphanSessionReclaim'
 import {
   type AgentRuntimeConnectInput,
   type AgentSessionRuntimeDriver,
+  type OrphanSessionReclaimOptions,
   nativeContextUnavailableError,
   NativeContextUnavailableError,
   unavailableNativeContext
@@ -35,7 +38,7 @@ import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { recoverDurableFollowups } from './recoverDurableReplies'
 
 const logger = loggerService.withContext('PiDurableRuntimeDriver')
-type Slot = { owner?: DurableBackend; connections: Map<string, PiDurableRuntimeConnection> }
+type Slot = { fileName?: string; owner?: DurableBackend; connections: Map<string, PiDurableRuntimeConnection> }
 type Adopt = (root: DurableRoot, connection: PiDurableRuntimeConnection) => void
 
 export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
@@ -246,12 +249,33 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
               await session.close(BACKGROUND_CONTEXT)
             }
           }
-          if (!blockedWithdrawal && canWrite() && !(await readFollowupProjections(storage)).length)
+          const followups = await readFollowupProjections(storage)
+          if (
+            !blockedWithdrawal &&
+            canWrite() &&
+            !followups.some((item) => contexts.rootForThread(store.id, item.threadId))
+          )
             contexts.markDurableStoreRecoveryCheck(store.id, false)
           return
         }
-        if (roots.some((binding) => !binding || blockedSessions.has(binding.sessionId))) return
-        root = roots[0]!
+        if (roots.some((binding) => binding && blockedSessions.has(binding.sessionId))) return
+        const hosted = roots.find((binding) => binding !== undefined)
+        if (!hosted) {
+          const followups = await readFollowupProjections(storage)
+          if (
+            !blockedWithdrawal &&
+            canWrite() &&
+            !followups.some((item) => contexts.rootForThread(store.id, item.threadId))
+          ) {
+            logger.warn('Skipping unfinished Durable roots without product hosts', {
+              durableStoreId: store.id,
+              roots: roots.length
+            })
+            contexts.markDurableStoreRecoveryCheck(store.id, false)
+          }
+          return
+        }
+        root = hosted
         request = await DurableBackend.restoredInput(root, storage)
       } finally {
         await storage.close(BACKGROUND_CONTEXT)
@@ -354,6 +378,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     }
     contexts.markDurableStoreRecoveryCheck(storeId, true)
     if (slot.owner?.isStopping) throw new NativeContextUnavailableError('Durable backend is still closing')
+    slot.fileName ??= contexts.durableStore(storeId).fileName
     const created = slot.owner
       ? undefined
       : await DurableBackend.open(input, current, recovery, (failed) => {
@@ -448,40 +473,90 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
       }
       if (this.isReclaimBlocked(store)) return []
       const filePath = application.getPath('feature.agents.durable.stores', store.fileName)
-      for (const suffix of ['-wal', '-shm', '-journal']) {
-        try {
-          await fs.lstat(`${filePath}${suffix}`)
-          return []
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return []
-        }
-      }
-      let stat
+      const removed = await this.removeStoreFiles(
+        filePath,
+        () => this.isReclaimBlocked(contexts.durableStore(durableStoreId)),
+        { now: Date.now(), freshnessGateMs: 5 * 60 * 1000 },
+        true
+      )
+      if (removed && !hasPendingRestore()) contexts.deleteUnreferencedDurableStore(durableStoreId)
+      return removed ?? []
+    })
+  }
+
+  async reclaimOrphanSessions(_tokens: ReadonlySet<string>, options: OrphanSessionReclaimOptions) {
+    const removed: string[] = []
+    if (hasPendingRestore()) return { removed }
+    const dir = application.getPath('feature.agents.durable.stores')
+    const db = application.get('DbService').getDb()
+    const names = agentDurableStoreTable.fileName
+    const keep = new Set(
+      db
+        .select({ name: names })
+        .from(agentDurableStoreTable)
+        .all()
+        .map((row) => row.name.toLowerCase())
+    )
+    for (const slot of this.backends.values()) if (slot.fileName) keep.add(slot.fileName.toLowerCase())
+    const groups = new Set<string>()
+    let bytes = 0
+    for (const entry of await listEntries(dir)) {
+      const name = /^([a-zA-Z0-9_-]+\.sqlite)(?:-wal|-shm|-journal)?$/.exec(entry.name)?.[1]
+      if (!name || !entry.isFile()) continue
+      groups.add(name)
       try {
-        stat = await fs.lstat(filePath)
+        bytes += (await fs.lstat(application.getPath('feature.agents.durable.stores', entry.name))).size
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-        contexts.deleteUnreferencedDurableStore(durableStoreId)
-        return []
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') logger.debug('Cannot measure durable file', { error })
       }
-      if (stat.isSymbolicLink() || !stat.isFile()) return []
+    }
+    if (bytes >= 4 * 1024 ** 3 || groups.size >= 1000)
+      logger.warn('High durable storage usage', { bytes, stores: groups.size })
+    for (const name of groups) {
+      if (hasPendingRestore()) break
+      if (keep.has(name.toLowerCase())) continue
+      const file = application.getPath('feature.agents.durable.stores', name)
+      const claimed = () =>
+        Boolean(db.select({ name: names }).from(agentDurableStoreTable).where(eq(names, name)).get())
+      removed.push(...((await this.removeStoreFiles(file, claimed, options)) ?? []))
+    }
+    return { removed }
+  }
 
-      // Re-check synchronous restore and claim gates after async stat I/O before unlinking.
-      if (hasPendingRestore() || this.isReclaimBlocked(contexts.durableStore(durableStoreId))) return []
-
+  private async removeStoreFiles(
+    file: string,
+    claimed: () => boolean,
+    options: OrphanSessionReclaimOptions,
+    registered = false
+  ): Promise<string[] | undefined> {
+    const paths: string[] = []
+    let newest = 0
+    for (const suffix of ['', '-wal', '-shm', '-journal']) {
       try {
-        await fs.unlink(filePath)
-        contexts.deleteUnreferencedDurableStore(durableStoreId)
-        return [filePath]
+        const stat = await fs.lstat(file + suffix)
+        if (!stat.isFile()) return
+        newest = Math.max(newest, stat.mtimeMs)
+        paths.push(file + suffix)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return
+      }
+    }
+    // An explicitly released database without sidecars can be reclaimed immediately.
+    if (!(registered && paths.length === 1 && paths[0] === file) && options.now - newest <= options.freshnessGateMs)
+      return
+    if (!paths.length && (hasPendingRestore() || claimed())) return
+    for (const path of paths) {
+      if (hasPendingRestore() || claimed()) return
+      try {
+        await fs.unlink(path)
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
-        if (code === 'ENOENT' || code === 'EBUSY' || code === 'EPERM') {
-          logger.debug('Skipped busy or missing durable store during autoGC', { durableStoreId, filePath, code })
-          return []
-        }
+        if (code === 'ENOENT') continue
+        if (code === 'EBUSY' || code === 'EPERM') return
         throw error
       }
-    })
+    }
+    return paths
   }
 
   private isReclaimBlocked(store: AgentDurableStoreRow): boolean {
@@ -505,8 +580,12 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     const storage = await openDurableStorage(store, 'ro')
     try {
       if (
-        !(await readFollowupProjections(storage)).length &&
-        !(await DurableBackend.readWork(durableStoreId, storage)).roots.size
+        !(await readFollowupProjections(storage)).some((item) =>
+          contexts.rootForThread(durableStoreId, item.threadId)
+        ) &&
+        ![...new Set((await DurableBackend.readWork(durableStoreId, storage)).roots.values())].some((id) =>
+          contexts.rootForThread(durableStoreId, id)
+        )
       )
         contexts.markDurableStoreRecoveryCheck(durableStoreId, false)
     } finally {

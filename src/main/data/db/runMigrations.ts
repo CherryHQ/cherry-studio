@@ -34,7 +34,14 @@ export function runMigrations(db: DbType, migrationsFolder: string) {
   const schemaChanged = repairedEdges > 0 || appliedAfter !== appliedBefore
 
   // Report dangling references after schema changes without scanning every table on clean boots.
-  const violations = enforced && schemaChanged ? db.all(sql.raw('PRAGMA foreign_key_check')) : []
+  const violations =
+    enforced && schemaChanged
+      ? db.all<{ table: string; rowid: number | null; parent: string; fkid: number }>(
+          sql.raw('PRAGMA foreign_key_check')
+        )
+      : []
+  const counts: Record<string, number> = Object.create(null)
+  for (const row of violations) counts[row.table] = (counts[row.table] ?? 0) + 1
 
   // Batch idempotent custom SQL (FTS vtables + triggers) into one transaction so boot replay is 1 WAL commit.
   db.transaction((tx) => {
@@ -42,7 +49,7 @@ export function runMigrations(db: DbType, migrationsFolder: string) {
       tx.run(sql.raw(statement))
     }
   })
-  return { repairedEdges, violations }
+  return { repairedEdges, violations: violations.slice(0, 10), counts, vacuumWarning: undefined as string | undefined }
 }
 
 function getAppliedMigrationCount(db: DbType): number {

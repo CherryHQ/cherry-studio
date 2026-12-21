@@ -1,3 +1,5 @@
+import { statfsSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { parentPort, workerData } from 'node:worker_threads'
 
 import Database from 'better-sqlite3'
@@ -16,6 +18,24 @@ try {
   sqlite.pragma('temp_store = MEMORY')
   registerSqliteFunctions(sqlite)
   const result = runMigrations(drizzle(sqlite, { casing: 'snake_case' }), migrationsFolder)
+  try {
+    if (sqlite.prepare("SELECT 1 FROM sqlite_temp_master WHERE name='agent_history_cleanup'").get()) {
+      const removed = sqlite.prepare('SELECT removed FROM temp.agent_history_cleanup').pluck().get() as number
+      const pages = sqlite.pragma('page_count', { simple: true }) as number
+      const free = sqlite.pragma('freelist_count', { simple: true }) as number
+      if (removed > 1000 && free > pages * 0.4) {
+        const size = pages * (sqlite.pragma('page_size', { simple: true }) as number)
+        const disk = statfsSync(dirname(databasePath))
+        if (disk.bavail * disk.bsize >= size * 1.5) {
+          sqlite.exec('VACUUM')
+          // The main connection stays open, so closing this worker alone may leave the compacted pages in WAL.
+          sqlite.pragma('wal_checkpoint(TRUNCATE)')
+        } else result.vacuumWarning = 'Insufficient free disk space'
+      }
+    }
+  } catch (error) {
+    result.vacuumWarning = String(error)
+  }
   parentPort!.postMessage(result)
 } finally {
   sqlite.close()

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   isDurableStoreClaimed: vi.fn(() => false),
   markDurableStoreRecoveryCheck: vi.fn(),
   hasPendingRestore: vi.fn(() => false),
+  rootForThread: vi.fn(),
   readWork: vi.fn(async () => ({ roots: new Map(), needsInventory: false }))
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -28,6 +29,7 @@ vi.mock('@data/db/restore/restoreJournal', () => ({ hasPendingRestore: mocks.has
 vi.mock('@data/services/AgentService', () => ({ agentService: { getAgent: mocks.agent } }))
 vi.mock('@data/services/AgentSessionContextService', () => ({
   agentSessionContextService: {
+    rootForThread: mocks.rootForThread,
     durableStore: mocks.durableStore,
     isDurableStoreClaimed: mocks.isDurableStoreClaimed,
     markDurableStoreRecoveryCheck: mocks.markDurableStoreRecoveryCheck
@@ -153,6 +155,46 @@ describe('Pi Durable missing-store bypass guards', () => {
     await expect(driver.recoverBackend(store as never, new Set(), () => true)).resolves.toBeUndefined()
     expect(mocks.openDurableStorage).toHaveBeenCalledWith(store, 'ro')
     expect(mocks.markDurableStoreRecoveryCheck).toHaveBeenCalledWith('store-1', false)
+  })
+
+  it('retires recovery checks when every unfinished root has lost its host', async () => {
+    const driver = new PiDurableRuntimeDriver()
+    mocks.readWork.mockResolvedValueOnce({
+      roots: new Map([
+        ['1', '1'],
+        ['2', '1']
+      ]),
+      needsInventory: false
+    })
+    mocks.openDurableStorage.mockResolvedValueOnce({
+      findDocument: async () => undefined,
+      scanSubmissions: async () => ({ items: [] }),
+      close: async () => {}
+    })
+    await driver.recoverBackend(store as never, new Set(), () => true)
+    expect(mocks.markDurableStoreRecoveryCheck).toHaveBeenCalledWith(store.id, false)
+    mocks.durableStore.mockReturnValueOnce({ ...store, needsRecoveryCheck: false })
+    await driver.recoverBackend(store as never, new Set(), () => true)
+    expect(mocks.openDurableStorage).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps recovery pending for blocked hosts even alongside missing roots', async () => {
+    const driver = new PiDurableRuntimeDriver()
+    mocks.rootForThread.mockReturnValueOnce(undefined).mockReturnValueOnce({ sessionId: 'blocked' })
+    mocks.readWork.mockResolvedValueOnce({
+      roots: new Map([
+        ['1', '1'],
+        ['2', '2']
+      ]),
+      needsInventory: false
+    })
+    mocks.openDurableStorage.mockResolvedValueOnce({
+      findDocument: async () => undefined,
+      scanSubmissions: async () => ({ items: [] }),
+      close: async () => {}
+    })
+    await driver.recoverBackend(store as never, new Set(['blocked']), () => true)
+    expect(mocks.markDurableStoreRecoveryCheck).not.toHaveBeenCalled()
   })
 
   it('aborts reclaimDurableBackend without unlinking if a backup restore starts while lstat is awaiting', async () => {

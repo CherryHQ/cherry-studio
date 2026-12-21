@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vite
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -69,6 +70,7 @@ describe('sweepAgentOrphans', () => {
     root = mkdtempSync(path.join(tmpdir(), 'cs-agent-sweep-'))
     workspacesRoot = path.join(root, 'system')
     ;(application.getPath as Mock).mockImplementation((key: string, file?: string) => {
+      if (key === 'feature.agents.durable.stores') return path.join(root, '.durable', file ?? '')
       if (key === 'feature.agents.data') return file ? path.join(root, file) : root
       if (key === 'feature.agents.system_workspaces') return workspacesRoot
       return `/mock/${key}`
@@ -267,6 +269,32 @@ describe('sweepAgentOrphans', () => {
     }
 
     afterEach(() => runtimeDriverRegistry.clearForTest())
+
+    it('sweeps stale durable stores and crash sidecars while preserving fresh groups', async () => {
+      const { PiDurableRuntimeDriver } = await import('@main/ai/runtime/piDurable/PiDurableRuntimeDriver')
+      runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
+      const dir = path.join(root, '.durable')
+      mkdirSync(dir)
+      const fresh = path.join(dir, 'fresh.sqlite')
+      writeFileSync(fresh, 'keep')
+      makeStale(fresh)
+      writeFileSync(fresh + '-wal', 'new')
+      for (let i = 0; i < 3; i++) {
+        const fileName = 'registered' + i + '.sqlite'
+        dbh.db.insert(agentDurableStoreTable).values({ fileName, state: 'bound', needsRecoveryCheck: true }).run()
+        for (const file of [fileName, 'orphan' + i + '.sqlite']) {
+          for (const suffix of ['', '-wal', '-shm', '-journal']) {
+            const target = path.join(dir, file + suffix)
+            writeFileSync(target, 'residue')
+            makeStale(target)
+          }
+        }
+        expect((await sweepAgentOrphans()).failedDrivers).toEqual([])
+        expect(readdirSync(dir).sort()).toEqual(['fresh.sqlite', 'fresh.sqlite-wal'])
+        expect(readdirSync(dir).reduce((n, name) => n + statSync(path.join(dir, name)).size, 0)).toBe(7)
+        expect(dbh.db.select().from(agentDurableStoreTable).all()).toEqual([])
+      }
+    })
 
     it('hands each driver the resume tokens of surviving sessions', async () => {
       await seedSessionWithToken('session-live', 'token-live')

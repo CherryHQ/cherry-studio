@@ -4,10 +4,24 @@ import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import type { ConversationId, Tx } from '@earendil-works/pi-durable'
 import { afterAll, describe, expect, it } from 'vitest'
 
+import { ensureReport } from '../src/behavior/core/driver/jobs'
 import type { Key } from '../src/behavior/core/keys'
 import { DurableFolds, pages, readFacts, threadId, type HistoryFold } from '../src/behavior/history'
 import { countingTx, openDurableHarness, type ReadCounts } from './behaviorHarness'
 import { harnessContract } from './contract/cases'
+import {
+  assistantTexts,
+  callTool,
+  holds,
+  key,
+  latch,
+  message,
+  read,
+  reply,
+  spawnBackground,
+  step,
+  transact
+} from './contract/fixtures'
 
 /** Compares every warm fold with one rebuilt from empty in the same transaction. */
 class CheckedFolds extends DurableFolds {
@@ -102,3 +116,118 @@ it('reads only unseen rows on repeated facts reads and on the child answer and s
   expect(answer?.outcome).toBe('completed')
   expect(counts.entries).toBe(0)
 })
+
+it('keeps six child waiters asleep on unrelated commits across restart', async () => {
+  const hold = holds()
+  let scans = 0
+  class CountingFolds extends DurableFolds {
+    override advance(tx: Tx, id: ConversationId) {
+      scans++
+      return super.advance(tx, id)
+    }
+  }
+  const opened = await openDurableHarness((p) => p.tools.register(hold.tool), [], {
+    streamText: true,
+    folds: () => new CountingFolds()
+  })
+  const h = opened.harness
+  const root = await h.createThread()
+  let last = performance.now()
+  let lag = 0
+  const tick = () => {
+    const now = performance.now()
+    lag = Math.max(lag, now - last)
+    last = now
+  }
+  const timer = setInterval(tick, 10)
+  try {
+    for (let round = 0; round < 2; round++) {
+      const labels = Array.from({ length: 6 }, (_, i) => 'page-' + round + '-' + i)
+      const outputs = labels.map((label) => label + ' long document excerpt'.repeat(600))
+      const children = await Promise.all(labels.map((label) => spawnBackground(h, root, label)))
+      const answers = Promise.all(
+        children.map((child, i) =>
+          h.withCall(root, async (p) => {
+            const label = labels[i]
+            h.script(child, [callTool('hold', { id: label }), reply(outputs[i])])
+            await p.helpers.message(child, message(outputs[i]), key(label + '-msg'), 1)
+            return p.helpers.awaitAnswer(child, 1, key(label + '-msg'))
+          })
+        )
+      )
+      await Promise.all(labels.map((label) => hold.started(label)))
+      await new Promise((resolve) => setImmediate(resolve))
+      scans = 0
+      for (let i = 0; i < 10; i++) {
+        await opened.native().commit(
+          (tx) =>
+            tx.appendEntry(Number(root) as ConversationId, {
+              kind: 'proof',
+              model: [{ role: 'user', content: 'other', timestamp: i }]
+            }),
+          context
+        )
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      const unrelated = scans
+      labels.forEach((label) => hold.release(label))
+      expect(await answers).toEqual(outputs.map((text) => ({ text, outcome: 'completed' })))
+      await h.settle()
+      const start = performance.now()
+      await h.restart()
+      const elapsed = performance.now() - start
+      tick()
+      expect(elapsed).toBeLessThan(5000)
+      expect(lag).toBeLessThan(1000)
+      for (const [i, child] of children.entries()) expect(assistantTexts(await read(h, child))).toContain(outputs[i])
+      expect.soft(unrelated).toBe(0)
+    }
+  } finally {
+    clearInterval(timer)
+  }
+}, 20000)
+
+it('aborts unhosted work before resuming a sibling root on the same scheduler', async () => {
+  const hold = holds()
+  const missing = new Set<string>()
+  const started = latch()
+  const finish = latch()
+  let reports = 0
+  const { harness: h } = await openDurableHarness(
+    (p) => {
+      p.tools.register(hold.tool)
+      p.jobs.register('subagent-report', async () => {
+        reports++
+        started.release()
+        await finish.promise
+      })
+    },
+    [],
+    {
+      owns: (thread) => !missing.has(thread)
+    }
+  )
+  const lost = await h.createThread()
+  const kept = await h.createThread()
+  for (const thread of [lost, kept]) {
+    h.script(thread, [callTool('hold', { id: thread }), reply('answer ' + thread)])
+    await h.sendUser(thread, 'start')
+    await hold.started(thread)
+  }
+  const child = await spawnBackground(h, lost, 'page')
+  await transact(h, lost, (facts) =>
+    step([ensureReport(facts, { child, runKey: key('page'), run: 1, text: 'page' })], null)
+  )
+  await started.promise
+  missing.add(child)
+  missing.add(lost)
+  await h.restart()
+  finish.release()
+  hold.release(lost)
+  hold.release(kept)
+  await h.settle()
+  expect(assistantTexts(await read(h, kept))).toContain('answer ' + kept)
+  expect(assistantTexts(await read(h, lost))).not.toContain('answer ' + lost)
+  expect(hold.invocations(lost)).toBe(1)
+  expect(reports).toBe(1)
+}, 10000)

@@ -42,6 +42,7 @@ import {
 import { createTestTerminalService } from '@test-helpers/terminal'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 // oxlint-disable-next-line no-restricted-imports -- The integration test connects the renderer subscriber over an in-process IPC fixture.
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { eq } from 'drizzle-orm'
@@ -4064,8 +4065,13 @@ describe('desktop Pi Durable connection', () => {
     view.subscribe((update) => updates.push(JSON.stringify(update)))
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect(view.snapshot().available).toBe(false)
+    const owner = connection['access']!.owner
+    const thread = runtimeId<'thread'>(contexts.context(view.snapshot().contextId).nativeThreadId!)
+    owner['nativeRoots'].delete(thread)
+    mockMainLoggerService.error.mockClear()
     await connection.messageChild(view.snapshot().contextId, 'continue research')
     await expect.poll(() => updates.join(), CHILD_WAIT).toContain('child continued answer')
+    expect(mockMainLoggerService.error).not.toHaveBeenCalledWith('Durable backend failed', expect.anything())
   })
 
   it('waits for the final flush of a releasing child before draining writes', async () => {

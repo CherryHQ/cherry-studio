@@ -240,6 +240,7 @@ export async function readDurableWork(
   const owners = new Map<string, { root: ThreadId; modelId: string }>()
   for (const { conversation, model } of pinnedModels) {
     const root = roots.get(runtimeId<'thread'>(String(conversation)))!
+    if (!hasProductHost(root)) continue
     const previous = owners.get(model.provider)
     if (previous) {
       if (previous.root !== root || previous.modelId !== model.modelId)

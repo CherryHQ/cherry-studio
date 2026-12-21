@@ -22,7 +22,7 @@ import {
 } from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { obj, str } from '@earendil-works/pi-schema'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   isLivePartInput,
@@ -355,6 +355,31 @@ describe('Pi Durable runtime contract', () => {
     expect(await access.archive()).toMatchObject({ status: 'rejected', error: { code: 'closed' } })
     const reopened = confirmed(await runtime.open(access.thread))
     expect(confirmed(await reopened.archive()).messages).toEqual(archive.messages)
+  })
+
+  it('closes storage without reporting an error when quitting exhausts the final archive budget', async () => {
+    const storage = new MemoryStorage()
+    const close = vi.spyOn(storage, 'close')
+    const onError = vi.fn()
+    const runtime = confirmed(
+      await createPiDurableRuntime({
+        backendId: runtimeId('quitting'),
+        openStorage: async () => storage,
+        harness: { models: createModels(), registry: createRegistry() },
+        isShuttingDown: () => true,
+        onError
+      })
+    )
+    const handle = confirmed(await runtime.create(sessionOptions))
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(3501)
+    try {
+      confirmed(await runtime.shutdown())
+    } finally {
+      clock.mockRestore()
+    }
+    expect(close).toHaveBeenCalledOnce()
+    expect(onError).not.toHaveBeenCalled()
+    expect(await handle.archive()).toMatchObject({ status: 'rejected', error: { code: 'closed' } })
   })
 
   it('shares sealed tool history across shutdown and releases each archive reader independently', async () => {

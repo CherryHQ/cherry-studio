@@ -71,6 +71,7 @@ export class DurableBackend {
   private readonly recoveryUsage = new Set<string>()
   private readonly roots = new Map<string, DurableRoot>()
   private readonly preparedRoots = new Map<string, { root: DurableRoot; attaching: boolean }>()
+  private reportedMissingHost = false
   private readonly nativeRoots = new Map<ThreadId, string>()
   private readonly transportFailures = new WeakMap<AssistantMessage, RecoverableModelTransportFailure>()
 
@@ -148,7 +149,7 @@ export class DurableBackend {
       const rootContexts = new Map<ThreadId, string>()
       for (const nativeId of new Set(recovery.roots.values())) {
         const binding = contexts.rootForThread(durableStoreId, nativeId)
-        if (!binding) throw new Error('Unfinished Durable conversation has no product host')
+        if (!binding) continue
         const request =
           binding.id === context.id && !recovery.executingRoots.has(nativeId)
             ? input
@@ -170,10 +171,14 @@ export class DurableBackend {
         pending.push(prepared)
       }
       if (!pending.some((host) => host.context.id === context.id)) await owner.prepare(input, context)
-      for (const [thread, nativeId] of recovery.roots) owner.nativeRoots.set(thread, rootContexts.get(nativeId)!)
+      for (const [thread, nativeId] of recovery.roots) {
+        const host = rootContexts.get(nativeId)
+        if (host) owner.nativeRoots.set(thread, host)
+      }
       storageOwned = false
       const created = await createPiDurableRuntime({
         backendId: runtimeId(durableStoreId),
+        isShuttingDown: () => application.isQuitting,
         openStorage: async () => root.storage,
         harness: {
           settings: {
@@ -231,16 +236,19 @@ export class DurableBackend {
             }
           }
         },
-        onInputPlaced: (id, thread, promotion) => owner.forThread(thread).sink?.placed(id, promotion),
+        onInputPlaced: (id, thread, promotion) => {
+          const root = owner.tryForThread(thread)
+          if (root?.context.nativeThreadId === thread) root.sink?.placed(id, promotion)
+        },
         onFollowupsChanged: (thread, queue, paused) => {
-          const root = owner.forThread(thread)
-          if (root.context.nativeThreadId !== thread) return
+          const root = owner.tryForThread(thread)
+          if (root?.context.nativeThreadId !== thread) return
           for (const edit of queue) projectFollowupEdit(root.context, edit.inputId, edit)
           root.sink?.followups(queue, paused)
         },
         onFollowupEdit: (thread, inputId, edit) => {
-          const root = owner.forThread(thread)
-          if (root.context.nativeThreadId === thread) projectFollowupEdit(root.context, inputId, edit)
+          const root = owner.tryForThread(thread)
+          if (root?.context.nativeThreadId === thread) projectFollowupEdit(root.context, inputId, edit)
         },
         // A diagnostic only: Durable keeps its work and records a real failure as the input's outcome.
         onError: (error) => logger.error('Durable backend failed', { durableStoreId, error })
@@ -273,10 +281,11 @@ export class DurableBackend {
           owner.deferredReclaims.clear()
         }
       })
-      for (const refs of recovery.modelRefs.values())
-        for (const ref of refs)
-          if (!owner.models!.getModel(ref.provider, ref.modelId))
-            throw new Error('Durable checkpoint model binding is unavailable')
+      for (const [thread, refs] of recovery.modelRefs)
+        if (rootContexts.has(thread))
+          for (const ref of refs)
+            if (!owner.models!.getModel(ref.provider, ref.modelId))
+              throw new Error('Durable checkpoint model binding is unavailable')
       const host = owner.roots.get(context.id)!
       const opened = root.nativeId
         ? await owner.runtime.open({ backendId: runtimeId(durableStoreId), id: runtimeId(root.nativeId) })
@@ -473,8 +482,14 @@ export class DurableBackend {
     if (!this.deferredReclaims.has(id)) this.retryReclaim(id)
   }
 
-  registerChild(thread: ThreadId, rootContextId: string): void {
+  registerChild(thread: ThreadId, rootContextId: string) {
+    const previous = this.nativeRoots.get(thread)
     this.nativeRoots.set(thread, rootContextId)
+    return () => {
+      if (this.nativeRoots.get(thread) !== rootContextId) return
+      if (previous) this.nativeRoots.set(thread, previous)
+      else this.nativeRoots.delete(thread)
+    }
   }
 
   registerRootThread(thread: ThreadId, contextId: string): void {
@@ -503,9 +518,18 @@ export class DurableBackend {
     })
   }
 
-  private forThread(thread: ThreadId): DurableRoot {
+  private tryForThread(thread: ThreadId): DurableRoot | undefined {
     const id = this.nativeRoots.get(thread)
-    const root = id && this.roots.get(id)
+    const root = id ? this.roots.get(id) : undefined
+    if (!root && !this.reportedMissingHost) {
+      this.reportedMissingHost = true
+      logger.debug('Skipping Durable notification without a product host', { thread })
+    }
+    return root
+  }
+
+  private forThread(thread: ThreadId): DurableRoot {
+    const root = this.tryForThread(thread)
     if (!root) throw new Error(`Durable conversation ${thread} has no product host`)
     return root
   }

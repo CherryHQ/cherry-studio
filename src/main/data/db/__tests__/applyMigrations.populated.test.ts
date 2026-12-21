@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,6 +9,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
+import { runDatabaseUpgrade } from '@data/db/databaseUpgrade'
 import { LegacyFileCleanupPolicySeeder } from '@data/db/seeding/seeders/legacyFileCleanupPolicySeeder'
 import type { DbType } from '@data/db/types'
 
@@ -77,6 +78,55 @@ describe('applyMigrations over a populated database', () => {
   afterEach(() => {
     sqlite.close()
     rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  it('removes dangling Agent history and preserves live rows and cascades', () => {
+    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0065_agent_history_orphans'))
+    sqlite.exec(`
+      INSERT INTO agent_workspace(id,name,path,type,order_key,created_at,updated_at) VALUES('w','w','/w','user','a',1,1);
+      INSERT INTO agent_session(id,name,workspace_id,order_key,last_activity_at,created_at,updated_at) VALUES('s','s','w','a',1,1,1);
+    `)
+    seedSessionRoot(db, 's')
+    sqlite.pragma('foreign_keys=OFF')
+    sqlite.exec(`
+      INSERT INTO agent_session_message_part(id,message_id,session_id,seq,type,payload,created_at,updated_at)
+      SELECT 'ok',id,'s',0,'text','{}',1,1 FROM agent_session_message;
+      INSERT INTO agent_session_message_part(id,message_id,session_id,seq,type,payload,created_at,updated_at)
+      VALUES('bad','missing','s',0,'text','{}',1,1);
+      INSERT INTO agent_session_tool_output(message_id,tool_call_id,session_id,output,created_at,updated_at) SELECT id,'ok','s','{}',1,1 FROM agent_session_message;
+      INSERT INTO agent_session_tool_output(message_id,tool_call_id,session_id,output,created_at,updated_at) SELECT id,'bad','missing','{}',1,1 FROM agent_session_message;
+      INSERT INTO agent_session_context_checkpoint SELECT 'missing',id,'{}',1,1 FROM agent_session_message;
+    `)
+    sqlite.pragma('foreign_keys=ON')
+    expect(sqlite.pragma('foreign_key_check')).toHaveLength(3)
+    applyMigrations(db, resolveMigrationsPath())
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+    expect(sqlite.prepare('SELECT id FROM agent_session_message_part').all()).toEqual([{ id: 'ok' }])
+    expect(sqlite.prepare('SELECT tool_call_id FROM agent_session_tool_output').all()).toEqual([{ tool_call_id: 'ok' }])
+    sqlite.exec("DELETE FROM agent_session WHERE id='s'")
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+    for (const table of ['agent_session_message_part', 'agent_session_tool_output', 'agent_session_context_checkpoint'])
+      expect(sqlite.prepare('SELECT * FROM ' + table).all()).toEqual([])
+  })
+
+  it('compacts a mostly orphaned populated file in the upgrade worker', async () => {
+    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0065_agent_history_orphans'))
+    sqlite.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = OFF;
+      WITH RECURSIVE rows(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM rows WHERE i<1200)
+      INSERT INTO agent_session_tool_output(message_id,tool_call_id,session_id,output,created_at,updated_at)
+      SELECT 'missing',i,'gone',json_quote(hex(zeroblob(4096))),1,1 FROM rows;
+      PRAGMA foreign_keys = ON;
+    `)
+    const pages = () => sqlite.pragma('page_count', { simple: true }) as number
+    sqlite.pragma('wal_checkpoint(TRUNCATE)')
+    const bytes = statSync(sqlite.name).size
+    const before = pages()
+    await runDatabaseUpgrade(sqlite, resolveMigrationsPath())
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+    expect(pages()).toBeLessThan(before / 2)
+    expect(statSync(sqlite.name).size).toBeLessThan(bytes / 2)
   })
 
   it('adds mirror_enabled when upgrading a populated pre-export database', () => {

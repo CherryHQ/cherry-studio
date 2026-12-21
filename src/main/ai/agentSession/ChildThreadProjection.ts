@@ -96,7 +96,7 @@ export class ChildThreadProjection {
   constructor(
     readonly context: AgentSessionContextRow,
     private readonly handle: ThreadHandle,
-    private readonly readCommitted: () => CommittedHistory | Promise<CommittedHistory>,
+    private readonly readCommitted: () => CommittedHistory | Promise<CommittedHistory | undefined>,
     private readonly decorate?: MessageDecorator,
     private readonly onResponse?: (responseId: string, messageId: string) => void,
     private readonly decorateLive?: (event: LivePartInput) => LivePartInput
@@ -401,7 +401,7 @@ export class ChildThreadProjection {
         logger.error('Child archive flush failed', { contextId: this.context.id, error })
         this.publish({ ...this.view, diagnostic: String(error), available: false, canSubmit: false })
       })
-    }, 80)
+    }, 300)
     this.timer.unref()
   }
 
@@ -428,6 +428,7 @@ export class ChildThreadProjection {
     if (history) this.archiveEdits = new Map()
     try {
       const archive = history ? await this.readCommitted() : undefined
+      if (history && !archive) return
       const writing = this.commit(archive && this.includeLaterParts(archive))
       this.publishingArchive = writing.catch(() => {})
       await writing

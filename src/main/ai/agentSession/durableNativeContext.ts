@@ -169,7 +169,8 @@ function collectDurableInitDiagnostics(path: string) {
 
 /** Initialize a durable backend database directly at its unique target path without overwriting residues. */
 export async function createDurableBackend(backendId: string) {
-  const { openNodeSqliteStorage, createSession, backendDocument, nativeContext } = await loadDurableStorage()
+  const { NodeSqliteDatabase, SqliteStorage, createSession, backendDocument, nativeContext } =
+    await loadDurableStorage()
   const store = contexts.durableStore(backendId)
   if (store.state !== 'creating') throw new Error('Native backend is already initialized')
   const path = durablePath(store)
@@ -184,7 +185,16 @@ export async function createDurableBackend(backendId: string) {
     }
     mkdirSync(dirname(path), { recursive: true })
     created = true
-    const storage = await openNodeSqliteStorage(path)
+    const db = new NodeSqliteDatabase(new DatabaseSync(path, { timeout: DEFAULT_BUSY_TIMEOUT_MS }))
+    try {
+      await db.exec(
+        'PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 1000'
+      )
+    } catch (error) {
+      await db.close()
+      throw error
+    }
+    const storage = await SqliteStorage.open(db)
     const session = createSession(storage)
     try {
       const { recoveryIndex } = await import('@cherrystudio/agent-runtime-pi-durable')
@@ -223,12 +233,28 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
   const uri = pathToFileURL(path)
   uri.searchParams.set('mode', mode)
   let storage: Storage
+  let verified = false
+  class WritableDatabase extends NodeSqliteDatabase {
+    override async close() {
+      try {
+        if (verified) {
+          const pages = await this.get<{ freelist_count: number }>('PRAGMA freelist_count')
+          if (pages && pages.freelist_count >= 128) await this.exec('PRAGMA incremental_vacuum(128)')
+        }
+      } catch (error) {
+        logger.debug('Skipped durable incremental vacuum', { error })
+      } finally {
+        await super.close()
+      }
+    }
+  }
   try {
     const db =
       mode === 'ro'
         ? await openNodeSqliteDatabase(path, { mode: 'read-only' })
-        : new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: DEFAULT_BUSY_TIMEOUT_MS }))
+        : new WritableDatabase(new DatabaseSync(uri, { timeout: DEFAULT_BUSY_TIMEOUT_MS }))
     try {
+      if (mode === 'rw') await db.exec('PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 1000')
       const tables = new Set(
         (await db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name)
       )
@@ -255,6 +281,7 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
     const doc = marker && (await storage.document(marker.id, 'current', nativeContext))
     if (doc?.version !== 1 || doc.value.backendId !== store.id)
       throw new Error('Native backend identity does not match')
+    verified = true
     return storage
   } catch (error) {
     await storage.close(nativeContext)

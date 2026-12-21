@@ -608,6 +608,20 @@ describe('native context storage and reconciliation', () => {
     expect(existsSync(path(left.id))).toBe(false)
   })
 
+  it('reopens durable writes with NORMAL sync and incremental page reclamation', async () => {
+    const store = await createDurableBackend()
+    const open = vi.spyOn(SqliteStorage, 'openExisting')
+    const storage = await openDurableStorage(store, 'rw')
+    try {
+      const db = open.mock.calls.at(-1)![0]
+      expect(await db.all('PRAGMA synchronous')).toEqual([{ synchronous: 1 }])
+      expect(await db.all('PRAGMA auto_vacuum')).toEqual([{ auto_vacuum: 2 }])
+    } finally {
+      await storage.close(BACKGROUND_CONTEXT)
+      open.mockRestore()
+    }
+  })
+
   it('reconciles a native backend marker after the Cherry binding commit fails', async () => {
     const spy = vi.spyOn(contexts, 'bindDurableStore').mockImplementationOnce(() => {
       throw new Error('DB unavailable')

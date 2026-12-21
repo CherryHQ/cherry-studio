@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Usage } from '@earendil-works/pi-ai'
 import type { EntryId } from '@earendil-works/pi-durable'
 
+import { application } from '@application'
 import {
   hasProductInputId,
   isPartBatch,
@@ -1101,6 +1102,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
     let handle: PiDurableThreadHandle | undefined
     let resource: DurableChildResource | undefined
+    const rollback = this.access!.owner.registerChild(runtimeId(id), this.context!.id)
     const pending = Promise.resolve()
       .then(async () => {
         if (granted) handle = granted
@@ -1112,7 +1114,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           if (opened.status !== 'confirmed') throw new Error(opened.error.message)
           handle = opened.value
         }
-        this.access!.owner.registerChild(handle.thread.id, this.context!.id)
         const relation = await handle.durable.relation()
         if (!relation?.origin) throw new Error('Native child creation origin is unavailable')
         const parent =
@@ -1128,6 +1129,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         )
         const access = handle
         let modelRetry: Activity['modelRetry']
+        let activity: Activity['state'] | undefined
         const projection = new ChildThreadProjection(
           context,
           {
@@ -1155,7 +1157,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                     event.type === 'input.changed'
                   ) {
                     if (this.closing) return
+                    if (event.type === 'activity.changed' && activity === event.activity.state) return
+                    if (event.type === 'input.changed' && resource?.finished && event.input.outcome) return
                     const state = await access.durable.runState()
+                    if (event.type !== 'input.changed') activity = event.activity.state
                     this.childTasks.publish(id, state === 'running' ? 'in_progress' : childTaskStatus(state))
                     if (resource) {
                       resource.finished = state !== 'running' && state !== 'idle'
@@ -1175,7 +1180,14 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           },
           async () => {
             const archive = await access.archive()
-            if (archive.status !== 'confirmed') throw new Error(archive.error.message)
+            if (archive.status !== 'confirmed') {
+              if (this.closing && application.isQuitting && archive.error.code === 'closed') {
+                // Leave the archive unacknowledged for recovery on next launch.
+                if (resource) resource.through = undefined
+                return undefined
+              }
+              throw new Error(archive.error.message)
+            }
             if (resource) resource.through = archive.value.through
             return archive.value
           },
@@ -1193,6 +1205,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         return resource
       })
       .catch(async (error) => {
+        rollback()
         logger.error('Failed to observe Durable child', { id, error })
         if (resource) {
           try {
@@ -1360,16 +1373,23 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     await this.access.release(async () => {
       toolApprovalRegistry.abort(this.input.sessionId, 'durable-access-closed', this.access!.root.context.id)
       await this.observation?.drain()
-      for (const [key, entry] of this.children) {
-        if (entry.state === 'releasing') await entry.pending
-        // A release whose flush failed leaves the child closing for this loop to retry.
-        const child = this.children.get(key)
-        if (!child || child.state === 'releasing') continue
-        const resource = child.state === 'opening' ? await child.pending : child.resource
-        if (!resource) continue
-        this.children.set(key, { state: 'closing', resource })
-        await this.persistChild(resource)
-        this.children.delete(key)
+      const children = [...this.children]
+      for (let i = 0; i < children.length; i += 3) {
+        const results = await Promise.allSettled(
+          children.slice(i, i + 3).map(async ([key, entry]) => {
+            if (entry.state === 'releasing') await entry.pending
+            // A release whose flush failed leaves the child closing for this loop to retry.
+            const child = this.children.get(key)
+            if (!child || child.state === 'releasing') return
+            const resource = child.state === 'opening' ? await child.pending : child.resource
+            if (!resource) return
+            this.children.set(key, { state: 'closing', resource })
+            await this.persistChild(resource)
+            this.children.delete(key)
+          })
+        )
+        const failure = results.find((r) => r.status === 'rejected')
+        if (failure) throw failure.reason
       }
       await this.observation?.stop()
       this.observation = undefined
