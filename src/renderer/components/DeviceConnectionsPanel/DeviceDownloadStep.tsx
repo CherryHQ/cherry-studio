@@ -164,7 +164,11 @@ export function DeviceDownloadStep({ onContinue }: DeviceDownloadStepProps) {
       </div>
 
       <div className="mt-9 flex justify-end">
-        <Button type="button" size="lg" onClick={onContinue}>
+        <Button
+          type="button"
+          size="lg"
+          className="max-w-full py-1 wrap-anywhere whitespace-normal"
+          onClick={onContinue}>
           <span>{t('deviceConnections.guide.continue')}</span>
           <ArrowRight className="size-4 rtl:rotate-180" />
         </Button>
