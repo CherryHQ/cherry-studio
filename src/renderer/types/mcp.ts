@@ -26,6 +26,19 @@ export const McpServerTypeSchema = z
 export const McpServerInstallSourceSchema = z.enum(['builtin', 'manual', 'protocol', 'unknown']).default('unknown')
 export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
 
+function getInMemoryTransportValidationError(name: string): string | null {
+  if (isInMemoryBuiltinMcpServerName(name)) return null
+  if (!isBuiltinMcpServerName(name)) {
+    return 'Server type is inMemory but this is not a builtin MCP server, which is not allowed'
+  }
+
+  const preset = PRESET_MCP_SERVERS.find((p) => p.name === name)
+  const transport = preset?.type === 'streamableHttp' || preset?.type === 'sse' ? `HTTP (${preset.type})` : preset?.type
+  return transport
+    ? `Server type is inMemory, but this is a built-in MCP preset that only supports the ${transport} transport type`
+    : 'Server type is inMemory, which is not supported by this built-in MCP preset'
+}
+
 /**
  * 定义单个 MCP 服务器的配置。
  * FIXME: 为了兼容性，暂时允许用户编辑任意字段，这可能会导致问题。
@@ -185,25 +198,10 @@ export const McpServerConfigSchema = z
   .strict()
   // 在这里定义额外的校验逻辑
   .superRefine((schema, ctx) => {
-    if (schema.type !== 'inMemory' || !schema.name || isInMemoryBuiltinMcpServerName(schema.name)) return
+    if (schema.type !== 'inMemory' || !schema.name) return
 
-    if (!isBuiltinMcpServerName(schema.name)) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'Server type is inMemory but this is not a builtin MCP server, which is not allowed'
-      })
-      return
-    }
-
-    const preset = PRESET_MCP_SERVERS.find((p) => p.name === schema.name)
-    const transport =
-      preset?.type === 'streamableHttp' || preset?.type === 'sse' ? `HTTP (${preset.type})` : preset?.type
-    ctx.addIssue({
-      code: 'custom',
-      message: transport
-        ? `Server type is inMemory, but this is a built-in MCP preset that only supports the ${transport} transport type`
-        : 'Server type is inMemory, which is not supported by this built-in MCP preset'
-    })
+    const message = getInMemoryTransportValidationError(schema.name)
+    if (message) ctx.addIssue({ code: 'custom', message })
   })
   .transform((schema) => {
     // 显式传入的type会覆盖掉从url推断的逻辑
@@ -224,7 +222,15 @@ export const McpServerConfigSchema = z
  * 将服务器别名（字符串ID）映射到其配置的对象。
  * 例如: { "my-tools": { command: "...", args: [...] }, "github": { ... } }
  */
-export const McpServersMapSchema = z.record(z.string(), McpServerConfigSchema)
+export const McpServersMapSchema = z.record(z.string(), McpServerConfigSchema).superRefine((servers, ctx) => {
+  // Import uses the map key as the server name when the config omits it.
+  for (const [key, server] of Object.entries(servers)) {
+    if (server.type !== 'inMemory' || server.name) continue
+
+    const message = getInMemoryTransportValidationError(key)
+    if (message) ctx.addIssue({ code: 'custom', path: [key], message })
+  }
+})
 /**
  * 顶层配置对象Schema。
  * 表示整个MCP配置文件的结构。

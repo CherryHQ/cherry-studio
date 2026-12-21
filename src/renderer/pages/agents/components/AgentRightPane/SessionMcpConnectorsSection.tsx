@@ -217,7 +217,9 @@ export function SessionMcpActivityProvider({
 
       const watch = watches.find((item) => item.id === subscriptionId)
       const server = watch && mcpServers.find((item) => item.id === watch.serverId)
-      if (server && !server.isActive) {
+      if (watch?.expiresAt != null && watch.expiresAt <= Date.now()) {
+        toast.warning(t('settings.mcp.events.resume_expired'))
+      } else if (server && !server.isActive) {
         toast.warning(
           t('settings.mcp.events.resume_server_disabled', { serverName: server.name || watch?.serverName || '' })
         )
@@ -309,8 +311,10 @@ export function SessionMcpActivityProvider({
   if (workingCount > 0) {
     summaryParts.push(t('settings.mcp.tasks.capsule.working', { count: workingCount }))
   }
+  const failures = settledTasks.filter((task) => task.status === 'failed').length
+  if (failures) summaryParts.push(`${failures} ${t('settings.mcp.tasks.failed')}`)
   const summaryText = summaryParts.length > 0 ? summaryParts.join(' · ') : String(connectors.length)
-  const hasActiveActivity = workingCount > 0 || inputRequiredCount > 0 || settledTasks.length > 0
+  const hasActiveActivity = summaryParts.length > 0
 
   return (
     <SessionMcpActivityContext
@@ -373,18 +377,18 @@ export function SessionMcpConnectorsList({
   const { t } = useTranslation()
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-0.5">
       {connectors.map((connector) => {
         const hasActivity = connector.tasks.length > 0
         const hasWarning = connector.tasks.some((item) => item.status === 'input_required' || item.status === 'failed')
         const dotClass = hasWarning ? 'bg-warning' : connector.isActive ? 'bg-success' : 'bg-muted-foreground'
 
         return (
-          <div key={connector.serverId} className="px-1 py-0.5 text-xs">
+          <div key={connector.serverId} className="py-0.5 text-xs leading-5">
             <div className="flex min-w-0 items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', dotClass)} />
-                <span className="min-w-0 truncate font-medium text-foreground" title={connector.serverName}>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span aria-hidden="true" className={cn('mx-[3px] size-2 shrink-0 rounded-full', dotClass)} />
+                <span className="min-w-0 truncate font-normal" title={connector.serverName}>
                   {connector.serverName}
                 </span>
               </div>
@@ -394,16 +398,16 @@ export function SessionMcpConnectorsList({
             </div>
 
             {hasActivity && (
-              <div className="mt-1.5 ml-1 space-y-1.5 border-l border-border-subtle pl-2.5">
+              <div className="mt-0.5 space-y-1 pb-1">
                 {connector.tasks.map((task) => {
                   const activeTask = isActiveTaskStatus(task.status)
                   const subtitle = task.statusMessage?.trim() || t(taskStatusLabelKey(task.status))
                   return (
-                    <div key={task.id} className="space-y-1">
+                    <div key={task.id}>
                       <div className="flex min-w-0 items-center justify-between gap-1.5">
                         <div className="flex min-w-0 items-center gap-1.5">
                           {renderTaskIcon(task.status)}
-                          <span className="truncate font-medium text-foreground" title={task.toolName}>
+                          <span className="truncate font-normal" title={task.toolName}>
                             {task.toolName}
                           </span>
                         </div>
@@ -412,8 +416,8 @@ export function SessionMcpConnectorsList({
                             <Button
                               type="button"
                               size="sm"
-                              variant="default"
-                              className="h-5 px-2 text-[11px]"
+                              variant="ghost"
+                              className="h-6 px-1.5 text-[11px] font-normal text-foreground"
                               disabled={busyId === task.id}
                               onClick={() => onRespondTask?.(task.id)}>
                               {t('settings.mcp.tasks.respond')}
@@ -424,7 +428,7 @@ export function SessionMcpConnectorsList({
                               type="button"
                               size="sm"
                               variant="ghost"
-                              className="h-5 px-1.5 text-[11px] text-muted-foreground"
+                              className="h-6 px-1.5 text-[11px] font-normal text-muted-foreground"
                               disabled={busyId === task.id}
                               onClick={() => onCancelTask?.(task.id)}>
                               {t('settings.mcp.tasks.cancel')}
@@ -442,7 +446,7 @@ export function SessionMcpConnectorsList({
                           )}
                         </div>
                       </div>
-                      <p className="truncate pl-5 text-[11px] text-muted-foreground" title={subtitle}>
+                      <p className="truncate ps-5 text-[11px] leading-4 text-muted-foreground" title={subtitle}>
                         {subtitle}
                       </p>
                     </div>

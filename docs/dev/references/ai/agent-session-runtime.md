@@ -24,7 +24,6 @@ sources:
   - src/shared/ai/agentSessionRuntimeControls.ts
   - src/shared/ai/promptSuggestion.ts
   - src/shared/ai/piBuiltinTools.ts
-  - packages/agent-behavior/src
   - packages/agent-runtime-pi-durable/src
   - src/main/ai/agents/prompt
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
@@ -330,7 +329,7 @@ Runtime adapters own only native mechanics:
 | Enabled managed skill content | Claude injects plugins and settings. Pi uses `additionalSkillPaths`. Pi Durable combines bundled skills with managed and workspace skills for open Agents and uses only bundled skills for sealed Agents. |
 | Current workspace guarantee | Each driver supplies cwd/workspace context through its native base or the common custom-base compensation block. |
 | Coding/runtime handbook and native tool snippets | Owned by each runtime's native base, never copied into the common materializer. |
-| Per-call `intent` (why a tool is called, shown above the tool row) | For a DeepSeek model (`offersToolIntent`), Pi and Pi Durable apply `@cherrystudio/agent-behavior`'s `createToolIntent()` to every tool and carry `TOOL_INTENT_GUIDE` with it (Pi appends it to the system prompt; Durable renders a `tool_intent` section). Other models narrate between calls themselves and are not offered the argument; their calls still have a stray `intent` removed. The guide never enters the common materializer, because only runtimes that offer the argument may ask for it. |
+| Legacy tool arguments | Pi Durable strips Cherry's retired `intent` argument before tool validation and execution when an object schema does not declare it. No model-specific prompt or extra field is added. |
 | Bash sandbox limits and the `dangerouslyDisableSandbox` escape | A sandboxed Claude Code session appends `SANDBOX_PROMPT_GUIDANCE` after the common append, because the CLI reports a blocked file access only as the command's error. Pi Durable states the same limits in its sandboxed tool description. Neither enters the common materializer, because only a sandboxed session may run with them. See [Tool Approval](./tool-approval.md). |
 
 Claude Code uses its bundled `agents-md@builtin` plugin to load workspace instructions. Nested `AGENTS.md` files follow the native text `Read` behavior; Cherry does not inject them before `Edit`, `Write`, or other tools. Sealed sessions retain `settingSources: []` and do not automatically load workspace instruction files.
@@ -813,10 +812,11 @@ After commit
 
 Terminal persistence must run before the finalizer. The finalizer treats a unique-result conflict
 as already completed, so a crash after terminal persistence but before or during finalization can
-rerun it without creating a second result. The Agent Session backend persists an empty terminal row when accumulation produced no final
-snapshot; ordinary chat keeps skipping an empty successful reply. If live terminal persistence
+rerun it without creating a second result. Unless explicitly exempted (such as an explicit `/compact`
+turn), a completion with no renderable content is downgraded to terminal `error` with a structured
+`turn.no_content` sentinel rather than saved as an empty `success` reply or left `pending`. If live terminal persistence
 throws, the Agent Session backend best-effort advances the placeholder from `pending` to `error`
-before the generic terminal event runs. If that repair also fails transiently, the recoverable-row sweep retries it once neither the runtime,
+with a `turn.persist_failed` sentinel before the generic terminal event runs. If that repair also fails transiently, the recoverable-row sweep retries it once neither the runtime,
 a live stream, nor terminal persistence owns the placeholder. The runtime resume token remains
 owned by the live CLI session rather than being cleared only in SQLite. Result dispatch remains
 outside the transaction.
@@ -1297,7 +1297,7 @@ after any applicable live tightening has landed.
 
 ### Pi conversation compaction
 
-The desktop Pi connection installs `agent-behavior` through the Runtime adapter. Pi generates its own
+The Pi Durable adapter binds its internal behavior handlers before recovery. Pi generates its own
 summaries through Cherry's gateway for automatic compaction and `/compact`; text after `/compact` becomes
 summary instructions, never another user turn. Each summary request is metered and its usage is attributed to
 the originating goal and child run. Empty or failed summaries cancel compaction.
@@ -1314,13 +1314,16 @@ reopening native compaction history. Electron acceptance is checked separately.
 
 ### Pi behavior host
 
-`piBehaviorHost.ts` implements the existing `HostPorts` using Cherry services.
+`piBehaviorHost.ts` implements the Pi Durable adapter's `DurableThreadHost` for one root.
+`DurableBackend` resolves that root by thread and owns the common settings and output store.
+The connection queries `hasGoal()` and `runState()` through the adapter. It does not read the behavior ledger.
 Approvals and questions use existing cards; a person's answer stays in their
 message parts, and the shared rules read a denial only from the call's blocked
 result in the conversation history, never from those parts. Environment facts
 (disabled tools, protected paths, delegation attendance and shell
-classification) come from `piApprovalFacts.ts`; shared behavior decides whether
-to run, ask or block. No new approval table is required.
+classification) come from `piApprovalFacts.ts`. Main decides whether to run,
+ask or block. The behavior gate supplies the original call, a live plan reader
+and the per-call answer memo. See [Tool Approval](./tool-approval.md).
 
 Pi and Pi Durable child threads use the root's live permission mode, interaction
 state and tool restrictions. Delegation does not grant Full Access. A child call
@@ -1397,7 +1400,7 @@ its archive cannot open as an independent writable root. Public projection code 
 
 ### Pi Durable behavior host
 
-`PiDurableRuntimeDriver` owns one native backend per store and connections borrow root accesses. `DurableBackend` installs the same `agent-behavior` rules and routes host ports by the native conversation ownership tree through `agent-runtime-pi-durable`. It reuses gateway model routing, approval facts,
+`PiDurableRuntimeDriver` owns one native backend per store and connections borrow root accesses. `agent-runtime-pi-durable` binds the behavior handlers before native recovery. It reuses gateway model routing, approval facts,
 question cards and tool rendering. Native SQLite owns execution history and task state;
 the existing backend/context tables bind it to product sessions. Reopen validates the existing
 native identity. A new turn can start a fresh context when the bound history is missing.
@@ -1409,7 +1412,7 @@ sections: `agent_identity`, `project_context`, `skills`, `mcp_instructions`, `cw
 `cherry.desktop-child` (workspace-scoped sections only: `project_context` for open Agents and `cwd`).
 When `configureChild` configures a non-forked (`fork: false`) subagent, it uses `childAgentConfig` by
 default — selecting `cherry.desktop-child`, clearing `instructions` (`null`), and keeping coding,
-`codemode`, `tool-search`, MCP, disabled-tool filters, and model-scoped `tool_intent` from
+`codemode`, `tool-search`, MCP and disabled-tool filters from
 `cherry.behavior`. It also removes `render_ui`, because the parent reads only the child's final text. This excludes parent Agent System Prompt instructions, persona/memory files
 (`SOUL.md`, `USER.md`, `FACT.md`), the parent skill catalog, and MCP server instructions from isolated
 subagents. A forked subagent (`fork: true`) or an Agent with explicit opt-in

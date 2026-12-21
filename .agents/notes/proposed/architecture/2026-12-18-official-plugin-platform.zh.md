@@ -82,7 +82,6 @@ Calls
     "com.cherryai.studio": {
       "$schema": "https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0/extension.schema.json",
       "engines": { "sdk": "^1.0.0", "cherry": ">=2.3.0 <3" },
-      "contracts": { "vcs.git": "^1.0.0" },
       "native": {
         "server": "./com.cherryai.studio/server/index.mjs",
         "ui": "./com.cherryai.studio/ui/index.mjs"
@@ -102,9 +101,11 @@ Calls
 ```
 
 1. 按版本和摘要固定[上游 Schema](https://agent-plugins.org/schemas/1.1.0/plugin.schema.json)。从纯数据 Zod 输入定义与宿主能力目录派生 SDK 类型、扩展和目录 Schema。CI 生成 `extension.schema.json`、组合的 `plugin.schema.json`、`catalog.schema.json` 与示例。对比重复构建、正反例和上一版兼容性。产物变化须升级 Schema 版本。
-2. 内层 `$schema` 选择已知 Cherry 契约。编写工具显式关联组合 Schema，不能假设编辑器自动识别嵌套字段。CLI、CI 与宿主分别离线验证根和扩展，返回阶段与 JSON Pointer。拒绝重复键、未知原生版本、未声明入口与不兼容契约。禁止解析任意 URL 或退回旧执行入口。保留历史导入与独立技能兼容性。
-3. 校验、构建、打包、回验和开发使用同一布局。分别构建 ESM 入口及私有依赖，在 `com.cherryai.studio/` 下提供限定作用域的 CSS、翻译、SVG 和 App HTML。根目录只放一份 `plugin.json`。固定路径、顺序、时间戳与权限，生成可复现的 ZIP 文件 `cherry.github-1.0.0.cherry`。禁止安装脚本、运行时安装依赖和任意二进制。解包后回验。
-4. 将 SDK 公开路径、React、JSX 运行时、Cherry UI 和 Git 契约映射到版本化的宿主导出。第二份 SDK 的 WeakSet 不同，会被宿主拒绝。这项检查无法认证包来源。主进程按窗口、摘要和激活身份授权不可变资源。禁止任意导入、渲染进程使用 Node 或放宽全局 CSP。测试时排除[宿主 Tailwind](../../../../src/renderer/assets/styles/tailwind.css) 对 GitHub 源码的扫描。释放时清理样式、浮层与语言资源。
+2. 内层 `$schema` 选择已知 Cherry 契约。编写工具显式关联组合 Schema，不能假设编辑器自动识别嵌套字段。CLI、CI 与宿主分别离线验证根和扩展，返回阶段与 JSON Pointer。拒绝重复键、未知原生版本、未声明入口与不兼容的宿主或 SDK 版本。禁止解析任意 URL 或退回旧执行入口。保留历史导入与独立技能兼容性。
+3. 插件自行管理源码布局、依赖和构建命令。GitHub 使用 Vite，其他插件可以用任意工具提供构建目录。打包依赖前先在源码依赖图中检查私有导入。平台接收根目录下唯一的 `plugin.json`，每个声明的入口在 `com.cherryai.studio/` 下对应一个扁平 ESM 文件。限定作用域的 UI 样式、翻译、SVG 和 App HTML 均可选。封装与回验都检查清单、文件布局、模块链接和 CSS 作用域，不执行入口或读取源码构建配置。CI 在签名前对比独立构建的结果。固定 ZIP 路径、顺序、时间戳与权限，生成可复现的 `.cherry` 归档。禁止安装脚本、运行时安装依赖和任意二进制。解包后回验。
+4. 将 SDK 公开路径、React、JSX 运行时和 Cherry UI 映射到版本化的宿主导出。第二份 SDK 的 WeakSet 不同，会被宿主拒绝。这项检查无法认证包来源。主进程按窗口、摘要和激活身份授权不可变资源。禁止任意导入、渲染进程使用 Node 或放宽全局 CSP。测试时排除[宿主 Tailwind](../../../../src/renderer/assets/styles/tailwind.css) 对 GitHub 源码的扫描。释放时清理样式、浮层与语言资源。
+5. 插件通过同一个 npm 包的可选 `./contract` 导出公共类型、令牌和纯函数。消费方在 `package.json` 声明依赖，先使用工作区解析。构建时把契约及其纯依赖打入消费方的 `.cherry`，SDK 由宿主提供。检查直接与传递导入，拒绝其他插件的实现和内部路径。分发仓库只需提供安装包、目录和 Schema，无需在用户设备安装 npm 依赖。
+6. `plugin.json` 只用 `engines` 检查宿主与 SDK 版本。拒绝旧的 `contracts` 字段。无论提供方内置还是独立下载，都由消费方按需调用 `ctx.getProviders(token)`。构建依赖不触发安装、启用或授权。提供方缺失或停用时只关闭相关操作。独立构建无法保证运行时版本一致，新增可选方法须先检查可用性，破坏兼容性的变更须使用新令牌，迁移期间可同时注册新旧令牌。
 
 ### 发布与信任
 
@@ -204,14 +205,15 @@ GitHub 按账号、主机和仓库身份统一维护每个 PR 的观察结果。
 
 ## Alternatives considered
 
+- 单独发布 API 包会增加版本协调成本。让宿主维护契约 ID 和模块映射会使每个新领域都依赖宿主发版。消费方打包公共导出会重复少量代码，契约修复需要重新构建消费方。
 - 一直内置 GitHub 会让修复依赖客户端发版。完全隔离可降低信任要求，但需要独立的 React、文件系统和 CLI 集成。签名本身无法提供隔离。
 - 独立市场、逐插件轮询发布、热替换和版本台账会在首包前增加基础设施与故障模式。签名目录和重启切换以延后生效换取可恢复的提交点。
 - 所有页面经 MCP 或所有变化经阻塞钩子都会让视图生命周期与执行耦合。广播清理命令会丢失受理和重试语义。采用显式领域命令、限定范围的通知和状态核对。
 
 ## Acceptance criteria
 
-- AC1 — 一份清单决定两端模块、签名和目录身份。所有权冲突、重复组件及不兼容契约均在激活前失败。(verification: 契约测试，SDK 负责人)
-- AC2 — CI 重复构建的 Schema 一致，标签可匿名回读。CLI、CI 与离线宿主对正反样例及未知原生版本结论一致。(verification: 发布工作流，构建负责人)
+- AC1 — 一份清单决定两端模块、签名和目录身份。所有权冲突、重复组件及不兼容的宿主或 SDK 版本均在激活前失败。消费方可在宿主没有领域模块映射时加载，构建拒绝直接或间接导入其他插件的实现。(verification: 契约测试，SDK 负责人)
+- AC2 — CI 重复构建的 Schema 一致，标签可匿名回读。CLI、CI 与离线宿主对正反样例及未知原生版本结论一致。CI 比较独立构建的归档。无 CSS 和构建元数据的 UI 产物应通过，非法模块导入在封装和归档回验时都应失败。 (verification: 发布工作流，构建负责人)
 - AC3 — 篡改内容、回退目录、错误签名角色、开发密钥、重复 JSON 键、路径穿越和解压膨胀均在执行前失败。(verification: 异常包样例，发布安全负责人)
 - AC4 — 并发确认只提交一次。取消、离线重启、停用、重新启用和卸载保护用户文件，父级启停保留服务选择，各窗口拒绝过期句柄。(verification: SQLite 与 Electron，平台负责人)
 - AC5 — 拒绝扩权保留旧版。在暂存、试运行、提交和清理时中断，恢复为唯一一致的安装与 MCP 投影或安全停用状态。撤销版本永不启动。(verification: 故障注入，安装负责人)

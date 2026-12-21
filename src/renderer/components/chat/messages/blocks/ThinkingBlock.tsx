@@ -144,6 +144,7 @@ const ThinkingBlock: React.FC<Props> = ({
 
   return (
     <div
+      data-expands-down
       ref={anchorRef}
       data-ui="part:message-reasoning"
       className="message-thought-container group/thought relative mb-0.5 max-w-full">
@@ -153,12 +154,12 @@ const ThinkingBlock: React.FC<Props> = ({
         aria-expanded={isExpanded}
         aria-controls={contentId}
         className="w-full rounded border-0 bg-transparent p-0 text-left focus-visible:bg-accent/50"
-        onClick={() => withScrollAnchor(toggleExpanded, { enterReadingMode: !isExpanded })}
+        onClick={() => withScrollAnchor(toggleExpanded)}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
-            withScrollAnchor(toggleExpanded, { enterReadingMode: !isExpanded })
+            withScrollAnchor(toggleExpanded)
           }
         }}>
         <ThinkingEffect

@@ -1447,6 +1447,31 @@ describe('edit dialogs', () => {
     expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent(MODEL.name)
   })
 
+  it('restores a newly selected tier auto-cleared by a temporary cross-route primary switch', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Suspend autosave, re-select the Sonnet tier to a different gateway model
+    // (the original primary, not yet saved), detour the primary across
+    // credential routes (auto-clears the new tier), then switch back before
+    // any flush. The new selection — not just the saved pin — must come back
+    // instead of persisting an unintended planModel: null.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[1])
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({
+        body: { name: 'Renamed Agent', planModel: 'provider::old-model' }
+      })
+    )
+    expect(updateAgentMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent('Old Model')
+  })
+
   it('drops the cached tier label when a cross-route primary switch auto-clears the tier', async () => {
     const user = userEvent.setup()
     render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)

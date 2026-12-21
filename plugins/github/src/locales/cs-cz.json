@@ -418,6 +418,7 @@
   "setup.login_hint": "GitHub CLI je nainstalováno, ale nepřihlášeno. V terminálu spusťte `gh auth login` a poté klikněte na Zkontrolovat znovu.",
   "setup.login_title": "Přihlášení pomocí GitHub CLI",
   "setup.open_docs": "Dokumentace gh CLI",
+  "sidebar.badge.pr_status.label": "Stav PR",
   "toast.action_failed": "Akce GitHubu selhala",
   "toast.action_success": "Akce dokončena",
   "toast.agent_prompt_rejected": "Úkol se nepodařilo odeslat Agentovi",

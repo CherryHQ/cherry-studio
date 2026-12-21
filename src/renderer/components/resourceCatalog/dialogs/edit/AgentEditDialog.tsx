@@ -270,9 +270,15 @@ function AgentEditDialogContent({
   const formBaselineRef = useRef(formBaseline)
   // Tiers auto-cleared by a temporary cross-route primary switch, kept so
   // switching back to a compatible primary before the autosave flushes
-  // restores the pin instead of persisting an unintended clear.
+  // restores the tier instead of persisting an unintended clear. `baselineId`
+  // is the saved tier when the stash was taken: restoring is only valid while
+  // the baseline still holds that value (i.e. the clear was never flushed).
+  // This also covers a tier the user had just re-selected but not yet saved,
+  // whose id differs from the saved pin.
   const autoClearedTiersRef = useRef<
-    Partial<Record<'planModel' | 'smallModel', { id: UniqueModelId; label: string | null }>>
+    Partial<
+      Record<'planModel' | 'smallModel', { id: UniqueModelId; label: string | null; baselineId: UniqueModelId | '' }>
+    >
   >({})
   const failedSaveKeyRef = useRef<string | null>(null)
   const [baselineSkillAgentId, setBaselineSkillAgentId] = useState<string | null>(null)
@@ -316,8 +322,10 @@ function AgentEditDialogContent({
       // Clear tiers the Claude Code runtime cannot honor after a primary change.
       // Valid gateway-to-gateway and same-provider subscription combinations stay.
       // An auto-cleared tier is stashed and restored when a later primary is
-      // compatible again — but only while the baseline still holds the pin, so
-      // a clear the autosave already flushed stays cleared.
+      // compatible again — but only while the baseline still holds the tier it
+      // held when the stash was taken, so a clear the autosave already flushed
+      // (which advances the baseline) stays cleared, while a not-yet-saved
+      // tier selection stashed by the detour is restored.
       if (patch.model !== undefined && patch.model !== current.model) {
         const newPrimary = next.model
         if (newPrimary && isUniqueModelId(newPrimary)) {
@@ -337,14 +345,18 @@ function AgentEditDialogContent({
               const tier = next[field]
               if (tier) {
                 if (!compatible(tier)) {
-                  autoClearedTiersRef.current[field] = { id: tier, label: modelLabels[labelKey] }
+                  autoClearedTiersRef.current[field] = {
+                    id: tier,
+                    label: modelLabels[labelKey],
+                    baselineId: baseline[field]
+                  }
                   next[field] = ''
                 }
                 return
               }
               const stashed = autoClearedTiersRef.current[field]
               if (!stashed) return
-              if (baseline[field] !== stashed.id) {
+              if (baseline[field] !== stashed.baselineId) {
                 delete autoClearedTiersRef.current[field]
                 return
               }

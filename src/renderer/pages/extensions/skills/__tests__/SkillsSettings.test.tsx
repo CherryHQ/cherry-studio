@@ -196,6 +196,35 @@ describe('SkillsSettings', () => {
     ).toBe(true)
   })
 
+  it('groups a manifest skill under From Plugins and keeps only the system import in System', () => {
+    const pluginId = 'skill-system-mcv-plugin-deadbeef'
+    const systemId = 'skill-system-large-skill-1a2b3c4d'
+    extensionsContextMock.value = {
+      standaloneSkillWrapperIds: new Set([systemId]),
+      localStandaloneSkillWrapperIds: new Set([systemId])
+    }
+    const resource = (id: string, namespace: string) =>
+      ({
+        id,
+        type: 'skill',
+        raw: { source: 'plugin', sourcePluginId: id, namespace, scope: 'system', sourceUrl: null }
+      }) as ResourceItem
+    const plugin = resource(pluginId, pluginId)
+    const imported = resource(systemId, 'codex')
+    const view = render(<SkillsSettings />)
+    const catalog = () => resourceCatalogViewMock.mock.calls.at(-1)?.[0] as ResourceCatalogViewProps
+    expect(catalog().filterResource?.(plugin)).toBe(true)
+    expect(catalog().splitSecondarySection?.title).toBe('来自插件')
+    expect(catalog().splitSecondarySection?.predicate(plugin)).toBe(true)
+    expect(catalog().splitSecondarySection?.predicate(imported)).toBe(false)
+    for (const scope of ['system', 'marketplace', 'builtin']) {
+      routerState.search = { scope }
+      view.rerender(<SkillsSettings />)
+      expect(catalog().filterResource?.(plugin)).toBe(false)
+      expect(catalog().filterResource?.(imported)).toBe(scope === 'system')
+    }
+  })
+
   it.each([
     ['skill-mcv-origin-deadbeef', 'skill-mcv-origin-deadbeef'],
     ['skill-system-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef'],

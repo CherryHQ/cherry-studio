@@ -452,8 +452,15 @@
     {
       "idx": 64,
       "version": "6",
-      "when": 1797535634205,
-      "tag": "0064_agent_tier_follow_primary",
+      "when": 1797721450004,
+      "tag": "0064_agent_session_completed_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1797721450005,
+      "tag": "0065_agent_tier_follow_primary",
       "breakpoints": true
     }
   ],
