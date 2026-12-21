@@ -27,12 +27,18 @@ export const AgentTurnDiffBar = memo(function AgentTurnDiffBar({ summary, onRevi
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground">
           <FileDiff size={14} className="text-muted-foreground" aria-hidden />
-          <span>{t('agent.diff.turn_bar.files_changed', { count: summary.files.length })}</span>
+          <span>
+            {summary.partial
+              ? t('agent.diff.partial')
+              : t('agent.diff.turn_bar.files_changed', { count: summary.files.length })}
+          </span>
         </span>
-        <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
-          <span className="text-success">+{summary.totalAdditions}</span>
-          <span className="text-destructive">-{summary.totalDeletions}</span>
-        </span>
+        {(!summary.partial || summary.totalAdditions > 0 || summary.totalDeletions > 0) && (
+          <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
+            <span className="text-success">+{summary.totalAdditions}</span>
+            <span className="text-destructive">-{summary.totalDeletions}</span>
+          </span>
+        )}
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           {visibleFiles.map((file) => (
             <button

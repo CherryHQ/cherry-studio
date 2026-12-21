@@ -1781,6 +1781,49 @@ it('synthesizes data-agent-plan for live todo_write and cross-turn TaskUpdate af
   })
 })
 
+it.each([{}, { status: 'bogus' }])(
+  'preserves the live TodoWrite plan through a no-op update %j and reopen',
+  (fields) => {
+    const f = fixture()
+    const first = f.reply()
+    const todo = { content: 'Review deployment checklist', status: 'pending' }
+    const write = {
+      type: 'dynamic-tool',
+      toolName: 'TodoWrite',
+      toolCallId: 'write',
+      state: 'output-available',
+      input: { todos: [todo] },
+      output: 'ok'
+    } as const
+    f.projection.accept(f.update([{ id: 'previous', role: 'assistant', parts: [write] }]), first)
+    f.save(first)
+    const second = f.reply()
+    const pending = {
+      type: 'dynamic-tool',
+      toolName: 'TaskUpdate',
+      toolCallId: 'update',
+      state: 'input-available',
+      input: { taskId: '91', ...fields }
+    } as const
+    f.projection.accept(f.update([{ id: 'current', role: 'assistant', parts: [pending] }]), second)
+    const plans = () => f.projection.parts(second)?.filter((part) => part.type === 'data-agent-plan')
+    expect(plans()).toEqual([])
+    f.projection.changePart({
+      type: 'message.tool-output',
+      part: 0,
+      ref: { session: { backendId: runtimeId('test'), id: runtimeId('thread') }, id: runtimeId('current') },
+      tool: { ...pending, state: 'output-available', output: { success: true } }
+    })
+    expect(plans()).toEqual([])
+    f.save(second)
+    const reopened = f.reopen()
+    expect(reopened.parts(first)?.filter((part) => part.type === 'data-agent-plan')).toMatchObject([
+      { data: { entries: [todo] } }
+    ])
+    expect(reopened.parts(second)?.filter((part) => part.type === 'data-agent-plan')).toEqual([])
+  }
+)
+
 it.each(['live', 'interrupted'])('rolls back an optimistic TodoWrite on %s failure through save and reopen', (mode) => {
   const f = fixture()
   const first = f.reply()

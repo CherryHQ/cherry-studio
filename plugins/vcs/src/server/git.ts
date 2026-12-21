@@ -69,16 +69,21 @@ export class GitUnavailableError extends Error {
 }
 
 export class GitCommandError extends Error {
+  readonly timedOut?: boolean
+
   constructor(
     message: string,
     readonly args: readonly string[],
     readonly exitCode: number | null,
     readonly stderr: string,
     readonly stdout: string = '',
-    options?: { cause?: unknown }
+    options?: { cause?: unknown; timedOut?: boolean }
   ) {
     super(message, options)
     this.name = 'GitCommandError'
+    if (options?.timedOut !== undefined) {
+      this.timedOut = options.timedOut
+    }
   }
 }
 
@@ -89,6 +94,12 @@ export interface GitExecOptions {
   readonly env?: Readonly<Record<string, string>>
   readonly skipHooks?: boolean
   readonly onOutputLine?: (line: string) => void
+}
+
+export interface GitStreamOptions extends GitExecOptions {
+  readonly stallTimeoutMs?: number
+  readonly onStderrChunk?: (chunk: string) => void
+  readonly onStdoutChunk?: (chunk: string) => void
 }
 
 export interface GitEnvironmentStatus {
@@ -102,6 +113,8 @@ export interface Git {
   getEnvironmentStatus(signal?: AbortSignal): Promise<GitEnvironmentStatus>
   /** Runs `git` non-interactively and returns stdout; throws `GitCommandError` on a non-zero exit. */
   run(args: readonly string[], options: GitExecOptions): Promise<string>
+  /** Runs `git` streaming stderr/stdout chunks with stall timeout and full process-tree cleanup. */
+  runStreaming?(args: readonly string[], options: GitStreamOptions): Promise<string>
   /** Like `run`, but returns `false` instead of throwing when git exits non-zero. */
   succeeds(args: readonly string[], options: GitExecOptions): Promise<boolean>
   /** Streams NUL-delimited stdout records without buffering the entire output in memory. */
@@ -196,6 +209,258 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
         { cause: error }
       )
     }
+  }
+
+  async function runStreaming(args: readonly string[], options: GitStreamOptions): Promise<string> {
+    const { executable, finalArgs, env } = await prepareExec(args, options)
+
+    return await new Promise<string>((resolve, reject) => {
+      options.signal?.throwIfAborted()
+
+      const child = spawn(executable, finalArgs, {
+        cwd: options.cwd,
+        env,
+        windowsHide: true,
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+
+      const stdoutDecoder = new StringDecoder('utf8')
+      const stderrDecoder = new StringDecoder('utf8')
+      let stdout = ''
+      let stderr = ''
+      let settled = false
+      let terminating = false
+      let aborted = false
+      let stallTimedOut = false
+      let totalTimedOut = false
+      let stallTimer: ReturnType<typeof setTimeout> | null = null
+      let totalTimer: ReturnType<typeof setTimeout> | null = null
+      let sigkillTimer: ReturnType<typeof setTimeout> | null = null
+      let reapFallbackTimer: ReturnType<typeof setTimeout> | null = null
+
+      const clearAllTimers = () => {
+        if (stallTimer !== null) {
+          clearTimeout(stallTimer)
+          stallTimer = null
+        }
+        if (totalTimer !== null) {
+          clearTimeout(totalTimer)
+          totalTimer = null
+        }
+        if (sigkillTimer !== null) {
+          clearTimeout(sigkillTimer)
+          sigkillTimer = null
+        }
+        if (reapFallbackTimer !== null) {
+          clearTimeout(reapFallbackTimer)
+          reapFallbackTimer = null
+        }
+      }
+
+      const abortError = (): unknown => {
+        try {
+          options.signal?.throwIfAborted()
+        } catch (err) {
+          return err
+        }
+        const err = new Error('The operation was aborted')
+        err.name = 'AbortError'
+        return err
+      }
+
+      const finish = (err?: unknown, output = '') => {
+        if (settled) return
+        settled = true
+        clearAllTimers()
+        options.signal?.removeEventListener('abort', onAbort)
+        if (err !== undefined) reject(err)
+        else resolve(output)
+      }
+
+      const buildFailureResult = () => {
+        const normalizedStderr = normalizeGitStderr(stderr)
+        if (aborted) return abortError()
+        if (stallTimedOut) {
+          return new GitCommandError(
+            `git ${args.join(' ')} failed: timed out after no output${normalizedStderr ? ` (${normalizedStderr})` : ''}`,
+            args,
+            null,
+            normalizedStderr,
+            stdout,
+            { timedOut: true }
+          )
+        }
+        return new GitCommandError(
+          `git ${args.join(' ')} failed: timed out${normalizedStderr ? ` (${normalizedStderr})` : ''}`,
+          args,
+          null,
+          normalizedStderr,
+          stdout,
+          { timedOut: true }
+        )
+      }
+
+      const terminateTree = () => {
+        if (terminating || settled) return
+        terminating = true
+        if (stallTimer !== null) {
+          clearTimeout(stallTimer)
+          stallTimer = null
+        }
+        if (totalTimer !== null) {
+          clearTimeout(totalTimer)
+          totalTimer = null
+        }
+
+        if (process.platform === 'win32' && child.pid) {
+          execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, (error) => {
+            if (error) child.kill()
+          })
+        } else if (child.pid) {
+          try {
+            process.kill(-child.pid, 'SIGTERM')
+          } catch {
+            child.kill('SIGTERM')
+          }
+          sigkillTimer = setTimeout(() => {
+            if (settled) return
+            if (child.pid) {
+              try {
+                process.kill(-child.pid, 'SIGKILL')
+              } catch {
+                child.kill('SIGKILL')
+              }
+            } else {
+              child.kill('SIGKILL')
+            }
+          }, 2_000)
+        } else {
+          child.kill('SIGTERM')
+        }
+
+        // Wait for child close so partial checkout directories are unlocked before cleanup, with a hard upper bound.
+        reapFallbackTimer = setTimeout(() => {
+          finish(buildFailureResult())
+        }, 5_000)
+      }
+
+      const onAbort = () => {
+        if (settled || aborted) return
+        aborted = true
+        terminateTree()
+      }
+
+      const resetStallTimer = () => {
+        if (!options.stallTimeoutMs || options.stallTimeoutMs <= 0 || terminating || settled) return
+        if (stallTimer !== null) clearTimeout(stallTimer)
+        stallTimer = setTimeout(() => {
+          if (terminating || settled || aborted) return
+          stallTimedOut = true
+          terminateTree()
+        }, options.stallTimeoutMs)
+      }
+
+      if (options.signal) {
+        if (options.signal.aborted) {
+          aborted = true
+          terminateTree()
+          return
+        }
+        options.signal.addEventListener('abort', onAbort, { once: true })
+      }
+
+      const overallTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+      if (overallTimeoutMs > 0) {
+        totalTimer = setTimeout(() => {
+          if (terminating || settled || aborted || stallTimedOut) return
+          totalTimedOut = true
+          terminateTree()
+        }, overallTimeoutMs)
+      }
+      resetStallTimer()
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        if (settled) return
+        resetStallTimer()
+        const text = stdoutDecoder.write(chunk)
+        if (!text) return
+        if (stdout.length < MAX_BUFFER) {
+          stdout += text
+        }
+        options.onStdoutChunk?.(text)
+      })
+
+      child.stderr.on('data', (chunk: Buffer) => {
+        if (settled) return
+        resetStallTimer()
+        const text = stderrDecoder.write(chunk)
+        if (!text) return
+        stderr += text
+        if (stderr.length > MAX_STREAM_STDERR_BYTES * 2) {
+          stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES)
+        }
+        options.onStderrChunk?.(text)
+      })
+
+      child.on('error', (error) => {
+        if (aborted) {
+          finish(abortError())
+          return
+        }
+        if (stallTimedOut || totalTimedOut) {
+          finish(buildFailureResult())
+          return
+        }
+        const message = error instanceof Error ? error.message : String(error)
+        finish(
+          new GitCommandError(
+            `git ${args.join(' ')} failed: ${message}`,
+            args,
+            null,
+            normalizeGitStderr(stderr),
+            stdout,
+            {
+              cause: error
+            }
+          )
+        )
+      })
+
+      child.on('close', (code, exitSignal) => {
+        if (settled) return
+        const remainingStdout = stdoutDecoder.end()
+        if (remainingStdout) {
+          if (stdout.length < MAX_BUFFER) stdout += remainingStdout
+          options.onStdoutChunk?.(remainingStdout)
+        }
+        const remainingStderr = stderrDecoder.end()
+        if (remainingStderr) {
+          stderr += remainingStderr
+          if (stderr.length > MAX_STREAM_STDERR_BYTES * 2) {
+            stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES)
+          }
+          options.onStderrChunk?.(remainingStderr)
+        }
+
+        if (aborted) {
+          finish(abortError())
+          return
+        }
+        if (stallTimedOut || totalTimedOut) {
+          finish(buildFailureResult())
+          return
+        }
+
+        const normalizedStderr = normalizeGitStderr(stderr)
+        if (code !== 0 || exitSignal !== null) {
+          const reason = normalizedStderr || (exitSignal ? `killed by signal ${exitSignal}` : `exit code ${code}`)
+          finish(new GitCommandError(`git ${args.join(' ')} failed: ${reason}`, args, code, normalizedStderr, stdout))
+          return
+        }
+        finish(undefined, stdout)
+      })
+    })
   }
 
   async function forEachNulRecord(
@@ -392,7 +657,7 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     }
   }
 
-  return { run, succeeds, forEachNulRecord, getEnvironmentStatus }
+  return { run, runStreaming, succeeds, forEachNulRecord, getEnvironmentStatus }
 }
 
 async function isMacOsShim(executable: string): Promise<boolean> {

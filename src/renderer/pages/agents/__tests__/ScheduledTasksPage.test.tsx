@@ -1,9 +1,11 @@
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { cacheService } from '@data/CacheService'
 import type ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { CommandProvider } from '@renderer/components/command/CommandProvider'
 import { useCommandRuntime } from '@renderer/hooks/command'
@@ -17,6 +19,9 @@ vi.unmock('@cherrystudio/ui')
 
 const state = vi.hoisted(() => ({
   active: true,
+  tabs: [] as TabHooks.Tab[],
+  setActiveTab: vi.fn(),
+  openTab: vi.fn(),
   navigate: vi.fn(),
   search: { taskId: 'task' } as Record<string, string>,
   activeTasks: { tasks: [] as Array<Record<string, unknown>>, total: 0 },
@@ -24,6 +29,7 @@ const state = vi.hoisted(() => ({
 }))
 vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
   ...(await importOriginal<typeof TabHooks>()),
+  useOptionalTabsContext: () => state,
   useIsActiveTab: () => state.active
 }))
 vi.mock('@tanstack/react-router', () => ({
@@ -77,6 +83,8 @@ const run = (values: Record<string, unknown>) =>
 // Query results by path; a disabled query returns no data.
 const queryData = new Map<string, unknown>()
 beforeEach(() => {
+  vi.clearAllMocks()
+  state.tabs = [{ id: 'task-tab', type: 'route', url: '/app/scheduled-tasks', title: 'Tasks' }]
   queryData.set('/agent-task-runs', { items: [], total: 0, page: 1 })
   queryData.set('/agent-task-runs/attention', { unread: [], running: [] })
   queryData.set('/agents', { items: [], total: 0, page: 1 })
@@ -95,7 +103,8 @@ afterEach(() => {
   state.search = { taskId: 'task' }
   state.activeTasks = { tasks: [], total: 0 }
   state.selectedTask = undefined
-  state.navigate.mockReset()
+  cacheService.deleteCasual('navigation.conversation.locate.task-tab')
+  cacheService.deleteCasual('navigation.conversation.locate.agent-tab')
   queryData.clear()
   MockUseDataApiUtils.resetMocks()
   vi.restoreAllMocks()
@@ -121,16 +130,18 @@ it('opens a report at its message and a failed run at its retained process', asy
 
   expect(screen.getByLabelText(i18next.t('scheduledTasks.recent.unread', { count: 2 }))).toHaveTextContent('2')
   expect(screen.getByText('Model request timed out')).toBeInTheDocument()
-  act(() =>
-    screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) }).click()
-  )
-  await waitFor(() =>
-    expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.focus_or_open_conversation', {
-      target: { conversationType: 'agent', conversationId: 'conv' },
-      title: 'Inbox check',
-      messageId: 'msg'
-    })
-  )
+  const user = userEvent.setup()
+  const report = screen.getByRole('button', {
+    name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`)
+  })
+  await user.click(report)
+  await user.click(report)
+  expect(state.navigate).toHaveBeenCalledWith({ to: '/app/agents', search: { sessionId: 'conv' } })
+  expect(cacheService.getCasual('navigation.conversation.locate.task-tab')).toEqual({
+    conversationId: 'conv',
+    messageId: 'msg'
+  })
+  expectNoNewTab()
   queryData.set('/agent-task-runs/:runId/process', {
     steps: [{ kind: 'tool', name: 'web_search', input: '{"query":"AI news"}', failed: false }],
     clearsAt: null
@@ -143,6 +154,60 @@ it('opens a report at its message and a failed run at its retained process', asy
     '/agent-task-runs/:runId/process',
     expect.objectContaining({ params: { runId: 'failed' }, enabled: true })
   )
+})
+
+function expectNoNewTab() {
+  expect(state.openTab).not.toHaveBeenCalled()
+  expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('navigation.focus_or_open_conversation', expect.anything())
+}
+
+async function clickRecentRun(reportMessageId: string | null) {
+  const user = userEvent.setup()
+  state.search = {}
+  queryData.set('/agent-task-runs', {
+    items: [run({ id: 'reported', report: 'relayed', reportSessionId: 'conv', reportMessageId })],
+    total: 1,
+    page: 1
+  })
+  render(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+  await user.click(
+    screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) })
+  )
+}
+
+it('opens a recent run without a report message in place without requesting a scroll', async () => {
+  await clickRecentRun(null)
+  expect(state.navigate).toHaveBeenCalledWith({ to: '/app/agents', search: { sessionId: 'conv' } })
+  expect(cacheService.getCasual('navigation.conversation.locate.task-tab')).toBeUndefined()
+  expectNoNewTab()
+})
+
+it('locates the report in an existing conversation tab even from a pinned task tab', async () => {
+  state.tabs[0].isPinned = true
+  state.tabs.push({ id: 'agent-tab', type: 'route', url: '/app/agents?sessionId=conv', title: 'Inbox check' })
+  await clickRecentRun('msg')
+  expect(state.setActiveTab).toHaveBeenCalledWith('agent-tab')
+  expect(cacheService.getCasual('navigation.conversation.locate.agent-tab')).toEqual({
+    conversationId: 'conv',
+    messageId: 'msg'
+  })
+  expect(state.navigate).not.toHaveBeenCalled()
+  expectNoNewTab()
+})
+
+it('preserves a pinned task tab when the conversation is not open', async () => {
+  state.tabs[0].isPinned = true
+  await clickRecentRun('msg')
+  expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.focus_or_open_conversation', {
+    target: { conversationType: 'agent', conversationId: 'conv' },
+    title: 'Inbox check',
+    messageId: 'msg'
+  })
+  expect(state.navigate).not.toHaveBeenCalled()
 })
 
 // Catches the dialog keeping the clicked copy: a run that fails while open never shows its error or stops polling.

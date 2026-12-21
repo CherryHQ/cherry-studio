@@ -278,7 +278,7 @@ export function gatewayPromptOptions(
     ...(request.adapterOptions.captureReplay && { replayProviderState: true }),
     ...(request.internal && request.agentSessionId && { repairRejectedRequest: true }),
     ...(usageContext ? { usageContext } : {}),
-    ...(request.agentSessionId ? { tokenUsageSource: 'agent' as const } : {}),
+    ...(request.agentSessionId ? { conversationId: request.agentSessionId, tokenUsageSource: 'agent' as const } : {}),
     idleTimeoutMs,
     maxRetries: 0 as const
   }

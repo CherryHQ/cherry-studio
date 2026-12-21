@@ -23,7 +23,7 @@ import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
 import { cn } from '@renderer/utils/style'
 
-import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
+import { BackupIntervalRow, BackupRetentionRow, BackupSyncStartRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsFirstGroupClassName,
   dataSettingsActionsClassName,
@@ -40,6 +40,7 @@ const LocalBackupSettings: React.FC = () => {
   const [localBackupMaxBackups, setLocalBackupMaxBackups] = usePreference('data.backup.local.max_backups')
   const [localBackupSkipBackupFile, setLocalBackupSkipBackupFile] = usePreference('data.backup.local.skip_backup_file')
   const [localBackupSyncInterval, setLocalBackupSyncInterval] = usePreference('data.backup.local.sync_interval')
+  const [localBackupSyncStart, setLocalBackupSyncStart] = usePreference('data.backup.local.sync_start')
 
   const [resolvedLocalBackupDir, setResolvedLocalBackupDir] = useState<string | undefined>(undefined)
   const [localBackupDirDraft, setLocalBackupDirDraft] = useState(localBackupDir)
@@ -240,6 +241,12 @@ const LocalBackupSettings: React.FC = () => {
           value={localBackupSyncInterval}
           onChange={onSyncIntervalChange}
           disabled={!localBackupDir}
+        />
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <BackupSyncStartRow
+          value={localBackupSyncStart}
+          onChange={(value) => void setLocalBackupSyncStart(value)}
+          disabled={!localBackupDir || localBackupSyncInterval === 0}
         />
         <SettingDivider className={settingsFlatDividerClassName} />
         <BackupRetentionRow

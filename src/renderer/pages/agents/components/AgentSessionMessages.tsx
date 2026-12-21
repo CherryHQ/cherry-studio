@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo } from 'react'
 
+import { BackgroundShellProvider } from '@renderer/components/chat/messages/blocks/BackgroundShellContext'
 import MessageList from '@renderer/components/chat/messages/MessageList'
 import { MessageListProvider } from '@renderer/components/chat/messages/MessageListProvider'
 import { AskUserQuestionOptimisticInputProvider } from '@renderer/components/chat/messages/tools/agent/AskUserQuestionOptimisticContext'
@@ -247,7 +248,13 @@ const AgentSessionMessages = ({
     <AskUserQuestionOptimisticInputProvider value={optimisticAskUserQuestionInputsByToolCallId}>
       <ProjectionReaderProvider reader={partReader}>
         <MessageListProvider value={messageList} taskRows={partsByMessageId} taskTarget={target}>
-          <MessageList enableSearch showAiDisclaimer />
+          <BackgroundShellProvider
+            sessionId={sessionId}
+            messageIds={messageIds}
+            rows={partsByMessageId}
+            target={target}>
+            <MessageList enableSearch showAiDisclaimer />
+          </BackgroundShellProvider>
         </MessageListProvider>
       </ProjectionReaderProvider>
     </AskUserQuestionOptimisticInputProvider>

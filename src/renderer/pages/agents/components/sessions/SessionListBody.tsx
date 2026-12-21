@@ -1,31 +1,42 @@
 import { type RefObject, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { AgentSessionSidebarBadgeSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button } from '@cherrystudio/ui'
 import type { SessionCustomGroupTarget } from '@renderer/components/chat/actions/sessionItemActions'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { useConversationListShortcuts } from '@renderer/components/chat/resourceList/useConversationListShortcuts'
 import { useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
+import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
 import {
   type AgentSessionDisplayMode,
   isSystemWorkspaceSession,
   type SessionListItem
 } from '@renderer/utils/chat/sessionListHelpers'
+import { type EffectiveSessionShow, resolveSessionDisplayModelLabel } from '@renderer/utils/chat/sessionShowHelpers'
 import { formatErrorMessage } from '@renderer/utils/error'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
+import type { AssistantIconType, TopicTabPosition } from '@shared/data/preference/preferenceTypes'
+import type { ConversationListSortBy } from '@shared/data/types/conversationList'
 
 import SessionItem, { type SessionItemMenuActions } from './SessionItem'
 
 interface SessionListBodyProps {
   activeSessionId: string | null
+  agentById?: ReadonlyMap<string, AgentEntity>
+  agentIconType?: AssistantIconType
   channelTypeMap: Record<string, string>
   customGroupTargets?: readonly SessionCustomGroupTarget[]
+  defaultModelId?: string | null
   displayMode: AgentSessionDisplayMode
+  effectiveShow?: EffectiveSessionShow
+  enabledSidebarBadgeEntries?: readonly RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[]
   error?: unknown
   isDraggable: boolean
   isValidating: boolean
   listRef: RefObject<HTMLDivElement | null>
+  modelNameById?: ReadonlyMap<string, string>
   onCreateCustomGroup?: (session: AgentSessionEntity) => void
   onMoveToCustomGroup?: (session: AgentSessionEntity, groupId: string | null) => void | Promise<void>
   onDeleteSession: (id: string) => Promise<void>
@@ -37,23 +48,31 @@ interface SessionListBodyProps {
   onOpenRenameDialog: (session: AgentSessionEntity) => void
   onRetry: () => Promise<unknown>
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
+  onToggleDone?: (session: AgentSessionEntity, completed: boolean) => void | Promise<void>
   onTogglePin: (id: string) => void | Promise<unknown>
   onToggleSidebar: (session: AgentSessionEntity) => void
   panePosition?: TopicTabPosition
   sidebarSessionFavoriteIdSet: ReadonlySet<string>
   sessionMenuActions: SessionItemMenuActions
   setActiveSessionId: (id: string | null) => void
+  sortBy?: ConversationListSortBy
 }
 
 export function SessionListBody({
   activeSessionId,
+  agentById,
+  agentIconType,
   channelTypeMap,
   customGroupTargets,
+  defaultModelId,
   displayMode,
+  effectiveShow,
+  enabledSidebarBadgeEntries,
   error,
   isDraggable,
   isValidating,
   listRef,
+  modelNameById,
   onCreateCustomGroup,
   onMoveToCustomGroup,
   onDeleteSession,
@@ -65,59 +84,89 @@ export function SessionListBody({
   onOpenRenameDialog,
   onRetry,
   onSetPanePosition,
+  onToggleDone,
   onTogglePin,
   onToggleSidebar,
   panePosition,
   sidebarSessionFavoriteIdSet,
   sessionMenuActions,
-  setActiveSessionId
+  setActiveSessionId,
+  sortBy
 }: SessionListBodyProps) {
   const { t } = useTranslation()
 
   const openSession = useCallback((session: SessionListItem) => setActiveSessionId(session.id), [setActiveSessionId])
   const shortcutHints = useConversationListShortcuts(openSession)
   const taskConversations = useTaskConversations()
+  const showAgentAvatar = effectiveShow ? effectiveShow.agentAvatar : displayMode !== 'agent'
+  const showTime = effectiveShow?.time ?? false
+  const showProject = effectiveShow?.project ?? false
+  const showModel = effectiveShow?.model ?? false
 
   const renderItem = useCallback(
-    (session: SessionListItem) => (
-      <SessionItem
-        key={session.id}
-        session={session}
-        shortcutHint={shortcutHints.get(session.id)}
-        active={session.id === activeSessionId}
-        channelType={channelTypeMap[session.id]}
-        customGroupTargets={customGroupTargets}
-        pinned={session.pinned}
-        reserveLeadingIconSlot={
-          !session.pinned &&
-          !session.groupId &&
-          (displayMode === 'agent' || (displayMode === 'workdir' && !isSystemWorkspaceSession(session)))
-        }
-        onCreateCustomGroup={onCreateCustomGroup}
-        onMoveToCustomGroup={onMoveToCustomGroup}
-        onTogglePin={onTogglePin}
-        onToggleSidebar={onToggleSidebar}
-        onDelete={onDeleteSession}
-        onDeletePermanently={onDeletePermanently}
-        permanentDeleteShortcut={permanentDeleteShortcut}
-        isDeleting={deletingSessionId === session.id}
-        onOpenInNewTab={onOpenInNewTab}
-        onOpenInNewWindow={onOpenInNewWindow}
-        onOpenRenameDialog={onOpenRenameDialog}
-        onSetPanePosition={onSetPanePosition}
-        panePosition={panePosition}
-        sidebarPinned={sidebarSessionFavoriteIdSet.has(session.id)}
-        onPress={setActiveSessionId}
-        sessionMenuActions={sessionMenuActions}
-        taskConversations={taskConversations.get(session.id)}
-      />
-    ),
+    (session: SessionListItem) => {
+      const agent = session.agentId ? agentById?.get(session.agentId) : undefined
+      const modelLabel = showModel
+        ? resolveSessionDisplayModelLabel(session, agent, modelNameById, defaultModelId)
+        : null
+      const timeValue = showTime ? (sortBy === 'createdAt' ? session.createdAt : session.lastActivityAt) : undefined
+
+      return (
+        <SessionItem
+          key={session.id}
+          session={session}
+          agent={showAgentAvatar ? agent : undefined}
+          agentIconType={showAgentAvatar ? agentIconType : undefined}
+          defaultModelId={showAgentAvatar ? defaultModelId : undefined}
+          showAgentAvatar={showAgentAvatar}
+          showProject={showProject}
+          showTime={showTime}
+          showModel={showModel}
+          modelLabel={modelLabel}
+          timeValue={timeValue}
+          sidebarBadgeEntries={enabledSidebarBadgeEntries}
+          shortcutHint={shortcutHints.get(session.id)}
+          active={session.id === activeSessionId}
+          channelType={channelTypeMap[session.id]}
+          customGroupTargets={customGroupTargets}
+          pinned={session.pinned}
+          reserveLeadingIconSlot={
+            !session.pinned &&
+            !session.groupId &&
+            (displayMode === 'agent' || (displayMode === 'workdir' && !isSystemWorkspaceSession(session)))
+          }
+          onCreateCustomGroup={onCreateCustomGroup}
+          onMoveToCustomGroup={onMoveToCustomGroup}
+          onToggleDone={onToggleDone}
+          onTogglePin={onTogglePin}
+          onToggleSidebar={onToggleSidebar}
+          onDelete={onDeleteSession}
+          onDeletePermanently={onDeletePermanently}
+          permanentDeleteShortcut={permanentDeleteShortcut}
+          isDeleting={deletingSessionId === session.id}
+          onOpenInNewTab={onOpenInNewTab}
+          onOpenInNewWindow={onOpenInNewWindow}
+          onOpenRenameDialog={onOpenRenameDialog}
+          onSetPanePosition={onSetPanePosition}
+          panePosition={panePosition}
+          sidebarPinned={sidebarSessionFavoriteIdSet.has(session.id)}
+          onPress={setActiveSessionId}
+          sessionMenuActions={sessionMenuActions}
+          taskConversations={taskConversations.get(session.id)}
+        />
+      )
+    },
     [
       activeSessionId,
+      agentById,
+      agentIconType,
       channelTypeMap,
       customGroupTargets,
+      defaultModelId,
       deletingSessionId,
       displayMode,
+      enabledSidebarBadgeEntries,
+      modelNameById,
       onCreateCustomGroup,
       onDeletePermanently,
       onDeleteSession,
@@ -127,13 +176,19 @@ export function SessionListBody({
       onOpenInNewWindow,
       onOpenRenameDialog,
       onSetPanePosition,
+      onToggleDone,
       onTogglePin,
       onToggleSidebar,
       panePosition,
+      showAgentAvatar,
+      showModel,
+      showProject,
+      showTime,
       sidebarSessionFavoriteIdSet,
       sessionMenuActions,
       setActiveSessionId,
       shortcutHints,
+      sortBy,
       taskConversations
     ]
   )
