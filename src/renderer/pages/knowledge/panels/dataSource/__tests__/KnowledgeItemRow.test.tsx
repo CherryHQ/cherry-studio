@@ -7,10 +7,12 @@ import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import csCz from '@renderer/i18n/locales/cs-cz.json'
+import deDe from '@renderer/i18n/locales/de-de.json'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import ptPt from '@renderer/i18n/locales/pt-pt.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
+import { formatRelativeTime } from '@renderer/utils/time'
 import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 
 import KnowledgeItemRow from '../KnowledgeItemRow'
@@ -28,7 +30,7 @@ vi.mock('@renderer/data/hooks/useCache', () => ({
 }))
 
 vi.mock('@renderer/utils/time', () => ({
-  formatRelativeTime: () => '刚刚'
+  formatRelativeTime: vi.fn(() => '刚刚')
 }))
 
 vi.mock('@renderer/utils/error', () => ({
@@ -340,6 +342,33 @@ describe('KnowledgeItemRow', () => {
     render(<KnowledgeItemRow item={createFileItem({ id: 'file-1', status: 'completed' })} {...defaultHandlers} />)
 
     expect(screen.getByText('就绪')).toBeInTheDocument()
+  })
+
+  it.each(['Notizen', 'vor 2 Minuten'])('reveals the full localized value %s on hover', async (value) => {
+    const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+      'react-i18next'
+    )
+    const { formatRelativeTime: formatRealRelativeTime } = await vi.importActual<{
+      formatRelativeTime: typeof formatRelativeTime
+    }>('@renderer/utils/time')
+    const i18n = createInstance()
+    await i18n.init({ lng: 'de-DE', keySeparator: false, resources: { 'de-DE': { translation: deDe } } })
+
+    const item = { ...createNoteItem({ id: 'note-1' }), updatedAt: '2026-12-21T08:00:00Z' }
+    const now = Date.parse('2026-12-21T08:02:00Z')
+    vi.mocked(useTranslation).withImplementation(
+      () => useRealTranslation(undefined, { i18n }),
+      () => {
+        vi.mocked(formatRelativeTime).withImplementation(
+          (updatedAt, language) => formatRealRelativeTime(updatedAt, language, now),
+          () => render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
+        )
+      }
+    )
+
+    await userEvent.setup().hover(screen.getByRole('gridcell', { name: value }))
+
+    expect((await screen.findByRole('tooltip')).textContent).toBe(value)
   })
 
   it('shows the failure reason in the name cell before hover or focus', () => {

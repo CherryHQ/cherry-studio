@@ -286,9 +286,11 @@ const KnowledgeItemRow = ({
             ) : null}
           </div>
         </div>
-        <div role="gridcell" className="truncate text-xs text-muted-foreground">
-          {typeLabel}
-        </div>
+        <NormalTooltip content={typeLabel}>
+          <div role="gridcell" className="truncate text-xs text-muted-foreground">
+            {typeLabel}
+          </div>
+        </NormalTooltip>
         <div role="gridcell">
           <Status
             itemId={item.id}
@@ -307,9 +309,11 @@ const KnowledgeItemRow = ({
             }
           />
         </div>
-        <div role="gridcell" className="truncate text-xs text-foreground-tertiary">
-          {updatedAt}
-        </div>
+        <NormalTooltip content={updatedAt}>
+          <div role="gridcell" className="truncate text-xs text-foreground-tertiary">
+            {updatedAt}
+          </div>
+        </NormalTooltip>
         <div role="gridcell" className="flex items-center justify-center" onClick={(event) => event.stopPropagation()}>
           <KnowledgeRowActionsMenu resourceId={item.id} items={contextMenuItems} />
         </div>
