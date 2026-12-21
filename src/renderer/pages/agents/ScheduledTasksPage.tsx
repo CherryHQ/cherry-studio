@@ -1,6 +1,16 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { History, Plus } from 'lucide-react'
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  type MouseEventHandler,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -111,6 +121,24 @@ export default function ScheduledTasksPage() {
   const [conversation, setConversation] = useState<{ sessionId: string; title: string; messageId?: string } | null>(
     null
   )
+  const listContainerRef = useRef<HTMLDivElement>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+  const restoreFocusOnCloseRef = useRef(false)
+  useLayoutEffect(() => {
+    if (conversation) return
+    const target = returnFocusRef.current
+    const shouldRestore = restoreFocusOnCloseRef.current
+    returnFocusRef.current = null
+    restoreFocusOnCloseRef.current = false
+    if (
+      shouldRestore &&
+      target?.isConnected &&
+      listContainerRef.current?.contains(target) &&
+      !target.matches(':disabled')
+    ) {
+      target.focus({ preventScroll: true })
+    }
+  }, [conversation])
   useMarkConversationRead('agent', isActiveTab ? conversation?.sessionId : undefined)
   // A task notification can change the route while its conversation is open.
   useEffect(() => setConversation(null), [taskId, runId])
@@ -140,8 +168,17 @@ export default function ScheduledTasksPage() {
     setConversation(null)
     void navigate({ to: '/app/scheduled-tasks', search: { taskId: id }, replace: true })
   }
-  const openConversation = (sessionId: string, title: string, messageId?: string | null) =>
+  const openConversation = (sessionId: string, title: string, messageId?: string | null) => {
+    const opener = document.activeElement
+    returnFocusRef.current = opener instanceof HTMLElement && listContainerRef.current?.contains(opener) ? opener : null
+    restoreFocusOnCloseRef.current = false
     setConversation({ sessionId, title, messageId: messageId ?? undefined })
+  }
+  const closeConversation: MouseEventHandler<HTMLButtonElement> = (event) => {
+    // Keyboard activation has no click count. Avoid showing a focus ring after pointer clicks.
+    restoreFocusOnCloseRef.current = event.detail === 0
+    setConversation(null)
+  }
   const viewConversation = (run: AgentTaskRunListItem, conversationId: string) =>
     openConversation(conversationId, run.taskName, conversationId === run.reportSessionId ? run.reportMessageId : null)
   const handleTaskDeleted = async (id: string) => {
@@ -295,7 +332,7 @@ export default function ScheduledTasksPage() {
           conversation ? (
             <div className={toolbarClass}>
               {toggle}
-              <ConversationBackButton onClick={() => setConversation(null)} />
+              <ConversationBackButton onClick={closeConversation} />
               <h1 className="min-w-0 truncate text-sm font-medium">{conversation.title}</h1>
               <span className="text-muted-foreground">/</span>
               <span className="text-sm text-muted-foreground">{t('agent.tasks.runMode.conversation.label')}</span>
@@ -307,7 +344,7 @@ export default function ScheduledTasksPage() {
         center={
           <>
             {/* Keep the list mounted so Back preserves the loaded pages and scroll position. */}
-            <div className="h-full min-h-0" hidden={!!conversation}>
+            <div ref={listContainerRef} className="h-full min-h-0" hidden={!!conversation}>
               {center}
             </div>
             {conversation && (
