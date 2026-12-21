@@ -263,13 +263,11 @@ describe('KnowledgeItemRow', () => {
       const realTime = await vi.importActual<{ formatRelativeTime: typeof formatRelativeTime }>('@renderer/utils/time')
       vi.mocked(formatRelativeTime).mockImplementation(realTime.formatRelativeTime)
 
-      using client = vi.spyOn(Element.prototype, 'clientWidth', 'get')
-      using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
-      client.mockImplementation(function (this: Element) {
-        return this.textContent === type ? 41 : 62
-      })
-      scroll.mockImplementation(function (this: Element) {
-        return this.textContent === type ? 43 : 75
+      using rect = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+      rect.mockImplementation(function (this: Element) {
+        const isCell = this.getAttribute('role') === 'gridcell'
+        const width = this.textContent === type ? (isCell ? 41 : 43) : isCell ? 62 : 75
+        return new DOMRect(0, 0, width, 16)
       })
 
       const user = userEvent.setup()
@@ -294,7 +292,7 @@ describe('KnowledgeItemRow', () => {
     }
   )
 
-  it('keeps fitting cells silent and reveals even one pixel of overflow after resize', async () => {
+  it.each([89.613, 90.5])('keeps fitting cells silent and reveals overflow after resize to %s px', async (width) => {
     const observers = new Map<Element, () => void>()
     using observer = vi.spyOn(window, 'ResizeObserver')
     observer.mockImplementation(
@@ -311,8 +309,14 @@ describe('KnowledgeItemRow', () => {
     )
     using client = vi.spyOn(Element.prototype, 'clientWidth', 'get')
     using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
-    client.mockReturnValue(64)
-    scroll.mockReturnValue(64)
+    using rect = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+    const textWidth = 90.613
+    let cellWidth = textWidth
+    client.mockReturnValue(91)
+    scroll.mockReturnValue(91)
+    rect.mockImplementation(function (this: Element) {
+      return new DOMRect(0, 0, this.getAttribute('role') === 'gridcell' ? cellWidth : textWidth, 16)
+    })
     const user = userEvent.setup()
     render(<KnowledgeItemRow {...defaultHandlers} item={createNoteItem({ id: 'note' })} />)
 
@@ -324,10 +328,46 @@ describe('KnowledgeItemRow', () => {
       await user.unhover(cell)
     }
 
-    client.mockReturnValue(63)
+    await user.tab()
+    expect(screen.getByRole('row')).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('checkbox')).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: '更多' })).toHaveFocus()
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    cellWidth = width
+    client.mockReturnValue(Math.round(width))
     act(() => observers.forEach((resize) => resize()))
     await user.hover(screen.getByRole('gridcell', { name: '笔记' }))
     expect(await screen.findByRole('tooltip')).toHaveTextContent('笔记')
+  })
+
+  it('reveals the truncated type and update time on keyboard focus', async () => {
+    using rect = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+    rect.mockImplementation(function (this: Element) {
+      return new DOMRect(0, 0, this.getAttribute('role') === 'gridcell' ? 64 : 75, 16)
+    })
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    render(<KnowledgeItemRow {...defaultHandlers} item={createUrlItem({ id: 'url' })} onClick={onClick} />)
+
+    await user.tab()
+    expect(screen.getByRole('row')).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(onClick).toHaveBeenCalledTimes(1)
+    await user.tab()
+    expect(screen.getByRole('checkbox')).toHaveFocus()
+    for (const value of ['链接', '刚刚']) {
+      await user.tab()
+      expect(screen.getByRole('gridcell', { name: value })).toHaveFocus()
+      await waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent(value))
+      await user.keyboard('{Enter}')
+    }
+    expect(onClick).toHaveBeenCalledTimes(1)
+    await user.tab()
+    expect(screen.getByRole('button', { name: '更多' })).toHaveFocus()
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
   })
 
   it('renders the file title from the knowledge item path', () => {
