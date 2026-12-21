@@ -18,7 +18,7 @@ import { isSerializedAiSdkApiCallError, isSerializedAiSdkRetryError } from '@ren
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
 import { CliConfigError } from '@shared/cliConfig'
 import { aiErrorDetail, aiStreamAdmissionReason, isAgentSessionArchiveBusyError } from '@shared/ipc/errors/ai'
-import { getToolArgumentParseDiagnostic } from '@shared/utils/errorCategory'
+import { extractHttpStatus, getToolArgumentParseDiagnostic } from '@shared/utils/errorCategory'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 import { safeSerialize } from '@shared/utils/serialize'
 
@@ -54,7 +54,11 @@ export function formatErrorMessageWithPrefix(error: unknown, prefix: string): st
   const actionableMessage = getActionableAiErrorMessage(error)
   if (actionableMessage) return actionableMessage
   const msg = getErrorMessage(error)
-  return `${prefix}: ${msg}`
+  const normalizedPrefix = prefix
+    .trimEnd()
+    .replace(/(?<!\.)\.$/, '')
+    .replace(/。$/, '')
+  return `${normalizedPrefix}: ${msg}`
 }
 
 function getActionableAiErrorMessage(error: unknown): string | undefined {
@@ -209,7 +213,7 @@ export const serializeError = (error: AiSdkErrorUnion): SerializedError => {
   if ('availableTools' in error) serializedError.availableTools = error.availableTools ?? null
   if ('reason' in error) serializedError.reason = error.reason
   if ('lastError' in error) serializedError.lastError = serializeNestedProviderError(error.lastError)
-  if ('errors' in error) serializedError.errors = error.errors.map(serializeNestedProviderError)
+  if ('errors' in error) serializedError.errors = error.errors.map((nested) => serializeNestedProviderError(nested))
   if ('originalError' in error)
     serializedError.originalError = InvalidToolInputError.isInstance(error.originalError)
       ? serializeInvalidToolInputError(error.originalError)
@@ -351,9 +355,15 @@ export function providerErrorText(error: SerializedError | undefined): string {
   if (!error) return ''
   if (error.errorSource === 'local') return getSafeLocalErrorMessage(error.message)
   const payload = getSafeProviderErrorMessage({ responseBody: error.responseBody, data: error.data })
-  const toolDiagnostic = getSafeLocalErrorMessage(getToolArgumentParseDiagnostic(error.message ?? ''))
+  const message = error.message ?? ''
+  const diagnostic = getToolArgumentParseDiagnostic(message)
+  const prefix = diagnostic ? message.slice(0, message.indexOf(diagnostic)) : message
+  const httpPayload = extractHttpStatus(prefix) !== undefined ? getSafeProviderErrorMessage({ message }) : ''
+  const toolDiagnostic = diagnostic
+    ? `${getSafeLocalErrorMessage(diagnostic.replace(/: JSON parsing failed$/i, ''))}: JSON parsing failed`
+    : ''
   return (
-    payload || retryProviderText(error) || toolDiagnostic || getSafeProviderErrorMessage({ message: error.message })
+    payload || retryProviderText(error) || httpPayload || toolDiagnostic || getSafeProviderErrorMessage({ message })
   )
 }
 

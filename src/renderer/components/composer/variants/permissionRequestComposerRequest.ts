@@ -1,17 +1,11 @@
 import { isToolUIPart } from 'ai'
 
-import {
-  getCanonicalToolDisplayTitle,
-  type CanonicalToolCall,
-  type ToolApprovalOption
-} from '@cherrystudio/agent-runtime/tools'
-import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
+import { getCanonicalToolDisplayTitle, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
+import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
+import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
+import { isAskUserQuestionToolName } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { getPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
-import {
-  APPROVAL_REQUESTED,
-  buildToolResponseFromPart,
-  type ToolResponseLike
-} from '@renderer/components/chat/messages/tools/toolResponse'
+import { APPROVAL_REQUESTED } from '@renderer/components/chat/messages/tools/toolResponse'
 import type { MessageToolApprovalMatch } from '@renderer/components/chat/messages/types'
 import { messagePartEntries, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -22,8 +16,7 @@ export type PermissionRequestComposerRequest = {
   toolCallId: string
   approvalId: string
   title: string
-  toolResponse: ToolResponseLike
-  canonicalTool?: CanonicalToolCall
+  toolCall: ToolCallView
   approvalOptions?: ToolApprovalOption[]
   match: MessageToolApprovalMatch
   commandPolicy?: CommandApprovalDetails
@@ -53,8 +46,8 @@ function getToolName(part: PermissionToolPart): string {
   return ''
 }
 
-function getToolDisplayName(toolResponse: ToolResponseLike): string {
-  return toolResponse.tool.name
+function getToolDisplayName(toolCall: ToolCallView): string {
+  return toolCall.identity.displayName
 }
 
 function getStringField(value: unknown, fields: string[]): string | undefined {
@@ -162,24 +155,21 @@ export function findNextPendingPermissionRequest(
           : undefined
       const hasExplicitPermissionOptions =
         Array.isArray(cherryMeta?.approval?.options) && cherryMeta.approval.options.length > 0
-      if (!approvalId || (toolName === AgentToolsType.AskUserQuestion && !hasExplicitPermissionOptions)) continue
-      const toolResponse = buildToolResponseFromPart(part)
-      if (!toolResponse) continue
+      if (!approvalId || (isAskUserQuestionToolName(toolName) && !hasExplicitPermissionOptions)) continue
+      const toolCall = projectToolCall(part)
+      if (!toolCall) continue
 
       const parentToolCallId = getPartParentToolCallId(part)
-      const canonicalTitle = toolResponse.canonicalTool
-        ? getCanonicalToolDisplayTitle(toolResponse.canonicalTool)
-        : undefined
+      const canonicalTitle = toolCall.canonical ? getCanonicalToolDisplayTitle(toolCall.canonical) : undefined
       return {
         ...(parentToolCallId && { source: permissionSource(sourcePartsByMessageId, parentToolCallId) }),
         commandPolicy: getCommandPolicy(toolPart),
         messageId,
         toolCallId: toolPart.toolCallId,
         approvalId,
-        title: canonicalTitle ?? getPermissionTitle(toolPart, getToolDisplayName(toolResponse)),
-        toolResponse,
-        ...(toolResponse.canonicalTool && { canonicalTool: toolResponse.canonicalTool }),
-        ...(toolResponse.approvalPrompt?.options && { approvalOptions: toolResponse.approvalPrompt.options }),
+        title: canonicalTitle ?? getPermissionTitle(toolPart, getToolDisplayName(toolCall)),
+        toolCall,
+        ...(toolCall.approvalPrompt?.options && { approvalOptions: toolCall.approvalPrompt.options }),
         match: {
           part,
           state: toolPart.state ?? '',

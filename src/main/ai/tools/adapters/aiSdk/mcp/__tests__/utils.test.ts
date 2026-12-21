@@ -118,4 +118,38 @@ describe('MCP tool-result delivery', () => {
     expect(summary).toContain('Result description')
     expect(summary).toContain('Readable source')
   })
+
+  it('formats persisted media_ref and resource.blobRef blocks cleanly for summaries and model read-back', () => {
+    const content = [
+      { type: 'image_ref', fileEntryId: 'f1', mimeType: 'image/png', bytes: 10 },
+      { type: 'audio_ref', fileEntryId: 'f2', mimeType: 'audio/wav', bytes: 20 },
+      { type: 'video_ref', fileEntryId: 'f3', mimeType: 'video/mp4', bytes: 30 },
+      {
+        type: 'resource',
+        resource: {
+          uri: 'file://report.pdf',
+          mimeType: 'application/pdf',
+          blobRef: { fileEntryId: 'f4', mimeType: 'application/pdf', bytes: 40 }
+        }
+      }
+    ]
+    const result = { content } as unknown as CallToolResult
+    expect(mcpResultToTextSummary(result)).toBe(
+      [
+        '[Image: image/png — the model cannot see this content]',
+        '[Audio: audio/wav — the model cannot see this content]',
+        '[Video: video/mp4 — the model cannot see this content]',
+        '[Resource: application/pdf, uri=file://report.pdf — the model cannot see this content]'
+      ].join('\n')
+    )
+    expect(mcpResultToModelOutput(result, 'srv-1')).toEqual({
+      type: 'text',
+      value: [
+        '[Image: image/png — the model cannot see this content]',
+        '[Audio: audio/wav — the model cannot see this content]',
+        '[Video: video/mp4 — the model cannot see this content]',
+        'Resource "file://report.pdf" (application/pdf): read with mcp_resource_read using {"serverId":"srv-1","uri":"file://report.pdf"}.'
+      ].join('\n')
+    })
+  })
 })

@@ -192,8 +192,16 @@ export default defineCreator({
       id: 'gpt-6.3-astra',
       name: 'GPT-6.3 Astra',
       family: 'gpt',
-      capabilities: ['reasoning', 'function-call', 'image-recognition', 'structured-output', 'file-search'],
-      inputModalities: ['text', 'image'],
+      capabilities: [
+        'reasoning',
+        'function-call',
+        'image-recognition',
+        'audio-recognition',
+        'video-recognition',
+        'structured-output',
+        'file-search'
+      ],
+      inputModalities: ['text', 'image', 'audio', 'video'],
       outputModalities: ['text'],
       endpointTypes: ['openai-responses'],
       contextWindow: 1050000,

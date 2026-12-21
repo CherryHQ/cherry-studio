@@ -84,24 +84,60 @@ describe('supportsMaskedEditing', () => {
     ).toBe(true)
   })
 
-  it('reads the image endpoint family before the chat default', () => {
-    expect(
-      supportsMaskedEditing(
-        'gemini-nano-banana-3',
-        provider({
-          defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
-          endpointConfigs: {
-            [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
-              baseUrl: 'https://us-central1-aiplatform.googleapis.com',
-              adapterFamily: 'google-vertex'
-            },
-            [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: {
-              baseUrl: 'https://us-central1-aiplatform.googleapis.com',
-              adapterFamily: 'openai'
-            }
-          }
-        })
-      )
-    ).toBe(true)
+  const modelId = 'gemini-nano-banana-3'
+  const vertex = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+  const generation = ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+  const edit = ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const vertexConfig = { baseUrl: 'https://us-central1-aiplatform.googleapis.com', adapterFamily: 'google-vertex' }
+  const relay = { baseUrl: 'https://relay.example.com/v1', adapterFamily: 'openai-compatible' }
+  const mixed = provider({
+    defaultChatEndpoint: vertex,
+    endpointConfigs: { [vertex]: vertexConfig, [generation]: relay, [chat]: relay }
   })
+
+  it.each([
+    { endpointTypes: [vertex], expected: false },
+    { endpointTypes: [generation], expected: true },
+    { endpointTypes: [chat], expected: true },
+    { endpointTypes: [vertex, generation], expected: false },
+    { endpointTypes: [generation, vertex], expected: true },
+    { endpointTypes: [], expected: false }
+  ])('uses the first model endpoint or the Vertex default for $endpointTypes', ({ endpointTypes, expected }) => {
+    expect(supportsMaskedEditing(modelId, mixed, { endpointTypes })).toBe(expected)
+  })
+
+  it('inherits Vertex when the model or its endpoints are omitted', () => {
+    expect(supportsMaskedEditing(modelId, mixed)).toBe(false)
+    expect(supportsMaskedEditing(modelId, mixed, {})).toBe(false)
+  })
+
+  it('allows a compatible edit endpoint without a generation slot under a Vertex default', () => {
+    const editProvider = provider({
+      defaultChatEndpoint: vertex,
+      endpointConfigs: { [vertex]: vertexConfig, [edit]: relay }
+    })
+    expect(supportsMaskedEditing(modelId, editProvider, { endpointTypes: [edit] })).toBe(true)
+    expect(supportsMaskedEditing(modelId, editProvider, { endpointTypes: [vertex] })).toBe(false)
+  })
+
+  it('honors an explicit Vertex selection over a compatible default', () => {
+    const compatible = provider({
+      defaultChatEndpoint: chat,
+      endpointConfigs: { [vertex]: vertexConfig, [chat]: relay }
+    })
+    expect(supportsMaskedEditing(modelId, compatible)).toBe(true)
+    expect(supportsMaskedEditing(modelId, compatible, { endpointTypes: [vertex] })).toBe(false)
+  })
+
+  it.each([undefined, { baseUrl: relay.baseUrl }])(
+    'does not inherit Vertex when the selected generation config is %j',
+    (config) => {
+      const selected = provider({
+        defaultChatEndpoint: vertex,
+        endpointConfigs: { [vertex]: vertexConfig, [generation]: config }
+      })
+      expect(supportsMaskedEditing(modelId, selected, { endpointTypes: [generation] })).toBe(true)
+    }
+  )
 })

@@ -34,6 +34,7 @@ import type { FileAttachmentRef } from '@main/ai/messages/attachmentTypes'
 import type { NativeFileSupport } from '@main/ai/runtime/aiSdk'
 import { surrogateSafeEnd } from '@main/ai/utils/textPaging'
 import { READ_FILE_PAGE_SIZE } from '@shared/ai/builtinTools'
+import { openAIResponsesAudioRejection } from '@shared/ai/nativeAudio'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { FILE_TYPE, type FileType } from '@shared/types/file'
@@ -210,6 +211,13 @@ function rejectedMediaKind(mediaType: string, ns: NativeFileSupport): 'image' | 
   return undefined
 }
 
+function audioOmission(part: FileUIPart, support: NativeFileSupport): { type: 'text'; text: string } | undefined {
+  if (support.audioInputPolicy !== 'openai-responses' || !part.mediaType.startsWith('audio/')) return
+  const reason = openAIResponsesAudioRejection(part.mediaType, part.url.startsWith('data:') ? part.url.length : 0)
+  if (reason) return { type: 'text', text: `[audio attachment "${part.filename ?? 'file'}" omitted: ${reason}]` }
+  return undefined
+}
+
 async function prepareChatMessage<T extends UIMessage>(
   message: T,
   ctx: PrepareChatContext,
@@ -222,7 +230,7 @@ async function prepareChatMessage<T extends UIMessage>(
   const inlineNative = async (part: FileUIPart): Promise<boolean> => {
     const inlined = await materializeNativeFilePart(part)
     if (!inlined) return false
-    kept.push(inlined)
+    kept.push(audioOmission(inlined, ctx.nativeSupport) ?? inlined)
     return true
   }
 
@@ -249,7 +257,7 @@ async function prepareChatMessage<T extends UIMessage>(
             text: `[${rejectedKind} attachment omitted: this model does not accept ${rejectedKind} input]`
           })
         } else {
-          kept.push(inlined)
+          kept.push(audioOmission(inlined, ctx.nativeSupport) ?? inlined)
         }
       }
       continue
