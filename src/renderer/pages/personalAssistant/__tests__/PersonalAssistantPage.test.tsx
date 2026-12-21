@@ -7,6 +7,7 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 
+import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
@@ -19,6 +20,7 @@ import type { PersonalAssistantApproval, PersonalAssistantApprovalPreview } from
 import type { PersonalAssistantComposerProps } from '../PersonalAssistantComposer'
 import PersonalAssistantPage from '../PersonalAssistantPage'
 
+vi.mock('virtua', () => import('./conversationVirtualizer'))
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
 const { openFilePreview } = vi.hoisted(() => ({ openFilePreview: vi.fn() }))
@@ -138,7 +140,9 @@ async function openPage({
   render(
     <I18nextProvider i18n={i18n}>
       <Wrapper>
-        <RouterProvider router={router} />
+        <CodeStyleProvider>
+          <RouterProvider router={router} />
+        </CodeStyleProvider>
       </Wrapper>
     </I18nextProvider>
   )
@@ -158,16 +162,17 @@ it('shows the missing parts of a joint request even after this worker completed'
 
 it('revises the chosen same-name item and can remove the selection to send independent work', async () => {
   const user = userEvent.setup()
-  const { send } = await openPage()
-  const cards = await screen.findAllByRole('article', { name: 'Weekly report' })
-  expect(cards).toHaveLength(2)
+  const { send } = await openPage({ work: [makeWork('first-12345678', 1), makeWork('second-12345678', 2)] })
+  expect(await screen.findByRole('article', { name: 'Weekly report #first-12345678' })).toBeVisible()
+  expect(screen.getAllByRole('article')).toHaveLength(2)
   expect(screen.getAllByRole('textbox')).toHaveLength(1)
-  const second = cards.find((card) => within(card).queryByText('Version 2'))!
+  const second = screen.getByRole('article', { name: 'Weekly report #second-12345678' })
+  expect(within(second).getByText('Version 2')).toBeVisible()
   await user.click(within(second).getByRole('button', { name: 'Continue Editing' }))
   await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Translate')
   await user.click(screen.getByRole('button', { name: 'Send' }))
   expect(send).toHaveBeenCalledWith('ai.personal_assistant.submit', {
-    workRef: 'second',
+    workRef: 'second-12345678',
     expectedRevision: 2,
     userMessageParts: [{ type: 'text', text: 'Translate' }]
   })
@@ -181,12 +186,9 @@ it('revises the chosen same-name item and can remove the selection to send indep
 it('does not silently retarget a selected version after another window publishes a revision', async () => {
   const user = userEvent.setup()
   const { send, conversation, reads } = await openPage()
-  const cards = await screen.findAllByRole('article', { name: 'Weekly report' })
-  await user.click(
-    within(cards.find((card) => within(card).queryByText('Version 1'))!).getByRole('button', {
-      name: 'Continue Editing'
-    })
-  )
+  const first = await screen.findByRole('article', { name: 'Weekly report #first' })
+  expect(within(first).getByText('Version 1')).toBeVisible()
+  await user.click(within(first).getByRole('button', { name: 'Continue Editing' }))
   reads['/pa/conversation'] = { ...conversation, work: [makeWork('first', 3)] }
   act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/pa/conversation' }]))
   expect(await screen.findByText(en['personal_assistant.work.changed'])).toBeInTheDocument()

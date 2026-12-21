@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, NormalTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import { trimTextBoundaryBlankLines } from '@renderer/components/composer/composerDraft'
 import ComposerSurface, { type ComposerSurfaceActions } from '@renderer/components/composer/ComposerSurface'
 import ConversationComposerSlot from '@renderer/components/composer/ConversationComposerSlot'
@@ -22,7 +23,6 @@ import {
   fileToComposerToken,
   getComposerTokenIds
 } from '@renderer/components/composer/variants/shared/composerTokens'
-import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { anyFileExt } from '@renderer/utils/file'
@@ -80,6 +80,8 @@ function PersonalAssistantComposerSurface({
   const { t } = useTranslation()
   const [enableSpellCheck] = usePreference('app.spell_check.enabled')
   const [fontSize] = usePreference('chat.message.font_size')
+  const [narrowMode] = usePreference('chat.narrow_mode')
+  const { railGutterPx, sidePaddingPx } = useChatLayoutMode()
   const [text, setText] = useState('')
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([])
   const workspaceScope = useRef({})
@@ -248,7 +250,9 @@ function PersonalAssistantComposerSurface({
       enableDragDrop={editable}
       enableSpellCheck={enableSpellCheck}
       fontSize={fontSize}
-      narrowMode={false}
+      narrowMode={narrowMode}
+      railGutterPx={railGutterPx}
+      sidePaddingPx={sidePaddingPx}
       focusOnTabActivation
       onFocusTargetChange={handleFocusTargetChange}
       onActionsChange={handleActionsChange}
@@ -290,10 +294,8 @@ function PersonalAssistantComposerSurface({
 
 export default function PersonalAssistantComposer(props: PersonalAssistantComposerProps) {
   return (
-    <QuickPanelProvider>
-      <ComposerToolProvider actions={TOOL_ACTIONS}>
-        <ConversationComposerSlot fallback={<PersonalAssistantComposerSurface {...props} />} />
-      </ComposerToolProvider>
-    </QuickPanelProvider>
+    <ComposerToolProvider actions={TOOL_ACTIONS}>
+      <ConversationComposerSlot fallback={<PersonalAssistantComposerSurface {...props} />} />
+    </ComposerToolProvider>
   )
 }

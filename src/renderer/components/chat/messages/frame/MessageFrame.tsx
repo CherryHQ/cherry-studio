@@ -22,6 +22,7 @@ import { MessagePartsScopeProvider, useMessageParts } from '../blocks/MessagePar
 import { getHoistedAttachments } from '../blocks/MessagePartsRenderer'
 import MessageTimelineMarker from '../blocks/MessageTimelineMarker'
 import { ScheduledRunReportCard } from '../blocks/ScheduledRunReportCard'
+import { MessageBody } from '../layout/shared'
 import { useScrollRuntimeNavigation } from '../list/ScrollOwnershipContext'
 import SiblingNavigator from '../list/SiblingNavigator'
 import {
@@ -272,12 +273,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           {messageBody}
         </ScrollArea>
       ) : (
-        <div
-          data-ui="part:message-content"
-          className={messageContentClassName}
-          style={{ ...messageContentStyle, overflowY: 'visible' }}>
-          {messageBody}
-        </div>
+        <MessageBody>{messageBody}</MessageBody>
       )}
       {isAssistantMessage ? (
         <>
@@ -386,8 +382,6 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
           onStartEditing={canStartEditing ? handleStartEditing : undefined}
           onSelectContext={onSelectContext}
-          messageFont={messageFont}
-          fontSize={fontSize}
           isEditing={isEditing}
         />
       ) : (
@@ -593,8 +587,6 @@ const UserBubbleMessage = ({
   messageContainerRef,
   onStartEditing,
   onSelectContext,
-  messageFont,
-  fontSize,
   isEditing
 }: {
   message: MessageListItem
@@ -604,8 +596,6 @@ const UserBubbleMessage = ({
   messageContainerRef: React.RefObject<HTMLDivElement>
   onStartEditing?: (messageId: string) => void
   onSelectContext?: (msgId: string) => void
-  messageFont: string
-  fontSize: number
   isEditing: boolean
 }) => {
   const messageParts = useMessageParts(message.id)
@@ -633,18 +623,11 @@ const UserBubbleMessage = ({
             ))}
           </div>
         )}
-        <div
-          data-ui="part:message-content"
-          className="message-content-container mt-0 max-w-full self-end rounded-[10px] bg-[var(--chat-user)] px-4 py-2.5 empty:hidden has-[.code-block]:w-full [&_.block-wrapper:last-child>*:last-child]:mb-0! [&_.markdown>p:last-child]:mb-0!"
-          style={{
-            fontFamily: messageFont === 'serif' ? 'var(--font-family-serif)' : 'var(--font-family)',
-            fontSize,
-            overflowY: 'visible'
-          }}>
+        <MessageBody bubble>
           <MessageErrorBoundary>
             <MessageContent message={message} hoistAttachments />
           </MessageErrorBoundary>
-        </div>
+        </MessageBody>
         <UserMessageNotice message={message} />
       </MessageUserLayout>
       {!isEditing && (

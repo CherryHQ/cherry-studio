@@ -6,6 +6,7 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
+import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
 import type { ProjectScope, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
@@ -22,6 +23,7 @@ import {
   missingFixture
 } from './personalAssistantTransport'
 
+vi.mock('virtua', () => import('./conversationVirtualizer'))
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
 vi.mock('@data/DataApiService', async (importActual) => {
@@ -143,7 +145,9 @@ async function openPage({ work = [] }: { work?: WorkCardData[] } = {}) {
   render(
     <I18nextProvider i18n={i18n}>
       <Wrapper>
-        <RouterProvider router={router} />
+        <CodeStyleProvider>
+          <RouterProvider router={router} />
+        </CodeStyleProvider>
       </Wrapper>
     </I18nextProvider>
   )
@@ -275,9 +279,9 @@ it('continues only the exact work reference after clearing or matching the expli
   const pa = await openPage({ work: [first, second, ordinary] })
   await pa.select('Reports · #12345678')
   await pa.type('Revise')
-  const cards = screen.getAllByRole('article', { name: 'Weekly report' })
-  const southCard = cards.find((card) => within(card).queryByText('Reports · #87654321'))!
-  await pa.user.click(within(southCard).getByRole('button', { name: 'Weekly report' }))
+  const southCard = screen.getByRole('article', { name: 'Weekly report #rk-south' })
+  expect(within(southCard).getByText('Reports · #87654321')).toBeVisible()
+  await pa.user.click(within(southCard).getByRole('button', { name: 'Weekly report #rk-south' }))
   const details = await screen.findByRole('dialog', { name: 'Weekly report' })
   expect(within(details).getByText('Reports · #87654321')).toBeVisible()
   await pa.user.click(within(details).getByRole('button', { name: 'Continue Editing' }))
@@ -296,7 +300,8 @@ it('continues only the exact work reference after clearing or matching the expli
   ])
 
   await pa.select('No project selected')
-  const ordinaryCard = cards.find((card) => within(card).queryByText('Ordinary workspace'))!
+  const ordinaryCard = screen.getByRole('article', { name: 'Weekly report #ordinary' })
+  expect(within(ordinaryCard).getByText('Ordinary workspace')).toBeVisible()
   await pa.user.click(within(ordinaryCard).getByRole('button', { name: 'Continue Editing' }))
   await pa.type('Continue ordinary work')
   await pa.send()

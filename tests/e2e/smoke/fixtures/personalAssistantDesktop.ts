@@ -51,7 +51,7 @@ const timeout = 45_000
 const surface = (page: Page) => uiLocator(page, 'personal-assistant.view').filter({ visible: true })
 const composer = (page: Page) => surface(page).getByRole('textbox', { name: 'Ask a question or give me a task' })
 const workCard = (view: Locator, ref: string) =>
-  view.getByRole('article', { name: title, exact: true }).and(view.locator(`[data-work-ref="${ref}"]`))
+  view.getByRole('article', { name: title }).and(view.locator(`[data-work-ref="${ref}"]`))
 const card = (page: Page, ref: string) => workCard(surface(page), ref)
 
 async function launch() {
@@ -584,10 +584,10 @@ async function checkResult(page: Page, ref: string, revision: number, id: string
   )
   expect(answers).toEqual([expect.objectContaining({ id, text: message, attachments: [artifact] })])
   await expect(card(page, ref).getByRole('button', { name: file.name, exact: true })).toHaveCount(0)
-  const delivery = surface(page)
-    .getByRole('log')
-    .locator(':scope > *')
-    .filter({ has: page.getByText(message, { exact: true }) })
+  const delivery = uiLocator(surface(page).getByRole('log'), 'chat.message').and(
+    page.locator(`[data-message-id="${id}"]`)
+  )
+  await expect(delivery).toContainText(message)
   await delivery.getByRole('button', { name: file.name, exact: true }).click()
   await expect(
     uiLocator(page, 'file-preview.view').filter({ visible: true }).getByText(file.visible, { exact: true })

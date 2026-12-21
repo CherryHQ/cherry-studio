@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import type { FileMetadata } from '@renderer/types/file'
 import { FILE_TYPE } from '@shared/types/file'
@@ -124,7 +125,7 @@ describe('PersonalAssistantComposer', () => {
     const user = userEvent.setup()
     const { request } = installFileBridge()
     const onSubmit = vi.fn().mockResolvedValue(true)
-    render(<PersonalAssistantComposer onSubmit={onSubmit} focusKey="selected-work" />)
+    render(<PersonalAssistantComposer onSubmit={onSubmit} focusKey="selected-work" />, { wrapper: QuickPanelProvider })
     const input = await getRichInput(user)
     act(() => input.focus())
     await user.paste('Compare both reports')
@@ -175,7 +176,9 @@ describe('PersonalAssistantComposer', () => {
       .mockResolvedValueOnce(live)
     const { request } = installFileBridge([template], pick)
     const onSubmit = vi.fn().mockResolvedValue(true)
-    const view = render(<PersonalAssistantComposer onSubmit={onSubmit} workspaceId="first" />)
+    const view = render(<PersonalAssistantComposer onSubmit={onSubmit} workspaceId="first" />, {
+      wrapper: QuickPanelProvider
+    })
     await getRichInput(user)
     const link = () => user.click(screen.getByRole('button', { name: 'Link workspace file' }))
     await link()
@@ -213,7 +216,7 @@ describe('PersonalAssistantComposer', () => {
     const workspaceFile = { id: crypto.randomUUID(), filename: 'register.txt' }
     installFileBridge([template], async () => workspaceFile)
     const onSubmit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-    render(<PersonalAssistantComposer onSubmit={onSubmit} workspaceId="project" />)
+    render(<PersonalAssistantComposer onSubmit={onSubmit} workspaceId="project" />, { wrapper: QuickPanelProvider })
     const input = await getRichInput(user)
     const followUp = screen.getByRole('button', { name: 'Send next turn' })
     expect(followUp).toBeDisabled()
@@ -255,7 +258,7 @@ describe('PersonalAssistantComposer', () => {
     installFileBridge([template])
     const pending = Promise.withResolvers<boolean>()
     const onSubmit = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(true)
-    render(<PersonalAssistantComposer onSubmit={onSubmit} focusKey="selected-work" />)
+    render(<PersonalAssistantComposer onSubmit={onSubmit} focusKey="selected-work" />, { wrapper: QuickPanelProvider })
     const input = await getRichInput(user)
     act(() => input.focus())
     await user.paste('Compare the report')
@@ -297,7 +300,7 @@ describe('PersonalAssistantComposer', () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.input.paste_long_text_threshold', 5)
     const { write } = installFileBridge()
     const onSubmit = vi.fn().mockResolvedValue(true)
-    render(<PersonalAssistantComposer onSubmit={onSubmit} focusKey="selected-work" />)
+    render(<PersonalAssistantComposer onSubmit={onSubmit} focusKey="selected-work" />, { wrapper: QuickPanelProvider })
     const input = await getRichInput(user)
     act(() => input.focus())
     await user.paste('Use these notes as source material.')

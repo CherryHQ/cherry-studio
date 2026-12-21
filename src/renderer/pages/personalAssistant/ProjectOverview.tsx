@@ -6,18 +6,12 @@ import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import type { WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import type { InputFor } from '@shared/ipc/types'
 
-import { PlanCard } from './PlanCard'
+import { PlanCards } from './PlanCard'
 import { useProjectWork } from './useProjectWork'
 import { WorkCard, WorkDetails } from './WorkCard'
+import { workReferences } from './workReference'
 
 export type PendingPlanRuns = Map<string, Extract<InputFor<'ai.pa.schedule.change'>, { action: 'run' }>>
-
-function referenceFor<T>(item: T, items: T[], id: (item: T) => string, name: (item: T) => string) {
-  const same = items.filter((other) => id(other) !== id(item) && name(other) === name(item))
-  if (!same.length) return undefined
-  const short = id(item).slice(-8)
-  return `#${same.some((other) => id(other).endsWith(short)) ? id(item) : short}`
-}
 
 type Props = {
   workspaceId: string
@@ -63,6 +57,7 @@ export function ProjectOverview({
   const { work, waiting } = useProjectWork(workspaceId, workRef)
   const scopedWork = works.data?.filter((item) => item.workspaceId === workspaceId) ?? []
   const scopedPlans = plans.data?.filter((item) => item.workspaceId === workspaceId) ?? []
+  const references = workReferences(scopedWork)
   const refreshPlans = async () => {
     await refetchPlans()
   }
@@ -99,12 +94,7 @@ export function ProjectOverview({
               <WorkCard
                 key={item.workRef}
                 work={item}
-                reference={referenceFor(
-                  item,
-                  scopedWork,
-                  (entry) => entry.workRef,
-                  (entry) => entry.title
-                )}
+                reference={references.get(item.workRef)}
                 artifactScope={workspaceId}
                 onPreview={onPreview}
               />
@@ -116,38 +106,14 @@ export function ProjectOverview({
         {schedulingEnabled ? (
           <section className="flex min-w-0 flex-col gap-3" aria-label={t('personal_assistant.plan.list')}>
             <h2 className="text-sm font-medium">{t('personal_assistant.plan.list')}</h2>
-            {plans.error ? (
-              <Alert
-                type="error"
-                message={t('personal_assistant.plan.load_error')}
-                action={
-                  <Button size="sm" variant="outline" onClick={() => void refreshPlans()}>
-                    {t('common.retry')}
-                  </Button>
-                }
-              />
-            ) : !plans.data || !plansReady ? (
-              <p role="status" className="text-sm text-muted-foreground">
-                {t('common.loading')}
-              </p>
-            ) : scopedPlans.length ? (
-              scopedPlans.map((plan) => (
-                <PlanCard
-                  key={plan.id}
-                  plan={plan}
-                  reference={referenceFor(
-                    plan,
-                    scopedPlans,
-                    (entry) => entry.id,
-                    (entry) => entry.instruction
-                  )}
-                  onRefresh={refreshPlans}
-                  pendingRuns={pendingRuns}
-                />
-              ))
-            ) : (
-              <p className="text-sm text-muted-foreground">{t('personal_assistant.projects.no_plans')}</p>
-            )}
+            <PlanCards
+              plans={scopedPlans}
+              failed={Boolean(plans.error)}
+              loading={!plans.data || !plansReady}
+              emptyMessage={t('personal_assistant.projects.no_plans')}
+              onRefresh={refreshPlans}
+              pendingRuns={pendingRuns}
+            />
           </section>
         ) : null}
       </div>
@@ -155,6 +121,7 @@ export function ProjectOverview({
         <WorkDetails
           key={workRef}
           work={work}
+          reference={work && references.get(work.workRef)}
           loading={waiting}
           artifactScope={workspaceId}
           onContinue={authorizedContinuation ? onContinue : undefined}

@@ -169,6 +169,49 @@ it('identifies same-instruction plans by the owning project and updates only the
   expect(within(bravo!).getByText('Active')).toBeVisible()
 })
 
+it('distinguishes same-instruction plans when their short references collide', async () => {
+  const first = { ...saved, id: 'first-f8901234' }
+  const second = { ...saved, id: 'second-f8901234' }
+  const third = { ...saved, id: 'third-01234567' }
+  const separate = { ...saved, id: 'separate-f8901234', instruction: 'Other figures' }
+  const pa = setup([first, second, third, separate])
+  pa.whenChanged(async () => {
+    const paused = { ...second, state: 'paused' as const, actions: ['resume' as const] }
+    pa.current.plans = [first, paused, third, separate]
+    return commandReply(paused)
+  })
+  const panel = await pa.open()
+  const card = await within(panel).findByRole('article', { name: /#second-f8901234/ })
+  expect(within(panel).getByRole('article', { name: /#first-f8901234/ })).toBeVisible()
+  expect(within(panel).getByRole('article', { name: /#01234567/ })).toBeVisible()
+  expect(within(panel).getByRole('article', { name: 'Scheduled work' })).toHaveAccessibleDescription(
+    separate.instruction
+  )
+  await pa.user.click(within(card).getByRole('button', { name: 'Pause' }))
+  expect(commandRequest).toHaveBeenCalledWith(
+    'ai.pa.schedule.change',
+    expect.objectContaining({ id: second.id, action: 'pause' })
+  )
+  expect(await within(card).findByText('Paused')).toBeVisible()
+  expect(within(within(panel).getByRole('article', { name: /#first-f8901234/ })).getByText('Active')).toBeVisible()
+})
+
+it('retries the scoped list after a load error and shows the empty result', async () => {
+  const pa = setup([])
+  let failed = true
+  dataRequest.mockImplementation(async (req) =>
+    req.method === 'GET' && req.path === '/pa/schedules' && !failed
+      ? dataReply(req.id, pa.current.plans)
+      : missingFixture(req)
+  )
+  const panel = await pa.open()
+  expect(await within(panel).findByText(en['personal_assistant.plan.load_error'])).toBeVisible()
+  failed = false
+  await pa.user.click(within(panel).getByRole('button', { name: en['common.retry'] }))
+  expect(await within(panel).findByText(en['personal_assistant.plan.empty'])).toBeVisible()
+  expect(dataCalls('GET').every((call) => call.params?.workspaceId === saved.workspaceId)).toBe(true)
+})
+
 it('rechecks target availability when reopening plans', async () => {
   const pa = setup()
   const dialog = await pa.open()

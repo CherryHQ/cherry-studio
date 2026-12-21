@@ -201,8 +201,7 @@ export function WorkCard({
         variant="ghost"
         onClick={() => onPreview(work.workRef)}>
         <span className="break-words [overflow-wrap:anywhere]">
-          {title}
-          {reference ? <span className="ml-2 font-mono text-xs text-muted-foreground">{reference}</span> : null}
+          {title} {reference ? <span className="font-mono text-xs text-muted-foreground">{reference}</span> : null}
         </span>
         <ArrowUpRight className="text-muted-foreground" aria-hidden />
       </Button>
@@ -214,6 +213,7 @@ export function WorkCard({
 export function WorkDetails({
   work,
   workspaceLabel,
+  reference,
   loading = false,
   artifactScope,
   onClose,
@@ -221,6 +221,7 @@ export function WorkDetails({
 }: {
   work?: WorkCardData
   workspaceLabel?: string
+  reference?: string
   loading?: boolean
   artifactScope?: string
   onClose: () => void
@@ -245,7 +246,7 @@ export function WorkDetails({
                   ? 'common.loading'
                   : 'personal_assistant.work.unavailable'
             )}
-            {work ? <span className="font-mono text-xs">#{work.workRef.slice(-8)}</span> : null}
+            {reference ? <span className="font-mono text-xs [overflow-wrap:anywhere]">{reference}</span> : null}
           </DialogDescription>
         </DialogHeader>
         {work ? (

@@ -192,7 +192,8 @@ test.describe('Worker tool approvals', () => {
 
     const publishCompletion = async (
       job: Awaited<ReturnType<typeof dispatch>>,
-      result: Awaited<ReturnType<typeof model.follow>>
+      result: Awaited<ReturnType<typeof model.follow>>,
+      view = page
     ) => {
       const answer = job.workTitle + ' completed.'
       model.answer(result, 'finish ' + job.workTitle, answer)
@@ -205,7 +206,7 @@ test.describe('Worker tool approvals', () => {
       })
       toolJson(published.request, published.call, publicationShape)
       model.answer(published.request, 'finish receipt for ' + job.workTitle, privateText)
-      await expect(surface(page).getByText(answer, { exact: true })).toHaveCount(1, { timeout })
+      await expect(surface(view).getByText(answer, { exact: true })).toHaveCount(1, { timeout })
       await expect
         .poll(() => receiptRows(job.work.delivery_id).map(({ status }) => status), { timeout })
         .toEqual(['consumed'])
@@ -273,10 +274,53 @@ test.describe('Worker tool approvals', () => {
     await expect(log.getByRole('region', { name: 'Questions from Agent', exact: true })).toHaveCount(2)
     await expect(log.getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(1)
     const firstPrompt = log.getByText(audience.prompt, { exact: true })
-    await firstPrompt.scrollIntoViewIfNeeded()
+    const scroller = (view: Page) => surface(view).locator('[data-message-virtual-list-scroller]:visible')
+    const position = (view: Page) =>
+      scroller(view).evaluate((element) => ({
+        top: element.scrollTop,
+        height: element.scrollHeight,
+        viewport: element.clientHeight
+      }))
+    const atBottom = async (view: Page) => {
+      await expect
+        .poll(async () => {
+          const { top, height, viewport } = await position(view)
+          return height - viewport - top
+        })
+        .toBeLessThanOrEqual(24)
+    }
+    const wheel = async (view: Page, delta: number) => {
+      let previous: Awaited<ReturnType<typeof position>> | undefined
+      let stable = 0
+      await expect
+        .poll(
+          async () => {
+            const current = await position(view)
+            stable =
+              previous &&
+              current.top === previous.top &&
+              current.height === previous.height &&
+              current.viewport === previous.viewport
+                ? stable + 1
+                : 0
+            previous = current
+            return stable
+          },
+          { intervals: [100] }
+        )
+        .toBeGreaterThanOrEqual(2)
+      const bounds = await scroller(view).boundingBox()
+      if (!bounds) throw new Error('Missing Personal Assistant conversation')
+      await view.mouse.move(bounds.x + 32, bounds.y + bounds.height / 2)
+      await view.mouse.wheel(0, delta)
+    }
+    await atBottom(page)
+    await wheel(page, -3700)
     await expect(firstPrompt).toBeInViewport()
     await expect(approval(page)).not.toBeInViewport()
-    await approval(page).scrollIntoViewIfNeeded()
+    await expect(input).toBeFocused()
+    await expect(input).toHaveText(draft)
+    await wheel(page, 3700)
     await expect(approval(page)).toBeInViewport()
     await expect(input).toBeInViewport()
     await expect(input).toBeFocused()
@@ -288,6 +332,23 @@ test.describe('Worker tool approvals', () => {
     expect(existsSync(join(path, final.path))).toBe(false)
     record('Two Worker questions and one write approval are pending while the PA draft is focused')
 
+    await wheel(page, -3700)
+    await expect(firstPrompt).toBeInViewport()
+    await expect(approval(page)).not.toBeInViewport()
+    const backToBottom = surface(page).getByRole('button', { name: 'Back to bottom', exact: true })
+    await expect(backToBottom).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('return-to-latest.png') })
+    await backToBottom.click()
+    await atBottom(page)
+    await expect(approval(page)).toBeInViewport()
+    await expect(input).toHaveText(draft)
+
+    await wheel(page, -3700)
+    await expect(firstPrompt).toBeInViewport()
+    await expect(approval(page)).not.toBeInViewport()
+    const anchor = await firstPrompt.boundingBox()
+    if (!anchor) throw new Error('Missing history reading anchor')
+    await page.screenshot({ path: testInfo.outputPath('viewing-history.png') })
     const other = await openSecond(first)
     const audienceCard = questionCard(other, audience.workTitle)
     const formatCard = questionCard(other, format.workTitle)
@@ -312,6 +373,9 @@ test.describe('Worker tool approvals', () => {
     const engineering = audienceCard.getByRole('button', { name: /Engineering/ })
     const note = 'Include the platform team'
     const notes = audienceCard.getByRole('textbox', { name: 'Enter your answer...' })
+    await atBottom(other)
+    await wheel(other, -450)
+    await expect(engineering).toBeInViewport()
     await engineering.click()
     await notes.fill(note)
     const toggle = audienceCard.getByRole('button', { expanded: true })
@@ -319,6 +383,12 @@ test.describe('Worker tool approvals', () => {
     await expect(engineering).toBeHidden()
     await expect(formatCard.getByText(formatQuestion, { exact: true })).toBeVisible()
     await expect(permission.getByRole('button', { name: 'Approve', exact: true })).toBeVisible()
+    await wheel(other, -3700)
+    await expect(audienceCard).not.toBeInViewport()
+    await wheel(other, 3700)
+    await expect(permission).toBeInViewport()
+    await expect(audienceCard.getByRole('button', { expanded: false })).toBeVisible()
+    await expect(engineering).toBeHidden()
     await other.screenshot({ path: testInfo.outputPath('independently-collapsed.png') })
 
     await formatCard.getByRole('button', { name: /Brief/ }).click()
@@ -327,13 +397,21 @@ test.describe('Worker tool approvals', () => {
     expect(toolText(formatResult, formatCall)).not.toContain(audienceQuestion)
     await expect(questionCard(page, format.workTitle)).toHaveCount(0)
     await expect(audienceCard).toBeVisible()
-    const completion = await publishCompletion(format, formatResult)
+    const completion = await publishCompletion(format, formatResult, other)
+    await expect(firstPrompt).toBeInViewport()
+    await expect
+      .poll(async () => Math.abs(((await firstPrompt.boundingBox())?.y ?? Infinity) - anchor.y))
+      .toBeLessThanOrEqual(4)
+    await expect(approval(page)).not.toBeInViewport()
+    await expect(input).toHaveText(draft)
+    await page.screenshot({ path: testInfo.outputPath('history-after-completion.png') })
+    await wheel(page, 3700)
+    await expect(log.getByText(completion, { exact: true })).toBeInViewport()
     await expect(
       questionCard(page, audience.workTitle)
         .or(approval(page))
         .or(log.getByText(completion, { exact: true }))
     ).toHaveText([/Release audience/, /release-checklist\.md/, completion])
-    await log.getByText(completion, { exact: true }).scrollIntoViewIfNeeded()
     await page.screenshot({ path: testInfo.outputPath('message-after-requests.png') })
     await permission.getByRole('button', { name: 'Approve', exact: true }).click()
     const writeResult = await model.follow('receive the authorized write', writeCall)
@@ -556,6 +634,9 @@ test('publishes one revisable result across two Personal Assistant windows and r
   const otherWork = (await conversation(firstPage)).work.find((work) => work.workRef !== original.workRef)
   if (!otherWork) throw new Error('The independent deliverable did not receive its own work card')
   expect(otherWork.title).toBe(title)
+  for (const { workRef } of [original, otherWork]) {
+    await expect(card(firstPage, workRef)).toHaveAccessibleName(`${title} #${workRef.slice(-8)}`)
+  }
   const untouched = revisions(otherWork.workRef)[0]
   expect(untouched.sessionId).not.toBe(original.sessionId)
   await writeResult(model, separateWorker, separate, independent)

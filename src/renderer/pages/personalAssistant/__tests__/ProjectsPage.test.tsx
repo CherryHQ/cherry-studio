@@ -79,6 +79,8 @@ it('keeps the project editor active and sends only the chosen worker’s answer 
   const editor = screen.getByRole('textbox', { name: en['personal_assistant.input.placeholder'] })
   const selection = window.getSelection()!
   selection.selectAllChildren(editor)
+  // Synchronize ProseMirror with the DOM selection before the next approval arrives.
+  fireEvent(document, new Event('selectionchange'))
   expect(selection.toString()).toBe('Independent message')
   const question = (approvalId: string, createdAt: number) => ({
     approvalId,
@@ -308,6 +310,53 @@ it('keeps the declared order, opens approved routes and sends a historical butto
     ])
   )
   expect(screen.getByRole('button', { name: en['personal_assistant.work.remove'] })).toBeEnabled()
+})
+
+it('uses the Session long-message preference and remembers changes only in the original project', async () => {
+  MockUsePreferenceUtils.setPreferenceValue('chat.message.user_content.default_expanded', true)
+  const page = await startProjects(`/app/projects?workspaceId=${alpha.workspaceId}`, async (req) => {
+    if (req.path !== '/pa/conversation') return
+    const text = [req.params?.coordinatorWorkspaceId, 'two', 'three', 'four', 'five', 'last line'].join('\n')
+    return dataReply(req.id, {
+      entries: [{ id: 'long-request', kind: 'input', text, attachments: [], createdAt: 1 }],
+      work: []
+    })
+  })
+  const control = async (workspaceId: string) => {
+    const log = within(await screen.findByRole('log'))
+    await log.findByText(workspaceId, { exact: false })
+    return log.getByRole('button', { name: /^(Expand|Collapse)$/ })
+  }
+  const first = await control(alpha.workspaceId)
+  expect(first).toHaveAttribute('aria-expanded', 'true')
+  await page.user.click(first)
+  expect(first).toHaveAttribute('aria-expanded', 'false')
+  await page.user.click(screen.getByRole('link', { name: 'Reports · #87654321' }))
+  expect(await control(beta.workspaceId)).toHaveAttribute('aria-expanded', 'true')
+  await page.user.click(screen.getByRole('link', { name: 'Reports · #12345678' }))
+  expect(await control(alpha.workspaceId)).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('restores a GenUI draft only in its original project even when entry IDs match', async () => {
+  const genUi = {
+    elements: [{ id: 'city', type: 'Input', props: { name: 'city', label: 'City' } }]
+  }
+  const page = await startProjects(`/app/projects?workspaceId=${alpha.workspaceId}`, async (req) => {
+    if (req.path !== '/pa/conversation') return
+    return dataReply(req.id, {
+      entries: [{ id: 'same-entry', kind: 'answer', text: '', attachments: [], createdAt: 1, genUi }],
+      work: []
+    })
+  })
+  const city = () => screen.findByRole('textbox', { name: 'City' })
+  await page.user.type(await city(), 'Oslo')
+  await page.user.click(screen.getByRole('link', { name: 'Reports · #87654321' }))
+  const secondCity = await city()
+  expect(secondCity).toHaveValue('')
+  await page.user.type(secondCity, 'Kyoto')
+  await page.user.click(screen.getByRole('link', { name: 'Reports · #12345678' }))
+  expect(await city()).toHaveValue('Oslo')
+  expect(page.sends()).toEqual([])
 })
 
 it('submits only a still-visible GenUI button through its fixed coordinator', async () => {

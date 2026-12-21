@@ -354,13 +354,14 @@ async function showJointFiles(
   expect(answered[0].attachments?.map(({ name }) => name).toSorted()).toEqual(
     files.map(({ file }) => file.name).toSorted()
   )
-  const message = surface(page)
-    .getByRole('log')
-    .locator(':scope > *')
-    .filter({ has: page.getByText(summary, { exact: true }) })
+  const log = surface(page).getByRole('log')
+  const delivery = uiLocator(log, 'chat.message').and(page.locator(`[data-message-id="${publicId}"]`))
+  await expect(delivery).toContainText(summary)
   for (const { file, workRef } of files) {
     await expect(card(page, workRef).getByRole('button', { name: file.name, exact: true })).toHaveCount(0)
-    await message.getByRole('button', { name: file.name, exact: true }).click()
+    const attachment = delivery.getByRole('button', { name: file.name, exact: true })
+    await expect(attachment).toHaveCount(1)
+    await attachment.click()
     await expect(
       uiLocator(page, 'file-preview.view').filter({ visible: true }).getByText(file.visible, { exact: true })
     ).toBeVisible({ timeout })

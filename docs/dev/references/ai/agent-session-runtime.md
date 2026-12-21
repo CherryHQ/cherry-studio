@@ -911,6 +911,16 @@ private text stay in the execution history. After a commit, a DataApi change
 invites open windows to read the view again. Reopening after a lost event
 reads the committed entries directly.
 
+The global PA and project views use the Session shell, composer stage,
+virtual message list and message rendering preferences. The timeline takes
+public entries and work cards from the selected coordinator and interleaves
+live requests by registration time. It never opens ordinary Session history.
+Each coordinator has its own reading position. Active questions and approvals
+stay mounted off screen. GenUI drafts are keyed by coordinator session and
+public entry, and submission rechecks the original entry before sending.
+Same-name work and plans display an ID suffix, expanding it to the full ID
+on a collision. Actions always use the original ID and revision.
+
 At a Pi yield, Main may claim one correction per unanswered user input or
 eligible work receipt by setting `paCorrected` on the source message.
 An accepted work card already covers the initial

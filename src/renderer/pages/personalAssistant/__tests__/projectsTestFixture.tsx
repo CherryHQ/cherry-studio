@@ -25,6 +25,8 @@ import type { DataRequest, DataResponse } from '@shared/data/api/types'
 
 import { commandReply, commandRequest, dataReply, dataRequest, missingFixture } from './personalAssistantTransport'
 
+vi.mock('virtua', () => import('./conversationVirtualizer'))
+
 const i18n = createInstance()
 beforeAll(async () => {
   window.scrollTo = vi.fn()

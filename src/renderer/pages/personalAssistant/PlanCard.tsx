@@ -44,6 +44,8 @@ import type { PlanCardData } from '@shared/data/api/schemas/paSchedules'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { InputFor } from '@shared/ipc/types'
 
+import { referencesFor } from './workReference'
+
 type Change = InputFor<'ai.pa.schedule.change'>
 type RunRequest = Extract<Change, { action: 'run' }>
 type EditPatch = Extract<Change, { action: 'edit' }>['patch']
@@ -748,6 +750,66 @@ export function PlansButton({ workspaceId }: { workspaceId?: string }) {
   )
 }
 
+export function PlanCards({
+  plans,
+  failed,
+  loading,
+  emptyMessage,
+  onRefresh,
+  pendingRuns,
+  className = 'flex min-w-0 flex-col gap-3'
+}: {
+  plans: readonly PlanCardData[]
+  failed: boolean
+  loading: boolean
+  emptyMessage: string
+  onRefresh: () => Promise<void>
+  pendingRuns: Map<string, RunRequest>
+  className?: string
+}) {
+  const { t } = useTranslation()
+  if (failed) {
+    return (
+      <Alert
+        type="error"
+        message={t('personal_assistant.plan.load_error')}
+        action={
+          <Button size="sm" variant="outline" onClick={() => void onRefresh()}>
+            {t('common.retry')}
+          </Button>
+        }
+      />
+    )
+  }
+  if (loading) {
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {t('common.loading')}
+      </p>
+    )
+  }
+  if (!plans.length) return <p className="text-sm text-muted-foreground">{emptyMessage}</p>
+
+  const references = referencesFor(
+    plans,
+    (plan) => plan.id,
+    (plan) => plan.instruction
+  )
+  return (
+    <div className={className}>
+      {plans.map((plan) => (
+        <PlanCard
+          key={plan.id}
+          plan={plan}
+          reference={references.get(plan.id)}
+          onRefresh={onRefresh}
+          pendingRuns={pendingRuns}
+        />
+      ))}
+    </div>
+  )
+}
+
 export function PlanCardsDialog({
   open,
   onOpenChange,
@@ -769,7 +831,6 @@ export function PlanCardsDialog({
   const refresh = async () => {
     await refetch().catch(() => undefined)
   }
-  const byInstruction = Map.groupBy(data ?? [], (plan) => plan.instruction)
   useDataChange(open ? '/pa/schedules' : [], () => void refresh())
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -781,43 +842,15 @@ export function PlanCardsDialog({
           <DialogTitle>{t('personal_assistant.plan.list')}</DialogTitle>
           <DialogDescription>{t('personal_assistant.plan.list_help')}</DialogDescription>
         </DialogHeader>
-        {error ? (
-          <Alert
-            type="error"
-            message={t('personal_assistant.plan.load_error')}
-            action={
-              <Button size="sm" variant="outline" onClick={() => void refresh()}>
-                {t('common.retry')}
-              </Button>
-            }
-          />
-        ) : isLoading || !data ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            {t('common.loading')}
-          </p>
-        ) : data.length ? (
-          <div className="-m-1 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-1">
-            {data.map((plan) => {
-              const matching = byInstruction.get(plan.instruction) ?? []
-              const short = plan.id.slice(-8)
-              const reference =
-                matching.length > 1
-                  ? `#${matching.some((item) => item.id !== plan.id && item.id.endsWith(short)) ? plan.id : short}`
-                  : undefined
-              return (
-                <PlanCard
-                  key={plan.id}
-                  plan={plan}
-                  reference={reference}
-                  onRefresh={refresh}
-                  pendingRuns={pendingRuns.current}
-                />
-              )
-            })}
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">{t('personal_assistant.plan.empty')}</p>
-        )}
+        <PlanCards
+          plans={data ?? []}
+          failed={Boolean(error)}
+          loading={isLoading || !data}
+          emptyMessage={t('personal_assistant.plan.empty')}
+          onRefresh={refresh}
+          pendingRuns={pendingRuns.current}
+          className="-m-1 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-1"
+        />
       </DialogContent>
     </Dialog>
   )

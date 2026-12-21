@@ -5,6 +5,7 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
 import type { PlanCardData } from '@shared/data/api/schemas/paSchedules'
@@ -21,6 +22,7 @@ import {
   missingFixture
 } from './personalAssistantTransport'
 
+vi.mock('virtua', () => import('./conversationVirtualizer'))
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
 vi.mock('@data/DataApiService', async (importActual) => {
@@ -109,7 +111,9 @@ async function setup(schedulingEnabled?: true) {
   render(
     <I18nextProvider i18n={i18n}>
       <Wrapper>
-        <RouterProvider router={router} />
+        <CodeStyleProvider>
+          <RouterProvider router={router} />
+        </CodeStyleProvider>
       </Wrapper>
     </I18nextProvider>
   )

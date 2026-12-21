@@ -52,6 +52,28 @@ it('keeps work and plans from a late project response out of the current overvie
   expect(page.ensures()).toEqual([])
 })
 
+it('shows distinct references for same-title work and plans in a project overview', async () => {
+  const first = { ...betaWork, workRef: 'first-87654321' }
+  const second = { ...betaWork, workRef: 'second-87654321' }
+  const third = { ...betaWork, workRef: 'third-12345678' }
+  const firstPlan = { ...betaPlan, id: 'plan-one-87654321' }
+  const secondPlan = { ...betaPlan, id: 'plan-two-87654321' }
+  const page = await startProjects(`/app/projects?workspaceId=${beta.workspaceId}&view=overview`, async (req) => {
+    if (req.path === '/pa/works') return dataReply(req.id, [first, second, third])
+    if (req.path === '/pa/schedules') return dataReply(req.id, [firstPlan, secondPlan])
+    return undefined
+  })
+  const firstCard = await screen.findByRole('article', { name: `${first.title} #${first.workRef}` })
+  const secondCard = screen.getByRole('article', { name: `${second.title} #${second.workRef}` })
+  expect(firstCard).toBeVisible()
+  expect(screen.getByRole('article', { name: `${third.title} #12345678` })).toBeVisible()
+  expect(await screen.findByRole('article', { name: /#plan-one-87654321/ })).toBeVisible()
+  expect(screen.getByRole('article', { name: /#plan-two-87654321/ })).toBeVisible()
+  await page.user.click(within(secondCard).getByRole('button', { name: /#second-87654321/ }))
+  expect(page.router.state.location.search.workRef).toEqual(second.workRef)
+  expect(page.ensures()).toEqual([])
+})
+
 it.each([
   {
     route: '/app/projects',
