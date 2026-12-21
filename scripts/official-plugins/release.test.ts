@@ -89,18 +89,24 @@ it('checks an npm tarball and publishes a catalog that the host can renew and re
   expect(refreshed.sequence).toBe(2)
   expect(refreshed.expiresAt).toBeGreaterThan(expired.expiresAt)
   cli(catalog.privateKey, 'revoke', renewed, out + '.revoked', pluginId, archive.integrity)
+  expect(() => cli(catalog.privateKey, 'append', out + '.revoked', out + '.retry', path, sha)).toThrow('unavailable')
   await expect(verifyOfficialRelease({ ...input, previous, catalog: readFileSync(out + '.revoked') })).rejects.toThrow(
     'unavailable'
   )
 }, 60000)
 
-it('refuses a different source, an untrusted key and version reuse without writing a candidate', () => {
+it('replays an identical append but rejects other sources, signing keys or bytes for the same version', () => {
   const { path, out } = fixture()
   expect(() => cli(catalog.privateKey, 'append', '-', out, path, 'b'.repeat(40))).toThrow('identity')
   expect(() => cli(other.privateKey, 'append', '-', out, path, sha)).toThrow('Wrong catalog signing key')
   expect(existsSync(out)).toBe(false)
   cli(catalog.privateKey, 'append', '-', out, path, sha)
-  expect(() => cli(catalog.privateKey, 'append', out, out + '.next', path, sha)).toThrow('Invalid release target')
+  expect(cli(catalog.privateKey, 'append', out, out + '.retry', path, sha).sequence).toBe(1)
+  expect(readFileSync(out + '.retry')).toEqual(readFileSync(out))
+  const changed = fixture('export default { changed: true }')
+  expect(() => cli(catalog.privateKey, 'append', out, out + '.next', changed.path, sha)).toThrow(
+    'Invalid release target'
+  )
   expect(existsSync(out + '.next')).toBe(false)
 }, 60000)
 
