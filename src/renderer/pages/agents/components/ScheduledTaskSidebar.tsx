@@ -1,10 +1,9 @@
 import { ChevronDown, CirclePlay, MoreHorizontal, Pause, PencilLine, Play, Trash2 } from 'lucide-react'
-import { lazy, Suspense, useId, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Button,
-  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -15,6 +14,7 @@ import {
 } from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
+import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import {
   type useAllTasks,
   useDeleteTask,
@@ -38,18 +38,22 @@ export interface ScheduledTaskGroupProps {
   agents: ReadonlyMap<string, string>
   onSelect: (taskId: string) => void
   onDeleted?: (taskId: string) => void | Promise<void>
+  /** The status slot at the end of each task row. */
+  renderIndicator?: (task: ScheduledTaskListItem) => ReactNode
 }
 
 function TaskRow({
   task,
   selected,
   agentName,
+  indicator,
   onSelect,
   onDeleted
 }: {
   task: ScheduledTaskListItem
   selected: boolean
   agentName?: string
+  indicator?: ReactNode
   onSelect: () => void
   onDeleted?: () => void | Promise<void>
 }) {
@@ -110,49 +114,57 @@ function TaskRow({
           )}
         </span>
       </Button>
-      <DropdownMenu>
-        <Tooltip title={t('common.more')}>
-          <DropdownMenuTrigger asChild>
-            <ResourceList.HeaderActionButton
-              className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 no-hover:opacity-100"
-              disabled={busy}
-              aria-label={`${t('common.more')} ${task.name}`}>
-              <MoreHorizontal className="size-4" />
-            </ResourceList.HeaderActionButton>
-          </DropdownMenuTrigger>
-        </Tooltip>
-        <DropdownMenuContent align="end">
-          {task.status !== 'completed' && (
-            <>
-              <DropdownMenuGroup>
-                {(task.status === 'active' || paused) && (
-                  <DropdownMenuItem
-                    disabled={busy}
-                    onSelect={() => void perform(() => setTaskEnabled(task.agentId, task.id, paused))}>
-                    {paused ? <CirclePlay /> : <Pause />}
-                    {t(paused ? 'scheduledTasks.resume' : 'agent.tasks.pause')}
+      {/* The status sits where the menu button appears on hover, focus, or while its menu is open. */}
+      <span className="relative flex shrink-0 items-center">
+        {indicator && (
+          <span className="pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-150 group-hover:opacity-0 group-has-[:focus-visible]:opacity-0 group-has-[[data-state=open]]:opacity-0 no-hover:static no-hover:opacity-100">
+            {indicator}
+          </span>
+        )}
+        <DropdownMenu>
+          <Tooltip title={t('common.more')}>
+            <DropdownMenuTrigger asChild>
+              <ResourceList.HeaderActionButton
+                className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 no-hover:opacity-100"
+                disabled={busy}
+                aria-label={`${t('common.more')} ${task.name}`}>
+                <MoreHorizontal className="size-4" />
+              </ResourceList.HeaderActionButton>
+            </DropdownMenuTrigger>
+          </Tooltip>
+          <DropdownMenuContent align="end">
+            {task.status !== 'completed' && (
+              <>
+                <DropdownMenuGroup>
+                  {(task.status === 'active' || paused) && (
+                    <DropdownMenuItem
+                      disabled={busy}
+                      onSelect={() => void perform(() => setTaskEnabled(task.agentId, task.id, paused))}>
+                      {paused ? <CirclePlay /> : <Pause />}
+                      {t(paused ? 'scheduledTasks.resume' : 'agent.tasks.pause')}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem disabled={busy} onSelect={() => void perform(() => runTask(task.agentId, task.id))}>
+                    <Play />
+                    {t('scheduledTasks.runNow')}
                   </DropdownMenuItem>
-                )}
-                <DropdownMenuItem disabled={busy} onSelect={() => void perform(() => runTask(task.agentId, task.id))}>
-                  <Play />
-                  {t('scheduledTasks.runNow')}
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={busy} onSelect={() => setEditOpen(true)}>
-                  <PencilLine />
-                  {t('common.edit')}
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-            </>
-          )}
-          <DropdownMenuGroup>
-            <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => setDeleteOpen(true)}>
-              <Trash2 />
-              {t('agent.tasks.delete.label')}
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+                  <DropdownMenuItem disabled={busy} onSelect={() => setEditOpen(true)}>
+                    <PencilLine />
+                    {t('common.edit')}
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DropdownMenuGroup>
+              <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => setDeleteOpen(true)}>
+                <Trash2 />
+                {t('agent.tasks.delete.label')}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </span>
       {editOpen !== undefined && (
         <Suspense fallback={null}>
           <SelectableTaskFormDialog
@@ -165,21 +177,16 @@ function TaskRow({
         </Suspense>
       )}
       {deleteOpen !== undefined && (
-        <ConfirmDialog
+        <TaskDeleteConfirmDialog
           open={deleteOpen}
           onOpenChange={setDeleteOpen}
-          title={t('agent.tasks.delete.confirm')}
-          description={t('agent.tasks.delete.description')}
-          confirmText={t('agent.tasks.delete.label')}
-          cancelText={t('agent.tasks.cancel')}
-          destructive
-          confirmLoading={busy}
-          cancelDisabled={busy}
-          onConfirm={async () => {
+          taskId={task.id}
+          busy={busy}
+          onConfirm={async ({ deleteConversations }) => {
             if (busy) return false
             setBusy(true)
             try {
-              return await deleteTask(task.agentId, task.id, { onDeleted })
+              return await deleteTask(task.agentId, task.id, { onDeleted, deleteConversations })
             } finally {
               setBusy(false)
             }
@@ -196,7 +203,8 @@ export function ScheduledTaskGroup({
   selectedTaskId,
   agents,
   onSelect,
-  onDeleted
+  onDeleted,
+  renderIndicator
 }: ScheduledTaskGroupProps) {
   const { t } = useTranslation()
   const statusLabel = {
@@ -245,6 +253,7 @@ export function ScheduledTaskGroup({
                 task={task}
                 selected={task.id === selectedTaskId}
                 agentName={agents.get(task.agentId)}
+                indicator={renderIndicator?.(task)}
                 onSelect={() => onSelect(task.id)}
                 onDeleted={() => onDeleted?.(task.id)}
               />

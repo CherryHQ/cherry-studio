@@ -177,6 +177,7 @@ function GatewayModels({ theme }: { theme?: ThemeMode }) {
                   <ModelListRow
                     model={model}
                     detail={owned_by}
+                    identifier={id}
                     className="relative h-full px-0 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b after:border-border/70">
                     <Button variant="ghost" size="icon-sm" className="size-8 text-muted-foreground" asChild>
                       <CopyButton textToCopy={id} aria-label={`${t('common.copy')} · ${id}`} successFeedback="icon" />
@@ -448,7 +449,7 @@ export default function ApiGatewayPanel() {
           {settingsDivider}
           <SettingRow className="flex-nowrap">
             <div className="min-w-0 flex-1">
-              <SettingRowTitle className={lanUnavailable ? 'text-foreground-tertiary' : undefined}>
+              <SettingRowTitle className={lanUnavailable ? 'text-muted-foreground' : undefined}>
                 {t('apiGateway.connections.lan')}
                 <HelpTooltip content={lanDescription} placement="right" />
               </SettingRowTitle>

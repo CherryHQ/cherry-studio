@@ -8,6 +8,7 @@ import { net } from 'electron'
 
 import { loggerService } from '@logger'
 import { atomicWriteFile, createPreparedAtomicWriteStream, ensureDir } from '@main/utils/file'
+import type { LocalModelDownloadFailureDetail } from '@shared/data/presets/localModel'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('localModelDownloadEngine')
@@ -18,6 +19,39 @@ const logger = loggerService.withContext('localModelDownloadEngine')
  * matches. Everything downloadable — model files and the shared runtime tarball —
  * goes through {@link withMirrorFallback} and {@link streamToFileVerified}.
  */
+
+type DownloadAttemptFailure = LocalModelDownloadFailureDetail['attempts'][number]
+
+export class LocalModelDownloadError extends Error {
+  constructor(
+    readonly target: string,
+    readonly attempts: DownloadAttemptFailure[]
+  ) {
+    super(`Failed to download ${target}: ${attempts.map(({ reason, url }) => `${reason} for ${url}`).join(', ')}`)
+  }
+
+  toDetail(): LocalModelDownloadFailureDetail {
+    return { target: this.target.slice(0, 256), attempts: this.attempts.slice(0, 4) }
+  }
+}
+
+class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(`HTTP ${status}`)
+  }
+}
+
+function describeFailure(url: string, error: unknown): DownloadAttemptFailure {
+  const parsed = URL.parse(url)
+  const source =
+    parsed && ['https:', 'http:'].includes(parsed.protocol) ? (parsed.origin + parsed.pathname).slice(0, 1024) : ''
+  if (error instanceof HttpError) return { url: source, status: error.status, reason: error.message }
+
+  // Native errors can include signed redirects and local paths. Only forward diagnostic codes.
+  const message = error instanceof Error ? error.message : ''
+  const reason = message.match(/^(?:net::ERR_[A-Z0-9_]+|sha256 mismatch|E[A-Z0-9_]+)\b/)?.[0] ?? 'ERR_FAILED'
+  return { url: source, reason: reason.slice(0, 96) }
+}
 
 /**
  * Run `attempt` against each URL until one succeeds. A mirror that is unreachable and
@@ -34,17 +68,19 @@ export async function withMirrorFallback<T>(
   label: string,
   attempt: (url: string) => Promise<T>
 ): Promise<T> {
-  let lastError: unknown
+  const attempts: DownloadAttemptFailure[] = []
   for (const url of urls) {
+    signal.throwIfAborted()
     try {
       return await attempt(url)
     } catch (error) {
       if (signal.aborted) throw error
-      lastError = error
-      logger.warn(`mirror failed for ${label}, trying next`, { url, error: String(error) })
+      const failure = describeFailure(url, error)
+      attempts.push(failure)
+      logger.warn(`mirror failed for ${label}`, failure)
     }
   }
-  throw lastError instanceof Error ? lastError : new Error(`failed to download ${label} from every mirror`)
+  throw new LocalModelDownloadError(label, attempts)
 }
 
 /**
@@ -63,7 +99,7 @@ export async function streamToFileVerified(
 ): Promise<void> {
   const { sha256, signal, onProgress } = options
   const response = await net.fetch(url, { signal })
-  if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} for ${url}`)
+  if (!response.ok || !response.body) throw new HttpError(response.status)
 
   const total = Number(response.headers.get('content-length')) || 0
   const hash = crypto.createHash('sha256')
@@ -83,7 +119,7 @@ export async function streamToFileVerified(
     const digest = hash.digest('hex')
     if (digest !== sha256) {
       await prepared.abort()
-      throw new Error(`sha256 mismatch for ${url}: expected ${sha256}, got ${digest}`)
+      throw new Error(`sha256 mismatch: expected ${sha256}, got ${digest}`)
     }
     await prepared.commit()
   })
@@ -105,11 +141,11 @@ export async function fetchTextVerified(
   options: { sha256: string; signal: AbortSignal }
 ): Promise<string> {
   const response = await net.fetch(url, { signal: options.signal })
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`)
+  if (!response.ok) throw new HttpError(response.status)
   const body = Buffer.from(await response.arrayBuffer())
   const digest = crypto.createHash('sha256').update(body).digest('hex')
   if (digest !== options.sha256) {
-    throw new Error(`sha256 mismatch for ${url}: expected ${options.sha256}, got ${digest}`)
+    throw new Error(`sha256 mismatch: expected ${options.sha256}, got ${digest}`)
   }
   return body.toString('utf8')
 }

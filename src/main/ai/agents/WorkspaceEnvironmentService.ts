@@ -5,6 +5,7 @@ import { PluginError, PluginErrorCode, type StandardSchemaV1 } from '@cherrystud
 import {
   type AgentWorkspaceProvisioner,
   agentWorkspaceProvisionerToken,
+  type WorkspaceEnvironmentProgress,
   type WorkspaceEnvironmentReleaseOption,
   type WorkspaceEnvironmentReleaseRisk
 } from '@cherrystudio/plugin-sdk/server/agent'
@@ -13,6 +14,7 @@ import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceE
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
+import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -24,6 +26,7 @@ const logger = loggerService.withContext('WorkspaceEnvironmentService')
 export const WorkspaceEnvironmentErrorCode = {
   PROVISIONER_NOT_FOUND: 'WORKSPACE_ENVIRONMENT_PROVISIONER_NOT_FOUND',
   CANCELLED: 'WORKSPACE_ENVIRONMENT_CANCELLED',
+  ROLLBACK_FAILED: 'WORKSPACE_ENVIRONMENT_ROLLBACK_FAILED',
   IN_USE: 'WORKSPACE_ENVIRONMENT_IN_USE',
   RELEASE_RISKS: 'WORKSPACE_ENVIRONMENT_RELEASE_RISKS'
 } as const
@@ -56,6 +59,21 @@ export interface CreateWorkspaceEnvironmentSessionInput {
   readonly options: unknown
 }
 
+type ProvisionSource = NonNullable<Parameters<AgentWorkspaceProvisioner['provision']>[0]['source']>
+
+export interface ForkProvisioning {
+  readonly signal: AbortSignal
+  provision(input: {
+    parentPath: string
+    environment: Pick<AgentWorkspaceEnvironmentEntity, 'id' | 'pluginId' | 'provisionerId' | 'path'> | null
+    options: unknown
+    operationId: string
+    prepareDirectory: ProvisionSource['prepareDirectory']
+  }): ReturnType<AgentWorkspaceProvisioner['provision']>
+  validateState(state: unknown): Promise<unknown>
+  rollback(input: Parameters<AgentWorkspaceProvisioner['rollback']>[0]): Promise<void>
+}
+
 interface ResolvedProvisioner {
   readonly pluginId: string
   readonly provider: AgentWorkspaceProvisioner
@@ -72,8 +90,66 @@ export class WorkspaceEnvironmentService {
   private readonly operations = new Map<string, { controller: AbortController; result: Promise<AgentSessionEntity> }>()
   private releaseSweep: Promise<void> = Promise.resolve()
 
+  /** Pin one provider until the caller finishes publication or compensation, even if its registration changes. */
+  withForkProvisioner<T>(
+    { pluginId, provisionerId }: Pick<WorkspaceEnvironmentProvisionerInfo, 'pluginId' | 'provisionerId'>,
+    run: (operation: ForkProvisioning) => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const registry = application.get('PluginRegistryService')
+    return registry.runPluginOperation(
+      pluginId,
+      async (ctx) => {
+        const resolved = this.findProvisioner(pluginId, provisionerId)
+        if (!resolved) throw new AgentSessionForkError('workspace_changed')
+        const { provider } = resolved
+        return run({
+          signal: ctx.signal,
+          provision: async ({ parentPath, environment, options, operationId, prepareDirectory }) => {
+            const parsed = await validateProvisionerInput(provider.optionsSchema, options)
+            if (!parsed.ok) throw new AgentSessionForkError('operation_failed', parsed.message)
+            if (!(await provider.isApplicable({ parentPath }, ctx)))
+              throw new AgentSessionForkError('workspace_changed')
+            let environmentState: unknown
+            if (environment?.pluginId === pluginId && environment.provisionerId === provisionerId) {
+              const state = await this.readState(environment.id, resolved)
+              if (!state.ok) throw new AgentSessionForkError('workspace_changed')
+              environmentState = state.value
+            }
+            ctx.signal.throwIfAborted()
+            return provider.provision(
+              {
+                parentPath,
+                options: parsed.value,
+                source: {
+                  kind: 'fork',
+                  workingDirectory: environment?.path ?? parentPath,
+                  environmentState,
+                  prepareDirectory
+                },
+                onProgress: (progress) =>
+                  application
+                    .get('IpcApiService')
+                    .broadcast('agent.workspace.environment.progress', { operationId, progress })
+              },
+              ctx
+            )
+          },
+          validateState: async (state) => {
+            const parsed = await validateProvisionerInput(provider.stateSchema, state)
+            if (!parsed.ok) throw new AgentSessionForkError('operation_failed', parsed.message)
+            return parsed.value
+          },
+          rollback: (input) => provider.rollback(input, { ...ctx, signal: new AbortController().signal })
+        })
+      },
+      signal
+    )
+  }
+
   async listProvisioners(workspaceId: string): Promise<WorkspaceEnvironmentProvisionerInfo[]> {
-    const workspace = agentWorkspaceService.getById(workspaceId)
+    const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) return []
     const registry = application.get('PluginRegistryService')
     const entries = registry.getProviderEntries(agentWorkspaceProvisionerToken)
     const applicable = await Promise.all(
@@ -97,7 +173,10 @@ export class WorkspaceEnvironmentService {
     workspacePath: string
     environments: AgentWorkspaceEnvironmentEntity[]
   } {
-    const workspace = agentWorkspaceService.getById(workspaceId)
+    const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+      return { workspacePath: workspace.path, environments: [] }
+    }
     return {
       workspacePath: workspace.path,
       environments: agentWorkspaceEnvironmentService.listActiveByWorkspace(workspaceId)
@@ -109,11 +188,14 @@ export class WorkspaceEnvironmentService {
   }
 
   /** Concurrent calls with the same `operationId` share one provisioning run. */
-  createSession(input: CreateWorkspaceEnvironmentSessionInput): Promise<AgentSessionEntity> {
+  createSession(
+    input: CreateWorkspaceEnvironmentSessionInput,
+    onProgress?: (progress: WorkspaceEnvironmentProgress) => void
+  ): Promise<AgentSessionEntity> {
     const existing = this.operations.get(input.operationId)
     if (existing) return existing.result
     const controller = new AbortController()
-    const result = this.runCreateSession(input, controller.signal).finally(() =>
+    const result = this.runCreateSession(input, controller.signal, onProgress).finally(() =>
       this.operations.delete(input.operationId)
     )
     this.operations.set(input.operationId, { controller, result })
@@ -276,9 +358,13 @@ export class WorkspaceEnvironmentService {
 
   private async runCreateSession(
     input: CreateWorkspaceEnvironmentSessionInput,
-    signal: AbortSignal
+    signal: AbortSignal,
+    onProgress?: (progress: WorkspaceEnvironmentProgress) => void
   ): Promise<AgentSessionEntity> {
-    const workspace = agentWorkspaceService.getById(input.workspaceId)
+    const workspace = agentWorkspaceService.getById(input.workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Workspace environments are only supported for user projects')
+    }
     if (input.sessionId) {
       agentSessionService.assertEmptySession(input.sessionId)
       const session = agentSessionService.getById(input.sessionId)
@@ -297,7 +383,7 @@ export class WorkspaceEnvironmentService {
       )
     }
     const { provider: provisioner } = resolved
-    const options = await validate(provisioner.optionsSchema, input.options)
+    const options = await validateProvisionerInput(provisioner.optionsSchema, input.options)
     if (!options.ok) throw new IpcError(IpcErrorCode.VALIDATION_FAILED, options.message)
 
     const registry = application.get('PluginRegistryService')
@@ -312,10 +398,12 @@ export class WorkspaceEnvironmentService {
               {
                 parentPath: workspace.path,
                 options: options.value,
-                onProgress: (progress) =>
-                  application
-                    .get('IpcApiService')
-                    .broadcast('agent.workspace.environment.progress', { operationId: input.operationId, progress })
+                onProgress:
+                  onProgress ??
+                  ((progress) =>
+                    application
+                      .get('IpcApiService')
+                      .broadcast('agent.workspace.environment.progress', { operationId: input.operationId, progress }))
               },
               ctx
             )
@@ -344,6 +432,7 @@ export class WorkspaceEnvironmentService {
               )
             } catch (error) {
               logger.error(`Rollback of provisioned workspace environment ${provisioned.path} failed`, error as Error)
+              throw new IpcError(WorkspaceEnvironmentErrorCode.ROLLBACK_FAILED, 'Workspace environment cleanup failed')
             }
           }
           if (signal.aborted) {
@@ -359,7 +448,7 @@ export class WorkspaceEnvironmentService {
           }
 
           try {
-            const state = await validate(provisioner.stateSchema, provisioned.state)
+            const state = await validateProvisionerInput(provisioner.stateSchema, provisioned.state)
             if (!state.ok) throw new Error(`Provisioner returned invalid state: ${state.message}`)
             if (signal.aborted) {
               throw new IpcError(
@@ -442,10 +531,10 @@ export class WorkspaceEnvironmentService {
   }
 
   private findProvisioner(pluginId: string, provisionerId: string): ResolvedProvisioner | undefined {
-    return application
+    const provider = application
       .get('PluginRegistryService')
-      .getProviderEntries(agentWorkspaceProvisionerToken)
-      .find((entry) => entry.pluginId === pluginId && entry.provider.id === provisionerId)
+      .getProvider(agentWorkspaceProvisionerToken, provisionerId, pluginId)
+    return provider && { pluginId, provider }
   }
 
   private getUnreleased(environmentId: string): AgentWorkspaceEnvironmentEntity {
@@ -461,7 +550,7 @@ export class WorkspaceEnvironmentService {
 
   private readState(environmentId: string, { provider }: ResolvedProvisioner) {
     const stored = agentWorkspaceEnvironmentService.getProvisionerState(environmentId)
-    return validate(provider.stateSchema, stored)
+    return validateProvisionerInput(provider.stateSchema, stored)
   }
 
   /** Owned cascade descendants are deleted with `excludeSessionId`, so they do not keep the environment in use. */
@@ -519,7 +608,7 @@ function areReleaseRisksConfirmed(
   return true
 }
 
-async function validate<T>(
+async function validateProvisionerInput<T>(
   schema: StandardSchemaV1<unknown, T>,
   value: unknown
 ): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string }> {

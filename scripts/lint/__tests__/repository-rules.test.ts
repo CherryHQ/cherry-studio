@@ -23,6 +23,50 @@ it('rejects a cycle through a literal dynamic import in the renderer', () => {
   expect(acyclic.diagnostics).toEqual([])
 })
 
+it('follows dynamic cycles through TypeScript modules and ignores type-only edges', () => {
+  const a = 'src/renderer/utils/cycle/a.ts'
+  const b = 'src/renderer/utils/cycle/b.ts'
+  const c = 'src/renderer/utils/cycle/c.ts'
+  const files = {
+    [a]: "export const value: number = 1\nexport const load = (): Promise<unknown> => import('./b')",
+    [b]: "// b\nimport { next } from './c'\nexport const label: `b-${string}` = `b-${next}`",
+    [c]: "import { value } from './a'\nexport const next: number = value + 1"
+  }
+
+  const cycle = lintSources(files, { denyWarnings: true })
+  expect(cycle.status).toBe(1)
+  expect(cycle.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ filename: a, message: expect.stringMatching(/dependency cycle via "\.\/c:2"/i) })
+    ])
+  )
+
+  const typeOnly = lintSources(
+    { ...files, [c]: "import type { value } from './a'\nexport const next: typeof value = 2" },
+    { denyWarnings: true }
+  )
+  expect(typeOnly.status).toBe(0)
+  expect(typeOnly.diagnostics).toEqual([])
+})
+
+it('rejects the lint-only classic TypeScript compiler in tooling, package tests, and plugins', () => {
+  const banned = {
+    'scripts/probe.ts': "import ts from 'typescript'\nexport const version = ts.version",
+    'packages/plugin-sdk/tests/probe.test.ts': "import { version } from 'typescript'\nexport const current = version",
+    'plugins/demo/src/server/probe.ts': "export { version } from 'typescript/lib/typescript'"
+  }
+  const allowed = {
+    'scripts/native.ts': "import { API } from '@typescript/native/sync'\nexport const api = API",
+    'scripts/highlight.ts': "export const load = () => import('@shikijs/langs/typescript')"
+  }
+
+  const { diagnostics } = lintSources({ ...banned, ...allowed })
+  const classic = diagnostics.filter(
+    (d) => d.ruleId === 'eslint/no-restricted-imports' && /^'typescript(?:\/[^']*)?' import/.test(d.message)
+  )
+  expect(classic.map((d) => d.filename).sort()).toEqual(Object.keys(banned).sort())
+})
+
 it('enforces the architecture rules from the unified Oxlint config', () => {
   const files = {
     'src/renderer/pages/first/feature.ts': "export { value } from '../second/feature'",

@@ -112,13 +112,9 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       if (name === 'PluginManagerService') return manager
       if (name === 'McpRuntimeService') {
         return {
-          stopServer: vi.fn().mockResolvedValue(undefined),
-          removeServer: vi.fn().mockResolvedValue(undefined),
-          cleanupRemovedServer: vi.fn().mockResolvedValue(undefined)
+          reconcilePluginServers: vi.fn().mockResolvedValue(undefined),
+          removePluginServers: (_id: string, commit: () => Promise<unknown>) => commit()
         }
-      }
-      if (name === 'McpCatalogService') {
-        return { clearSharedToolsCache: vi.fn(), refreshTools: vi.fn().mockResolvedValue(undefined) }
       }
       if (name === 'IpcApiService') return { broadcast: vi.fn() }
       if (name === 'CacheService') {
@@ -596,17 +592,54 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(page.items[0]).not.toHaveProperty('longDescription')
 
       servePackage({ 'one/SKILL.md': '---\nname: one\n---\n# One', 'two/SKILL.md': '---\nname: two\n---\n# Two' })
-      const detail = await getMarketplaceSkill(itemId, true)
+      const detail = await manager.getMarketplaceSkillDetail(itemId)
       expect(detail.membersKnown).toBe(true)
       expect(detail.members).toEqual([
         { path: 'one', name: 'one' },
         { path: 'two', name: 'two' }
       ])
       expect(dbh.db.select().from(agentGlobalSkillTable).all()).toEqual([])
-      expect((await getMarketplaceSkill(itemId, true)).members).toEqual(detail.members)
+      expect((await manager.getMarketplaceSkillDetail(itemId)).members).toEqual(detail.members)
 
       vi.mocked(net.fetch).mockResolvedValueOnce(Response.json({ error: 'Unavailable' }, { status: 429 }))
       await expect(getMarketplaceSkill(itemId)).rejects.toThrow('CherryIN HTTP 429')
+    })
+
+    it('discards the previous revision when a collection changes between preview and install', async () => {
+      servePackage({ 'old/SKILL.md': '---\nname: old\n---\n# Old' })
+      await manager.getMarketplaceSkillDetail(itemId)
+      const updated = servePackage({ 'new/SKILL.md': '---\nname: new\n---\n# New' })
+      updated.version = '2.0'
+      const result = await manager.installMarketplaceSkill(itemId, ['new'])
+      expect(result.installed.map((s) => s.name)).toEqual(['new'])
+      expect(remoteFetch.fetchRemoteFile).toHaveBeenCalledTimes(2)
+    })
+
+    it('reuses the preview for a selection and preserves earlier members on the next install', async () => {
+      servePackage({
+        'one/SKILL.md': '---\nname: one\ndescription: First tool\n---\n# One',
+        'two/SKILL.md': '---\nname: two\n---\n# Two'
+      })
+      const detail = await manager.getMarketplaceSkillDetail(itemId)
+      expect(detail.members[0]).toMatchObject({ path: 'one', description: 'First tool' })
+      const pending = manager.installMarketplaceSkill(itemId, ['two'])
+      await expect(manager.installMarketplaceSkill(itemId, ['one'])).rejects.toThrow(/selection/)
+      const first = await pending
+      expect(first.installed.map((s) => s.name)).toEqual(['two'])
+      expect(first.members).toHaveLength(2)
+      expect(remoteFetch.fetchRemoteFile).toHaveBeenCalledOnce()
+      await expect(manager.installMarketplaceSkill(itemId, ['unknown'])).rejects.toThrow(/selection/)
+      const folder = skillService.getInstalledSkillDirectory(first.installed[0])
+      await fs.promises.writeFile(path.join(folder, 'notes.txt'), 'keep')
+      const second = await manager.installMarketplaceSkill(itemId, ['one'])
+      expect(
+        await fs.promises.readFile(
+          path.join(skillService.getInstalledSkillDirectory(second.alreadyInstalled[0]), 'notes.txt'),
+          'utf8'
+        )
+      ).toBe('keep')
+      expect(second.installed.map((s) => s.name)).toEqual(['one'])
+      expect(second.alreadyInstalled.map((s) => s.id)).toEqual([first.installed[0].id])
     })
 
     it('installs a root descriptor via PluginManagerService without enabling agents', async () => {
@@ -705,7 +738,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
         )
       ).rejects.toThrow(/simulated tx failure after disk swap/)
 
-      // backupDir must already be restored to pkgDir before relinkPluginSkillsMirrors runs,
+      // backupDir must already be restored to pkgDir before relinkPluginSkillMirrors runs,
       // leaving both Claude and external export mirrors pointing to valid restored v1 files.
       expect(fs.readFileSync(claudeMirror, 'utf8')).toContain('# v1')
       expect(fs.readFileSync(externalMirror, 'utf8')).toContain('# v1')

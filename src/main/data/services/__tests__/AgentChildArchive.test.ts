@@ -34,10 +34,12 @@ describe('child archive migration', () => {
   // Catches a schema upgrade losing existing message trees or inferring native ownership from old display content.
   it('migrates populated parent history without inventing child bindings', () => {
     const workspaceId = uuid()
-    dbh.db
-      .insert(agentWorkspaceTable)
-      .values({ id: workspaceId, name: 'Work', type: 'user', path: '/test', orderKey: 'a0' })
-      .run()
+    // Table columns may lag behind the latest schema before migrations run.
+    dbh.sqlite
+      .prepare(
+        'INSERT INTO agent_workspace (id, name, type, path, order_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(workspaceId, 'Work', 'user', '/test', 'a0', 1, 1)
     const root = uuid()
     const contextId = uuid()
     const backendId = uuid()
