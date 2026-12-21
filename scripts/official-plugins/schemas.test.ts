@@ -1,0 +1,115 @@
+import { Ajv2020 } from 'ajv/dist/2020'
+import { describe, expect, it } from 'vitest'
+
+import { releaseVersion } from '../../src/main/features/plugins/package/official/contracts'
+import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
+import { generateSchemas } from './schemas'
+
+const files = generateSchemas()
+const ajv = new Ajv2020({ strictRequired: false })
+const load = (filename: string) => JSON.parse(files.get(filename)!)
+const validateExtension = ajv.compile(load('extension.schema.json'))
+const validatePlugin = ajv.compile(load('plugin.schema.json'))
+const validateCatalog = ajv.compile(load('catalog.schema.json'))
+
+describe('generated plugin schemas', () => {
+  it('reproduces both examples and validates them with the standalone, composed and offline contracts', () => {
+    expect(generateSchemas()).toEqual(files)
+    for (const file of ['examples/minimal.json', 'examples/github.json']) {
+      const plugin = load(file)
+      expect(validatePlugin(plugin)).toBe(true)
+      expect(validateExtension(plugin.extensions['com.cherryai.studio'])).toBe(true)
+      expect(parseOfficialManifest(files.get(file)!).pluginId).toBe(plugin.name)
+    }
+  })
+
+  it('rejects the same non-canonical release versions in the editor schema, the contract and the CLI', () => {
+    const plugin = load('examples/minimal.json')
+    // A release version is canonical only when semver.valid(version) === version, so the editor must
+    // not accept leading zeros, empty prerelease identifiers, build metadata or a v prefix.
+    const canonical = ['1.0.0', '0.0.0', '1.0.0-rc.1', '1.0.0-alpha', '1.0.0-0.3.7', '1.0.0-0a', '1.0.0--1']
+    const nonCanonical = [
+      '01.0.0',
+      '1.0.0-rc..1',
+      '1.0.0-01',
+      '1.0.0-',
+      '1.0',
+      '1.0.0+b.1',
+      'v1.0.0',
+      '9007199254740992.0.0'
+    ]
+    for (const version of canonical) {
+      const manifest = JSON.stringify({ ...plugin, version })
+      expect(validatePlugin({ ...plugin, version })).toBe(true)
+      expect(releaseVersion.safeParse(version).success).toBe(true)
+      expect(() => parseOfficialManifest(manifest)).not.toThrow()
+    }
+    for (const version of nonCanonical) {
+      const manifest = JSON.stringify({ ...plugin, version })
+      expect(validatePlugin({ ...plugin, version })).toBe(false)
+      expect(releaseVersion.safeParse(version).success).toBe(false)
+      expect(() => parseOfficialManifest(manifest)).toThrow()
+    }
+  })
+
+  it('declares the dialect only at the resource root while retaining the manifest property', () => {
+    const plugin = load('plugin.schema.json')
+    expect(plugin.$schema).toBe('https://json-schema.org/draft/2020-12/schema')
+    const embedded = plugin.allOf[1].properties.extensions.properties['com.cherryai.studio']
+    expect(embedded.properties.$schema.const).toBe(load('extension.schema.json').$id)
+    expect([plugin.allOf[0].$schema, embedded.$schema]).toEqual([undefined, undefined])
+  })
+
+  it('applies upstream, official and nested constraints to the same document', () => {
+    const plugin = load('examples/github.json')
+    const key = 'com.cherryai.studio'
+    const extension = plugin.extensions[key]
+    for (const invalid of [
+      { ...plugin, name: 'builtin.sample' },
+      { ...plugin, name: 'cherry.sample--typo' },
+      { ...plugin, extensions: {} },
+      { ...plugin, extensions: { ...plugin.extensions, 'invalid/key': {} } },
+      { ...plugin, extensions: { [key]: { ...extension, $schema: 'https://example.org/unknown' } } },
+      { ...plugin, extensions: { [key]: { ...extension, hostAccess: ['grant.all'] } } },
+      { ...plugin, extensions: { [key]: { ...extension, native: { ui: extension.native.ui } } } }
+    ]) {
+      expect(validatePlugin(invalid)).toBe(false)
+      expect(() => parseOfficialManifest(JSON.stringify(invalid))).toThrow()
+    }
+  })
+
+  it('requires release integrity, update floors and revocation metadata in the catalog payload', () => {
+    const release = {
+      pluginId: 'cherry.sample',
+      version: '1.0.0',
+      channel: 'stable',
+      sourceSha: 'c'.repeat(40),
+      platform: 'universal',
+      engines: { sdk: '^1', cherry: '^2' },
+      capabilityDigest: 'd'.repeat(64),
+      assetUrl:
+        'https://github.com/CherryHQ/cherry-studio-plugins/releases/download/cherry.sample-v1.0.0/cherry.sample-1.0.0.cherry',
+      length: 1024,
+      sha256: 'a'.repeat(64)
+    }
+    const catalog = {
+      sequence: 1,
+      expiresAt: 1900000000,
+      releases: [release],
+      minimumSafeVersions: { 'cherry.sample': '1.0.0' },
+      revocations: [{ pluginId: 'cherry.sample', sha256: 'b'.repeat(64) }]
+    }
+    expect(validateCatalog(catalog)).toBe(true)
+    for (const change of [
+      { sha256: 'invalid' },
+      { length: 0 },
+      { assetUrl: 'https://example.org/pkg.cherry' },
+      { pluginId: 'builtin.sample' }
+    ]) {
+      expect(validateCatalog({ ...catalog, releases: [{ ...release, ...change }] })).toBe(false)
+    }
+    for (const field of ['sequence', 'expiresAt', 'minimumSafeVersions', 'revocations']) {
+      expect(validateCatalog({ ...catalog, [field]: undefined })).toBe(false)
+    }
+  })
+})

@@ -82,7 +82,6 @@ import {
 import {
   getUserWorkspaceId,
   useWorkspaceEnvironmentBarData,
-  WorkspaceEnvironmentBadge,
   WorkspaceEnvironmentComposerBar
 } from './components/WorkspaceEnvironmentAction'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
@@ -353,6 +352,7 @@ const AgentChat = ({
     modelId: activeModel?.id,
     agentType: activeAgent?.type,
     agentName: activeAgent?.name,
+    localPresetId,
     permissionRequestComponent: AgentPermissionRequestComposer,
     sessionMessagesEnabled,
     sessionHistoryFetchOnMount: shouldFetchSessionHistoryOnMount,
@@ -700,7 +700,6 @@ const AgentChat = ({
                 modelFilter={agentModelFilter}
                 onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
               />
-              {!isEmptyConversation && Boolean(sessionSnapshot.environment) && <WorkspaceEnvironmentBadge />}
             </div>
           ) : undefined
         }
@@ -935,7 +934,7 @@ const AgentChatSessionCenter = ({
   const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
   const usesSessionLease = localRuntime?.enabled === true && isAcpLocalAgentProtocol(localPresetId)
   const turnGateRef = useRef({
-    sessionName: session.name,
+    session,
     isActive: !tabId || isActiveTab,
     isEligible:
       (!tabId || isActiveTab) &&
@@ -951,7 +950,7 @@ const AgentChatSessionCenter = ({
     runWithProvision: runTurnWithProvision
   })
   turnGateRef.current = {
-    sessionName: session.name,
+    session,
     isActive: !tabId || isActiveTab,
     isEligible:
       (!tabId || isActiveTab) &&
@@ -970,7 +969,7 @@ const AgentChatSessionCenter = ({
     () =>
       registerAgentSessionTurnTarget({
         sessionId,
-        getSessionName: () => turnGateRef.current.sessionName,
+        getSessionMeta: () => turnGateRef.current.session,
         isActive: () => turnGateRef.current.isActive,
         isEligible: () => turnGateRef.current.isEligible,
         runWithProvision: (dispatch) => turnGateRef.current.runWithProvision(dispatch)

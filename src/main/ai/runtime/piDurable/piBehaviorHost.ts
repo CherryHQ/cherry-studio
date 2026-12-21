@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
 
 import * as z from 'zod'
 
 import { application } from '@application'
-import { decideApproval, type CallRef, type HostPorts, type BehaviorEvent } from '@cherrystudio/agent-behavior'
 import type { JsonValue, ThreadId, Thread } from '@cherrystudio/agent-runtime'
+import type { CallRef, DurableThreadHost, BehaviorEvent } from '@cherrystudio/agent-runtime-pi-durable'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { authorizeTool } from '@main/ai/toolApproval/toolDecision'
+import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
@@ -17,7 +18,7 @@ import { getRawModelId } from '@shared/utils/model'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { readPiApprovalFacts, type PiApprovalContext } from './piApprovalFacts'
-import { PI_TRANSPORT, projectPiCanonicalToolCall } from './PiMessageMetadata'
+import { PI_TRANSPORT } from './PiMessageMetadata'
 import { matchPiSubagentModel } from './piSubagentModelMatch'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
@@ -45,17 +46,16 @@ const verdictSchema = z.object({ verdict: z.enum(['met', 'not_met', 'impossible'
 const approvalId = () => `behavior:${randomUUID()}`
 
 /** Desktop services for one root's behavior tree; no tool loop or policy decisions live here. */
-export async function createPiBehaviorHost(options: HostOptions): Promise<{
-  host: HostPorts
+export function createPiBehaviorHost(options: HostOptions): {
+  host: DurableThreadHost
   configureChild(child: { thread: Thread; modelKey: string }): Promise<Binding>
-}> {
-  const { DEFAULT_MAX_BACKGROUND } = await import('@cherrystudio/agent-behavior')
+} {
   const { input, approval, binding } = options
   const rootKey = options.rootModelKey ?? `${binding.model.provider}/${binding.model.id}`
   const models = new Map<string, Model>([[rootKey, options.model]])
   const bindings = new Map<string, Binding>([[rootKey, binding]])
   const threads = new Map<ThreadId, string>([[options.root(), rootKey]])
-  const host: HostPorts = {
+  const host: DurableThreadHost = {
     ...createPiInteractionPorts(options),
     models: {
       async find(query) {
@@ -117,22 +117,8 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
         return verdictSchema.parse(JSON.parse(json))
       }
     },
-    outputStore: {
-      async save(file) {
-        const path = application.getPath('feature.agents.outputs', file.name)
-        await writeFile(path, file.content, 'utf8')
-        return path
-      }
-    },
     observation: { emit: options.observe },
-    settings: {
-      goalDefaults: () => ({ maxGoalRounds: 100, maxGoalRoundsCeiling: 1000, blockedAfter: 3 }),
-      autonomy: () => 'auto',
-      permissionMode: () => approval.getPermissionMode() ?? 'default',
-      attendance: () => approval.getInteractionState().userResponse,
-      maxBackground: () => DEFAULT_MAX_BACKGROUND,
-      offloadThreshold: () => 20_000
-    }
+    permissionMode: () => approval.getPermissionMode() ?? 'default'
   }
   return {
     host,
@@ -159,18 +145,9 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
   }
 }
 
-async function readCurrentPiApprovalFacts(approval: PiApprovalContext, name: string, args: Record<string, JsonValue>) {
-  for (let attempt = 1; ; attempt++) {
-    const facts = await readPiApprovalFacts(approval, name, args)
-    if (facts.permissionMode === undefined || facts.permissionMode === (approval.getPermissionMode() ?? 'default'))
-      return facts
-    if (attempt === 3) return { ...facts, approvalRequired: true }
-  }
-}
-
 export function createPiInteractionPorts(
   options: Pick<HostOptions, 'input' | 'root' | 'approval' | 'emit' | 'toolCallIdentity' | 'contextId'>
-): Pick<HostPorts, 'approvals' | 'questions'> {
+): Pick<DurableThreadHost, 'approvals' | 'questions'> {
   const { input, approval } = options
   async function ask(
     call: CallRef,
@@ -186,7 +163,7 @@ export function createPiInteractionPorts(
     signal.throwIfAborted()
     const { toolCallId, parentToolCallId } = await options.toolCallIdentity(call)
     signal.throwIfAborted()
-    if (modeReevaluation && approval.getPermissionMode() !== modeReevaluation.modeAtAsk) {
+    if (modeReevaluation && (approval.getPermissionMode() ?? 'default') !== modeReevaluation.modeAtAsk) {
       const immediate = await modeReevaluation.reevaluate()
       if (immediate) return immediate
     }
@@ -233,40 +210,32 @@ export function createPiInteractionPorts(
 
   return {
     approvals: {
-      facts: (call, tool) =>
-        readPiApprovalFacts(approval, tool.name, recordSchema.parse(tool.args), {
-          fromSubagent: call.thread !== options.root()
-        }),
-      async ask({ call, tool, details }, signal) {
-        const parsedArgs = recordSchema.parse(tool.args)
-        const modeAtAsk = approval.getPermissionMode()
-        const reevaluate = async (): Promise<DispatchDecision | undefined> => {
-          const facts = await readCurrentPiApprovalFacts(approval, tool.name, parsedArgs)
-          const decision = decideApproval(
-            { ...call, nested: false, tool: tool.name, args: parsedArgs },
-            facts,
-            approval.getPermissionMode() ?? 'default',
-            approval.getInteractionState().userResponse,
-            undefined
-          )
-          if (decision.kind === 'allow') {
-            return {
-              approved: true,
-              reevaluated: true,
-              ...(decision.args !== undefined ? { updatedInput: recordSchema.parse(decision.args) } : {})
-            }
-          }
-          if (decision.kind === 'block') {
-            return { approved: false, reevaluated: true, reason: decision.reason }
-          }
-          return undefined
-        }
-        const decision = await ask(call, tool.name, parsedArgs, signal, details, { modeAtAsk, reevaluate })
-        if (!decision) return { kind: 'unavailable' }
-        if (decision.reevaluated) return { kind: 'recheck' }
-        return decision.approved
-          ? { kind: 'granted', ...(decision.updatedInput && { args: recordSchema.parse(decision.updatedInput) }) }
-          : { kind: 'denied', feedback: decision.reasonSource === 'user' ? decision.reason : undefined }
+      authorize(call, readPlan, remember) {
+        const fromSubagent = call.thread !== options.root()
+        return authorizeTool(call, {
+          getPermissionMode: () => approval.getPermissionMode(),
+          getInteractionState: () => approval.getInteractionState(),
+          readPlan,
+          readFacts: (args) => readPiApprovalFacts(approval, call.tool, recordSchema.parse(args), { fromSubagent }),
+          ask: (request, modeAtAsk, review) =>
+            remember(async () => {
+              const reevaluate = async (): Promise<DispatchDecision | undefined> => {
+                const next = await review()
+                if (next.kind === 'ask') return undefined
+                if (next.kind === 'block') return { approved: false, reevaluated: true, reason: next.reason }
+                return { approved: true, reevaluated: true }
+              }
+              const decision = await ask(call, call.tool, recordSchema.parse(call.args), call.signal, request.details, {
+                modeAtAsk,
+                reevaluate
+              })
+              if (!decision) return { kind: 'unavailable' }
+              if (decision.reevaluated) return { kind: 'recheck' }
+              return decision.approved
+                ? { kind: 'granted', ...(decision.updatedInput && { args: recordSchema.parse(decision.updatedInput) }) }
+                : { kind: 'denied', feedback: decision.reasonSource === 'user' ? decision.reason : undefined }
+            })
+        })
       }
     },
     questions: {

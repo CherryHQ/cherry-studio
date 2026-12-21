@@ -1,0 +1,193 @@
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
+import type * as ReactI18next from 'react-i18next'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+
+import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
+import {
+  agentSessionSidebarBadgeSlot,
+  type AgentSessionSidebarBadgeSlotContribution
+} from '@cherrystudio/plugin-sdk/ui/agent'
+import type * as Ui from '@cherrystudio/ui'
+import zhCN from '@renderer/i18n/locales/zh-cn.json'
+import { getBuiltinUiPlugins } from '@renderer/services/plugins/registerBuiltinUiPlugins'
+import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
+import * as PluginRegistry from '@renderer/services/plugins/uiPluginRegistry'
+import { DEFAULT_AGENT_SESSION_SHOW_CONFIG } from '@shared/data/types/conversationList'
+
+import { SessionListOptionsMenu } from '../SessionListOptionsMenu'
+
+const testI18n = i18next.createInstance()
+
+const prefMocks = vi.hoisted(() => ({
+  showValue: {
+    agentAvatar: true,
+    time: false,
+    project: false,
+    model: false,
+    slots: {}
+  } as Record<string, unknown>,
+  setShowConfig: vi.fn<(next: unknown) => Promise<void>>()
+}))
+
+const badgeMocks = vi.hoisted(() => ({
+  entries: [] as RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[]
+}))
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const actual = await vi.importActual<typeof Ui>('@cherrystudio/ui')
+  return {
+    ...(await importOriginal()),
+    DropdownMenu: actual.DropdownMenu,
+    DropdownMenuCheckboxItem: actual.DropdownMenuCheckboxItem,
+    DropdownMenuContent: actual.DropdownMenuContent,
+    DropdownMenuItem: actual.DropdownMenuItem,
+    DropdownMenuPortal: actual.DropdownMenuPortal,
+    DropdownMenuRadioGroup: actual.DropdownMenuRadioGroup,
+    DropdownMenuRadioItem: actual.DropdownMenuRadioItem,
+    DropdownMenuSeparator: actual.DropdownMenuSeparator,
+    DropdownMenuSub: actual.DropdownMenuSub,
+    DropdownMenuSubContent: actual.DropdownMenuSubContent,
+    DropdownMenuSubTrigger: actual.DropdownMenuSubTrigger,
+    DropdownMenuTrigger: actual.DropdownMenuTrigger
+  }
+})
+
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof ReactI18next>()),
+  useTranslation: () => ({
+    i18n: testI18n,
+    t: testI18n.t
+  })
+}))
+
+vi.mock('@renderer/data/hooks/usePreference', () => ({
+  usePreference: (key: string) => {
+    if (key === 'agent.session.show') {
+      return [prefMocks.showValue, prefMocks.setShowConfig] as const
+    }
+    return [{ by: 'lastActivityAt', direction: 'desc' }, vi.fn()] as const
+  }
+}))
+
+vi.mock('@renderer/components/plugins/AgentSessionSidebarBadgeSlots', () => ({
+  useAgentSessionSidebarBadgeContributions: () => badgeMocks.entries
+}))
+
+vi.mock('@renderer/services/plugins/uiPluginRegistry', async (importOriginal) => {
+  const actual = await importOriginal<typeof PluginRegistry>()
+  return {
+    ...actual,
+    usePluginsI18nVersion: (pluginIds: readonly (string | undefined)[]) =>
+      actual.usePluginsI18nVersion(pluginIds, testI18n)
+  }
+})
+
+describe('SessionListOptionsMenu', () => {
+  beforeEach(async () => {
+    prefMocks.showValue = { ...DEFAULT_AGENT_SESSION_SHOW_CONFIG, slots: {} }
+    prefMocks.setShowConfig.mockReset()
+    badgeMocks.entries = [
+      {
+        pluginId: 'builtin.test-badge',
+        contribution: {
+          id: 'status',
+          labelKey: 'sidebar.badge.label',
+          defaultVisible: false,
+          component: () => null
+        }
+      }
+    ]
+    await testI18n.init({
+      lng: 'en-US',
+      fallbackLng: 'en-US',
+      resources: { 'en-US': { translation: {} } }
+    })
+  })
+
+  it('preserves all rapid Show toggles while earlier preference writes remain queued', async () => {
+    const user = userEvent.setup()
+    const resolvers: Array<() => void> = []
+    prefMocks.setShowConfig.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvers.push(resolve)
+        })
+    )
+
+    render(<SessionListOptionsMenu mode="time" onChange={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'chat.list.options' }))
+    await user.click(screen.getByRole('menuitem', { name: /^agent\.session\.show\.title/ }))
+    await user.keyboard('{ArrowRight}')
+
+    expect(await screen.findByRole('menuitemcheckbox', { name: /agent\.session\.show\.agent_avatar/ })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+
+    // Toggle Time, Project, and Model in rapid succession while prefMocks.showValue stays stale.
+    await user.keyboard('{ArrowDown}{Enter}')
+    await user.keyboard('{ArrowDown}{Enter}')
+    await user.keyboard('{ArrowDown}{Enter}')
+
+    expect(prefMocks.setShowConfig).toHaveBeenCalledTimes(3)
+    expect(prefMocks.setShowConfig.mock.calls[2][0]).toEqual({
+      agentAvatar: true,
+      time: true,
+      project: true,
+      model: true,
+      slots: {}
+    })
+
+    await act(async () => {
+      for (const resolve of resolvers) resolve()
+      await Promise.resolve()
+    })
+  })
+
+  it('re-translates plugin toggle labels when deferred plugin locale bundles load', async () => {
+    const user = userEvent.setup()
+    render(<SessionListOptionsMenu mode="time" onChange={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: 'chat.list.options' }))
+    await user.click(screen.getByRole('menuitem', { name: /^agent\.session\.show\.title/ }))
+    await user.keyboard('{ArrowRight}')
+
+    expect(await screen.findByRole('menuitemcheckbox', { name: 'status' })).toBeInTheDocument()
+
+    act(() => {
+      testI18n.addResourceBundle(
+        'en-US',
+        getPluginI18nNamespace('builtin.test-badge'),
+        { sidebar: { badge: { label: 'Live Status' } } },
+        true,
+        true
+      )
+    })
+
+    await waitFor(() => expect(screen.getByRole('menuitemcheckbox', { name: 'Live Status' })).toBeInTheDocument())
+  })
+
+  it('labels the built-in Git worktree toggle in Simplified Chinese', async () => {
+    const user = userEvent.setup()
+    testI18n.addResourceBundle('zh-CN', 'translation', zhCN)
+    await testI18n.changeLanguage('zh-CN')
+
+    const registry = new PluginRegistry.UiPluginRegistry()
+    const bridge = PluginRegistry.attachPluginI18nBridge(registry, testI18n)
+    const registrations = getBuiltinUiPlugins().map((plugin) => registry.registerPlugin(plugin))
+    onTestFinished(() => {
+      for (const registration of registrations) registration.dispose()
+      bridge.dispose()
+    })
+    badgeMocks.entries = [...registry.getExtensions(agentSessionSidebarBadgeSlot)]
+
+    render(<SessionListOptionsMenu mode="workdir" onChange={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: '列表选项' }))
+    await user.click(screen.getByRole('menuitem', { name: /^显示/ }))
+    await user.keyboard('{ArrowRight}')
+
+    expect(await screen.findByRole('menuitemcheckbox', { name: '工作树' })).toBeInTheDocument()
+  })
+})
