@@ -505,6 +505,11 @@ export function WorkspaceCreateDialog({
 
         if (controller.signal.aborted || !mountedRef.current) return
 
+        if (preflightResult.status === 'rejected') {
+          setErrorMsg(preflightResult.message)
+          return
+        }
+
         if (preflightResult.status === 'ready') {
           await registerAndFinishWorkspace(preflightResult)
           return
