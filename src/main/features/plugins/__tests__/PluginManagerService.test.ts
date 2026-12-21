@@ -328,6 +328,66 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(fs.readFileSync(path.join(assets, 'repo/README'), 'utf8')).toBe('user work')
   })
 
+  it('keeps the installation until abandoned server setup cleanup succeeds', async () => {
+    const fixture = await officialFixture()
+    const { id } = fixture
+    const release = vi.fn(async (): Promise<void> => {
+      throw new Error('busy')
+    })
+    const mod = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.onDispose(release)
+        throw new Error('setup failed')
+      }
+    })
+    manager.configureOfficialPlugins(fixture.client(), (_, signal, generation) =>
+      registry.preparePlugin(mod, generation, signal)
+    )
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    await expect(manager.setEnabled(id, true)).rejects.toThrow('Plugin cleanup failed')
+    await expect(manager.setEnabled(id, false)).rejects.toThrow('Plugin cleanup failed')
+    await expect(manager.clearData(id)).rejects.toThrow('Plugin cleanup failed')
+    await expect(manager.uninstall(id)).rejects.toThrow('Plugin cleanup failed')
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    release.mockImplementation(async () => {})
+    await manager.uninstall(id)
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    await registry.registerPlugin(defineServerPlugin({ id }))
+  })
+
+  it('keeps protected workspace files through uninstall rollback and cleanup retry', async () => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'retained')
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    writeFile(workspace, 'notes.txt', 'mine')
+    writeFile(data, 'workspaces/disposable.txt', 'discard')
+    vi.spyOn(pluginInstallationService, 'deleteByIdTx').mockImplementationOnce(() => {
+      throw new Error('rollback')
+    })
+    await expect(manager.uninstall(id)).rejects.toThrow('rollback')
+    expect(fs.readFileSync(path.join(data, 'workspaces/disposable.txt'), 'utf8')).toBe('discard')
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    const prune = vi.spyOn(registry, 'purgePluginDataDirectory').mockImplementationOnce(() => {
+      throw new Error('busy')
+    })
+    await expect(manager.uninstall(id)).rejects.toMatchObject({ code: 'PLUGIN_CLEANUP_PENDING' })
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    prune.mockRestore()
+    const missing = vi.spyOn(registry, 'getProtectedDataPaths').mockReturnValue([])
+    await expect(manager.uninstall(id, { cleanupOnly: true })).rejects.toMatchObject({ code: 'PLUGIN_CLEANUP_PENDING' })
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    missing.mockRestore()
+    await manager.uninstall(id, { cleanupOnly: true })
+    expect(fs.readFileSync(path.join(workspace, 'notes.txt'), 'utf8')).toBe('mine')
+    expect(fs.existsSync(path.join(data, 'workspaces/disposable.txt'))).toBe(false)
+  })
+
   it('rejects canceled, expired and subsequently revoked previews before creating an installation', async () => {
     const { preview, confirm, id, publish, releases } = await officialInstall()
     manager.cancelOfficialInstall(preview.previewId, 'first')

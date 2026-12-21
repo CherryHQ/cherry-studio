@@ -153,12 +153,17 @@ export class PluginRegistryService extends BaseService {
     return record
   }
 
+  // Failed setup can leave cleanup work before the activation owner receives a handle.
+  retrySetupCleanup(pluginId: string) {
+    return this.plugins.get(pluginId)?.retrySetupCleanup?.()
+  }
+
   /** Register privately until the manager commits the verified installation. */
   async preparePlugin(mod: ServerPluginModule, generation: number, signal: AbortSignal) {
     signal.throwIfAborted()
-    const retry = this.plugins.get(mod.id)?.retrySetupCleanup
+    const retry = this.retrySetupCleanup(mod.id)
     if (retry) {
-      await retry()
+      await retry
       signal.throwIfAborted()
     }
     const record = this.reserve(mod)
@@ -233,7 +238,7 @@ export class PluginRegistryService extends BaseService {
 
   /**
    * Allows host domains to declare live filesystem paths inside a plugin's data
-   * directory that must not be removed during Clear Data (inversion of control so
+   * directory that must not be removed during Clear Data or uninstall (inversion of control so
    * the plugin runtime stays decoupled from concrete host domains).
    */
   registerProtectedDataPathsProvider(provider: (pluginId: string) => readonly string[]): Disposable {
@@ -251,8 +256,10 @@ export class PluginRegistryService extends BaseService {
     return protectedPaths
   }
 
-  purgePluginDataDirectory(pluginId: string): void {
-    this.purgePluginDirectory('feature.plugins.data', pluginId, this.getProtectedDataPaths(pluginId))
+  purgePluginDataDirectory(pluginId: string, options?: { requireProtectedPaths: boolean }): void {
+    const paths = this.getProtectedDataPaths(pluginId)
+    if (options?.requireProtectedPaths && !paths.length) throw new Error('Protected plugin paths unavailable')
+    this.purgePluginDirectory('feature.plugins.data', pluginId, paths)
   }
 
   /** Manager serializes the purge and any subsequent restart under its per-plugin lock. */
