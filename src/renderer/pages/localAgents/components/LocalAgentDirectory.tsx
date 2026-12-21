@@ -35,24 +35,27 @@ import {
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreference } from '@data/hooks/usePreference'
-import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import {} from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { AgentUpgradeControl } from '@renderer/components/localAgent/AgentUpgradeControl'
 import { LocalAgentModelList } from '@renderer/components/localAgent/LocalAgentModelList'
 import { modelSettingsDetailClasses } from '@renderer/components/modelSettingsStyles'
+import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import { useDataChange, useInvalidateCache, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useLocalAgentModelCatalog } from '@renderer/hooks/agent/useLocalAgentModelCatalog'
 import { useLocalAgentModelSelection } from '@renderer/hooks/agent/useLocalAgentModelSelection'
 import { useLocalAgentVersion } from '@renderer/hooks/agent/useLocalAgentVersion'
 import { useCloseConversationTabs, useCurrentTabId, useOptionalTabsContext } from '@renderer/hooks/tab'
+import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { createAgentAndRefresh } from '@renderer/services/createAgent'
 import { loggerService } from '@renderer/services/LoggerService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { openExternalWebsiteFromLink } from '@renderer/services/website'
 import { classifyLocalAgentError } from '@renderer/utils/agent/localAgentError'
 import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
@@ -89,10 +92,12 @@ const installErrorKeys = {
   unsupported: 'local_agents.install_error.unsupported',
   missing_runtime: 'local_agents.install_error.missing_runtime',
   managed_runtime: 'local_agents.install_error.managed_runtime',
+  incompatible_runtime: 'local_agents.install_error.incompatible_runtime',
+  package_resolution: 'local_agents.install_error.package_resolution',
   failed: 'local_agents.install_error.failed',
   not_detected: 'local_agents.install_error.not_detected',
   stopping: 'local_agents.install_error.stopping'
-} as const
+} as const satisfies Record<Extract<LocalAgentInstallResult, { ok: false }>['reason'], string>
 
 const uninstallErrorKeys = {
   busy: 'local_agents.uninstall_error.busy',
@@ -160,11 +165,13 @@ function missingChatExecutable(detection?: LocalAgentDetection, config?: LocalAg
 }
 
 export function LocalAgentDirectory({
+  routePath = '/settings/local-agents',
   renderCliConfig,
   renderDetails = (props) => <LocalAgentDetails key={props.preset?.id ?? props.agent?.id ?? 'custom-new'} {...props} />,
   getRowMenuItems
 }: {
-  getRowMenuItems?: (id: string, tool: CodeCli | undefined, name: string) => readonly CommandContextMenuExtraItem[]
+  routePath?: '/app/local-agents' | '/settings/local-agents'
+  getRowMenuItems?: (id: string, tool: CodeCli | undefined, name: string) => readonly MenuAction[]
   renderCliConfig?: (tool: string) => ReactNode
   renderDetails?: (props: ComponentProps<typeof LocalAgentDetails>) => ReactNode
 }) {
@@ -209,14 +216,14 @@ export function LocalAgentDirectory({
   const navigateToSelection = useCallback(() => {
     if (pendingSelection) {
       setSelected(pendingSelection)
-      void navigate({ to: '/settings/local-agents', search: { id: pendingSelection }, replace: true })
+      void navigate({ to: routePath, search: { id: pendingSelection }, replace: true })
     }
     setPendingSelection(undefined)
-  }, [navigate, pendingSelection])
+  }, [navigate, pendingSelection, routePath])
   const cancelNavigation = useCallback(() => {
     setPendingSelection(undefined)
-    void navigate({ to: '/settings/local-agents', search: { id: selected }, replace: true })
-  }, [navigate, selected])
+    void navigate({ to: routePath, search: { id: selected }, replace: true })
+  }, [navigate, routePath, selected])
   const detectionRequest = useRef(0)
   const refresh = useCallback(async (manual = false) => {
     const request = ++detectionRequest.current
@@ -321,7 +328,7 @@ export function LocalAgentDirectory({
       if (entry?.id === agent.id) {
         setSelected('claude')
         setPendingSelection(undefined)
-        void navigate({ to: '/settings/local-agents', search: { id: 'claude' }, replace: true })
+        void navigate({ to: routePath, search: { id: 'claude' }, replace: true })
       }
       await Promise.allSettled([refetch(), refetchArchivedAgents()])
       toast.success(t('common.archived', { name: agent.name }))
@@ -337,8 +344,8 @@ export function LocalAgentDirectory({
       <aside
         data-ui="code.navigation"
         className="flex h-full w-(--settings-width) min-w-(--settings-width) shrink-0 flex-col border-r-[0.5px] border-border">
-        <div className="px-2.5 pt-2.5">
-          <InputGroup className="h-8 rounded-[10px] bg-background shadow-none">
+        <div className="flex h-(--navbar-height) shrink-0 items-center px-2">
+          <InputGroup className="h-8 rounded-lg bg-background shadow-none">
             <InputGroupAddon className="pl-2.5">
               <Search className="lucide-custom size-3.5 text-muted-foreground" />
             </InputGroupAddon>
@@ -347,7 +354,7 @@ export function LocalAgentDirectory({
               placeholder={t('common.search')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="px-1.5 text-sm"
+              className="h-full min-w-0 px-1.5 text-[13px] md:text-[13px]"
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                   e.stopPropagation()
@@ -381,7 +388,7 @@ export function LocalAgentDirectory({
             </InputGroupAddon>
           </InputGroup>
         </div>
-        <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'space-y-2 px-2.5 pt-2 pb-2.5' }}>
+        <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'space-y-1 px-1.5 pb-2' }}>
           {[2, 1, 0].map((priority) => {
             const items = listedEntries.filter((entry) => getPriority(entry) === priority)
             const visibleItems = items.filter((entry) => entry.name.toLowerCase().includes(query.toLowerCase()))
@@ -394,7 +401,7 @@ export function LocalAgentDirectory({
                 getId={(entry) => entry.id}
                 dragHandle
                 disabled={!!query || detecting}
-                gap="0.5rem"
+                gap="0.25rem"
                 restrictions={{ scrollableAncestor: true }}
                 accessibility={{
                   screenReaderInstructions: { draggable: t('local_agents.drag.instructions') },
@@ -451,12 +458,12 @@ export function LocalAgentDirectory({
                   const agent = e.agent
                   if (!e.preset && agent && !agent.deletedAt) {
                     menuItems.push({
-                      type: 'item',
+                      type: 'command',
                       id: `local-agent.delete.${agent.id}`,
                       label: t('common.delete'),
                       icon: <Trash2 size={14} />,
                       destructive: true,
-                      onSelect: () => void archiveAgent(agent)
+                      run: () => void archiveAgent(agent)
                     })
                   }
                   const hasMenu = menuItems.length > 0
@@ -466,9 +473,8 @@ export function LocalAgentDirectory({
                       <Button
                         variant="ghost"
                         className={cn(
-                          'h-8 w-full justify-between gap-0 rounded-[10px] border border-transparent py-0 pr-2.5 pl-3 text-left font-normal text-foreground shadow-none hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:ring-0',
-                          hasMenu && 'pr-8',
-                          entry?.id === e.id && 'bg-muted font-medium'
+                          'h-8 w-full justify-between gap-0 rounded-lg border-0 py-0 pr-2.5 pl-3 text-left font-normal text-foreground shadow-none hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover aria-pressed:bg-resource-list-row-selected aria-pressed:font-medium aria-pressed:text-resource-list-row-selected-foreground',
+                          hasMenu && 'pr-8'
                         )}
                         aria-pressed={entry?.id === e.id}
                         aria-label={e.id.startsWith('cli:') ? e.name : `${e.name} · ${status}`}
@@ -480,7 +486,7 @@ export function LocalAgentDirectory({
                             size={26}
                             variant="card"
                           />
-                          <span className="min-w-0 truncate text-sm leading-[1.35] text-foreground">{e.name}</span>
+                          <span className="min-w-0 truncate text-[13px] leading-5">{e.name}</span>
                         </span>
                         {unavailable ? (
                           <Tooltip content={status} asChild>
@@ -515,8 +521,9 @@ export function LocalAgentDirectory({
                             />
                           )}
                           <CommandPopupMenu
-                            location="webcontents.context"
-                            extraItems={menuItems}
+                            location="resource.context"
+                            target={{ resourceId: e.id }}
+                            contributions={menuItems}
                             open={menuOpen}
                             onOpenChange={(open) =>
                               setOpenMenuId((current) => (open ? e.id : current === e.id ? undefined : current))
@@ -538,7 +545,10 @@ export function LocalAgentDirectory({
                     </div>
                   )
                   return hasMenu ? (
-                    <CommandContextMenu location="webcontents.context" extraItems={menuItems}>
+                    <CommandContextMenu
+                      location="resource.context"
+                      target={{ resourceId: e.id }}
+                      contributions={menuItems}>
                       {row}
                     </CommandContextMenu>
                   ) : (
@@ -552,7 +562,7 @@ export function LocalAgentDirectory({
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t('common.no_results')}</p>
           )}
         </ScrollArea>
-        <div className="shrink-0 px-2.5 pb-2.5">
+        <div className="shrink-0 px-2 pb-2">
           <Button
             variant="outline"
             size="sm"
@@ -594,7 +604,7 @@ export function LocalAgentDirectory({
                 await Promise.all([refetch(), refetchArchivedAgents()])
                 setPendingSelection(undefined)
                 setSelected(id)
-                void navigate({ to: '/settings/local-agents', search: { id }, replace: true })
+                void navigate({ to: routePath, search: { id }, replace: true })
                 if (refreshInstallations) await refresh()
               }
             })
@@ -645,6 +655,7 @@ export function LocalAgentDetails({
   const closeConversationTabs = useCloseConversationTabs()
   const tabs = useOptionalTabsContext()
   const currentTabId = useCurrentTabId()
+  const isDetached = useWindowFrame().mode === 'window'
   const archived = !!agent?.deletedAt
   const displayName = preset ? presetDisplayName(preset, agent?.name) : (agent?.name ?? t('local_agents.custom'))
   const initial: LocalAgentConfiguration = agent?.localRuntime
@@ -820,15 +831,22 @@ export function LocalAgentDetails({
       const url = sessionId
         ? app.conversationRoute!.urlForKey(sessionId)
         : `/app/agents?agentId=${encodeURIComponent(agent.id)}`
+      const keepDirectory = tabs.tabs.some((tab) => tab.id === currentTabId && tab.isPinned)
+      if (keepDirectory && isDetached) {
+        openRoute(url)
+        return
+      }
       const target =
         (sessionId && findConversationTab(tabs.tabs, { conversationType: 'agent', conversationId: sessionId })) ||
         tabs.tabs
-          .filter((tab) => tab.type === 'route' && tabBelongsToApp(app, tab.url))
+          .filter((tab) => !tab.isPinned && tab.type === 'route' && tabBelongsToApp(app, tab.url))
           .sort((a, b) => (b.lastAccessTime ?? 0) - (a.lastAccessTime ?? 0))[0]
       if (target) {
-        if (target.url !== url) tabs.updateTab(target.id, { url, title: agent.name })
-        tabs.closeTabs([currentTabId], target.id)
+        if (!target.isPinned && target.url !== url) tabs.updateTab(target.id, { url, title: agent.name })
+        if (!keepDirectory) tabs.closeTabs([currentTabId], target.id)
         tabs.setActiveTab(target.id)
+      } else if (keepDirectory) {
+        tabs.openTab(url, { title: agent.name })
       } else {
         tabs.updateTab(currentTabId, { url, title: agent.name })
       }
@@ -981,7 +999,7 @@ export function LocalAgentDetails({
       if (initial.enabled && !configuration.enabled && agent) {
         if (
           !(await popup.confirm({
-            title: t('local_agents.disable_archive.title', { name: savedName }),
+            title: t('local_agents.disable_archive.title', { name: displayName }),
             content: t('local_agents.disable_archive.description'),
             okText: t('local_agents.disable_archive.confirm')
           }))
@@ -1023,7 +1041,7 @@ export function LocalAgentDetails({
           showError(t('code.web_ui.stop_failed'))
           return false
         }
-        toast.success(t('common.archived', { name: savedName }))
+        toast.success(t('common.archived', { name: displayName }))
         return true
       }
       if (configuration.enabled || (!preset && !agent)) {
@@ -1138,13 +1156,13 @@ export function LocalAgentDetails({
           <div className={cn(modelSettingsDetailClasses.headerContentMaxWidth, 'flex min-h-7 items-center gap-3')}>
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
               <LocalAgentIcon presetId={preset?.id} size={26} variant="card" />
-              <h1 className="truncate text-[15px] leading-tight font-semibold text-foreground">
+              <h1 className="truncate text-sm leading-5 font-medium text-foreground">
                 {preset ? (
                   <a
                     className="text-inherit no-underline focus-visible:underline focus-visible:outline-hidden"
                     href={preset.helpUrl}
-                    target="_blank"
-                    rel="noreferrer">
+                    onClick={openExternalWebsiteFromLink}
+                    onAuxClick={openExternalWebsiteFromLink}>
                     {displayName}
                   </a>
                 ) : (
@@ -1175,12 +1193,12 @@ export function LocalAgentDetails({
                 <Tooltip content={t('common.advanced_settings')} asChild>
                   <Button
                     variant="ghost"
-                    size="icon"
-                    className="size-7 shrink-0 rounded-lg text-foreground-tertiary hover:text-foreground"
+                    size="icon-sm"
+                    className={workspaceToolClassName}
                     aria-label={t('common.advanced_settings')}
                     disabled={busy || (archived && !!preset)}
                     onClick={openEditor}>
-                    <Settings2 className="lucide-custom size-3.5 text-muted-foreground" />
+                    <Settings2 className="size-3.5" aria-hidden />
                   </Button>
                 </Tooltip>
                 <Button
@@ -1188,7 +1206,10 @@ export function LocalAgentDetails({
                   variant="link"
                   size="sm"
                   className="px-1 text-muted-foreground hover:text-foreground focus-visible:text-foreground">
-                  <a href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL} target="_blank" rel="noreferrer">
+                  <a
+                    href={LOCAL_AGENTS_FEEDBACK_ISSUE_URL}
+                    onClick={openExternalWebsiteFromLink}
+                    onAuxClick={openExternalWebsiteFromLink}>
                     {t('settings.about.feedback.button')}
                     <ArrowUpRight className="size-3" aria-hidden />
                   </a>
@@ -1210,7 +1231,9 @@ export function LocalAgentDetails({
         </div>
         <ScrollArea
           className="min-h-0 flex-1"
-          contentProps={{ className: 'flex min-h-full flex-col gap-2.5 px-6 pt-1.5 pb-2.5' }}
+          contentProps={{
+            className: cn(modelSettingsDetailClasses.scrollViewport, 'flex min-h-full flex-col gap-2.5 pb-2.5')
+          }}
           viewportProps={{ ref: setScrollElement }}>
           <div className={cn(modelSettingsDetailClasses.sectionStack, 'min-h-0 shrink-0')}>
             <div className="flex flex-wrap items-center gap-2">

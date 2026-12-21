@@ -1,3 +1,4 @@
+import type { SerializedError } from '@renderer/types/error'
 import { classifyError, type ErrorCategory, getLocalModelResolutionFailure } from '@renderer/utils/errorClassifier'
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
@@ -33,12 +34,23 @@ export function shouldSuggestSubscriptionModel(
   if (errorPart?.type !== 'data-error') return false
 
   const data = errorPart.data
-  const error = { ...data, name: data.name ?? null, message: data.message ?? null, stack: data.stack ?? null }
+  const error: SerializedError = {
+    ...data,
+    name: data.name ?? null,
+    message: data.message ?? null,
+    stack: data.stack ?? null
+  }
   const { messageSnapshot, modelId } = message.metadata
+  // A fallback failure is attributed to the backup provider that actually failed, not the message model.
+  const executionFailure = error.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
+  const failureProviderId = executionFailure?.failure?.context?.providerId
   const providerId =
+    (typeof data.providerId === 'string' && data.providerId ? data.providerId : undefined) ??
     messageSnapshot?.model?.provider ??
     (modelId && isUniqueModelId(modelId) ? parseUniqueModelId(modelId).providerId : undefined) ??
-    (typeof data.providerId === 'string' ? data.providerId : undefined)
+    (typeof failureProviderId === 'string' && failureProviderId && !failureProviderId.startsWith('runtime:')
+      ? failureProviderId
+      : undefined)
   if (!providerId || providerId === CHERRY_CLOUD_PROVIDER_ID) return false
 
   return (

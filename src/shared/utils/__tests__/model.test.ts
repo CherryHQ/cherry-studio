@@ -263,6 +263,15 @@ describe('Claude series predicates with [1m] context marker', () => {
   )
 
   it.each([
+    ['global.anthropic.claude-sonnet-4-5-20250929-v1:0', true],
+    ['global.anthropic.claude-haiku-4-5-20251001-v1:0', true],
+    ['claude-opus-4-5@20251101', true],
+    ['claude-sonnet-4-6', false]
+  ])('isTemperatureTopPMutuallyExclusiveModel classifies Bedrock/Vertex id %s as %s', (apiModelId, expected) => {
+    expect(isTemperatureTopPMutuallyExclusiveModel(modelWithId(apiModelId))).toBe(expected)
+  })
+
+  it.each([
     ['claude-sonnet-4-6[1m]', true],
     ['claude-opus-4-6 [1M]', true],
     ['gpt-4o[1m]', false]

@@ -9,6 +9,7 @@ import {
   Globe,
   ListTodo,
   NotebookPen,
+  Save,
   Search,
   Send,
   ShieldCheck,
@@ -22,8 +23,14 @@ import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Flex, Tooltip } from '@cherrystudio/ui'
+import { getFilePreviewFileName } from '@renderer/utils/filePreview'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
+import {
+  getAutomationReplToolKind,
+  isSubagentToolName,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 
 import { PlaceholderShimmerText } from '../blocks/PlaceholderShimmerText'
 import { useOptionalMessageListUiSelectors } from '../MessageListProvider'
@@ -32,7 +39,6 @@ import { AgentToolsType, TO_MARKDOWN_RUNTIME_TOOL_NAME } from './shared/agentToo
 import { toolPhaseToStatus, type ToolStatus, ToolStatusIndicator, useIsStreaming } from './shared/GenericTools'
 
 type Translate = (key: string, options?: Record<string, string>) => string
-const SESSION_CREATE_RUNTIME_TOOL_NAME = `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`
 export interface ToolActivity {
   label: string
   description?: string
@@ -74,11 +80,11 @@ export const TOOL_HEADER_UI: Record<string, { icon: ReactNode; labelKey?: string
   [AgentToolsType.Search]: { icon: <Search size={14} />, labelKey: 'message.tools.labels.search' },
   [AgentToolsType.Glob]: { icon: <FolderSearch size={14} />, labelKey: 'message.tools.labels.glob' },
   [AgentToolsType.Grep]: { icon: <FileSearch size={14} />, labelKey: 'message.tools.labels.grep' },
-  [AgentToolsType.Write]: { icon: <FileText size={14} />, labelKey: 'message.tools.labels.write' },
+  [AgentToolsType.Write]: { icon: <Save size={14} />, labelKey: 'message.tools.labels.write' },
   [AgentToolsType.Edit]: { icon: <FileEdit size={14} />, labelKey: 'message.tools.labels.edit' },
-  [AgentToolsType.MultiEdit]: { icon: <FileText size={14} />, labelKey: 'message.tools.labels.multiEdit' },
-  [AgentToolsType.WebSearch]: { icon: <Globe size={14} />, labelKey: 'message.tools.labels.webSearch' },
-  [PROVIDER_WEB_SEARCH_TOOL_NAME]: { icon: <Globe size={14} />, labelKey: 'message.tools.labels.webSearch' },
+  [AgentToolsType.MultiEdit]: { icon: <FileEdit size={14} />, labelKey: 'message.tools.labels.multiEdit' },
+  [AgentToolsType.WebSearch]: { icon: <Search size={14} />, labelKey: 'message.tools.labels.webSearch' },
+  [PROVIDER_WEB_SEARCH_TOOL_NAME]: { icon: <Search size={14} />, labelKey: 'message.tools.labels.webSearch' },
   [AgentToolsType.WebFetch]: { icon: <Globe size={14} />, labelKey: 'message.tools.labels.webFetch' },
   [AgentToolsType.NotebookEdit]: { icon: <NotebookPen size={14} />, labelKey: 'message.tools.labels.notebookEdit' },
   [AgentToolsType.TodoWrite]: { icon: <ListTodo size={14} />, labelKey: 'message.tools.labels.todoWrite' },
@@ -384,33 +390,35 @@ export function getReadableToolActivity(
   active: boolean,
   t: Translate
 ): ToolActivity | undefined {
-  if (toolName === 'automation_repl' || toolName === 'mcp__automation__js') {
+  const automationKind = getAutomationReplToolKind(toolName)
+  if (automationKind === 'execute') {
     return { label: getStringArg(args, 'title') ?? t('message.tools.automation.execute') }
   }
-  if (toolName === 'automation_repl_reset' || toolName === 'mcp__automation__reset') {
+  if (automationKind === 'reset') {
     return { label: t('message.tools.automation.reset') }
   }
   const labels = getActivityLabels(active, t)
   const searchText = getStringInput(args) ?? getStringArg(args, 'pattern') ?? getStringArg(args, 'query')
 
+  if (isSubagentToolName(toolName)) {
+    return {
+      label: labels.handle,
+      description:
+        getStringArg(args, 'description') ?? getStringArg(args, 'prompt') ?? t('message.tools.activity.assistantTask')
+    }
+  }
+  if (stripCherryBuiltinPrefixes(toolName) === SESSION_CREATE_TOOL_NAME) {
+    return {
+      label: t(active ? 'message.tools.sessionCreate.creating' : 'message.tools.sessionCreate.created'),
+      description: getStringArg(args, 'title') ?? t('message.tools.sessionCreate.untitled')
+    }
+  }
+
   switch (toolName) {
-    case AgentToolsType.Agent:
-    case AgentToolsType.Task:
-      return {
-        label: labels.handle,
-        description:
-          getStringArg(args, 'description') ?? getStringArg(args, 'prompt') ?? t('message.tools.activity.assistantTask')
-      }
     case AgentToolsType.Workflow:
       return {
         label: active ? t('message.tools.workflow.orchestrating') : t('message.tools.workflow.started'),
         description: getStringArg(args, 'name') ?? t('message.tools.workflow.workflow')
-      }
-    case SESSION_CREATE_TOOL_NAME:
-    case SESSION_CREATE_RUNTIME_TOOL_NAME:
-      return {
-        label: t(active ? 'message.tools.sessionCreate.creating' : 'message.tools.sessionCreate.created'),
-        description: getStringArg(args, 'title') ?? t('message.tools.sessionCreate.untitled')
       }
     case AgentToolsType.TaskCreate:
       return {
@@ -561,15 +569,32 @@ const Stats = ({ className, ...props }: ComponentPropsWithoutRef<'span'>) => (
   <span className={[STATS_CLASS, className].filter(Boolean).join(' ')} {...props} />
 )
 
-const CommandPreview = ({ fullText, text }: { fullText: string; text: string }) => {
+const CommandPreview = ({ fullText, text, className }: { fullText: string; text: string; className: string }) => {
   return (
     <code
       data-testid="tool-command-preview"
       title={fullText}
-      className="hidden min-w-0 max-w-[clamp(6rem,42vw,32rem)] shrink-[2] truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4 sm:block">
+      className={[
+        "min-w-0 max-w-[clamp(6rem,42vw,32rem)] shrink-[2] truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4",
+        className
+      ].join(' ')}>
       {text}
     </code>
   )
+}
+
+export function DeniedToolTarget({ view }: { view: ToolCallView }) {
+  const { canonical, identity, input } = view
+  if (identity.displayName === AgentToolsType.Write) {
+    const path = canonical?.kind === 'write' ? canonical.filePath : getStringArg(input, 'file_path')
+    return path ? <Description title={path}>{getFilePreviewFileName(path)}</Description> : null
+  }
+  if (identity.displayName === AgentToolsType.Bash) {
+    const args = canonical?.kind === 'shell' ? canonical : input
+    const preview = getCommandPreview(identity.displayName, args)
+    return preview ? <CommandPreview {...preview} className="block" /> : null
+  }
+  return null
 }
 
 const StatusWrapper = ({ className, ...props }: ComponentPropsWithoutRef<'div'>) => (
@@ -581,7 +606,7 @@ function getToolNameClassName(variant: ToolHeaderProps['variant']): string {
     'items-center gap-1.5',
     variant === 'collapse-label' &&
       'font-normal text-muted-foreground group-hover/tool-group-trigger:text-foreground [&_.tool-icon]:text-foreground-tertiary',
-    variant === 'standalone' && 'font-medium text-foreground [&_.tool-icon]:text-primary'
+    variant === 'standalone' && 'font-medium text-foreground [&_.tool-icon]:text-muted-foreground'
   ]
     .filter(Boolean)
     .join(' ')
@@ -630,7 +655,9 @@ const McpToolHeader: FC<McpToolHeaderProps> = memo(function McpToolHeader({
   return (
     <Container>
       <ToolName className={getToolNameClassName(variant)}>
-        <span className={getToolIconClassName(isIconBreathing)}>{MCP_TOOL_ICON}</span>
+        <span aria-hidden="true" className={getToolIconClassName(isIconBreathing)}>
+          {MCP_TOOL_ICON}
+        </span>
         {shimmer ? (
           <PlaceholderShimmerText className="name min-w-0 max-w-full truncate">
             {mcp.serverName} : {mcp.toolName}
@@ -710,9 +737,9 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   return (
     <Container>
       <ToolName className={getToolNameClassName(variant)}>
-        {variant !== 'collapse-label' && (
-          <span className={getToolIconClassName(isIconBreathing)}>{propIcon || getAgentToolIcon(toolName)}</span>
-        )}
+        <span aria-hidden="true" className={getToolIconClassName(isIconBreathing)}>
+          {propIcon || getAgentToolIcon(toolName)}
+        </span>
         {shimmer ? (
           <PlaceholderShimmerText className="name min-w-0 max-w-full truncate">{displayLabel}</PlaceholderShimmerText>
         ) : (
@@ -720,7 +747,7 @@ const ToolHeader: FC<ToolHeaderProps> = ({
         )}
       </ToolName>
       {description && <Description>{description}</Description>}
-      {commandPreview && <CommandPreview text={commandPreview.text} fullText={commandPreview.fullText} />}
+      {commandPreview && <CommandPreview {...commandPreview} className="hidden sm:block" />}
       {stats && <Stats>{stats}</Stats>}
       {showStatus && status && (
         <StatusWrapper>

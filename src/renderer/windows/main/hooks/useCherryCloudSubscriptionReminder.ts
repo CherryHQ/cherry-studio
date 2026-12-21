@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
@@ -18,6 +19,14 @@ export function useCherryCloudSubscriptionReminder(): void {
   const { session, activePaid } = useCherryCloudPlans()
   const { receipt, refresh } = useCherryCloudReceipt()
   const last = useRef<{ scopeId: string; paidId: string | null; observedRevision: number } | null>(null)
+  const scopeId = receipt?.status.phase === 'signed-in' ? receipt.status.scopeId : null
+  const currentScope = useRef<string | null>(null)
+  useEffect(() => {
+    currentScope.current = scopeId
+    return () => {
+      currentScope.current = null
+    }
+  }, [scopeId])
   useEffect(() => {
     if (session.status?.phase !== 'signed-in') return
     const onFocus = () => {
@@ -44,11 +53,19 @@ export function useCherryCloudSubscriptionReminder(): void {
       void ipcApi
         .request('cherry_cloud.default_model.adopt', { modelId: defaultModelId })
         .then(async (adopted) => {
-          if (!adopted) return
+          if (!adopted || currentScope.current !== status.scopeId) return
           const model = await dataApiService.get(`/models/${defaultModelId}`).catch(() => undefined)
+          if (currentScope.current !== status.scopeId) return
+          // The user may have replaced every adopted default while the model name was loading.
+          if (
+            preferenceService.getCachedValue('chat.default_model_id') !== defaultModelId &&
+            preferenceService.getCachedValue('feature.translate.model_id') !== defaultModelId &&
+            preferenceService.getCachedValue('feature.quick_assistant.model_id') !== defaultModelId
+          )
+            return
           toast.info(
             t('settings.subscription.default_model_switched', {
-              model: model?.name ?? parseUniqueModelId(defaultModelId).modelId
+              model: model?.name?.trim() ? model.name : parseUniqueModelId(defaultModelId).modelId
             })
           )
         })
@@ -57,7 +74,7 @@ export function useCherryCloudSubscriptionReminder(): void {
     const message = t('settings.subscription.activated', { plan: activePaid.plan.display_name })
     // While the China notification stream is live, the notification center announces the change instead.
     void notificationsAnnounceChanges().then((announced) => {
-      if (!announced) toast.success(message)
+      if (!announced && currentScope.current === status.scopeId) toast.success(message)
     })
   }, [activePaid, receipt, t])
 }

@@ -1,0 +1,21 @@
+diff --git a/lib/dispatcher/proxy-agent.js b/lib/dispatcher/proxy-agent.js
+index 8a6b6f77821d3a7e4e504a7c8119d4ad643182fe..c2e013431f8e10fa91b548d2f1af5e5c6e727c66 100644
+--- a/lib/dispatcher/proxy-agent.js
++++ b/lib/dispatcher/proxy-agent.js
+@@ -8,6 +8,7 @@ const { InvalidArgumentError, RequestAbortedError, SecureProxyConnectionError, P
+ const buildConnector = require('../core/connect')
+ const Client = require('./client')
+ const { channels } = require('../core/diagnostics')
++const util = require('../core/util')
+ const Socks5ProxyAgent = require('./socks5-proxy-agent')
+ 
+ const kAgent = Symbol('proxy agent')
+@@ -194,7 +195,7 @@ class ProxyAgent extends DispatcherBase {
+               host: opts.host,
+               ...(opts.connections == null || opts.connections > 0 ? { 'proxy-connection': 'keep-alive' } : {})
+             },
+-            servername: this[kProxyTls]?.servername || proxyHostname
++            servername: this[kProxyTls]?.servername || util.getServerName(proxyHostname) || undefined
+           }
+           const { socket, statusCode } = await this[kClient].connect(connectParams)
+           if (statusCode !== 200) {

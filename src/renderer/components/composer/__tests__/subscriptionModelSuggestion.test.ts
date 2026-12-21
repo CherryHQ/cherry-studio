@@ -51,6 +51,12 @@ describe('shouldSuggestSubscriptionModel', () => {
     expect(shouldSuggestSubscriptionModel([user, reply])).toBe(true)
   })
 
+  it('attributes a fallback failure to the provider recorded on the error', () => {
+    const reply = failedReply({ message: 'Unauthorized', statusCode: 401, providerId: 'cherryai-subscription' })
+
+    expect(shouldSuggestSubscriptionModel([user, reply])).toBe(false)
+  })
+
   it('does not suggest switching away from a failing subscription model', () => {
     const reply = failedReply({ message: 'Unauthorized', statusCode: 401 }, { modelId: 'cherryai-subscription::m' })
 

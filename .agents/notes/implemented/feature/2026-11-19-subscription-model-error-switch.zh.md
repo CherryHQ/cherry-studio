@@ -13,7 +13,7 @@ Status: implemented
 输入框上方显示一条推荐提示条，位置和视觉样式与 Cherry Cloud 额度提示相同，首页聊天（`ChatComposer`）和智能体会话（`AgentComposer`）都有。`src/renderer/components/composer/subscriptionModelSuggestion.ts` 中的 `shouldSuggestSubscriptionModel` 根据会话的最新一条消息判断，同时满足以下条件才显示：
 
 - 最新消息是状态为 `error`、带 `data-error` 部分的助手回复。首页优先读取实时的消息部分。
-- 这条回复的服务商不是 `cherryai-subscription`。服务商依次取自冻结的作者快照、消息行的模型 ID、错误本身。
+- 这条回复的服务商不是 `cherryai-subscription`。服务商优先取错误上记录的服务商，因此回退失败时取实际失败的备用服务商；没有时依次取自冻结的作者快照、消息行的模型 ID、持久化的执行失败上下文。这与服务商额度提示和报错卡片一致。
 - 错误类型是换服务商能解决的：`auth`、`permission`、`region`、`model`、`quota`、`rate_limit`、`server`、`deprecated`，或本地找不到模型。
 
 首页在 `ChatContentInner` 里根据运行时消息计算，通过 `ChatComposerSlot` 和 `ChatPlacementComposer` 传入一个 `suggestSubscriptionModel` 属性；话题历史过期时不显示。`AgentComposer` 在会话允许换模型时，根据它的 `messages` 属性计算。
@@ -38,7 +38,7 @@ Status: implemented
 
 ## Verification
 
-- AC1 — `src/renderer/components/composer/__tests__/subscriptionModelSuggestion.test.ts`：其他服务商的 auth、permission、model、rate_limit、server 失败和本地找不到模型都符合条件，包括服务商来自快照或错误本身的情况。订阅服务商的失败、上下文过长和网络失败、非错误状态、之后已有新消息的早先失败、缺少错误部分都不符合。实时消息部分优先于已持久化的部分。
+- AC1 — `src/renderer/components/composer/__tests__/subscriptionModelSuggestion.test.ts`：其他服务商的 auth、permission、model、rate_limit、server 失败和本地找不到模型都符合条件，包括服务商来自快照或错误本身的情况。订阅服务商的失败（包括错误归属到 `cherryai-subscription` 的回退失败）、上下文过长和网络失败、非错误状态、之后已有新消息的早先失败、缺少错误部分都不符合。实时消息部分优先于已持久化的部分。
 - AC2 — `src/renderer/components/composer/__tests__/SubscriptionModelNotice.test.tsx`：使用真实选择器时，付费用户的选择器只列出满足输入框过滤条件的订阅模型，选择器里与订阅模型归在同一组的免费 CherryAI 服务商模型和需要授权的 AMD 行都不会出现；选中一项会把它传给选择处理函数。没有付费套餐、套餐数据过期、没有符合条件的失败、当前模型已经是订阅模型时，提示条都不显示。
 - AC3 — `src/renderer/components/composer/variants/__tests__/ChatComposer.test.tsx` 和 `AgentComposer.test.tsx`：从提示条选择模型，首页聊天会调用 `setModel`（开启多选时也是如此），智能体会用会话模型调用 `updateSession`。编辑锁定模型选择时，首页隐藏提示条。`src/renderer/pages/home/__tests__/ChatContent.test.tsx`：最新回复失败时，判断结果经 `ChatComposerSlot` 传到首页输入框；历史过期时不传，即使已加载的分页仍属于该话题。
 - AC4 — `src/renderer/hooks/cherryCloud/__tests__/useHasCurrentPaidPlan.test.ts` 覆盖套餐数据过期、未付费、已到期、禁用、挂载期间到期，以及到期时间落在渲染和 effect 之间的情况。`src/renderer/components/cherryCloud/__tests__/CherryCloudModelSelector.test.tsx`：已登录、关闭推荐行的选择器不显示需要授权的 AMD 聊天模型。
