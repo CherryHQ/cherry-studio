@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   modelCreate: vi.fn(),
   modelList: vi.fn(),
   notifyDataChange: vi.fn(),
+  isOnline: vi.fn(() => true),
   netFetch: vi.fn(),
   openExternal: vi.fn(),
   savedDevice: null as { publicKey: string; privateKey: string } | null,
@@ -127,7 +128,7 @@ vi.mock('electron', () => ({
       return mocks.appIsPackaged
     }
   },
-  net: { fetch: mocks.netFetch },
+  net: { fetch: mocks.netFetch, isOnline: mocks.isOnline },
   shell: { openExternal: mocks.openExternal }
 }))
 
@@ -491,7 +492,8 @@ describe('CherryCloudService', () => {
     expect(mocks.savedSession).toBeNull()
     expect(mocks.openExternal).toHaveBeenCalledWith(portalStartUrl)
     expect(mocks.portal.create).toHaveBeenCalledWith(49152)
-    expect(mocks.portal.beginSignIn).toHaveBeenCalledWith({ forceLogin: true })
+    // A forced login would ignore the account the browser is already signed in with.
+    expect(mocks.portal.beginSignIn).toHaveBeenCalledExactlyOnceWith()
 
     const callback = loopbackCallback()
     await callback(portalCallback())
@@ -2531,43 +2533,68 @@ describe('CherryCloudService', () => {
     }
   })
 
-  it('times out a token refresh without clearing the retriable Session', async () => {
+  it.each([
+    ['the transport resent the request', () => cloudErrorResponse(409, 'REQUEST_REPLAYED')],
+    [
+      'the connection dropped',
+      () => {
+        throw new TypeError('net::ERR_CONNECTION_RESET')
+      }
+    ],
+    [
+      'it timed out',
+      () => {
+        throw new DOMException('The operation timed out', 'TimeoutError')
+      }
+    ]
+  ])('collects a rotation whose response was lost because %s', async (_cause, lostResponse) => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-01-02T03:00:00Z'))
 
     try {
       const service = await createSignedInService()
-      const firstTimeout = new AbortController()
-      const secondTimeout = new AbortController()
-      const timeout = vi
-        .spyOn(AbortSignal, 'timeout')
-        .mockReturnValueOnce(firstTimeout.signal)
-        .mockReturnValueOnce(secondTimeout.signal)
-      try {
-        mockCloudRoute('/api/v1/product-sessions/refresh', (init) => {
-          return new Promise<Response>((_resolve, reject) => {
-            init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
-          })
-        })
-        clock.mockReturnValue(Date.parse('2030-01-02T03:09:30Z'))
+      mockCloudRoute('/api/v1/product-sessions/refresh', lostResponse, jsonResponse(refreshedTokenSet()))
+      mockCloudRoute('/v1/models', jsonResponse({ data: [] }))
+      clock.mockReturnValue(Date.parse('2030-01-02T03:09:30Z'))
 
-        const request = service.authenticatedFetch('/v1/models')
-        const requestFailure = expect(request).rejects.toMatchObject({ name: 'TimeoutError' })
-        await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledOnce())
-        expect(timeout).toHaveBeenCalledWith(30_000)
-        expect(requestCalls('/api/v1/product-sessions/refresh')[0][1]).toMatchObject({ redirect: 'error' })
-        firstTimeout.abort(new DOMException('The operation timed out', 'TimeoutError'))
+      await expect(service.authenticatedFetch('/v1/models')).resolves.toHaveProperty('status', 200)
 
-        await requestFailure
-        expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
-
-        mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
-        mockCloudRoute('/v1/models', jsonResponse({ data: [] }))
-        await expect(service.authenticatedFetch('/v1/models')).resolves.toHaveProperty('status', 200)
-      } finally {
-        timeout.mockRestore()
-      }
+      // The server hands the same result to the old refresh token, but only under a new request ID.
+      const refreshes = requestCalls('/api/v1/product-sessions/refresh').map(([, init]) => init)
+      expect(refreshes.map((init) => JSON.parse(Buffer.from(init.body).toString()).refresh_token)).toEqual([
+        token('G'),
+        token('G')
+      ])
+      expect(new Set(refreshes.map((init) => new Headers(init.headers).get('Cherry-Request-ID'))).size).toBe(2)
+      expect(mocks.savedSession).toMatchObject({ refreshToken: token('I') })
     } finally {
       clock.mockRestore()
+    }
+  })
+
+  it('gives up on a refresh while the server would still accept its token, and keeps the Session', async () => {
+    vi.useFakeTimers()
+    try {
+      const service = await createSignedInService()
+      const startedAt = Date.now()
+      const sentAfter: number[] = []
+      mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
+      mockCloudRoute(
+        '/api/v1/product-sessions/refresh',
+        ...Array.from({ length: 20 }, () => () => {
+          sentAfter.push(Date.now() - startedAt)
+          throw new TypeError('net::ERR_CONNECTION_RESET')
+        })
+      )
+
+      const failure = expect(service.authenticatedFetch('/v1/messages')).rejects.toThrow('net::ERR_CONNECTION_RESET')
+      await vi.advanceTimersByTimeAsync(120_000)
+      await failure
+
+      expect(sentAfter.length).toBeGreaterThan(3)
+      expect(Math.max(...sentAfter)).toBeLessThan(50_000)
+      expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId })
+    } finally {
+      vi.useRealTimers()
     }
   })
 
@@ -2838,6 +2865,169 @@ describe('CherryCloudService', () => {
 
       expect(response.status).toBe(429)
       expect(requestCalls('/api/v1/account')).toHaveLength(0)
+    })
+
+    // The server's `is_default` free model: standalone, with a request-count pool the account snapshot never lists.
+    describe('standalone default model', () => {
+      const freeDefault = 'cherryai-subscription::free-default'
+      const standaloneCatalog = {
+        data: [
+          {
+            ...cloudModelCatalog.data[1],
+            id: 'free-default',
+            display_name: 'Free Default',
+            standalone: true,
+            requires_login: true,
+            is_default: true
+          },
+          cloudModelCatalog.data[1]
+        ]
+      }
+      const unsubscribed = (quotaPools: unknown[] = []) => ({
+        ...accountSnapshot,
+        entitlements: accountSnapshot.entitlements.filter((entitlement) => entitlement.is_free),
+        quota_pools: quotaPools
+      })
+      const quotaRefusal = (retryAfter: string | null) => {
+        const response = cloudErrorResponse(429, 'QUOTA_EXHAUSTED')
+        if (retryAfter !== null) response.headers.set('Retry-After', retryAfter)
+        return response
+      }
+      const modelBody = (model: string) => JSON.stringify({ model, messages: [], max_tokens: 8 })
+      const signedInWithCatalog = async () => {
+        const service = await createSignedInService()
+        mockModelSync(unsubscribed(), standaloneCatalog)
+        const synced = await service['syncEntitledModels']()
+        expect(synced).toMatchObject({ defaultModelId: freeDefault, quotaExhaustedModelIds: [] })
+        expect(synced.freeModelIds).toContain(freeDefault)
+        return service
+      }
+      const stallAccountRefresh = () => {
+        const stalled = new Promise<Response>(() => undefined)
+        mockCloudRoute('/api/v1/account', stalled)
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', stalled)
+        mockCloudRoute('/api/v1/account/plans', stalled)
+      }
+      const exhaustedModelIds = (service: CherryCloudService) => {
+        const { models } = service.getAccountReceipt()
+        return models.freshness === 'fresh' ? models.value.quotaExhaustedModelIds : undefined
+      }
+
+      it.each(['/v1/messages', '/v1/chat/completions'])(
+        'reports a refused %s request as exhausted before the account refresh answers',
+        async (path) => {
+          const service = await signedInWithCatalog()
+          mockCloudRoute(path, quotaRefusal('3600'))
+          stallAccountRefresh()
+
+          const response = await service.modelFetch(path, { method: 'POST', body: modelBody('free-default') })
+
+          expect(response.status).toBe(429)
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+          expect(mocks.broadcast).toHaveBeenLastCalledWith(
+            'cherry_cloud.account_changed',
+            expect.objectContaining({ reason: 'quota_refusal' })
+          )
+        }
+      )
+
+      it('keeps the model exhausted through later syncs until Retry-After passes, then republishes', async () => {
+        vi.useFakeTimers()
+        try {
+          vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
+          const service = await signedInWithCatalog()
+          mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+          mockModelSync(unsubscribed(), standaloneCatalog)
+          mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+
+          await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+          await vi.waitFor(() => expect(service.getAccountReceipt().plans.freshness).toBe('fresh'))
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+
+          mockModelSync(unsubscribed(), standaloneCatalog)
+          expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([freeDefault])
+
+          await vi.advanceTimersByTimeAsync(3_600_000)
+          expect(exhaustedModelIds(service)).toEqual([])
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it.each([
+        ['is missing', null],
+        ['is not a number of seconds', 'Wed, 21 Oct 2030 07:28:00 GMT']
+      ])('holds the model for a minute when Retry-After %s', async (_case, retryAfter) => {
+        vi.useFakeTimers()
+        try {
+          const service = await signedInWithCatalog()
+          mockCloudRoute('/v1/messages', quotaRefusal(retryAfter))
+          stallAccountRefresh()
+
+          await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+          await vi.advanceTimersByTimeAsync(59_000)
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(exhaustedModelIds(service)).toEqual([])
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('leaves an is_default model served by a free plan pool to the account snapshot', async () => {
+        const service = await createSignedInService()
+        const planCatalog = {
+          data: standaloneCatalog.data.map((model) => ({ ...model, standalone: false }))
+        }
+        const freePlan = (used: number) => ({
+          ...accountSnapshot,
+          entitlements: [{ ...accountSnapshot.entitlements[0], model_ids: ['free-default'] }],
+          quota_pools: [
+            {
+              model_ids: ['free-default'],
+              windows: [{ limit_units: 100, used_units: used, active_reserved_units: 0, remaining_units: 100 - used }]
+            }
+          ]
+        })
+        mockModelSync(freePlan(10), planCatalog)
+        expect(await service['syncEntitledModels']()).toMatchObject({
+          defaultModelId: freeDefault,
+          freeModelIds: [freeDefault]
+        })
+        const account = deferred<Response>()
+        mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+        mockCloudRoute('/api/v1/account', account.promise)
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(planCatalog))
+        mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+
+        await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+        expect(exhaustedModelIds(service)).toEqual([])
+        account.resolve(jsonResponse(freePlan(10)))
+        await vi.waitFor(() => expect(service.getAccountReceipt().plans.freshness).toBe('fresh'))
+
+        expect(exhaustedModelIds(service)).toEqual([])
+        mockModelSync(freePlan(100), planCatalog)
+        expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([freeDefault])
+      })
+
+      it('forgets the refusal when the user signs out', async () => {
+        const service = await signedInWithCatalog()
+        mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+        stallAccountRefresh()
+        await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+        expect(exhaustedModelIds(service)).toEqual([freeDefault])
+        await vi.waitFor(() => expect(requestCalls('/api/v1/account/plans')).toHaveLength(1))
+
+        mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
+        await service.revokeCurrentSession()
+        mockAuthorizationFlow()
+        mockModelSync(unsubscribed(), standaloneCatalog)
+        await startAuthorization(service)
+        await loopbackCallback()(portalCallback())
+
+        expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([])
+      })
     })
   })
 
@@ -3129,7 +3319,6 @@ describe('CherryCloudService', () => {
   it.each([
     [503, 'SERVICE_UNAVAILABLE'],
     [429, 'RATE_LIMITED'],
-    [409, 'REQUEST_REPLAYED'],
     [401, 'UNKNOWN_ERROR']
   ])('keeps credentials and returns the refresh failure (%s %s) to every waiting request', async (status, code) => {
     const service = await createSignedInService()
@@ -3164,8 +3353,9 @@ describe('CherryCloudService', () => {
   })
 
   it.each([new TypeError('Network unavailable'), new DOMException('Timed out', 'TimeoutError')])(
-    'keeps credentials and propagates a refresh transport failure: %s',
+    'keeps credentials and fails at once when a refresh finds the device offline: %s',
     async (error) => {
+      mocks.isOnline.mockReturnValueOnce(false)
       const service = await createSignedInService()
       // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
       const savedSession = structuredClone(mocks.savedSession)

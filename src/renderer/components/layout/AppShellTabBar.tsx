@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd, Tooltip } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import type { Tab, TabsContextValue } from '@renderer/hooks/tab'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
@@ -29,6 +29,7 @@ type AppShellTabBarProps = {
   tabs: Tab[]
   shortcutHints?: ReadonlyMap<string, string | undefined>
   activeTabId: string
+  isTabStyleConnected?: boolean
   isFullscreen?: boolean
   isFocusedTab?: boolean
   hasWorkspaceNavigation?: boolean
@@ -467,6 +468,7 @@ export function getTabCapabilities(
 }
 
 const TabRightClickMenu = ({
+  tabId,
   isPinned,
   capabilities,
   onMoveToFirst,
@@ -478,6 +480,7 @@ const TabRightClickMenu = ({
   onOpenChange,
   children
 }: {
+  tabId: string
   isPinned: boolean
   capabilities: TabCapabilities
   onMoveToFirst: () => void
@@ -497,36 +500,36 @@ const TabRightClickMenu = ({
     onOpenChange?.(open)
   }
 
-  const items = useMemo<CommandContextMenuExtraItem[]>(() => {
-    const entries: Array<{ enabled: boolean; item: CommandContextMenuExtraItem }> = [
+  const items = useMemo<MenuAction[]>(() => {
+    const entries: Array<{ enabled: boolean; item: MenuAction }> = [
       {
         enabled: capabilities.reorder,
         item: {
-          type: 'item',
+          type: 'command',
           id: 'tab.move-to-first',
           label: t('tab.move_to_first'),
           icon: <ArrowLeftToLine size={14} />,
-          onSelect: onMoveToFirst
+          run: onMoveToFirst
         }
       },
       {
         enabled: capabilities.togglePin,
         item: {
-          type: 'item',
+          type: 'command',
           id: 'tab.pin',
           label: isPinned ? t('tab.unpin') : t('tab.pin'),
           icon: isPinned ? <PinOff size={14} /> : <Pin size={14} />,
-          onSelect: onTogglePin
+          run: onTogglePin
         }
       },
       {
         enabled: capabilities.detach,
         item: {
-          type: 'item',
+          type: 'command',
           id: 'tab.open-in-new-window',
           label: t('tab.open_in_new_window'),
           icon: <OpenInNewWindowIcon size={14} />,
-          onSelect: onDetach
+          run: onDetach
         }
       },
       {
@@ -536,31 +539,31 @@ const TabRightClickMenu = ({
       {
         enabled: capabilities.close,
         item: {
-          type: 'item',
+          type: 'command',
           id: 'tab.close',
           label: t('tab.close'),
           icon: <X size={14} />,
-          onSelect: onClose
+          run: onClose
         }
       },
       {
         enabled: capabilities.closeOthers,
         item: {
-          type: 'item',
+          type: 'command',
           id: 'tab.close-others',
           label: t('tab.close_others'),
           icon: <CopyX size={14} />,
-          onSelect: onCloseOthers
+          run: onCloseOthers
         }
       },
       {
         enabled: capabilities.closeToRight,
         item: {
-          type: 'item',
+          type: 'command',
           id: 'tab.close-to-right',
           label: t('tab.close_to_right'),
           icon: <PanelRightClose size={14} />,
-          onSelect: onCloseToRight
+          run: onCloseToRight
         }
       }
     ]
@@ -573,8 +576,9 @@ const TabRightClickMenu = ({
 
   return (
     <CommandContextMenu
-      location="webcontents.context"
-      extraItems={items}
+      location="resource.context"
+      target={{ resourceId: tabId }}
+      contributions={items}
       contentClassName="min-w-[130px]"
       onOpenChange={handleOpenChange}>
       {/* data-menu-open drives the tab's menu-open highlight. Unlike Radix's
@@ -590,6 +594,7 @@ export const AppShellTabBar = ({
   tabs,
   shortcutHints,
   activeTabId,
+  isTabStyleConnected = false,
   isFullscreen = false,
   isFocusedTab = false,
   hasWorkspaceNavigation = false,
@@ -839,12 +844,12 @@ export const AppShellTabBar = ({
       }
     }
 
-    // Page zoom changes the strip's usable width without changing the selected tab.
+    // Switching styles changes tab gaps without resizing the strip. Zoom can change its width.
     revealActiveTab()
     const observer = new ResizeObserver(revealActiveTab)
     observer.observe(strip)
     return () => observer.disconnect()
-  }, [activeTabId, rightInsetRef, stripRef, tabRefs])
+  }, [activeTabId, isTabStyleConnected, rightInsetRef, stripRef, tabRefs])
 
   const handleSelectTab = useCallback(
     (tab: Tab) => {
@@ -1004,6 +1009,7 @@ export const AppShellTabBar = ({
                 const caps = getTabCapabilities(tab, tabContext)
                 return (
                   <TabRightClickMenu
+                    tabId={tab.id}
                     key={tab.id}
                     isPinned
                     capabilities={caps}
@@ -1064,6 +1070,7 @@ export const AppShellTabBar = ({
             if (isFocusedTab) {
               return (
                 <TabRightClickMenu
+                  tabId={tab.id}
                   key={tab.id}
                   isPinned={false}
                   capabilities={caps}
@@ -1101,6 +1108,7 @@ export const AppShellTabBar = ({
             const showDivider = !!prevTab && !isReordering && !isTabLit(tab.id) && !isTabLit(prevTab.id)
             return (
               <TabRightClickMenu
+                tabId={tab.id}
                 key={tab.id}
                 isPinned={false}
                 capabilities={caps}

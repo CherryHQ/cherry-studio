@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { defineServerPlugin, type ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
 import {
   type AgentWorkspaceProvisioner,
@@ -29,6 +30,8 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
 import { AgentLifecycleService } from '../AgentLifecycleService'
 import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
@@ -83,8 +86,7 @@ describe('WorkspaceEnvironmentService', () => {
       defineServerPlugin({
         id: 'fixture.copy',
         setup: (ctx) => void ctx.registerProvider(agentWorkspaceProvisionerToken, provisioner)
-      }),
-      { builtin: true }
+      })
     )
 
     dbh.db
@@ -97,6 +99,96 @@ describe('WorkspaceEnvironmentService', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     MockApplicationUtils.resetServices()
+  })
+
+  async function registerCaller() {
+    let api!: ServerPluginContext['api']
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.caller',
+        setup(ctx) {
+          api = ctx.api
+        }
+      })
+    )
+    return api
+  }
+
+  it('runs trusted server commands without a window and revokes the captured client on disable', async () => {
+    const dispatchCommand = vi.fn().mockResolvedValue({ mode: 'blocked' })
+    const abortAndDrain = vi.fn()
+    MockApplicationUtils.setService('AiStreamManager', { dispatchCommand, abortAndDrain })
+    const api = await registerCaller()
+    expect(await api.agent.sessions.get('missing')).toBeNull()
+    await expect(api.workspace.register('relative')).rejects.toThrow()
+    const dir = mkdtempSync(path.join(tmpdir(), 'server-workspace-'))
+    try {
+      const workspace = await api.workspace.register(dir, 'Registered')
+      expect(workspace.name).toBe('Registered')
+      expect(await api.workspace.list()).toContainEqual(workspace)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+    expect(api).not.toHaveProperty('files')
+    expect(api.agent.sessions).not.toHaveProperty('open')
+    expect(api.agent.sessions).not.toHaveProperty('requestDeletion')
+    expect(await api.agent.list()).toContainEqual(expect.objectContaining({ id: 'agent-1' }))
+    expect(await api.workspace.list()).toContainEqual(expect.objectContaining({ id: workspaceId }))
+    const session = await api.agent.sessions.create({ agentId: 'agent-1', workspaceId, name: 'Review' })
+    expect(await api.agent.sessions.get(session.id)).toEqual(session)
+    expect(await api.agent.turns.submit(session.id, 'Review', [{ id: 'file', content: 'selected text' }])).toBe(false)
+    expect(dispatchCommand).toHaveBeenCalledWith({
+      trigger: 'submit-message',
+      topicId: 'agent-session:' + session.id,
+      headless: true,
+      userMessageParts: [
+        { type: 'text', text: 'Review' },
+        { type: 'text', text: expect.stringContaining('selected text') }
+      ]
+    })
+    await api.agent.turns.cancel(session.id)
+    expect(abortAndDrain).toHaveBeenCalledWith('agent-session:' + session.id, 'user-requested')
+    const submit = api.agent.turns.submit
+    await registry.deactivatePlugin('fixture.caller')
+    await expect(submit(session.id, 'late')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    expect(dispatchCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('delivers server provisioning progress directly to the requesting plugin', async () => {
+    const api = await registerCaller()
+    const onProgress = vi.fn()
+    const created = await api.agent.sessions.create(
+      {
+        agentId: 'agent-1',
+        workspaceId,
+        name: 'Review',
+        provisioner: { pluginId: 'fixture.copy', provisionerId: 'copy', options: { label: 'branch' } }
+      },
+      { onProgress }
+    )
+    expect(onProgress).toHaveBeenCalledWith({ stageKey: 'copy.stage' })
+    expect(created.workspacePath).toBe('/tmp/env-parent-branch')
+  })
+
+  it('rolls back provisioning when the calling server plugin is disabled', async () => {
+    const api = await registerCaller()
+    const gate = Promise.withResolvers<void>()
+    vi.mocked(provisioner.provision).mockImplementationOnce(async () => {
+      await gate.promise
+      return { path: '/tmp/env-parent-cancelled', name: 'cancelled', state: { source: '/tmp/env-parent' } }
+    })
+    const pending = api.agent.sessions.create({
+      agentId: 'agent-1',
+      workspaceId,
+      name: 'Review',
+      provisioner: { pluginId: 'fixture.copy', provisionerId: 'copy', options: { label: 'branch' } }
+    })
+    await vi.waitFor(() => expect(provisioner.provision).toHaveBeenCalled())
+    await registry.deactivatePlugin('fixture.caller')
+    gate.resolve()
+    await expect(pending).rejects.toMatchObject({ code: PluginErrorCode.CANCELLED })
+    expect(provisioner.rollback).toHaveBeenCalledOnce()
+    expect(envRows()).toHaveLength(0)
   })
 
   function create(overrides: Partial<Parameters<WorkspaceEnvironmentService['createSession']>[0]> = {}) {
@@ -169,6 +261,14 @@ describe('WorkspaceEnvironmentService', () => {
     expect(dbh.db.select().from(pluginEntityStateTable).all()).toEqual([])
   })
 
+  it('surfaces failed cleanup when binding the new environment fails', async () => {
+    vi.mocked(provisioner.rollback).mockRejectedValueOnce(new Error('busy'))
+    await expect(create({ agentId: 'missing-agent' })).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.ROLLBACK_FAILED
+    })
+    expect(envRows()).toEqual([])
+  })
+
   // Catches leaked directories when the commit transaction fails (e.g. missing agent).
   it('rolls back the provisioned directory if the commit transaction throws', async () => {
     await expect(create({ agentId: 'missing-agent' })).rejects.toThrow()
@@ -213,7 +313,7 @@ describe('WorkspaceEnvironmentService', () => {
     const session = await create()
     const envId = session.environmentId!
     dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
-    await registry.disablePlugin('fixture.copy')
+    await registry.deactivatePlugin('fixture.copy')
 
     expect(await service.inspectRelease(envId)).toMatchObject({ available: false, inUse: false })
     await expect(service.release(envId, { keepFiles: false, force: true, options: {} })).rejects.toMatchObject({
@@ -904,8 +1004,7 @@ describe('WorkspaceEnvironmentService', () => {
           pluginCtx = ctx
           ctx.registerProvider(agentWorkspaceProvisionerToken, lifecycleProvisioner)
         }
-      }),
-      { builtin: true }
+      })
     )
 
     // Case 1: disabled while provision is in flight -> provision aborts and compensates with live handles.
@@ -916,7 +1015,7 @@ describe('WorkspaceEnvironmentService', () => {
       options: { label: 'abort-mid' }
     })
     await vi.waitFor(() => expect(lifecycleProvisioner.provision).toHaveBeenCalledTimes(1))
-    await registry.disablePlugin('fixture.tracked-copy')
+    await registry.deactivatePlugin('fixture.tracked-copy')
     await expect(pendingMidProvision).rejects.toMatchObject({
       code: WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND
     })
@@ -924,7 +1023,7 @@ describe('WorkspaceEnvironmentService', () => {
     expect(envRows()).toEqual([])
 
     // Case 2: disabled right after provision resolves before DB commit -> rollback runs with live handles & fresh signal.
-    await registry.enablePlugin('fixture.tracked-copy')
+    await registry.activatePlugin('fixture.tracked-copy')
     let releaseResolvedProvision!: () => void
     const resolvedGate = new Promise<void>((resolve) => {
       releaseResolvedProvision = resolve
@@ -946,7 +1045,7 @@ describe('WorkspaceEnvironmentService', () => {
       options: { label: 'abort-post' }
     })
     await inProvision
-    const disableAfterResolve = registry.disablePlugin('fixture.tracked-copy')
+    const disableAfterResolve = registry.deactivatePlugin('fixture.tracked-copy')
     releaseResolvedProvision()
 
     await disableAfterResolve
@@ -956,5 +1055,36 @@ describe('WorkspaceEnvironmentService', () => {
     expect(rolledBackWithLiveHandles).toBe(true)
     expect(lifecycleProvisioner.rollback).toHaveBeenCalledTimes(1)
     expect(envRows()).toEqual([])
+  })
+
+  it('refuses workspace environments and skips provisioners for system workspaces', async () => {
+    const systemSession = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'System task',
+      workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+    })
+    expect(systemSession.workspaceId).toBeTruthy()
+    const systemWorkspaceId = systemSession.workspaceId
+
+    vi.mocked(provisioner.isApplicable).mockClear()
+    vi.mocked(provisioner.provision).mockClear()
+
+    expect(await service.listProvisioners(systemWorkspaceId)).toEqual([])
+    expect(provisioner.isApplicable).not.toHaveBeenCalled()
+
+    expect(service.listByWorkspace(systemWorkspaceId).environments).toEqual([])
+
+    await expect(
+      service.createSession({
+        operationId: 'op-system-blocked',
+        agentId: 'agent-1',
+        name: 'Blocked worktree',
+        workspaceId: systemWorkspaceId,
+        pluginId: 'fixture.copy',
+        provisionerId: 'copy',
+        options: { label: 'wt' }
+      })
+    ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
+    expect(provisioner.provision).not.toHaveBeenCalled()
   })
 })

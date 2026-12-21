@@ -69,7 +69,7 @@ describe('SessionCreateTool', () => {
       />
     )
 
-    expect(screen.getAllByText('Research pricing')).toHaveLength(2)
+    expect(screen.getByText('Research pricing')).toBeInTheDocument()
     expect(screen.getByText('Compare the three enterprise plans and cite each source.')).toBeInTheDocument()
     expect(screen.getByText('Delivering')).toBeInTheDocument()
     expect(screen.getByText('session-research')).toBeInTheDocument()
@@ -102,7 +102,6 @@ describe('SessionCreateTool', () => {
 
     expect(screen.getByText('Various Scripts / Research pricing')).toBeInTheDocument()
     expect(screen.getByTitle('Various Scripts / Research pricing')).toBeInTheDocument()
-    expect(screen.getByText('Research pricing')).toBeInTheDocument()
     expect(screen.queryByText('Using this agent and workspace')).toBeNull()
   })
 
@@ -129,7 +128,7 @@ describe('SessionCreateTool', () => {
       />
     )
 
-    expect(screen.getAllByText('Research pricing')).toHaveLength(2)
+    expect(screen.getByText('Research pricing')).toBeInTheDocument()
     expect(screen.getByText('Using this agent and workspace')).toBeInTheDocument()
     expect(screen.queryByText(/Various Scripts/)).toBeNull()
   })

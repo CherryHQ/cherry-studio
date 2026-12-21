@@ -31,6 +31,17 @@ const ELIGIBLE_DECLARATIONS = new Map(
 )
 
 /**
+ * Whether the provider owns generated model-dependent declarations for the tool.
+ * Grouped presets (presetProviderId) resolve to their own registry row, so a
+ * provider with its own entry must not fall back to its preset's list —
+ * otherwise a differently-scoped own list would still read the preset's
+ * broader eligibility.
+ */
+export function hasServerToolDeclarations(providerId: string, tool: ServerTool): boolean {
+  return (ELIGIBLE_DECLARATIONS.get(providerId)?.get(tool)?.length ?? 0) > 0
+}
+
+/**
  * A model is eligible when SOME declaration claims it and — once the caller pins the request's
  * endpoint — that same declaration serves the endpoint. An undefined endpoint never excludes by
  * endpoint, so broad "is this model declared" queries keep working.

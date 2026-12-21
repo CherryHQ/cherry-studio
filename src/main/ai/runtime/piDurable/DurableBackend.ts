@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
 
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import type {
@@ -12,9 +13,14 @@ import type {
 } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
-import type { HostPorts, BehaviorEvent, CallRef } from '@cherrystudio/agent-behavior'
 import { runtimeId, type Thread, type ThreadId } from '@cherrystudio/agent-runtime'
-import type { DurableFollowup, DurableRecoveryWork, PiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
+import type {
+  BehaviorEvent,
+  CallRef,
+  DurableFollowup,
+  DurableRecoveryWork,
+  PiDurableRuntime
+} from '@cherrystudio/agent-runtime-pi-durable'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
@@ -34,13 +40,14 @@ import { getRawModelId } from '@shared/utils/model'
 
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
+import { createDurableMediaTasksExtension } from './durableMediaExtension'
 import { readDurableRequest } from './durableRequest'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { createPiBehaviorHost } from './piBehaviorHost'
 import { projectFollowupEdit } from './recoverDurableReplies'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
-type Behavior = Awaited<ReturnType<typeof createPiBehaviorHost>>
+type Behavior = ReturnType<typeof createPiBehaviorHost>
 export interface DurableRoot {
   context: AgentSessionContextRow
   input: AgentRuntimeConnectInput
@@ -116,7 +123,9 @@ export class DurableBackend {
       import('@earendil-works/pi-durable'),
       import('@cherrystudio/agent-runtime-pi-durable')
     ])
-    const owner = new DurableBackend(createRegistry())
+    const registry = createRegistry()
+    registry.install(createDurableMediaTasksExtension())
+    const owner = new DurableBackend(registry)
     // Store preparation precedes all workspace access by the runtime.
     const root = await prepareDurableRoot(context.id).catch((error: unknown) => {
       input.onStartupReleased?.()
@@ -191,7 +200,22 @@ export class DurableBackend {
           }
         },
         behavior: {
-          host: owner.host(),
+          host: {
+            forThread: (thread) => owner.forThread(thread).behavior.host,
+            settings: {
+              goalDefaults: { maxGoalRounds: 100, maxGoalRoundsCeiling: 1000, blockedAfter: 3 },
+              autonomy: 'auto',
+              maxBackground: 20,
+              offloadThreshold: 20_000
+            },
+            outputStore: {
+              async save(file) {
+                const path = application.getPath('feature.agents.outputs', file.name)
+                await writeFile(path, file.content, 'utf8')
+                return path
+              }
+            }
+          },
           recovery,
           owns: (thread) => owner.nativeRoots.has(thread),
           configureRoot: (thread) => owner.forThread(thread).agent,
@@ -202,7 +226,7 @@ export class DurableBackend {
             const inheritParentContext =
               fork || host.desktop.snapshot.agent.configuration?.subagent_context === 'inherit'
             return {
-              ...(inheritParentContext ? host.desktop.agentConfig : host.desktop.childAgentConfig),
+              ...(inheritParentContext ? host.desktop.inheritAgentConfig : host.desktop.childAgentConfig),
               model: { provider: binding.model.provider, modelId: binding.model.id }
             }
           }
@@ -302,7 +326,7 @@ export class DurableBackend {
     if (this.stopping) throw new Error('Durable backend is closing')
     const previous = this.roots.get(context.id)
     if (previous?.input === input) return previous
-    const desktop = await prepareDurableDesktop(input, (event) => this.roots.get(context.id)?.sink?.event(event), {
+    const desktop = await prepareDurableDesktop(input, {
       contextId: context.id,
       namespace: randomUUID()
     })
@@ -330,7 +354,7 @@ export class DurableBackend {
       }
       const binding = await bindModel(desktop.snapshot.model, desktop.snapshot.provider)
       this.models = binding.modelRuntime
-      const behavior = await createPiBehaviorHost({
+      const behavior = createPiBehaviorHost({
         contextId: context.id,
         input,
         root: () => runtimeId(this.roots.get(context.id)?.context.nativeThreadId ?? context.nativeThreadId ?? '0'),
@@ -513,33 +537,6 @@ export class DurableBackend {
       return { toolCallId: id, parentToolCallId: (await opened.value.durable.relation())?.origin?.toolCallId }
     } finally {
       await opened.value.release()
-    }
-  }
-
-  private host(): HostPorts {
-    const host = (thread: ThreadId) => this.forThread(thread).behavior.host
-    const global = () => this.roots.values().next().value!.behavior.host
-    return {
-      approvals: {
-        facts: (call, tool) => host(call.thread).approvals.facts(call, tool),
-        ask: (request, signal) => host(request.call.thread).approvals.ask(request, signal)
-      },
-      questions: { ask: (request, signal) => host(request.call.thread).questions.ask(request, signal) },
-      models: {
-        find: (query, thread) => host(thread).models.find(query, thread),
-        current: (thread) => host(thread).models.current(thread)
-      },
-      verifier: { verify: (request, signal) => host(request.thread).verifier.verify(request, signal) },
-      outputStore: { save: (file) => global().outputStore.save(file) },
-      observation: { emit: (event) => host(event.thread).observation.emit(event) },
-      settings: {
-        permissionMode: (thread) => host(thread).settings.permissionMode(thread),
-        attendance: (thread) => host(thread).settings.attendance(thread),
-        goalDefaults: () => global().settings.goalDefaults(),
-        autonomy: () => global().settings.autonomy(),
-        maxBackground: () => global().settings.maxBackground(),
-        offloadThreshold: () => global().settings.offloadThreshold()
-      }
     }
   }
 

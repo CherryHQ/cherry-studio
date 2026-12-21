@@ -91,9 +91,10 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
       logger.debug('toggle activate', { serverId: serverForUpdate.id, active })
       try {
         if (active) {
-          await updateMcpServer({ body: { isActive: true } })
+          const saved = await updateMcpServer({ body: { isActive: true } })
+          if (!saved.isActive) return
           try {
-            await fetchServerVersion({ ...serverForUpdate, isActive: true }, false)
+            await fetchServerVersion(saved, false)
             await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
           } catch (error: any) {
             toast.errorFromException(error, { category: 'mcp', mcpServer: server })
@@ -220,13 +221,13 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
           onClick={onClickDetails}
           action={
             <div className="flex items-center gap-1">
-              <Button variant="destructive" size="sm" onClick={onClickDetails}>
+              <Button variant="destructive" size="sm" aria-label={t('error.boundary.details')} onClick={onClickDetails}>
                 <Tooltip content={t('error.boundary.details')}>
                   <CircleXIcon size={16} />
                 </Tooltip>
               </Button>
               {!isPluginManaged && (
-                <Button variant="destructive" size="sm" onClick={handleDeleteClick}>
+                <Button variant="destructive" size="sm" aria-label={t('common.delete')} onClick={handleDeleteClick}>
                   <Tooltip content={t('common.delete')}>
                     <DeleteIcon size={16} />
                   </Tooltip>
@@ -278,13 +279,16 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
           <SourceCell>
             {server.providerUrl && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="size-7 rounded-md text-muted-foreground shadow-none hover:text-foreground"
-                onClick={handleOpenUrl}>
-                <ArrowUpRight size={13} />
-              </Button>
+              <Tooltip content={t('marketplace.open_website')} asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t('marketplace.open_website')}
+                  className="size-7 rounded-md text-muted-foreground shadow-none hover:text-foreground"
+                  onClick={handleOpenUrl}>
+                  <ArrowUpRight size={13} />
+                </Button>
+              </Tooltip>
             )}
           </SourceCell>
 
@@ -339,7 +343,7 @@ const MutedCell = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'
 )
 
 const SourceCell = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={cn('hidden w-7 shrink-0 items-center justify-end min-[1320px]:flex', className)} {...props} />
+  <div className={cn('flex w-7 shrink-0 items-center justify-end', className)} {...props} />
 )
 
 const ToolbarWrapper = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
