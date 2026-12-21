@@ -101,6 +101,11 @@ export interface CreateRetryableWrapOptions {
   shouldSwitchModel?: (error: unknown) => boolean
   /** Wraps each model attempt before the retry layer sees it; `fallback` is absent for the primary model. */
   wrapAttempt?: (model: LanguageModelV3, fallback?: RetryFallback) => LanguageModelV3
+  /**
+   * A fallback the operation has committed to, such as the model that answered an earlier step. Each later
+   * call starts on it, with its own call options, instead of on the primary model.
+   */
+  stickyModelId?: () => UniqueModelId | undefined
   /** Switches request-scoped helpers to the credential/model selected by a fallback. */
   onFallbackActivated?: (fallback: RetryFallback) => void
   /** Restores request-scoped helpers when a new operation starts from the primary model. */
@@ -224,28 +229,34 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   // original call in `maxAttempts`, so +1 yields that many same-model retries.
   const retryCount = options.retryPolicy.maxAttempts
   const backoffEnabled = options.retryPolicy.backoffEnabled
-  const transientRetry = and(
-    error((cause) => options.shouldRetryError?.(cause) !== false),
-    error.isRetryable(true),
-    ...(apiKeyFallbacks.length > 0 ? [not(error.statusCode(401, 429))] : [])
-  ).retry({
-    maxAttempts: retryCount + 1,
-    delay: RETRY_BASE_DELAY_MS,
-    ...(backoffEnabled && { backoffFactor: 2 })
-  })
-  const retryTransient: Retryable<LanguageModel> = async (context) => {
-    const retry = await transientRetry(context)
-    return (
-      retry && {
-        ...retry,
-        model: context.current.model,
-        options: requestRepairs.length ? context.current.options : retry.options
-      }
-    )
-  }
+  // ai-retry rejects `maxAttempts` below 2, so a policy that only switches models builds no same-model retry.
+  const transientRetry =
+    retryCount > 0
+      ? and(
+          error((cause) => options.shouldRetryError?.(cause) !== false),
+          error.isRetryable(true),
+          ...(apiKeyFallbacks.length > 0 ? [not(error.statusCode(401, 429))] : [])
+        ).retry({
+          maxAttempts: retryCount + 1,
+          delay: RETRY_BASE_DELAY_MS,
+          ...(backoffEnabled && { backoffFactor: 2 })
+        })
+      : undefined
+  const retryTransient: Retryable<LanguageModel> | undefined =
+    transientRetry &&
+    (async (context) => {
+      const retry = await transientRetry(context)
+      return (
+        retry && {
+          ...retry,
+          model: context.current.model,
+          options: requestRepairs.length ? context.current.options : retry.options
+        }
+      )
+    })
   const sameModelRetries: Retryable<LanguageModel>[] = [
     ...requestRepairs,
-    ...(options.retryPolicy.enabled ? [retryTransient] : [])
+    ...(options.retryPolicy.enabled && retryTransient ? [retryTransient] : [])
   ]
   const canSwitchModel = error(
     (cause, { current }) =>
@@ -354,6 +365,24 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           }
         }
         throw new ToolContinuationRouteError()
+      }
+
+      const sticky = options.stickyModelId?.()
+      if (sticky) {
+        for (const resolve of fallbackResolvers) {
+          const fallback = await resolve()
+          if (fallback?.uniqueModelId !== sticky) continue
+          const model = withActivation(
+            attemptModel(fallback),
+            () => options.onFallbackActivated?.(fallback),
+            fallbackAttribution(fallback)
+          )
+          if (fallback.repairUnsupportedAutoToolChoice) autoToolChoiceEligible.add(model)
+          return {
+            model: sameModelRetries.length ? wrapWithRetries(model, sameModelRetries) : model,
+            params: { ...params, ...fallback.options }
+          }
+        }
       }
 
       let selectedCredential = activeCredential

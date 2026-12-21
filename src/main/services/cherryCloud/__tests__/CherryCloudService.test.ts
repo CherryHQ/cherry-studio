@@ -1191,6 +1191,8 @@ describe('CherryCloudService', () => {
 
         // Unlike a failed read, an answer that turns Auto off must not leave the previous policy in place.
         expect(await publishedPolicy(service)).toBeNull()
+        // Routing forgets every remembered choice from before the withdrawal.
+        expect(service.getAutoPolicyEpoch()).toBe(1)
       })
     })
   })

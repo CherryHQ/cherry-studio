@@ -25,6 +25,8 @@ describe('classifyAutoFailure', () => {
     [apiError(502, 'UPSTREAM_UNAVAILABLE'), 'upstream_unavailable'],
     [apiError(503, 'CLOUD_SERVICE_UNAVAILABLE', 'body'), 'upstream_unavailable'],
     [apiError(503), 'upstream_unavailable'],
+    // Anthropic's overloaded_error reaches the client as a 529 without a Cherry code.
+    [apiError(529), 'upstream_unavailable'],
     [apiError(504), 'timeout'],
     [Object.assign(new Error('timed out'), { name: 'TimeoutError' }), 'timeout'],
     [apiError(429, 'RATE_LIMITED'), 'rate_limited'],
@@ -40,6 +42,8 @@ describe('classifyAutoFailure', () => {
     ['an AMD activation error', apiError(403, 'AMD_ACTIVATION_REQUIRED')],
     ['a replay', apiError(409, 'REQUEST_REPLAYED')],
     ['an outdated client', apiError(426)],
+    ['a permission error with a fallback code', apiError(403, 'MODEL_UNAVAILABLE')],
+    ['a bad request with a fallback code', apiError(400, 'UPSTREAM_UNAVAILABLE', 'body')],
     ['an unknown Cherry code on a 503', apiError(503, 'SOMETHING_NEW')],
     ['a cancel', Object.assign(new Error('aborted'), { name: 'AbortError' })]
   ])('stops on %s', (_label, error) => {

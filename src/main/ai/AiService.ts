@@ -74,6 +74,7 @@ import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model
 import { ENDPOINT_TYPE, type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
+import { getEffectiveMcpMode } from '@shared/utils/mcp'
 import {
   getRawModelId,
   isEmbeddingModel,
@@ -137,6 +138,7 @@ import { type MessageRuntimeTimingSink } from './streamManager'
 import { resolveModelTokenDialect } from './tokens/dialect'
 import { registerBuiltinTools } from './tools/adapters/aiSdk/builtin/registerBuiltinTools'
 import type { RequestContext } from './tools/adapters/aiSdk/context'
+import { resolveServersForAssistant } from './tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'
 import type {
   AiChatRequest,
   AiRequest,
@@ -688,6 +690,12 @@ export interface AiRerankResult {
  * `runExecutionLoop` looks AiService up at runtime, and every `send()`
  * caller routes through AiService first.
  */
+/** Whether the assistant's MCP mode offers any server; automatic mode offers every active one, linked or not. */
+function offersMcpServers(assistant: Assistant): boolean {
+  const mode = getEffectiveMcpMode(assistant)
+  return mode !== 'disabled' && resolveServersForAssistant(assistant, mode).length > 0
+}
+
 @Injectable('AiService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn([
@@ -930,7 +938,7 @@ export class AiService extends BaseService {
     extraFeatures: readonly RequestFeature[],
     reportTransportFailure?: (error: unknown) => void
   ): Promise<AiStreamSource> {
-    const auto = await this.routeAutoTurn(request, request.messages, undefined)
+    const auto = await this.routeAutoTurn(request, { messages: request.messages })
     if (auto) request = { ...request, uniqueModelId: auto.uniqueModelId }
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const {
@@ -1259,7 +1267,11 @@ export class AiService extends BaseService {
   ): Promise<AiGenerateResult> {
     logger.info('generateText started', { assistantId: request.assistantId })
     const signal = request.requestOptions?.signal
-    const auto = await this.routeAutoTurn(request, request.messages, request.prompt)
+    const auto = await this.routeAutoTurn(request, {
+      messages: request.messages,
+      prompt: request.prompt,
+      system: request.system
+    })
     if (auto) request = { ...request, uniqueModelId: auto.uniqueModelId }
     // Model messages go directly to generation, not the UI-message context scanner.
     const { messages, ...parameterRequest } = request
@@ -2194,8 +2206,7 @@ export class AiService extends BaseService {
    */
   private async routeAutoTurn(
     request: AsInProcess<AiChatRequest>,
-    messages: ReadonlyArray<unknown> | undefined,
-    prompt: string | undefined
+    content: { messages: ReadonlyArray<unknown> | undefined; prompt?: string; system?: string }
   ): Promise<AutoTurnRoute | undefined> {
     if (request.resolvedModel || request.contextOwner === 'caller') return undefined
     if (request.uniqueModelId && request.uniqueModelId !== CHERRY_CLOUD_AUTO_MODEL_ID) return undefined
@@ -2215,15 +2226,16 @@ export class AiService extends BaseService {
         request.mcpToolIds?.length ||
         request.knowledgeBaseIds?.length ||
         assistant?.knowledgeBaseIds.length ||
-        (settings?.mcpMode !== 'disabled' && assistant?.mcpServerIds.length) ||
         settings?.enableWebSearch ||
-        settings?.enableGenerateImage
+        settings?.enableGenerateImage ||
+        (assistant && offersMcpServers(assistant))
       )
     return routeCherryCloudAutoTurn({
       conversationId: request.conversation.topicId ?? request.conversation.id,
       agent: request.tokenUsageSource === 'agent',
-      messages,
-      prompt,
+      messages: content.messages,
+      prompt: content.prompt,
+      system: content.system ?? assistant?.prompt,
       usesTools,
       reasoningEffort: request.reasoningEffort ?? settings?.reasoning_effort,
       maxOutputTokens:

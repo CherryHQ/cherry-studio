@@ -26,6 +26,9 @@ const KIND_BY_CODE: Readonly<Record<string, AutoFallbackKind>> = {
   MODEL_UNAVAILABLE: 'model_unavailable'
 }
 
+// Request, sign-in, permission, conflict and upgrade failures stop Auto whatever code they carry.
+const TERMINAL_STATUSES: ReadonlySet<number> = new Set([400, 401, 403, 409, 426])
+
 function cherryErrorCode(error: APICallError): string | undefined {
   const header = error.responseHeaders?.['cherry-error-code']
   if (header) return header
@@ -47,13 +50,15 @@ export function classifyAutoFailure(failure: unknown): AutoFallbackKind | null {
   const error = getTerminalModelError(failure)
   if (error instanceof Error && error.name === 'TimeoutError') return 'timeout'
   if (!APICallError.isInstance(error)) return null
-  // A Cherry code decides first; upstream status codes count only when the response carries none.
+  if (error.statusCode !== undefined && TERMINAL_STATUSES.has(error.statusCode)) return null
+  // A Cherry code decides next; upstream status codes count only when the response carries none.
   const code = cherryErrorCode(error)
   if (code !== undefined) return KIND_BY_CODE[code] ?? null
   switch (error.statusCode) {
     case 500:
     case 502:
     case 503:
+    case 529: // Anthropic's `overloaded_error`, which the SDK reports without a Cherry code
       return 'upstream_unavailable'
     case 408:
     case 504:

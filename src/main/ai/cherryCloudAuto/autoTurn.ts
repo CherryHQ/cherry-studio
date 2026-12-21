@@ -6,6 +6,7 @@ import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { wrapLanguageModel } from 'ai'
 
 import { application } from '@application'
+import { boundAnthropicDefaultMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
 import { ModelUnavailableError } from '@main/ai/provider/cherryCloud'
 import type { CreateRetryableWrapOptions, RetryPolicy } from '@main/ai/runtime/aiSdk'
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
@@ -34,6 +35,8 @@ export interface AutoTurnInput {
   /** UI messages or model messages, as the request carries them. */
   messages: ReadonlyArray<unknown> | undefined
   prompt: string | undefined
+  /** The system prompt the request sends, or the assistant's own prompt when it sends none. */
+  system: string | undefined
   usesTools: boolean
   reasoningEffort: ReasoningEffortOption | undefined
   maxOutputTokens: number | undefined
@@ -44,8 +47,10 @@ export interface AutoTurnRoute {
   uniqueModelId: UniqueModelId
   /** The later attempts, in order. */
   fallbackModelIds: UniqueModelId[]
-  /** Whether a failed attempt may move to the next model under the policy. */
+  /** Whether a failed attempt may move to the next model: only under the policy, before the turn's first content. */
   shouldSwitchModel: (error: unknown) => boolean
+  /** The model that produced the turn's first content, which every later step of the turn stays on. */
+  answeredModelId: () => UniqueModelId | null
   /** Locks an attempt at its first content and records it as the conversation's Auto choice. */
   wrapAttempt: (model: LanguageModelV3, uniqueModelId: UniqueModelId) => LanguageModelV3
 }
@@ -85,6 +90,13 @@ function profileFor(input: AutoTurnInput): CherryCloudAutoProfile {
   return input.agent || input.usesTools ? 'agent' : 'chat'
 }
 
+// Anthropic requires `max_tokens`, so a request without a limit still reserves the model's default.
+function defaultOutputTokens(model: AutoModelSpec): number | undefined {
+  return model.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    ? boundAnthropicDefaultMaxOutputTokens(model)
+    : undefined
+}
+
 function catalogSpec(modelId: string): AutoModelSpec | null {
   let model
   try {
@@ -121,7 +133,8 @@ export async function routeCherryCloudAutoTurn(input: AutoTurnInput): Promise<Au
     throw new ModelUnavailableError('Cherry Cloud Auto is unavailable')
   }
 
-  const identity = service.getCurrentScopeId()
+  // A withdrawal ends every remembered choice, even when the policy returns before the next turn.
+  const identity = `${service.getCurrentScopeId()}#${service.getAutoPolicyEpoch()}`
   const entitled = new Set<string>(sync.entitledModelIds)
   const messages = input.messages ?? []
   const parts = messages.flatMap(partsOf)
@@ -135,33 +148,40 @@ export async function routeCherryCloudAutoTurn(input: AutoTurnInput): Promise<Au
       usesTools: input.usesTools,
       reasoning: reasoningNeed(input.reasoningEffort),
       inputTokens:
-        parts.reduce((total, part) => total + partTokens(part), 0) + tokenxTokenizer.count(input.prompt ?? ''),
+        parts.reduce((total, part) => total + partTokens(part), 0) +
+        tokenxTokenizer.count(input.prompt ?? '') +
+        tokenxTokenizer.count(input.system ?? ''),
       maxOutputTokens: input.maxOutputTokens
     },
     {
       supportsEndpoint: (endpointType) => SUPPORTED_ENDPOINTS.has(endpointType),
       isCallable: (modelId) => entitled.has(createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, modelId)),
       resolveFallback: catalogSpec,
-      previousChoice: autoChoiceStore.get(identity, input.conversationId)
+      previousChoice: autoChoiceStore.get(identity, input.conversationId),
+      defaultOutputTokens
     }
   )
   const [first, ...rest] = plan.attempts.map((modelId) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, modelId))
   if (!first) throw new ModelUnavailableError('No Cherry Cloud Auto model meets this request')
 
+  // A tool loop calls the model once per step; the turn's first content locks every later step too.
+  let answered: UniqueModelId | null = null
   return {
     uniqueModelId: first,
     fallbackModelIds: rest,
-    shouldSwitchModel: (error) => shouldAutoFallBack(policy, error),
+    shouldSwitchModel: (error) => answered === null && shouldAutoFallBack(policy, error),
+    answeredModelId: () => answered,
     wrapAttempt: (model, uniqueModelId) =>
       wrapLanguageModel({
         model,
-        middleware: createAutoFirstContentGate(() =>
+        middleware: createAutoFirstContentGate(() => {
+          answered ??= uniqueModelId
           autoChoiceStore.set(
             identity,
             input.conversationId,
             nextAutoChoice(policy, plan, parseUniqueModelId(uniqueModelId).modelId)
           )
-        )
+        })
       })
   }
 }
@@ -180,11 +200,15 @@ export function autoRetryPolicy(policy: RetryPolicy, route: AutoTurnRoute): Retr
 export function autoRetryOptions(
   route: AutoTurnRoute,
   primaryUniqueModelId: UniqueModelId
-): Pick<CreateRetryableWrapOptions, 'shouldRetryError' | 'shouldSwitchModel' | 'wrapAttempt'> {
+): Pick<CreateRetryableWrapOptions, 'shouldRetryError' | 'shouldSwitchModel' | 'wrapAttempt' | 'stickyModelId'> {
   return {
     // An error the policy moves on from goes straight to the next model instead of retrying this one.
     shouldRetryError: (error) => !route.shouldSwitchModel(error),
     shouldSwitchModel: route.shouldSwitchModel,
-    wrapAttempt: (model, fallback) => route.wrapAttempt(model, fallback?.uniqueModelId ?? primaryUniqueModelId)
+    wrapAttempt: (model, fallback) => route.wrapAttempt(model, fallback?.uniqueModelId ?? primaryUniqueModelId),
+    stickyModelId: () => {
+      const answered = route.answeredModelId()
+      return answered && answered !== primaryUniqueModelId ? answered : undefined
+    }
   }
 }

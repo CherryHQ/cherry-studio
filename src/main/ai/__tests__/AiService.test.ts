@@ -70,6 +70,7 @@ const mockProviderResolveApiKey = vi.fn()
 const mockModelGetByKey = vi.fn()
 const mockCreateRetryableWrap = vi.fn<typeof createRetryableWrap>(() => undefined)
 const mockRouteAutoTurn = vi.fn()
+const mockResolveServersForAssistant = vi.fn<(...args: unknown[]) => unknown[]>(() => [])
 const mockBuildFallbackModels = vi.fn((options?: unknown) => {
   void options
   return [] as unknown[]
@@ -280,6 +281,11 @@ vi.mock(import('../cherryCloudAuto/autoTurn'), async (importOriginal) => ({
   routeCherryCloudAutoTurn: mockRouteAutoTurn
 }))
 
+vi.mock(import('../tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  resolveServersForAssistant: (...args: unknown[]) => mockResolveServersForAssistant(...args) as never
+}))
+
 vi.mock('../runtime/aiSdk/retry/buildFallbackModels', () => ({
   buildFallbackModels: (options: unknown) => mockBuildFallbackModels(options)
 }))
@@ -470,6 +476,52 @@ describe('AiService', () => {
       expect(options.shouldSwitchModel).toBe(route.shouldSwitchModel)
     }
   )
+
+  it('routes an Auto turn with the assistant prompt and the servers automatic MCP mode offers', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'flash' },
+      credentialReceipt: { attribution: 'unknown' },
+      provider: makeProvider(),
+      model: makeModel(),
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      plugins: [],
+      options: {},
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
+    })
+    mockRouteAutoTurn.mockResolvedValueOnce({
+      uniqueModelId: 'cherryai-subscription::flash',
+      fallbackModelIds: [],
+      shouldSwitchModel: vi.fn(() => false),
+      answeredModelId: () => null,
+      wrapAttempt: vi.fn((model: unknown) => model)
+    })
+    const assistant = {
+      id: 'assistant-1',
+      modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      prompt: 'Answer as a release reviewer.',
+      knowledgeBaseIds: [],
+      mcpServerIds: [],
+      settings: { mcpMode: 'auto' }
+    }
+    mockAssistantGetById.mockReturnValue(assistant)
+    // No server is linked: automatic mode offers the active ones anyway.
+    mockResolveServersForAssistant.mockReturnValue([{ id: 'filesystem' }])
+
+    await service.generateText({
+      assistantId: assistant.id,
+      conversation: { id: 'conversation-1', topicId: 'topic-1' },
+      prompt: 'hello',
+      requestOptions: { signal: new AbortController().signal }
+    })
+
+    expect(mockResolveServersForAssistant).toHaveBeenCalledWith(assistant, 'auto')
+    expect(mockRouteAutoTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ system: 'Answer as a release reviewer.', prompt: 'hello', usesTools: true })
+    )
+  })
 
   it('leaves a caller-owned Auto request to its caller', async () => {
     const service = createService()

@@ -182,19 +182,31 @@ When a Chat or text request selects `cherryai-subscription::auto`, AiService
 routes the turn before building parameters (`src/main/ai/cherryCloudAuto`). The
 Cloud policy picks the first real model the turn starts on. Its later attempts
 replace `chat.retry.fallback_model_ids`, and cross-model fallback is enabled even
-when the user turned retry off. Same-model retry keeps the user's setting.
-Caller-owned requests (the API gateway) are not routed.
+when the user turned retry off. Same-model retry keeps the user's setting; with
+zero retries the wrapper builds no same-model retry at all. Caller-owned
+requests (the API gateway) are not routed.
 
-Two `createRetryableWrap` options carry the policy:
+Routing sizes the turn from its messages, prompt and system prompt (the
+assistant's prompt when the request sends none). A request without an output
+limit still reserves the Anthropic `max_tokens` default on Anthropic models.
+Linked MCP servers, or any active server in automatic MCP mode, make the turn a
+tool turn.
+
+Three `createRetryableWrap` options carry the policy:
 
 - `shouldSwitchModel` allows cross-model fallback only for the error kinds the
-  policy lists. Those errors also skip same-model retry, so the next model
-  starts at once. A rate limit is never a reason to switch.
+  policy lists, and only until the turn's first content. Those errors also skip
+  same-model retry, so the next model starts at once. A rate limit is never a
+  reason to switch.
 - `wrapAttempt` wraps the primary and every fallback below ai-retry with a
   first-content gate. ai-retry also retries when a stream read rejects after
   content, so the gate turns that rejection into an `error` part, which ai-retry
   forwards. Empty deltas before the first content do not lock the attempt. The
-  gate also records the answering model for the conversation's stickiness.
+  gate also records the answering model for the turn and for the conversation's
+  stickiness.
+- `stickyModelId` names the fallback that answered. A tool loop calls the model
+  once per step, so each later step starts on that fallback, with its own call
+  options, instead of on the primary.
 
 ### Retry events → renderer
 

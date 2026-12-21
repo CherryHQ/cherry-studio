@@ -19,7 +19,7 @@ export interface AutoTurnNeeds {
   reasoning: AutoReasoning
   /** Estimated input tokens: system prompt, history, new content, tool definitions and attachments. */
   inputTokens: number
-  /** The output limit the request asks for; undefined leaves each model's own limit. */
+  /** The output limit the request asks for; undefined leaves each model's own default. */
   maxOutputTokens: number | undefined
 }
 
@@ -52,6 +52,8 @@ export interface BuildAutoTurnPlanOptions {
   /** Metadata for a fallback ID from the current catalog, or null when it cannot be confirmed. */
   resolveFallback: (modelId: string) => AutoModelSpec | null
   previousChoice: AutoChoice | null
+  /** The output a model reserves when the request sets no limit, such as the Anthropic `max_tokens` default. */
+  defaultOutputTokens?: (model: AutoModelSpec) => number | undefined
 }
 
 function requiredCapabilities(needs: AutoTurnNeeds): string[] {
@@ -86,12 +88,11 @@ export function buildAutoTurnPlan(
   if (!profile) return { attempts: [], version, stickyModelId: null }
 
   const capabilities = requiredCapabilities(needs)
-  const output = needs.maxOutputTokens ?? 0
   const hardMatch = (model: AutoModelSpec): boolean =>
     options.supportsEndpoint(model.endpointType) &&
     options.isCallable(model.modelId) &&
     (needs.maxOutputTokens === undefined || needs.maxOutputTokens <= model.maxOutputTokens) &&
-    needs.inputTokens + output <= model.contextWindow &&
+    needs.inputTokens + (needs.maxOutputTokens ?? options.defaultOutputTokens?.(model) ?? 0) <= model.contextWindow &&
     capabilities.every((capability) => model.capabilities.includes(capability))
   // Rule bounds are inclusive and limit the estimated input, not the total budget.
   const ruleMatch = (rule: CherryCloudAutoCandidate): boolean =>

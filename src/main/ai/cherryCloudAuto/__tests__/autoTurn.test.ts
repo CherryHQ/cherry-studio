@@ -5,11 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createRetryableWrap } from '@main/ai/runtime/aiSdk/retry/createRetryableWrap'
 import type { RetryPolicy } from '@main/ai/runtime/aiSdk/retry/retryPolicy'
+import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
 import type { CherryCloudAutoCandidate, CherryCloudAutoPolicy } from '@shared/ipc/schemas/cherryCloud'
 
 const mocks = vi.hoisted(() => ({
   syncEntitledModelsIfStale: vi.fn(),
   getCurrentScopeId: vi.fn(() => '1:1'),
+  getAutoPolicyEpoch: vi.fn(() => 0),
   getByKey: vi.fn()
 }))
 
@@ -17,7 +19,8 @@ vi.mock('@application', async () =>
   (await import('@test-mocks/main/application')).mockApplicationFactory({
     CherryCloudService: {
       syncEntitledModelsIfStale: mocks.syncEntitledModelsIfStale,
-      getCurrentScopeId: mocks.getCurrentScopeId
+      getCurrentScopeId: mocks.getCurrentScopeId,
+      getAutoPolicyEpoch: mocks.getAutoPolicyEpoch
     }
   } as never)
 )
@@ -86,6 +89,7 @@ const turn = (extra: Partial<Parameters<typeof routeCherryCloudAutoTurn>[0]> = {
   agent: false,
   messages: [{ role: 'user', parts: [{ type: 'text', text: 'Hello' }] }],
   prompt: undefined,
+  system: undefined,
   usesTools: false,
   reasoningEffort: undefined,
   maxOutputTokens: undefined,
@@ -210,6 +214,57 @@ describe('routeCherryCloudAutoTurn', () => {
     expect((await routeCherryCloudAutoTurn(turn())).uniqueModelId).toBe(id('text-only'))
   })
 
+  it('counts the system prompt toward the context a model must hold', async () => {
+    const system = 'Answer in the voice of a careful reviewer. '.repeat(400)
+    const systemTokens = tokenxTokenizer.count(system)
+    const chat = policy().profiles.chat!
+    mocks.syncEntitledModelsIfStale.mockResolvedValue(
+      sync(
+        policy({
+          profiles: {
+            chat: { ...chat, candidates: [candidate('small', { contextWindow: systemTokens }), ...chat.candidates] }
+          }
+        }),
+        ['small', 'text-only']
+      )
+    )
+
+    expect((await routeCherryCloudAutoTurn(turn())).uniqueModelId).toBe(id('small'))
+    expect((await routeCherryCloudAutoTurn(turn({ system }))).uniqueModelId).toBe(id('text-only'))
+  })
+
+  it('reserves the Anthropic default output when the request sets no limit', async () => {
+    const prompt = 'Summarise the attached minutes. '.repeat(400)
+    const inputTokens = tokenxTokenizer.count(prompt) + tokenxTokenizer.count('Hello')
+    const messages = candidate('messages', {
+      endpointType: 'anthropic-messages',
+      contextWindow: inputTokens + 4_000,
+      maxOutputTokens: 8_000
+    })
+    mocks.syncEntitledModelsIfStale.mockResolvedValue(
+      sync(policy({ profiles: { chat: { candidates: [messages, candidate('vision')], fallbackModelIds: [] } } }), [
+        'messages',
+        'vision'
+      ])
+    )
+
+    expect((await routeCherryCloudAutoTurn(turn({ prompt }))).uniqueModelId).toBe(id('vision'))
+    expect((await routeCherryCloudAutoTurn(turn({ prompt, maxOutputTokens: 2_000 }))).uniqueModelId).toBe(
+      id('messages')
+    )
+  })
+
+  it('forgets a remembered choice once the policy was withdrawn, even if it is back before the next turn', async () => {
+    mocks.syncEntitledModelsIfStale.mockResolvedValue(sync(policy()))
+    const route = await routeCherryCloudAutoTurn(turn())
+    await streamThrough(route.wrapAttempt(streamingModel('vision', [...text('Hi'), ...finish]).model, id('vision')))
+    expect((await routeCherryCloudAutoTurn(turn())).uniqueModelId).toBe(id('vision'))
+
+    mocks.getAutoPolicyEpoch.mockReturnValue(1)
+
+    expect((await routeCherryCloudAutoTurn(turn())).uniqueModelId).toBe(id('text-only'))
+  })
+
   it('names the virtual Auto model under the Cherry Cloud provider', () => {
     expect(CHERRY_CLOUD_AUTO_MODEL_ID).toBe('cherryai-subscription::auto')
   })
@@ -225,14 +280,19 @@ describe('Auto attempts through the retry wrapper', () => {
     mocks.syncEntitledModelsIfStale.mockResolvedValue(sync(policy()))
   })
 
-  async function runTurn(primary: LanguageModelV3, fallback: LanguageModelV3) {
+  /** The model a turn calls once per tool-loop step. */
+  async function turnModel(primary: LanguageModelV3, fallback: LanguageModelV3, retry = userRetry) {
     const route = await routeCherryCloudAutoTurn(turn())
     const wrap = createRetryableWrap({
-      retryPolicy: autoRetryPolicy(userRetry, route),
-      fallbacks: [async () => ({ model: fallback, uniqueModelId: id('vision') })],
+      retryPolicy: autoRetryPolicy(retry, route),
+      fallbacks: [async () => ({ model: fallback, uniqueModelId: id('vision'), options: { temperature: 0.2 } })],
       ...autoRetryOptions(route, route.uniqueModelId)
     })
-    return streamThrough(wrap!(primary))
+    return wrap!(primary)
+  }
+
+  async function runTurn(primary: LanguageModelV3, fallback: LanguageModelV3, retry = userRetry) {
+    return streamThrough(await turnModel(primary, fallback, retry))
   }
 
   it('moves to the next model when the first fails before any content, and remembers it', async () => {
@@ -261,6 +321,50 @@ describe('Auto attempts through the retry wrapper', () => {
     expect(fallback.doStream).not.toHaveBeenCalled()
     expect(received).toContainEqual({ type: 'text-delta', id: 't', delta: 'Partial' })
     expect(received.at(-1)).toEqual({ type: 'error', error: failure })
+  })
+
+  it('switches models when the user turned same-model retries off', async () => {
+    const primary = streamingModel(
+      'text-only',
+      [{ type: 'stream-start', warnings: [] }],
+      upstreamError('UPSTREAM_UNAVAILABLE')
+    )
+    const fallback = streamingModel('vision', [...text('From vision'), ...finish])
+
+    const received = await runTurn(primary.model, fallback.model, { ...userRetry, enabled: false })
+
+    expect(received).toContainEqual({ type: 'text-delta', id: 't', delta: 'From vision' })
+  })
+
+  it('runs every later step of a turn on the fallback that answered, with its own options', async () => {
+    const primary = streamingModel(
+      'text-only',
+      [{ type: 'stream-start', warnings: [] }],
+      upstreamError('UPSTREAM_UNAVAILABLE')
+    )
+    const fallback = streamingModel('vision', [...text('Step'), ...finish])
+    const model = await turnModel(primary.model, fallback.model)
+
+    await streamThrough(model)
+    await streamThrough(model)
+
+    expect(primary.doStream).toHaveBeenCalledTimes(1)
+    expect(fallback.doStream).toHaveBeenCalledTimes(2)
+    expect(fallback.doStream.mock.calls[1]).toEqual([expect.objectContaining({ temperature: 0.2 })])
+  })
+
+  it('does not switch models once an earlier step of the turn answered', async () => {
+    const failure = upstreamError('UPSTREAM_UNAVAILABLE')
+    const primary = streamingModel('text-only', [{ type: 'stream-start', warnings: [] }], failure)
+    primary.doStream.mockImplementationOnce(streamingModel('text-only', [...text('Step one'), ...finish]).doStream)
+    const fallback = streamingModel('vision', [...text('From vision'), ...finish])
+    const model = await turnModel(primary.model, fallback.model, { ...userRetry, enabled: false })
+
+    await streamThrough(model)
+    const received = await streamThrough(model)
+
+    expect(received.at(-1)).toEqual({ type: 'error', error: failure })
+    expect(fallback.doStream).not.toHaveBeenCalled()
   })
 
   it('stops without switching on an error the policy does not list', async () => {
