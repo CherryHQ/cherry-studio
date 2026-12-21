@@ -73,7 +73,10 @@ export async function agentGlobalInstallApproval(app: RegressionApp, page: Page,
       await view.getByRole('button', { name: /^Deny/ }).click()
       await expect(preview).toBeHidden()
       await expect(pause).toBeHidden({ timeout: 120_000 })
-      const deniedHistory = await expandProcess()
+      const deniedHistory = await expandProcess().catch(async (error) => {
+        await screenshot('MP-153 denied history after expand failure').catch(() => undefined)
+        throw error
+      })
       await expect
         .soft(
           deniedHistory.getByText('Denied', { exact: true }),

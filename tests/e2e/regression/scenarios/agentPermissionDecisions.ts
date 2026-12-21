@@ -71,7 +71,10 @@ export async function agentPermissionDecisions(app: RegressionApp, page: Page, t
     await view.getByRole('button', { name: /^Deny/ }).click()
     await expect(preview).toBeHidden()
     await expect(pause).toBeHidden({ timeout: 90_000 })
-    const deniedHistory = await expandProcess()
+    const deniedHistory = await expandProcess().catch(async (error) => {
+      await screenshot('MP-51 denied history after expand failure').catch(() => undefined)
+      throw error
+    })
     await expect
       .soft(
         deniedHistory.getByText('Denied', { exact: true }),

@@ -1,10 +1,16 @@
 import WebSocket from 'ws'
 
+import { OWNED_APPLICATION_EXPRESSION } from '../../../../scripts/e2e/regression/debugBridge'
 import { assertOwnedProcess, findListeningPid, MAIN_INSPECTOR_PORT } from '../../../../scripts/e2e/regression/process'
 import type { RegressionApp } from '../RegressionApp'
 
 export interface StartupState {
   openAtLogin: boolean
+  loginItem: {
+    status?: string
+    executableWillLaunchAtLogin: boolean
+    launchItems?: { name: string; scope: string; enabled: boolean }[]
+  }
   visible: boolean
   dockVisible: boolean
   windows: { id: number; visible: boolean; minimized: boolean; route: string | null }[]
@@ -17,7 +23,7 @@ export interface StartupState {
 
 export async function inspectStartup(
   app: RegressionApp,
-  action?: 'show' | 'quit' | 'tray-menu'
+  action?: 'show' | 'close' | 'quit' | 'tray-menu'
 ): Promise<StartupState> {
   const record = app.record
   const inspectorPort = Number(process.env.V8_INSPECTOR_PORT ?? MAIN_INSPECTOR_PORT)
@@ -57,8 +63,7 @@ export async function inspectStartup(
   try {
     const trays = await request('Runtime.evaluate', {
       expression: `(() => {
-          const application = Object.values(process.mainModule.require('node:module')._cache)
-            .map(module => module.exports?.application).find(candidate => candidate?.getPath)
+          const application = ${OWNED_APPLICATION_EXPRESSION}
           const service = application.get('TrayService')
           const tray = service.tray
           if (${JSON.stringify(action)} === 'tray-menu') {
@@ -88,8 +93,12 @@ export async function inspectStartup(
           const route = /^(?:[A-Za-z]+[/])+index[.]html$/.test(relativePath) ? '/windows/' + relativePath : null
           return { id: window.id, visible: window.isVisible(), minimized: window.isMinimized(), route }
         })
-        const state = { openAtLogin: app.getLoginItemSettings().openAtLogin,
+        const loginItem = app.getLoginItemSettings()
+        const state = { openAtLogin: loginItem.openAtLogin,
+          loginItem: { status: loginItem.status, executableWillLaunchAtLogin: loginItem.executableWillLaunchAtLogin, launchItems: loginItem.launchItems },
           visible: main?.isVisible() ?? false, dockVisible: app.dock?.isVisible() ?? false, windows }
+        // Deferred so the snapshot is returned before the window closes or the app quits.
+        if (${JSON.stringify(action)} === 'close' && main) setTimeout(() => main.close(), 100)
         if (${JSON.stringify(action)} === 'quit') setTimeout(() => app.quit(), 100)
         return state
       })()`,

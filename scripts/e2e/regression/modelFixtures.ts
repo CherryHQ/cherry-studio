@@ -1,5 +1,9 @@
 import type { ChatCompletionRequest, ChatMessage, FixtureResponse, LLMock } from '@copilotkit/aimock'
 
+import enUS from '@renderer/i18n/locales/en-us.json'
+import { TRANSLATE_PROMPT } from '@shared/ai/prompts'
+import { BUILTIN_LANGUAGE } from '@shared/data/presets/translateLanguages'
+
 const text = (message: ChatMessage) =>
   typeof message.content === 'string'
     ? message.content
@@ -15,6 +19,31 @@ const TOOL_SETTINGS_PROMPT = 'Call web_search exactly once with the query "Cherr
 const STEER_PROMPT = 'MP144 steer now: acknowledge MP144_STEER_ACK in this turn before finishing the original task.'
 const FILE_PROCESSING_PROMPT =
   'Read the attached image using its extracted text. Quote the full label and numeric code.'
+const QUICK_ASSISTANT_MARKER = 'QUICK_ASSISTANT_CLIPBOARD_16180'
+/**
+ * MP-126 clipboard paragraph and the reply each Quick Assistant action must produce from it.
+ */
+export const QUICK_ASSISTANT_CLIPBOARD = {
+  paragraph: `The harbor lighthouse was automated in 1968, yet the keeper's logbook is still catalogued by volunteers every summer. Its archive reference is ${QUICK_ASSISTANT_MARKER}, and visitors can request a scanned copy from the maritime museum.`,
+  answer: `MP126 answer: the paragraph describes a lighthouse logbook archived as ${QUICK_ASSISTANT_MARKER}.`,
+  summary: `MP126 summary: volunteers still catalogue the automated harbor lighthouse logbook under ${QUICK_ASSISTANT_MARKER}.`,
+  explanation: `MP126 explanation: ${QUICK_ASSISTANT_MARKER} is the archive code for requesting a scanned copy of the logbook.`,
+  translation: `MP126 译文：港口灯塔于 1968 年实现自动化，但守塔人的日志至今仍由志愿者每年夏天编目，档案编号 ${QUICK_ASSISTANT_MARKER}，访客可向海事博物馆索取扫描件。`
+} as const
+
+function quickAssistantReply(request: ChatCompletionRequest): string | undefined {
+  const user = request.messages.findLast((message) => message.role === 'user')
+  if (!user) return undefined
+  const prompt = text(user)
+  const { paragraph, answer, summary, explanation, translation } = QUICK_ASSISTANT_CLIPBOARD
+  if (prompt === paragraph) return answer
+  if (prompt === `${enUS['prompts.summarize']}\n\n${paragraph}`) return summary
+  if (prompt === `${enUS['prompts.explanation']}\n\n${paragraph}`) return explanation
+  const translatePrompt = TRANSLATE_PROMPT.replaceAll(/{{target_language}}|{{text}}/g, (placeholder) =>
+    placeholder === '{{target_language}}' ? BUILTIN_LANGUAGE.zhCN.value : paragraph
+  )
+  return prompt === translatePrompt ? translation : undefined
+}
 
 interface Action {
   name: string
@@ -385,6 +414,14 @@ export function addModelFixtures(mock: LLMock): void {
         /^Your task is to precisely identify the language used in the user's input text[\s\S]*<text>\s*(?:CherryStudio Neptune 27182 TRANSLATION_MARKER|Cherry regression PDF: PDF_TRANSLATION_MARKER_314159)\s*<\/text>/
     },
     response: { content: 'en-us' }
+  })
+  mock.addFixture({
+    match: { predicate: (request) => quickAssistantReply(request) !== undefined },
+    response: (request) => {
+      const content = quickAssistantReply(request)
+      if (content === undefined) throw new Error('Quick Assistant fixture received an unexpected prompt')
+      return { content }
+    }
   })
   mock.addFixture({
     match: {
