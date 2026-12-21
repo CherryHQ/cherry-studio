@@ -25,7 +25,7 @@ async function fixture(name: string, channel: 'community' | 'official') {
   const build = join(root, 'build')
   const ui = join(build, 'com.cherryai.studio/ui')
   mkdirSync(ui, { recursive: true })
-  writeFileSync(join(ui, 'index.mjs'), 'throw new Error("inspection executed a plugin")')
+  writeFileSync(join(ui, 'index.mjs'), 'throw new Error("inspection executed a plugin"); export default {}')
   writeFileSync(join(build, 'plugin.json'), example(name))
   const packed = await packageDirectory(build, join(root, 'out'), channel)
   return { bytes: readFileSync(packed.path), integrity: packed.integrity }
