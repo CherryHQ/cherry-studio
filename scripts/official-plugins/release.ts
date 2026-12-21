@@ -13,6 +13,7 @@ import {
   catalogHeader,
   maxCatalogBytes,
   readCatalogCheckpoint,
+  pinnedCatalogKey,
   verifyCatalog
 } from '../../src/main/features/plugins/package/official/trust'
 import { inspectReleaseArchive, npmMetadata, readRegularFile } from './package'
@@ -125,6 +126,10 @@ async function updateCatalog(action: string, previous: string, out: string, args
 }
 
 async function run([command, ...args]: string[]) {
+  if (command === 'verify-pin' && args.length === 0) {
+    if (!publicKey().equals(pinnedCatalogKey())) throw new Error('Unexpected catalog public key')
+    return { verified: true }
+  }
   const [first, second, ...rest] = args
   if (command === 'sequence' && args.length === 1) {
     return (await readCatalogCheckpoint(readRegularFile(first, maxCatalogBytes), publicKey())).sequence
@@ -137,7 +142,7 @@ async function run([command, ...args]: string[]) {
     return updateCatalog(command, first, second, rest)
   }
   throw new Error(
-    'Expected sequence <catalog>, check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
+    'Expected verify-pin, sequence <catalog>, check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
   )
 }
 
