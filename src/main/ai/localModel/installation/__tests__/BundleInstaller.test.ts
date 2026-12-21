@@ -210,6 +210,96 @@ describe('Qwen3 TTS regional downloads', () => {
   })
 })
 
+describe('shared MLX runtime recovery', () => {
+  const roles = [
+    ['qwen3-asr-1.7b-8bit', 'qwen3-tts-0.6b-customvoice-8bit'],
+    ['qwen3-tts-0.6b-customvoice-8bit', 'qwen3-asr-1.7b-8bit']
+  ] as const
+
+  it.each(roles)(
+    'refreshes %s after %s installs the shared runtime without fetching weights',
+    async (failedId, repairId) => {
+      const { getModelBundle } = await import('../../catalog/catalog')
+      const { withMirrorFallback } = await import('../../acquisition/downloadEngine')
+      const bundles = [failedId, repairId].map((id) => {
+        const catalog = getModelBundle(id)
+        const bundle = {
+          ...catalog,
+          installDirKey: BUNDLE.installDirKey,
+          installSubdir: id,
+          files: catalog.files.map((file) => ({ ...file, minBytes: 10 }))
+        }
+        for (const file of bundle.files) {
+          const target = path.join(rootDir, id, file.relPath)
+          mkdirSync(path.dirname(target), { recursive: true })
+          writeFileSync(target, Buffer.alloc(20))
+        }
+        return bundle
+      })
+      const failed = newManager(bundles[0])
+      const repair = newManager(bundles[1])
+      artifactInstalled.mockReturnValue(false)
+      installArtifact.mockImplementationOnce(async () =>
+        withMirrorFallback(
+          ['https://github.com/runtime?token=secret', 'https://www.modelscope.cn/runtime'],
+          new AbortController().signal,
+          'mlx-node',
+          async () => {
+            throw new Error('net::ERR_CONNECTION_REFUSED')
+          }
+        )
+      )
+      await expect(failed.download(GLOBAL_FIRST)).rejects.toThrow('mlx-node')
+      expect(failed.getStatusSnapshot()).toEqual({
+        status: 'error',
+        percent: 0,
+        errorCode: 'download_failed',
+        errorDetail: {
+          target: 'mlx-node',
+          attempts: [
+            { url: 'https://github.com/runtime', reason: 'net::ERR_CONNECTION_REFUSED' },
+            { url: 'https://www.modelscope.cn/runtime', reason: 'net::ERR_CONNECTION_REFUSED' }
+          ]
+        }
+      })
+      installArtifact.mockImplementationOnce(async () => {
+        artifactInstalled.mockReturnValue(true)
+      })
+      await expect(repair.download(GLOBAL_FIRST)).resolves.toBe('ready')
+      expect(failed.getStatusSnapshot()).toEqual({ status: 'ready', percent: 100 })
+      await expect(failed.download(GLOBAL_FIRST)).resolves.toBe('ready')
+      expect(downloadBundleFiles).not.toHaveBeenCalled()
+      writeFileSync(path.join(rootDir, failedId, bundles[0].files[0].relPath), Buffer.alloc(0))
+      expect(failed.getStatusInfo()).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
+    }
+  )
+
+  it('rechecks incomplete weights after the failed runtime recovers', async () => {
+    writeFiles('config.json')
+    artifactInstalled.mockReturnValue(false)
+    installArtifact.mockRejectedValueOnce(new Error('runtime offline'))
+    await expect(manager.download(GLOBAL_FIRST)).rejects.toThrow('runtime offline')
+    artifactInstalled.mockReturnValue(true)
+    expect(manager.getStatusInfo()).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
+  })
+
+  it('retains real weight failures even if the files later pass the size scan', async () => {
+    const { LocalModelDownloadError } = await import('../../acquisition/downloadEngine')
+    const failure = new LocalModelDownloadError('model.onnx', [
+      { url: 'https://example.org/model.onnx', reason: 'sha256 mismatch' }
+    ])
+    downloadBundleFiles.mockRejectedValueOnce(failure)
+    await expect(manager.download(GLOBAL_FIRST)).rejects.toThrow('sha256 mismatch')
+    installComplete()
+    expect(manager.getStatusSnapshot()).toEqual({
+      status: 'error',
+      percent: 0,
+      errorCode: 'download_failed',
+      errorDetail: failure.toDetail()
+    })
+  })
+})
+
 describe('status', () => {
   it('reports not_downloaded when nothing is on disk', () => {
     expect(manager.getStatus()).toBe('not_downloaded')
@@ -435,8 +525,8 @@ describe('download', () => {
     await expect(manager.download(GLOBAL_FIRST)).rejects.toThrow()
     expect(manager.getStatusInfo()).toEqual({ status: 'error', errorCode: 'download_failed' })
 
-    // A fresh manager stands in for an app restart, which clears the in-memory
-    // last-failure flag that otherwise pins the card to `error` for the rest of the run.
+    // A fresh manager stands in for an app restart, so readiness must also
+    // recover without any remembered download attempt.
     artifactInstalled.mockReturnValue(true)
 
     expect(newManager().getStatus()).toBe('ready')

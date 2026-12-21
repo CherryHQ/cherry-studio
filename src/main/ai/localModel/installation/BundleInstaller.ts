@@ -11,7 +11,7 @@ import { downloadBundleFiles } from '../acquisition/bundleDownload'
 import { LocalModelDownloadError } from '../acquisition/downloadEngine'
 import { type DownloadSourcePreference, type ModelSourceId, modelSourceOrder } from '../acquisition/modelSource'
 import { type ArtifactRegistryId, artifactRegistryOrder } from '../acquisition/tarballArtifact'
-import type { ModelBundle } from '../catalog/types'
+import type { ModelBundle, SharedArtifactId } from '../catalog/types'
 import { localModelStorageService } from './LocalModelStorageService'
 
 const logger = loggerService.withContext('BundleInstaller')
@@ -64,6 +64,7 @@ export class BundleInstaller {
   private attempt: DownloadAttempt | null = null
   private removalInFlight: Promise<{ removed: boolean }> | null = null
   private lastDownloadError: Pick<LocalModelStatusSnapshot, 'errorCode' | 'errorDetail'> | null = null
+  private failedArtifact: SharedArtifactId | null = null
   private incompleteLogged = false
 
   constructor(
@@ -88,7 +89,13 @@ export class BundleInstaller {
   getStatusInfo(): Omit<LocalModelStatusSnapshot, 'percent'> {
     if (!localModelStorageService.isBundleSupported(this.bundle)) return { status: 'unsupported' }
     if (this.attempt) return { status: 'downloading' }
-    if (this.lastDownloadError) return { status: 'error', ...this.lastDownloadError }
+    if (this.lastDownloadError) {
+      if (!this.failedArtifact || !localModelStorageService.isArtifactReady(this.failedArtifact)) {
+        return { status: 'error', ...this.lastDownloadError }
+      }
+      this.lastDownloadError = null
+      this.failedArtifact = null
+    }
 
     const state = localModelStorageService.scanBundleFiles(this.bundle)
     switch (state.status) {
@@ -133,6 +140,7 @@ export class BundleInstaller {
     }
 
     this.lastDownloadError = null
+    this.failedArtifact = null
     const controller = new AbortController()
     const promise = Promise.resolve().then(() => this.runDownloadAttempt(controller, resolvePreference))
     this.attempt = { controller, phase: 'active', percent: 0, promise }
@@ -239,12 +247,17 @@ export class BundleInstaller {
       if (localModelStorageService.isArtifactReady(id)) continue
       signal.throwIfAborted()
       const base = doneWeight
-      await localModelStorageService.ensureArtifact(
-        id,
-        signal,
-        (fraction) => report(base + SHARED_ARTIFACT_WEIGHT * fraction),
-        registryOrder
-      )
+      try {
+        await localModelStorageService.ensureArtifact(
+          id,
+          signal,
+          (fraction) => report(base + SHARED_ARTIFACT_WEIGHT * fraction),
+          registryOrder
+        )
+      } catch (error) {
+        this.failedArtifact = id
+        throw error
+      }
       doneWeight += SHARED_ARTIFACT_WEIGHT
       report(doneWeight)
     }
@@ -345,6 +358,7 @@ export class BundleInstaller {
       const root = localModelStorageService.bundleRootDir(this.bundle)
       await this.hooks.terminateRuntimeThen(() => fs.promises.rm(root, { recursive: true, force: true }))
       this.lastDownloadError = null
+      this.failedArtifact = null
       await this.hooks.afterRemove?.()
       await this.runSharedArtifactFinalizer()
       this.publishStatus({ status: 'not_downloaded', percent: 0 })
