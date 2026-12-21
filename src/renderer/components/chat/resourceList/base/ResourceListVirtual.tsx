@@ -1,5 +1,13 @@
 import type { Virtualizer } from '@tanstack/react-virtual'
-import type { CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref, RefObject } from 'react'
+import type {
+  CSSProperties,
+  FocusEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
+  Ref,
+  RefObject,
+  UIEvent
+} from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 
 import {
@@ -134,6 +142,10 @@ function getListViewportClassName() {
 function handleVirtualizerChange(virtualizer: Virtualizer<HTMLDivElement, Element>) {
   if (!virtualizer.scrollElement) return
   virtualizer.scrollElement.dataset.virtualScrolling = virtualizer.isScrolling ? 'true' : 'false'
+}
+
+function handleListScroll({ currentTarget }: UIEvent<HTMLDivElement>) {
+  currentTarget.toggleAttribute('data-resource-list-at-top', currentTarget.scrollTop <= 0)
 }
 
 function VirtualItemRow({
@@ -566,6 +578,7 @@ export function VirtualItems<T extends ResourceListItemBase>({
       getItemKey={getVirtualRowKey}
       itemContainerStyle={itemContainerStyle}
       onChange={handleVirtualizerChange}
+      onScroll={handleListScroll}
       overscan={6}
       estimateGroupHeaderSize={estimateResourceListChromeSize}
       estimateItemSize={estimateVirtualItemSize}
@@ -825,6 +838,7 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
       getItemKey={getVirtualRowKey}
       itemContainerStyle={itemContainerStyle}
       onChange={handleVirtualizerChange}
+      onScroll={handleListScroll}
       overscan={6}
       getGroupId={getGroupId}
       getGroupBoundaryId={getGroupBoundaryId}

@@ -28,5 +28,10 @@
       animation-timeline: scroll(self);
       animation-range: 0px 1.5rem;
     }
+
+    /* An inactive timeline can retain its last fade when the viewport loses overflow. */
+    .resource-list-top-fade[data-resource-list-at-top] {
+      animation-name: none;
+    }
   }
 }
