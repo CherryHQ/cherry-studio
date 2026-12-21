@@ -246,10 +246,10 @@ Pi Durable worker, `PUT /pa/works/:id/model` can change the session override
 for subsequent turns. Main checks the work revision, model version, project
 access and model availability. The change leaves the Agent's default and
 the recorded reply intact. A project delegation, its child workers and
-linked ordinary sessions are read-only through this endpoint.
+ordinary sessions are read-only through this endpoint.
 
 A project selection in the global composer stays with that input. A Steer
-can carry another selection. The original project reference and revision
+can carry another selection. The original `workspace_id` and revision
 remain stable in reminders. `list_work` returns current instructions and
 authorized destinations. Main rechecks the workspace on acceptance.
 `GET /pa/works` and `GET /pa/works/:id` accept a `workspaceId` query to
@@ -404,15 +404,18 @@ When an interrupted scheduled turn has reserved its local messages but Pi has no
 
 Managed Pi Durable execution and recovery use private contexts. Public and remote history, forks and reference-history handoff exclude their inputs and replies. Model diagnostics suppress request tracing and AI SDK DevTools and redact provider errors.
 
-The interactive global coordinator can create, list and change [plans](../job-and-scheduler/scheduled-tasks-page.md) in the desktop app. The coordinator writes an executable instruction and, for conditional delivery, the notification condition. Main checks the current interactive request, scope and plan parameters. A change requires a reference from this request and the expected revision. The coordinator need not quote the user. A scheduled turn cannot call management tools.
+The interactive global coordinator can create, list and change [plans](../job-and-scheduler/scheduled-tasks-page.md) in the desktop app. The coordinator writes an executable instruction and, for conditional delivery, the notification condition. Main checks the current interactive request, scope and plan parameters. The full `plan_id` matches the desktop card ID. Changes require `expected_revision`. An existing session target uses `session_id`. Selecting work as owner requires `owner_work_id` and `owner_work_revision`. A work target uses `work_id` and `expected_revision`. The coordinator need not quote the user. A scheduled turn cannot call management tools.
 
 Committed deliveries and schedule outcomes notify the session queue by reference. The queue reads the source records again. An execution target that also owns and receives the result receives one scheduling signal per settlement.
 
-The local Plans dialog reads `GET /pa/schedules`. The dialog and the coordinator share one command for changes to instructions, delivery mode, conditions and timing. The `ai.pa.schedule.change` command verifies the window and the plan revision before accepting a change. A manual run has an operation ID so a repeated submission can acknowledge the original run.
+The local Plans dialog reads `GET /pa/schedules`. The dialog and the coordinator share one command for changes to instructions, delivery mode, conditions and timing. The `ai.pa.schedule.change` command verifies the window and the plan revision before accepting a change. Main supplies the operation ID for a manual run. An exact retry returns the original `run_id`, `plan_id`, `plan_revision` and current status.
 
 A user can ask a project coordinator about runs of plans it owns. The native
-`schedule_run_status` tool returns status facts for the verified input. A plan
-with `next_turn` awareness contributes a status once to the next eligible
+`schedule_run_status` tool requires a single verified input. Optional
+`plan_id` and `run_id` filters narrow the recent runs visible to that owner.
+Each result includes those IDs, `plan_revision`, `scheduled_at`, `status`,
+`report` and `reason_code`. A lookup cannot switch the active run.
+A plan with `next_turn` awareness contributes a status once to the next eligible
 owner input. Opening an overview or talking to a different project leaves it
 pending. With `wake`, the queue also checks immediately for work the owner
 can take. A status alone never starts a new model turn. Use `coordinate`
@@ -578,40 +581,68 @@ inputs are excluded from this fallback.
 
 ### Personal Assistant work requests
 
-The global Pi root can discover `list_work`, `dispatch_work`, `coordinate_project`,
-`cancel_work` and `send_to_user`. Direct input in a project conversation stays
-in that workspace. The project can dispatch work there and publish the answer
-with `send_to_user`. A project handling a delegation has
-`list_work`, `dispatch_work` and `reply`. Main checks the native conversation, input,
-tool call, pending reply and permission policy at execution. A model uses short
-references from the current turn to select an authorized target. A turn can
-contain multiple user messages. Each keeps its own request reference.
-Dispatch, cancellation and publication require that reference when several
-requests are active. A read-only listing can recover missing references.
-A fork, a script or a guessed tool name cannot grant access. The host rejects a
-call when its approval policy changes before execution. New global dispatches
-and cancellations require an interactive coordinator turn. A project may
-dispatch within a verified, live assignment using the default worker in
-that workspace. This authority excludes custom agents, linked conversations,
-worktrees, other projects and child threads. Ordinary unattended turns keep
-their delegation restrictions.
+The global Pi root can use `list_work`, `dispatch_work`, `coordinate_project`,
+`cancel_work` and `send_to_user`. Direct project input stays in its workspace.
+The project can dispatch there and publish with `send_to_user`. A project
+handling a delegation uses `list_work`, `dispatch_work` and `reply`. It can
+assign only the default worker in that workspace. Custom Agents, ordinary
+sessions, worktrees, other projects and child threads are outside that
+delegation. [Scheduled runs](#personal-assistant-managed-plans) have their
+own dispatch restrictions.
+
+Main checks the native conversation, placed input, tool call, pending reply
+and current permissions at execution. A fork, script or guessed tool name
+cannot grant access. A policy change before execution blocks the call.
+When several eligible inputs share a turn, supply the intended message's
+`input_id`. Without it, `list_work` returns only the eligible IDs in
+`requests`. Dispatch, cancellation, publication, replies, history queries
+and plan management require a selection in this case. A single eligible
+input can be implicit.
+
+In an interactive user turn, either coordinator can select an eligible
+ordinary Agent conversation by `session_id` without manual linking.
+`list_work` offers recent targets in scope. Pass `work_id` to inspect one
+deliverable and its verified receipt when available. A known ID can be
+reused across inputs. Main checks the target, branch, workspace, environment and runtime
+again at admission. The model neither supplies nor receives a `grant_id`.
+Chat topics, coordinators, private workers and dedicated task conversations
+are excluded as ordinary targets.
+
+The coordinator versions of `session_search` and `session_read` require
+interactive user input. Receipts and scheduled turns cannot use them.
+Search defaults to visible ordinary Agent conversations in the request's
+scope. Use `agent_id` or `session_id` to narrow the search. Ordinary history
+excludes private work. Searching or reading a private worker requires an
+explicit `session_id` and a single visible, verified delivery for that
+session. Pass `work_id` to `session_read` to disambiguate work. A work
+read follows the verified reply or delivery anchor and fails if it is
+unavailable. Page with `cursor` and `limit`, or read a specific `message_id`
+and optionally its `tool_call_id`. History queries leave the worker idle,
+omit attachment contents and grant no right to revise earlier project work.
 
 Main keys each accepted item by coordinator, original input and position in
-that request. Repeating identical input returns its receipt. Conflicting
-parameters fail. Main creates a worker and its first `completion` delivery
+that request (`item`, starting at 1). Each success returns `accepted: true`,
+`item`, `work_id`, `revision`, `session_id` and `delivery_id`. After validating
+access, an exact retry returns the original receipt. Conflicting parameters
+fail. Main creates a worker and its first `completion` delivery
 together with the work revision. The default executor is Cherry Assistant.
-An explicit workspace or worktree takes precedence over recent activity.
+For new work, `agent_id`, `workspace_id` and `environment_id` select the
+executor, workspace and active worktree. Explicit choices take precedence
+over recent activity.
 An unscoped new worker receives a separate managed directory.
 Each accepted slot, including work assigned by the project, counts toward
 the original request's limit of 64. A transaction that rolls back leaves the
-slot available. A transfer to another linked session in the same workspace
-requires the exact current revision, the new grant and its original branch.
-It sends only the selected new instructions.
+slot available. To revise a deliverable, pass its stable `work_id` and the
+observed `expected_revision`. A transfer also requires `transfer: true` and
+the `session_id` of a different eligible conversation in the same workspace.
+A stale version cannot redirect a new write.
 
 `dispatch_work` and `coordinate_project` accept a single assignment or
-an `items` array. Use a single call for a new worktree. Main admits each
-batch item independently. After a partial failure, keep accepted items
-and correct only failed or missing ones. If acceptance is uncertain,
+an `items` array. Only `input_id` and `group` can be shared across a batch.
+Malformed batches and duplicate positions fail before admission. Use a
+single call for a new worktree. Main rechecks each target separately.
+A failed item returns its position, `accepted: false` and an error. After
+a partial failure, correct only failed or missing items. If acceptance is uncertain,
 check the original items with `list_work` before retrying. Use
 `group.items` only when the user requested a joint delivery.
 
@@ -624,10 +655,10 @@ independently, and its receipt can wake the requester later. Ending the
 dispatch turn leaves both completion and public delivery outstanding.
 
 Revisions retain the original branch, executor, workspace and environment.
-Linking an existing conversation records the user's selected anchor and a
-revocable grant. That conversation stays available through its usual entry.
-Main rechecks the grant and revision at claim time and when reading the
-completion. Relinking does not restore old grants. A work delivery grants
+An initial delivery to an ordinary conversation uses its validated branch
+head. The conversation stays available through its usual entry. Main
+rechecks the recorded target, revision and access at claim time and when
+reading the completion. A work delivery grants
 neither unattended approval nor access to notification channels.
 
 Internal routing does not prompt the user. When the worker needs a tool
@@ -640,7 +671,10 @@ last live request is answered or withdrawn, both views return to the
 underlying delivery state. See
 [Personal Assistant approvals](./tool-approval.md#personal-assistant-approvals).
 
-Cancellation settles a queued request once. A running request needs a matching,
+`cancel_work` targets one `delivery_id`. Under the session lock, Main checks
+the current revision, owner and parent assignment. `requested: true`
+acknowledges the request. Check the resulting status before reporting
+cancellation. A queued request settles once. A running request needs a matching,
 independently interruptible turn. If ownership is unclear, Main leaves the
 turn alone and reports the unresolved request. Recovery checks the original
 native input and preserves an already committed result. A paused native
@@ -655,16 +689,19 @@ match. The resumed worker must still pass the live tool and material checks.
 
 ### Project assignments and replies
 
-`coordinate_project` commits a private `none` delivery, the accepted work
+`coordinate_project` selects the project by `workspace_id`. Main commits
+a private `none` delivery, the accepted work
 revision and an `assistant_assignment` row. The start records the original
 reply anchor, project revision and acceptance criteria. Consuming the
 start releases the runtime turn. A later worker result can wake the same
 project session to decide what to report.
 
-An unqualified `reply` requires one unambiguous target. If the turn can
-both replay an earlier final and report on an open assignment, select
-the open assignment by its current `list_work` reference. Retry an
-earlier final with its original reference in that turn. A progress notice leaves
+An unqualified `reply` requires one unambiguous target. Otherwise select
+the `assignment_id` from the reminder or `list_work`. It is the original
+project start's `delivery_id`, even on a later child receipt. If a turn
+can replay a final and report on an open assignment, specify which one.
+A successful reply returns `reported`, `final`, `assignment_id` and the
+report's own `message_id`. A progress notice leaves
 `deliveryInReplyTo` empty and keeps the original review time. Only the final
 notice references the start there. The final outcome and its delivery
 commit together. An identical retry returns that delivery, while a
@@ -672,10 +709,10 @@ conflicting final or a late progress update fails. Public answers still
 require an authorized `send_to_user` call at the original entry.
 
 When several public assignments are open, `list_work` can return
-`assignments[].results` for each assignment eligible for a reply. File
-references belong to the current turn. Main checks them against the selected
-assignment again at reply time. A different assignment cannot attach those
-files, revise the child work or cancel it.
+`assignments[].results` for each assignment eligible for a reply. Select each
+result by its producing `delivery_id` and `file_entry_id`. Main verifies the
+pair against the selected assignment at reply time. A different assignment
+cannot attach those files, revise the child work or cancel it.
 
 A coordinator cannot close an assignment while a child is pending or
 a child receipt still awaits delivery. The tool returns
@@ -726,7 +763,7 @@ before mutation.
 
 For a new direct assignment, `dispatch_work` can request `new_worktree`
 with an explicit or selected Git workspace. A separate approval describes
-the effect under the default policy. Main uses the built-in VCS provider
+the effect even in the coordinator’s default `auto` mode. Main uses the built-in VCS provider
 and the [fork resource journal](agent-session-fork.md#personal-assistant-checkouts).
 An explicit existing checkout, a new checkout, and a continuation are
 distinct choices. A missing or released checkout cannot fall back to the
@@ -753,7 +790,7 @@ complete text of the selected user input to the project's fixed session.
 Separate parts carry optional project guidance and the acceptance criteria.
 If one input mentions several projects, each assigned project coordinator
 can see the full input in its session history. Other inputs in the same
-turn remain separate. Use `request` to identify the intended input.
+turn remain separate. Use `input_id` to identify the intended input.
 
 Either coordinator can use `dispatch_work` to send a worker a self-contained
 `message`. The worker receives that instruction and the selected files.
@@ -764,11 +801,10 @@ The coordinator can enumerate files attached to one request through
 `list_work`. Labels such as `f2` refer to positions in that input, including
 when two uploads share a name. File selection is part of the intent
 fingerprint. The transaction rechecks the delivered parts, source,
-destination grant and attachment references together.
+destination and attachment grants together.
 
-On a Pi Durable coordinator turn, wait for `list_work` before using references
-from its result. Invalid dispatch arguments or a label missing from the current
-input return a tool error to the model. No work or approval card is
+Invalid dispatch arguments or a label missing from the selected input
+return a tool error to the model. No work or approval card is
 created. A corrected call goes through the same delivery checks.
 
 A managed Pi delivery uses attachment handles for `read_file`,
@@ -777,7 +813,7 @@ delivery. A private PA worker revising the same work in the same session can
 reuse a previously selected upload along an unbroken chain of authorized
 revisions. Main rechecks the original selection and any project handoff.
 Changing the recipient or clearing the relevant history breaks continuity.
-A linked ordinary session keeps its own chat history separate from PA work.
+Reusing an ordinary session does not hand off its historical attachments.
 Scheduled work uses only its plan's sources.
 
 An upload retains its stored bytes. A project file selected in the desktop
@@ -820,10 +856,14 @@ selection. An internal delivery with a user role cannot create a public
 input.
 
 `send_to_user` publishes locally. The live request identifies the recipient.
-The publication and selected output references commit in a single write.
-A retry of the same input, intent and content returns the original ID.
+To identify work, pass `work_id` and `expected_revision`. Each attached
+output needs its `delivery_id` and `file_entry_id` from that work or a ready
+joint member. The publication and selected outputs commit together.
+A retry of the same input, intent and content returns the original `message_id`.
 Changed content conflicts. A new user request can explicitly ask to resend.
 The local receipt says nothing about delivery to another application.
+For an eligible scheduled notice, `queued: true` leaves publication pending
+settlement. Scheduled files use `schedule_request_delivery` within that run.
 
 `GET /pa/conversation` returns public entries and current work cards for the
 selected coordinator. The project overview can also show a global assignment
@@ -843,7 +883,7 @@ request. A queued input or a crash may prevent a claimed correction from
 running. If the reply settles without a valid outlet, the public view exposes
 a retry state. It never substitutes the model's private final text.
 
-A linked ordinary conversation keeps its local questions. Desktop history
+An ordinary conversation used for PA work keeps its local questions. Desktop history
 can show the authorized handoff in its original session. A copy in a fork
 does not authorize the attachment tools. External history, diagnostics and
 exports exclude private work. For a mixed session, Doctor retains ordinary

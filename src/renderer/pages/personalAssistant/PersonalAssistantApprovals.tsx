@@ -31,11 +31,11 @@ const effectKeys = {
   transfer: 'personal_assistant.approval.work_effect.transfer',
   'new-worktree': 'personal_assistant.approval.work_effect.new-worktree',
   revise: 'personal_assistant.approval.work_effect.revise',
-  'linked-conversation': 'personal_assistant.approval.work_effect.linked-conversation'
+  'ordinary-conversation': 'personal_assistant.approval.work_effect.ordinary-conversation'
 } as const
 const workScopeKeys = {
   private: 'personal_assistant.approval.work_scope.private',
-  linked: 'personal_assistant.approval.work_scope.linked',
+  ordinary: 'personal_assistant.approval.work_scope.ordinary',
   workspace: 'personal_assistant.approval.work_scope.workspace'
 } as const
 
@@ -97,7 +97,7 @@ function Preview({ preview, toolCall, configPreview, onPreviewWork }: PreviewPro
       <p className="text-xs text-muted-foreground">{t(workScopeKeys[preview.scope])}</p>
       {preview.conversationName || preview.conversationLabel ? (
         <p className="flex flex-wrap items-baseline gap-x-2 break-all">
-          <span>{preview.conversationName || t('personal_assistant.link.untitled')}</span>
+          <span>{preview.conversationName || t('personal_assistant.approval.conversation_untitled')}</span>
           {preview.conversationLabel ? (
             <span className="font-mono text-xs text-muted-foreground">#{preview.conversationLabel}</span>
           ) : null}

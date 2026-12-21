@@ -18,7 +18,7 @@ import {
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
-import { assertSelectedWork, digest, directoryIdentity, type WorkInput } from './coordinatorDispatch'
+import { assertSelectedWork, digest, directoryIdentity, type WorkInput, type WorkReceipt } from './coordinatorDispatch'
 import { publishCoordinatorDelivery } from './coordinatorEvents'
 import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { selectedProjectTx } from './coordinatorProjects'
@@ -34,13 +34,12 @@ export type CoordinateProjectInput = Pick<
   message?: string
   acceptance: string
 }
-export type AssignmentReceipt = { assignmentRef: string; revision: number; deliveryId: string }
 
 // An overdue assignment becomes reviewable. This never authorizes an automatic repeat.
 const REVIEW_AFTER_MS = 24 * 60 * 60 * 1000
 
-function receipt({ workRef, revision, deliveryId }: AssistantWorkRow): AssignmentReceipt {
-  return { assignmentRef: workRef, revision, deliveryId }
+function receipt({ workRef, revision, deliveryId, sessionId }: AssistantWorkRow): WorkReceipt {
+  return { workRef, revision, deliveryId, sessionId }
 }
 
 function conflict(): never {
@@ -93,7 +92,7 @@ function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
     if (scope && scope !== project) conflict()
   }
   function existing(tx: DbOrTx) {
-    if (origin.scheduledRun) assertScope(tx)
+    assertScope(tx)
     const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item)
     if (!row) return
     if (row.fingerprint !== fingerprint || !readAssignmentTx(tx, row.deliveryId)) conflict()
@@ -109,6 +108,7 @@ function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
       if (
         !prior ||
         prior.workspaceId !== project ||
+        !works.isPublicTx(tx, prior) ||
         prior.revision !== expectedRevision ||
         !readAssignmentTx(tx, prior.deliveryId)
       )
@@ -176,7 +176,7 @@ export async function coordinateProject(
   input: CoordinateProjectInput,
   signal?: AbortSignal,
   approvedIdentity?: string
-): Promise<AssignmentReceipt> {
+): Promise<WorkReceipt> {
   assertAvailable(origin)
   signal?.throwIfAborted()
   const db = application.get('DbService')

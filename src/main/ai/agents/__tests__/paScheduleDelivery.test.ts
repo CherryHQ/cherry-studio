@@ -14,7 +14,7 @@ import { assistantPublicationService as publications } from '@data/services/Assi
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { onCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { claimMissingResponses, publishToUser } from '@main/ai/agentSession/coordinatorPublication'
-import { coordinatorInputRef, type TrustedTurn } from '@main/ai/agentSession/paAccess'
+import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -428,7 +428,7 @@ describe('managed schedule settlement', () => {
       { kind: 'input', state: 'processing' },
       { kind: 'notice', text: plan.instruction }
     ])
-    expect(claimMissingResponses([origin])).toEqual([coordinatorInputRef(origin.sessionId, origin.sourceRef)])
+    expect(claimMissingResponses([origin])).toEqual([origin.sourceRef])
     expect(claimMissingResponses([origin])).toEqual([])
     await publishToUser(origin, { kind: 'notice', message: 'The reminder has been set.' })
     expect(publications.conversation().entries[0]).not.toHaveProperty('state')

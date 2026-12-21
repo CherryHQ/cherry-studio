@@ -15,7 +15,6 @@ import { loggerService } from '@logger'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
-import type { UserMessage } from '../agentSession/coordinatorPublication'
 import { assertScheduledToolTurn, type TrustedTurn } from '../agentSession/paAccess'
 import { publishSettledRun } from './paScheduleAwareness'
 import { hasScheduledWorkTx } from './paScheduledWork'
@@ -49,7 +48,10 @@ function toolCallId(origin: TrustedTurn): string {
 }
 
 /** Record the authenticated tool request; only actual-work settlement can authorize an outlet. */
-export async function requestPlanDelivery(origin: TrustedTurn, input: UserMessage): Promise<void> {
+export async function requestPlanDelivery(
+  origin: TrustedTurn,
+  input: { message: string; attachments?: readonly string[] }
+): Promise<void> {
   const text = input.message.trim()
   const attachments = [...new Set(input.attachments ?? [])]
   if (!text || text.length > 16_000 || attachments.length > 32) unavailable()

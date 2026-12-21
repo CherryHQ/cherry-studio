@@ -25,7 +25,7 @@ import { coordinateProject } from '../coordinatorAssignments'
 import { dispatchWork, cancelWork, listWorkTargets } from '../coordinatorDispatch'
 import { listParentAssignments, replyToParent } from '../coordinatorReply'
 import { coordinatorService } from '../CoordinatorService'
-import { coordinatorRef, assertCoordinatorReceipt, type TrustedTurn } from '../paAccess'
+import { assertCoordinatorReceipt, type TrustedTurn } from '../paAccess'
 
 describe('coordinator responsibility recovery', () => {
   const dbh = setupTestDatabase()
@@ -97,7 +97,7 @@ describe('coordinator responsibility recovery', () => {
     expect(listWorkTargets(follow).visible.assignments).toHaveLength(1)
     settle(follow)
     await reconcileAssignments()
-    expect(publications.work(a.assignmentRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review' })
+    expect(publications.work(a.workRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review' })
     expect(replies()).toHaveLength(1)
     expect(all()).toHaveLength(1)
   })
@@ -115,7 +115,7 @@ describe('coordinator responsibility recovery', () => {
       expect(all()).toHaveLength(1)
       if (code === 'EXTERNAL_OUTCOME_UNKNOWN') {
         expect(replies()).toHaveLength(0)
-        expect(publications.work(a.assignmentRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review' })
+        expect(publications.work(a.workRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review' })
         expect(listWorkTargets(origin).visible.work).toMatchObject([{ status: 'blocked', outcome: null }])
         return
       }
@@ -130,7 +130,7 @@ describe('coordinator responsibility recovery', () => {
         outcome: 'failed',
         requestId: a.deliveryId
       })
-      expect(publications.work(a.assignmentRef)).toMatchObject({ status: 'failed', blocker: 'execution_failed' })
+      expect(publications.work(a.workRef)).toMatchObject({ status: 'failed', blocker: 'execution_failed' })
       expect(listWorkTargets(origin).visible.work).toMatchObject([{ outcome: 'failed', blocker: 'execution_failed' }])
       settle(host.receive(receipt.id))
       await reconcileAssignments()
@@ -169,7 +169,7 @@ describe('coordinator responsibility recovery', () => {
       await replyToParent(turn, { ...done, outcome: 'failed' })
       settle(turn)
       await reconcileAssignments()
-      expect(publications.work(a.assignmentRef)).toMatchObject({ status: 'failed', blocker: 'execution_failed' })
+      expect(publications.work(a.workRef)).toMatchObject({ status: 'failed', blocker: 'execution_failed' })
       expect(replies()).toHaveLength(1)
       expect(all()).toHaveLength(2)
     }
@@ -220,7 +220,7 @@ describe('coordinator responsibility recovery', () => {
     await reconcileAssignments()
     expect(state(a.deliveryId)).toMatchObject({ outcome: 'partial', reviewDeliveryId: null })
     expect(replies()).toHaveLength(1)
-    expect(publications.work(a.assignmentRef)).toMatchObject({ blocker: 'needs_review' })
+    expect(publications.work(a.workRef)).toMatchObject({ blocker: 'needs_review' })
   })
 
   it.each(['workspace', 'project'] as const)(
@@ -345,7 +345,7 @@ describe('coordinator responsibility recovery', () => {
     pa.updateProject(project, { expectedRevision: 1, instructions: 'Use a different source.' })
     await reconcileAssignments()
     expect(() => assertCoordinatorReceipt(owner.sessionId, a.deliveryId)).toThrow()
-    expect(publications.work(a.assignmentRef)).toMatchObject({
+    expect(publications.work(a.workRef)).toMatchObject({
       status: 'blocked',
       blocker: 'needs_review',
       missingItems: ['Resume']
@@ -469,9 +469,9 @@ describe('coordinator responsibility recovery', () => {
           .run()
       const b = await coordinateProject(host.next('next', text), reserve())
       const active = owner.receive(b.deliveryId)
-      const forged = coordinatorRef('d', owner.sessionId, active.sourceRef, a.assignmentRef, a.revision)
-      expect(listParentAssignments(active).map((choice) => choice.ref)).not.toContain(forged)
-      await expect(replyToParent(active, { ...done, assignment: forged })).rejects.toThrow()
+      const forged = a.deliveryId
+      expect(listParentAssignments(active).map((choice) => choice.assignment_id)).not.toContain(forged)
+      await expect(replyToParent(active, { ...done, assignment_id: forged })).rejects.toThrow()
       expect(state(a.deliveryId)?.outcome).toBeNull()
       await replyToParent(active, done)
       expect(state(b.deliveryId)?.outcome).toBe('success')
@@ -497,7 +497,7 @@ describe('coordinator responsibility recovery', () => {
     await reconcileAssignments()
     expect(replies()).toHaveLength(0)
     expect(state(a.deliveryId)?.needsReview).toBe(true)
-    expect(publications.work(a.assignmentRef).status).toBe('blocked')
+    expect(publications.work(a.workRef).status).toBe('blocked')
     expect(pa.ensureProjectCoordinator(project).mainSessionId).toBe(owner.sessionId)
   })
 })

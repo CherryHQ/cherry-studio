@@ -1,15 +1,15 @@
-import { and, desc, eq, gt, inArray, isNull, notExists, or, sql } from 'drizzle-orm'
+import { and, desc, eq, exists, gt, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
-import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { agentTable as agents } from '@data/db/schemas/agent'
+import { agentProviderBindingTable as bindings } from '@data/db/schemas/agentProvider'
 import { agentSessionTable as sessions, ordinarySessionPurposeFilter } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
+import { agentTaskConversationTable as tasks } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable as environments } from '@data/db/schemas/agentWorkspaceEnvironment'
 import {
-  assistantLinkTable as links,
   assistantProjectTable as projects,
   assistantWorkTable as works,
   type AssistantWorkRow,
@@ -20,12 +20,11 @@ import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 
-import { agentProviderService } from './AgentProviderService'
-import { agentSessionPathIds, getAgentSessionHead } from './agentSessionMessageTree'
-import { agentTaskConversationService } from './AgentTaskConversationService'
+import { agentSessionPathIds, validateAgentSessionParent } from './agentSessionMessageTree'
 import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
 import { admitItemTx, readAssignmentTx, verifyAssignmentHolderTx } from './assistantAssignments'
 import { coordinatedDeliverySql } from './coordinatedMessageVisibility'
+import { notCoordinatorAgent } from './utils/coordinatorAgent'
 
 const newer = alias(works, 'newer')
 const parentWork = alias(works, 'summary_parent')
@@ -38,31 +37,50 @@ function sameTarget(
   return a.agentId === b.agentId && a.workspaceId === b.workspaceId && a.environmentId === b.environmentId
 }
 
+function eligibleAgentTx(tx: DbOrTx) {
+  return and(
+    isNull(agents.deletedAt),
+    notCoordinatorAgent(tx),
+    sql`json_extract(${agents.configuration}, '$.builtin_role') IS NOT ${BUILTIN_AGENT_ROLE.DOCTOR}`,
+    or(
+      ne(agents.type, 'local'),
+      exists(
+        tx
+          .select({ id: bindings.agentId })
+          .from(bindings)
+          .where(and(eq(bindings.agentId, agents.id), eq(bindings.enabled, true)))
+      )
+    )
+  )
+}
+
+function eligibleConversationTx(tx: DbOrTx) {
+  return and(
+    eq(sessions.type, 'conversation'),
+    isNull(sessions.ownerSessionId),
+    isNull(sessions.deletedAt),
+    notExists(
+      tx
+        .select({ id: tasks.sessionId })
+        .from(tasks)
+        .where(and(eq(tasks.sessionId, sessions.id), eq(tasks.isBound, true)))
+    )
+  )
+}
+
 class AssistantWorkService {
-  /** Called from an explicit user action. The model cannot grant itself a new conversation. */
-  linkTx(tx: DbOrTx, coordinatorId: string, sessionId: string) {
-    const target = this.targetTx(tx, sessionId)
-    const anchorId = getAgentSessionHead(tx, sessionId)
-    if (!target || target.purpose !== 'ordinary' || !anchorId) throw DataApiErrorFactory.notFound('Session')
-    const existing = this.linkedTx(tx, coordinatorId, sessionId)
-    if (existing && sameTarget(existing, target)) return existing
-    const { agentId, workspaceId, environmentId } = target
-    const link = { coordinatorId, sessionId, agentId, workspaceId, environmentId, grantId: uuidv4(), anchorId }
-    return tx.insert(links).values(link).onConflictDoUpdate({ target: links.sessionId, set: link }).returning().get()
-  }
-
-  unlinkTx(tx: DbOrTx, coordinatorId: string, sessionId: string) {
-    tx.delete(links)
-      .where(and(eq(links.coordinatorId, coordinatorId), eq(links.sessionId, sessionId)))
-      .run()
-  }
-
-  linkedTx(tx: DbOrTx, coordinatorId: string, sessionId: string) {
-    return tx
-      .select()
-      .from(links)
-      .where(and(eq(links.coordinatorId, coordinatorId), eq(links.sessionId, sessionId)))
-      .get()
+  /** Keep this predicate independent of the agent alias used by each search query. */
+  ordinaryTargetFilterTx(tx: DbOrTx) {
+    return and(
+      ordinarySessionPurposeFilter,
+      eligibleConversationTx(tx),
+      exists(
+        tx
+          .select({ id: agents.id })
+          .from(agents)
+          .where(and(eq(agents.id, sessions.agentId), eligibleAgentTx(tx)))
+      )
+    )!
   }
 
   targetTx(tx: DbOrTx, sessionId: string) {
@@ -75,6 +93,7 @@ class AssistantWorkService {
         workspaceId: sessions.workspaceId,
         environmentId: sessions.environmentId,
         purpose: sessions.purpose,
+        head: sessions.activeNodeId,
         configuration: agents.configuration
       })
       .from(sessions)
@@ -82,22 +101,13 @@ class AssistantWorkService {
       .where(
         and(
           eq(sessions.id, sessionId),
-          eq(sessions.type, 'conversation'),
-          isNull(sessions.ownerSessionId),
-          isNull(sessions.deletedAt),
-          isNull(agents.deletedAt)
+          or(eq(sessions.purpose, 'worker'), ordinarySessionPurposeFilter),
+          eligibleConversationTx(tx),
+          eligibleAgentTx(tx)
         )
       )
       .get()
-    if (
-      !target ||
-      target.purpose === 'coordinator' ||
-      agentTaskConversationService.isBoundByAnyTaskTx(tx, sessionId) ||
-      target.configuration.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT ||
-      target.configuration.builtin_role === BUILTIN_AGENT_ROLE.DOCTOR ||
-      (target.agentType === 'local' && !agentProviderService.isEnabledTx(tx, target.agentId))
-    )
-      return undefined
+    if (!target || target.purpose === 'coordinator') return undefined
     return { ...target, purpose: target.purpose }
   }
 
@@ -116,17 +126,24 @@ class AssistantWorkService {
 
   resolveTargetTx(tx: DbOrTx, coordinatorId: string, sessionId: string, previous?: AssistantWorkRow) {
     const target = this.targetTx(tx, sessionId)
-    if (!target || (previous && (!sameTarget(previous, target) || previous.sessionId !== sessionId)))
-      throw DataApiErrorFactory.notFound('Work target')
-    const link = target.purpose === 'ordinary' ? this.linkedTx(tx, coordinatorId, sessionId) : undefined
     if (
-      (target.purpose === 'ordinary' && (!link || !sameTarget(link, target))) ||
-      (previous && previous.grantId !== (link?.grantId ?? null))
+      !target ||
+      (previous &&
+        (previous.ownerSessionId !== coordinatorId ||
+          previous.sessionId !== sessionId ||
+          !sameTarget(previous, target))) ||
+      (previous?.parentDeliveryId && target.purpose !== 'worker')
     )
-      throw DataApiErrorFactory.notFound('Work grant')
+      throw DataApiErrorFactory.notFound('Work target')
     if (target.environmentId)
       agentWorkspaceEnvironmentService.assertBindableTx(tx, target.environmentId, target.workspaceId, 'dispatch work')
-    return { ...target, grantId: link?.grantId ?? null, anchorId: link?.anchorId }
+    // A revision follows its persisted delivery even if the user selects a different branch.
+    if (target.purpose === 'ordinary' && !previous) {
+      if (!target.head) throw DataApiErrorFactory.notFound('Session branch')
+      validateAgentSessionParent(tx, sessionId, target.head)
+      return { ...target, anchorId: target.head }
+    }
+    return { ...target, anchorId: undefined }
   }
 
   findIntentTx(tx: DbOrTx, owner: string, sourceId: string, item: number, parentId?: string) {
@@ -155,7 +172,7 @@ class AssistantWorkService {
     return tx.insert(works).values(admitItemTx(tx, work)).returning().get()
   }
 
-  /** Check the original holder, target, grant and message link before a claim or reply. */
+  /** Check the original holder, target and message link before a claim or reply. */
   verifyTx(tx: DbOrTx, work: AssistantWorkRow, owner: string, sessionId: string, requireCurrent = true) {
     if (
       work.ownerSessionId !== owner ||
@@ -171,7 +188,6 @@ class AssistantWorkService {
         parent.sessionId !== owner ||
         parent.workspaceId !== work.workspaceId ||
         !readAssignmentTx(tx, parent.deliveryId) ||
-        work.grantId ||
         work.environmentId
       )
         throw DataApiErrorFactory.notFound('Parent assignment')
@@ -220,6 +236,12 @@ class AssistantWorkService {
         .get()
     )
       throw DataApiErrorFactory.notFound('Work request')
+    if (
+      work.environmentId &&
+      agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, work.environmentId, work.workspaceId) !==
+        request.envelope.checkoutIdentity
+    )
+      throw DataApiErrorFactory.notFound('Selected worktree')
     return { ...request, envelope: request.envelope }
   }
 
@@ -294,7 +316,8 @@ class AssistantWorkService {
     owner: string,
     db: DbOrTx = application.get('DbService').getDb(),
     workspaceId?: string,
-    scheduled?: { sourceId: string; parentDeliveryId?: string }
+    scheduled?: { sourceId: string; parentDeliveryId?: string },
+    workRef?: string
   ) {
     return db
       .select({
@@ -330,6 +353,7 @@ class AssistantWorkService {
         and(
           eq(works.ownerSessionId, owner),
           workspaceId === undefined ? undefined : eq(works.workspaceId, workspaceId),
+          workRef === undefined ? undefined : eq(works.workRef, workRef),
           notExists(
             db
               .select({ id: newer.deliveryId })
@@ -342,13 +366,14 @@ class AssistantWorkService {
       .all()
   }
 
-  listLinked(owner: string) {
-    const db = application.get('DbService').getDb()
-    return db
-      .select({ id: links.sessionId, name: sessions.name, grantId: links.grantId, workspaceId: links.workspaceId })
-      .from(links)
-      .innerJoin(sessions, eq(sessions.id, links.sessionId))
-      .where(and(eq(links.coordinatorId, owner), ordinarySessionPurposeFilter, isNull(sessions.deletedAt)))
+  recentSessionIdsTx(tx: DbOrTx, workspaceId: string | undefined, limit: number, offset: number) {
+    return tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(and(this.ordinaryTargetFilterTx(tx), workspaceId ? eq(sessions.workspaceId, workspaceId) : undefined))
+      .orderBy(desc(sessions.lastActivityAt), desc(sessions.id))
+      .limit(limit)
+      .offset(offset)
       .all()
   }
 

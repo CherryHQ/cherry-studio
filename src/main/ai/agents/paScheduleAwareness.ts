@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 
@@ -171,18 +169,32 @@ function pendingPolicyTx(tx: DbOrTx, run: AgentTaskRunRow, plan: PaPlan) {
   return pendingScheduleAwareness(run, plan.awareness, ownerAlreadyAcceptedTx(tx, run, plan.ownerSessionId))
 }
 
-function statusFact(run: AgentTaskRunRow, owner: string, inputId: string): ScheduleRunStatus {
-  const ref = createHash('sha256')
-    .update(JSON.stringify([owner, inputId, run.taskId, run.planRevision, run.id]))
-    .digest('base64url')
-  return { ref: 'r' + ref.slice(0, 12), scheduledAt: run.scheduledAt, status: run.status }
+function statusFact(run: AgentTaskRunRow): ScheduleRunStatus {
+  if (run.planRevision === null) unavailable()
+  return {
+    plan_id: run.taskId,
+    run_id: run.id,
+    plan_revision: run.planRevision,
+    scheduled_at: run.scheduledAt,
+    status: run.status,
+    report: run.report,
+    reason_code: run.reasonCode
+  }
 }
 
 /** Scope comes from the live root input; the reader never grants plan management. */
-export function listOwnerScheduleRunStatus(input: OwnerInput): ScheduleRunStatus[] {
+export function listOwnerScheduleRunStatus(
+  input: OwnerInput,
+  filter: { plan_id?: string; run_id?: string } = {}
+): ScheduleRunStatus[] {
   const tx = application.get('DbService').getDb()
   if (!ownerAgentTx(tx, input.sessionId)) return []
   return ownerRunsTx(tx, input.sessionId)
+    .filter(
+      (run) =>
+        (filter.plan_id === undefined || run.taskId === filter.plan_id) &&
+        (filter.run_id === undefined || run.id === filter.run_id)
+    )
     .reverse()
     .flatMap((run) => {
       const plan = readOwnerPlanTx(tx, run)
@@ -190,7 +202,7 @@ export function listOwnerScheduleRunStatus(input: OwnerInput): ScheduleRunStatus
         plan.ownerSessionId === input.sessionId &&
         run.operationKind !== 'initialize' &&
         readOwnerInputPlanTx(tx, plan, input)
-        ? [statusFact(run, input.sessionId, input.inputId)]
+        ? [statusFact(run)]
         : []
     })
     .slice(0, MAX_STATUS_FACTS)
@@ -257,9 +269,7 @@ export function readOwnerScheduleAwareness(sessionId: string, inputId: string, c
       const plan = readOwnerPlanTx(tx, run)
       const anchor = source.wake ? getAgentSessionHead(tx, sessionId) : inputId
       if (source.wake && (source.wake !== run.id || source.contextId !== contextId)) return []
-      return plan?.ownerSessionId === sessionId && anchor && isOwnerBranchTx(tx, plan, anchor)
-        ? [statusFact(run, sessionId, inputId)]
-        : []
+      return plan?.ownerSessionId === sessionId && anchor && isOwnerBranchTx(tx, plan, anchor) ? [statusFact(run)] : []
     })
 }
 

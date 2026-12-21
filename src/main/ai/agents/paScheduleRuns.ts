@@ -71,7 +71,7 @@ export function requireScheduledScopeTx(tx: DbOrTx, sessionId: string, runId: st
   )
     throw DataApiErrorFactory.notFound('Schedule owner')
 
-  // Keep a revision's authorized scope stable across runs. A new grant or execution profile invalidates the root.
+  // Keep a revision's authorized scope stable across runs. A changed target or execution profile invalidates the root.
   const scopeKey = createHash('sha256')
     .update(
       JSON.stringify([
@@ -86,7 +86,6 @@ export function requireScheduledScopeTx(tx: DbOrTx, sessionId: string, runId: st
         plan.targetSessionId,
         plan.targetEnvironmentId,
         plan.targetCheckoutIdentity,
-        plan.targetGrantId,
         plan.targetBranch,
         plan.targetWorkRef,
         plan.sources

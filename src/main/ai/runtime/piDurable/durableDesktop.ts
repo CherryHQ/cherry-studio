@@ -124,7 +124,12 @@ export async function prepareDurableDesktop(
     getCoordinatorRootThreadId && personalAssistantService.getCoordinatorBinding(session.id)?.workspaceId
   const coordinatorTools = createCoordinatorTools()
   const workApprovals = new Map<string, CoordinatorWorkApproval>()
-  const coordinatorToolNames = new Set(coordinatorTools.map(({ name }) => coordinatorToolRuntimeName(name)))
+  // Normal sessions already register these two read tools on cherry-tools.
+  const coordinatorToolNames = new Set(
+    coordinatorTools
+      .filter(({ name }) => getCoordinatorRootThreadId || (name !== 'session_search' && name !== 'session_read'))
+      .map(({ name }) => coordinatorToolRuntimeName(name))
+  )
   const mountedPolicies = listBuiltinToolPolicies({ mountedServers })
   const policies = (approval: string, enforce = false) =>
     new Set(
@@ -400,7 +405,9 @@ export async function prepareDurableDesktop(
             if (name === 'send_to_user') return !projectRoot && plan.delivery !== 'silent'
             return name === 'list_work' || name === 'dispatch_work'
           }
-          return projectRoot ? ['list_work', 'dispatch_work', 'reply', 'send_to_user'].includes(name) : name !== 'reply'
+          return projectRoot
+            ? ['list_work', 'dispatch_work', 'reply', 'send_to_user', 'session_search', 'session_read'].includes(name)
+            : name !== 'reply'
         })
         registry.install(createDurableCoordinatorTools(native, durableRoot, approval, available, workApprovals))
       }

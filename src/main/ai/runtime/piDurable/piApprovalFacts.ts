@@ -7,7 +7,7 @@ import type { JsonValue } from '@cherrystudio/agent-runtime'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
-import { resolveMcpSkillToolAccess } from '@main/ai/toolApproval/builtinToolPolicy'
+import { CHERRY_MCP_SERVER, resolveMcpSkillToolAccess } from '@main/ai/toolApproval/builtinToolPolicy'
 import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import {
@@ -26,6 +26,8 @@ import { terminalConversationId } from '@main/services/terminal/contracts'
 import { canonicalizePathForContainment } from '@main/utils/file'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+
+import { buildPiMcpToolName } from './piMcpExtension'
 
 export interface PiApprovalContext {
   sessionId: string
@@ -68,7 +70,16 @@ const BEHAVIOR_META_TOOLS = new Set([
 ])
 
 function disabledProjectTarget(input: Record<string, JsonValue>) {
-  return ['agent', 'session', 'environment', 'new_worktree', 'transfer'].some((key) => input[key] !== undefined)
+  return [
+    'agent',
+    'agent_id',
+    'session',
+    'session_id',
+    'environment',
+    'environment_id',
+    'new_worktree',
+    'transfer'
+  ].some((key) => input[key] !== undefined)
 }
 
 /** Gather environment facts; the shared behavior gate decides whether the call may run. */
@@ -128,6 +139,11 @@ export async function readPiApprovalFacts(
   if (Array.isArray(input.items)) {
     for (const row of input.items) if (row && typeof row === 'object' && !Array.isArray(row)) targets.push(row)
   }
+  const newWorktree =
+    mode === 'auto' &&
+    ctx.delegationTools.has(name) &&
+    name === buildPiMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, 'dispatch_work') &&
+    targets.some((target) => target.new_worktree === true)
   const canDispatchHeadless =
     !call.fromSubagent &&
     interaction.currentTurn === 'headless' &&
@@ -137,7 +153,9 @@ export async function readPiApprovalFacts(
   const projectDispatch = canDispatchHeadless && ctx.canDispatchProjectWork?.(name) === true
   const scheduledDispatch =
     canDispatchHeadless &&
-    targets.every((target) => target.work === undefined) &&
+    targets.every(
+      (target) => target.work === undefined && target.work_id === undefined && target.expected_revision === undefined
+    ) &&
     ctx.canDispatchScheduledWork?.(name) === true
   const planLocalNotice =
     !call.fromSubagent &&
@@ -248,6 +266,7 @@ export async function readPiApprovalFacts(
     approvalRequired:
       (skillAccess ? skillAccess.approval === 'prompt' : ctx.approvalRequiredTools.has(name)) ||
       mcpApprovalRequired ||
+      newWorktree ||
       policyAsk ||
       guard?.effect === 'ask',
     nonBypassable: ctx.nonBypassableApprovalTools.has(name),

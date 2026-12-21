@@ -416,12 +416,18 @@ export class AgentSessionService {
     updatedAtFrom?: number
     agentId?: string
     addressableOnly?: boolean
+    workspaceId?: string
+    sessionId?: string
+    eligible?: SQL
   }): SessionMetadataSearchResult[] {
     const db = application.get('DbService').getDb()
     const limit = Math.min(query.limit, MAX_LIMIT)
     const filters: SQL[] = [visibleConversationFilter, isNull(sessionsTable.deletedAt)]
     const search = buildSearchPredicate(query.q)
     if (search) filters.push(search)
+    if (query.eligible) filters.push(query.eligible)
+    if (query.workspaceId) filters.push(eq(sessionsTable.workspaceId, query.workspaceId))
+    if (query.sessionId) filters.push(eq(sessionsTable.id, query.sessionId))
     if (query.agentId) filters.push(eq(sessionsTable.agentId, query.agentId))
     if (query.addressableOnly) filters.push(isNotNull(agentsTable.id))
     if (query.updatedAtFrom !== undefined) {

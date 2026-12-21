@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto'
 
-import { omit } from 'es-toolkit'
-
 import { application } from '@application'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { applyPaPlanChange, listPaPlansTx } from '@main/ai/agents/paScheduleManagement'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -16,17 +15,21 @@ import {
 
 import { listWorkTargets } from './coordinatorDispatch'
 import { selectedProjectTx } from './coordinatorProjects'
-import { assertCoordinatorTurn, coordinatorRef, type TrustedTurn } from './paAccess'
+import { assertCoordinatorTurn, type TrustedTurn } from './paAccess'
 
-export type ModelPlanCreate = Omit<PlanInput, 'workspaceId' | 'ownerWorkRef' | 'target'> & {
-  project?: string
-  ownerWork?: string
-  target?: { kind: 'work' | 'session'; ref: string } | { kind: 'coordinator'; project?: string }
+export type ModelPlanCreate = Omit<PlanInput, 'workspaceId' | 'ownerWorkRef' | 'ownerWorkRevision' | 'target'> & {
+  workspace_id?: string
+  owner_work_id?: string
+  owner_work_revision?: number
+  target?:
+    | { kind: 'work'; work_id: string; expected_revision: number }
+    | { kind: 'session'; session_id: string }
+    | { kind: 'coordinator'; workspace_id?: string }
 }
 
 export type ModelPlanChange = {
-  plan: string
-  expectedRevision: number
+  plan_id: string
+  expected_revision: number
   action: PlanChangeAction
   patch?: PlanEditPatch
 }
@@ -40,58 +43,52 @@ function globalPlanTurn(origin: TrustedTurn) {
   return { db, workspaceId: selectedProjectTx(db, origin) }
 }
 
-function reference(origin: TrustedTurn, id: string, revision: number) {
-  return coordinatorRef('plan', origin.sessionId, origin.sourceRef, id, revision)
-}
-
-function modelCard(origin: TrustedTurn, plan: PlanCardData) {
-  return {
-    ...omit(plan, ['id', 'workspaceId', 'target']),
-    ref: reference(origin, plan.id, plan.revision),
-    ...(plan.workspaceId && {
-      project: coordinatorRef('p', origin.sessionId, origin.sourceRef, plan.workspaceId, undefined)
-    }),
-    target: plan.target?.name
-  }
+function modelCard({ id, workspaceId, target, ...card }: PlanCardData) {
+  return { ...card, plan_id: id, workspace_id: workspaceId, target: target?.name }
 }
 
 export function listCoordinatorPlans(origin: TrustedTurn) {
   const { db, workspaceId } = globalPlanTurn(origin)
-  return listPaPlansTx(db, workspaceId).map((plan) => modelCard(origin, plan))
+  return listPaPlansTx(db, workspaceId).map(modelCard)
 }
 
 export function createCoordinatorPlan(origin: TrustedTurn, input: ModelPlanCreate) {
   const { workspaceId } = globalPlanTurn(origin)
-  const { project, ownerWork, target, ...rest } = input
+  const { workspace_id: project, owner_work_id: ownerWork, owner_work_revision: revision, target, ...rest } = input
+  if ((ownerWork === undefined) !== (revision === undefined)) throw DataApiErrorFactory.notFound('Plan owner')
   const choices = project || ownerWork || target ? listWorkTargets(origin) : undefined
   const ownerWorkspace = choices?.workspace(project) ?? (rest.owner !== 'global' ? workspaceId : undefined)
   const fixed =
     target?.kind === 'work'
-      ? { kind: 'work' as const, ref: choices!.work(target.ref)!.workRef }
+      ? {
+          kind: 'work' as const,
+          ref: choices!.work(target.work_id)!.workRef,
+          expectedRevision: target.expected_revision
+        }
       : target?.kind === 'session'
-        ? { kind: 'session' as const, ref: choices!.session(target.ref)! }
+        ? { kind: 'session' as const, ref: choices!.session(target.session_id)! }
         : target?.kind === 'coordinator'
-          ? { kind: 'coordinator' as const, workspaceId: choices!.workspace(target.project) }
+          ? { kind: 'coordinator' as const, workspaceId: choices!.workspace(target.workspace_id) }
           : undefined
   const card = application.get('AgentJobsService').savePlan(origin, {
     ...rest,
     workspaceId: ownerWorkspace,
     ownerWorkRef: choices?.work(ownerWork)?.workRef,
+    ownerWorkRevision: revision,
     target: fixed
   })
-  return modelCard(origin, card)
+  return modelCard(card)
 }
 
 export function changeCoordinatorPlan(origin: TrustedTurn, input: ModelPlanChange) {
   const { db, workspaceId } = globalPlanTurn(origin)
-  const { action, expectedRevision, patch } = input
-  const card = listPaPlansTx(db, workspaceId).find(({ id }) => reference(origin, id, expectedRevision) === input.plan)
-  if (!card || (action !== 'edit' && patch)) throw DataApiErrorFactory.notFound('Schedule reference')
+  const { action, expected_revision: expectedRevision, patch, plan_id: id } = input
+  if (action !== 'edit' && patch) throw DataApiErrorFactory.notFound('Schedule action')
   const operationId = createHash('sha256')
-    .update(JSON.stringify([origin.sessionId, origin.sourceRef, card.id, expectedRevision]))
+    .update(JSON.stringify([origin.sessionId, origin.sourceRef, id, expectedRevision]))
     .digest('hex')
   const change = PlanChangeInputSchema.parse({
-    id: card.id,
+    id,
     action,
     expectedRevision,
     ...(patch && { patch }),
@@ -108,5 +105,10 @@ export function changeCoordinatorPlan(origin: TrustedTurn, input: ModelPlanChang
       (selected === undefined || plan.workspaceId === selected)
     )
   })
-  return result ? modelCard(origin, result) : { removed: true }
+  if (action === 'run') {
+    const run = agentTaskRunService.findManagedRunTx(db, id, { operationId })
+    if (!run || run.planRevision !== expectedRevision) throw DataApiErrorFactory.notFound('Scheduled run')
+    return { plan_id: id, plan_revision: run.planRevision, run_id: run.id, status: run.status }
+  }
+  return result ? modelCard(result) : { plan_id: id, removed: true }
 }

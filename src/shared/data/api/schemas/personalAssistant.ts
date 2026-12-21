@@ -82,8 +82,6 @@ export type AssistantDestination =
   | { kind: 'personal-assistant' }
   | { kind: 'work-card'; workRef: string; workspaceId?: string }
 
-export const LinkConversationSchema = z.strictObject({ linked: z.boolean() })
-
 export const WorkModelQuerySchema = ProjectQuerySchema.extend({ expectedRevision: z.int().positive() })
 export const UpdateWorkModelSchema = WorkModelQuerySchema.extend({
   expectedVersion: z.string().min(1),
@@ -120,12 +118,6 @@ export type PersonalAssistantSchemas = {
   }
   '/pa/works/:id': {
     GET: { params: { id: string }; query?: ProjectQuery; response: WorkCardData }
-  }
-  '/pa/links': {
-    GET: { response: Array<{ id: string; name: string }> }
-  }
-  '/pa/links/:sessionId': {
-    PUT: { params: { sessionId: string }; body: z.infer<typeof LinkConversationSchema>; response: void }
   }
   '/pa/entry/:sessionId': {
     GET: { params: { sessionId: string }; response: AssistantDestination }

@@ -39,7 +39,8 @@ import {
   completedArtifact,
   inputMaterialLabel,
   inspectRequest,
-  modelReference,
+  modelInputId,
+  modelAssignmentId,
   paTools,
   type PersonalAssistantModel,
   publicationShape,
@@ -82,7 +83,7 @@ reviewTest('routes selected material via a project and approves the worker write
     title,
     item: 1,
     acceptance: 'A single report based on the selected template.',
-    project: slot.ref,
+    workspace_id: slot.workspace_id,
     attachments: [inputMaterialLabel(catalog.materials, template.name)]
   })
   const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
@@ -150,9 +151,19 @@ reviewTest('routes selected material via a project and approves the worker write
     feedback.request,
     'report once to the global coordinator',
     'mcp__cherry_tools__reply',
-    { message: 'Verified and returned.', final: true, outcome: 'success', attachments: feedback.args.attachments }
+    {
+      assignment_id: modelAssignmentId(projectUser.currentUserText),
+      message: 'Verified and returned.',
+      final: true,
+      outcome: 'success',
+      attachments: feedback.args.attachments
+    }
   )
-  expect(JSON.parse(toolText(final.request, final.call))).toEqual({ reported: true, final: true })
+  expect(toolJson(final.request, final.call, reportedShape)).toMatchObject({
+    reported: true,
+    final: true,
+    assignment_id: root()[0].delivery
+  })
   model.answer(final.request, 'settle project receipt', privateText)
   const answer = 'The project checked the total.'
   const publicId = await publish(page, model, await receiptResult(model, report.name, answer))
@@ -198,7 +209,7 @@ test('asks once for missing project evidence and keeps the unanswered review blo
     item: 1,
     message: originalPrompt,
     acceptance: originalPrompt,
-    project: slot.ref,
+    workspace_id: slot.workspace_id,
     attachments: [inputMaterialLabel(catalog.materials, template.name)]
   })
   const start = await workerRequest(model, originalPrompt)
@@ -251,7 +262,7 @@ test('asks once for missing project evidence and keeps the unanswered review blo
   const query = await model.user('ask about the blocked project', question)
   const lookup = await callTool(model, query, 'check the same work after restart', paTools.list, {})
   expect(JSON.parse(toolText(lookup.request, lookup.call)).work).toMatchObject([
-    { projectAssignment: true, status: 'blocked', blocker: 'needs_review' }
+    { project_assignment: true, status: 'blocked', blocker: 'needs_review' }
   ])
   const answer = 'The project result needs review.'
   const sent = await callTool(model, lookup.request, 'explain the blocker', paTools.publish, { message: answer })
@@ -272,10 +283,15 @@ const projectCatalog = workListShape.extend({
       joint: z.object({ ready: z.boolean(), missing: z.array(z.string()) }).optional()
     })
   ),
-  workspaces: z.array(z.object({ name: z.string(), ref: z.string(), project: z.string().optional() })),
-  previousWork: z.array(z.strictObject({ title: z.string(), status: z.string() })).optional()
+  workspaces: z.array(z.object({ name: z.string(), workspace_id: z.string(), project: z.string().optional() })),
+  previousWork: z.array(workListShape.shape.work.element).optional()
 })
-const reportedShape = z.object({ reported: z.literal(true), final: z.boolean() })
+const reportedShape = z.object({
+  reported: z.literal(true),
+  final: z.boolean(),
+  assignment_id: z.string(),
+  message_id: z.string().min(1)
+})
 const createdProject = z.object({
   ok: z.literal(true),
   data: z.object({ name: z.string(), workspaceId: z.string(), binding: z.literal('unbound') })
@@ -301,7 +317,7 @@ async function selectProject(page: Page, name: string) {
 
 async function currentProjectWork(model: PersonalAssistantModel, request: MockChatRequest, ref?: string) {
   const result = await callTool(model, request, 'list currently authorized project work', paTools.list, {
-    ...(ref && { request: ref })
+    ...(ref && { input_id: ref })
   })
   return { ...result, catalog: toolJson(result.request, result.call, projectCatalog) }
 }
@@ -387,13 +403,13 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   const group = { items: ['Migration', 'Testing'] }
   await send(page, plan)
   const global = await model.user('receive North project coordination request', plan)
-  const request = modelReference(inspectRequest(global).currentUserText, 'request')
+  const request = modelInputId(inspectRequest(global).currentUserText)
   const available = await currentProjectWork(model, global, request)
   const project = available.catalog.workspaces.find(({ name, project }) => name === north.name && project === 'active')
   if (!project) throw new Error('North Release was not available in the selected scope')
   model.call(available.request, 'coordinate North', projectTools.coordinate, {
-    request,
-    project: project.ref,
+    input_id: request,
+    workspace_id: project.workspace_id,
     message: plan,
     acceptance,
     item: 1,
@@ -404,8 +420,10 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   await expectDelegationSettled(surface(page), model, assignment)
   const [root] = revisions(assignment.workRef)
 
+  const assignment_id = modelAssignmentId(inspectRequest(projectInput).currentUserText)
+  expect(assignment_id).toBe(root.deliveryId)
   const inspection = await currentProjectWork(model, projectInput)
-  expect(inspection.catalog.previousWork).toEqual([{ title, status: 'completed' }])
+  expect(inspection.catalog.previousWork).toMatchObject([{ title, status: 'completed', work_id: northWork.workRef }])
   expect(inspection.catalog.workspaces.map(({ name }) => name)).toEqual([north.name])
 
   await writeResult(model, southWorker, southBaseline)
@@ -440,6 +458,7 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
     { ready: false, missing: [] }
   ])
   const premature = await callTool(model, testingReceipt.request, 'reject a premature final', projectTools.reply, {
+    assignment_id,
     message: 'North is already finished.',
     final: true,
     outcome: 'success'
@@ -447,10 +466,15 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   expect(toolText(premature.request, premature.call)).toContain('CHILD_WORK_PENDING')
   expect(receiptRows(root.deliveryId)).toEqual([])
   const progress = await callTool(model, premature.request, 'report only North progress', projectTools.reply, {
+    assignment_id,
     message: progressText,
     final: false
   })
-  expect(toolJson(progress.request, progress.call, reportedShape)).toEqual({ reported: true, final: false })
+  expect(toolJson(progress.request, progress.call, reportedShape)).toMatchObject({
+    reported: true,
+    final: false,
+    assignment_id
+  })
   model.answer(progress.request, 'release the North progress turn', privateText)
   const globalProgress = await model.user('receive the authorized North progress', progressText)
   const shownProgress = await callTool(model, globalProgress, 'publish North progress', paTools.publish, {
@@ -466,7 +490,7 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   const answer = 'The South Weekly report is complete and its notes are ready.'
   await send(page, question)
   const status = await model.user('answer South while North migration waits', question)
-  const statusRef = modelReference(inspectRequest(status).currentUserText, 'request')
+  const statusRef = modelInputId(inspectRequest(status).currentUserText)
   const southOnly = await currentProjectWork(model, status, statusRef)
   expect(southOnly.catalog.workspaces.map(({ name }) => name)).toEqual([south.name])
   expect(southOnly.catalog.work).toEqual([
@@ -477,7 +501,7 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
     })
   ])
   const statusAnswer = await callTool(model, southOnly.request, 'publish the South answer', paTools.publish, {
-    request: statusRef,
+    input_id: statusRef,
     message: answer
   })
   toolJson(statusAnswer.request, statusAnswer.call, publicationShape)
@@ -499,10 +523,11 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   const testWork = completed.work.find((row) => row.results?.some(({ name }) => name === testReport.name))
   if (!testWork) throw new Error('The earlier testing result was not retained in North')
   const finalArgs = {
+    assignment_id,
     message: summary,
     final: true,
     outcome: 'success',
-    attachments: [...feedback.args.attachments, completedArtifact(completed.work, testWork.ref, testReport.name)]
+    attachments: [...feedback.args.attachments, completedArtifact(completed.work, testWork.work_id, testReport.name)]
   }
   const final = await callTool(model, feedback.request, 'send one joint terminal reply', projectTools.reply, finalArgs)
   const again = await callTool(
@@ -512,8 +537,9 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
     projectTools.reply,
     finalArgs
   )
-  expect(toolJson(final.request, final.call, reportedShape)).toEqual({ reported: true, final: true })
-  expect(toolJson(again.request, again.call, reportedShape)).toEqual({ reported: true, final: true })
+  const report = toolJson(final.request, final.call, reportedShape)
+  expect(report).toMatchObject({ reported: true, final: true, assignment_id })
+  expect(toolJson(again.request, again.call, reportedShape)).toEqual(report)
   model.answer(again.request, 'settle North receipt', privateText)
 
   const pending = await receiptResult(model, migrationReport.name, summary)
@@ -522,7 +548,7 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
     ...pending,
     args: {
       ...pending.args,
-      attachments: [...pending.args.attachments, completedArtifact(listing.work, pending.args.work, testReport.name)]
+      attachments: [...pending.args.attachments, completedArtifact(listing.work, pending.args.work_id, testReport.name)]
     }
   })
   await showJointFiles(page, publicId, summary, [
@@ -548,13 +574,21 @@ test('recovers a promised joint item after crashing immediately after the first 
   const group = { items: ['Migration', 'Testing'] }
   await send(first.page, plan)
   const root = await model.user('receive the joint user request', plan)
-  const request = modelReference(inspectRequest(root).currentUserText, 'request')
-  const args = { request, message: migration, item: 1, title, group }
+  const request = modelInputId(inspectRequest(root).currentUserText)
+  const args = { input_id: request, message: migration, item: 1, title, group }
   const firstItem = await callTool(model, root, 'assign the first of two promised items', paTools.dispatch, args)
   const firstReceipt = toolJson(firstItem.request, firstItem.call, acceptedShape)
   await expect(surface(first.page).getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
   const accepted = await newlyAcceptedWork(first.page, project.workspaceId)
   const [before] = revisions(accepted.workRef)
+  expect(firstReceipt).toEqual({
+    accepted: true,
+    item: 1,
+    work_id: before.workRef,
+    revision: before.revision,
+    delivery_id: before.deliveryId,
+    session_id: before.sessionId
+  })
   await workerRequest(model, migration)
   const originalNative = await expectWorkerInput(before, 'placed')
   expect(accepted.missingItems).toEqual(['Testing'])
@@ -609,7 +643,7 @@ test('recovers a promised joint item after crashing immediately after the first 
     ...complete,
     args: {
       ...complete.args,
-      attachments: [...complete.args.attachments, completedArtifact(catalog.work, previous.ref, migrationFile.name)]
+      attachments: [...complete.args.attachments, completedArtifact(catalog.work, previous.work_id, migrationFile.name)]
     }
   })
   await showJointFiles(page, publicId, summary, [
@@ -636,6 +670,12 @@ test('opens a worktree with consent and preserves an intervening edit at its ori
   const page = first.page
   await openAssistant(page)
   const binding = await assistantBinding(page)
+  expect(
+    profileRows(
+      "SELECT json_extract(configuration,'$.permission_mode') AS mode FROM agent WHERE id = ?",
+      binding.agentId
+    )
+  ).toEqual([{ mode: 'auto' }])
   const { workspaceId } = await createProject(page, 'Studio notes')
   const [{ path: root }] = profileRows<{ path: string }>('SELECT path FROM agent_workspace WHERE id=?', workspaceId)
   const fixture = process.env.CS_DEV_PROFILE_ROOT
@@ -670,7 +710,7 @@ test('opens a worktree with consent and preserves an intervening edit at its ori
   const slot = list.catalog.workspaces.find((p) => p.name === 'Studio notes' && p.project === 'active')
   if (!slot) throw new Error('Missing the selected workspace')
   model.call(list.request, 'worktree approval', paTools.dispatch, {
-    workspace: slot.ref,
+    workspace_id: slot.workspace_id,
     new_worktree: true,
     title,
     item: 1,

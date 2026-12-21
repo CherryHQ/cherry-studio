@@ -13,7 +13,7 @@ const PlanTextSchema = z
   .max(10_000)
   .refine((text) => Boolean(text.trim()), 'Provide non-blank text.')
 const PlanTargetSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('work'), ref: ReferenceSchema }),
+  z.strictObject({ kind: z.literal('work'), ref: ReferenceSchema, expectedRevision: z.int().positive().optional() }),
   z.strictObject({ kind: z.literal('session'), ref: ReferenceSchema }),
   z.strictObject({ kind: z.literal('coordinator'), workspaceId: ReferenceSchema.optional() })
 ])
@@ -24,6 +24,7 @@ export const PlanInputSchema = z
     owner: PlanOwnerSchema,
     workspaceId: ReferenceSchema.optional(),
     ownerWorkRef: ReferenceSchema.optional(),
+    ownerWorkRevision: z.int().positive().optional(),
     execution: PlanExecutionSchema,
     target: PlanTargetSchema.optional(),
     awareness: PlanAwarenessSchema,
@@ -42,6 +43,8 @@ export const PlanInputSchema = z
       ctx.addIssue({ code: 'custom', path: [field], message })
     if ((plan.owner === 'work') !== Boolean(plan.ownerWorkRef))
       invalid('ownerWorkRef', 'A work-owned plan requires an existing work reference.')
+    if (plan.ownerWorkRevision !== undefined && !plan.ownerWorkRef)
+      invalid('ownerWorkRevision', 'Specify the work owner.')
     if ((plan.owner === 'global' && plan.workspaceId) || (plan.owner === 'project' && !plan.workspaceId))
       invalid('workspaceId', 'Select a workspace for a project plan.')
     if (
@@ -99,7 +102,6 @@ const PaPlanSchema = z.object({
   targetBranch: ReferenceSchema.optional(),
   targetEnvironmentId: ReferenceSchema.optional(),
   targetCheckoutIdentity: ReferenceSchema.optional(),
-  targetGrantId: ReferenceSchema.optional(),
   targetWorkRef: ReferenceSchema.optional(),
   awareness: PlanAwarenessSchema,
   delivery: PlanDeliverySchema,

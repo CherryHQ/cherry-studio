@@ -1,5 +1,5 @@
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { BotMessageSquare, FileSymlink, FolderCog, Link2, ListChecks, X } from 'lucide-react'
+import { BotMessageSquare, FileSymlink, FolderCog, ListChecks, X } from 'lucide-react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -23,7 +23,6 @@ import type {
 } from '@shared/data/api/schemas/personalAssistant'
 import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
-import { LinkedConversations } from './LinkedConversations'
 import { PersonalAssistantApprovals } from './PersonalAssistantApprovals'
 import PersonalAssistantComposer, { type PersonalAssistantComposerProps } from './PersonalAssistantComposer'
 import { PlansButton } from './PlanCard'
@@ -221,7 +220,6 @@ export function CoordinatorConversation({
   }, [data?.work, projects, workspaces])
   const [workspaceId, setWorkspaceId] = useState<string>()
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [linking, setLinking] = useState(false)
   const [localSelection, setSelected] = useState<WorkCardData>()
   const [clearedContinuation, setClearedContinuation] = useState<WorkCardData>()
   const router = useRouter()
@@ -371,16 +369,6 @@ export function CoordinatorConversation({
               }
             />
             {data.schedulingEnabled === true ? <PlansButton workspaceId={workspaceId} /> : null}
-            <Tooltip content={t('personal_assistant.link.open')} asChild>
-              <Button
-                variant="ghost"
-                size="icon-navbar"
-                aria-label={t('personal_assistant.link.open')}
-                onClick={() => setLinking(true)}
-                className="text-muted-foreground">
-                <Link2 />
-              </Button>
-            </Tooltip>
             {data.work.length ? (
               <Popover open={workOpen} onOpenChange={setWorkOpen}>
                 <PopoverTrigger asChild>
@@ -477,7 +465,6 @@ export function CoordinatorConversation({
         />
       </div>
       {empty ? <div className="flex-1" aria-hidden /> : null}
-      {linking ? <LinkedConversations onClose={() => setLinking(false)} /> : null}
       {previewRef ? (
         <WorkDetails
           work={detailWork}

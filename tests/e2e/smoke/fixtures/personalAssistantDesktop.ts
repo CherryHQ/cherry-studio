@@ -21,7 +21,8 @@ import {
   callTool,
   inputMaterialLabel,
   inspectRequest,
-  modelReference,
+  modelInputId,
+  modelWorkVersion,
   paTools,
   type PersonalAssistantModel,
   publicationShape,
@@ -491,25 +492,29 @@ async function expectDelegationSettled(
 async function assign(page: Page, model: PersonalAssistantModel, prompt: string, file?: string, revise = false) {
   const turn = await model.user('receive user work request', prompt)
   const text = inspectRequest(turn).currentUserText
-  const request = modelReference(text, 'request')
-  const list = await callTool(model, turn, 'inspect authorized work and inputs', paTools.list, { request })
+  const request = modelInputId(text)
+  const list = await callTool(model, turn, 'inspect authorized work and inputs', paTools.list, { input_id: request })
   const options = toolJson(list.request, list.call, workListShape)
   const args = {
-    request,
+    input_id: request,
     title,
     item: 1,
     message: prompt,
     ...(file && { attachments: [inputMaterialLabel(options.materials, file)] }),
-    ...(revise && { work: modelReference(text, 'assignment') })
+    ...(revise && modelWorkVersion(text, 'work'))
   }
   const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
   let next = list.request
   if (revise) {
-    const wrong = options.work.find((work) => work.title === title && work.ref !== args.work)
+    const wrong = options.work.find((work) => work.title === title && work.work_id !== args.work_id)
     if (!wrong) throw new Error('Expected an independent work item with the same title')
-    const denied = model.call(next, 'attempt wrong same-title revision', paTools.dispatch, { ...args, work: wrong.ref })
+    const denied = model.call(next, 'attempt wrong same-title revision', paTools.dispatch, {
+      ...args,
+      work_id: wrong.work_id,
+      expected_revision: wrong.revision
+    })
     next = await model.follow('wrong same-title revision rejected', denied)
-    expect(toolText(next, denied)).toMatch(/list_work|could not be verified/i)
+    expect(toolText(next, denied)).toMatch(/list_work|could not be verified|could not be confirmed/i)
     await expect(approval).toHaveCount(0)
   }
   const previous = (await conversation(page)).work
@@ -527,17 +532,17 @@ async function assign(page: Page, model: PersonalAssistantModel, prompt: string,
 async function answerStatus(page: Page, model: PersonalAssistantModel, prompt: string, answer: string, active = false) {
   await send(page, prompt)
   const turn = await model.user('receive status question', prompt)
-  const request = modelReference(inspectRequest(turn).currentUserText, 'request')
-  const list = await callTool(model, turn, 'check work status', paTools.list, { request })
+  const request = modelInputId(inspectRequest(turn).currentUserText)
+  const list = await callTool(model, turn, 'check work status', paTools.list, { input_id: request })
   if (active) {
     const { work } = toolJson(list.request, list.call, workListShape)
     expect(work).toEqual([expect.objectContaining({ title, status: expect.stringMatching(/accepted|delivering/) })])
   }
   const result = await callTool(model, list.request, 'publish status answer', paTools.publish, {
-    request,
+    input_id: request,
     message: answer
   })
-  const { messageId } = toolJson(result.request, result.call, publicationShape)
+  const { message_id: messageId } = toolJson(result.request, result.call, publicationShape)
   model.answer(result.request, 'settle status turn', privateText)
   await expect(surface(page).getByText(answer, { exact: true })).toBeVisible()
   return messageId
@@ -557,9 +562,9 @@ async function publish(page: Page, model: PersonalAssistantModel, pending: Await
     (entry) => entry.kind === 'answer' && entry.text === pending.args.message
   )
   expect(answers, 'Two valid publication tool calls leave one public answer').toHaveLength(1)
-  const { messageId } = toolJson(first.request, first.call, publicationShape)
+  const { message_id: messageId } = toolJson(first.request, first.call, publicationShape)
   expect(answers[0].id).toBe(messageId)
-  expect(toolJson(replay.request, replay.call, publicationShape).messageId).toBe(messageId)
+  expect(toolJson(replay.request, replay.call, publicationShape).message_id).toBe(messageId)
   return messageId
 }
 

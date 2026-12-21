@@ -26,6 +26,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
+import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { JobManager } from '@main/core/job/JobManager'
 import { JOB_PROGRESS_KEY_PREFIX, JOB_STATE_KEY_PREFIX } from '@main/core/job/types'
@@ -623,6 +624,53 @@ describe('Personal Assistant schedule policy', () => {
     }
   )
 
+  it.each(['owner', 'target'])('checks the original %s work version when retrying plan creation', async (role) => {
+    const { sessionId, deliveryId, workRef } = await dispatchWork(host.next('work-for-plan'), {
+      target_agent_id: AGENT_ID,
+      message: 'Draft a report'
+    })
+    const reply = messages.saveMessage({
+      sessionId,
+      parentId: deliveryId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Draft ready' }] } }
+    })
+    messages.linkReply(sessionId, [deliveryId], reply.id)
+    dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, deliveryId, reply.id))
+    messages.finalizeSessionDelivery({
+      requestSessionId: sessionId,
+      requestMessageId: deliveryId,
+      assistantMessageId: reply.id,
+      outcome: 'success'
+    })
+    const origin = host.next('plan-and-revise', 'Schedule a follow-up, then revise this report.')
+    const tool = createCoordinatorTools().find((t) => t.name === 'create_schedule_plan')!
+    const base = planInput()
+    const create = (revision: number, item = 1) =>
+      tool.execute(
+        origin,
+        {
+          ...base,
+          item,
+          ...(role === 'owner'
+            ? { owner: 'work', owner_work_id: workRef, owner_work_revision: revision }
+            : { execution: 'work', target: { kind: 'work', work_id: workRef, expected_revision: revision } })
+        },
+        new AbortController().signal
+      )
+    expect((await create(2)).isError).toBe(true)
+    expect(jobScheduleService.listAll()).toHaveLength(0)
+    const accepted = await create(1)
+    expect(accepted.isError, accepted.output).toBeFalsy()
+    const next = await dispatchWork(origin, { message: 'Revise the draft', workRef, expectedRevision: 1 })
+    expect(next.revision).toBe(2)
+    const retry = await create(1)
+    expect(retry.isError, retry.output).toBeFalsy()
+    expect(JSON.parse(retry.output).plan_id).toBe(JSON.parse(accepted.output).plan_id)
+    expect((await create(2)).isError).toBe(true)
+    expect((await create(1, 2)).isError).toBe(true)
+    expect(jobScheduleService.listAll()).toHaveLength(1)
+  })
+
   it('binds three plan owners and keeps fixed execution separate from a shared report destination', async () => {
     const request = host.next('two-work-items', 'Prepare the weekly report.')
     const first = await dispatchWork(request, {
@@ -700,15 +748,12 @@ describe('Personal Assistant schedule policy', () => {
     await expect(service.deleteTask(AGENT_ID, global.id)).resolves.toBe(false)
   })
 
-  it('keeps ordinary and PA fixed bindings exclusive without changing a linked conversation', () => {
+  it('keeps ordinary and PA fixed bindings exclusive without changing an ordinary conversation', () => {
     const caller = host.next('linked-plan', 'Prepare the weekly report.')
-    const linked = () => {
-      const session = agentSessionService.create({ agentId: AGENT_ID, name: 'Linked', workspace: { type: 'system' } })
-      pa.setLinkedSession(session.id, true)
-      return session
-    }
-    const a = linked()
-    const b = linked()
+    const ordinarySession = () =>
+      agentSessionService.create({ agentId: AGENT_ID, name: 'Ordinary', workspace: { type: 'system' } })
+    const a = ordinarySession()
+    const b = ordinarySession()
     const make = (ref: string): PlanInput => ({ ...planInput(), execution: 'work', target: { kind: 'session', ref } })
     const managed = service.savePlan(caller, make(a.id))
     const ordinary = service.createTask(AGENT_ID, {
@@ -748,7 +793,7 @@ describe('Personal Assistant schedule policy', () => {
     expect(dbh.db.select().from(agentTaskConversationTable).all()).toMatchObject([
       { taskId: ordinary.id, sessionId: b.id, isBound: true }
     ])
-    pa.setLinkedSession(a.id, false)
+    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, a.id)).run()
     expect(() => editInstruction(managed.id, managed.revision)).toThrow(
       expect.objectContaining({ code: 'RESOURCE_LOCKED' })
     )

@@ -25,7 +25,6 @@ import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { agentTaskRunService } from './AgentTaskRunService'
-import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
 import { readAssignmentTx, readJointWorkTx } from './assistantAssignments'
 import {
   coordinatorResultFilePartsTx,
@@ -173,10 +172,7 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
   const card: WorkCardData = { workRef, revision, title, owner: '', createdAt, status: 'blocked', artifacts: [] }
   try {
     const request = works.verifyTx(tx, work, work.ownerSessionId, work.sessionId)
-    if (projectId) {
-      verifyWorkCheckoutTx(tx, work, request.envelope.checkoutIdentity)
-      card.workspaceId = projectId
-    }
+    if (projectId) card.workspaceId = projectId
     const missing = readJointWorkTx(tx, work.deliveryId)?.missing
     if (missing?.length) card.missingItems = missing
     card.owner = request.envelope.receiverSnapshot?.agentName ?? ''
@@ -218,19 +214,6 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
     if (!isDataApiError(error)) throw error
     return { ...card, blocker: 'unavailable' }
   }
-}
-
-function verifyWorkCheckoutTx(tx: DbOrTx, work: AssistantWorkRow, checkoutIdentity: string | undefined) {
-  if (!work.environmentId) return
-  try {
-    if (
-      agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, work.environmentId, work.workspaceId) === checkoutIdentity
-    )
-      return
-  } catch (error) {
-    if (!isDataApiError(error)) throw error
-  }
-  unavailable()
 }
 
 function scopedCardTx(tx: DbOrTx, work: AssistantWorkRow, project: ReturnType<typeof readProjectTx>): WorkCardData {
@@ -286,8 +269,7 @@ class AssistantPublicationService {
         (binding.workspaceId !== undefined && !pa.isProjectUserInputTx(tx, binding, selected.sourceId))
       )
         unavailable()
-      const request = works.verifyTx(tx, selected, sessionId, selected.sessionId)
-      verifyWorkCheckoutTx(tx, selected, request.envelope.checkoutIdentity)
+      works.verifyTx(tx, selected, sessionId, selected.sessionId)
     }
     const effectiveWorkspace = requestedWorkspace ?? selected?.workspaceId
     const project = effectiveWorkspace === undefined ? undefined : findProjectTx(tx, effectiveWorkspace)
@@ -668,9 +650,21 @@ class AssistantPublicationService {
     return scopedCardTx(tx, work, readProjectTx(tx, workspaceId))
   }
 
-  links() {
-    const tx = application.get('DbService').getDb()
-    return works.listLinked(globalSession(tx)).map(({ id, name }) => ({ id, name }))
+  workReceiptTx(tx: DbOrTx, work: AssistantWorkRow) {
+    const receipt = receiptTx(tx, work)
+    if (!receipt) return
+    const verified = pa.readCoordinatorReceipt(work.ownerSessionId, receipt.id, tx)
+    if (
+      !verified ||
+      verified.requestId !== work.deliveryId ||
+      verified.workRef !== work.workRef ||
+      verified.revision !== work.revision
+    )
+      return
+    const message = readMaterialPartsTx(tx, work.ownerSessionId, receipt.id)
+      .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+      .join('\n')
+    return { messageId: receipt.id, outcome: verified.outcome, message }
   }
 
   destination(sessionId: string): AssistantDestination {
@@ -692,8 +686,7 @@ class AssistantPublicationService {
       const { workspaceId } = owner
       if (workspaceId && (work.workspaceId !== workspaceId || !pa.isProjectUserInputTx(tx, owner, work.sourceId)))
         unavailable()
-      const request = works.verifyTx(tx, work, owner.mainSessionId, sessionId)
-      verifyWorkCheckoutTx(tx, work, request.envelope.checkoutIdentity)
+      works.verifyTx(tx, work, owner.mainSessionId, sessionId)
       return { kind: 'work-card', workRef: work.workRef, ...(workspaceId && { workspaceId }) }
     } catch (error) {
       if (!isDataApiError(error)) throw error

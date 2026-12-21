@@ -157,7 +157,7 @@ describe('PA Main access', () => {
     const { binding, worker, receipt } = completeRequest(outcome)
     expect(() => assertCoordinatorReceipt(binding.mainSessionId, receipt.id)).not.toThrow()
     expect(readCoordinatorFacts(binding.mainSessionId, receipt.id)).toEqual([
-      { kind: 'result', ref: requestId, status }
+      { kind: 'result', inputId: receipt.id, deliveryId: requestId, status }
     ])
     expectRejected(worker.id, receipt.id)
     expectRejected(binding.mainSessionId, requestId)
@@ -171,7 +171,7 @@ describe('PA Main access', () => {
     )!
     expect(() => assertCoordinatorReceipt(binding.mainSessionId, receipt.id)).not.toThrow()
     expect(readCoordinatorFacts(binding.mainSessionId, receipt.id)).toEqual([
-      { kind: 'result', ref: requestId, status: 'failed' }
+      { kind: 'result', inputId: receipt.id, deliveryId: requestId, status: 'failed' }
     ])
   })
 
@@ -282,7 +282,7 @@ describe('PA Main access', () => {
       )
     })
     expect(readCoordinatorFacts(mainSessionId, receipt.id)).toEqual([
-      { kind: 'result', ref: requestId, status: 'completed' }
+      { kind: 'result', inputId: receipt.id, deliveryId: requestId, status: 'completed' }
     ])
     expect(() => assertCoordinatorReceipt(mainSessionId, receipt.id)).toThrow(
       expect.objectContaining({ code: ErrorCode.NOT_FOUND })
@@ -311,7 +311,7 @@ describe('PA Main access', () => {
       outcome: 'success'
     })
     expect(readCoordinatorFacts(mainSessionId, receipt.id)).toEqual([
-      { kind: 'result', ref: requestId, status: 'failed' }
+      { kind: 'result', inputId: receipt.id, deliveryId: requestId, status: 'failed' }
     ])
     expect(() => assertCoordinatorReceipt(mainSessionId, receipt.id)).toThrow(
       expect.objectContaining({ code: ErrorCode.NOT_FOUND })
@@ -361,7 +361,7 @@ describe('PA Main access', () => {
     return { ...activeTurn, agentId, nativeRoot, sourceRef, permission: callPermission }
   }
 
-  async function claimWorker(scope: 'linked' | 'project' | 'delegated') {
+  async function claimWorker(scope: 'ordinary' | 'project' | 'delegated') {
     const runtime = application.get('AgentSessionRuntimeService')
     onTestFinished(() => runtimeDriverRegistry.clearForTest())
     const global = seedCoordinatorTurn(db)
@@ -385,7 +385,7 @@ describe('PA Main access', () => {
     const origin = owner.next(
       'report-request',
       'Write the report',
-      scope === 'linked'
+      scope === 'ordinary'
         ? undefined
         : (sessionId, inputId) => assistantPublicationService.recordInputTx(db, sessionId, inputId)
     )
@@ -398,19 +398,18 @@ describe('PA Main access', () => {
           })
         : undefined
     const sender = assignment ? project.receive(assignment.deliveryId) : origin
-    const linked =
-      scope === 'linked'
+    const ordinary =
+      scope === 'ordinary'
         ? agentSessionService.create({
             agentId: 'writer',
             name: 'Selected conversation',
             workspace: { type: 'system' }
           })
         : undefined
-    if (linked) personalAssistantService.setLinkedSession(linked.id, true)
     const { sessionId, deliveryId } = await dispatchWork(sender, {
       message: 'Write the report',
       title: 'Weekly report',
-      target_session_id: linked?.id
+      target_session_id: ordinary?.id
     })
     if (assignment) {
       db.update(agentSessionMessageTable)
@@ -439,15 +438,14 @@ describe('PA Main access', () => {
     return { live, origin, workspaceId }
   }
 
-  it('withdraws linked worker approvals when the original grant is replaced', async () => {
-    const { live } = await claimWorker('linked')
-    personalAssistantService.setLinkedSession(live.sessionId, false)
-    personalAssistantService.setLinkedSession(live.sessionId, true)
+  it('withdraws worker approvals when the ordinary target is archived', async () => {
+    const { live } = await claimWorker('ordinary')
+    db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, live.sessionId)).run()
     expect(resolveWorkerApprovalRoute(live)).toBeUndefined()
   })
 
-  it('withdraws a pending worker call if unlinking races a more permissive mode during identity lookup', async () => {
-    const { live } = await claimWorker('linked')
+  it('withdraws a pending worker call if archiving the session races a more permissive mode during identity lookup', async () => {
+    const { live } = await claimWorker('ordinary')
     const thread = runtimeId<'thread'>(live.nativeRoot)
     const key = callKeyOf('worker-call')
     let mode: 'default' | 'acceptEdits' = 'default'
@@ -469,7 +467,10 @@ describe('PA Main access', () => {
         delegationTools: new Set()
       },
       toolCallIdentity: async () => {
-        personalAssistantService.setLinkedSession(live.sessionId, false)
+        db.update(agentSessionTable)
+          .set({ deletedAt: Date.now() })
+          .where(eq(agentSessionTable.id, live.sessionId))
+          .run()
         mode = 'acceptEdits'
         return { toolCallId: 'worker-write' }
       },

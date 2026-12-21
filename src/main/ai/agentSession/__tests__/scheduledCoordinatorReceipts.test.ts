@@ -339,7 +339,7 @@ describe('private schedule coordinator receipts', () => {
     })
     const choices = listWorkTargets(origin)
     expect(choices.visible.workspaces).toHaveLength(1)
-    expect(choices.workspace(choices.visible.workspaces[0].ref)).toBe(workspaceId)
+    expect(choices.workspace(choices.visible.workspaces[0].workspace_id)).toBe(workspaceId)
     expect(readProjectBrief(origin, workspaceId)).toEqual([])
     expect(() => readProjectBrief(origin, other)).toThrow()
     expect(mayDispatchScheduledWork(dbh.db, origin, 'coordinate_project')).toBe(false)
@@ -452,7 +452,7 @@ describe('private schedule coordinator receipts', () => {
       acceptance: 'Check slide numbers.'
     })
     const scheduledChoices = listWorkTargets(turn).visible.assignments
-    expect(scheduledChoices?.map((row) => row.acceptance)).toEqual(['Review project'])
+    expect(scheduledChoices).toMatchObject([{ assignment_id: start.id, acceptance: 'Review project' }])
     expect(listWorkTargets(turn).visible.previousWork).toBeUndefined()
     dbh.db.update(rows).set({ status: 'success' }).where(eq(rows.id, turn.turnRef)).run()
     messages.finalizeSessionDelivery({

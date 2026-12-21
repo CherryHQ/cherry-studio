@@ -12,7 +12,6 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
@@ -117,7 +116,6 @@ describe('agent_delegate project and admission contract', () => {
         }
       })
       const host = seedCoordinatorTurn(dbh.db)
-      pa.setLinkedSession(context.sessionId, true)
       const receipt = await dispatchWork(host.next('request', 'Managed memo'), {
         message: 'Managed memo',
         target_session_id: context.sessionId
@@ -159,21 +157,18 @@ describe('agent_delegate project and admission contract', () => {
         receiverSessionId: context.sessionId,
         content: 'Visible memo'
       })
-      for (const linked of [true, false]) {
-        if (!linked) pa.setLinkedSession(context.sessionId, false)
-        for (const args of [
-          { direction: 'incoming' },
-          { direction: 'outgoing' },
-          { request_id: receipt.deliveryId },
-          { request_id: completion.id }
-        ]) {
-          const result = await callBuiltinTool(createServer, 'session_deliveries', args)
-          const text = toolText(result)
-          expect(result.isError, text).not.toBe(true)
-          if ('direction' in args) expect(text).toContain(generic.id)
-          for (const id of [receipt.deliveryId, host.sessionId, host.agentId, completion.id])
-            expect(text).not.toContain(id)
-        }
+      for (const args of [
+        { direction: 'incoming' },
+        { direction: 'outgoing' },
+        { request_id: receipt.deliveryId },
+        { request_id: completion.id }
+      ]) {
+        const result = await callBuiltinTool(createServer, 'session_deliveries', args)
+        const text = toolText(result)
+        expect(result.isError, text).not.toBe(true)
+        if ('direction' in args) expect(text).toContain(generic.id)
+        for (const id of [receipt.deliveryId, host.sessionId, host.agentId, completion.id])
+          expect(text).not.toContain(id)
       }
     }
   )

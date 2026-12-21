@@ -173,7 +173,6 @@ export function historicalMaterialWorksTx(tx: DbOrTx, sessionId: string, deliver
     !current ||
     current.sessionId !== sessionId ||
     current.revision === 1 ||
-    current.grantId ||
     assistantWorkService.targetTx(tx, sessionId)?.purpose !== 'worker' ||
     !assistantWorkService.isPublicTx(tx, current)
   )
@@ -222,7 +221,6 @@ export function historicalMaterialWorksTx(tx: DbOrTx, sessionId: string, deliver
       work.agentId !== current.agentId ||
       work.workspaceId !== current.workspaceId ||
       work.environmentId !== current.environmentId ||
-      work.grantId !== current.grantId ||
       work.parentDeliveryId !== current.parentDeliveryId ||
       !assistantWorkService.isPublicTx(tx, work) ||
       previous.status !== 'success' ||

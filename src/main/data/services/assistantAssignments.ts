@@ -52,7 +52,6 @@ export function verifyAssignmentHolderTx(tx: DbOrTx, work: AssistantWorkRow) {
     project.mainSessionId !== work.sessionId ||
     project.agentId !== work.agentId ||
     work.parentDeliveryId ||
-    work.grantId ||
     work.environmentId
   )
     throw DataApiErrorFactory.notFound('Project assignment')

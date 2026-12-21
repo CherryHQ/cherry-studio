@@ -44,7 +44,6 @@ import { agentService } from './AgentService'
 import { readAgentSessionAncestry } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
 import { agentTaskRunService } from './AgentTaskRunService'
-import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService as workspaces } from './AgentWorkspaceService'
 import {
   advanceProjectRevisionTx,
@@ -64,7 +63,7 @@ import {
 import { assistantWorkService as works } from './AssistantWorkService'
 import { buildBuiltinAgentEnsureInput, parseBuiltinAgentDefaults } from './builtinAgentDefaults'
 import { jobScheduleService } from './JobScheduleService'
-import { coordinatorDispatchWorkspace, retireManagedScheduleContextsTx } from './managedScheduleContext'
+import { coordinatorDispatchWorkspace } from './managedScheduleContext'
 
 const inputMessages = agentSessionMessageTable
 const replyMessages = alias(agentSessionMessageTable, 'reply')
@@ -388,21 +387,6 @@ class PersonalAssistantService {
       .get()
   }
 
-  /** User-only command. A coordinator tool cannot grant itself access to a regular conversation. */
-  setLinkedSession(sessionId: string, linked: boolean) {
-    const db = application.get('DbService')
-    db.withWriteTx((tx) => {
-      const binding = this.getGlobalBindingTx(tx)
-      if (!binding) throw DataApiErrorFactory.notFound('Personal Assistant')
-      if (linked) works.linkTx(tx, binding.mainSessionId, sessionId)
-      else if (works.linkedTx(tx, binding.mainSessionId, sessionId)) {
-        works.unlinkTx(tx, binding.mainSessionId, sessionId)
-        retireManagedScheduleContextsTx(tx, sessionId)
-      }
-    })
-    if (!linked) this.workAccessChanged.fire({ resumed: false })
-  }
-
   projectTurnTx(tx: DbOrTx, sessionId: string, inputId: string, turnRef?: string) {
     const receipt = this.readCoordinatorReceipt(sessionId, inputId, tx)
     if (receipt?.status !== 'delivering' || (turnRef && receipt.turnRef !== turnRef)) return
@@ -544,7 +528,6 @@ class PersonalAssistantService {
     const target = !assignment && works.targetTx(tx, root.sessionId)
     if (
       root.revision !== 1 ||
-      root.grantId ||
       root.environmentId ||
       (dispatchWorkspaceId === undefined
         ? !!assignment || !works.isDefaultPrivateTargetTx(tx, root)
@@ -574,12 +557,6 @@ class PersonalAssistantService {
         throw DataApiErrorFactory.notFound('Project assignment')
     }
     const request = works.verifyTx(tx, work, binding.mainSessionId, sessionId)
-    if (
-      work.environmentId &&
-      agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, work.environmentId, work.workspaceId) !==
-        request.envelope.checkoutIdentity
-    )
-      throw DataApiErrorFactory.notFound('Selected worktree')
     if (
       request.status !== phase ||
       request.envelope.sender.agentId !== binding.agentId ||

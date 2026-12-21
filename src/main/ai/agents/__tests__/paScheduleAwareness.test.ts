@@ -90,11 +90,23 @@ describe('scheduled run owner awareness', () => {
   }
 
   it('looks up a project plan from its own admitted interactive input only', () => {
-    const { owner } = seed('lookup', project('alpha'))
+    const { owner, task, plan } = seed('lookup', project('alpha'))
     const other = seedCoordinatorTurn(dbh.db, project('beta')).next('other', undefined, recordInput)
     const turn = owner.next('direct', undefined, recordInput)
     const input = { sessionId: turn.sessionId, inputId: turn.sourceRef, turnRef: turn.turnRef, interactive: true }
-    expect(listOwnerScheduleRunStatus(input)).toMatchObject([{ scheduledAt: now, status: 'completed' }])
+    expect(listOwnerScheduleRunStatus(input)).toMatchObject([
+      {
+        plan_id: task.id,
+        run_id: 'run',
+        plan_revision: plan.revision,
+        scheduled_at: now,
+        status: 'completed',
+        report: 'none'
+      }
+    ])
+    expect(listOwnerScheduleRunStatus(input, { plan_id: 'other' })).toEqual([])
+    expect(listOwnerScheduleRunStatus(input, { run_id: 'other' })).toEqual([])
+    expect(listOwnerScheduleRunStatus(input, { run_id: 'run' })).toHaveLength(1)
     expect(listOwnerScheduleRunStatus({ ...input, interactive: false })).toEqual([])
     expect(listOwnerScheduleRunStatus({ ...input, turnRef: other.turnRef })).toEqual([])
     expect(
@@ -125,7 +137,7 @@ describe('scheduled run owner awareness', () => {
     schedules.setEnabled(task.id, true)
     claimNextTurnScheduleAwareness(input)
     expect(readOwnerScheduleAwareness(turn.sessionId, turn.sourceRef, turn.contextId)).toMatchObject([
-      { scheduledAt: now, status: 'completed' }
+      { scheduled_at: now, status: 'completed' }
     ])
     const later = owner.next('later', undefined, recordInput)
     claimNextTurnScheduleAwareness({ ...input, inputId: later.sourceRef })
@@ -171,7 +183,7 @@ describe('scheduled run owner awareness', () => {
 
     claimNextTurnScheduleAwareness(input)
     const received = readOwnerScheduleAwareness(owner.sessionId, next.sourceRef, next.contextId)
-    expect(received).toMatchObject([{ scheduledAt: now, status: 'completed' }])
+    expect(received).toMatchObject([{ scheduled_at: now, status: 'completed' }])
     expect(JSON.stringify(received)).not.toContain('PRIVATE INSTRUCTION')
     expect(readOwnerScheduleAwareness(owner.sessionId, next.sourceRef, 'other-context')).toEqual([])
 
@@ -187,7 +199,7 @@ describe('scheduled run owner awareness', () => {
     const next = owner.next('next')
     claimNextTurnScheduleAwareness({ sessionId: owner.sessionId, inputId: next.sourceRef, interactive: true })
     expect(readOwnerScheduleAwareness(owner.sessionId, next.sourceRef, next.contextId)).toMatchObject([
-      { scheduledAt: now, status: 'completed' }
+      { scheduled_at: now, status: 'completed' }
     ])
     const later = owner.next('later')
     claimNextTurnScheduleAwareness({ sessionId: owner.sessionId, inputId: later.sourceRef, interactive: true })

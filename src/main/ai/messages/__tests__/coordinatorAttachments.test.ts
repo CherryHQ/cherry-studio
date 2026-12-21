@@ -40,7 +40,7 @@ import {
 } from '@main/ai/agentSession/coordinatorDispatch'
 import { claimMissingResponses, publishToUser } from '@main/ai/agentSession/coordinatorPublication'
 import { replyToParent } from '@main/ai/agentSession/coordinatorReply'
-import { coordinatorInputRef, type TrustedTurn } from '@main/ai/agentSession/paAccess'
+import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { createAssistantFileToolsServer } from '@main/ai/mcp/servers/AssistantFileToolsServer'
 import { registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
@@ -193,9 +193,16 @@ describe('coordinator attachment delivery', () => {
     )
   }
 
+  function reassignTargetWorkspace() {
+    db.db
+      .update(agentSessionTable)
+      .set({ workspaceId: sessions.getById(host.sessionId).workspaceId })
+      .where(eq(agentSessionTable.id, targetId))
+      .run()
+  }
+
   function accept(turn: TrustedTurn, prepared: PreparedMaterials) {
     return db.db.transaction((tx) => {
-      const grant = assistantWorkService.linkTx(tx, turn.sessionId, targetId)
       const delivery = messages.acceptCoordinatorDeliveryTx(tx, {
         senderAgentId: turn.agentId,
         senderSessionId: turn.sessionId,
@@ -215,8 +222,7 @@ describe('coordinator attachment delivery', () => {
         title: 'Review quotation',
         sessionId: targetId,
         agentId: 'worker-agent',
-        workspaceId: 'target',
-        grantId: grant.grantId
+        workspaceId: 'target'
       })
       bindMaterialsTx(tx, delivery.id, prepared)
       return delivery
@@ -232,7 +238,7 @@ describe('coordinator attachment delivery', () => {
       [readCherryMeta(hidden)!.fileEntryId!]
     )
     const request = accept(turn, await prepareMaterials(turn, { message: 'Review the file.', attachments: ['f1'] }))
-    assistantWorkService.unlinkTx(db.db, turn.sessionId, targetId)
+    reassignTargetWorkspace()
     const fork = sessions.create({
       agentId: 'worker-agent',
       name: 'Ordinary fork',
@@ -517,7 +523,7 @@ describe('coordinator attachment delivery', () => {
     return turnRef
   }
 
-  it('passes exact selected bytes through the production document tool and rejects them after unlinking', async () => {
+  it('passes exact selected bytes through the production document tool and rejects them after a workspace change', async () => {
     const text = 'name,total\nselected quote,453\n'
     const selected = await managed('quote', text)
     const selectedId = readCherryMeta(selected)!.fileEntryId!
@@ -552,7 +558,7 @@ describe('coordinator attachment delivery', () => {
       const output = JSON.parse(content[0].text)
       expect(await readFile(output.path, 'utf-8')).toContain('selected quote')
       expect(await readFile(output.path, 'utf-8')).toContain('453')
-      assistantWorkService.unlinkTx(db.db, turn.sessionId, targetId)
+      reassignTargetWorkspace()
       expect((await scoped(handle)).isError).toBe(true)
       expect((await scoped(physical)).isError).toBe(true)
     } finally {
@@ -631,15 +637,21 @@ describe('coordinator attachment delivery', () => {
       const resumed = owner.receive(childReceipt.id)
       const [file] = listWorkTargets(resumed).visible.work[0].results!
       const result = { message: 'Verified.', final: true, outcome: 'success' as const }
-      await expect(replyToParent(resumed, { ...result, attachments: ['f1'] })).rejects.toThrow()
-      const final = await replyToParent(resumed, { ...result, attachments: [file.ref] })
+      await expect(
+        replyToParent(resumed, {
+          ...result,
+          attachments: [{ delivery_id: assignment.deliveryId, file_entry_id: file.file_entry_id }]
+        })
+      ).rejects.toThrow()
+      const final = await replyToParent(resumed, { ...result, attachments: [file] })
       const upper = host.receive(final.deliveryId)
       const [item] = listWorkTargets(upper).visible.work
       expect(item.results).toMatchObject([{ name: 'verified.csv' }])
       await publishToUser(upper, {
         message: 'Here are the figures.',
-        work: item.ref,
-        attachments: [item.results![0].ref]
+        work_id: item.work_id,
+        expected_revision: item.revision,
+        attachments: [item.results![0]]
       })
       const last = publications.conversation().entries.at(-1)!
       expect(last.attachments.map((item) => item.fileEntryId)).toEqual(artifacts)
@@ -760,14 +772,18 @@ describe('coordinator attachment delivery', () => {
     const event = host.receive(b.result.id)
     const listed = listWorkTargets(event).visible.work
     const find = (name: string) => listed.find((row) => row.results?.some((result) => result.name === name))!
-    const ref = (name: string) => find(name).results![0].ref
+    const artifact = (name: string) => find(name).results![0]
     const message = {
-      work: find('beta.csv').ref,
+      work_id: find('beta.csv').work_id,
+      expected_revision: find('beta.csv').revision,
       message: 'Both reports',
-      attachments: [ref('alpha.csv'), ref('beta.csv')]
+      attachments: [artifact('alpha.csv'), artifact('beta.csv')]
     }
     await expect(
-      publishToUser(event, { ...message, attachments: [...message.attachments, ref('private.csv')] })
+      publishToUser(event, { ...message, attachments: [...message.attachments, artifact('private.csv')] })
+    ).rejects.toThrow()
+    await expect(
+      publishToUser(event, { ...message, attachments: [{ delivery_id: b.receipt.deliveryId, file_entry_id: a.id }] })
     ).rejects.toThrow()
     const sent = await publishToUser(event, message)
     expect(await publishToUser(event, message)).toEqual(sent)
@@ -817,7 +833,11 @@ describe('coordinator attachment delivery', () => {
     publications.recordInputTx(db.db, turn.sessionId, turn.sourceRef)
     const delivery = accept(turn, await prepareMaterials(turn, { message: 'Produce a summary' }))
     const [card] = listWorkTargets(turn).visible.work
-    await publishToUser(turn, { message: 'I have started the summary.', work: card.ref })
+    await publishToUser(turn, {
+      message: 'I have started the summary.',
+      work_id: card.work_id,
+      expected_revision: card.revision
+    })
     const turnRef = claim(delivery.id, [{ type: 'text', text: 'Total is 453.' }])
     const receipt = messages.finalizeSessionDelivery({
       requestSessionId: targetId,
@@ -825,9 +845,14 @@ describe('coordinator attachment delivery', () => {
       assistantMessageId: turnRef,
       outcome: 'success'
     })!
-    await publishToUser(turn, { message: 'Checking the result.', kind: 'progress', work: card.ref })
+    await publishToUser(turn, {
+      message: 'Checking the result.',
+      kind: 'progress',
+      work_id: card.work_id,
+      expected_revision: card.revision
+    })
     const completion = host.receive(receipt.id)
-    expect(claimMissingResponses([completion])).toEqual([coordinatorInputRef(turn.sessionId, receipt.id)])
+    expect(claimMissingResponses([completion])).toEqual([receipt.id])
     const result = await publishToUser(completion, { message: 'Total is 453.' })
     expect(publications.conversation().entries.at(-1)).toMatchObject({ id: result.messageId, text: 'Total is 453.' })
   })
@@ -885,18 +910,27 @@ describe('coordinator attachment delivery', () => {
     const [original] = listWorkTargets(turn).visible.work
     const first = await publishToUser(turn, {
       message: 'Total is 453.',
-      work: original.ref,
-      attachments: [original.results![0].ref]
+      work_id: original.work_id,
+      expected_revision: original.revision,
+      attachments: [original.results![0]]
     })
     const receiptTurn = host.receive(receipt.id)
     host.setWorkerTurn(receiptTurn.turnRef)
     const [card] = listWorkTargets(receiptTurn).visible.work
     expect(card.results).toMatchObject([{ name: 'summary.csv' }])
     const [result] = card.results!
-    expect(result.ref).not.toEqual(registered[0])
-    const response = { message: 'Total is 453.', work: card.ref, attachments: [result.ref] }
+    expect(result).toMatchObject({ delivery_id: delivery.id, file_entry_id: registered[0] })
+    const response = {
+      message: 'Total is 453.',
+      work_id: card.work_id,
+      expected_revision: card.revision,
+      attachments: [result]
+    }
     await expect(
-      publishToUser(receiptTurn, { ...response, attachments: [readCherryMeta(unrelated)!.fileEntryId!] })
+      publishToUser(receiptTurn, {
+        ...response,
+        attachments: [{ delivery_id: delivery.id, file_entry_id: readCherryMeta(unrelated)!.fileEntryId! }]
+      })
     ).rejects.toThrow()
     expect(claimMissingResponses([receiptTurn])).toEqual([])
     expect(await publishToUser(receiptTurn, response)).toEqual(first)
@@ -947,12 +981,13 @@ describe('coordinator attachment delivery', () => {
     const [latest] = listWorkTargets(resend).visible.work
     const copy = await publishToUser(resend, {
       message: response.message,
-      work: latest.ref,
-      attachments: [latest.results![0].ref]
+      work_id: latest.work_id,
+      expected_revision: latest.revision,
+      attachments: [latest.results![0]]
     })
     expect(copy.messageId).not.toBe(first.messageId)
     expect(publications.conversation().entries.at(-1)?.attachments).toMatchObject([{ fileEntryId: registered[0] }])
-    assistantWorkService.unlinkTx(db.db, turn.sessionId, targetId)
+    reassignTargetWorkspace()
     expect(publications.conversation().entries[1].attachments).toEqual([])
     await expect(readReceipt()).resolves.toBeUndefined()
   })
@@ -1122,7 +1157,7 @@ describe('coordinator attachment delivery', () => {
       const copyToTemp = files.withTempCopy.bind(files)
       vi.spyOn(files, 'withTempCopy').mockImplementationOnce((id, finish) =>
         copyToTemp(id, async (tempPath) => {
-          assistantWorkService.unlinkTx(db.db, turn.sessionId, targetId)
+          reassignTargetWorkspace()
           return finish(tempPath)
         })
       )
@@ -1210,8 +1245,8 @@ describe('coordinator attachment delivery', () => {
     })
     const targets = JSON.parse((await list.execute(turn, {}, signal)).output).agents
     const selected = targets.find(({ name }: { name: string }) => name === 'Unsupported executor')
-    expect(selected?.ref).toEqual(expect.any(String))
-    const unavailable = await dispatch.execute(turn, { ...args, agent: selected.ref, item: 2 }, signal)
+    expect(selected?.agent_id).toBe('unsupported-agent')
+    const unavailable = await dispatch.execute(turn, { ...args, agent_id: selected.agent_id, item: 2 }, signal)
     expect(unavailable.isError).toBe(true)
     expect(unavailable.output).toContain('cannot read the selected attachments')
     expect(db.db.select().from(assistantWorkTable).all()).toHaveLength(1)
@@ -1251,7 +1286,7 @@ describe('coordinator attachment delivery', () => {
           }
         })
       }
-      assistantWorkService.unlinkTx(db.db, turn.sessionId, targetId)
+      reassignTargetWorkspace()
       return entry
     })
     try {

@@ -1,4 +1,4 @@
-import type { AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
+import type { AgentTaskRunReportState, AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 
 export type ScheduleAwareness = 'lookup' | 'next_turn' | 'wake'
 
@@ -19,8 +19,12 @@ export function pendingScheduleAwareness(
 }
 
 export interface ScheduleRunStatus {
-  ref: string
-  scheduledAt: number
+  plan_id: string
+  run_id: string
+  plan_revision: number
+  scheduled_at: number
+  report: AgentTaskRunReportState
+  reason_code: string | null
   status: AgentTaskRunStatus
 }
 
@@ -38,11 +42,20 @@ const statuses = new Set<AgentTaskRunStatus>([
 
 export function renderScheduleAwareness(facts: readonly ScheduleRunStatus[]): string {
   const lines = new Set<string>()
-  for (const { ref, scheduledAt, status } of facts) {
-    if (!/^r[a-zA-Z0-9_-]{12}$/.test(ref) || !statuses.has(status) || !Number.isSafeInteger(scheduledAt)) continue
+  for (const { plan_id, run_id, plan_revision, scheduled_at: scheduledAt, status } of facts) {
+    if (
+      ![plan_id, run_id].every((id) => typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id)) ||
+      !Number.isSafeInteger(plan_revision) ||
+      plan_revision < 1 ||
+      !statuses.has(status) ||
+      !Number.isSafeInteger(scheduledAt)
+    )
+      continue
     const date = new Date(scheduledAt)
     if (Number.isNaN(date.getTime())) continue
-    lines.add(`  <scheduled-run ref="${ref}" status="${status}" scheduled-at="${date.toISOString()}" />`)
+    lines.add(
+      `  <scheduled-run plan_id="${plan_id}" run_id="${run_id}" plan_revision="${plan_revision}" status="${status}" scheduled-at="${date.toISOString()}" />`
+    )
   }
   return lines.size ? ['<system-reminder>', ...lines, '</system-reminder>'].join('\n') : ''
 }

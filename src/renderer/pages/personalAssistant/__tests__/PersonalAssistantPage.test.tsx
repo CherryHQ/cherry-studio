@@ -99,32 +99,7 @@ async function openPage({
       isEnabled: true,
       capabilities: []
     },
-    '/providers': [],
-    '/pa/links': [],
-    '/agents': {
-      items: [
-        { id: 'agent', name: 'Reports' },
-        { id: 'other', name: 'Editor' }
-      ]
-    },
-    '/agent-sessions': {
-      items: [
-        {
-          id: 'user-chat',
-          name: '',
-          agentId: 'agent',
-          workspace: { type: 'user', name: 'Finance' },
-          lastActivityAt: '2026-12-01T12:00:00Z'
-        },
-        {
-          id: 'second-chat',
-          name: '',
-          agentId: 'other',
-          workspace: { type: 'system', name: 'random-internal-directory' },
-          lastActivityAt: '2026-12-03T09:00:00Z'
-        }
-      ]
-    }
+    '/providers': []
   }
   vi.mocked(dataApiService.get).mockImplementation(async (path) => {
     if (path === '/agents/pa' && failAgentOnce) {
@@ -435,25 +410,6 @@ it('shows the worker’s MCP tool identity and original arguments', async () => 
   expect(panel).toHaveTextContent('Prepared figures')
 })
 
-it('links an ordinary conversation only after the user selects it', async () => {
-  const user = userEvent.setup()
-  await openPage()
-  await user.click(await screen.findByRole('button', { name: 'Manage linked conversations' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Linked conversations' })
-  expect(await within(dialog).findByText(/Reports · Finance/)).toBeInTheDocument()
-  expect(within(dialog).getByText(/Editor ·/)).toBeInTheDocument()
-  expect(within(dialog).queryByText(/random-internal-directory/)).not.toBeInTheDocument()
-  await user.type(within(dialog).getByRole('textbox', { name: 'Search conversations' }), 'Finance')
-  expect(dataApiService.put).not.toHaveBeenCalled()
-  await user.click(within(dialog).getByRole('button', { name: 'Link' }))
-  await waitFor(() =>
-    expect(dataApiService.put).toHaveBeenCalledWith(
-      '/pa/links/user-chat',
-      expect.objectContaining({ body: { linked: true } })
-    )
-  )
-})
-
 it('revalidates an attachment against its visible message when another publication still has that file', async () => {
   const user = userEvent.setup()
   const file = { fileEntryId: 'selected', name: 'Input.csv', mediaType: 'text/csv' }
@@ -518,7 +474,7 @@ it.each([
     approval: {
       kind: 'dispatch-work',
       effect,
-      scope: effect === 'transfer' ? 'linked' : 'workspace',
+      scope: effect === 'transfer' ? 'ordinary' : 'workspace',
       agentName: 'Reports',
       workTitle: 'Figures',
       revision: 2,
@@ -550,14 +506,13 @@ it('shows both project coordination and the source revision on a continued proje
 })
 
 it.each([undefined, 'Quarterly updates'])(
-  'uses the same conversation marker on the approval and the conversation picker (%s)',
+  'identifies the selected ordinary conversation in the approval (%s)',
   async (conversationName) => {
-    const user = userEvent.setup()
-    const { reads } = await openPage({
+    await openPage({
       approval: {
         kind: 'dispatch-work',
-        effect: 'linked-conversation',
-        scope: 'linked',
+        effect: 'ordinary-conversation',
+        scope: 'ordinary',
         workTitle: 'Figures',
         agentName: 'Reports',
         agentLabel: 'abc123ef',
@@ -567,24 +522,11 @@ it.each([undefined, 'Quarterly updates'])(
         attachments: []
       }
     })
-    const sessions = reads['/agent-sessions'] as { items: { id: string; name: string }[] }
-    if (conversationName) sessions.items.forEach((item) => (item.name = conversationName))
-    reads['/pa/links'] = [{ id: 'user-chat', name: conversationName ?? '' }]
     const region = await screen.findByRole('region', { name: 'Approval required' })
     expect(within(region).getByText(/Reports #abc123ef/)).toBeVisible()
+    expect(within(region).getByText('The selected conversation will receive these instructions.')).toBeVisible()
     expect(within(region).getByText(conversationName ?? 'Untitled conversation')).toBeVisible()
     expect(within(region).getByText('#ser-chat')).toBeVisible()
-    await user.click(screen.getByRole('button', { name: 'Manage linked conversations' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Linked conversations' })
-    expect(await within(dialog).findByText('#ser-chat')).toBeVisible()
-    expect(within(dialog).getByText('#ond-chat')).toBeVisible()
-    await user.type(within(dialog).getByRole('textbox', { name: 'Search conversations' }), '#ser-chat')
-    expect(within(dialog).queryByText('#ond-chat')).not.toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: 'Unlink' }))
-    expect(dataApiService.put).toHaveBeenCalledWith(
-      '/pa/links/user-chat',
-      expect.objectContaining({ body: { linked: false } })
-    )
   }
 )
 

@@ -15,10 +15,16 @@ export function createPaScheduleStatusTool(native: typeof Pi, root: DurableToolR
       native.defineTool({
         name: PA_SCHEDULE_STATUS_TOOL,
         description: 'Look up recent scheduled run statuses for plans managed by this conversation.',
-        parameters: Type.Object({}, { additionalProperties: false }),
+        parameters: Type.Object(
+          {
+            plan_id: Type.Optional(Type.String({ minLength: 1 })),
+            run_id: Type.Optional(Type.String({ minLength: 1 }))
+          },
+          { additionalProperties: false }
+        ),
         callers: ['model'],
         replay: 'safe',
-        async execute(_args, api, context) {
+        async execute(args, api, context) {
           const current = await readDurableRootToolTurn(
             native,
             root,
@@ -27,12 +33,15 @@ export function createPaScheduleStatusTool(native: typeof Pi, root: DurableToolR
             matchesDurableRootCall(api, api.callId, PA_SCHEDULE_STATUS_TOOL, 'running')
           )
           if (!current || current.sourceRefs.size !== 1) return { output: [{ type: 'text', text: '[]' }] }
-          const result = listOwnerScheduleRunStatus({
-            sessionId: root.sessionId,
-            inputId: [...current.sourceRefs][0],
-            turnRef: current.identity.turnRef,
-            interactive: !current.identity.headless
-          })
+          const result = listOwnerScheduleRunStatus(
+            {
+              sessionId: root.sessionId,
+              inputId: [...current.sourceRefs][0],
+              turnRef: current.identity.turnRef,
+              interactive: !current.identity.headless
+            },
+            args
+          )
           return { output: [{ type: 'text', text: JSON.stringify(result) }] }
         }
       })

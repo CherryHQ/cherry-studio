@@ -1,5 +1,4 @@
 import { application } from '@application'
-import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { readWorkModelTx, updateWorkModel } from '@data/services/assistantWorkModel'
 import { initializeCoordinatorModel } from '@data/services/coordinatorModel'
@@ -11,10 +10,9 @@ import {
   EnableProjectSchema,
   ProjectQuerySchema,
   UpdateProjectSchema,
-  LinkConversationSchema,
   type PersonalAssistantSchemas
 } from '@shared/data/api/schemas/personalAssistant'
-import type { DataApiDataChangeEffect, HandlersFor } from '@shared/data/api/types'
+import type { HandlersFor } from '@shared/data/api/types'
 
 function scheduleAvailability() {
   return application.getExisting('AgentJobsService') ? { schedulingEnabled: true as const } : {}
@@ -56,18 +54,5 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
   '/pa/works/:id': {
     GET: async ({ params, query }) => publications.work(params.id, ProjectQuerySchema.parse(query ?? {}).workspaceId)
   },
-  '/pa/entry/:sessionId': { GET: async ({ params }) => publications.destination(params.sessionId) },
-  '/pa/links': { GET: async () => publications.links() },
-  '/pa/links/:sessionId': {
-    PUT: async ({ params, body }) => {
-      const { linked } = LinkConversationSchema.parse(body)
-      personalAssistantService.setLinkedSession(params.sessionId, linked)
-      const effects: DataApiDataChangeEffect[] = [{ endpoint: '/pa/links', kind: 'membership' }]
-      if (!linked && application.getExisting('AgentJobsService')) {
-        effects.push({ endpoint: '/pa/schedules', kind: 'projection' })
-      }
-      notifyDataApiDataChange(effects)
-      publications.notify()
-    }
-  }
+  '/pa/entry/:sessionId': { GET: async ({ params }) => publications.destination(params.sessionId) }
 }

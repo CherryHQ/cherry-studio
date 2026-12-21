@@ -72,7 +72,6 @@ export const assistantWorkTable = sqliteTable(
     agentId: text().notNull(),
     workspaceId: text().notNull(),
     environmentId: text(),
-    grantId: text(),
     parentDeliveryId: text(),
     jointItems: text({ mode: 'json' }).$type<string[]>(),
     createdAt: integer().notNull().$defaultFn(Date.now)
@@ -117,21 +116,6 @@ export const assistantAssignmentTable = sqliteTable(
   ]
 )
 export type AssistantAssignmentRow = typeof assistantAssignmentTable.$inferSelect
-
-/** Relinking a conversation must not restore a revoked grant on old work. */
-export const assistantLinkTable = sqliteTable('assistant_link', {
-  sessionId: text()
-    .primaryKey()
-    .references(() => agentSessionTable.id, { onDelete: 'cascade' }),
-  grantId: text().notNull().unique(),
-  coordinatorId: text()
-    .notNull()
-    .references(() => agentSessionTable.id, { onDelete: 'cascade' }),
-  agentId: text().notNull(),
-  workspaceId: text().notNull(),
-  environmentId: text(),
-  anchorId: text().notNull()
-})
 
 export type AssistantWorkRow = typeof assistantWorkTable.$inferSelect
 export type InsertAssistantWorkRow = typeof assistantWorkTable.$inferInsert

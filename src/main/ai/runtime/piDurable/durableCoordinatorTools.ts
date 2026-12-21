@@ -9,12 +9,7 @@ import { personalAssistantService } from '@data/services/PersonalAssistantServic
 import { loggerService } from '@logger'
 import { mayRequestPlanDelivery } from '@main/ai/agents/paScheduleSettlement'
 import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
-import {
-  coordinatorInputRef,
-  createTrustedTurn,
-  mayDispatchScheduledWork,
-  type TrustedTurn
-} from '@main/ai/agentSession/paAccess'
+import { createTrustedTurn, mayDispatchScheduledWork, type TrustedTurn } from '@main/ai/agentSession/paAccess'
 import {
   type CoordinatorTool,
   type createCoordinatorTools,
@@ -34,8 +29,8 @@ import { buildPiMcpToolName } from './piMcpExtension'
 
 const logger = loggerService.withContext('DurableCoordinatorTools')
 const UNAVAILABLE = 'This tool requires a current Personal Assistant root turn.'
-const REQUEST_REQUIRED = 'Multiple requests are active. Supply a current request reference from the input or list_work.'
-const REQUEST_UNAVAILABLE = 'That request reference is unavailable. Choose a current request reference from list_work.'
+const REQUEST_REQUIRED = 'Multiple requests are active. Supply a current input_id from the input or list_work.'
+const REQUEST_UNAVAILABLE = 'That input_id is unavailable. Choose a current input_id from list_work.'
 const POLICY_CHANGED = 'Tool permissions changed. Review the current permissions before retrying.'
 const APPROVAL_MEMO = 'cherry.coordinator.approval-policy'
 const APPROVED_WORK_MEMO = 'cherry.coordinator.approved-work'
@@ -64,6 +59,13 @@ export function createDurableCoordinatorTools(
       (!binding || binding.workspaceId !== undefined || approval.getInteractionState().currentTurn !== 'interactive')
     )
       return false
+    if (name === 'session_search' || name === 'session_read')
+      return (
+        !!binding &&
+        !origin.scheduledRun &&
+        approval.getInteractionState().currentTurn === 'interactive' &&
+        personalAssistantService.isCoordinatorUserInput(origin.sessionId, origin.sourceRef)
+      )
     if (!origin.scheduledRun) {
       if (binding?.workspaceId && (name === 'reply' || name === 'send_to_user')) {
         const isPublic = publications.canPublishProjectInput(binding, origin.sourceRef)
@@ -84,7 +86,7 @@ export function createDurableCoordinatorTools(
     context: Context,
     belongsToRun: (live: Readonly<LiveState>) => boolean,
     permission: Permission,
-    selection: { request: unknown; required?: boolean; checkPermission?: () => boolean }
+    selection: { inputId: unknown; required?: boolean; checkPermission?: () => boolean }
   ) {
     try {
       const turn = await readDurableRootToolTurn(native, root, api, context, belongsToRun)
@@ -94,12 +96,10 @@ export function createDurableCoordinatorTools(
         (sourceRef) => createTrustedTurn({ ...identity, sourceRef }) !== undefined
       )
       if (sourceRefs.length === 0) return
-      const request = selection.request
-      if (request === undefined && selection.required && turn.inputCount > 1) return REQUEST_REQUIRED
+      const inputId = selection.inputId
+      if (inputId === undefined && selection.required && sourceRefs.length > 1) return REQUEST_REQUIRED
       const matched =
-        request === undefined
-          ? sourceRefs.slice(0, 1)
-          : sourceRefs.filter((sourceRef) => coordinatorInputRef(root.sessionId, sourceRef) === request)
+        inputId === undefined ? sourceRefs.slice(0, 1) : sourceRefs.filter((sourceRef) => sourceRef === inputId)
       if (matched.length !== 1) return REQUEST_UNAVAILABLE
       const origin = createTrustedTurn({
         ...identity,
@@ -142,7 +142,7 @@ export function createDurableCoordinatorTools(
             matchesDurableRootCall(api, api.callId, name, 'running'),
             permission,
             {
-              request: args.request,
+              inputId: args.input_id,
               required: tool.requiresInputRef,
               checkPermission
             }
@@ -199,10 +199,10 @@ export function createDurableCoordinatorTools(
               kind: 'continue',
               continue: [
                 'The application found requests that still need a public response.',
-                'Call send_to_user for each reference below, passing it in the request argument.',
+                'Call send_to_user for each input below, passing its input_id.',
                 'Use the verified facts and any existing results. Report the current status if the result is unavailable.',
                 'Do not dispatch, repeat, or revise work in this correction.',
-                `Request references: ${references.join(', ')}`
+                `Input IDs: ${references.join(', ')}`
               ].join('\n')
             }
           } catch (error) {
@@ -223,7 +223,7 @@ export function createDurableCoordinatorTools(
             matchesDurableRootCall(api, call.id, call.name, 'pending'),
             approval,
             {
-              request: call.arguments.request,
+              inputId: call.arguments.input_id,
               required: tool.requiresInputRef
             }
           )
@@ -236,7 +236,12 @@ export function createDurableCoordinatorTools(
           if (policy !== durableToolPolicySnapshot(approval, call.name)) return { block: POLICY_CHANGED }
           const permission = approval.getPermissionMode() ?? 'default'
           const describe = tool.describeApproval
-          if (describe && (permission === 'default' || permission === 'acceptEdits')) {
+          if (
+            describe &&
+            (permission === 'default' ||
+              permission === 'acceptEdits' ||
+              (permission === 'auto' && tool.name === 'dispatch_work' && call.arguments.new_worktree === true))
+          ) {
             const read = () => describe(origin, call.arguments)
             try {
               const view = read()
@@ -259,7 +264,9 @@ export function createDurableCoordinatorTools(
               })
             } catch (error) {
               if (error instanceof DispatchInputCorrection) return { block: error.message }
-              return { block: 'The dispatch could not be verified. Refresh references with list_work before retrying.' }
+              return {
+                block: 'The dispatch could not be verified. Check current targets with list_work before retrying.'
+              }
             }
           }
           return undefined

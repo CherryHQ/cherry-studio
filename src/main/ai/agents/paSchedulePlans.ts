@@ -184,6 +184,7 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
     input.owner,
     input.workspaceId,
     input.ownerWorkRef,
+    input.ownerWorkRevision,
     input.execution,
     input.target,
     input.awareness,
@@ -213,7 +214,7 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
       readProjectTx(tx, selected).scope.binding === 'unbound'
         ? pa.ensureProjectCoordinatorTx(tx, selected)
         : undefined
-    const owners = resolveOwnersTx(tx, origin, input, selected)
+    const { ownerWorkRevision, ...owners } = resolveOwnersTx(tx, origin, input, selected)
     if (existing) {
       const prior = readPaPlan(existing.metadata)
       if (
@@ -230,6 +231,8 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
       return { card: toPlanCard(tx, existing, prior), created: false }
     }
 
+    // A retry checks the original selection above. Only a new plan binds the current work revision.
+    if (input.ownerWorkRevision !== undefined && input.ownerWorkRevision !== ownerWorkRevision) conflict()
     const sources = [...new Set(input.attachments)].map((ref) =>
       readPaPlanSourceTx(tx, origin.sessionId, origin.sourceRef, ref, owners.workspaceId)
     )

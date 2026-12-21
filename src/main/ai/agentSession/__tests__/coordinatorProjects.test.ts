@@ -161,13 +161,13 @@ describe('project scopes', () => {
     expect(sessions.getById(first.sessionId).name).toBe('Write report.')
     expect(delivered.delivery?.receiverSnapshot?.sessionName).toBe('Write report.')
     const tool = createCoordinatorTools().find(({ name }) => name === 'dispatch_work')!
-    const ref = listWorkTargets(turn).visible.workspaces.find(({ name }) => name === workdir.name)!.ref
+    const ref = listWorkTargets(turn).visible.workspaces.find(({ name }) => name === workdir.name)!.workspace_id
     const assigned = await tool.execute(
       turn,
       {
         title: 'Report with private salary',
         item: 2,
-        workspace: ref,
+        workspace_id: ref,
         message: 'Write report.'
       },
       new AbortController().signal
@@ -315,9 +315,9 @@ describe('project scopes', () => {
     const project = facts.find((f) => f.kind === 'project')
     const targets = listWorkTargets(turn)
     expect(targets.visible.workspaces).toHaveLength(1)
-    expect(project).toMatchObject({ ref: targets.visible.workspaces[0].ref, revision: 1 })
-    expect(targets.workspace(project!.ref)).toBe(a.workspaceId)
-    expect(JSON.stringify(facts)).not.toContain(a.workspaceId)
+    expect(project).toMatchObject({ workspaceId: targets.visible.workspaces[0].workspace_id, revision: 1 })
+    expect(targets.workspace(project!.workspaceId)).toBe(a.workspaceId)
+    expect(JSON.stringify(facts)).not.toContain(b.workspaceId)
     await expect(dispatchWork(turn, { message: 'Prepare the report.', workspace_id: b.workspaceId })).rejects.toThrow()
     expect(() => readProjectBrief(turn, b.workspaceId)).toThrow()
     const direct = await dispatchWork(turn, { message: 'Prepare the report.' })
@@ -331,7 +331,7 @@ describe('project scopes', () => {
     expect(host.kick.mock.calls).toEqual([[direct.sessionId]])
   })
 
-  it('rejects a linked target or a selected card from a different project without creating a delivery', async () => {
+  it('rejects an ordinary session or a selected card from a different project without creating a delivery', async () => {
     const a = create()
     const b = create()
     const host = seedCoordinatorTurn(dbh.db)
@@ -345,7 +345,6 @@ describe('project scopes', () => {
       name: 'Related',
       workspace: { type: 'user', workspaceId: b.workspaceId }
     })
-    pa.setLinkedSession(ordinary.id, true)
     const turn = host.next('restrict', 'Do more.')
     expect(() =>
       publications.recordInputTx(

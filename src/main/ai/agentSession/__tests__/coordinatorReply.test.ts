@@ -27,7 +27,7 @@ import { coordinateProject } from '../coordinatorAssignments'
 import { dispatchWork, cancelWork, listWorkTargets } from '../coordinatorDispatch'
 import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
 import { listParentAssignments, replyToParent } from '../coordinatorReply'
-import { assertCoordinatorReceipt, type TrustedTurn } from '../paAccess'
+import { assertCoordinatorReceipt, readCoordinatorFacts, type TrustedTurn } from '../paAccess'
 describe('scoped project replies', () => {
   const dbh = setupTestDatabase()
   let host: ReturnType<typeof seedCoordinatorTurn>
@@ -109,7 +109,7 @@ describe('scoped project replies', () => {
       turnRef: null
     })
     expect(state(a.deliveryId)?.outcome).toBeNull()
-    expect(publications.work(a.assignmentRef)).toMatchObject({ status: 'running' })
+    expect(publications.work(a.workRef)).toMatchObject({ status: 'running' })
     const answer = messages.saveMessage({
       sessionId: child.sessionId,
       parentId: child.deliveryId,
@@ -133,7 +133,7 @@ describe('scoped project replies', () => {
     expect(settle(feedback)).toBeNull()
     expect(publications.conversation().entries.map((e) => e.kind)).toEqual(['input'])
     const global = host.receive(notice.deliveryId)
-    expect(publications.work(a.assignmentRef).status).toBe('completed')
+    expect(publications.work(a.workRef).status).toBe('completed')
     await publishToUser(global, { message: 'Final report' })
     expect(publications.conversation().entries.map((e) => e.text)).toEqual([text, 'Final report'])
   })
@@ -232,23 +232,23 @@ describe('scoped project replies', () => {
     const active = projectHost.receive(a.deliveryId)
     const options = listParentAssignments(active)
     expect(options).toHaveLength(2)
-    const first = options.find((row) => row.title === reportAcceptance)!.ref
+    const first = options.find((row) => row.title === reportAcceptance)!.assignment_id
     await expect(replyToParent(active, done)).rejects.toMatchObject({ code: 'AMBIGUOUS_TARGET', choices: options })
     expect(replies()).toHaveLength(0)
     settle(active)
     const next = projectHost.receive(b.deliveryId)
-    await expect(replyToParent(next, { ...done, assignment: first })).rejects.toThrow()
-    const assignment = listParentAssignments(next).find((row) => row.title === reportAcceptance)!.ref
+    expect(first).toBe(a.deliveryId)
+    const assignment_id = first
     const before = state(a.deliveryId)?.deadlineAt
-    const info = await replyToParent(next, { ...progress, assignment })
-    expect(await replyToParent(next, { ...progress, assignment })).toEqual(info)
+    const info = await replyToParent(next, { ...progress, assignment_id })
+    expect(await replyToParent(next, { ...progress, assignment_id })).toEqual(info)
     expect(state(a.deliveryId)).toMatchObject({ outcome: null, deadlineAt: before })
     expect(replies().map((row) => row.deliveryInReplyTo)).toEqual([null])
     const latest = host.next('later', 'A separate user request')
-    const end = await replyToParent(next, { ...done, assignment })
-    expect(await replyToParent(next, { ...done, assignment })).toEqual(end)
-    await expect(replyToParent(next, { ...progress, assignment, message: 'Late' })).rejects.toThrow()
-    await expect(replyToParent(next, { ...done, assignment, outcome: 'failed' })).rejects.toThrow()
+    const end = await replyToParent(next, { ...done, assignment_id })
+    expect(await replyToParent(next, { ...done, assignment_id })).toEqual(end)
+    await expect(replyToParent(next, { ...progress, assignment_id, message: 'Late' })).rejects.toThrow()
+    await expect(replyToParent(next, { ...done, assignment_id, outcome: 'failed' })).rejects.toThrow()
     expect(state(b.deliveryId)?.outcome).toBeNull()
     expect(replies().map((row) => row.deliveryInReplyTo)).toEqual([null, a.deliveryId])
     expect(latest.sourceRef).not.toBe(origin.sourceRef)
@@ -260,7 +260,7 @@ describe('scoped project replies', () => {
       kind: 'final',
       requestId: a.deliveryId
     })
-    expect(publications.work(b.assignmentRef).status).toBe('running')
+    expect(publications.work(b.workRef).status).toBe('running')
   })
 
   function finishWithFile(child: Awaited<ReturnType<typeof dispatchWork>>) {
@@ -307,9 +307,15 @@ describe('scoped project replies', () => {
     const { receipt, file } = finishWithFile(child)
     const feedback = owner.receive(receipt.id)
     const [item] = listWorkTargets(feedback).visible.work.filter((entry) => entry.results?.length)
-    const attachments = [item.results![0].ref]
+    const attachments = [item.results![0]]
     await expect(replyToParent(feedback, { ...done, outcome: 'failed', attachments })).rejects.toThrow()
-    await expect(replyToParent(feedback, { ...done, outcome: 'partial', attachments: ['forged'] })).rejects.toThrow()
+    await expect(
+      replyToParent(feedback, {
+        ...done,
+        outcome: 'partial',
+        attachments: [{ delivery_id: a.deliveryId, file_entry_id: file.id }]
+      })
+    ).rejects.toThrow()
     const report = await replyToParent(feedback, {
       message: 'Report ready, risks not verified',
       final: true,
@@ -318,7 +324,7 @@ describe('scoped project replies', () => {
     })
     settle(feedback)
     const global = host.receive(report.deliveryId)
-    expect(publications.work(a.assignmentRef)).toMatchObject({
+    expect(publications.work(a.workRef)).toMatchObject({
       status: 'blocked',
       blocker: 'needs_review',
       artifacts: [{ fileEntryId: file.id }]
@@ -327,8 +333,9 @@ describe('scoped project replies', () => {
     expect(projectResult).toMatchObject({ outcome: 'partial', results: [{ name: 'approved.csv' }] })
     await publishToUser(global, {
       message: 'Partial report',
-      work: projectResult.ref,
-      attachments: [projectResult.results![0].ref]
+      work_id: projectResult.work_id,
+      expected_revision: projectResult.revision,
+      attachments: [projectResult.results![0]]
     })
     expect(publications.conversation().entries.at(-1)).toMatchObject({
       kind: 'answer',
@@ -351,6 +358,17 @@ describe('scoped project replies', () => {
     settle(start)
     const { receipt, file } = finishWithFile(child)
     const feedback = owner.receive(receipt.id)
+    expect(readCoordinatorFacts(owner.sessionId, receipt.id)).toEqual([
+      { kind: 'assignment', inputId: receipt.id, assignmentId: a.deliveryId, workId: a.workRef, revision: a.revision },
+      {
+        kind: 'result',
+        inputId: receipt.id,
+        workId: child.workRef,
+        revision: child.revision,
+        deliveryId: child.deliveryId,
+        status: 'completed'
+      }
+    ])
     const own = listWorkTargets(feedback).visible
     const [result] = own.work[0].results!
     expect(result.name).toBe('approved.csv')
@@ -365,29 +383,35 @@ describe('scoped project replies', () => {
     const signal = new AbortController().signal
     const list = findTool('list_work')
     const listed = await list.execute(turn, {}, signal)
-    const options: { ref: string; title: string; results?: { ref: string; name: string }[] }[] = JSON.parse(
-      listed.output
-    ).assignments
+    const options: {
+      assignment_id: string
+      title: string
+      results?: { delivery_id: string; file_entry_id: string; name: string }[]
+    }[] = JSON.parse(listed.output).assignments
     const first = options.find((choice) => choice.title === reportAcceptance)!
     const second = options.find((choice) => choice.title === risksAcceptance)!
-    expect(first.results).toEqual([{ name: 'approved.csv', ref: expect.any(String) }])
+    expect(first.results).toEqual([{ name: 'approved.csv', delivery_id: child.deliveryId, file_entry_id: file.id }])
     expect(second.results).toBeUndefined()
-    const current = first.results![0].ref
-    expect(current).not.toBe(result.ref)
-    expect(listed.output).not.toContain(file.id)
-    expect(listWorkTargets(turn).referenceFor(child.workRef)).toBeUndefined()
+    expect(first.results![0]).toEqual(result)
+    const current = { delivery_id: result.delivery_id, file_entry_id: result.file_entry_id }
+    expect(listWorkTargets(turn).visible.work.some((row) => row.work_id === child.workRef)).toBe(false)
     await expect(
       dispatchWork(turn, { message: text, workRef: child.workRef, expectedRevision: child.revision })
     ).rejects.toThrow()
     const reply = findTool('reply')
-    const report = (assignment: string, label: string) =>
-      reply.execute(turn, { ...done, assignment, attachments: [label] }, signal)
-    expect((await report(first.ref, result.ref)).isError).toBe(true)
-    expect((await report(second.ref, current)).isError).toBe(true)
+    const report = (assignment_id: string, label: typeof current) =>
+      reply.execute(turn, { ...done, assignment_id, attachments: [label] }, signal)
+    expect((await report(first.assignment_id, { ...current, delivery_id: b.deliveryId })).isError).toBe(true)
+    expect((await report(second.assignment_id, current)).isError).toBe(true)
     expect(replies()).toHaveLength(0)
-    expect(await report(first.ref, current)).toEqual({ output: JSON.stringify({ reported: true, final: true }) })
+    expect(JSON.parse((await report(first.assignment_id, current)).output)).toEqual({
+      reported: true,
+      final: true,
+      assignment_id: a.deliveryId,
+      message_id: replies()[0].id
+    })
     expect(replies().map((row) => row.deliveryInReplyTo)).toEqual([a.deliveryId])
-    expect(publications.work(a.assignmentRef).artifacts).toMatchObject([{ fileEntryId: file.id, name: 'approved.csv' }])
+    expect(publications.work(a.workRef).artifacts).toMatchObject([{ fileEntryId: file.id, name: 'approved.csv' }])
     expect(state(b.deliveryId)?.outcome).toBeNull()
     expect((await list.execute(turn, {}, signal)).output).not.toContain(result.name)
   })
@@ -428,11 +452,16 @@ describe('scoped project replies', () => {
       expect(options).toHaveLength(2)
       const first = options.find((choice) => choice.title === reportAcceptance)!
       const remaining = options.find((choice) => choice.title === risksAcceptance)!
-      const firstReply = { ...done, assignment: first.ref }
+      const firstReply = { ...done, assignment_id: first.assignment_id }
       const secondReply = { ...done, message }
       const committed = await reply.execute(turn, firstReply, signal)
-      expect(committed).toEqual({ output: JSON.stringify({ reported: true, final: true }) })
       const firstFinal = state(a.deliveryId)?.finalDeliveryId
+      expect(JSON.parse(committed.output)).toEqual({
+        reported: true,
+        final: true,
+        assignment_id: a.deliveryId,
+        message_id: firstFinal
+      })
       expect(firstFinal).toBeTruthy()
       expect(JSON.parse((await listWork.execute(turn, {}, signal)).output)).toMatchObject({
         assignments: [remaining]
@@ -445,11 +474,17 @@ describe('scoped project replies', () => {
       expect(state(b.deliveryId)).toMatchObject({ outcome: null, finalDeliveryId: null })
       expect(replies().map((row) => [row.id, row.deliveryInReplyTo])).toEqual([[firstFinal, a.deliveryId]])
 
-      const selected = { ...secondReply, assignment: remaining.ref }
-      expect(await reply.execute(turn, selected, signal)).toEqual(committed)
-      expect(await reply.execute(turn, selected, signal)).toEqual(committed)
+      const selected = { ...secondReply, assignment_id: remaining.assignment_id }
+      const secondCommitted = await reply.execute(turn, selected, signal)
+      expect(await reply.execute(turn, selected, signal)).toEqual(secondCommitted)
       expect(await reply.execute(turn, firstReply, signal)).toEqual(committed)
       const secondFinal = state(b.deliveryId)?.finalDeliveryId
+      expect(JSON.parse(secondCommitted.output)).toEqual({
+        reported: true,
+        final: true,
+        assignment_id: b.deliveryId,
+        message_id: secondFinal
+      })
       expect(state(a.deliveryId)).toMatchObject({ outcome: 'success', finalDeliveryId: firstFinal })
       expect(state(b.deliveryId)).toMatchObject({ outcome: 'success', finalDeliveryId: secondFinal })
       expect(replies().map((row) => [row.id, row.deliveryInReplyTo])).toEqual([
@@ -496,7 +531,7 @@ describe('scoped project replies', () => {
     await expect(dispatchWork(turn, { message: text })).rejects.toThrow()
     expect(replies().map((r) => r.deliveryInReplyTo)).toEqual([a.deliveryId])
     expect(owner.abort).not.toHaveBeenCalled()
-    expect(publications.work(a.assignmentRef).status).toBe('cancelled')
+    expect(publications.work(a.workRef).status).toBe('cancelled')
   })
 
   it('binds the advertised project command to the approved workspace, material and current revision', async () => {
@@ -504,7 +539,14 @@ describe('scoped project replies', () => {
     const origin = begin()
     const projectTool = findTool('coordinate_project')
     const targets = listWorkTargets(origin).visible
-    const args = { ...reserve(), project: targets.workspaces.find((location) => location.project)!.ref }
+    const { title, message, acceptance, item } = reserve()
+    const args = {
+      title,
+      message,
+      acceptance,
+      item,
+      workspace_id: targets.workspaces.find((location) => location.project)!.workspace_id
+    }
     const approved = projectTool.describeApproval!(origin, args)
     expect(approved.preview).toMatchObject({
       kind: 'dispatch-work',
@@ -571,11 +613,20 @@ describe('scoped project replies', () => {
     const owner = seedCoordinatorTurn(dbh.db, project)
     const turn = owner.receive(item.deliveryId)
     const visible = listWorkTargets(turn).visible
-    expect(visible.previousWork).toEqual([{ title: text, status: 'accepted' }])
+    expect(visible.previousWork).toMatchObject([
+      {
+        title: text,
+        status: 'accepted',
+        work_id: previous.workRef,
+        revision: previous.revision,
+        session_id: previous.sessionId,
+        delivery_id: previous.deliveryId
+      }
+    ])
     expect(visible.assignments).toMatchObject([{ title: reportAcceptance, acceptance: reportAcceptance }])
     expect(JSON.stringify(visible)).not.toContain('private payroll memo')
     expect(JSON.stringify(visible)).not.toContain('unrelated salary')
-    expect(JSON.stringify(visible)).not.toContain(previous.sessionId)
+    expect(() => listWorkTargets(turn).work(previous.workRef, 1, previous.revision)).toThrow()
   })
 
   it('rejects project peer work, a custom executor, and a forged start before spending any slot', async () => {

@@ -58,13 +58,14 @@ Opening a project overview reads work by `workspaceId` without allocating a
 coordinator. It reads plans only when the project returned by `GET /pa/scopes`
 has `schedulingEnabled: true`.
 
-A `workRef` opens work details. The preview keeps the transcript read-only.
+The desktop `workRef` is the same stable ID the coordinator sees as `work_id`.
+It opens work details. The preview keeps the transcript read-only.
 An eligible private worker exposes its next model through the
 [work model endpoint](./agent-session-runtime.md#project-configuration).
 The card's continuation identifies the
 conversation that can accept the next input. Main rechecks the reference,
 project and revision at submission. A stale or mismatched link shows that the
-work is unavailable. Existing linked chats still open normally. Managed session
+work is unavailable. An ordinary session used for work still opens normally. Managed session
 links go through `GET /pa/entry/:sessionId` before any chat surface mounts.
 An authorized work link opens its global or project card. Previewing a
 second card while composing a revision preserves the draft and selected
@@ -104,7 +105,7 @@ read pending previews through `ai.personal_assistant.approvals.list` and
 respond through `ai.personal_assistant.approvals.respond`. For worker tools,
 the list includes the work title and agent name at the originating PA
 entry. Main routes the decision to the worker's original live tool call
-even if the coordinator is idle. A linked conversation cannot submit the
+even if the coordinator is idle. The ordinary session receiving the work cannot submit the
 decision through `ai.tool.respond_approval`. See [Tool approval](./tool-approval.md#personal-assistant-approvals).
 
 ## Tool result reads

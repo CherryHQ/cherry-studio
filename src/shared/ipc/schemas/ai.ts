@@ -273,8 +273,8 @@ const personalAssistantApprovalPreviewSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('dispatch-work'),
-    effect: z.enum(['create', 'linked-conversation', 'revise', 'coordinate-project', 'transfer', 'new-worktree']),
-    scope: z.enum(['private', 'workspace', 'linked']),
+    effect: z.enum(['create', 'ordinary-conversation', 'revise', 'coordinate-project', 'transfer', 'new-worktree']),
+    scope: z.enum(['private', 'workspace', 'ordinary']),
     agentName: z.string(),
     agentLabel: z.string().optional(),
     workTitle: z.string(),

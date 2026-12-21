@@ -312,7 +312,7 @@ describe('Projects read models and work continuation', () => {
     await expect(detail(other.workRef, a)).rejects.toMatchObject(notFound)
     const targets = listWorkTargets(turn)
     expect(targets.visible.work).toHaveLength(1)
-    expect(targets.work(targets.visible.work[0].ref)?.workRef).toBe(local.workRef)
+    expect(targets.work(targets.visible.work[0].work_id)?.workRef).toBe(local.workRef)
     expect(targets.visible.previousWork ?? []).toEqual([])
     await publishToUser(turn, { message: 'Working on it.' })
     expect((await conversation(a)).entries.map(({ text }) => text)).toEqual([instruction, 'Working on it.'])

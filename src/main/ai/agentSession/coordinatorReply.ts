@@ -32,24 +32,20 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
-import type { AssignmentReceipt } from './coordinatorAssignments'
 import { publishCoordinatorDelivery } from './coordinatorEvents'
-import { assertCoordinatorTurn, coordinatorRef, type TrustedTurn } from './paAccess'
+import type { ResultAttachment } from './coordinatorPublication'
+import { assertCoordinatorTurn, type TrustedTurn } from './paAccess'
 
 export type ParentReply = {
-  assignment?: string
+  assignment_id?: string
   message: string
   final: boolean
   outcome?: NonNullable<AssistantAssignmentRow['outcome']>
-  attachments?: readonly string[]
+  attachments?: readonly ResultAttachment[]
 }
 
 function unavailable(): never {
   throw DataApiErrorFactory.notFound('Current project assignment')
-}
-
-function ref(origin: TrustedTurn, work: AssistantWorkRow) {
-  return coordinatorRef('d', origin.sessionId, origin.sourceRef, work.workRef, work.revision)
 }
 
 function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
@@ -101,7 +97,8 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
         const start = workService.verifyTx(tx, work, global.mainSessionId, origin.sessionId)
         if (start.envelope.sender.agentId !== global.agentId) return []
         const choice = {
-          ref: ref(origin, work),
+          assignment_id: work.deliveryId,
+          work_id: work.workRef,
           title: projectWorkTitleTx(tx, work),
           acceptance: obligation.acceptance,
           revision: work.revision
@@ -120,7 +117,11 @@ export function listParentAssignments(origin: TrustedTurn) {
   return candidatesTx(tx, origin).map(({ work, choice, status, publicSource }) => {
     if (!publicSource || status === 'accepted') return choice
     // A sibling may receive its own report without becoming a dispatch or cancellation target.
-    const results = Array.from(assignmentFilesTx(tx, origin, work), ([ref, { name }]) => ({ ref, name }))
+    const results = assignmentFilesTx(tx, origin, work).map(({ name, delivery_id, file_entry_id }) => ({
+      name,
+      delivery_id,
+      file_entry_id
+    }))
     return results.length ? { ...choice, results } : choice
   })
 }
@@ -128,7 +129,7 @@ export function listParentAssignments(origin: TrustedTurn) {
 export class AssignmentChoiceRequired extends Error {
   readonly code = 'AMBIGUOUS_TARGET'
   constructor(readonly choices: ReturnType<typeof listParentAssignments>) {
-    super('Select one current assignment reference.')
+    super('Select a current assignment_id.')
   }
 }
 
@@ -143,7 +144,7 @@ export class AssignmentNotReady extends Error {
 }
 
 function assignmentFilesTx(tx: DbOrTx, origin: TrustedTurn, parent: AssistantWorkRow) {
-  const candidates = new Map<string, { name: string; artifact: CoordinatorArtifactRegistration }>()
+  const candidates: (ResultAttachment & { name: string; artifact: CoordinatorArtifactRegistration })[] = []
   for (const row of currentChildWorkTx(tx, parent.deliveryId)) {
     if (row.ownerSessionId !== origin.sessionId) continue
     const receipt = tx
@@ -157,8 +158,9 @@ function assignmentFilesTx(tx: DbOrTx, origin: TrustedTurn, parent: AssistantWor
     for (const file of coordinatorResultFilePartsTx(tx, row.deliveryId)) {
       const fileEntryId = readCherryMeta(file)?.fileEntryId
       if (!fileEntryId || !hasMaterialFileRefTx(tx, receipt.id, fileEntryId)) continue
-      const key = coordinatorRef('r', origin.sessionId, origin.sourceRef, row.workRef, row.revision, fileEntryId)
-      candidates.set(key, {
+      candidates.push({
+        delivery_id: row.deliveryId,
+        file_entry_id: fileEntryId,
         name: file.filename || 'file',
         artifact: { fileEntryId, mediaType: file.mediaType, url: file.url, path: row.workRef + '/' + fileEntryId }
       })
@@ -167,11 +169,20 @@ function assignmentFilesTx(tx: DbOrTx, origin: TrustedTurn, parent: AssistantWor
   return candidates
 }
 
-function returnFilesTx(tx: DbOrTx, origin: TrustedTurn, parent: AssistantWorkRow, labels: readonly string[]) {
-  if (!labels.length) return []
-  if (new Set(labels).size !== labels.length) unavailable()
+function returnFilesTx(
+  tx: DbOrTx,
+  origin: TrustedTurn,
+  parent: AssistantWorkRow,
+  filesToReturn: readonly ResultAttachment[]
+) {
+  if (!filesToReturn.length) return []
+  if (new Set(filesToReturn.map((file) => file.file_entry_id)).size !== filesToReturn.length) unavailable()
   const candidates = assignmentFilesTx(tx, origin, parent)
-  const selected = labels.map((label) => candidates.get(label)?.artifact ?? unavailable())
+  const selected = filesToReturn.map(
+    (file) =>
+      candidates.find((row) => row.delivery_id === file.delivery_id && row.file_entry_id === file.file_entry_id)
+        ?.artifact ?? unavailable()
+  )
   const start = tx
     .select({ id: inputs.id, data: inputs.data })
     .from(inputs)
@@ -204,13 +215,18 @@ function reportTx(
     unavailable()
   const startId = work.deliveryId
   const fingerprint = createHash('sha256')
-    .update(JSON.stringify([kind, sourceId, startId, message, input.outcome, input.attachments ?? []]))
+    .update(
+      JSON.stringify([
+        kind,
+        sourceId,
+        startId,
+        message,
+        input.outcome,
+        input.attachments?.map((file) => [file.delivery_id, file.file_entry_id]) ?? []
+      ])
+    )
     .digest('base64url')
-  const receipt = (deliveryId: string): AssignmentReceipt => ({
-    assignmentRef: work.workRef,
-    revision: work.revision,
-    deliveryId
-  })
+  const receipt = (deliveryId: string) => ({ assignmentId: startId, deliveryId })
   if (obligation.finalDeliveryId) {
     const final = tx
       .select({ delivery: inputs.delivery })
@@ -282,7 +298,7 @@ function publish(report: ReturnType<typeof reportTx>) {
   return report.result
 }
 
-export async function replyToParent(origin: TrustedTurn, input: ParentReply): Promise<AssignmentReceipt> {
+export async function replyToParent(origin: TrustedTurn, input: ParentReply) {
   assertCoordinatorTurn(origin)
   if (
     application.get('AiStreamManager').isWriteQuiesced ||
@@ -292,12 +308,14 @@ export async function replyToParent(origin: TrustedTurn, input: ParentReply): Pr
   const report = application.get('DbService').withWriteTx((tx) => {
     assertCoordinatorTurn(origin)
     const available = candidatesTx(tx, origin, true)
-    if (!input.assignment && available.length > 1) {
+    if (!input.assignment_id && available.length > 1) {
       const choices = available.filter(({ obligation }) => !obligation.outcome).map(({ choice }) => choice)
       if (!choices.length) unavailable()
       throw new AssignmentChoiceRequired(choices)
     }
-    const match = input.assignment ? available.find(({ choice }) => choice.ref === input.assignment) : available[0]
+    const match = input.assignment_id
+      ? available.find(({ choice }) => choice.assignment_id === input.assignment_id)
+      : available[0]
     if (!match || match.status === 'accepted') unavailable()
     if (
       !match.obligation.outcome &&

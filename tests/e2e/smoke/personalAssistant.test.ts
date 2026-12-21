@@ -39,7 +39,8 @@ import {
   callTool,
   inspectRequest,
   isCompletion,
-  modelReference,
+  modelInputId,
+  modelWorkVersion,
   paTools,
   publicationShape,
   receiptResult,
@@ -66,7 +67,7 @@ test('creates an Agent only after the user approves its configuration in Persona
   const prompt = 'Create a Release Reviewer agent to check release notes.'
   await send(page, prompt)
   const turn = await model.user('receive the setup request', prompt)
-  const request = modelReference(inspectRequest(turn).currentUserText, 'request')
+  const request = modelInputId(inspectRequest(turn).currentUserText)
   const create = 'mcp__assistant__create_agent'
   const found = await callTool(model, turn, 'discover the Assistant tool', paTools.search, { query: create, limit: 1 })
   expect(toolText(found.request, found.call)).toContain(create)
@@ -81,7 +82,10 @@ test('creates an Agent only after the user approves its configuration in Persona
   expect(agents()).toEqual([{ instructions }])
   await expect(approval).toHaveCount(0)
   const message = 'The new reviewer is ready.'
-  const published = await callTool(model, created, 'confirm the creation', paTools.publish, { request, message })
+  const published = await callTool(model, created, 'confirm the creation', paTools.publish, {
+    input_id: request,
+    message
+  })
   model.answer(published.request, 'finish creation', privateText)
   await expect(surface(page).getByText(message, { exact: true })).toBeVisible({ timeout })
 })
@@ -98,9 +102,9 @@ test.describe('Worker tool approvals', () => {
     const prompt = 'Prepare a weekly report in a new file.'
     await send(page, prompt)
     const turn = await model.user('receive the report request', prompt)
-    const request = modelReference(inspectRequest(turn).currentUserText, 'request')
+    const request = modelInputId(inspectRequest(turn).currentUserText)
     model.call(turn, 'assign the report', paTools.dispatch, {
-      request,
+      input_id: request,
       title,
       item: 1,
       message: prompt
@@ -145,7 +149,7 @@ test.describe('Worker tool approvals', () => {
     const answer = 'The reviewed report is ready.'
     const published = await callTool(model, receipt, 'publish the result', paTools.publish, {
       message: answer,
-      work: modelReference(inspectRequest(receipt).currentUserText, 'result')
+      ...modelWorkVersion(inspectRequest(receipt).currentUserText, 'result')
     })
     toolJson(published.request, published.call, publicationShape)
     model.answer(published.request, 'finish receipt', privateText)
@@ -355,7 +359,7 @@ for (const point of [
     const message = 'Your recovered report is ready.'
     let held = worker
     let pending: Awaited<ReturnType<typeof receiptResult>> | undefined
-    let committed: { call: string; messageId: string } | undefined
+    let committed: { call: string; message_id: string } | undefined
     if (point !== 'with a placed worker input') {
       await writeResult(model, worker, report, template)
       pending = await receiptResult(model, report.name, message)
@@ -370,7 +374,7 @@ for (const point of [
       const result = await callTool(model, held, 'publish while renderer is paused', paTools.publish, pending.args)
       committed = { call: result.call, ...toolJson(result.request, result.call, publicationShape) }
       held = result.request
-      expect(publicIds(work.workRef)).toEqual([committed.messageId])
+      expect(publicIds(work.workRef)).toEqual([committed.message_id])
     }
     evidence.before = {
       point,
@@ -403,9 +407,9 @@ for (const point of [
           ? await receiptResult(model, report.name, message, resumed)
           : { ...pending, request: resumed }
       }
-      if (committed && resumed) expect(await publish(page, model, pending)).toBe(committed.messageId)
+      if (committed && resumed) expect(await publish(page, model, pending)).toBe(committed.message_id)
     }
-    const expected = committed?.messageId ?? (await publish(page, model, pending))
+    const expected = committed?.message_id ?? (await publish(page, model, pending))
     await settled()
     await checkResult(page, work.workRef, 1, expected, message, report)
     expect(revisions(work.workRef)).toEqual([original])

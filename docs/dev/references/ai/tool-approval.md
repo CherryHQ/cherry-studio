@@ -313,20 +313,23 @@ requires approval.
 
 ## Personal Assistant approvals
 
-The Pi Durable coordinator can assign, resume and transfer work within
-its existing grants. A verified `dispatch_work` or `coordinate_project`
-call needs no separate confirmation for routing. Main binds the native
+New global and project coordinators default to `auto`. Existing saved
+settings and worker permission modes stay unchanged. The Pi Durable
+coordinator can assign, resume and transfer work within the current scope.
+A verified `dispatch_work` or `coordinate_project` call needs no separate
+confirmation for routing. Main binds the native
 call to its request, target, revision, policy and selected files. An
 invalid destination or attachment returns a tool error without opening
-an approval card. Creating an isolated Git checkout still follows the
-configured approval policy. Its preview includes the destination,
+an approval card. Creating an isolated Git worktree still requires a
+separate approval in `auto`. Its preview includes the destination,
 instructions and selected files. A batch cannot request a new checkout.
-Main verifies each target when its item is admitted. Relinking a session
-invalidates its previous reference, including within a pending batch.
+Main verifies each target when its item is admitted, including after an
+earlier item in the batch has started. An ordinary session ID identifies a
+candidate. Main determines current access from the input and the target.
 
 The coordinator uses Cherry Assistant's built-in tool policies. For a current upload,
 `read_file` and `save_attachment` check the live attachment grant. The handle grants
-no directory access. Saving to the workspace follows the normal write approval policy.
+no directory access. In `auto` mode, saving an attachment still requires approval.
 
 For a mounted Cherry tool that requires approval, the coordinator shows the call
 and its inputs. Creating an Agent or Assistant or updating another Agent also
@@ -339,13 +342,13 @@ the original PA conversation shows the agent, work title and operation.
 This also covers foreground subagent calls within the live worker turn.
 Work started in a project returns there. Work started globally returns
 to the global PA even when a project coordinator assigned the worker.
-Neither coordinator has to be running. A linked conversation's ordinary
-chat cannot answer the request.
+Neither coordinator has to be running. The ordinary conversation receiving the
+work cannot answer the approval request.
 
 The worker remains headless. Main uses the same pending approval ID and
 the original tool call for both approval and denial. It verifies the
-current turn, delivery, grant and project chain again before accepting
-the decision. Stopping the turn, revoking the link or pausing the project
+current turn, delivery, target access and project chain again before accepting
+the decision. Stopping the turn, cancelling the work or pausing the project
 withdraws affected requests. A second click cannot repeat the action.
 The PA route handles tool decisions only. Unsupported shell previews
 and agent configuration changes that require a separate review cannot
@@ -359,13 +362,13 @@ The status query still verifies the current input and plan owner.
 
 An exact replay of previously accepted work reads its receipt without
 asking again. Main checks the original sender, input, item, argument
-fingerprint and current grant before returning it. A changed request
+fingerprint and current access before returning it. A changed request
 cannot reuse the receipt.
 
 A verified project assignment lets the fixed project root use
 `dispatch_work` for its default executor in that workspace. Main verifies
 the active input, assignment, project revision and selected file grants at
-the point of use. This assignment cannot select a custom executor, linked
+the point of use. This assignment cannot select a custom executor, ordinary
 conversation, separate checkout or different project. Ordinary background
 turns, child threads and calls from Code Mode have no such delegation authority.
 The project's `reply` tool can return a result only to its verified

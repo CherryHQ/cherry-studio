@@ -54,8 +54,6 @@ import { closeCancelledAssignment, listParentAssignments } from './coordinatorRe
 import {
   assertCoordinatorTurn,
   assertScheduledDispatchTx,
-  coordinatorInputRef,
-  coordinatorRef,
   readScheduledCoordinateTx,
   type TrustedTurn
 } from './paAccess'
@@ -157,8 +155,11 @@ function scopedInput(tx: DbOrTx, origin: TrustedTurn, input: WorkInput): WorkInp
       (input.workRef && works.currentTx(tx, input.workRef)?.parentDeliveryId !== parent.deliveryId))
   )
     conflict()
+  if (input.workRef && !parent) {
+    const prior = works.currentTx(tx, input.workRef)
+    if (!prior || prior.parentDeliveryId || !works.isPublicTx(tx, prior)) conflict()
+  }
   if (!scope) return input
-  if (input.workRef && !parent && works.currentTx(tx, input.workRef)?.parentDeliveryId) conflict()
   if (input.workspace_id && input.workspace_id !== scope) conflict()
   return { ...input, workspace_id: scope }
 }
@@ -226,14 +227,14 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
     : undefined
   if (
     input.transfer &&
-    (!target?.grantId ||
+    (target?.purpose !== 'ordinary' ||
       prior?.workspaceId !== target.workspaceId ||
       prior.sessionId === sessionId ||
       readAssignmentTx(tx, prior.deliveryId))
   )
     conflict()
   if (
-    (!prior && sessionId && !target?.grantId) ||
+    (!prior && sessionId && target?.purpose !== 'ordinary') ||
     (prior && input.target_session_id && sessionId !== input.target_session_id)
   )
     conflict()
@@ -269,11 +270,11 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
         : prior
           ? 'revise'
           : target
-            ? 'linked-conversation'
+            ? 'ordinary-conversation'
             : 'create',
     scope:
       target?.purpose === 'ordinary'
-        ? 'linked'
+        ? 'ordinary'
         : workspace || environment || (session && session.workspace.type !== 'system')
           ? 'workspace'
           : 'private',
@@ -305,7 +306,7 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
       input,
       prior?.deliveryId,
       target?.sessionId,
-      target?.grantId,
+      target?.workspaceId,
       target?.anchorId,
       agent?.id,
       workspace?.id,
@@ -332,9 +333,10 @@ export async function dispatchWork(
   const accepted = existing(db.getDb())
   if (accepted) return receipt(accepted)
   if (input.workRef) currentWork(db.getDb(), origin.sessionId, input.workRef, input.expectedRevision)
-  const linked = input.target_session_id
-    ? works.linkedTx(db.getDb(), origin.sessionId, input.target_session_id)
-    : undefined
+  const selectionIdentity =
+    input.target_session_id && (!input.workRef || input.transfer)
+      ? ordinaryTarget(db.getDb(), origin, input.target_session_id, input.workspace_id)
+      : undefined
   const materials = await prepareMaterials(origin, selection)
   signal?.throwIfAborted()
   const defaults =
@@ -428,7 +430,14 @@ export async function dispatchWork(
       )
         conflict()
       if (
-        (existingId && (!previous || input.transfer) && (!target.grantId || linked?.grantId !== target.grantId)) ||
+        (existingId &&
+          (!previous || input.transfer) &&
+          (target.purpose !== 'ordinary' ||
+            !selectionIdentity ||
+            selectionIdentity.agentId !== target.agentId ||
+            selectionIdentity.workspaceId !== target.workspaceId ||
+            selectionIdentity.environmentId !== target.environmentId ||
+            selectionIdentity.anchorId !== target.anchorId)) ||
         (input.target_session_id && input.target_session_id !== sessionId) ||
         (input.target_agent_id && input.target_agent_id !== target.agentId) ||
         (input.workspace_id && target.workspaceId !== input.workspace_id) ||
@@ -443,6 +452,7 @@ export async function dispatchWork(
       const checkoutIdentity = target.environmentId
         ? agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, target.environmentId, target.workspaceId)
         : undefined
+      if (selectionIdentity && selectionIdentity.checkoutIdentity !== checkoutIdentity) conflict()
       if (prior && !input.transfer && prior.envelope.checkoutIdentity !== checkoutIdentity) conflict()
       const anchor = input.transfer ? target.anchorId : (prior?.replyId ?? previous?.deliveryId ?? target.anchorId)
       const request = messages.acceptCoordinatorDeliveryTx(tx, {
@@ -468,7 +478,6 @@ export async function dispatchWork(
         agentId: target.agentId,
         workspaceId: target.workspaceId,
         environmentId: target.environmentId,
-        grantId: target.grantId,
         parentDeliveryId: parent?.deliveryId,
         jointItems: input.group?.items
       })
@@ -516,7 +525,13 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
   let stopChildren = false
   await application.get('AiStreamManager').withDispatchLock(buildAgentSessionTopicId(sessionId), async () => {
     assertAvailable(origin)
-    if (work.parentDeliveryId !== (projectHandoffTx(db, origin)?.deliveryId ?? null)) conflict()
+    const scope = selectedProjectTx(db, origin)
+    if (
+      (scope && work.workspaceId !== scope) ||
+      work.parentDeliveryId !== (projectHandoffTx(db, origin)?.deliveryId ?? null) ||
+      (!work.parentDeliveryId && !works.isPublicTx(db, work))
+    )
+      conflict()
     assertSelectedWork(db, origin, work.workRef, work.revision)
     works.verifyTx(db, work, origin.sessionId, sessionId)
     const request = messages.getSessionMessage(sessionId, deliveryId)
@@ -565,19 +580,67 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
   }
 }
 
-function resolve<T>(entries: Map<string, T>, ref?: string) {
-  if (ref === undefined) return undefined
-  const entry = entries.get(ref)
-  if (entry === undefined) throw DataApiErrorFactory.notFound('Current work reference')
-  return entry
+function ordinaryTarget(tx: DbOrTx, origin: TrustedTurn, sessionId: string, scope?: string) {
+  const target = works.resolveTargetTx(tx, origin.sessionId, sessionId)
+  if (
+    target.purpose !== 'ordinary' ||
+    (scope && target.workspaceId !== scope) ||
+    !runtimeDriverRegistry.getAgentSessionDriver(target.agentType) ||
+    application.getExisting('AgentLifecycleService')?.isAssignmentTargetLocked(sessionId)
+  )
+    throw DataApiErrorFactory.notFound('Session')
+  assertProjectWorkAllowedTx(tx, target.workspaceId)
+  const checkoutIdentity = target.environmentId
+    ? agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, target.environmentId, target.workspaceId)
+    : undefined
+  return { ...target, checkoutIdentity }
 }
 
-/** References expire with this input and revision. They only select an entry, never authorize a write. */
-export function listWorkTargets(origin: TrustedTurn) {
+function recentTargets(tx: DbOrTx, origin: TrustedTurn, scope?: string) {
+  const limit = 20
+  const available: { session_id: string; name: string; agent_id: string; workspace_id: string }[] = []
+  // Runtime and checkout availability can only be checked after the SQL eligibility filter.
+  for (let offset = 0; available.length < limit; offset += limit) {
+    const page = works.recentSessionIdsTx(tx, scope, limit, offset)
+    for (const { id } of page) {
+      try {
+        const target = ordinaryTarget(tx, origin, id, scope)
+        available.push({
+          session_id: id,
+          name: target.name,
+          agent_id: target.agentId,
+          workspace_id: target.workspaceId
+        })
+        if (available.length === limit) break
+      } catch (error) {
+        if (!isDataApiError(error)) throw error
+      }
+    }
+    if (page.length < limit) break
+  }
+  return available
+}
+
+function choice(ids: Set<string>, id?: string) {
+  if (id !== undefined && !ids.has(id)) throw DataApiErrorFactory.notFound('Work target')
+  return id
+}
+
+function workIdentity(work: AssistantWorkRow) {
+  return {
+    work_id: work.workRef,
+    revision: work.revision,
+    session_id: work.sessionId,
+    delivery_id: work.deliveryId,
+    created_at: work.createdAt
+  }
+}
+
+/** IDs locate objects. Only the current source, binding and persisted work authorize their use. */
+export function listWorkTargets(origin: TrustedTurn, workId?: string) {
   assertCoordinatorTurn(origin)
-  const key = (type: string, ...parts: unknown[]) => coordinatorRef(type, origin.sessionId, origin.sourceRef, ...parts)
   const current = new Map<string, AssistantWorkRow>()
-  const files = new Map<string, { deliveryId: string; fileEntryId: string }>()
+  const files = new Map<string, Set<string>>()
   const db = application.get('DbService').getDb()
   const scheduled = origin.scheduledRun ? readScheduledCoordinateTx(db, origin) : undefined
   const scope = scheduled ? scheduled.dispatchWorkspaceId : selectedProjectTx(db, origin)
@@ -586,58 +649,64 @@ export function listWorkTargets(origin: TrustedTurn) {
   const asProject = binding?.workspaceId !== undefined
   const projectTurn = asProject ? pa.projectTurnTx(db, origin.sessionId, origin.sourceRef, origin.turnRef) : undefined
   const projectUser = binding && asProject && pa.isProjectUserInputTx(db, binding, origin.sourceRef)
+  const interactive =
+    !scheduled && (asProject ? projectUser : pa.isCoordinatorUserInput(origin.sessionId, origin.sourceRef, db))
   const privateSource = scheduled
     ? { sourceId: origin.sourceRef }
     : projectTurn && !works.isPublicTx(db, projectTurn.parent)
       ? { sourceId: projectTurn.parent.sourceId, parentDeliveryId: projectTurn.parent.deliveryId }
       : undefined
-  const work = works.listCurrent(origin.sessionId, db, scope, privateSource).flatMap(({ work, status, delivery }) => {
-    if (asProject && !scheduled && work.parentDeliveryId !== (projectTurn?.parent.deliveryId ?? null)) return []
-    const assignment = readAssignmentTx(db, work.deliveryId)
-    let card: ReturnType<typeof publications.work> | undefined
-    try {
-      if (!privateSource && (assignment || status !== 'accepted')) {
-        card = publications.work(work.workRef, scope)
-        if (card.revision !== work.revision || card.blocker === 'unavailable') return []
-      } else {
-        works.verifyTx(db, work, origin.sessionId, work.sessionId)
+  const work = works
+    .listCurrent(origin.sessionId, db, scope, privateSource, workId)
+    .flatMap(({ work, status, delivery }) => {
+      if (asProject && !scheduled && work.parentDeliveryId !== (projectTurn?.parent.deliveryId ?? null)) return []
+      const assignment = readAssignmentTx(db, work.deliveryId)
+      let card: ReturnType<typeof publications.work> | undefined
+      try {
+        if (!privateSource) {
+          card = publications.work(work.workRef, scope)
+          if (card.revision !== work.revision || card.blocker === 'unavailable') return []
+        } else {
+          works.verifyTx(db, work, origin.sessionId, work.sessionId)
+        }
+      } catch (error) {
+        if (isDataApiError(error)) return []
+        throw error
       }
-    } catch (error) {
-      if (isDataApiError(error)) return []
-      throw error
-    }
-    const ref = key('w', work.workRef, work.revision)
-    const joint = readJointWorkTx(db, work.deliveryId)
-    current.set(ref, work)
-    const results = card?.artifacts.map(({ fileEntryId, name }) => {
-      const ref = key('r', work.workRef, work.revision, fileEntryId)
-      files.set(ref, { deliveryId: work.deliveryId, fileEntryId })
-      return { ref, name }
+      const joint = readJointWorkTx(db, work.deliveryId)
+      current.set(work.workRef, work)
+      const results = card?.artifacts.map(({ fileEntryId, name }) => ({
+        delivery_id: work.deliveryId,
+        file_entry_id: fileEntryId,
+        name
+      }))
+      if (results?.length) files.set(work.deliveryId, new Set(results.map((file) => file.file_entry_id)))
+      const receipt = workId ? publications.workReceiptTx(db, work) : undefined
+      const assignmentStatus = assignment?.outcome ? 'consumed' : status === 'accepted' ? 'accepted' : 'delivering'
+      const blocked = card?.status === 'blocked'
+      const outcome = assignment ? assignment.outcome : card?.status === 'cancelled' ? 'interrupted' : delivery?.outcome
+      return [
+        {
+          ...workIdentity(work),
+          ...(receipt && {
+            receipt: { message_id: receipt.messageId, outcome: receipt.outcome, message: receipt.message }
+          }),
+          title: card?.title ?? (scope ? projectWorkTitleTx(db, work) : work.title),
+          status: blocked ? 'blocked' : assignment ? assignmentStatus : status,
+          outcome: blocked && (!assignment || outcome === 'success') ? null : outcome,
+          ...(card?.blocker && { blocker: card.blocker }),
+          ...(assignment && { project_assignment: true }),
+          ...(joint && { joint: { ready: joint.ready, missing: joint.missing } }),
+          ...(results?.length ? { results } : {})
+        }
+      ]
     })
-    const assignmentStatus = assignment?.outcome ? 'consumed' : status === 'accepted' ? 'accepted' : 'delivering'
-    const blocked = card?.status === 'blocked'
-    const outcome = assignment ? assignment.outcome : card?.status === 'cancelled' ? 'interrupted' : delivery?.outcome
-    return [
-      {
-        ref,
-        title: card?.title ?? (scope ? projectWorkTitleTx(db, work) : work.title),
-        status: blocked ? 'blocked' : assignment ? assignmentStatus : status,
-        outcome: blocked && (!assignment || outcome === 'success') ? null : outcome,
-        ...(card?.blocker && { blocker: card.blocker }),
-        ...(assignment && { projectAssignment: true }),
-        ...(joint && { joint: { ready: joint.ready, missing: joint.missing } }),
-        ...(results?.length ? { results } : {})
-      }
-    ]
-  })
-  const agents = new Map<string, string>()
-  const linked = new Map<string, string>()
-  const workspace = new Map<string, string>()
-  const env = new Map<string, string>()
-  function choice(map: Map<string, string>, kind: string, row: { id: string; name: string }, version?: string) {
-    const ref = key(kind, row.id, version)
-    map.set(ref, row.id)
-    return { ref, name: row.name }
+  const agents = new Set<string>()
+  const workspace = new Set<string>()
+  const env = new Set<string>()
+  function register(ids: Set<string>, id: string) {
+    ids.add(id)
+    return id
   }
   const locations = scheduled
     ? { workspaces: project ? [{ id: project.workspaceId, name: project.name }] : [], environments: [] }
@@ -648,11 +717,11 @@ export function listWorkTargets(origin: TrustedTurn) {
   const global = !privateSource && asProject && scope ? pa.getGlobalBindingTx(db, 'empty') : undefined
   const previousWork =
     global && scope
-      ? works.listCurrent(global.mainSessionId, db, scope).flatMap(({ work }) => {
+      ? works.listCurrent(global.mainSessionId, db, scope, undefined, workId).flatMap(({ work }) => {
           if (readAssignmentTx(db, work.deliveryId)) return []
           try {
             const card = publications.work(work.workRef, scope)
-            return [{ title: card.title, status: card.status }]
+            return [{ ...workIdentity(work), title: card.title, status: card.status }]
           } catch (error) {
             if (isDataApiError(error)) return []
             throw error
@@ -662,7 +731,7 @@ export function listWorkTargets(origin: TrustedTurn) {
   const visible = {
     ...(project && {
       project: {
-        ref: key('p', scope, undefined),
+        workspace_id: project.workspaceId,
         name: project.name,
         revision: project.revision,
         state: project.state,
@@ -678,69 +747,69 @@ export function listWorkTargets(origin: TrustedTurn) {
             pa.readProjectHandoffTx(db, origin.sessionId, origin.sourceRef)?.deliveryId ?? origin.sourceRef
           ).data.parts
         ),
-    requests: (privateSource ? [origin.sourceRef] : (origin.sourceRefs ?? [origin.sourceRef])).map((id) =>
-      coordinatorInputRef(origin.sessionId, id)
-    ),
+    requests: privateSource ? [origin.sourceRef] : (origin.sourceRefs ?? [origin.sourceRef]),
     work,
-    agents:
-      scheduled || (asProject && !projectUser)
-        ? []
-        : agentService
-            .listAgents()
-            .agents.filter(
-              (a) =>
-                runtimeDriverRegistry.getAgentSessionDriver(a.type) && (a.type !== 'local' || a.localRuntime?.enabled)
-            )
-            .map((a) => choice(agents, 'a', a)),
-    sessions:
-      scheduled || (asProject && !projectUser)
-        ? []
-        : works
-            .listLinked(origin.sessionId)
-            .filter((s) => !scope || s.workspaceId === scope)
-            .map((s) => choice(linked, 's', s, s.grantId)),
+    agents: interactive
+      ? agentService
+          .listAgents()
+          .agents.filter(
+            (a) =>
+              runtimeDriverRegistry.getAgentSessionDriver(a.type) && (a.type !== 'local' || a.localRuntime?.enabled)
+          )
+          .map((a) => ({ agent_id: register(agents, a.id), name: a.name }))
+      : [],
+    sessions: interactive && workId === undefined ? recentTargets(db, origin, scope) : [],
     workspaces: locations.workspaces
       .filter((w) => !scope || w.id === scope)
       .map((w) => ({
-        ...choice(workspace, 'p', w),
+        workspace_id: register(workspace, w.id),
+        name: w.name,
         ...(projects.has(w.id) && { project: projects.get(w.id)!.state }),
-        environments:
-          scheduled || (asProject && !projectUser)
-            ? []
-            : locations.environments.filter((e) => e.workspaceId === w.id).map((e) => choice(env, 'e', e))
+        environments: interactive
+          ? locations.environments
+              .filter((e) => e.workspaceId === w.id)
+              .map((e) => ({ environment_id: register(env, e.id), name: e.name }))
+          : []
       }))
   }
+  if (workId !== undefined && !work.length && !previousWork?.length) throw DataApiErrorFactory.notFound('Work')
   return {
     visible,
-    work: (ref?: string, item?: number) => {
-      if (!privateSource && ref && item && !current.has(ref)) {
-        const replay = works.findIntentTx(db, origin.sessionId, origin.sourceRef, item)
-        if (replay && replay.revision > 1 && key('w', replay.workRef, replay.revision - 1) === ref)
-          return { ...replay, revision: replay.revision - 1 }
+    work: (id?: string, item?: number, expectedRevision?: number) => {
+      if (id === undefined) return
+      const selected = current.get(id)
+      if (!selected) throw DataApiErrorFactory.notFound('Work')
+      if (expectedRevision !== undefined && selected.revision !== expectedRevision) {
+        const replay = item && works.findIntentTx(db, origin.sessionId, origin.sourceRef, item)
+        if (
+          !replay ||
+          replay.workRef !== id ||
+          replay.revision !== expectedRevision + 1 ||
+          replay.parentDeliveryId !== selected.parentDeliveryId
+        )
+          conflict()
+        // Dispatch checks the exact fingerprint and original holder before returning the accepted receipt.
+        return replay
       }
-      return resolve(current, ref)
+      return selected
     },
-    file: (ref: string, work: AssistantWorkRow) => {
-      const file = files.get(ref)
-      if (!file) throw DataApiErrorFactory.notFound('Work file')
-      if (file.deliveryId !== work.deliveryId) {
+    file: ({ delivery_id, file_entry_id }: { delivery_id: string; file_entry_id: string }, work: AssistantWorkRow) => {
+      if (!files.get(delivery_id)?.has(file_entry_id)) throw DataApiErrorFactory.notFound('Work file')
+      if (delivery_id !== work.deliveryId) {
         const joint = readJointWorkTx(db, work.deliveryId)
-        if (!joint?.ready || !joint.members.some((member) => member.deliveryId === file.deliveryId))
+        if (!joint?.ready || !joint.members.some((member) => member.deliveryId === delivery_id))
           throw DataApiErrorFactory.notFound('Work file')
       }
-      return file.fileEntryId
+      return file_entry_id
     },
-    agent: (ref?: string) => resolve(agents, ref),
-    session: (ref?: string) => {
-      const id = resolve(linked, ref)
-      if (!id) return
-      // A later item may run after the user unlinked and relinked the same session.
-      const grant = works.linkedTx(db, origin.sessionId, id)
-      if (!grant || key('s', id, grant.grantId) !== ref) throw DataApiErrorFactory.notFound('Current work reference')
-      return id
+    agent: (id?: string) => choice(agents, id),
+    session: (id?: string) => {
+      if (id === undefined) return
+      if (!interactive) throw DataApiErrorFactory.notFound('Session')
+      assertCoordinatorTurn(origin, { interactiveOnly: true })
+      return ordinaryTarget(db, origin, id, selectedProjectTx(db, origin)).sessionId
     },
-    workspace: (ref?: string) => resolve(workspace, ref),
-    environment: (ref?: string) => resolve(env, ref),
-    referenceFor: (workRef: string) => Array.from(current).find(([, row]) => row.workRef === workRef)?.[0]
+    workspace: (id?: string) => choice(workspace, id),
+    environment: (id?: string) => choice(env, id)
   }
 }

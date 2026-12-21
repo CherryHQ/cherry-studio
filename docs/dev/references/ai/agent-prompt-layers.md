@@ -50,30 +50,27 @@ tools Pi registers. A new event can add a reminder. It leaves the declared
 tools and their order alone. Main checks the current input and authority
 again when a tool runs.
 
-Each real user input gets a short request reference in a separate reminder.
-When several inputs share a model turn, the coordinator selects the intended
-request for each work item and each public response. Selecting a card adds
-its current assignment reference and revision to that reminder. When a
-project is selected, Main also records that project's per-input reference
-and original revision. The current instructions are available through
-`list_work`. Editing them leaves the existing reminders and the fixed
-role instructions intact. References carry no permission. If a submitted request reaches the end of a turn with
-no public answer or work card, the host can request one correction. The
-continuation names only the outstanding references and leaves the prefix
-unchanged.
+Each user message has an `input_id`. A card selection adds the stable
+`work_id` and its observed `revision`. A project selection adds the
+`workspace_id` and project revision recorded with that input. Editing
+project instructions leaves earlier reminders intact. Use `list_work` to
+read the current instructions. When several inputs share a turn, the
+coordinator identifies the source of each action by `input_id`. If a
+request ends without a public answer or work card, the host can request
+one correction naming only the outstanding input IDs.
 
-A project start and a progress report each add a pending reference. A
-project at a decision point can use `list_work` to see the scoped titles and
-statuses of earlier direct work. This lookup leaves the global transcript
-in its own conversation. A final project report carries the outcome committed
-by the current project owner, even if the start turn has already ended.
+Project starts and reviews identify the original assignment by
+`assignment_id`. Progress produces a pending update. A child result can
+carry both the parent assignment and the child's separate `delivery_id`.
+The coordinator uses the assignment ID to report back across turns.
+A final project report carries the outcome committed by the project owner.
 
-The original work receipt stays in native history. Its input ID locates the
-receipt even when two messages have identical text. For each model request,
-Main verifies the receipt and adds the same work reference used by `list_work` and its status
-to a separate text block after the original input. The system prompt and tool
-order stay unchanged. Reopening a conversation can reconstruct that placement
-as long as the original input is still in context and authorized.
+The original receipt stays in native history. Main verifies it before
+adding a separate reminder after the input. A result identifies its
+input, delivery and status, plus the work ID and revision when available.
+The IDs match the [work tools](./agent-session-runtime.md#personal-assistant-work-requests)
+and confer no authority. Reopening can reconstruct the reminder while
+the original input remains in context and authorized.
 
 The reminder is local to the root request. Inherited child requests and
 compaction retain the original text without the reminder or its private key.

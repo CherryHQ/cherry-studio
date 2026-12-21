@@ -334,7 +334,7 @@ describe('scheduled coordinator work delivery', () => {
     const head = getAgentSessionHead(db, sessionId)
     const first = await dispatchWork(origin, { message: 'Prepare the report.', item: 1 })
     const second = await dispatchWork(origin, { message: 'Verify risks.', item: 2 })
-    expect(listWorkTargets(origin).referenceFor(first.workRef)).toEqual(expect.any(String))
+    expect(listWorkTargets(origin).work(first.workRef)).toMatchObject(first)
     const saved = () => agentTaskRunService.getManagedRunTx(db, runId)!
     const due = () => eligibleScheduledRunTx(db, sessionId)
     expect(completeCoordinator(sessionId, origin.turnRef, 'Dispatched')).toBe(true)
@@ -589,8 +589,8 @@ describe('scheduled coordinator work delivery', () => {
     const shape = { message: 'Verify risks.' }
     await expect(readPiApprovalFacts(ctx, 'dispatch_work', shape)).resolves.toMatchObject({ allowUnattended: true })
     for (const args of [
-      { ...shape, work: 'old' },
-      { ...shape, session: 'linked' },
+      { ...shape, work_id: 'old', expected_revision: 1 },
+      { ...shape, session_id: 'ordinary' },
       { ...shape, new_worktree: true }
     ]) {
       await expect(readPiApprovalFacts(ctx, 'dispatch_work', args)).resolves.toMatchObject({ delegation: 'unattended' })

@@ -169,7 +169,7 @@ it('identifies same-instruction plans by the owning project and updates only the
   expect(within(bravo!).getByText('Active')).toBeVisible()
 })
 
-it('rechecks a linked target when reopening plans immediately after unlinking', async () => {
+it('rechecks target availability when reopening plans', async () => {
   const pa = setup()
   const dialog = await pa.open()
   expect(await within(dialog).findByRole('button', { name: 'Run now' })).toBeEnabled()

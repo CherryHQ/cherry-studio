@@ -26,7 +26,8 @@ import {
 import {
   callTool,
   inspectRequest,
-  modelReference,
+  modelInputId,
+  modelWorkVersion,
   paTools,
   type PersonalAssistantModel,
   publicationShape,
@@ -202,12 +203,12 @@ async function sendFrom(view: Locator, text: string, turn: 'current' | 'next' = 
 async function answerProject(page: Page, model: PersonalAssistantModel, prompt: string, answer: string) {
   await sendFrom(projectsView(page), prompt)
   const current = await model.user('read a direct project user message', prompt)
-  const request = modelReference(inspectRequest(current).currentUserText, 'request')
+  const request = modelInputId(inspectRequest(current).currentUserText)
   const sent = await callTool(model, current, 'publish in the fixed project conversation', paTools.publish, {
-    request,
+    input_id: request,
     message: answer
   })
-  const { messageId } = toolJson(sent.request, sent.call, publicationShape)
+  const { message_id: messageId } = toolJson(sent.request, sent.call, publicationShape)
   model.answer(sent.request, 'complete the fixed project turn', privateText)
   await expect(timeline(projectsView(page)).getByText(answer, { exact: true })).toBeVisible()
   return messageId
@@ -493,7 +494,7 @@ test('recovers the queued follow-up in its project while the global assistant is
     const inspected = inspectRequest(current)
     if (index === 0) expect(inspected.containsText(steps[1].prompt)).toBe(false)
     const sent = await callTool(model, current, 'answer the recovered project input', paTools.publish, {
-      request: modelReference(inspected.currentUserText, 'request'),
+      input_id: modelInputId(inspected.currentUserText),
       message: answer
     })
     toolJson(sent.request, sent.call, publicationShape)
@@ -556,17 +557,21 @@ async function dispatchWork(view: Locator, model: PersonalAssistantModel, prompt
   await sendFrom(view, prompt)
   const turn = await model.user('receive the work input', prompt)
   const current = inspectRequest(turn).currentUserText
-  const request = modelReference(current, 'request')
-  const list = await callTool(model, turn, 'read work in this project conversation', paTools.list, { request })
-  const { work } = toolJson(list.request, list.call, workListShape)
-  const selected = revise ? modelReference(current, 'assignment') : undefined
-  expect(work.map(({ ref }) => ref)).toEqual(selected ? [selected] : [])
-  model.call(list.request, 'dispatch in the fixed project', paTools.dispatch, {
-    request,
+  const request = modelInputId(current)
+  let next = turn
+  if (!revise) {
+    const list = await callTool(model, turn, 'read work in this project conversation', paTools.list, {
+      input_id: request
+    })
+    expect(toolJson(list.request, list.call, workListShape).work).toEqual([])
+    next = list.request
+  }
+  model.call(next, 'dispatch in the fixed project', paTools.dispatch, {
+    input_id: request,
     title,
     message: prompt,
     item: 1,
-    ...(selected && { work: selected })
+    ...(revise && modelWorkVersion(current, 'work'))
   })
   const worker = await workerRequest(model, prompt)
   const card = timeline(view).getByRole('article', { name: title, exact: true })
@@ -586,7 +591,7 @@ async function publishResult(view: Locator, model: PersonalAssistantModel, resul
     paTools.publish,
     receipt.args
   )
-  const { messageId } = toolJson(published.request, published.call, publicationShape)
+  const { message_id: messageId } = toolJson(published.request, published.call, publicationShape)
   model.answer(published.request, 'complete the work receipt', privateText)
   await expect(timeline(view).getByText(message, { exact: true })).toHaveCount(1)
   return messageId
@@ -609,14 +614,14 @@ async function createProjectReminder(
   const prompt = `Create a reminder for tomorrow in the selected project. ${instruction}`
   await send(page, prompt)
   const turn = await model.user('receive a future project reminder request', prompt)
-  const request = modelReference(inspectRequest(turn).currentUserText, 'request')
+  const request = modelInputId(inspectRequest(turn).currentUserText)
   const plan = await callTool(
     model,
     turn,
     'save a scoped plan alongside the work',
     'mcp__cherry_tools__create_schedule_plan',
     {
-      request,
+      input_id: request,
       owner: 'project',
       execution: 'remind',
       instruction,
@@ -628,7 +633,7 @@ async function createProjectReminder(
   )
   expect(toolJson(plan.request, plan.call, z.object({ instruction: z.string() })).instruction).toBe(instruction)
   const result = await callTool(model, plan.request, 'confirm that the project reminder was saved', paTools.publish, {
-    request,
+    input_id: request,
     message: planReply
   })
   toolJson(result.request, result.call, publicationShape)
@@ -840,7 +845,7 @@ async function checkReminderAwareness(
     await sendFrom(projectsView(page), query)
     const turn = await model.user('check direct project plan awareness', query)
     const info = inspectRequest(turn)
-    const request = modelReference(info.currentUserText, 'request')
+    const request = modelInputId(info.currentUserText)
     const isOwner = scope.workspaceId === project.workspaceId
     expect(info.currentUserText.includes('<scheduled-run ')).toBe(expectReminder)
     if (expectReminder) {
@@ -850,12 +855,27 @@ async function checkReminderAwareness(
       expect(rows()[0].owned).toBeNull()
     }
     const status = await callTool(model, turn, 'read direct project status', 'schedule_run_status', {})
-    const facts = toolJson(status.request, status.call, z.array(z.object({ ref: z.string(), status: z.string() })))
+    const facts = toolJson(
+      status.request,
+      status.call,
+      z.array(
+        z.object({
+          plan_id: z.string(),
+          run_id: z.string(),
+          plan_revision: z.int().positive(),
+          scheduled_at: z.number(),
+          status: z.string()
+        })
+      )
+    )
     expect(facts).toHaveLength(isOwner ? 1 : 0)
-    if (isOwner) expect(facts[0].status).toBe('completed')
+    if (isOwner) {
+      expect(facts[0]).toMatchObject({ status: 'completed', plan_id: plan.id })
+      if (expectReminder) expect(info.currentUserText).toContain(`run_id="${facts[0].run_id}"`)
+    }
     const answer = 'Checked ' + query
     const sent = await callTool(model, status.request, 'reply only in the asking project', paTools.publish, {
-      request,
+      input_id: request,
       message: answer
     })
     toolJson(sent.request, sent.call, publicationShape)

@@ -683,6 +683,65 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     )
   })
 
+  describe('coordinator delegation in Auto', () => {
+    const dispatch = 'mcp__cherry_tools__dispatch_work'
+    const coordinate = 'mcp__cherry_tools__coordinate_project'
+    const delegationTools = new Set([dispatch, coordinate])
+
+    it('allows ordinary dispatch and asks separately for a new Git worktree', async () => {
+      const { context, handler, emitted } = buildGate({
+        builtinRole: 'personal-assistant',
+        delegationTools,
+        getPermissionMode: () => 'auto'
+      })
+      const work = { item: 1, title: 'Report', message: 'Prepare the report.' }
+      await expect(handler(toolEvent(dispatch, work), extCtx)).resolves.toBeUndefined()
+      await expect(
+        handler(toolEvent(coordinate, { workspace_id: 'project', acceptance: 'Report ready' }), extCtx)
+      ).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(0)
+
+      const checkout = { ...work, workspace_id: 'project', new_worktree: true }
+      await expect(readPiApprovalFacts(context, dispatch, checkout)).resolves.toMatchObject({ approvalRequired: true })
+      const pending = handler(toolEvent(dispatch, checkout), extCtx)
+      await flush()
+      expect(emitted).toHaveLength(1)
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: false })
+      await expect(pending).resolves.toMatchObject({ block: true })
+    })
+
+    it('keeps headless dispatch limited to the authorized managed target shape', async () => {
+      const { context, handler, emitted } = buildGate({
+        builtinRole: 'personal-assistant',
+        delegationTools,
+        getPermissionMode: () => 'auto',
+        getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' })
+      })
+      context.canDispatchScheduledWork = (name) => delegationTools.has(name)
+      const work = { item: 1, title: 'Report', message: 'Prepare the report.' }
+      await expect(handler(toolEvent(dispatch, work), extCtx)).resolves.toBeUndefined()
+      await expect(
+        handler(toolEvent(coordinate, { workspace_id: 'project', acceptance: 'Report ready' }), extCtx)
+      ).resolves.toBeUndefined()
+      const invalidTargets: Record<string, JsonValue>[] = [
+        { agent_id: 'agent' },
+        { session_id: 'session' },
+        { environment_id: 'environment' },
+        { work_id: 'work', expected_revision: 1 },
+        { new_worktree: true }
+      ]
+      for (const target of invalidTargets) {
+        await expect(handler(toolEvent(dispatch, { ...work, ...target }), extCtx)).resolves.toMatchObject({
+          block: true
+        })
+      }
+      await expect(
+        handler(toolEvent(dispatch, { items: [work, { ...work, item: 2, session_id: 'session' }] }), extCtx)
+      ).resolves.toMatchObject({ block: true })
+      expect(emitted).toHaveLength(0)
+    })
+  })
+
   it('fails closed immediately when an approval-required tool has no responder', async () => {
     const { handler, emitted } = buildGate({
       getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' })

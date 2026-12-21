@@ -67,22 +67,26 @@ export function toolJson<T>(request: MockChatRequest, expectedCall: string, sche
   return result.data
 }
 
-const shortRef = z.string().regex(/^[irw][A-Za-z0-9_-]{12}$/)
-const workRef = shortRef.refine((value) => value.startsWith('w'))
-const resultRef = shortRef.refine((value) => value.startsWith('r'))
+const workIdentity = z.object({
+  work_id: z.string().min(1),
+  revision: z.int().positive(),
+  session_id: z.string().min(1),
+  delivery_id: z.string().min(1)
+})
 export const workListShape = z.object({
   materials: z.array(z.string()),
   work: z.array(
-    z.object({
-      ref: workRef,
+    workIdentity.extend({
       title: z.string(),
       status: z.string(),
-      results: z.array(z.object({ ref: resultRef, name: z.string() })).optional()
+      results: z
+        .array(z.object({ delivery_id: z.string().min(1), file_entry_id: z.string().min(1), name: z.string() }))
+        .optional()
     })
   )
 })
-export const acceptedShape = z.object({ accepted: z.literal(true), work: workRef })
-export const publicationShape = z.object({ messageId: z.uuid() })
+export const acceptedShape = workIdentity.extend({ accepted: z.literal(true), item: z.int().positive() })
+export const publicationShape = z.object({ message_id: z.uuid() })
 
 export function inputMaterialLabel(materials: string[], filename: string): string {
   const matches = materials.flatMap((material) => {
@@ -94,17 +98,32 @@ export function inputMaterialLabel(materials: string[], filename: string): strin
 }
 
 export function completedArtifact(work: z.output<typeof workListShape>['work'], ref: string, filename: string) {
-  const entry = work.find((item) => item.ref === ref && item.status === 'consumed')
+  const entry = work.find((item) => item.work_id === ref && item.status === 'consumed')
   const artifact = entry?.results?.filter(({ name }) => name === filename)
   if (artifact?.length !== 1) throw new Error('Expected one result file for the receipted work reference')
-  return artifact[0].ref
+  const { delivery_id, file_entry_id } = artifact[0]
+  if (delivery_id !== entry?.delivery_id) throw new Error('The artifact belongs to another delivery')
+  return { delivery_id, file_entry_id }
 }
 
-export function modelReference(text: string, kind: 'request' | 'assignment' | 'result') {
-  const prefix = kind === 'request' ? 'i' : 'w'
-  const matches = [...text.matchAll(new RegExp(`<${kind} ref="(${prefix}[A-Za-z0-9_-]{12})"`, 'g'))]
-  if (matches.length !== 1) throw new Error(`Expected one current ${kind} reference`)
+export function modelInputId(text: string) {
+  const matches = [...text.matchAll(/<request input_id="([^"]+)" \/>/g)]
+  if (matches.length !== 1) throw new Error('Expected one input ID')
   return matches[0][1]
+}
+
+export function modelAssignmentId(text: string) {
+  const matches = [...text.matchAll(/<assignment [^>]*assignment_id="([^"]+)"/g)]
+  if (matches.length !== 1) throw new Error('Expected one assignment ID')
+  return matches[0][1]
+}
+
+export function modelWorkVersion(text: string, kind: 'work' | 'result') {
+  const matches = [...text.matchAll(/<(work|result) [^>]*work_id="([^"]+)" revision="(\d+)"/g)].filter(
+    ([, type]) => type === kind
+  )
+  if (matches.length !== 1) throw new Error(`Expected one ${kind} version`)
+  return { work_id: matches[0][2], expected_revision: Number(matches[0][3]) }
 }
 
 type Evidence =
@@ -235,7 +254,7 @@ export function workerRequest(model: PersonalAssistantModel, prompt: string) {
 }
 
 export const isCompletion = ({ latestRole, latestText }: ReturnType<typeof inspectRequest>) =>
-  latestRole === 'user' && /<result ref="w[A-Za-z0-9_-]{12}" status="completed"/.test(latestText)
+  latestRole === 'user' && /<result [^>]*delivery_id="[^"]+" status="completed"/.test(latestText)
 
 export async function receiptResult(
   model: PersonalAssistantModel,
@@ -244,12 +263,12 @@ export async function receiptResult(
   continuation?: MockChatRequest
 ) {
   const receipt = continuation ?? (await model.next('receive work completion', isCompletion))
-  const work = modelReference(inspectRequest(receipt).currentUserText, 'result')
+  const work = modelWorkVersion(inspectRequest(receipt).currentUserText, 'result')
   const list = await callTool(model, receipt, 'inspect receipted work', paTools.list, {})
   const listed = toolJson(list.request, list.call, workListShape)
   return {
     ...list,
-    args: { message, work, attachments: [completedArtifact(listed.work, work, filename)] }
+    args: { message, ...work, attachments: [completedArtifact(listed.work, work.work_id, filename)] }
   }
 }
 

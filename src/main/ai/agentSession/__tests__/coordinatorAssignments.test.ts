@@ -129,7 +129,7 @@ describe('project assignment admission', () => {
       coordinateProject(origin, reserve())
     ])
     expect(retry).toEqual(a)
-    expect(a.assignmentRef).not.toEqual(b.assignmentRef)
+    expect(a.workRef).not.toEqual(b.workRef)
     expect(a.deliveryId).not.toEqual(b.deliveryId)
     expect(host.kick).toHaveBeenCalledTimes(2)
     expect(dbh.db.select().from(assignments).all()).toHaveLength(2)
@@ -155,19 +155,27 @@ describe('project assignment admission', () => {
     const origin = host.next('separate', text)
     const tool = createCoordinatorTools().find((t) => t.name === 'coordinate_project')!
     const location = listWorkTargets(origin).visible.workspaces.find((row) => row.project === 'active')!
+    const { title, acceptance } = reserve()
     const args = {
       items: [
-        { ...reserve(), project: location.ref },
-        { ...reserve(2), title: 'Risks', project: location.ref }
+        { item: 1, title, acceptance, workspace_id: location.workspace_id },
+        { item: 2, acceptance, title: 'Risks', workspace_id: location.workspace_id }
       ]
     }
+    const invalid = { items: [args.items[0], { ...args.items[1], work_id: 'missing-revision' }] }
+    expect(await tool.execute(origin, invalid, new AbortController().signal)).toMatchObject({ isError: true })
+    expect(all()).toEqual([])
     const view = tool.describeApproval!(origin, args)
     const result = await tool.execute(origin, args, new AbortController().signal, view.identity)
-    expect(JSON.parse(result.output)).toMatchObject({
-      items: [
-        { item: 1, accepted: true },
-        { item: 2, accepted: true }
-      ]
+    expect(JSON.parse(result.output)).toEqual({
+      items: all().map((row) => ({
+        item: row.item,
+        accepted: true,
+        work_id: row.workRef,
+        session_id: row.sessionId,
+        revision: row.revision,
+        delivery_id: row.deliveryId
+      }))
     })
     expect(result.endTurn).toBe(true)
     expect(all().map((row) => row.jointItems)).toEqual([null, null])
@@ -180,14 +188,27 @@ describe('project assignment admission', () => {
     finish(draft)
     const origin = host.next('combined', 'Revise the report and deliver it together with the resume.')
     const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
-    const work = listWorkTargets(origin).referenceFor(draft.workRef)!
     const signal = new AbortController().signal
     const partial = await tool.execute(
       origin,
-      { work, group, item: 1, title: 'Report', message: 'Revise the report' },
+      {
+        work_id: draft.workRef,
+        expected_revision: draft.revision,
+        group,
+        item: 1,
+        title: 'Report',
+        message: 'Revise the report'
+      },
       signal
     )
-    expect(JSON.parse(partial.output)).toMatchObject({ accepted: true })
+    expect(JSON.parse(partial.output)).toEqual({
+      accepted: true,
+      item: 1,
+      work_id: draft.workRef,
+      session_id: draft.sessionId,
+      revision: 2,
+      delivery_id: expect.any(String)
+    })
     expect(partial.endTurn).not.toBe(true)
     const second = await tool.execute(
       origin,
@@ -316,7 +337,6 @@ describe('project assignment admission', () => {
     const target = () => sessions.create({ agentId, name: 'Other', workspace: { type: 'user', workspaceId: project } })
     const a = target(),
       b = target()
-    for (const session of [a, b]) pa.setLinkedSession(session.id, true)
     const next = host.next('move', 'Take over this work.')
     const transfer = (target_session_id: string) =>
       dispatchWork(next, {

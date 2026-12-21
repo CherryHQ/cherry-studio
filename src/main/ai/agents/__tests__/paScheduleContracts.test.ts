@@ -1,11 +1,13 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { paScheduleHandlers } from '@data/api/handlers/paSchedules'
 import { personalAssistantHandlers } from '@data/api/handlers/personalAssistant'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
@@ -153,9 +155,9 @@ describe('PA schedule contracts', () => {
     const { id, nextRun } = savePaPlan(origin, request)
     const replacement = { ...request, id, expectedRevision: 1, instruction: 'Replace the plan.' }
     expect(() => savePaPlan(origin, replacement)).toThrow()
-    const [{ ref }] = JSON.parse((await scheduleTool('list_schedule_plans').execute(origin, {}, signal)).output)
+    const [{ plan_id }] = JSON.parse((await scheduleTool('list_schedule_plans').execute(origin, {}, signal)).output)
     const patch = { instruction: 'Check this week’s report.', delivery: 'conditional', condition: 'Only new risks.' }
-    const change = { plan: ref, expectedRevision: 1, action: 'edit', patch }
+    const change = { plan_id, expected_revision: 1, action: 'edit', patch }
     const updated = await scheduleTool('change_schedule_plan').execute(origin, change, signal)
     expect(JSON.parse(updated.output)).toMatchObject({ ...patch, revision: 2, nextRun })
     expect(savePaPlan(origin, request)).toMatchObject({ ...patch, id, revision: 2, nextRun })
@@ -180,6 +182,20 @@ describe('PA schedule contracts', () => {
     await expect(edit(4, { delivery: 'conditional' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
     await expect(edit(4, { condition: 'Only high risks.' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
     expect(listPaPlans()).toMatchObject([{ id, revision: 4, delivery: 'silent', instruction: patch.instruction }])
+  })
+
+  it('keeps a plan identity across inputs and returns the same run for a replayed action', async () => {
+    const host = seedCoordinatorTurn(fixture.db)
+    const saved = await create(host.next('create', instruction), input)
+    const [plan] = listPaPlans()
+    expect(JSON.parse(saved.output)).toMatchObject({ plan_id: plan.id, revision: 1 })
+    const next = host.next('run', 'Run it once now.')
+    const change = scheduleTool('change_schedule_plan')
+    const args = { action: 'run', plan_id: plan.id, expected_revision: 1 }
+    const result = JSON.parse((await change.execute(next, args, signal)).output)
+    expect(result).toMatchObject({ plan_id: plan.id, plan_revision: 1, run_id: expect.any(String) })
+    expect(JSON.parse((await change.execute(next, args, signal)).output)).toMatchObject({ run_id: result.run_id })
+    expect(fixture.db.select().from(agentTaskRunTable).all()).toMatchObject([{ id: result.run_id }])
   })
 
   it('requires a live window, protects bindings and acknowledges the original run across later revision', async () => {
@@ -274,7 +290,7 @@ describe('PA schedule contracts', () => {
     const [plan] = listPaPlans()
     const turn = host.next('change-request', 'Pause the report reminder.')
     const listed = await listTool.execute(turn, {}, signal)
-    const [{ ref }] = JSON.parse(listed.output)
+    const [{ plan_id }] = JSON.parse(listed.output)
     host.next('later-request', 'List my plans.')
 
     await expect(listTool.execute(turn, {}, signal)).resolves.toMatchObject({ isError: true })
@@ -282,7 +298,7 @@ describe('PA schedule contracts', () => {
       createTool.execute(turn, { ...input, instruction: 'Pause the report reminder.' }, signal)
     ).resolves.toMatchObject({ isError: true })
     await expect(
-      changeTool.execute(turn, { action: 'pause', plan: ref, expectedRevision: plan.revision }, signal)
+      changeTool.execute(turn, { action: 'pause', plan_id, expected_revision: plan.revision }, signal)
     ).resolves.toMatchObject({ isError: true })
     await expect(
       invokeChange({ action: 'pause', id: plan.id, expectedRevision: plan.revision }, { senderId: 'gone' })
@@ -318,7 +334,7 @@ describe('PA schedule contracts', () => {
     expect(listPaPlans(workspace.id)).toEqual([])
     expect(personalAssistantService.resolveProject(workspace.id).binding).toBe('unbound')
     await expect(
-      create(origin, { ...projectInput, target: { kind: 'coordinator', project: project.ref } })
+      create(origin, { ...projectInput, target: { kind: 'coordinator', workspace_id: project.workspace_id } })
     ).resolves.toMatchObject({ isError: true })
 
     await expect(create(origin, { ...projectInput, attachments: ['f1'] })).resolves.toMatchObject({
@@ -345,17 +361,21 @@ describe('PA schedule contracts', () => {
     const { workspaces } = JSON.parse(targets.output)
     const [target] = workspaces.filter(({ project }: { project?: string }) => project === 'active')
     await expect(
-      create(origin, { ...input, execution: 'coordinate', target: { kind: 'coordinator', project: target.ref } })
+      create(origin, {
+        ...input,
+        execution: 'coordinate',
+        target: { kind: 'coordinator', workspace_id: target.workspace_id }
+      })
     ).resolves.toMatchObject({ isError: true })
     expect(personalAssistantService.resolveProject(workspace.id).binding).toBe('unbound')
     await expect(create(origin, input)).resolves.not.toHaveProperty('isError')
 
     const turn = host.next('change-request', 'Pause the report reminder.')
     const listed = await scheduleTool('list_schedule_plans').execute(turn, {}, signal)
-    const [{ ref, revision }] = JSON.parse(listed.output)
+    const [{ plan_id, revision }] = JSON.parse(listed.output)
     const change = scheduleTool('change_schedule_plan')
-    const args = { action: 'pause', plan: ref, expectedRevision: revision }
-    await expect(change.execute(turn, { ...args, expectedRevision: revision + 1 }, signal)).resolves.toMatchObject({
+    const args = { action: 'pause', plan_id, expected_revision: revision }
+    await expect(change.execute(turn, { ...args, expected_revision: revision + 1 }, signal)).resolves.toMatchObject({
       isError: true
     })
     expect(listPaPlans()).toMatchObject([{ state: 'active' }])
@@ -546,27 +566,29 @@ describe('PA schedule contracts', () => {
     }
     const turn = host.next('identify-reminder', 'Pause the reminder for ' + projects[0].name)
     const list = await scheduleTool('list_schedule_plans').execute(turn, {}, signal)
-    const plans: { projectName: string; project: string; ref: string; revision: number }[] = JSON.parse(list.output)
+    const plans: { projectName: string; workspace_id: string; plan_id: string; revision: number }[] = JSON.parse(
+      list.output
+    )
     expect(plans).toHaveLength(2)
     const { workspaces } = JSON.parse((await scheduleTool('list_work').execute(turn, {}, signal)).output)
     for (const { workspaceId, name } of projects) {
-      expect(list.output).not.toContain(workspaceId)
+      expect(list.output).toContain(workspaceId)
       const entry = plans.find((card) => card.projectName === name)
-      expect(entry).toBeDefined()
-      expect(workspaces).toContainEqual(expect.objectContaining({ ref: entry!.project, name }))
+      expect(entry?.workspace_id).toBe(workspaceId)
+      expect(workspaces).toContainEqual(expect.objectContaining({ workspace_id: workspaceId, name }))
     }
     const selected = plans.find((card) => card.projectName === projects[0].name)!
     await expect(
       scheduleTool('change_schedule_plan').execute(
         turn,
-        { plan: selected.ref, expectedRevision: selected.revision, action: 'pause' },
+        { plan_id: selected.plan_id, expected_revision: selected.revision, action: 'pause' },
         signal
       )
     ).resolves.not.toHaveProperty('isError')
     expect(projects.map(({ workspaceId }) => listPaPlans(workspaceId)[0].state)).toEqual(['paused', 'active'])
   })
 
-  it('blocks the linked target on revocation and invalidates other windows after the commit', async () => {
+  it('targets an ordinary session directly and blocks the plan when the target becomes unavailable', async () => {
     const origin = seedCoordinatorTurn(fixture.db).next('linked-request', instruction)
     const agentId = 'registered-worker'
     fixture.db
@@ -575,11 +597,17 @@ describe('PA schedule contracts', () => {
       .run()
     const session = agentSessionService.create({ agentId, name: 'Weekly review', workspace: { type: 'system' } })
     const sessionId = session.id
-    personalAssistantService.setLinkedSession(sessionId, true)
-    const saved = savePaPlan(origin, { ...input, execution: 'work', target: { kind: 'session', ref: sessionId } })
+    const result = await create(origin, {
+      ...input,
+      execution: 'work',
+      target: { kind: 'session', session_id: sessionId }
+    })
+    expect(result.isError, result.output).toBeFalsy()
+    const [saved] = listPaPlans()
+    expect(saved.target?.ref).toBe(sessionId)
     expect(saved.actions).toContain('run')
     projections.length = 0
-    await personalAssistantHandlers['/pa/links/:sessionId'].PUT({ params: { sessionId }, body: { linked: false } })
+    fixture.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, sessionId)).run()
     const [after] = listPaPlans()
     expect(after).toMatchObject({ id: saved.id, state: 'blocked', sources: [] })
     expect(after.actions).not.toContain('run')
@@ -590,10 +618,6 @@ describe('PA schedule contracts', () => {
         { senderId: 'live-pa' }
       )
     ).rejects.toThrow()
-    expect(projections).toContainEqual({
-      effects: expect.arrayContaining([{ endpoint: '/pa/schedules', kind: 'projection' }]),
-      inTransaction: false
-    })
   })
 
   it('invalidates plan subscriptions only after committed schedule changes, including pause, resume and a natural fire', async () => {

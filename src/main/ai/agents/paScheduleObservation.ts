@@ -61,7 +61,6 @@ function sourceKey(plan: PaPlan): string {
         plan.targetCheckoutIdentity,
         plan.targetAuthoritySessionId,
         plan.targetWorkspaceId,
-        plan.targetGrantId,
         plan.targetBranch,
         plan.targetWorkRef,
         sources

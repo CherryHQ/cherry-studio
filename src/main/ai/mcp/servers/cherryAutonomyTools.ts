@@ -14,7 +14,11 @@ import * as z from 'zod'
 import { application } from '@application'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
-import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import {
+  AgentSessionDeliveryRoutingError,
+  agentSessionMessageService,
+  type SessionSearchScope
+} from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentTaskService as taskService } from '@data/services/AgentTaskService'
@@ -691,11 +695,19 @@ function renameSession(ctx: AutonomyToolsContext, args: z.output<typeof SessionR
 }
 
 function searchSessions(ctx: AutonomyToolsContext, args: z.output<typeof SessionSearchInputSchema>): CallToolResult {
+  return { content: [{ type: 'text', text: JSON.stringify({ sessions: searchSessionEvidence(ctx.sessionId, args) }) }] }
+}
+
+export function searchSessionEvidence(
+  currentId: string,
+  args: z.output<typeof SessionSearchInputSchema>,
+  scope?: SessionSearchScope
+) {
   const query = args.query.trim()
   if (!query) throw new Error("'query' is required")
   const agentId = args.agent_id?.trim() || undefined
   const limit = clampLimit(args.limit, 20)
-  const matches = agentSessionMessageService.searchRanked({ q: query, limit, agentId, addressableOnly: true })
+  const matches = agentSessionMessageService.searchRanked({ q: query, limit, agentId, addressableOnly: true, scope })
   const sessions = new Map<
     string,
     {
@@ -714,7 +726,7 @@ function searchSessions(ctx: AutonomyToolsContext, args: z.output<typeof Session
       agentName: match.agentName,
       sessionId: match.sessionId,
       sessionName: match.sessionName,
-      isCurrent: match.sessionId === ctx.sessionId,
+      isCurrent: match.sessionId === currentId,
       matches: [],
       metadataMatches: []
     }
@@ -725,7 +737,8 @@ function searchSessions(ctx: AutonomyToolsContext, args: z.output<typeof Session
     q: query,
     limit,
     agentId,
-    addressableOnly: true
+    addressableOnly: true,
+    ...(scope && { workspaceId: scope.workspaceId, sessionId: scope.sessionId, eligible: scope.eligible })
   })) {
     const match = result.item
     const existing = sessions.get(match.id)
@@ -739,12 +752,12 @@ function searchSessions(ctx: AutonomyToolsContext, args: z.output<typeof Session
       agentName: match.subtitle,
       sessionId: match.id,
       sessionName: match.title,
-      isCurrent: match.id === ctx.sessionId,
+      isCurrent: match.id === currentId,
       matches: [],
       metadataMatches: result.matches
     })
   }
-  return { content: [{ type: 'text', text: JSON.stringify({ sessions: [...sessions.values()] }) }] }
+  return [...sessions.values()]
 }
 
 async function readSession(args: z.output<typeof SessionReadInputSchema>): Promise<CallToolResult> {
@@ -1676,7 +1689,7 @@ export function registerAutonomyTools(
   ctx: AutonomyToolsContext,
   tasks?: TasksServerExtension
 ): void {
-  // Coordination tools resolve the live native caller and use scoped references instead.
+  // Coordinator tools validate the live root and resolve stable IDs within the current input scope.
   if (ctx.coordinator) return
   server.registerTool(CRON_TOOL_NAME, { description: CRON_DESCRIPTION, inputSchema: CronInputSchema }, (args) =>
     runCron(ctx, args)

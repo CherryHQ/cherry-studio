@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
@@ -72,17 +70,6 @@ export function assertCoordinatorReceipt(sessionId: string, inputId: string, tx?
   personalAssistantService.assertCoordinatorClaimTx(tx ?? application.get('DbService').getDb(), sessionId, inputId)
 }
 
-export function coordinatorRef(type: string, sessionId: string, source: string, ...parts: unknown[]) {
-  const hash = createHash('sha256')
-    .update(JSON.stringify([sessionId, source, ...parts]))
-    .digest('base64url')
-  return type + hash.slice(0, 12)
-}
-
-export function coordinatorInputRef(sessionId: string, inputId: string) {
-  return coordinatorRef('i', sessionId, inputId)
-}
-
 /** Read validated result facts for a native prompt. Historical facts grant no claim or turn access. */
 export function readCoordinatorFacts(sessionId: string, inputId: string): readonly CoordinatorFact[] {
   const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, inputId)
@@ -93,37 +80,42 @@ export function readCoordinatorFacts(sessionId: string, inputId: string): readon
     if (binding?.workspaceId && !personalAssistantService.isProjectUserInputTx(db, binding, inputId)) return []
     const selected = publications.selectionTx(db, sessionId, inputId)
     const project = publications.inputProjectTx(db, sessionId, inputId)
-    const facts: CoordinatorFact[] = [{ kind: 'request', ref: coordinatorInputRef(sessionId, inputId) }]
+    const facts: CoordinatorFact[] = [{ kind: 'request', inputId }]
     if (project)
       facts.push({
         kind: 'project',
-        ref: coordinatorRef('p', sessionId, inputId, project.workspaceId, undefined),
+        workspaceId: project.workspaceId,
         revision: project.revision
       })
     if (selected)
       facts.push({
-        kind: 'assignment',
-        ref: coordinatorRef('w', sessionId, inputId, selected.workRef, selected.expectedRevision),
+        kind: 'work',
+        workId: selected.workRef,
         revision: selected.expectedRevision
       })
     return facts
   }
   const statuses = { success: 'completed', failed: 'failed', interrupted: 'cancelled', partial: 'partial' } as const
-  const ref = receipt.workRef
-    ? coordinatorRef(
-        receipt.kind === 'start' || receipt.kind === 'review' ? 'd' : 'w',
-        sessionId,
+  const { requestId: deliveryId, workRef: workId, revision } = receipt
+  if ((receipt.kind === 'start' || receipt.kind === 'review') && workId && revision)
+    return [{ kind: 'assignment', inputId, assignmentId: deliveryId, workId, revision }]
+  if (!receipt.outcome) return [{ kind: 'pending', inputId, deliveryId, workId, revision }]
+  const facts: CoordinatorFact[] = []
+  if (workId) {
+    const tx = application.get('DbService').getDb()
+    const child = assistantWorkService.byDeliveryTx(tx, deliveryId)
+    const parent = child?.parentDeliveryId && assistantWorkService.byDeliveryTx(tx, child.parentDeliveryId)
+    if (parent && parent.sessionId === sessionId)
+      facts.push({
+        kind: 'assignment',
         inputId,
-        receipt.workRef,
-        receipt.revision
-      )
-    : receipt.requestId
-  if (!receipt.outcome)
-    return [
-      { kind: 'request', ref: coordinatorInputRef(sessionId, inputId) },
-      { kind: 'pending', ref }
-    ]
-  return [{ kind: 'result', ref, status: statuses[receipt.outcome] }]
+        assignmentId: parent.deliveryId,
+        workId: parent.workRef,
+        revision: parent.revision
+      })
+  }
+  facts.push({ kind: 'result', inputId, deliveryId, workId, revision, status: statuses[receipt.outcome] })
+  return facts
 }
 
 const trustedTurnBrand = Symbol('trusted-turn')
@@ -279,7 +271,7 @@ export function resolveWorkerApprovalRoute(
   const work = assistantWorkService.byDeliveryTx(tx, delivery.id)
   if (!work || !assistantWorkService.isPublicTx(tx, work)) return
   try {
-    // Trusted turns check the current revision, linked-session grant and checkout, including parent revisions.
+    // Trusted turns check the current revision, target session and checkout, including parent revisions.
     if (!createTrustedTurn({ ...live, headless: true, sourceRef: delivery.id, permission: live })) return
     assertProjectClaimTx(tx, work, false)
     const root = work.parentDeliveryId ? assistantWorkService.byDeliveryTx(tx, work.parentDeliveryId) : work

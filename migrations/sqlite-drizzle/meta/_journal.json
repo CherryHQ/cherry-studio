@@ -497,6 +497,13 @@
       "when": 1797580371083,
       "tag": "0070_pa_managed_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1797761816865,
+      "tag": "0071_pa_retire_session_links",
+      "breakpoints": true
     }
   ],
   "version": "7"

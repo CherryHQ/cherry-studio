@@ -26,7 +26,7 @@ import {
   callTool,
   inputMaterialLabel,
   inspectRequest,
-  modelReference,
+  modelInputId,
   paTools,
   type PersonalAssistantModel,
   publicationShape,
@@ -55,14 +55,20 @@ const scheduleCard = z.object({
   state: z.enum(['active', 'paused', 'blocked', 'completed', 'missed']),
   runningCount: z.number().int().nonnegative()
 })
-const modelPlan = scheduleCard.extend({ ref: z.string().min(1) })
+const modelPlan = scheduleCard.extend({ plan_id: z.uuid() })
+const modelRun = z.object({
+  plan_id: z.uuid(),
+  plan_revision: z.int().positive(),
+  run_id: z.string().min(1),
+  status: z.string()
+})
 const storedPlan = scheduleCard.extend({
   id: z.uuid(),
   trigger: z.object({ kind: z.literal('cron'), timezone: z.string(), expr: z.string() }),
   nextRun: z.iso.datetime().nullable().optional()
 })
-const linkedTargets = workListShape.extend({
-  sessions: z.array(z.object({ name: z.string(), ref: z.string() }))
+const sessionTargets = workListShape.extend({
+  sessions: z.array(z.object({ name: z.string(), session_id: z.string(), workspace_id: z.string() }))
 })
 const sourceList = z.array(z.object({ name: z.string(), ref: z.string() }))
 const previousObservation = z.object({ text: z.string(), observedAt: z.number() }).nullable()
@@ -150,7 +156,7 @@ function nextWeeklyTrigger() {
 
 async function readTurn(model: PersonalAssistantModel, step: string, prompt: string) {
   const turn = await model.user(step, prompt)
-  const request = modelReference(inspectRequest(turn).currentUserText, 'request')
+  const request = modelInputId(inspectRequest(turn).currentUserText)
   return { turn, request }
 }
 
@@ -166,7 +172,10 @@ async function acknowledgePlan(
   request: string,
   message: string
 ) {
-  const sent = await callTool(model, pending, 'acknowledge the plan change', paTools.publish, { request, message })
+  const sent = await callTool(model, pending, 'acknowledge the plan change', paTools.publish, {
+    input_id: request,
+    message
+  })
   toolJson(sent.request, sent.call, publicationShape)
   model.answer(sent.request, 'release the management turn', privateAnswer)
 }
@@ -230,7 +239,7 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
     const { turn, request } = await readTurn(model, 'receive two reminders', prompt)
     expect(declaredTools.parse(turn.body.tools).map(({ function: tool }) => tool.name)).toContain(tools.create)
     const args = {
-      request,
+      input_id: request,
       item: 1,
       owner: 'global',
       execution: 'remind',
@@ -249,7 +258,7 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
       item: 2,
       instruction: sibling
     })
-    expect(toolJson(other.request, other.call, modelPlan).ref).not.toBe(card.ref)
+    expect(toolJson(other.request, other.call, modelPlan).plan_id).not.toBe(card.plan_id)
     await acknowledgePlan(model, other.request, request, 'Both reminder plans are saved.')
   } finally {
     await finishObservation()
@@ -299,18 +308,25 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
   const runPrompt = 'Run the updated weekly desk report reminder now.'
   await sendAssistantMessage(page, runPrompt)
   const { turn, request } = await readTurn(model, 'receive explicit manual run request', runPrompt)
-  const list = await callTool(model, turn, 'resolve the intended reminder', tools.list, { request })
+  const list = await callTool(model, turn, 'resolve the intended reminder', tools.list, { input_id: request })
   const target = toolJson(list.request, list.call, z.array(modelPlan)).find(
     ({ instruction }) => instruction === revised
   )
   if (!target) throw new Error('The intended reminder was not visible to the model')
-  const runArgs = { request, plan: target.ref, expectedRevision: target.revision, action: 'run' }
+  expect(target.plan_id).toBe(before.id)
+  const runArgs = { input_id: request, plan_id: target.plan_id, expected_revision: target.revision, action: 'run' }
   const firstRun = await callTool(model, list.request, 'register the authorized manual reminder', tools.change, runArgs)
-  expect(toolJson(firstRun.request, firstRun.call, modelPlan).ref).toBe(target.ref)
+  const registered = toolJson(firstRun.request, firstRun.call, modelRun)
+  expect(registered).toMatchObject({ plan_id: before.id, plan_revision: target.revision })
   const replay = await callTool(model, firstRun.request, 'repeat the exact manual run request', tools.change, runArgs)
-  expect(toolJson(replay.request, replay.call, modelPlan).ref).toBe(target.ref)
+  expect(toolJson(replay.request, replay.call, modelRun)).toMatchObject({
+    plan_id: before.id,
+    plan_revision: target.revision,
+    run_id: registered.run_id
+  })
   await acknowledgePlan(model, replay.request, request, 'The manual reminder request was accepted.')
   const [run] = await expectRuns(before.id, [{ kind: 'manual', status: 'completed' }])
+  expect(run.id).toBe(registered.run_id)
   await expect(timeline(page).getByText(revised, { exact: true })).toHaveCount(1)
   const notices = (await readAssistantConversation(page)).entries.filter(({ kind }) => kind === 'notice')
   expect(notices.map(({ text }) => text)).toEqual([revised])
@@ -338,7 +354,7 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
   expect(model.unexpectedRequests()).toBe(0)
 })
 
-async function prepareLinkedProject(page: Page, model: PersonalAssistantModel, directory: string) {
+async function prepareProjectSession(page: Page, model: PersonalAssistantModel, directory: string) {
   const project = 'Register fixture project'
   const worker = 'Register fixture worker'
   const session = 'Weekly register workspace'
@@ -408,13 +424,6 @@ async function prepareLinkedProject(page: Page, model: PersonalAssistantModel, d
     return [enabled.status, bound.status]
   }, workspace.id)
   expect(statuses).toEqual([201, 201])
-  await assistantSurface(page).getByRole('button', { name: 'Manage linked conversations', exact: true }).click()
-  const links = page.getByRole('dialog', { name: 'Linked conversations', exact: true })
-  const row = links.getByRole('listitem').filter({ hasText: session })
-  await row.getByRole('button', { name: 'Link', exact: true }).click()
-  await expect(row.getByRole('button', { name: 'Unlink', exact: true })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(links).toBeHidden()
   await selectProject(page, project)
   return { workspaceId: workspace.id, targetId: target.id, name: project, session }
 }
@@ -479,14 +488,14 @@ async function askProgress(page: Page, model: PersonalAssistantModel) {
     progressQuestion
   )
   expect(inspectRequest(turn).containsText(unrelatedMarker)).toBe(false)
-  const list = await callTool(model, turn, 'read live schedule progress', tools.list, { request })
+  const list = await callTool(model, turn, 'read live schedule progress', tools.list, { input_id: request })
   const state = toolJson(list.request, list.call, z.array(modelPlan)).find(({ instruction }) => instruction === monitor)
   expect(state?.runningCount).toBe(1)
   const answer = await callTool(model, list.request, 'publish verified current run count', paTools.publish, {
-    request,
+    input_id: request,
     message: progressAnswer
   })
-  const { messageId } = toolJson(answer.request, answer.call, publicationShape)
+  const { message_id: messageId } = toolJson(answer.request, answer.call, publicationShape)
   model.answer(answer.request, 'release the foreground turn', privateAnswer)
   await expect(timeline(page).getByText(progressAnswer, { exact: true })).toBeVisible()
   const entry = (await readAssistantConversation(page)).entries.find(({ id }) => id === messageId)
@@ -574,9 +583,9 @@ test('checks the live project source and only delivers new register entries afte
   }
   await setRegister('A\n')
   await writeFile(join(directory, 'unselected.txt'), unrelatedMarker)
-  const project = await prepareLinkedProject(page, model, directory)
+  const project = await prepareProjectSession(page, model, directory)
   const { trigger, day, nextRun } = nextWeeklyTrigger()
-  const prompt = `Every ${day} at 09:00 UTC, use my linked ${project.session} conversation. ${monitor} ${monitorCondition}`
+  const prompt = `Every ${day} at 09:00 UTC, use my existing ${project.session} conversation. ${monitor} ${monitorCondition}`
   const input = assistantSurface(page).getByRole('textbox', { name: 'Ask a question or give me a task' })
   await input.fill(prompt)
   await linkFile(app, page, register)
@@ -586,16 +595,19 @@ test('checks the live project source and only delivers new register entries afte
     await assistantSurface(page).getByRole('button', { name: 'Send', exact: true }).click()
     await expect(input).toHaveText('')
     const { turn, request } = await readTurn(model, 'receive monitor request and resolve the linked source', prompt)
-    const list = await callTool(model, turn, 'list current source and consented worker', paTools.list, { request })
-    const candidates = toolJson(list.request, list.call, linkedTargets)
+    const list = await callTool(model, turn, 'list current source and available worker', paTools.list, {
+      input_id: request
+    })
+    const candidates = toolJson(list.request, list.call, sessionTargets)
     const target = candidates.sessions.find(({ name }) => name === project.session)
-    if (!target) throw new Error('The user-linked worker was not offered in this project')
+    if (!target) throw new Error('The existing worker was not offered in this project')
     const create = await callTool(model, list.request, 'create the project’s change monitor', tools.create, {
-      request,
+      input_id: request,
       item: 1,
       owner: 'project',
       execution: 'work',
-      target: { kind: 'session', ref: target.ref },
+      workspace_id: target.workspace_id,
+      target: { kind: 'session', session_id: target.session_id },
       awareness: 'lookup',
       delivery: 'conditional',
       condition: monitorCondition,
@@ -711,17 +723,11 @@ test('checks the live project source and only delivers new register entries afte
   expect(publicText).not.toContain(privateAnswer)
   expect((await readPlans(reopened, project.workspaceId)).map(({ nextRun }) => nextRun)).toEqual([nextRun])
 
-  await assistantSurface(reopened).getByRole('button', { name: 'Manage linked conversations', exact: true }).click()
-  const links = reopened.getByRole('dialog', { name: 'Linked conversations', exact: true })
-  const linkedSession = links.getByRole('listitem').filter({ hasText: project.session })
-  await linkedSession.getByRole('button', { name: 'Unlink', exact: true }).click()
-  await expect(linkedSession.getByRole('button', { name: 'Link', exact: true })).toBeVisible()
-  await reopened.keyboard.press('Escape')
-  await expect(links).toBeHidden()
   await openPlans(reopened)
-  const revoked = planCard(reopened, monitor)
-  await expect(revoked.getByText('Blocked', { exact: true })).toBeVisible()
-  await expect(revoked.getByRole('button', { name: 'Run now', exact: true })).toHaveCount(0)
+  const paused = planCard(reopened, monitor)
+  await paused.getByRole('button', { name: 'Pause', exact: true }).click()
+  await expect(paused.getByText('Paused', { exact: true })).toBeVisible()
+  await expect(paused.getByRole('button', { name: 'Run now', exact: true })).toHaveCount(0)
   await closePlans(reopened)
   expect(runs(plan.id).map(({ id }) => id)).toEqual(ledger.map(({ id }) => id))
   await exactNotices(reopened, project.workspaceId, notices)
@@ -782,7 +788,7 @@ test('continues the original placed schedule after restarting with its project p
   await sendAssistantMessage(page, reminderPrompt)
   const reminder = await readTurn(model, 'receive the independent reminder', reminderPrompt)
   const reminderCreated = await callTool(model, reminder.turn, 'create the startup barrier', tools.create, {
-    request: reminder.request,
+    input_id: reminder.request,
     owner: 'global',
     execution: 'remind',
     awareness: 'lookup',
@@ -794,21 +800,22 @@ test('continues the original placed schedule after restarting with its project p
   expect(toolJson(reminderCreated.request, reminderCreated.call, modelPlan).instruction).toBe(barrier)
   await acknowledgePlan(model, reminderCreated.request, reminder.request, 'The startup reminder is saved.')
 
-  const project = await prepareLinkedProject(page, model, await mkdtemp(join(profile, 'pa-recovery-')))
-  const projectPrompt = `Every ${day} at 09:00 UTC, use my linked ${project.session} conversation. ${instruction}`
+  const project = await prepareProjectSession(page, model, await mkdtemp(join(profile, 'pa-recovery-')))
+  const projectPrompt = `Every ${day} at 09:00 UTC, use my existing ${project.session} conversation. ${instruction}`
   await sendAssistantMessage(page, projectPrompt)
   const request = await readTurn(model, 'receive the project schedule', projectPrompt)
-  const listed = await callTool(model, request.turn, 'resolve the consented execution session', paTools.list, {
-    request: request.request
+  const listed = await callTool(model, request.turn, 'resolve the existing execution session', paTools.list, {
+    input_id: request.request
   })
-  const targets = toolJson(listed.request, listed.call, linkedTargets).sessions
+  const targets = toolJson(listed.request, listed.call, sessionTargets).sessions
   const target = targets.find(({ name }) => name === project.session)
-  if (!target) throw new Error('The linked project execution session is unavailable')
+  if (!target) throw new Error('The project execution session is unavailable')
   const created = await callTool(model, listed.request, 'create the project schedule', tools.create, {
-    request: request.request,
+    input_id: request.request,
     owner: 'project',
     execution: 'work',
-    target: { kind: 'session', ref: target.ref },
+    workspace_id: target.workspace_id,
+    target: { kind: 'session', session_id: target.session_id },
     awareness: 'lookup',
     delivery: 'always',
     instruction,
@@ -981,7 +988,7 @@ test('collects two scheduled assignments before publishing one Personal Assistan
   await sendAssistantMessage(page, prompt)
   const { turn, request } = await readTurn(model, 'receive the scheduled coordination request', prompt)
   const created = await callTool(model, turn, 'save one global coordination plan', tools.create, {
-    request,
+    input_id: request,
     owner: 'global',
     execution: 'coordinate',
     awareness: 'lookup',
@@ -1021,7 +1028,7 @@ test('collects two scheduled assignments before publishing one Personal Assistan
         message: workerMessage
       }
     )
-    work.add(toolJson(dispatched.request, dispatched.call, acceptedShape).work)
+    work.add(toolJson(dispatched.request, dispatched.call, acceptedShape).work_id)
     current = dispatched.request
   }
   expect(work.size).toBe(2)

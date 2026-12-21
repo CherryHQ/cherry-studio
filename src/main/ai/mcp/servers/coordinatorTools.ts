@@ -2,13 +2,15 @@ import type { Schema } from '@earendil-works/pi-schema'
 import { omit } from 'es-toolkit'
 import * as z from 'zod'
 
-import { MAX_WORK_ITEMS } from '@data/services/assistantAssignments'
+import { application } from '@application'
+import { MAX_WORK_ITEMS, readJointWorkTx } from '@data/services/assistantAssignments'
 import { coordinateProject, describeProjectAssignment } from '@main/ai/agentSession/coordinatorAssignments'
 import {
   cancelWork,
   describeDispatchWork,
   dispatchWork,
-  listWorkTargets
+  listWorkTargets,
+  type WorkReceipt
 } from '@main/ai/agentSession/coordinatorDispatch'
 import { AttachmentCapabilityError } from '@main/ai/agentSession/coordinatorMaterialAccess'
 import {
@@ -21,6 +23,8 @@ import { AssignmentChoiceRequired, AssignmentNotReady, replyToParent } from '@ma
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachments'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
+
+import { createCoordinatorHistoryTools } from './coordinatorHistoryTools'
 
 export class DispatchInputCorrection extends Error {}
 
@@ -43,7 +47,7 @@ export interface CoordinatorTool {
   ): Promise<{ output: string; isError?: boolean; endTurn?: boolean }>
 }
 
-function tool<S extends z.ZodObject>(
+export function tool<S extends z.ZodObject>(
   name: string,
   description: string,
   input: S,
@@ -63,7 +67,7 @@ function tool<S extends z.ZodObject>(
       signal.throwIfAborted()
       const parsed = input.safeParse(args)
       if (!parsed.success)
-        return { isError: true, output: 'Invalid arguments. Use only the listed fields and current references.' }
+        return { isError: true, output: 'Invalid arguments. Use only the listed fields and valid IDs.' }
       try {
         return { output: JSON.stringify(await execute(origin, parsed.data, signal, approvedIdentity)) }
       } catch (error) {
@@ -83,17 +87,22 @@ function toolFailure(error: unknown) {
   if (error instanceof AttachmentCapabilityError) return { isError: true, output: error.message }
   return {
     isError: true,
-    output:
-      'The operation could not be confirmed. Refresh the authorized references and check current work before retrying.'
+    output: 'The operation could not be confirmed. Check current work and available targets before retrying.'
   }
 }
 
-const ref = z.string().min(1).max(40)
-const request = ref
+const id = z.string().min(1).max(256)
+const input_id = id.optional().describe('The input message ID. Required when multiple inputs share this turn.')
+const resultAttachments = z
+  .array(z.strictObject({ delivery_id: id, file_entry_id: id }))
+  .min(1)
   .optional()
-  .describe('The request reference supplied with this input. Required when several requests share the same turn.')
+const workVersion = {
+  work_id: id.optional().describe('Stable work ID. Supply expected_revision with this field.'),
+  expected_revision: z.int().positive().optional().describe('The work revision you observed.')
+}
 const dispatch = z.strictObject({
-  request,
+  input_id,
   message: z
     .string()
     .trim()
@@ -123,25 +132,25 @@ const dispatch = z.strictObject({
     .literal(true)
     .optional()
     .describe(
-      'Use only for an explicit transfer to another linked session in the same workspace. Supply both work and session.'
+      'Use only for an explicit transfer to another eligible session in the same workspace. Supply work_id, expected_revision and session_id.'
     ),
-  work: ref.optional().describe('Current work reference for a revision. Keep its original owner.'),
-  agent: ref.optional().describe('Explicitly requested agent. Omit to use Cherry Assistant.'),
-  session: ref.optional().describe('Only a session explicitly linked by the user.'),
-  workspace: ref.optional().describe('Requested working location. Omit for a separate private directory.'),
-  environment: ref.optional().describe('Requested active worktree in this workspace.'),
+  ...workVersion,
+  agent_id: id.optional().describe('Explicitly requested agent. Omit to use Cherry Assistant.'),
+  session_id: id.optional().describe('An eligible existing session for this request.'),
+  workspace_id: id.optional().describe('Requested working location. Omit for a separate private directory.'),
+  environment_id: id.optional().describe('Requested active worktree in this workspace.'),
   new_worktree: z
     .literal(true)
     .optional()
     .describe(
-      'Create a new isolated Git worktree from the workspace HEAD for this new assignment. Requires a Git workspace. Never combine with session, environment or work. No automatic merge.'
+      'Create a new isolated Git worktree from the workspace HEAD for this new assignment. Requires a Git workspace. Never combine with session_id, environment_id or work_id. No automatic merge.'
     )
 })
 
 type WorkTargets = ReturnType<typeof listWorkTargets>
 
 function resolveDispatchInput(targets: WorkTargets, args: z.output<typeof dispatch>) {
-  const work = targets.work(args.work, args.item)
+  const work = targets.work(args.work_id, args.item, args.expected_revision)
   return {
     message: args.message,
     title: args.title,
@@ -149,20 +158,27 @@ function resolveDispatchInput(targets: WorkTargets, args: z.output<typeof dispat
     group: args.group,
     transfer: args.transfer,
     attachments: args.attachments,
-    target_agent_id: targets.agent(args.agent),
-    target_session_id: targets.session(args.session),
-    workspace_id: targets.workspace(args.workspace),
-    environment: targets.environment(args.environment),
+    target_agent_id: targets.agent(args.agent_id),
+    target_session_id: targets.session(args.session_id),
+    workspace_id: targets.workspace(args.workspace_id),
+    environment: targets.environment(args.environment_id),
     new_worktree: args.new_worktree,
     workRef: work?.workRef,
-    expectedRevision: work?.revision
+    expectedRevision: args.expected_revision
   }
 }
 
 const projectRequest = dispatch
-  .omit({ new_worktree: true, transfer: true, session: true, agent: true, workspace: true, environment: true })
+  .omit({
+    new_worktree: true,
+    transfer: true,
+    session_id: true,
+    agent_id: true,
+    workspace_id: true,
+    environment_id: true
+  })
   .extend({
-    project: ref.describe('An active project reference from list_work.'),
+    workspace_id: id.describe('An active project workspace ID from list_work.'),
     message: dispatch.shape.message
       .optional()
       .describe(
@@ -175,9 +191,9 @@ const projectRequest = dispatch
       .describe('Concrete criteria for accepting the result of this project assignment.')
   })
 function resolveProject(targets: WorkTargets, args: z.output<typeof projectRequest>) {
-  const work = targets.work(args.work, args.item)
+  const work = targets.work(args.work_id, args.item, args.expected_revision)
   return {
-    project: targets.workspace(args.project)!,
+    project: targets.workspace(args.workspace_id)!,
     message: args.message,
     title: args.title,
     item: args.item,
@@ -185,7 +201,7 @@ function resolveProject(targets: WorkTargets, args: z.output<typeof projectReque
     acceptance: args.acceptance,
     attachments: args.attachments,
     workRef: work?.workRef,
-    expectedRevision: work?.revision
+    expectedRevision: args.expected_revision
   }
 }
 
@@ -196,10 +212,10 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
   member: z.ZodObject,
   resolve: (targets: WorkTargets, args: z.output<S>) => Input,
   describe: (origin: TrustedTurn, input: Input) => ReturnType<typeof describeDispatchWork>,
-  submit: (origin: TrustedTurn, input: Input, signal: AbortSignal, identity?: string) => Promise<string>
+  submit: (origin: TrustedTurn, input: Input, signal: AbortSignal, identity?: string) => Promise<WorkReceipt>
 ): CoordinatorTool {
   const batch = z.strictObject({
-    request,
+    input_id,
     group: dispatch.shape.group,
     items: z.array(member).min(1).max(MAX_WORK_ITEMS)
   })
@@ -208,14 +224,19 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
     items: batch.shape.items
       .optional()
       .describe(
-        'Instead of a single assignment, submit independent items with distinct item numbers. Only request and group may be shared.'
+        'Instead of a single assignment, submit independent items with distinct item numbers. Only input_id and group may be shared.'
       )
   })
   function parse(row: Record<string, unknown>): z.output<S> {
     const parsed = schema.safeParse(row)
     if (!parsed.success)
       throw new DispatchInputCorrection('Invalid dispatch arguments. Use the listed fields and required values.')
-    return parsed.data as z.output<S>
+    const input = parsed.data as z.output<S>
+    if ((input.work_id === undefined) !== (input.expected_revision === undefined))
+      throw new DispatchInputCorrection('Supply work_id and expected_revision together.')
+    if ('transfer' in input && input.transfer && (!input.work_id || !input.session_id))
+      throw new DispatchInputCorrection('A transfer requires work_id, expected_revision and session_id.')
+    return input
   }
 
   function parseBatch(args: Record<string, unknown>) {
@@ -224,8 +245,8 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
       throw new DispatchInputCorrection(
         'Invalid batch. Give each item its own fields and submit new worktrees separately.'
       )
-    const { request, group, items } = parsed.data
-    const inputs = items.map((row) => parse({ ...row, request, group }))
+    const { input_id, group, items } = parsed.data
+    const inputs = items.map((row) => parse({ ...row, input_id, group }))
     if (new Set(inputs.map((row) => row.item)).size !== inputs.length)
       throw new DispatchInputCorrection('Use a distinct item number for each deliverable.')
     return inputs
@@ -261,35 +282,38 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
       const many = 'items' in args
       try {
         const inputs = many ? parseBatch(args) : [parse(args)]
-        const references = listWorkTargets(origin)
-        const results: ({ item: number; ref: string } | { item: number; error: string })[] = []
+        const items: (
+          | { item: number; accepted: true; work_id: string; revision: number; session_id: string; delivery_id: string }
+          | { item: number; accepted: false; error: string }
+        )[] = []
         for (const input of inputs) {
           signal.throwIfAborted()
           try {
             // A prior item may have created this project's coordinator or the default worker.
-            const target = resolve(references, input)
+            const target = resolve(listWorkTargets(origin), input)
             const identity = many ? preview(origin, target).identity : approvedIdentity
-            const ref = await submit(origin, target, signal, identity)
-            results.push({ item: input.item, ref })
+            const row = await submit(origin, target, signal, identity)
+            items.push({
+              item: input.item,
+              accepted: true,
+              work_id: row.workRef,
+              revision: row.revision,
+              session_id: row.sessionId,
+              delivery_id: row.deliveryId
+            })
           } catch (error) {
             signal.throwIfAborted()
             if (!many) throw error
-            results.push({ item: input.item, error: toolFailure(error).output })
+            items.push({ item: input.item, accepted: false, error: toolFailure(error).output })
           }
         }
-        const targets = listWorkTargets(origin)
-        const items = results.map((result) =>
-          'error' in result
-            ? { ...result, accepted: false as const }
-            : { item: result.item, accepted: true as const, work: targets.referenceFor(result.ref) }
-        )
         const isError = items.some((row) => !row.accepted)
         const endTurn = items.every((row) => {
-          if (!row.accepted || !row.work) return false
-          const joint = targets.visible.work.find((work) => work.ref === row.work)?.joint
+          if (!row.accepted) return false
+          const joint = readJointWorkTx(application.get('DbService').getDb(), row.delivery_id)
           return joint ? joint.missing.length === 0 : !inputs[0].group
         })
-        const output = many ? { items } : { accepted: true, work: items[0].work }
+        const output = many ? { items } : items[0]
         return { output: JSON.stringify(output), ...(isError && { isError }), ...(endTurn && { endTurn }) }
       } catch (error) {
         signal.throwIfAborted()
@@ -301,25 +325,27 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
 
 const scheduleFields = PlanInputSchema.shape
 const createSchedule = z.strictObject({
-  request,
+  input_id,
   item: scheduleFields.item,
   owner: scheduleFields.owner,
-  project: ref.optional().describe('Current project reference from list_work, when the project owns the plan.'),
-  ownerWork: ref.optional().describe('Current work reference when the work item owns the plan.'),
+  workspace_id: id.optional().describe('Workspace ID when a project owns the plan.'),
+  owner_work_id: id.optional().describe('Work ID when work owns the plan.'),
+  owner_work_revision: z.int().positive().optional(),
   execution: scheduleFields.execution.describe(
     'Use remind for a fixed notice, work for a bound session, or coordinate when the plan requires decisions or delegation.'
   ),
   target: z
     .discriminatedUnion('kind', [
-      z.strictObject({ kind: z.enum(['work', 'session']), ref }),
+      z.strictObject({ kind: z.literal('work'), work_id: id, expected_revision: z.int().positive() }),
+      z.strictObject({ kind: z.literal('session'), session_id: id }),
       z.strictObject({
         kind: z.literal('coordinator'),
-        project: ref.optional().describe('An already bound project coordinator from list_work.')
+        workspace_id: id.optional().describe('Workspace of an already bound project coordinator.')
       })
     ])
     .optional()
     .describe(
-      'For a project-owned coordinate plan, omit target to use the project coordinator. To use global Personal Assistant within the same project, provide a coordinator target without its project field.'
+      'For a project-owned coordinate plan, omit target to use the project coordinator. To use global Personal Assistant within the same project, provide a coordinator target without its workspace_id field.'
     ),
   awareness: scheduleFields.awareness.describe(
     'Owner status only. Use lookup for on-demand status, next_turn for the next relevant input, or wake to recheck pending work immediately. Select coordinate for decisions.'
@@ -341,9 +367,9 @@ const createSchedule = z.strictObject({
   deadline: scheduleFields.deadline
 })
 const changeSchedule = z.strictObject({
-  request,
-  plan: ref,
-  expectedRevision: z.int().positive(),
+  input_id,
+  plan_id: id,
+  expected_revision: z.int().positive(),
   action: PlanChangeActionSchema,
   patch: PlanEditPatchSchema.optional()
 })
@@ -354,7 +380,7 @@ function createScheduleManagementTools(): CoordinatorTool[] {
       ...tool(
         'list_schedule_plans',
         'Read current Personal Assistant plans and available actions for this request.',
-        z.strictObject({ request }),
+        z.strictObject({ input_id }),
         (origin) => listCoordinatorPlans(origin)
       ),
       interactiveOnly: true
@@ -362,18 +388,18 @@ function createScheduleManagementTools(): CoordinatorTool[] {
     {
       ...tool(
         'create_schedule_plan',
-        'Save an explicitly requested recurring or future action in Personal Assistant. Resolve references with list_work. Keep management, execution, awareness and delivery separate. Report the saved plan state separately from execution.',
+        'Save an explicitly requested recurring or future action in Personal Assistant. Resolve targets with list_work. Keep management, execution, awareness and delivery separate. Report the saved plan state separately from execution.',
         createSchedule,
-        (origin, input) => createCoordinatorPlan(origin, omit(input, ['request']))
+        (origin, input) => createCoordinatorPlan(origin, omit(input, ['input_id']))
       ),
       interactiveOnly: true
     },
     {
       ...tool(
         'change_schedule_plan',
-        'Apply an explicitly requested plan change using current list_schedule_plans references and revision. You can edit the instruction, delivery, condition, timezone or trigger. Conditional delivery requires a condition and cannot be used for reminders. Report the returned state.',
+        'Apply an explicitly requested plan change using current list_schedule_plans IDs and revision. You can edit the instruction, delivery, condition, timezone or trigger. Conditional delivery requires a condition and cannot be used for reminders. Report the returned state.',
         changeSchedule,
-        (origin, input) => changeCoordinatorPlan(origin, omit(input, ['request']))
+        (origin, input) => changeCoordinatorPlan(origin, omit(input, ['input_id']))
       ),
       interactiveOnly: true
     }
@@ -383,70 +409,82 @@ function createScheduleManagementTools(): CoordinatorTool[] {
 export function createCoordinatorTools(): CoordinatorTool[] {
   return [
     ...createScheduleManagementTools(),
+    ...createCoordinatorHistoryTools(tool),
     tool(
       'list_work',
-      'Find authorized work, selected-input attachment labels, result files and available targets. Refresh references each turn. Never guess a recipient.',
-      z.strictObject({ request }),
-      (origin) => listWorkTargets(origin).visible
+      'Find authorized work, selected-input attachment labels, result files and available targets. Reuse known IDs. Specify work_id to inspect one item. Never guess a recipient.',
+      z.strictObject({ input_id, work_id: id.optional() }),
+      (origin, args) =>
+        !args.input_id && (origin.sourceRefs?.length ?? 0) > 1
+          ? { requests: origin.sourceRefs }
+          : listWorkTargets(origin, args.work_id).visible
     ),
     delegationTool(
       'dispatch_work',
-      'Assign independent work asynchronously or revise existing work. Each assignment requires item, title and message. For references and attachments, call list_work first and wait for its result. Use its f labels and write instructions for each recipient with the relevant context. Request a new Git worktree separately. Acceptance does not mean completion.',
+      'Assign independent work asynchronously or revise existing work. Each assignment requires item, title and message. For uncertain targets or attachment labels use list_work. Use its f labels and write instructions for each recipient with the relevant context. Request a new Git worktree separately. Acceptance does not mean completion.',
       dispatch,
-      dispatch.omit({ request: true, group: true, new_worktree: true }),
+      dispatch.omit({ input_id: true, group: true, new_worktree: true }),
       resolveDispatchInput,
       describeDispatchWork,
-      async (origin, args, signal, identity) => (await dispatchWork(origin, args, signal, identity)).workRef
+      dispatchWork
     ),
     delegationTool(
       'coordinate_project',
-      'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work. The current user request is included automatically. Each assignment requires item, title, project and acceptance. Include message for specific instructions.',
+      'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work. The current user request is included automatically. Each assignment requires item, title, workspace_id and acceptance. Include message for specific instructions.',
       projectRequest,
-      projectRequest.omit({ request: true, group: true }),
+      projectRequest.omit({ input_id: true, group: true }),
       resolveProject,
       describeProjectAssignment,
-      async (origin, args, signal, identity) => (await coordinateProject(origin, args, signal, identity)).assignmentRef
+      coordinateProject
     ),
     tool(
       'reply',
       'Report to the assigning coordinator. A progress update leaves the assignment open. Send one final outcome only after checking the result. Use list_work to disambiguate assignments.',
       z.strictObject({
-        request,
-        assignment: ref.optional(),
+        input_id,
+        assignment_id: id.optional(),
         message: z.string().trim().min(1),
         final: z.boolean(),
         outcome: z.enum(['success', 'partial', 'failed', 'cancelled']).optional(),
-        attachments: z.array(ref).min(1).optional()
+        attachments: resultAttachments
       }),
       async (origin, args) => {
-        await replyToParent(origin, args)
-        return { reported: true, final: args.final }
+        const receipt = await replyToParent(origin, args)
+        return {
+          reported: true,
+          final: args.final,
+          assignment_id: receipt.assignmentId,
+          message_id: receipt.deliveryId
+        }
       }
     ),
     tool(
       'send_to_user',
-      'Publish a reply in Personal Assistant. Your other text is private. Use answer for a direct or final response and progress for an interim update. To attach completed results supply the work and its file references from list_work. This never contacts a third party.',
+      'Publish a reply in Personal Assistant. Your other text is private. Use answer for a direct or final response and progress for an interim update. For completed results supply work_id, expected_revision and file IDs from list_work. This never contacts a third party.',
       z.strictObject({
-        request,
+        input_id,
         message: z.string().trim().min(1),
         kind: z.enum(['answer', 'progress', 'notice']).optional(),
-        work: ref.optional(),
-        attachments: z.array(ref).min(1).optional()
+        ...workVersion,
+        attachments: resultAttachments
       }),
       async (origin, args) => {
-        if (!origin.scheduledRun) return publishToUser(origin, args)
-        await requestPlanDelivery(origin, args)
+        if (!origin.scheduledRun) return { message_id: (await publishToUser(origin, args)).messageId }
+        if (args.attachments || args.work_id || args.expected_revision)
+          throw new DispatchInputCorrection(
+            'Use schedule_request_delivery with files from the current run for scheduled attachments.'
+          )
+        await requestPlanDelivery(origin, { message: args.message })
         return { queued: true }
       }
     ),
     tool(
       'cancel_work',
       'Cancel the current request for one selected work item. Check the outcome before reporting success.',
-      z.strictObject({ work: ref, request }),
+      z.strictObject({ delivery_id: id, input_id }),
       async (origin, args) => {
-        const work = listWorkTargets(origin).work(args.work)!
-        await cancelWork(origin, work.deliveryId)
-        return { requested: true }
+        await cancelWork(origin, args.delivery_id)
+        return { requested: true, delivery_id: args.delivery_id }
       }
     )
   ]

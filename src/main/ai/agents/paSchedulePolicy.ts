@@ -56,10 +56,12 @@ function workTarget(
   workspaceId?: string
 ) {
   const work = request.kind === 'work' ? currentWork(tx, request.ref, originSessionId, workspaceId) : undefined
+  if (request.kind === 'work' && request.expectedRevision !== undefined && request.expectedRevision !== work?.revision)
+    unavailable()
   const sessionId = work?.sessionId ?? request.ref
   const target = works.resolveTargetTx(tx, originSessionId, sessionId, work)
   if (
-    (!work && (!target.grantId || !target.anchorId)) ||
+    (!work && target.purpose !== 'ordinary') ||
     (workspaceId && target.workspaceId !== workspaceId) ||
     target.agentType !== 'pi-durable' ||
     !runtimeDriverRegistry.getAgentSessionDriver(target.agentType)
@@ -77,7 +79,6 @@ function workTarget(
     targetCheckoutIdentity: target.environmentId
       ? agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, target.environmentId, target.workspaceId)
       : undefined,
-    targetGrantId: target.grantId ?? undefined,
     targetWorkRef: work?.workRef,
     targetBranch: branch
   }
@@ -125,14 +126,14 @@ export function resolveOwnersTx(tx: DbOrTx, origin: TrustedTurn, input: PlanInpu
     unavailable()
   const ownerSessionId =
     ownerWork?.sessionId ?? (workspaceId ? activeProject(tx, workspaceId).mainSessionId : global.mainSessionId)
-  return { workspaceId, ownerSessionId, reportSessionId: origin.sessionId }
+  return { workspaceId, ownerSessionId, reportSessionId: origin.sessionId, ownerWorkRevision: ownerWork?.revision }
 }
 
 export function planTargetTx(
   tx: DbOrTx,
   origin: TrustedTurn,
   input: PlanInput,
-  owners: ReturnType<typeof resolveOwnersTx>
+  owners: Pick<ReturnType<typeof resolveOwnersTx>, 'workspaceId' | 'reportSessionId'>
 ) {
   if (input.target && input.target.kind !== 'coordinator')
     return workTarget(tx, origin.sessionId, input.target, owners.workspaceId)
@@ -183,8 +184,7 @@ export function assertPaPlanScopeTx(tx: DbOrTx, plan: PaPlan): void {
       plan.targetAgentId !== target.targetAgentId ||
       plan.targetWorkspaceId !== target.targetWorkspaceId ||
       plan.targetEnvironmentId !== target.targetEnvironmentId ||
-      plan.targetCheckoutIdentity !== target.targetCheckoutIdentity ||
-      plan.targetGrantId !== target.targetGrantId
+      plan.targetCheckoutIdentity !== target.targetCheckoutIdentity
     )
       unavailable()
   } else if (plan.execution === 'coordinate') {

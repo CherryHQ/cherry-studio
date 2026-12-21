@@ -95,7 +95,7 @@ it('serializes equivalent instructions, tool order, and committed messages acros
     answer('The report is in progress.', 4)
   ]
   const nextInput = 'Wait for the checks before sharing it.'
-  const reminder = buildCoordinatorReminder([{ kind: 'result', ref: 'r4', status: 'completed' }])
+  const reminder = buildCoordinatorReminder([{ kind: 'result', deliveryId: 'r4', inputId: 'm9', status: 'completed' }])
   const followup: Message = { role: 'user', content: [text(nextInput), text(reminder)], timestamp: 5 }
   const nextReply = answer('The checks finished.', 6)
   const options = { systemPrompt: instructions, tools }

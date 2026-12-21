@@ -1,17 +1,18 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
@@ -171,7 +172,7 @@ describe('durable delivery native branch admission', () => {
     })
     messages.selectBranch('target', b.id)
     const delivery = managed
-      ? await sendLinked(a.id)
+      ? await sendToSelectedBranch()
       : messages.acceptSessionDelivery({
           senderAgentId: 'agent',
           senderSessionId: 'source',
@@ -184,11 +185,9 @@ describe('durable delivery native branch admission', () => {
     return { delivery, b }
   }
 
-  async function sendLinked(otherBranch: string) {
+  async function sendToSelectedBranch() {
     const manager = application.get('AiStreamManager')
     const host = seedCoordinatorTurn(dbh.db)
-    pa.setLinkedSession('target', true)
-    messages.selectBranch('target', otherBranch)
     try {
       const receipt = await dispatchWork(host.next('pa-turn', 'Continue B'), {
         message: 'Continue B',
@@ -214,7 +213,7 @@ describe('durable delivery native branch admission', () => {
     expect(messages.sharesBranch('target', b.id, claimed.delivery!.turnRef!)).toBe(true)
   })
 
-  it('rechecks a user grant while claiming when the native branch switch raced with revocation', async () => {
+  it('rechecks session availability while claiming after a branch switch raced with archival', async () => {
     const { delivery } = await prepare(true)
     const closing = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
@@ -225,12 +224,16 @@ describe('durable delivery native branch admission', () => {
     const service = new AgentSessionDeliveryService()
     service.kick('target')
     await closing.promise
-    pa.setLinkedSession('target', false)
+    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, 'target')).run()
     release.resolve()
     await service.drainSessionQueues(['target'])
     expect(consumed).toEqual([])
-    expect(messages.getSessionMessage('target', delivery.id).delivery?.status).toBe('failed')
-    expect(messages.replyTo('target', delivery.id)).toBeFalsy()
+    const request = dbh.db
+      .select()
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, delivery.id))
+      .get()
+    expect(request).toMatchObject({ deliveryStatus: 'failed', replyId: null })
   })
 
   it('replaces an idle A connection with B history despite a later UI selection of A', async () => {

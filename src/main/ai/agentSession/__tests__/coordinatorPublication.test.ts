@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable as messageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
@@ -23,10 +24,10 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 
 import { reconcileAssignments } from '../coordinatorAssignmentRecovery'
 import { coordinateProject } from '../coordinatorAssignments'
-import { cancelWork, dispatchWork, listWorkTargets, type WorkReceipt } from '../coordinatorDispatch'
+import { cancelWork, dispatchWork, type WorkReceipt } from '../coordinatorDispatch'
 import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
 import { replyToParent } from '../coordinatorReply'
-import { coordinatorInputRef, createTrustedTurn, readCoordinatorFacts, type TrustedTurn } from '../paAccess'
+import { createTrustedTurn, readCoordinatorFacts, type TrustedTurn } from '../paAccess'
 
 describe('Personal Assistant public conversation', () => {
   const dbh = setupTestDatabase()
@@ -128,7 +129,7 @@ describe('Personal Assistant public conversation', () => {
   it('claims a single correction per missed request and makes retry visible only after settlement', () => {
     const turn = input('missed', 'Please answer')
     const refs = claimMissingResponses([turn, turn])
-    expect(refs).toEqual([coordinatorInputRef(host.sessionId, 'missed')])
+    expect(refs).toEqual(['missed'])
     expect(claimMissingResponses([turn])).toEqual([])
     expect(publications.conversation().entries).toMatchObject([{ kind: 'input', state: 'processing' }])
     dbh.db.update(messageTable).set({ status: 'success' }).where(eq(messageTable.id, turn.turnRef)).run()
@@ -146,13 +147,15 @@ describe('Personal Assistant public conversation', () => {
     const receipt = finish(work)
     const origin = host.receive(receipt.id)
     expect(publications.work(work.workRef)).toMatchObject({ status: 'completed', revision: 1 })
-    expect(claimMissingResponses([origin])).toEqual([coordinatorInputRef(host.sessionId, receipt.id)])
+    expect(claimMissingResponses([origin])).toEqual([receipt.id])
     const tool = createCoordinatorTools().find((t) => t.name === 'send_to_user')!
     const send = (args: Record<string, unknown>) =>
       tool.execute(origin, { message: 'Report is ready', ...args }, new AbortController().signal)
     expect(await send({ sessionId: 'elsewhere' })).toMatchObject({ isError: true })
     expect(await send({ attachments: ['invented'] })).toMatchObject({ isError: true })
-    expect(await send({ work: 'wrong' })).toMatchObject({ isError: true })
+    expect(await send({ work_id: work.workRef })).toMatchObject({ isError: true })
+    expect(await send({ work_id: work.workRef, expected_revision: 2 })).toMatchObject({ isError: true })
+    expect(await send({ work_id: 'wrong', expected_revision: 1 })).toMatchObject({ isError: true })
     expect(await send({})).not.toHaveProperty('isError')
     expect(publications.conversation().entries).toMatchObject([
       { kind: 'input' },
@@ -192,14 +195,14 @@ describe('Personal Assistant public conversation', () => {
     const project = workspaces.findOrCreateByPath(tmpdir()).id
     pa.enableProject({ workspaceId: project })
     const origin = input('assignment', 'Check the release notes. Confirm which changes are ready to ship.')
-    const { assignmentRef, deliveryId } = await coordinateProject(origin, {
+    const { workRef, deliveryId } = await coordinateProject(origin, {
       project,
       message: 'Check the release notes.',
       acceptance: 'Confirm which changes are ready to ship.'
     })
     return {
       origin,
-      assignmentRef,
+      workRef,
       deliveryId,
       workspaceId: project,
       projectHost: seedCoordinatorTurn(dbh.db, project)
@@ -226,7 +229,7 @@ describe('Personal Assistant public conversation', () => {
         ...runtime,
         hasPendingWorkApproval: (id: string) => toolApprovalRegistry.hasPendingWorkApproval(id)
       })
-      const workRef = project?.assignmentRef ?? worker.workRef
+      const workRef = project?.workRef ?? worker.workRef
       expect(publications.work(workRef).status).toBe('running')
       let current = true
       const args = { path: 'secret-path', content: 'secret-content' }
@@ -278,16 +281,16 @@ describe('Personal Assistant public conversation', () => {
   )
 
   it('reports a blocked project assignment after its one review in the card and list_work', async () => {
-    const { origin, assignmentRef, deliveryId, projectHost } = await startAssignment()
+    const { origin, workRef, deliveryId, projectHost } = await startAssignment()
     settle(projectHost.receive(deliveryId))
     expect(messages.getSessionMessage(projectHost.sessionId, deliveryId).delivery?.status).toBe('consumed')
-    expect(publications.work(assignmentRef)).toMatchObject({ status: 'running' })
+    expect(publications.work(workRef)).toMatchObject({ status: 'running' })
     await reconcileAssignments()
     const review = readAssignmentTx(dbh.db, deliveryId)?.reviewDeliveryId
     if (!review) throw new Error('Expected the assignment to receive one review')
     settle(projectHost.receive(review))
     await reconcileAssignments()
-    expect(publications.work(assignmentRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review' })
+    expect(publications.work(workRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review' })
     expect(await listWork(origin)).toMatchObject([{ status: 'blocked', blocker: 'needs_review', outcome: null }])
   })
   it('keeps a partial project report visible when the assignment needs review', async () => {
@@ -300,13 +303,13 @@ describe('Personal Assistant public conversation', () => {
     expect(await listWork(origin)).toMatchObject([{ status: 'blocked', blocker: 'needs_review', outcome: 'partial' }])
   })
   it('withdraws project success from list_work when its final receipt is no longer verifiable', async () => {
-    const { origin, assignmentRef, deliveryId, projectHost } = await startAssignment()
+    const { origin, workRef, deliveryId, projectHost } = await startAssignment()
     const report = await replyToParent(projectHost.receive(deliveryId), {
       message: 'Ready.',
       final: true,
       outcome: 'success'
     })
-    await checkReceipt(origin, assignmentRef, report.deliveryId)
+    await checkReceipt(origin, workRef, report.deliveryId)
   })
   it('uses a selected card only for its current revision and disallows silent redirection', async () => {
     const work = await dispatchWork(input('one'), { message: 'Write a report' })
@@ -314,8 +317,8 @@ describe('Personal Assistant public conversation', () => {
     const selection = { workRef: work.workRef, expectedRevision: 1 }
     const turn = input('edit', 'Translate', selection)
     expect(readCoordinatorFacts(host.sessionId, turn.sourceRef)).toContainEqual({
-      kind: 'assignment',
-      ref: expect.stringMatching(/^w/),
+      kind: 'work',
+      workId: work.workRef,
       revision: 1
     })
     await expect(dispatchWork(turn, { message: 'Translate' })).rejects.toThrow()
@@ -325,7 +328,7 @@ describe('Personal Assistant public conversation', () => {
     expect(() => input('stale', 'Ignore stale selection', selection)).toThrow()
     expect(publications.conversation().work).toMatchObject([{ workRef: work.workRef, revision: 2, status: 'accepted' }])
   })
-  it('rejects another input’s revised result even with a fresh reference but keeps its owner and clarification available', async () => {
+  it('rejects another input’s revised result even with the current revision but keeps its owner and clarification available', async () => {
     const work = await dispatchWork(input('original'), { message: 'Report' })
     finish(work)
     const selection = { workRef: work.workRef, expectedRevision: work.revision }
@@ -334,13 +337,12 @@ describe('Personal Assistant public conversation', () => {
     messages.linkReply(host.sessionId, [first.sourceRef], second.turnRef)
     const edit = createTrustedTurn({ ...second, headless: false, sourceRef: first.sourceRef, permission: {} })!
     const revision = await dispatchWork(edit, { message: 'Revise it', ...selection })
-    const updated = listWorkTargets(second).referenceFor(revision.workRef)!
-    expect(updated).toBeTruthy()
-    await expect(publishToUser(second, { work: updated, message: 'Here is the new version.' })).rejects.toThrow()
+    const updated = { work_id: revision.workRef, expected_revision: revision.revision }
+    await expect(publishToUser(second, { ...updated, message: 'Here is the new version.' })).rejects.toThrow()
     await publishToUser(second, { message: 'Which version did you mean?' })
     await publishToUser(edit, {
       message: 'I started the revision.',
-      work: listWorkTargets(edit).referenceFor(work.workRef),
+      ...updated,
       kind: 'progress'
     })
     expect(publications.conversation().entries.at(-1)).toMatchObject({ kind: 'progress', revision: 2 })
@@ -388,17 +390,16 @@ describe('Personal Assistant public conversation', () => {
     const work = await dispatchWork(origin, { message: 'Create report' })
     await checkReceipt(origin, work.workRef, finish(work).id)
   })
-  it('shows a durable blocker on lost linked permission and leaves the ordinary entry usable', async () => {
+  it('shows a durable blocker after the ordinary session becomes unavailable', async () => {
     const linked = sessions.create({ agentId: 'assistant', name: 'My original chat', workspace: { type: 'system' } })
     messages.saveMessage({
       sessionId: linked.id,
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'existing' }] } }
     })
-    pa.setLinkedSession(linked.id, true)
     const origin = input('link')
     const work = await dispatchWork(origin, { message: 'Write a report', target_session_id: linked.id })
-    pa.setLinkedSession(linked.id, false)
     expect(publications.destination(linked.id)).toEqual({ kind: 'ordinary' })
+    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, linked.id)).run()
     expect(publications.work(work.workRef)).toMatchObject({ status: 'blocked', blocker: 'unavailable', artifacts: [] })
     expect(await listWork(origin)).toEqual([])
     expect(() => publications.work('never-granted')).toThrow()

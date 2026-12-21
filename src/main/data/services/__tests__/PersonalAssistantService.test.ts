@@ -70,7 +70,7 @@ describe('Personal Assistant global identity', () => {
     )
     expect(agentService.getAgent(first.agentId)).toMatchObject({
       type: 'pi-durable',
-      configuration: { builtin_role: 'personal-assistant', permission_mode: 'default' }
+      configuration: { builtin_role: 'personal-assistant', permission_mode: 'auto' }
     })
     expect(dbh.db.select().from(agentTable).all()).toHaveLength(3)
     expect(
@@ -112,6 +112,27 @@ describe('Personal Assistant global identity', () => {
     personalAssistantService.enableProject({ workspaceId })
     return workspaceId
   }
+
+  it('defaults new project coordinators to Auto and preserves a saved coordinator permission mode', () => {
+    const global = personalAssistantService.ensureGlobal()
+    const workspaceId = enableProject('permission')
+    const firstProject = personalAssistantService.ensureProjectCoordinator(workspaceId)
+    expect(agentService.getAgent(firstProject.agentId)?.configuration?.permission_mode).toBe('auto')
+
+    for (const binding of [global, firstProject]) {
+      const agent = agentService.getAgent(binding.agentId)!
+      dbh.db
+        .update(agentTable)
+        .set({ configuration: { ...agent.configuration, permission_mode: 'default' } })
+        .where(eq(agentTable.id, binding.agentId))
+        .run()
+    }
+    expect(personalAssistantService.ensureGlobal()).toEqual(global)
+    expect(personalAssistantService.ensureProjectCoordinator(workspaceId)).toEqual(firstProject)
+    for (const binding of [global, firstProject]) {
+      expect(agentService.getAgent(binding.agentId)?.configuration?.permission_mode).toBe('default')
+    }
+  })
 
   it('keeps the chat default available until the first project is bound', async () => {
     seedModel()

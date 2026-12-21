@@ -348,7 +348,10 @@ type SessionMessageContentSearchInput = {
   sessionId?: string
 }
 
+export type SessionSearchScope = { workspaceId?: string; sessionId?: string; workerHead?: string; eligible?: SQL }
+
 type RankedSessionMessageSearchInput = {
+  scope?: SessionSearchScope
   q: string
   limit?: number
   agentId?: string
@@ -386,6 +389,8 @@ function withoutCoordinatedRouting(entity: AgentSessionMessageEntity, visibility
 }
 
 type ListSessionMessagesOptions = {
+  /** Main-verified branch, independent of which messages the caller may see. */
+  branchHead?: string
   visibility?: HistoryVisibility
   cursor?: string
   limit?: number
@@ -2317,7 +2322,18 @@ export class AgentSessionMessageService {
   searchRanked(query: RankedSessionMessageSearchInput): SessionMessageContentSearchItem[] {
     const database = application.get('DbService').getDb()
     const limit = Math.min(Math.max(Math.trunc(query.limit ?? 20), 1), 100)
-    const agentCondition = query.agentId ? sql`agent_session.agent_id = ${query.agentId}` : sql`1 = 1`
+    const { scope } = query
+    const visibility =
+      scope?.sessionId && scope.workerHead
+        ? sql`agent_session.purpose = 'worker' AND agent_session.deleted_at IS NULL AND sm.id IN ${agentSessionPathIds(scope.sessionId, scope.workerHead, { stopAtContextBoundary: true })}`
+        : searchVisibilitySql()
+    const scopeCondition = and(
+      visibility,
+      scope?.eligible,
+      query.agentId ? eq(sessionTable.agentId, query.agentId) : undefined,
+      scope?.sessionId ? eq(sessionTable.id, scope.sessionId) : undefined,
+      scope?.workspaceId ? eq(sessionTable.workspaceId, scope.workspaceId) : undefined
+    )
     const addressableCondition = query.addressableOnly
       ? sql`agent_session.agent_id IS NOT NULL AND a.id IS NOT NULL AND a.deleted_at IS NULL`
       : sql`1 = 1`
@@ -2362,8 +2378,7 @@ export class AgentSessionMessageService {
         JOIN agent_session_message sm ON sm.fts_rowid = agent_session_message_fts.rowid
         JOIN agent_session ON agent_session.id = sm.session_id
         LEFT JOIN agent a ON a.id = agent_session.agent_id
-        WHERE ${searchVisibilitySql()} AND agent_session_message_fts MATCH ${matchQuery}
-          AND ${agentCondition}
+        WHERE ${scopeCondition} AND agent_session_message_fts MATCH ${matchQuery}
           AND ${addressableCondition}
           ${shortTermSql}
         ORDER BY bm25(agent_session_message_fts), sm.created_at DESC, sm.id DESC
@@ -2390,8 +2405,7 @@ export class AgentSessionMessageService {
           JOIN agent_session_message sm ON sm.fts_rowid = agent_session_message_fts.rowid
           JOIN agent_session ON agent_session.id = sm.session_id
           LEFT JOIN agent a ON a.id = agent_session.agent_id
-          WHERE ${searchVisibilitySql()} AND agent_session_message_fts MATCH ${matchQuery}
-            AND ${agentCondition}
+          WHERE ${scopeCondition} AND agent_session_message_fts MATCH ${matchQuery}
             AND ${addressableCondition}
             ${shortTermSql}
           ORDER BY "rankScore", sm.created_at DESC, sm.id DESC
@@ -2431,7 +2445,7 @@ export class AgentSessionMessageService {
           FROM agent_session_message sm
           JOIN agent_session ON agent_session.id = sm.session_id
           LEFT JOIN agent a ON a.id = agent_session.agent_id
-          WHERE ${searchVisibilitySql()} AND ${agentCondition}
+          WHERE ${scopeCondition}
             AND ${addressableCondition}
             AND ${sql.join(conditions, sql` AND `)}
           ORDER BY "textLen", sm.created_at DESC, sm.id DESC
@@ -2652,11 +2666,16 @@ export class AgentSessionMessageService {
       })
     }
 
-    const head = anchor?.id ?? getAgentSessionHead(database, sessionId)
+    const head = options.branchHead ?? anchor?.id ?? getAgentSessionHead(database, sessionId)
     const filters = [
       eq(sessionMessagesTable.sessionId, sessionId),
       ne(sessionMessagesTable.role, 'root'),
-      head ? inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)) : sql`0`
+      head
+        ? inArray(
+            sessionMessagesTable.id,
+            agentSessionPathIds(sessionId, head, { stopAtContextBoundary: !!options.branchHead })
+          )
+        : sql`0`
     ]
     const visible = historyVisibilitySql(options.visibility)
     if (visible) filters.push(visible)
@@ -2924,7 +2943,7 @@ export class AgentSessionMessageService {
   getSessionMessage(
     sessionId: string,
     messageId: string,
-    options: AgentSessionMessageReadQuery & { visibility?: HistoryVisibility } = {}
+    options: AgentSessionMessageReadQuery & { visibility?: HistoryVisibility; branchHead?: string } = {}
   ): AgentSessionMessageEntity {
     const database = application.get('DbService').getDb()
     this.assertActiveSession(database, sessionId)
@@ -2933,7 +2952,8 @@ export class AgentSessionMessageService {
       sessionId,
       messageId,
       options.deferToolOutputs,
-      options.visibility
+      options.visibility,
+      options.branchHead
     )
     if (!row || row.role === 'root') throw DataApiErrorFactory.notFound('Message', messageId)
     if (options.deferToolOutputs) {
@@ -3721,7 +3741,8 @@ export class AgentSessionMessageService {
     sessionId: string,
     messageId: string,
     includePartIds = false,
-    visibility?: HistoryVisibility
+    visibility?: HistoryVisibility,
+    branchHead?: string
   ): SessionMessage | null {
     const rows = db
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
@@ -3730,6 +3751,12 @@ export class AgentSessionMessageService {
         and(
           eq(sessionMessagesTable.sessionId, sessionId),
           eq(sessionMessagesTable.id, messageId),
+          branchHead
+            ? inArray(
+                sessionMessagesTable.id,
+                agentSessionPathIds(sessionId, branchHead, { stopAtContextBoundary: true })
+              )
+            : undefined,
           historyVisibilitySql(visibility)
         )
       )

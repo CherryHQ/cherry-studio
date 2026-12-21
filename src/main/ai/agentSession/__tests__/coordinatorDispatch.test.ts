@@ -18,6 +18,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
@@ -143,6 +144,50 @@ describe('coordinator work dispatch', () => {
     ).rejects.toThrow()
     expect(rows()).toHaveLength(1)
   })
+  it('rejects receipts and retries when the same environment points at a different checkout', async () => {
+    dbh.db
+      .insert(agentWorkspaceEnvironmentTable)
+      .values({
+        id: 'tree',
+        name: 'Checkout',
+        path: tmpdir(),
+        workspaceId: 'A',
+        pluginId: 'git',
+        provisionerId: 'test'
+      })
+      .run()
+    const turn = host.next('checkout')
+    const args = { message: 'Write the report', workspace_id: 'A', environment: 'tree' }
+    const first = await dispatchWork(turn, args)
+    const { result } = finish(first)
+    expect(pa.readCoordinatorReceipt(host.sessionId, result.id)?.requestId).toBe(first.deliveryId)
+    dbh.db
+      .update(agentWorkspaceEnvironmentTable)
+      .set({ path: process.cwd() })
+      .where(eq(agentWorkspaceEnvironmentTable.id, 'tree'))
+      .run()
+    expect(pa.readCoordinatorReceipt(host.sessionId, result.id)).toBeUndefined()
+    expect(() => listWorkTargets(turn, first.workRef)).toThrow()
+    await expect(dispatchWork(turn, args)).rejects.toThrow()
+  })
+  it('limits ordinary discovery and cancellation to the project selected for this input', async () => {
+    pa.enableProject({ workspaceId: 'A' })
+    const chosen = sessions.create({
+      agentId: 'assistant',
+      name: 'Recent',
+      workspace: { type: 'user', workspaceId: 'A' }
+    })
+    const first = await dispatchWork(host.next('before'), { message: 'First report', workspace_id: 'B' })
+    const turn = host.next('project-a')
+    publications.recordInputTx(dbh.db, turn.sessionId, turn.sourceRef, undefined, 'A')
+    const choices = listWorkTargets(turn)
+    expect(choices.visible.sessions).toMatchObject([{ session_id: chosen.id }])
+    expect(() => listWorkTargets(turn, first.workRef)).toThrow()
+    await expect(cancelWork(turn, first.deliveryId)).rejects.toThrow()
+    expect(messages.getSessionMessage(first.sessionId, first.deliveryId).delivery?.status).toBe('accepted')
+    const second = await dispatchWork(turn, { message: 'Second report', target_session_id: chosen.id })
+    expect(second.sessionId).toBe(chosen.id)
+  })
   it('uses the coordinator model only for a default worker without a model, leaving ordinary defaults alone', async () => {
     dbh.db
       .insert(userProviderTable)
@@ -172,7 +217,13 @@ describe('coordinator work dispatch', () => {
     const first = await dispatchWork(host.next('first'), { message: 'Write report' })
     const { result, reply } = finish(first)
     expect(readCoordinatorFacts(host.sessionId, result.id)).toEqual([
-      { kind: 'result', ref: expect.stringMatching(/^w[\w-]{12}$/), status: 'completed' }
+      expect.objectContaining({
+        kind: 'result',
+        workId: first.workRef,
+        deliveryId: first.deliveryId,
+        revision: 1,
+        status: 'completed'
+      })
     ])
     const separate = messages.saveMessage({
       sessionId: first.sessionId,
@@ -201,7 +252,49 @@ describe('coordinator work dispatch', () => {
     await expect(dispatchWork(host.next('third'), edit)).rejects.toThrow()
     expect(rows()).toHaveLength(2)
   })
-  it('allows linking only after all task bindings end, even when a report remains linked', () => {
+  it('applies PA eligibility before limiting recent sessions, message hits and name hits', async () => {
+    const create = (text: string) => {
+      const session = sessions.create({ agentId: 'assistant', name: 'Inventory', workspace: { type: 'system' } })
+      const note = messages.saveMessage({
+        sessionId: session.id,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text }] } }
+      })
+      return { id: session.id, messageId: note.id }
+    }
+    const allowed = create('Stocktake notes from the warehouse')
+    dbh.db.update(agentSessionTable).set({ lastActivityAt: 1 }).where(eq(agentSessionTable.id, allowed.id)).run()
+    const blocked = create('Stocktake')
+    dbh.db
+      .insert(jobScheduleTable)
+      .values({
+        id: 'stocktake',
+        type: 'agent.task',
+        name: 'Stocktake',
+        trigger: { kind: 'interval', ms: 60_000 },
+        jobInputTemplate: {},
+        catchUpPolicy: { kind: 'skip-missed' }
+      })
+      .run()
+    agentTaskConversationService.bindTx(dbh.db, 'stocktake', blocked.id)
+
+    const project = pa.enableProject({ workspaceId: 'B' })
+    for (let index = 0; index < 20; index++)
+      sessions.create({ agentId: 'assistant', name: 'Paused ' + index, workspace: { type: 'user', workspaceId: 'B' } })
+    pa.updateProject('B', { state: 'paused', expectedRevision: project.revision })
+    const origin = host.next('inventory')
+    const tool = createCoordinatorTools().find((entry) => entry.name === 'session_search')!
+    const search = async (query: string) => {
+      const result = await tool.execute(origin, { query, limit: 1 }, new AbortController().signal)
+      expect(result.isError, result.output).toBeFalsy()
+      return JSON.parse(result.output).sessions
+    }
+    expect.soft(await search('Inventory')).toMatchObject([{ session_id: allowed.id }])
+    expect
+      .soft(await search('Stocktake'))
+      .toMatchObject([{ session_id: allowed.id, matches: [{ message_id: allowed.messageId }] }])
+    expect(listWorkTargets(origin).visible.sessions).toContainEqual(expect.objectContaining({ session_id: allowed.id }))
+  })
+  it('allows ordinary dispatch only after all task bindings end, even when a report remains linked', () => {
     const session = sessions.create({ agentId: 'assistant', name: 'Personal', workspace: { type: 'system' } })
     for (const id of ['a', 'b']) {
       dbh.db
@@ -220,27 +313,41 @@ describe('coordinator work dispatch', () => {
       ).toBe(true)
     }
     agentTaskConversationService.linkTx(dbh.db, 'a', session.id)
-    expect(() => pa.setLinkedSession(session.id, true)).toThrow()
+    const origin = host.next('task')
+    const select = () => listWorkTargets(origin).session(session.id)
+    expect(listWorkTargets(origin).visible.sessions).not.toContainEqual(
+      expect.objectContaining({ session_id: session.id })
+    )
+    expect(select).toThrow()
     sessions.clearTaskScheduleTx(dbh.db, 'a')
-    expect(() => pa.setLinkedSession(session.id, true)).toThrow()
+    expect(select).toThrow()
     sessions.clearTaskScheduleTx(dbh.db, 'b')
     expect(agentTaskConversationService.listTaskIdsForSessionsTx(dbh.db, [session.id])).toEqual(['a'])
-    expect(() => pa.setLinkedSession(session.id, true)).not.toThrow()
+    expect(select).not.toThrow()
   })
-  it('checks the current ordinary grant on dispatch, claim, and receipt without changing the original entry', async () => {
+  it('discovers ordinary sessions directly and rejects an altered workspace on receipt and replay', async () => {
     const session = sessions.create({ agentId: 'assistant', name: 'Personal', workspace: { type: 'system' } })
     const origin = host.next('first', 'Write report')
     const args = { message: 'Write report', target_session_id: session.id }
-    await expect(dispatchWork(origin, args)).rejects.toThrow()
-    pa.setLinkedSession(session.id, true)
+    expect(listWorkTargets(origin).visible.sessions).toContainEqual(
+      expect.objectContaining({ session_id: session.id, name: 'Personal' })
+    )
     const work = await dispatchWork(origin, args)
     expect(() => pa.assertWorkDeliveryTx(dbh.db, session.id, work.deliveryId)).not.toThrow()
     const { result } = finish(work)
     expect(pa.readCoordinatorReceipt(host.sessionId, result.id)?.requestId).toBe(work.deliveryId)
-    pa.setLinkedSession(session.id, false)
+    expect(listWorkTargets(origin, work.workRef).visible.work).toMatchObject([
+      {
+        work_id: work.workRef,
+        delivery_id: work.deliveryId,
+        revision: 1,
+        session_id: session.id,
+        receipt: { message_id: result.id, outcome: 'success', message: 'Report ready' }
+      }
+    ])
+    dbh.db.update(agentSessionTable).set({ workspaceId: 'A' }).where(eq(agentSessionTable.id, session.id)).run()
     expect(pa.readCoordinatorReceipt(host.sessionId, result.id)).toBeUndefined()
     expect(sessions.getById(session.id, { ordinaryOnly: true }).id).toBe(session.id)
-    pa.setLinkedSession(session.id, true)
     await expect(dispatchWork(origin, args)).rejects.toThrow()
     expect(listWorkTargets(origin).visible.work).toHaveLength(0)
     expect(pa.readCoordinatorReceipt(host.sessionId, result.id)).toBeUndefined()
@@ -317,17 +424,22 @@ describe('coordinator work dispatch', () => {
     const results = messages.listAcceptedSessionDeliveries(host.sessionId)
     expect(results).toHaveLength(1)
     expect(readCoordinatorFacts(host.sessionId, results[0].id)).toEqual([
-      { kind: 'result', ref: expect.stringMatching(/^w[\w-]{12}$/), status: 'completed' }
+      expect.objectContaining({
+        kind: 'result',
+        workId: first.workRef,
+        deliveryId: first.deliveryId,
+        revision: 1,
+        status: 'completed'
+      })
     ])
     expect(messages.getSessionMessage(sessionId, deliveryId).delivery?.status).toBe('consumed')
     expect(host.kick).toHaveBeenCalledOnce()
   })
-  it('distinguishes two linked destinations with the same name and agent before approval', () => {
+  it('distinguishes two ordinary destinations with the same name and agent before approval', () => {
     const origin = host.next('linked', 'Check this.')
     const targets = Array.from({ length: 2 }, () =>
       sessions.create({ agentId: 'assistant', name: 'Review', workspace: { type: 'system' } })
     )
-    for (const target of targets) pa.setLinkedSession(target.id, true)
     const views = targets.map(
       ({ id }) => describeDispatchWork(origin, { target_session_id: id, message: 'Check this.' }).preview
     )
@@ -336,13 +448,19 @@ describe('coordinator work dispatch', () => {
     )
     expect(views[0]).not.toEqual(views[1])
   })
-  it('replays an acknowledged tool revision once even after its short reference was superseded', async () => {
+  it('replays an acknowledged tool revision once with its original expected revision', async () => {
     const first = await dispatchWork(host.next('first'), { message: 'Write report' })
     finish(first)
     const origin = host.next('second')
     const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
     const signal = new AbortController().signal
-    const args = { title: 'Weekly', message: 'Translate', work: listWorkTargets(origin).visible.work[0].ref, item: 1 }
+    const args = {
+      title: 'Weekly',
+      message: 'Translate',
+      work_id: first.workRef,
+      expected_revision: first.revision,
+      item: 1
+    }
     expect(tool.describeApproval!(origin, args).preview).toMatchObject({ workRef: first.workRef, revision: 1 })
     const original = await tool.execute(origin, args, signal)
     const replay = tool.describeApproval!(origin, args)
@@ -352,7 +470,7 @@ describe('coordinator work dispatch', () => {
     expect(await tool.execute(origin, { ...args, message: 'Send' }, signal)).toMatchObject({ isError: true })
     expect(rows().map((r) => r.revision)).toEqual([1, 2])
   })
-  it('matches a receipt to one of two identically named works by its current short reference', async () => {
+  it('matches a receipt to one of two identically named works by stable work and delivery IDs', async () => {
     const origin = host.next('pair')
     const args = { title: 'Weekly', message: 'Report' }
     const first = await dispatchWork(origin, args)
@@ -362,14 +480,14 @@ describe('coordinator work dispatch', () => {
     const [fact] = readCoordinatorFacts(host.sessionId, result.id)
     const targets = listWorkTargets(receipt)
     expect(targets.visible.work).toHaveLength(2)
-    expect(fact.ref).not.toBe(first.workRef)
-    expect(targets.work(fact.ref)?.deliveryId).toBe(first.deliveryId)
+    expect(fact).toMatchObject({ workId: first.workRef, deliveryId: first.deliveryId })
+    expect(targets.work(first.workRef)?.deliveryId).toBe(first.deliveryId)
+    expect(targets.visible.sessions).toEqual([])
     await expect(cancelWork(receipt, first.deliveryId)).rejects.toThrow()
   })
-  it('delivers the approved message alone to a linked session and on revision', async () => {
+  it('delivers the approved message alone to an ordinary session and on revision', async () => {
     const session = sessions.create({ agentId: 'assistant', name: 'Existing', workspace: { type: 'system' } })
     const origin = host.next('request', 'Check total. Private detail.')
-    pa.setLinkedSession(session.id, true)
     const input = { target_session_id: session.id, message: 'Verify the sum.' }
     const { preview, identity } = describeDispatchWork(origin, input)
     expect(preview).toMatchObject({ instructions: [input.message] })
@@ -387,29 +505,24 @@ describe('coordinator work dispatch', () => {
       { type: 'text', text: 'Review sales tax.' }
     ])
   })
-  it('does not substitute a replacement link while preparing a delivery', async () => {
+  it('does not substitute a different workspace while preparing a delivery', async () => {
     const session = sessions.create({ agentId: 'assistant', name: 'Selected', workspace: { type: 'system' } })
     const origin = host.next('source', 'Use the quote.')
-    pa.setLinkedSession(session.id, true)
     const pending = dispatchWork(origin, {
       message: 'Use the quote.',
       target_session_id: session.id
     })
-    pa.setLinkedSession(session.id, false)
-    pa.setLinkedSession(session.id, true)
+    dbh.db.update(agentSessionTable).set({ workspaceId: 'A' }).where(eq(agentSessionTable.id, session.id)).run()
     await expect(pending).rejects.toThrow()
     expect(rows()).toEqual([])
     expect(messages.listAcceptedSessionDeliveries(session.id)).toEqual([])
     expect(host.kick).not.toHaveBeenCalled()
   })
-  it('does not reuse an old session reference after a grant changes between batch items', async () => {
+  it('does not reuse a session archived between batch items', async () => {
     const session = sessions.create({ agentId: 'assistant', name: 'Linked', workspace: { type: 'system' } })
     const origin = host.next('relink')
-    pa.setLinkedSession(session.id, true)
-    const [target] = listWorkTargets(origin).visible.sessions
     host.kick.mockImplementationOnce(() => {
-      pa.setLinkedSession(session.id, false)
-      pa.setLinkedSession(session.id, true)
+      dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, session.id)).run()
     })
     const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
     const result = await tool.execute(
@@ -417,7 +530,7 @@ describe('coordinator work dispatch', () => {
       {
         items: [
           { item: 1, title: 'Report', message: 'Prepare report' },
-          { item: 2, title: 'Review', message: 'Submit for review', session: target.ref }
+          { item: 2, title: 'Review', message: 'Submit for review', session_id: session.id }
         ]
       },
       new AbortController().signal
@@ -469,7 +582,7 @@ describe('coordinator work dispatch', () => {
     expect(rows()).toHaveLength(1)
     expect(host.kick).toHaveBeenCalledOnce()
   })
-  it('rejects copied credentials, a stale turn, fabricated inputs and short references from another turn', async () => {
+  it('reuses stable identities across turns while rejecting fabricated targets, stale turns, stale revisions and old cancellations', async () => {
     const origin = host.next('first')
     await expect(dispatchWork({ ...origin }, { message: 'forged' })).rejects.toThrow()
     const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
@@ -477,11 +590,27 @@ describe('coordinator work dispatch', () => {
     const args = { title: 'Report', message: 'Draft', item: 1 }
     expect(await tool.execute(origin, { ...args, target_session_id: 'raw' }, signal)).toMatchObject({ isError: true })
     const accepted = JSON.parse((await tool.execute(origin, args, signal)).output)
-    expect(accepted).toMatchObject({ accepted: true, work: expect.any(String) })
-    expect(JSON.stringify(listWorkTargets(origin).visible)).not.toContain(rows()[0].sessionId)
+    const [row] = rows()
+    expect(accepted).toMatchObject({
+      accepted: true,
+      work_id: row.workRef,
+      revision: 1,
+      delivery_id: row.deliveryId,
+      session_id: row.sessionId
+    })
+    finish(row)
     const next = host.next('second')
-    expect(() => listWorkTargets(next).work(accepted.work)).toThrow()
+    expect(() => listWorkTargets(next).session(row.sessionId)).toThrow()
+    expect(() => listWorkTargets(next).session(host.sessionId)).toThrow()
+    await expect(dispatchWork(next, { message: 'forged', target_session_id: row.sessionId })).rejects.toThrow()
     await expect(dispatchWork(origin, { item: 2, message: 'late' })).rejects.toThrow()
-    expect(rows()).toHaveLength(1)
+    const edit = { ...args, message: 'Translate', work_id: accepted.work_id, expected_revision: accepted.revision }
+    const revised = JSON.parse((await tool.execute(next, edit, signal)).output)
+    expect(revised).toMatchObject({ accepted: true, work_id: row.workRef, revision: 2, session_id: row.sessionId })
+    const latest = host.next('third')
+    expect(await tool.execute(latest, edit, signal)).toMatchObject({ isError: true })
+    await expect(cancelWork(latest, accepted.delivery_id)).rejects.toThrow()
+    expect(messages.getSessionMessage(row.sessionId, revised.delivery_id).delivery?.status).toBe('accepted')
+    expect(rows()).toHaveLength(2)
   })
 })
