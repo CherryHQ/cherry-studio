@@ -2,7 +2,7 @@ import { getVoiceVendor } from '../catalog/vendors'
 import { VoiceRuntimeError } from '../contracts/errors'
 import type { VoiceTransportDeps } from '../contracts/sessions'
 import type { VoiceCapabilityKind, VoiceCredential, VoiceModelDescriptor, VoiceVendorId } from '../contracts/vendors'
-import { buildHeaders, normalizeBaseUrl, requestJson, requireApiKey } from '../internal/http'
+import { buildHeaders, normalizeBaseUrl, requestJson, requireApiKey, stripV1Suffix } from '../internal/http'
 import { classifyGeminiVoiceModel, classifyOpenAiVoiceModel } from './classifyModel'
 
 export interface DiscoverVoiceModelsInput {
@@ -144,7 +144,7 @@ async function discoverElevenLabsModels(
 ): Promise<VoiceModelDescriptor[]> {
   const vendor = getVoiceVendor('elevenlabs')
   const apiKey = requireApiKey(credential, 'elevenlabs')
-  const baseUrl = normalizeBaseUrl(credential.baseUrl, vendor.defaultBaseUrl, 'elevenlabs')
+  const baseUrl = stripV1Suffix(normalizeBaseUrl(credential.baseUrl, vendor.defaultBaseUrl, 'elevenlabs'))
   const headers = buildHeaders({ 'xi-api-key': apiKey }, credential.headers)
   const items = await requestJson<readonly ElevenLabsModelItem[]>(
     {

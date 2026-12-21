@@ -3,7 +3,8 @@ import {
   createMiniMaxTtsAdapter,
   createOpenAiSttBatchAdapter,
   createOpenAiTtsAdapter,
-  createVolcengineTtsAdapter
+  createVolcengineTtsAdapter,
+  normalizeVoiceBaseUrl
 } from '@cherrystudio/voice-runtime/adapters'
 import { getVoiceVendor, clampSpeechSpeed, supportsSpeechVoice } from '@cherrystudio/voice-runtime/catalog'
 import {
@@ -117,30 +118,16 @@ function mapCloudError(error: unknown, signal?: AbortSignal): VoiceRuntimeError 
   return new VoiceRuntimeError('operation_failed')
 }
 
-function assertAllowedVoiceBaseUrl(baseUrl: string): void {
-  let parsed: URL
-  try {
-    parsed = new URL(baseUrl)
-  } catch {
-    throw new VoiceRuntimeError('invalid_request')
-  }
-  if (parsed.username || parsed.password || baseUrl.includes('?') || baseUrl.includes('#')) {
-    throw new VoiceRuntimeError('invalid_request')
-  }
-  const hostname = parsed.hostname.toLowerCase()
-  const loopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]'
-  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) {
-    throw new VoiceRuntimeError('invalid_request')
-  }
-}
-
 function resolveConnection({ provider, vendorId, apiModelId }: CloudModel, endpoint?: EndpointType) {
   let baseUrl = withoutTrailingSlash(getBaseUrl(provider, endpoint).trim())
   if (!baseUrl) throw new VoiceRuntimeError('invalid_request')
   if (isOpenAiAudio(vendorId)) baseUrl = formatApiHost(baseUrl)
   if (!baseUrl) throw new VoiceRuntimeError('invalid_request')
-  if (vendorId === 'minimax' || vendorId === 'elevenlabs') baseUrl = baseUrl.replace(/\/v1$/, '')
-  assertAllowedVoiceBaseUrl(baseUrl)
+  try {
+    baseUrl = normalizeVoiceBaseUrl(baseUrl, baseUrl, vendorId)
+  } catch (error) {
+    throw mapCloudError(error)
+  }
   const headers = new Headers(getExtraHeaders(provider))
   if (vendorId !== 'volcengine') return { baseUrl, headers }
 
@@ -148,9 +135,7 @@ function resolveConnection({ provider, vendorId, apiModelId }: CloudModel, endpo
   if (!appId && apiModelId === 'seed-tts-1.1') {
     throw new VoiceRuntimeError('invalid_request')
   }
-  const resourceId =
-    headers.get('X-Api-Resource-Id')?.trim() ||
-    (apiModelId === 'seed-tts-2.0' || apiModelId === 'doubao-tts-bigmodel' ? 'seed-tts-2.0' : undefined)
+  const resourceId = headers.get('X-Api-Resource-Id')?.trim() || undefined
   for (const name of ['X-Api-App-Key', 'X-Api-App-Id', 'X-Api-Access-Key', 'X-Api-Key', 'X-Api-Resource-Id']) {
     headers.delete(name)
   }
@@ -196,16 +181,6 @@ export function getCloudVoiceStatus(modelId: string): OutputFor<'ai.voice.model.
   } catch (error) {
     return failedStatus(error)
   }
-}
-
-export function resolveCloudSpeechCapabilities(modelId: string) {
-  const { model, vendorId } = resolveCloudModel(modelId)
-  return supportsCloudSpeech(model, vendorId) ? speechCapabilities : []
-}
-
-export function resolveCloudTranscriptionCapabilities(modelId: string) {
-  const { model, vendorId } = resolveCloudModel(modelId)
-  return supportsCloudTranscription(model, vendorId) ? transcriptionCapabilities : []
 }
 
 export function resolveCloudSpeechConfiguration(

@@ -204,20 +204,22 @@ export class VoiceSessionService extends BaseService {
     return listVoiceModels()
   }
 
-  resolveTranscription(owner: VoiceOwner, input: InputFor<'ai.voice.transcription.resolve'>) {
+  async resolveTranscription(owner: VoiceOwner, input: InputFor<'ai.voice.transcription.resolve'>) {
     if (input.modelId && isCloudVoiceModelId(input.modelId)) {
-      const modelId = input.modelId
-      return this.inspectCloud(owner, async () => resolveCloudTranscriptionConfiguration({ ...input, modelId }))
+      this.requireAdmission()
+      this.requireOwner(owner)
+      return resolveCloudTranscriptionConfiguration({ ...input, modelId: input.modelId })
     }
     return this.inspect(owner, (signal) => resolveTranscriptionConfiguration(input, signal))
   }
 
-  resolveSpeech(owner: VoiceOwner, input: InputFor<'ai.voice.speech.resolve'>) {
+  async resolveSpeech(owner: VoiceOwner, input: InputFor<'ai.voice.speech.resolve'>) {
     if (input.modelId && isCloudVoiceModelId(input.modelId)) {
-      const modelId = input.modelId
-      return this.inspectCloud(owner, async () => resolveCloudSpeechConfiguration({ ...input, modelId }))
+      this.requireAdmission()
+      this.requireOwner(owner)
+      return resolveCloudSpeechConfiguration({ ...input, modelId: input.modelId })
     }
-    return this.inspect(owner, (signal) => resolveSpeechSelection(input, signal))
+    return this.inspect(owner, (signal) => resolveSpeechConfiguration(input, signal))
   }
 
   describeModel(modelId: string) {
@@ -247,9 +249,11 @@ export class VoiceSessionService extends BaseService {
     return this.inspect(owner, (signal) => listLocalAsrLocales(modelId, signal))
   }
 
-  status(owner: VoiceOwner, input: InputFor<'ai.voice.model.status'>) {
+  async status(owner: VoiceOwner, input: InputFor<'ai.voice.model.status'>) {
     if (isCloudVoiceModelId(input.modelId)) {
-      return this.inspectCloud(owner, async () => getCloudVoiceStatus(input.modelId))
+      this.requireAdmission()
+      this.requireOwner(owner)
+      return getCloudVoiceStatus(input.modelId)
     }
     return this.inspect(owner, (signal) => getLocalVoiceStatus(input.modelId, input, signal))
   }
@@ -1361,11 +1365,7 @@ export class VoiceSessionService extends BaseService {
     await this.closeSession(session, true)
   }
 
-  private async inspect<T>(owner: VoiceOwner, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    this.requireAdmission()
-    this.requireOwner(owner)
-    if (this.active) throw new VoiceRuntimeError('busy')
-    const controller = new AbortController()
+  private bindOwnerAbort(owner: VoiceOwner, controller: AbortController): () => void {
     const terminate = () => controller.abort(new VoiceRuntimeError('aborted'))
     const navigation = (...args: unknown[]) => {
       const details = args[0] as { isMainFrame?: boolean; isSameDocument?: boolean } | undefined
@@ -1376,6 +1376,19 @@ export class VoiceSessionService extends BaseService {
     owner.webContents.once('destroyed', terminate)
     owner.webContents.on('render-process-gone', terminate)
     owner.webContents.on('did-start-navigation', navigation)
+    return () => {
+      owner.webContents.removeListener('destroyed', terminate)
+      owner.webContents.removeListener('render-process-gone', terminate)
+      owner.webContents.removeListener('did-start-navigation', navigation)
+    }
+  }
+
+  private async inspect<T>(owner: VoiceOwner, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    this.requireAdmission()
+    this.requireOwner(owner)
+    if (this.active) throw new VoiceRuntimeError('busy')
+    const controller = new AbortController()
+    const unbind = this.bindOwnerAbort(owner, controller)
     const promise = Promise.resolve().then(async () => {
       controller.signal.throwIfAborted()
       const result = await work(controller.signal)
@@ -1386,9 +1399,7 @@ export class VoiceSessionService extends BaseService {
     try {
       return await promise
     } finally {
-      owner.webContents.removeListener('destroyed', terminate)
-      owner.webContents.removeListener('render-process-gone', terminate)
-      owner.webContents.removeListener('did-start-navigation', navigation)
+      unbind()
       this.inspections.delete(promise)
     }
   }
@@ -1406,16 +1417,7 @@ export class VoiceSessionService extends BaseService {
     }
     const controller = new AbortController()
     if (supersedeKey) this.ownerCloudLookups.set(supersedeKey, controller)
-    const terminate = () => controller.abort(new VoiceRuntimeError('aborted'))
-    const navigation = (...args: unknown[]) => {
-      const details = args[0] as { isMainFrame?: boolean; isSameDocument?: boolean } | undefined
-      const isMainFrame = details?.isMainFrame ?? (args[3] as boolean | undefined)
-      const isInPlace = details?.isSameDocument ?? (args[2] as boolean | undefined)
-      if (isMainFrame && !isInPlace) terminate()
-    }
-    owner.webContents.once('destroyed', terminate)
-    owner.webContents.on('render-process-gone', terminate)
-    owner.webContents.on('did-start-navigation', navigation)
+    const unbind = this.bindOwnerAbort(owner, controller)
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(CLOUD_INSPECTION_TIMEOUT_MS)])
     const promise = Promise.resolve().then(async () => {
       signal.throwIfAborted()
@@ -1427,9 +1429,7 @@ export class VoiceSessionService extends BaseService {
     try {
       return await promise
     } finally {
-      owner.webContents.removeListener('destroyed', terminate)
-      owner.webContents.removeListener('render-process-gone', terminate)
-      owner.webContents.removeListener('did-start-navigation', navigation)
+      unbind()
       this.cloudInspections.delete(promise)
       if (supersedeKey && this.ownerCloudLookups.get(supersedeKey) === controller) {
         this.ownerCloudLookups.delete(supersedeKey)

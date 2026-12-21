@@ -1,8 +1,8 @@
 import { getVoiceVendor } from '../../catalog/vendors'
-import { isAbortError, mapHttpStatusToVoiceErrorCode, VoiceRuntimeError } from '../../contracts/errors'
+import { VoiceRuntimeError } from '../../contracts/errors'
 import type { SttBatchAdapter, SttBatchInput, SttBatchResult, VoiceTransportDeps } from '../../contracts/sessions'
 import type { VoiceCredential, VoiceVendorId } from '../../contracts/vendors'
-import { buildHeaders, readErrorNote, resolveFetch, normalizeBaseUrl } from '../../internal/http'
+import { buildHeaders, normalizeBaseUrl, requestStreamResponse } from '../../internal/http'
 
 interface OpenAiTranscriptionJson {
   readonly text?: string
@@ -28,7 +28,6 @@ export function createOpenAiSttBatchAdapter(
         throw new VoiceRuntimeError('invalid-config', 'Missing API key for openai.', { vendorId })
       }
 
-      const fn = resolveFetch(deps?.fetch)
       const form = new FormData()
       const copy = new Uint8Array(input.audio)
       form.append('file', new Blob([copy], { type: input.mimeType }), input.filename ?? 'speech.wav')
@@ -39,37 +38,17 @@ export function createOpenAiSttBatchAdapter(
       else if (input.prompt) form.append('prompt', input.prompt)
 
       const headers = buildHeaders(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, credential.headers)
-
-      let response: Response
-      try {
-        response = await fn(`${baseUrl}/audio/transcriptions`, {
+      const response = await requestStreamResponse(
+        {
+          url: `${baseUrl}/audio/transcriptions`,
           method: 'POST',
           headers,
           body: form,
-          redirect: 'error',
-          signal: input.signal
-        })
-      } catch (error) {
-        if (isAbortError(error) || input.signal?.aborted) {
-          throw new VoiceRuntimeError('aborted', 'Transcription aborted.', {
-            vendorId,
-            cause: error
-          })
-        }
-        throw new VoiceRuntimeError('network', `Network error calling ${vendorId} STT.`, {
           vendorId,
-          cause: error
-        })
-      }
-
-      if (!response.ok) {
-        const note = await readErrorNote(response)
-        throw new VoiceRuntimeError(
-          mapHttpStatusToVoiceErrorCode(response.status),
-          note || `${vendorId} STT returned HTTP ${response.status}`,
-          { statusCode: response.status, vendorId }
-        )
-      }
+          signal: input.signal
+        },
+        deps?.fetch
+      )
 
       const bodyText = await response.text()
       const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() ?? ''

@@ -15,7 +15,6 @@ const { reconcileTriggerMock } = vi.hoisted(() => ({
 }))
 const createModelsMock = vi.fn()
 const deleteModelsMock = vi.fn()
-const updateModelsMock = vi.fn()
 const enableProviderWhenModelsAvailableMock = vi.fn()
 const fetchResolvedProviderModelsMock = vi.fn()
 const resolveCreateModelEndpointTypesMock = vi.fn()
@@ -27,11 +26,9 @@ vi.mock('@renderer/hooks/useModel', () => ({
   useModelMutations: () => ({
     createModels: createModelsMock,
     deleteModels: deleteModelsMock,
-    updateModels: updateModelsMock,
     isCreating: false,
     isDeleting: false,
-    isBulkDeleting: false,
-    isBulkUpdating: false
+    isBulkDeleting: false
   }),
   useModels: (...args: any[]) => useModelsMock(...args)
 }))
@@ -98,7 +95,6 @@ describe('useProviderModelPullReconcile', () => {
     MockUseDataApiUtils.mockMutationWithTrigger('POST', '/providers/:providerId/models:reconcile', reconcileTriggerMock)
     createModelsMock.mockResolvedValue([])
     deleteModelsMock.mockResolvedValue(undefined)
-    updateModelsMock.mockResolvedValue([])
     reconcileTriggerMock.mockResolvedValue([])
     enableProviderWhenModelsAvailableMock.mockResolvedValue(undefined)
     fetchResolvedProviderModelsMock.mockResolvedValue({ models: [fetchedModel] })
@@ -140,12 +136,10 @@ describe('useProviderModelPullReconcile', () => {
       await result.current.reloadModels()
     })
     expect(result.current.allModels).toEqual([discovered])
-    expect(updateModelsMock).not.toHaveBeenCalled()
     const added = { ...discovered, id: 'openai::whisper-1', apiModelId: 'whisper-1' }
     await act(async () => {
       await result.current.addModels([...result.current.allModels, added as (typeof result.current.allModels)[number]])
     })
-    expect(updateModelsMock).not.toHaveBeenCalled()
     expect(createModelsMock).toHaveBeenCalledWith([
       expect.objectContaining({
         modelId: 'whisper-1',
