@@ -372,6 +372,45 @@ describe('ConversationNavigationService', () => {
     )
   })
 
+  it('restores and focuses a minimized detached subwindow owner during focusOrOpen', async () => {
+    const minimizedSubWindow = {
+      isDestroyed: vi.fn(() => false),
+      isMinimized: vi.fn(() => true),
+      restore: vi.fn(),
+      show: vi.fn(),
+      focus: vi.fn()
+    }
+    mocks.getWindow.mockImplementation((id: string) => (id === 'sub-minimized' ? minimizedSubWindow : undefined))
+    mocks.getWindowInfosByType.mockImplementation((type: WindowType) =>
+      type === WindowType.Main
+        ? [windowInfo('main-1', WindowType.Main, { isFocused: true })]
+        : [windowInfo('sub-minimized', WindowType.SubWindow, { isVisible: false, isFocused: false })]
+    )
+
+    const navigation = service.focusOrOpen(target, 'Refactor project', 'main-1')
+    const requestId = ownershipRequestId('sub-minimized')
+    service.reportOwnership(requestId, 'main-1', false)
+    service.reportOwnership(requestId, 'sub-minimized', true)
+
+    await vi.waitFor(() =>
+      expect(mocks.send).toHaveBeenCalledWith('sub-minimized', 'navigation.conversation_focus_or_open_requested', {
+        requestId,
+        target,
+        title: 'Refactor project'
+      })
+    )
+    service.reportOwnership(requestId, 'sub-minimized', true)
+    await navigation
+
+    expect(minimizedSubWindow.restore).toHaveBeenCalledOnce()
+    expect(minimizedSubWindow.show).toHaveBeenCalledOnce()
+    expect(minimizedSubWindow.focus).toHaveBeenCalledOnce()
+    expect(minimizedSubWindow.restore.mock.invocationCallOrder[0]).toBeLessThan(
+      minimizedSubWindow.focus.mock.invocationCallOrder[0]
+    )
+    expect(mocks.openRouteInMainWindow).not.toHaveBeenCalled()
+  })
+
   it('retries an incomplete ownership snapshot instead of treating a late owner as absent', async () => {
     vi.useFakeTimers()
     try {
@@ -465,6 +504,77 @@ describe('ConversationNavigationService', () => {
         'navigation.conversation_focus_or_open_requested',
         expect.anything()
       )
+    })
+
+    it('discovers, restores, and focuses a minimized detached subwindow owner while skipping hidden pooled standbys', async () => {
+      const minimizedSubWindow = {
+        isDestroyed: vi.fn(() => false),
+        isMinimized: vi.fn(() => true),
+        restore: vi.fn(),
+        show: vi.fn(),
+        focus: vi.fn()
+      }
+      const idleStandbyWindow = {
+        isDestroyed: vi.fn(() => false),
+        isMinimized: vi.fn(() => false),
+        restore: vi.fn(),
+        show: vi.fn(),
+        focus: vi.fn()
+      }
+      mocks.getWindow.mockImplementation((id: string) => {
+        if (id === 'sub-minimized') return minimizedSubWindow
+        if (id === 'sub-idle') return idleStandbyWindow
+        return undefined
+      })
+      mocks.getWindowInfosByType.mockImplementation((type: WindowType) =>
+        type === WindowType.Main
+          ? [windowInfo('main-1', WindowType.Main, { isFocused: true })]
+          : [
+              windowInfo('sub-minimized', WindowType.SubWindow, { isVisible: false, isFocused: false }),
+              windowInfo('sub-idle', WindowType.SubWindow, { isVisible: false, isFocused: false, createdAt: 3 })
+            ]
+      )
+
+      const focused = service.focusExisting(target, 'QA Morning Report', 'msg-1', 'main-1')
+      const requestId = ownershipRequestId('sub-minimized')
+      expect(mocks.send).not.toHaveBeenCalledWith(
+        'main-1',
+        'navigation.conversation_ownership_requested',
+        expect.anything()
+      )
+      expect(mocks.send).not.toHaveBeenCalledWith(
+        'sub-idle',
+        'navigation.conversation_ownership_requested',
+        expect.anything()
+      )
+      service.reportOwnership(requestId, 'sub-minimized', true)
+
+      await vi.waitFor(() =>
+        expect(mocks.send).toHaveBeenCalledWith('sub-minimized', 'navigation.conversation_focus_or_open_requested', {
+          requestId,
+          target,
+          title: 'QA Morning Report',
+          messageId: 'msg-1',
+          existingOnly: true
+        })
+      )
+      expect(minimizedSubWindow.restore).not.toHaveBeenCalled()
+      expect(minimizedSubWindow.show).not.toHaveBeenCalled()
+      expect(minimizedSubWindow.focus).not.toHaveBeenCalled()
+
+      service.reportOwnership(requestId, 'sub-minimized', true)
+
+      await expect(focused).resolves.toBe(true)
+      expect(minimizedSubWindow.restore).toHaveBeenCalledOnce()
+      expect(minimizedSubWindow.show).toHaveBeenCalledOnce()
+      expect(minimizedSubWindow.focus).toHaveBeenCalledOnce()
+      expect(minimizedSubWindow.restore.mock.invocationCallOrder[0]).toBeLessThan(
+        minimizedSubWindow.show.mock.invocationCallOrder[0]
+      )
+      expect(minimizedSubWindow.show.mock.invocationCallOrder[0]).toBeLessThan(
+        minimizedSubWindow.focus.mock.invocationCallOrder[0]
+      )
+      expect(mocks.showMainWindow).not.toHaveBeenCalled()
     })
 
     it('returns false immediately when only the calling window is open', async () => {
