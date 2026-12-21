@@ -1,25 +1,13 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { render, screen } from '@testing-library/react'
+import { act, render, renderHook, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { SWRConfig } from 'swr'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
-import type * as CherryStudioUi from '@cherrystudio/ui'
-import { AgentConversationControls } from '@renderer/components/composer/variants/agent/AgentConversationControls'
+import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
 import i18n from '@renderer/i18n/resolver'
-import type { AgentEntity } from '@shared/data/types/agent'
 
 import { type RightPanelCapability, RightPanelProvider, useRightPanelState } from '../../Shell'
 import { PROFILE_PANE_ID, useProfilePaneToggle } from '../useProfilePane'
-
-vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
-
-const agent = {
-  id: 'agent-1',
-  name: 'Code Reviewer',
-  type: 'claude-code',
-  configuration: { avatar: '🔍' }
-} as unknown as AgentEntity
 
 const profileCapability = {
   component: () => <div>profile content</div>,
@@ -36,97 +24,62 @@ const profileCapability = {
 
 const scope = {}
 
-function TopBar({
-  iconOnly = false,
-  agentTriggerMode = 'edit'
-}: {
-  iconOnly?: boolean
-  agentTriggerMode?: 'selector' | 'edit'
-}) {
-  const profilePane = useProfilePaneToggle()
-  const { activePanelId, presentationOpen } = useRightPanelState()
-  return (
-    <>
-      <AgentConversationControls
-        agent={agent}
-        selectAgentLabel="Select agent"
-        selectModelLabel="Select model"
-        selectWorkspaceLabel="Select workspace"
-        shouldAutoSelectCreatedAgent={false}
-        side="bottom"
-        agentTriggerMode={agentTriggerMode}
-        iconOnly={iconOnly}
-        canChangeModel={false}
-        onAgentChange={vi.fn()}
-        onModelSelect={vi.fn()}
-        onAvatarClick={profilePane?.toggle}
-        avatarActive={profilePane?.active}
-      />
-      <output data-testid="presented">{presentationOpen ? activePanelId : 'none'}</output>
-    </>
-  )
-}
-
-function renderTopBar(
-  capabilities: readonly RightPanelCapability<object>[],
-  topBar: Parameters<typeof TopBar>[0] = {}
-) {
-  return render(
-    <SWRConfig value={{ provider: () => new Map() }}>
+function renderProfileToggle(capabilities: readonly RightPanelCapability<object>[]) {
+  return renderHook(() => ({ profile: useProfilePaneToggle(), panel: useRightPanelState() }), {
+    wrapper: ({ children }) => (
       <RightPanelProvider capabilities={capabilities} scope={scope}>
-        <TopBar {...topBar} />
+        {children}
       </RightPanelProvider>
-    </SWRConfig>
-  )
+    )
+  }).result
 }
 
-describe('profile pane entry from the top bar', () => {
-  beforeEach(async () => {
+describe('conversation profile pane', () => {
+  beforeEach(() => {
     MockUseCacheUtils.resetMocks()
-    await i18n.changeLanguage('en-US')
   })
 
-  it('opens the profile pane from the avatar and closes it on the second click', async () => {
+  it('opens and closes the pane through the same callback held by a message header', () => {
+    const result = renderProfileToggle([profileCapability])
+    const toggle = result.current.profile!.toggle
+
+    act(toggle)
+    expect(result.current.panel.activePanelId).toBe(PROFILE_PANE_ID)
+    expect(result.current.panel.presentationOpen).toBe(true)
+    expect(result.current.profile?.active).toBe(true)
+
+    act(toggle)
+    expect(result.current.panel.presentationOpen).toBe(false)
+    expect(result.current.profile?.active).toBe(false)
+  })
+
+  it('offers no toggle when the conversation has no profile pane', () => {
+    expect(renderProfileToggle([]).current.profile).toBeNull()
+  })
+
+  it('opens and closes the profile from the welcome avatar before any reply', async () => {
     const user = userEvent.setup()
-    renderTopBar([profileCapability])
-    const avatar = screen.getByRole('button', { name: "View Code Reviewer's profile" })
+    function EmptyConversation() {
+      const panel = useRightPanelState()
+      return (
+        <>
+          <ConversationGreeting profileName="Default Assistant" avatar="😆" title="Start a conversation" />
+          {panel.presentationOpen && panel.activePanelId === PROFILE_PANE_ID && <div>Profile is open</div>}
+        </>
+      )
+    }
 
+    render(
+      <RightPanelProvider capabilities={[profileCapability]} scope={scope}>
+        <EmptyConversation />
+      </RightPanelProvider>
+    )
+    const avatar = screen.getByRole('button', {
+      name: i18n.t('chat.profile_pane.open', { name: 'Default Assistant' })
+    })
     await user.click(avatar)
-    expect(screen.getByTestId('presented')).toHaveTextContent(PROFILE_PANE_ID)
-    expect(avatar).toHaveAttribute('aria-pressed', 'true')
-
+    expect(screen.getByText('Profile is open')).toBeVisible()
     await user.click(avatar)
-    expect(screen.getByTestId('presented')).toHaveTextContent('none')
-    expect(avatar).toHaveAttribute('aria-pressed', 'false')
-  })
-
-  it('keeps the name as its own control next to the avatar', () => {
-    renderTopBar([profileCapability])
-
-    const name = screen.getByText('Code Reviewer').closest('button')
-    expect(name).not.toBeNull()
-    expect(name).not.toBe(screen.getByRole('button', { name: "View Code Reviewer's profile" }))
-  })
-
-  it('leaves the avatar inside the name control when the conversation has no profile pane', () => {
-    renderTopBar([])
-
-    expect(screen.queryByRole('button', { name: "View Code Reviewer's profile" })).toBeNull()
-  })
-
-  // Icon-only, the name control had nothing visible left beside the avatar.
-  it('leaves only the avatar for a running conversation once the top bar is icon-only', () => {
-    renderTopBar([profileCapability], { iconOnly: true })
-
-    expect(screen.getByRole('button', { name: "View Code Reviewer's profile" })).toBeInTheDocument()
-    expect(screen.queryByText('Code Reviewer')).toBeNull()
-  })
-
-  it('keeps the Agent switcher beside the avatar in a new conversation once the top bar is icon-only', () => {
-    renderTopBar([profileCapability], { iconOnly: true, agentTriggerMode: 'selector' })
-
-    const switcher = screen.getByText('Code Reviewer').closest('button')
-    expect(switcher).not.toBeNull()
-    expect(switcher).not.toBe(screen.getByRole('button', { name: "View Code Reviewer's profile" }))
+    expect(screen.queryByText('Profile is open')).not.toBeInTheDocument()
   })
 })

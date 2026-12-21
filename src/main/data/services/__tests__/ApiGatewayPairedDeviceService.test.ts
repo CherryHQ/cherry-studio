@@ -2,6 +2,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
+import { apiGatewayPairedDeviceHandlers } from '@data/api/handlers/apiGatewayPairedDevices'
 import { apiGatewayPairedDeviceTable } from '@data/db/schemas/apiGatewayPairedDevice'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
@@ -39,6 +40,51 @@ describe('ApiGatewayPairedDeviceService', () => {
     expect(keys.slice(0, 2).map((key) => remoteCommandService.get(key))).toEqual([undefined, undefined])
     expect(keys.slice(2).map((key) => remoteCommandService.get(key))).toEqual(retained)
     expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
+  })
+
+  it('retires Noise grants without deleting receipts or legacy pairings and requires fresh approval', () => {
+    const legacy = dbh.db
+      .insert(apiGatewayPairedDeviceTable)
+      .values({ name: 'Legacy', platform: 'ios' })
+      .returning()
+      .get()
+    const input = { name: 'Phone', platform: 'ios', peerIdentity: 'phone' }
+    const { device, authorization } = apiGatewayPairedDeviceService.approveRemote({
+      ...input,
+      capabilities: ['agent', 'configuration']
+    })
+    const key = { deviceId: device.id, grantId: authorization.grants[0].grantId, commandId: 'command' }
+    remoteCommandService.admit(key, { method: 'agent.messages.send', identityDigest: 'digest' })
+    const receipt = remoteCommandService.get(key)
+    apiGatewayPairedDeviceService.revokeAllRemoteGrants()
+    expect(apiGatewayPairedDeviceService.list()).toEqual([expect.objectContaining({ id: legacy.id })])
+    expect(apiGatewayPairedDeviceService.getRemoteAuthorization(device.id, 'phone')).toBeUndefined()
+    expect(remoteCommandService.get(key)).toEqual(receipt)
+    const fresh = apiGatewayPairedDeviceService.approveRemote({ ...input, capabilities: ['agent', 'configuration'] })
+    expect(fresh.device.id).toBe(device.id)
+    for (const grant of fresh.authorization.grants) expect(authorization.grants).not.toContainEqual(grant)
+  })
+
+  it('forwards retired-device filters through DataApi without deleting a reapproved peer', async () => {
+    const list = apiGatewayPairedDeviceHandlers['/api-gateway/paired-devices'].GET
+    const remove = apiGatewayPairedDeviceHandlers['/api-gateway/paired-devices/:id'].DELETE
+    const input = { name: 'Phone', platform: 'ios', peerIdentity: 'phone', capabilities: ['agent' as const] }
+    const { device, authorization } = apiGatewayPairedDeviceService.approveRemote(input)
+    const key = { deviceId: device.id, grantId: authorization.grants[0].grantId, commandId: 'command' }
+    remoteCommandService.admit(key, { method: 'agent.messages.send', identityDigest: 'digest' })
+    apiGatewayPairedDeviceService.revokeAllRemoteGrants()
+    await expect(list({})).resolves.toEqual([])
+    await expect(list({ query: { includeRetired: true } })).resolves.toEqual([
+      expect.objectContaining({ id: device.id, remoteAccess: { capabilities: [] } })
+    ])
+    const fresh = apiGatewayPairedDeviceService.approveRemote(input)
+    const cleanup = { params: { id: device.id }, query: { retiredOnly: true } }
+    await expect(remove(cleanup)).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+    expect(apiGatewayPairedDeviceService.getRemoteAuthorization(device.id, 'phone')).toEqual(fresh.authorization)
+    apiGatewayPairedDeviceService.revokeAllRemoteGrants()
+    expect(remoteCommandService.get(key)).toBeDefined()
+    await remove(cleanup)
+    expect(remoteCommandService.get(key)).toBeUndefined()
   })
 
   it('rejects a receipt whose paired device does not exist', () => {

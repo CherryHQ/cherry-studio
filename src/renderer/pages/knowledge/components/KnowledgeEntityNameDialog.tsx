@@ -22,6 +22,8 @@ export interface KnowledgeEntityNameDialogProps {
   nameRequiredMessage: string
   onSubmit: (name: string) => Promise<void>
   onOpenChange: (open: boolean) => void
+  validateName?: (trimmedName: string) => string | null
+  includeErrorDetails?: boolean
 }
 
 const KnowledgeEntityNameDialog = ({
@@ -34,7 +36,9 @@ const KnowledgeEntityNameDialog = ({
   onSubmit,
   onOpenChange,
   namePlaceholder,
-  nameRequiredMessage
+  nameRequiredMessage,
+  validateName,
+  includeErrorDetails = true
 }: KnowledgeEntityNameDialogProps) => {
   const { t } = useTranslation()
   const [name, setName] = useState('')
@@ -49,22 +53,24 @@ const KnowledgeEntityNameDialog = ({
     setSubmitError(null)
   }, [initialName, open])
 
+  const normalizedName = name.trim()
+  const nameError = normalizedName ? validateName?.(normalizedName) : undefined
+  const fieldError = hasAttemptedSubmit && !normalizedName ? nameRequiredMessage : nameError
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-
-    const normalizedName = name.trim()
 
     setHasAttemptedSubmit(true)
     setSubmitError(null)
 
-    if (!normalizedName) {
+    if (!normalizedName || nameError) {
       return
     }
 
     try {
       await onSubmit(normalizedName)
     } catch (error) {
-      setSubmitError(formatErrorMessageWithPrefix(error, submitErrorMessage))
+      setSubmitError(includeErrorDetails ? formatErrorMessageWithPrefix(error, submitErrorMessage) : submitErrorMessage)
     }
   }
 
@@ -81,15 +87,14 @@ const KnowledgeEntityNameDialog = ({
                 id="knowledge-entity-name"
                 autoFocus
                 value={name}
-                aria-invalid={hasAttemptedSubmit && !name.trim()}
+                aria-invalid={!!fieldError}
                 placeholder={namePlaceholder}
                 onChange={(event) => {
                   setName(event.target.value)
                   setSubmitError(null)
                 }}
               />
-              {hasAttemptedSubmit && !name.trim() ? <FieldError>{nameRequiredMessage}</FieldError> : null}
-              {submitError ? <FieldError>{submitError}</FieldError> : null}
+              {fieldError || submitError ? <FieldError>{fieldError || submitError}</FieldError> : null}
             </KnowledgeDialogField>
           </KnowledgeDialogBody>
 

@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-02-error-boundary-ui-ownership.md
-2026-12-02-error-boundary-ui-ownership.md: 6cb135b2a2657082243e3e221fad74ee2c30347d
-2026-12-02-error-boundary-ui-ownership.zh.md: 58853b4ad18e2d9ad04bdc4afca350387cf5b16c

@@ -2,10 +2,11 @@ import { Readable, Writable } from 'node:stream'
 
 import { ndJsonStream, RequestError } from '@agentclientprotocol/sdk'
 
-import type { BackendId } from '@cherrystudio/agent-runtime'
+import type { BackendId, OperationResult } from '@cherrystudio/agent-runtime'
 
 import { acpAuthMethods, acpEffortOption, acpModelCatalog, connectAcpClient, type AcpClientOptions } from './client'
 import type { AcpModelCatalogReader } from './harness'
+import { unavailable } from './result'
 import { buildAcpRuntime, type DesktopOptions } from './runtime'
 import type { AcpSessionConfiguration } from './types'
 
@@ -46,13 +47,15 @@ export function connectAcpManagementStdio(
   stdin: Writable,
   stdout: Readable,
   clientInfo: AcpClientOptions['clientInfo'],
-  confirmLoginInBrowser?: AcpClientOptions['confirmLoginInBrowser']
+  confirmLoginInBrowser?: AcpClientOptions['confirmLoginInBrowser'],
+  options?: { authCapabilities?: AcpClientOptions['authCapabilities'] }
 ) {
   let optionsBySession: Map<string, AcpSessionConfiguration['configOptions']> | undefined
   const client = connectAcpClient(stdioStream(stdin, stdout), {
     clientInfo,
     callbacks: {},
     confirmLoginInBrowser,
+    ...(options?.authCapabilities && { authCapabilities: options.authCapabilities }),
     sessionCapabilities: { configOptions: { boolean: {} } },
     update({ sessionId, update }) {
       if (update.sessionUpdate === 'config_option_update') optionsBySession?.set(sessionId, update.configOptions)
@@ -72,6 +75,11 @@ export function connectAcpManagementStdio(
           if (!method) throw new Error('Unsupported authentication method')
           if (method.type === 'terminal') throw new Error('This authentication method requires external setup')
           await agent.authenticate(method.id)
+        },
+        async logout(): Promise<OperationResult<void>> {
+          if (!agent.logout) return unavailable('logout', 'unsupported-logout', 'unsupported')
+          await agent.logout()
+          return { status: 'confirmed', value: undefined }
         },
         async readModels(cwd: string, discovery?: { read?: AcpModelCatalogReader; legacyModes?: 'effort' }) {
           const advertised = discovery?.read && (await agent.readModelCatalog(discovery.read))
@@ -97,6 +105,7 @@ export function connectAcpManagementStdio(
                   : undefined
             return {
               activeModel,
+              // Session-level thought_level options apply only to activeModel; other models may expose different choices on switch.
               models: effortOptions?.length
                 ? models.map((model) =>
                     model.id === activeModel?.id ? { ...model, effort: { options: effortOptions } } : model

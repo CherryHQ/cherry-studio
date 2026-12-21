@@ -123,7 +123,7 @@ const InputBar = ({
         onPointerDown={markDictationTarget}
         onKeyDown={handleKeyDown}
         onChange={handleChange}
-        className="placeholder:text-muted-foreground h-auto rounded-none border-0 bg-transparent px-0 py-0 text-lg shadow-none [-webkit-app-region:no-drag] focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
+        className="placeholder:text-muted-foreground h-auto rounded-none border-0 bg-transparent px-0 py-0 text-lg shadow-none [-webkit-app-region:no-drag] focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
       />
       {enabled && dictationStatus && (
         <span role="status" className="text-muted-foreground text-xs">

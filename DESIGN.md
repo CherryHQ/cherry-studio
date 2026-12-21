@@ -187,17 +187,49 @@ semantic roles. Exact state styling belongs to the shared component.
 
 ### Focus
 
-Keyboard focus must be visible and should reuse a component's existing border, fill, text, underline, or an inset
-indicator. Avoid adding a second frame outside the control.
+Keyboard focus uses two channels, both colored by `--ring`:
 
-- Text-entry controls may change their existing border while editing or keyboard-focused.
-- Buttons, menu items, tabs, links, and selectable rows should use their established hover vocabulary for
-  focus-visible feedback.
-- Controls that cannot express focus through an existing surface may use an inset ring or inset shadow.
-- Do not remove focus feedback, and do not use non-inset focus rings, positive outline offsets, or focus shadows
-  that extend beyond the component bounds.
+- **Halo:** the shared base layer draws a 3px outline of `--ring` at 40% alpha (70% in the dark theme) directly
+  outside the edge of every `:focus-visible` element. Do not add per-call-site focus rings, outlines, or shadows, and
+  do not remove the halo from a focusable control with `outline-none`.
+- **Border:** bordered controls change their border to the opaque `--ring` (`focus-visible:border-ring`), which
+  carries the contrast. A state that owns the border, such as checked or invalid, may keep it; the halo still
+  marks focus. The switch has no border, so its track edge takes a 1px `inset-ring-ring` instead, which leaves the
+  thumb in place.
+- Borderless controls, such as filled and ghost buttons, tabs, and menu-list rows, keep their focus-visible fill,
+  text, or underline change alongside the halo.
+- Text links, including link buttons and markdown links, show focus with an underline instead of the halo
+  (`focus-visible:underline focus-visible:outline-hidden`), the same as on hover. So do text-only controls that
+  navigate, such as a history title that opens its conversation. A text-styled control that performs an action, such
+  as a reset, is a borderless button and keeps the halo. A link already underlined at rest
+  keeps the halo, because the underline would not change. So do links that are not plain text: cards, icons, badges
+  such as citation markers, single-character footnote markers, and images.
+- The halo follows the control's corner radius. Text-only controls that keep the halo and have no radius of their
+  own, such as a link underlined at rest, add `rounded-sm` so the halo is not square.
+- A scroll area or other clipping container leaves 3px between its edge and a focusable child so the halo is not
+  cut. Content that must stay flush adds the padding and cancels it with a matching negative margin, for example
+  `-mt-[3px]` on the scroll area and `pt-[3px]` on its content. When the scroll area sits inside another clipping
+  container, put the negative margin on that outer container instead.
+- When another element shows focus for the focused one, such as an input group or search bar around its input, or
+  a preview frame inside a card button, that element draws the border and halo, and the focused element opts out.
+- Text fields that are the only control of a transient surface (a popup search, a find overlay, the quick assistant
+  input) or that edit in place (inline rename, property editors) opt out with `outline-none`; the caret marks focus.
+  Editor canvases such as the composer and CodeMirror opt out the same way. The caret stays visible in forced colors
+  mode.
+- Any other control that hides the halo while focused uses `focus-visible:outline-hidden`, which forced colors mode
+  turns into a visible outline. Never write `outline-hidden` without a state variant: forced colors mode then draws
+  it permanently. A control whose own focus cue is a border may use `focus-visible:outline-none` instead, because
+  forced colors mode keeps borders.
+- Popup containers that receive focus programmatically (menus, dialogs, sheets, drawers, select content) opt out
+  with `outline-none` in their primitive. Popover and hover card content are the exception: they keep shadcn's bare
+  `outline-hidden`, so forced colors mode draws a frame around them. Popup list items (menu items, select options,
+  command items) use the `accent` highlight instead of the halo, and a checked option shows only its check mark.
 
-Pointer focus, an open popup, or a pressed control does not automatically justify a theme-colored border.
+`--ring` follows the user's theme color, with its lightness capped at 0.55 in the light theme and floored at 0.6 in
+the dark theme, so the focus border keeps at least 4:1 contrast on white and 3.38:1 on `#181818` for any theme color.
+
+Pointer focus, an open popup, or a pressed control shows neither the halo nor a ring-colored border. Text-entry
+controls (text inputs, textareas, and editors) match `:focus-visible` on click too, so they show both while editing.
 Persistent states such as selected, checked, active, and invalid may use a border when it communicates that state.
 
 ### State and motion

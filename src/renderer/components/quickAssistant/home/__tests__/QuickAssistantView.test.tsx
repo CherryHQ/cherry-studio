@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
   activeExecutions: [] as ActiveExecution[],
   isPending: false,
   sendMessage: vi.fn(),
+  listSend: undefined as ((text: string) => Promise<boolean>) | undefined,
   stopChat: vi.fn(),
   resetTemporaryTopic: vi.fn(),
   temporaryTopicId: 'temp-topic',
@@ -244,13 +245,22 @@ vi.mock('../components/ClipboardPreview', () => ({
 }))
 
 vi.mock('../../chat/components/Messages', () => ({
-  default: ({ messages }: { messages: CherryUIMessage[] }) => (
-    <div data-testid="chat-window">
-      {messages.map((message) => (
-        <p key={message.id}>{message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')}</p>
-      ))}
-    </div>
-  )
+  default: ({
+    messages,
+    sendMessage
+  }: {
+    messages: CherryUIMessage[]
+    sendMessage?: (text: string) => Promise<boolean>
+  }) => {
+    state.listSend = sendMessage
+    return (
+      <div data-testid="chat-window">
+        {messages.map((message) => (
+          <p key={message.id}>{message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')}</p>
+        ))}
+      </div>
+    )
+  }
 }))
 
 vi.mock('../../translate/TranslateWindow', () => ({
@@ -381,6 +391,21 @@ describe('QuickAssistantView', () => {
     fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
 
     expect(state.sendMessage).toHaveBeenCalledWith({ text: 'hello' }, { body: { mentionedModels: [quickModelId] } })
+  })
+
+  it('sends an inline UI Button message with the quick model and shows it as the next input', async () => {
+    render(<QuickAssistantView draggable={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Chat route' }))
+    await screen.findByTestId('chat-window')
+
+    await act(async () => {
+      await state.listSend?.('Book the 9:00 train')
+    })
+    expect(state.sendMessage).toHaveBeenCalledWith(
+      { text: 'Book the 9:00 train' },
+      { body: { mentionedModels: [state.quickModel!.id] } }
+    )
+    expect(screen.getByText('Book the 9:00 train')).toBeVisible()
   })
 
   it('shows sent inputs only in their own temporary conversation', async () => {

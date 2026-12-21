@@ -1,68 +1,42 @@
-import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Button,
-  Checkbox,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  Input,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@cherrystudio/ui'
+import { Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import {
+  type ElicitationParams,
+  getInitialElicitationValues,
+  hasMissingRequiredElicitationFields,
+  McpElicitationFields
+} from '@renderer/components/mcp/McpElicitationFields'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { EventPayload } from '@shared/ipc/types'
+import type { McpTaskDetail } from '@shared/types/mcpTasks'
+
+import { McpComposerContext } from './mcp/McpComposerContext'
+import { getMcpTextInput, McpRequestSurface } from './mcp/McpRequestSurface'
+import { McpTaskRespondDialog } from './mcp/McpTaskRespondDialog'
 
 const logger = loggerService.withContext('McpInteractionHost')
 type Interaction = EventPayload<'mcp.interaction.requested'>
-type FormField = {
-  type?: string
-  title?: string
-  description?: string
-  default?: unknown
-  enum?: string[]
-  enumNames?: string[]
-  oneOf?: { const: string; title?: string }[]
-  anyOf?: { const: string; title?: string }[]
-  items?: FormField
-  minimum?: number
-  maximum?: number
-  minLength?: number
-  maxLength?: number
-  format?: string
-}
-type ElicitationParams = {
-  mode?: string
-  message?: string
-  url?: string
-  requestedSchema?: { type: 'object'; properties: Record<string, FormField>; required?: string[] }
-}
 
-function choices(field: FormField) {
-  return (
-    field.oneOf ?? field.anyOf ?? field.enum?.map((value, index) => ({ const: value, title: field.enumNames?.[index] }))
-  )
-}
-
-function McpInteractionDialog({ current, remove }: { current: Interaction; remove: (id: string) => void }) {
+function McpInteractionDialog({
+  current,
+  remove,
+  inline,
+  draft
+}: {
+  current: Interaction
+  inline?: boolean
+  draft?: Draft
+  remove: (id: string) => void
+}) {
   const { t } = useTranslation()
   const params = (current.payload as { params?: ElicitationParams })?.params ?? {}
   const schema = params.requestedSchema
-  const [values, setValues] = useState<Record<string, unknown>>(() =>
-    Object.fromEntries(
-      Object.entries(schema?.properties ?? {})
-        .filter(([, field]) => field.default !== undefined)
-        .map(([name, field]) => [name, field.default])
-    )
+  const [values, setValues] = useState<Record<string, unknown>>(
+    () => draft?.values ?? getInitialElicitationValues(schema)
   )
   const [validationError, setValidationError] = useState<string>()
   const [submitting, setSubmitting] = useState(false)
@@ -87,15 +61,15 @@ function McpInteractionDialog({ current, remove }: { current: Interaction; remov
 
   useIpcOn('mcp.interaction.ended', ({ requestId }) => {
     if (requestId === current.requestId) active.current = false
+    remove(requestId)
   })
 
-  const setValue = (name: string, value: unknown) =>
-    setValues((previous) => {
-      const next = { ...previous }
-      if (value === undefined) delete next[name]
-      else next[name] = value
-      return next
-    })
+  const setValue = (name: string, value: unknown) => {
+    setValidationError(undefined)
+    const next = { ...values, [name]: value }
+    if (draft) draft.values = next
+    setValues(next)
+  }
 
   const finish = async (decision: 'accept' | 'decline' | 'cancel') => {
     if (busy.current || !active.current) return
@@ -109,7 +83,12 @@ function McpInteractionDialog({ current, remove }: { current: Interaction; remov
         if (!result.valid) throw new Error(result.errorMessage)
       }
       if (!active.current) return
-      await ipcApi.request('mcp.interaction.respond', { requestId: current.requestId, decision, value: values })
+      const accepted = await ipcApi.request('mcp.interaction.respond', {
+        requestId: current.requestId,
+        decision,
+        ...(decision === 'accept' ? { value: values } : {})
+      })
+      if (!accepted) throw new Error(t('agent.toolPermission.error.sendFailed'))
       remove(current.requestId)
     } catch (error) {
       logger.error('Failed to respond to MCP interaction', error as Error)
@@ -120,186 +99,173 @@ function McpInteractionDialog({ current, remove }: { current: Interaction; remov
     }
   }
 
+  const isFormElicitation = current.kind === 'elicitation' && params.mode !== 'url'
+  const isUrlElicitation = current.kind === 'elicitation' && params.mode === 'url'
   const title =
     current.kind === 'elicitation'
-      ? t('settings.mcp.interaction.elicitation.title')
+      ? (params.message?.trim() ?? t('settings.mcp.interaction.elicitation.title'))
       : current.kind === 'sampling'
         ? t('settings.mcp.interaction.sampling.title')
         : t('settings.mcp.interaction.roots.title')
   const description =
     current.kind === 'elicitation'
-      ? (params.message ?? t('settings.mcp.interaction.elicitation.description'))
+      ? params.message?.trim()
+        ? undefined
+        : t('settings.mcp.interaction.elicitation.description')
       : current.kind === 'sampling'
         ? t('settings.mcp.interaction.sampling.description')
         : t('settings.mcp.interaction.roots.description')
+  const missingRequired = isFormElicitation && hasMissingRequiredElicitationFields(schema, values)
 
+  const formId = useId()
+  const input = inline && isFormElicitation ? getMcpTextInput(schema, formId, values, setValue) : undefined
   return (
-    <Dialog open onOpenChange={(open) => !open && void finish('cancel')}>
-      <DialogContent showCloseButton={false} className="max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-          <p className="break-all text-sm font-medium">{current.serverName}</p>
-          <p className="break-all text-xs text-muted-foreground">
-            {current.topicId} · {current.sourceRequestId ?? current.requestId}
-          </p>
-        </DialogHeader>
-        <form
-          ref={form}
-          onSubmit={(event) => {
-            event.preventDefault()
-            void finish('accept')
-          }}
-          className="max-h-96 space-y-4 overflow-auto">
-          {current.kind === 'elicitation' && params.mode !== 'url' ? (
-            Object.entries(schema?.properties ?? {}).map(([name, field]) => {
-              const id = `${current.requestId}-${name}`
-              const options = choices(field)
-              const multiOptions = field.items && choices(field.items)
-              const required = schema?.required?.includes(name)
-              return (
-                <div key={name} className="space-y-2">
-                  <Label htmlFor={id}>
-                    {field.title ?? name}
-                    {required ? ' *' : ''}
-                  </Label>
-                  {field.description && <p className="text-sm text-muted-foreground">{field.description}</p>}
-                  {field.type === 'boolean' ? (
-                    <Checkbox
-                      id={id}
-                      checked={values[name] === undefined ? 'indeterminate' : values[name] === true}
-                      onCheckedChange={(value) => setValue(name, value === true)}
-                    />
-                  ) : options ? (
-                    <Select
-                      value={
-                        values[name] === undefined
-                          ? ''
-                          : String(options.findIndex((option) => option.const === values[name]))
-                      }
-                      onValueChange={(value) => setValue(name, options[Number(value)]?.const)}>
-                      <SelectTrigger id={id}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {options.map((option, index) => (
-                          <SelectItem key={option.const} value={String(index)}>
-                            {option.title ?? option.const}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  ) : field.type === 'array' && multiOptions ? (
-                    <div className="space-y-2">
-                      {multiOptions.map((option) => {
-                        const selected = Array.isArray(values[name]) ? (values[name] as string[]) : []
-                        return (
-                          <Label key={option.const} className="flex items-center gap-2">
-                            <Checkbox
-                              checked={selected.includes(option.const)}
-                              onCheckedChange={(checked) =>
-                                setValue(
-                                  name,
-                                  checked
-                                    ? [...selected, option.const]
-                                    : selected.filter((item) => item !== option.const)
-                                )
-                              }
-                            />
-                            {option.title ?? option.const}
-                          </Label>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <Input
-                      id={id}
-                      required={required}
-                      value={values[name] === undefined ? '' : String(values[name])}
-                      type={
-                        field.type === 'number' || field.type === 'integer'
-                          ? 'number'
-                          : field.format === 'email'
-                            ? 'email'
-                            : 'text'
-                      }
-                      min={field.minimum}
-                      max={field.maximum}
-                      step={field.type === 'integer' ? 1 : 'any'}
-                      minLength={field.minLength}
-                      maxLength={field.maxLength}
-                      onChange={(event) =>
-                        setValue(
-                          name,
-                          field.type === 'number' || field.type === 'integer'
-                            ? event.target.value === ''
-                              ? undefined
-                              : event.target.valueAsNumber
-                            : event.target.value
-                        )
-                      }
-                    />
-                  )}
-                  {!required && values[name] !== undefined && (
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setValue(name, undefined)}>
-                      {t('common.clear')}
-                    </Button>
-                  )}
-                </div>
-              )
-            })
-          ) : (
-            <div className="space-y-2">
-              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md border bg-muted p-3 text-xs">
-                {current.kind === 'elicitation' ? params.url : JSON.stringify(current.payload, null, 2)}
-              </pre>
-              {current.kind === 'elicitation' && (
-                <>
-                  <p className="break-all font-medium">{url?.host}</p>
-                  <p className="text-sm text-muted-foreground">{t('settings.mcp.interaction.url.instructions')}</p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={!url || submitting}
-                    onClick={() =>
-                      url &&
-                      void ipcApi
-                        .request('system.shell.open_external_website', url.href)
-                        .catch((error) => setValidationError(String(error)))
-                    }>
-                    {t('common.open')}
-                  </Button>
-                </>
-              )}
-            </div>
+    <McpRequestSurface
+      inline={inline}
+      input={input && { ...input.props, readOnly: submitting }}
+      serverName={current.serverName}
+      toolName={current.toolName}
+      title={title}
+      description={description}
+      onClose={() => void finish('cancel')}
+      actions={
+        <>
+          {inline && (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={submitting}
+              onClick={() => void finish(isFormElicitation ? 'decline' : 'cancel')}>
+              {isFormElicitation ? t('common.decline') : t('common.cancel')}
+            </Button>
           )}
-          {validationError && (
-            <p role="alert" className="text-destructive text-xs">
-              {validationError}
-            </p>
-          )}
-        </form>
-        <DialogFooter>
-          <Button variant="outline" disabled={submitting} onClick={() => void finish('decline')}>
-            {t('common.decline')}
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={submitting}
+            onClick={() => void finish(isFormElicitation ? 'cancel' : 'decline')}>
+            {isFormElicitation ? t('common.cancel') : t('common.decline')}
           </Button>
-          <Button disabled={submitting || (params.mode === 'url' && !url)} onClick={() => void finish('accept')}>
+          <Button
+            type="button"
+            disabled={submitting || (isUrlElicitation && !url) || missingRequired}
+            onClick={() => void finish('accept')}>
             {t('common.confirm')}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }>
+      <form
+        id={formId}
+        ref={form}
+        onSubmit={(event) => {
+          event.preventDefault()
+          void finish('accept')
+        }}
+        className="max-h-96 space-y-4 overflow-auto">
+        {input ? (
+          <p className="text-muted-foreground text-xs">{input.description}</p>
+        ) : isFormElicitation ? (
+          <McpElicitationFields
+            idPrefix={current.requestId}
+            schema={schema}
+            headerMessage={title}
+            values={values}
+            onValueChange={setValue}
+          />
+        ) : (
+          <div className="space-y-2">
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-muted p-3 text-xs">
+              {current.kind === 'elicitation' ? params.url : JSON.stringify(current.payload, null, 2)}
+            </pre>
+            {current.kind === 'elicitation' && (
+              <>
+                <p className="break-all font-medium">{url?.host}</p>
+                <p className="text-sm text-muted-foreground">{t('settings.mcp.interaction.url.instructions')}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!url || submitting}
+                  onClick={() =>
+                    url &&
+                    void ipcApi
+                      .request('system.shell.open_external_website', url.href)
+                      .catch((error) => setValidationError(String(error)))
+                  }>
+                  {t('common.open')}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+        {validationError && (
+          <p role="alert" className="text-destructive text-xs">
+            {validationError}
+          </p>
+        )}
+      </form>
+    </McpRequestSurface>
   )
 }
 
-export function McpInteractionHost(): React.ReactElement | null {
-  const [queue, setQueue] = useState<Interaction[]>([])
-  const remove = (id: string) => setQueue((items) => items.filter((item) => item.requestId !== id))
-  useIpcOn('mcp.interaction.requested', (interaction) =>
+type Draft = { values?: Record<string, unknown>; taskValues?: Record<string, Record<string, unknown>> }
+type Pending = { id: string; topicId: string; draft: Draft } & ({ request: Interaction } | { task: McpTaskDetail })
+
+export function McpInteractionHost({ children }: { children?: ReactNode } = {}) {
+  const [queue, setQueue] = useState<Pending[]>([])
+  const remove = (id: string) => setQueue((items) => items.filter((item) => item.id !== id))
+  useIpcOn('mcp.interaction.requested', (request) => {
     setQueue((items) =>
-      items.some((item) => item.requestId === interaction.requestId) ? items : [...items, interaction]
+      items.some((item) => item.id === request.requestId)
+        ? items
+        : [...items, { id: request.requestId, topicId: request.topicId, request, draft: {} }]
     )
-  )
+  })
   useIpcOn('mcp.interaction.ended', ({ requestId }) => remove(requestId))
-  return queue[0] ? <McpInteractionDialog key={queue[0].requestId} current={queue[0]} remove={remove} /> : null
+  const fallback = queue.find(
+    (item) => 'request' in item && (!children || !item.topicId || item.request.kind !== 'elicitation')
+  )
+  return (
+    <McpComposerContext
+      value={{
+        requestTask(task) {
+          const topicId = task.topicId
+          if (!topicId || !task.questionDigest || task.status !== 'input_required') return
+          const id = `task:${task.id}:${task.questionDigest}`
+          setQueue((items) =>
+            items.some((item) => item.id === id || ('request' in item && item.request.taskId === task.id))
+              ? items
+              : [
+                  ...items.filter((item) => !('task' in item && item.task.id === task.id)),
+                  { id, topicId, task, draft: {} }
+                ]
+          )
+        },
+        forTopic(topicId) {
+          const pending = queue.find(
+            (item) => item.topicId === topicId && ('task' in item || item.request.kind === 'elicitation')
+          )
+          if (!pending) return
+          return {
+            id: 'mcp:' + pending.id,
+            priority: 80,
+            render: () =>
+              'task' in pending ? (
+                <McpTaskRespondDialog
+                  inline
+                  draft={pending.draft}
+                  detail={pending.task}
+                  onClose={() => remove(pending.id)}
+                />
+              ) : (
+                <McpInteractionDialog inline current={pending.request} draft={pending.draft} remove={remove} />
+              )
+          }
+        }
+      }}>
+      {children}
+      {fallback && 'request' in fallback && (
+        <McpInteractionDialog key={fallback.id} current={fallback.request} remove={remove} />
+      )}
+    </McpComposerContext>
+  )
 }

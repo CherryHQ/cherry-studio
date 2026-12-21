@@ -66,7 +66,8 @@ describe('useMessageErrorActions', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
       status: 'error'
     } satisfies MessageListItem
-    const error = { message: 'runtime failed', name: 'AgentRuntimeError', stack: '' }
+    const traceAttemptId = '9bbafab1-06ad-488d-8538-4533e96fef35'
+    const error = { message: 'runtime failed', name: 'AgentRuntimeError', stack: '', traceAttemptId }
     const diagnosticReport = { location: 'Agent conversation' }
     const getDoctorSubject = () => ({ kind: 'agent' as const, agentId: 'agent-1' })
     const { result } = renderHook(() => useMessageErrorActions({ diagnosticReport, getDoctorSubject }))
@@ -76,6 +77,7 @@ describe('useMessageErrorActions', () => {
     expect(mocks.showErrorDetailPopup).toHaveBeenCalledWith(
       expect.objectContaining({
         subject: { kind: 'agent', agentId: 'agent-1' },
+        incident: { topicId: message.topicId, messageId: message.id, traceAttemptId },
         diagnosticReport,
         error
       })

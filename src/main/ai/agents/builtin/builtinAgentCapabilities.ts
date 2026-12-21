@@ -11,8 +11,10 @@
  * a data file. `agent.json` stays the Agent's content (identity, instructions, skills).
  */
 
+import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import type { SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
 import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
@@ -36,6 +38,10 @@ export interface AgentCapabilities {
   allKnowledgeBases: boolean
   /** Offer cherry-tools `agent_create` / `assistant_create`. Cherry Assistant creates through its host tools. */
   createResources: boolean
+  /** Stop recovered turns when their authority was held only in the previous process. */
+  resumeInterruptedTurns?: false
+  /** `false` withholds `render_ui` from an Agent whose sessions nobody reads as a conversation. */
+  genUi?: false
   /** Tools that act on Cherry Studio itself. Absent for an Agent with no host access. */
   hostTools?: {
     /** Omit for the default assistant tool set. */
@@ -49,6 +55,8 @@ export interface AgentCapabilities {
     /** Mount the Doctor probe/write tools; only the doctor Agent is allowed to reach them. */
     doctor?: true
   }
+  /** What this Agent adds to the base shell sandbox. Absent means its shell commands run unsandboxed. */
+  sandbox?: SandboxOverlay
 }
 
 const DEFAULT_CAPABILITIES: AgentCapabilities = {
@@ -74,17 +82,20 @@ const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
       tools: ['navigate', 'diagnose', 'product_info', 'apply_setting', 'prepare_diagnostic_report'],
       toolsInChannelSessions: ['navigate', 'diagnose', 'product_info', 'apply_setting', 'prepare_diagnostic_report'],
       runtimes: ['claude-code', 'pi-durable']
-    }
+    },
+    sandbox: {}
   },
   [BUILTIN_AGENT_ROLE.DOCTOR]: {
     environment: 'sealed',
     allKnowledgeBases: false,
     createResources: false,
+    resumeInterruptedTurns: false,
+    genUi: false,
     // Runs headless inside the System Doctor panel: reads through diagnose + the doctor server,
     // writes only through bounded proposals the user applies from the panel.
     hostTools: {
       tools: ['diagnose', 'product_info'],
-      runtimes: ['claude-code'],
+      runtimes: ['pi-durable'],
       files: false,
       doctor: true
     }
@@ -113,19 +124,28 @@ export function resolveHostTools(
 
 export function resolveAgentMcpToolExposure(
   agent: Pick<AgentEntity, 'type' | 'configuration'>,
-  options: { channelLinked: boolean }
+  options: {
+    channelLinked: boolean
+    /** The `chat.gen_ui.enabled` switch. */
+    genUiEnabled?: boolean
+  }
 ) {
   const host = resolveHostTools(agent, options)
   const hostTools = host && (host.tools ?? DEFAULT_ASSISTANT_TOOL_NAMES)
-  const resourceCreateEnabled = resolveAgentCapabilities(agent).createResources
+  const capabilities = resolveAgentCapabilities(agent)
+  const resourceCreateEnabled = capabilities.createResources
   const selfConfigEnabled = !isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)
+  // People reading through a channel receive only text, so a drawn UI would never reach them.
+  const genUiEnabled = options.genUiEnabled === true && !options.channelLinked && capabilities.genUi !== false
   return {
     hostTools,
     resourceCreateEnabled,
     selfConfigEnabled,
+    genUiEnabled,
     allowsTool(server: string, name: string): boolean {
       if (server === CHERRY_MCP_SERVER.ASSISTANT) return hostTools?.some((tool) => tool === name) ?? false
       if (server !== CHERRY_MCP_SERVER.CHERRY_TOOLS) return false
+      if (name === GEN_UI_TOOL_NAME) return genUiEnabled
       const kind = getAgentConfigToolKind(server, name)
       return kind === 'self_update' ? selfConfigEnabled : !kind || resourceCreateEnabled
     }

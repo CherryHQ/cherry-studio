@@ -1,5 +1,6 @@
 import type { FinishReason, UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
+import * as z from 'zod'
 
 import type OpenAI from '@cherrystudio/openai'
 
@@ -296,7 +297,7 @@ describe('AiSdkToOpenAiResponsesSse', () => {
       })
     })
 
-    it('omits both details objects when the provider does not report breakdowns', async () => {
+    it('reports zeroed details when the provider does not report breakdowns', async () => {
       const adapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:gpt-4' })
       const stream = createMockStream([
         createTextDelta('hi'),
@@ -309,9 +310,40 @@ describe('AiSdkToOpenAiResponsesSse', () => {
           | { response: { usage: Record<string, unknown> } }
           | undefined
       )?.response.usage
-      expect(usage).toEqual({ input_tokens: 12, output_tokens: 7, total_tokens: 19 })
-      expect(usage).not.toHaveProperty('input_tokens_details')
-      expect(usage).not.toHaveProperty('output_tokens_details')
+      expect(usage).toEqual({
+        input_tokens: 12,
+        output_tokens: 7,
+        total_tokens: 19,
+        input_tokens_details: { cached_tokens: 0 },
+        output_tokens_details: { reasoning_tokens: 0 }
+      })
+    })
+
+    it('keeps the terminal usage parseable by a consumer that requires both breakdowns', async () => {
+      const adapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:gpt-4' })
+      const stream = createMockStream([
+        createTextDelta('hi'),
+        createFinish('stop', { inputTokens: 12, outputTokens: 7 })
+      ])
+      const completed = (await collectEvents(adapter.transform(stream))).find(
+        (e) => e.type === 'response.completed'
+      ) as { response: { usage: unknown } } | undefined
+
+      // Mirrors the required members of the Responses `usage` object. A typed client
+      // fails the turn before rendering the answer when any of them is missing.
+      const requiredUsage = z.object({
+        input_tokens: z.number(),
+        input_tokens_details: z.object({ cached_tokens: z.number() }),
+        output_tokens: z.number(),
+        output_tokens_details: z.object({ reasoning_tokens: z.number() }),
+        total_tokens: z.number()
+      })
+
+      expect(requiredUsage.parse(JSON.parse(JSON.stringify(completed?.response.usage)))).toMatchObject({
+        input_tokens: 12,
+        output_tokens: 7,
+        total_tokens: 19
+      })
     })
 
     it('preserves explicit zeros for both breakdowns in the non-streaming response', async () => {
@@ -424,6 +456,109 @@ describe('AiSdkToOpenAiResponsesSse', () => {
         expect(response.output[0]).toMatchObject({ type: 'message', status: 'incomplete' })
       }
     )
+
+    it.each(cases)(
+      'closes open function_call items as incomplete before response.incomplete on finishReason %s',
+      async (finishReason, reason) => {
+        const adapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:gpt-4' })
+        const stream = createMockStream([
+          {
+            type: 'tool-input-available',
+            toolCallId: 'call_done',
+            toolName: 'read_file',
+            input: { path: 'a.ts' }
+          },
+          {
+            type: 'tool-input-start',
+            toolCallId: 'call_cut',
+            toolName: 'write_file'
+          },
+          {
+            type: 'tool-input-delta',
+            toolCallId: 'call_cut',
+            inputTextDelta: '{"path":"a.ts","content":"cut'
+          },
+          createFinish(finishReason)
+        ])
+
+        const events = await collectEvents(adapter.transform(stream))
+
+        const doneEventsForCompleted = events.filter(
+          (e) =>
+            e.type === 'response.output_item.done' && e.item.type === 'function_call' && e.item.call_id === 'call_done'
+        )
+        expect(doneEventsForCompleted).toHaveLength(1)
+
+        const cutArgsDonePos = events.findIndex(
+          (e) => e.type === 'response.function_call_arguments.done' && e.item_id === 'fc_call_cut'
+        )
+        const cutItemDonePos = events.findIndex(
+          (e) =>
+            e.type === 'response.output_item.done' && e.item.type === 'function_call' && e.item.call_id === 'call_cut'
+        )
+        const incompletePos = events.findIndex((e) => e.type === 'response.incomplete')
+
+        expect(cutArgsDonePos).toBeGreaterThan(-1)
+        expect(cutItemDonePos).toBeGreaterThan(cutArgsDonePos)
+        expect(incompletePos).toBeGreaterThan(cutItemDonePos)
+
+        expect(events[cutArgsDonePos]).toMatchObject({
+          type: 'response.function_call_arguments.done',
+          item_id: 'fc_call_cut',
+          name: 'write_file',
+          arguments: '{"path":"a.ts","content":"cut'
+        })
+        expect(events[cutItemDonePos]).toMatchObject({
+          type: 'response.output_item.done',
+          item: {
+            type: 'function_call',
+            id: 'fc_call_cut',
+            call_id: 'call_cut',
+            name: 'write_file',
+            arguments: '{"path":"a.ts","content":"cut',
+            status: 'incomplete'
+          }
+        })
+
+        const expectedOutput = [
+          expect.objectContaining({ type: 'function_call', call_id: 'call_done', status: 'completed' }),
+          expect.objectContaining({
+            type: 'function_call',
+            call_id: 'call_cut',
+            arguments: '{"path":"a.ts","content":"cut',
+            status: 'incomplete'
+          })
+        ]
+
+        const incompleteEvent = events[incompletePos]
+        expect(incompleteEvent.type === 'response.incomplete' && incompleteEvent.response.incomplete_details).toEqual({
+          reason
+        })
+        expect(incompleteEvent.type === 'response.incomplete' && incompleteEvent.response.output).toEqual(
+          expectedOutput
+        )
+        expect(adapter.buildNonStreamingResponse().output).toEqual(expectedOutput)
+      }
+    )
+
+    it('marks an uncompleted function_call as incomplete even when the stream finishes without length reason', async () => {
+      const adapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:gpt-4' })
+      const stream = createMockStream([
+        { type: 'tool-input-start', toolCallId: 'call_abrupt', toolName: 'write_file' },
+        { type: 'tool-input-delta', toolCallId: 'call_abrupt', inputTextDelta: '{"path":"a.ts"' },
+        createFinish('stop')
+      ])
+
+      const events = await collectEvents(adapter.transform(stream))
+      const itemDone = events.find(
+        (e) =>
+          e.type === 'response.output_item.done' && e.item.type === 'function_call' && e.item.call_id === 'call_abrupt'
+      )
+      expect(itemDone).toMatchObject({
+        type: 'response.output_item.done',
+        item: { type: 'function_call', call_id: 'call_abrupt', status: 'incomplete' }
+      })
+    })
   })
 
   describe('Error Handling', () => {
@@ -453,8 +588,8 @@ describe('AiSdkToOpenAiResponsesSse', () => {
   })
 })
 
-it.each([null, undefined, [], true, 42, 'invalid json'])(
-  'rejects non-object tool input without fabricating arguments: %j',
+it.each([undefined, '', '   '])(
+  'rejects empty or missing tool-input-error without fabricating arguments: %j',
   (input) => {
     const adapter = new AiSdkToOpenAiResponsesSse({ model: 'test-model' })
     expect(() =>
@@ -468,6 +603,77 @@ it.each([null, undefined, [], true, 42, 'invalid json'])(
     ).toThrow('Invalid tool arguments')
   }
 )
+
+describe('raw malformed tool-input-error forwarding', () => {
+  it.each([
+    { input: null, expected: 'null' },
+    { input: [], expected: '[]' },
+    { input: true, expected: 'true' },
+    { input: 42, expected: '42' },
+    { input: '{}', expected: '"{}"' }
+  ])('preserves non-object tool-input-error %j as wire arguments without fabricating {}', ({ input, expected }) => {
+    const adapter = new AiSdkToOpenAiResponsesSse({ model: 'test-model' })
+    const events = [
+      ...adapter.transformChunk({
+        type: 'tool-input-error',
+        toolCallId: 'call-1',
+        toolName: 'read_file',
+        input,
+        errorText: 'Invalid tool arguments'
+      }),
+      ...adapter.transformChunk(createFinish('tool-calls')),
+      ...adapter.finalizeEvents()
+    ]
+    const argsDone = events.find((e) => e.type === 'response.function_call_arguments.done')
+    expect(argsDone).toMatchObject({ arguments: expected })
+    expect(adapter.buildNonStreamingResponse().output[0]).toMatchObject({ arguments: expected })
+  })
+
+  it('forwards streamed raw malformed JSON string without double-encoding', async () => {
+    const raw = '{"path": "/tmp/az_ax2.png", "intent": "确认"'
+    const adapter = new AiSdkToOpenAiResponsesSse({ model: 'test-model' })
+    const events = await collectEvents(
+      adapter.transform(
+        createMockStream([
+          { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'read' },
+          { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '{"path": "/tmp/az_ax2.png",' },
+          {
+            type: 'tool-input-error',
+            toolCallId: 'call-1',
+            toolName: 'read',
+            input: raw,
+            errorText: 'JSON parsing failed'
+          },
+          createFinish('tool-calls')
+        ])
+      )
+    )
+    const argsDone = events.find((e) => e.type === 'response.function_call_arguments.done')
+    expect(argsDone).toMatchObject({ arguments: raw })
+    const itemDone = events.find((e) => e.type === 'response.output_item.done' && e.item.type === 'function_call')
+    expect(itemDone && 'item' in itemDone ? itemDone.item : undefined).toMatchObject({ arguments: raw })
+    expect(adapter.buildNonStreamingResponse().output[0]).toMatchObject({ arguments: raw })
+  })
+
+  it('forwards single-shot raw malformed JSON string verbatim', () => {
+    const raw = '{"path":"/tmp/az_ax2.png"'
+    const adapter = new AiSdkToOpenAiResponsesSse({ model: 'test-model' })
+    const events = [
+      ...adapter.transformChunk({
+        type: 'tool-input-error',
+        toolCallId: 'call-1',
+        toolName: 'read',
+        input: raw,
+        errorText: 'JSON parsing failed'
+      }),
+      ...adapter.transformChunk(createFinish('tool-calls')),
+      ...adapter.finalizeEvents()
+    ]
+    const argsDone = events.find((e) => e.type === 'response.function_call_arguments.done')
+    expect(argsDone).toMatchObject({ arguments: raw })
+    expect(adapter.buildNonStreamingResponse().output[0]).toMatchObject({ arguments: raw })
+  })
+})
 
 it('completes an other finish reason successfully', async () => {
   const adapter = new AiSdkToOpenAiResponsesSse({ model: 'test:model' })

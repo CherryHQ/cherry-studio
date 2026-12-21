@@ -17,20 +17,23 @@ import {
   type JSONValue,
   type LanguageModelV3,
   type LanguageModelV3CallOptions,
+  type LanguageModelV3StreamPart,
+  type LanguageModelV3Usage,
   type ProviderV3,
   type RerankingModelV3,
   type SpeechModelV3,
   type TranscriptionModelV3
 } from '@ai-sdk/provider'
-import { type FetchFunction, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
+import { createIdGenerator, type FetchFunction, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
 import { OpenAICompatibleRerankingModel } from './openai-compatible-reranking-model'
 import { applyReasoningModelMaxTokensConversion } from './reasoningModelTransform'
 
 export const CHERRYIN_PROVIDER_NAME = 'cherryin' as const
+const generateGeminiId = createIdGenerator({ prefix: CHERRYIN_PROVIDER_NAME })
 export const DEFAULT_CHERRYIN_BASE_URL = 'https://open.cherryin.net/v1'
 export const DEFAULT_CHERRYIN_ANTHROPIC_BASE_URL = 'https://open.cherryin.net/v1'
-export const DEFAULT_CHERRYIN_GEMINI_BASE_URL = 'https://open.cherryin.net/v1beta/models'
+export const DEFAULT_CHERRYIN_GEMINI_BASE_URL = 'https://open.cherryin.net/v1beta'
 
 const ANTHROPIC_PREFIX = /^anthropic\//i
 const GEMINI_PREFIX = /^google\//i
@@ -66,7 +69,7 @@ export interface CherryInProviderSettings {
   /**
    * Base URL for Gemini-compatible endpoints.
    *
-   * Defaults to `https://open.cherryin.net/gemini/v1beta`.
+   * Defaults to `https://open.cherryin.net/v1beta`.
    */
   geminiBaseURL?: string
   /**
@@ -117,28 +120,44 @@ const isQwenImageModel = (modelId: string) => {
   const normalized = modelId.toLowerCase()
   return normalized.includes('qwen') && normalized.includes('image')
 }
-const stripGooglePrefix = (modelId: string) => modelId.replace(/^google\//i, '')
-const isGoogleImageModel = (modelId: string) => {
+const stripGooglePrefix = (modelId: string) => modelId.replace(/^(?:models\/)?google\//i, '')
+const isGoogleGeminiImageModel = (modelId: string) => {
   const normalized = stripGooglePrefix(modelId).toLowerCase()
-  return normalized.startsWith('imagen-') || (normalized.startsWith('gemini-') && normalized.includes('image'))
+  return (
+    normalized.startsWith('gemini-nano-banana-') || (normalized.startsWith('gemini-') && normalized.includes('image'))
+  )
 }
-const isGoogleGeminiImageModel = (modelId: string) => stripGooglePrefix(modelId).toLowerCase().startsWith('gemini-')
+const isGoogleImageModel = (modelId: string) =>
+  stripGooglePrefix(modelId).toLowerCase().startsWith('imagen-') || isGoogleGeminiImageModel(modelId)
 
-const createCustomFetch = (originalFetch?: any) => {
-  return async (url: string, options: any) => {
-    if (options?.body) {
+const createCustomFetch = (originalFetch?: FetchFunction): FetchFunction => {
+  return async (input, options) => {
+    if (typeof options?.body === 'string') {
       try {
         const body = JSON.parse(options.body)
-        if (body.tools && Array.isArray(body.tools) && body.tools.length === 0 && body.tool_choice) {
+        let changed = false
+        if (Array.isArray(body.tools) && body.tools.length === 0 && body.tool_choice) {
           delete body.tool_choice
-          options.body = JSON.stringify(body)
+          changed = true
         }
+        const thinkingDisabled = body.enable_thinking === false || body.reasoning_effort === 'none'
+        if (body.model === 'qwen/qwen4-max' && thinkingDisabled) {
+          // CherryIN Chat Completions rejects larger non-thinking requests.
+          const maxOutputTokens = 131_072
+          for (const field of ['max_tokens', 'max_completion_tokens']) {
+            if (typeof body[field] === 'number' && body[field] > maxOutputTokens) {
+              body[field] = maxOutputTokens
+              changed = true
+            }
+          }
+        }
+        if (changed) options = { ...options, body: JSON.stringify(body) }
       } catch (error) {
         // ignore error
       }
     }
 
-    return originalFetch ? originalFetch(url, options) : fetch(url, options)
+    return (originalFetch ?? fetch)(input, options)
   }
 }
 
@@ -184,7 +203,19 @@ const normalizeAspectRatio = (value: unknown): `${number}:${number}` | undefined
 const normalizeImageSize = (value: unknown) => {
   if (typeof value !== 'string') return undefined
   const normalized = value.toUpperCase()
-  return ['512', '1K', '2K', '4K'].includes(normalized) ? normalized : undefined
+  return ['512', '1K', '2K', '4K', '8K'].includes(normalized) ? normalized : undefined
+}
+
+const normalizeImageBackground = (value: unknown) => {
+  if (typeof value !== 'string') return undefined
+  const normalized = value.toUpperCase()
+  return normalized === 'TRANSPARENT' || normalized === 'OPAQUE' ? normalized : undefined
+}
+
+const normalizeImageTask = (task: unknown, outputFormat: unknown) => {
+  const normalized = typeof task === 'string' ? task.toUpperCase() : undefined
+  if (normalized === 'UPSCALE' || normalized === 'SVG_LAYERING') return normalized
+  return typeof outputFormat === 'string' && outputFormat.toLowerCase() === 'svg' ? 'SVG_LAYERING' : undefined
 }
 
 const withGoogleImageOptions = (model: ImageModelV3, providerKey: string, isGeminiImage: boolean): ImageModelV3 => ({
@@ -199,16 +230,23 @@ const withGoogleImageOptions = (model: ImageModelV3, providerKey: string, isGemi
       ...(providerOptions[providerKey] as Record<string, unknown> | undefined)
     } as Record<string, unknown>
     const existingGoogle = (providerOptions.google ?? {}) as Record<string, unknown>
-    const existingImageConfig = (existingGoogle.imageConfig ?? {}) as Record<string, unknown>
+    const rawImageConfig = (existingGoogle.imageConfig ?? {}) as Record<string, unknown>
+    const task = normalizeImageTask(rawImageConfig.task ?? source.task, source.outputFormat ?? source.output_format)
+    // UPSCALE works from the source image alone; an aspectRatio would conflict with it.
+    const isUpscale = task === 'UPSCALE'
+    const existingImageConfig = { ...rawImageConfig }
+    if (isUpscale) delete existingImageConfig.aspectRatio
 
-    const aspectRatio =
-      options.aspectRatio ??
-      normalizeAspectRatio(options.size) ??
-      normalizeAspectRatio(source.aspectRatio ?? source.aspect_ratio)
+    const aspectRatio = isUpscale
+      ? undefined
+      : (options.aspectRatio ??
+        normalizeAspectRatio(options.size) ??
+        normalizeAspectRatio(source.aspectRatio ?? source.aspect_ratio))
     const personGeneration = normalizePersonGeneration(source.personGeneration ?? source.person_generation)
     const imageSize = normalizeImageSize(
       source.imageResolution ?? source.imageSize ?? source.image_size ?? source.resolution
     )
+    const background = normalizeImageBackground(existingImageConfig.background ?? source.background)
 
     const googleOptions: Record<string, unknown> = {
       ...(aspectRatio ? { aspectRatio } : {}),
@@ -216,17 +254,23 @@ const withGoogleImageOptions = (model: ImageModelV3, providerKey: string, isGemi
       ...existingGoogle
     }
 
-    if (isGeminiImage && (aspectRatio || imageSize || Object.keys(existingImageConfig).length > 0)) {
+    if (
+      isGeminiImage &&
+      (aspectRatio || imageSize || background || task || Object.keys(existingImageConfig).length > 0)
+    ) {
       googleOptions.imageConfig = {
         ...existingImageConfig,
         ...(aspectRatio ? { aspectRatio } : {}),
-        ...(imageSize ? { imageSize } : {})
+        ...(imageSize ? { imageSize } : {}),
+        ...(background ? { background } : {}),
+        ...(task ? { task } : {})
       }
     }
 
     return model.doGenerate({
       ...options,
       ...(aspectRatio ? { aspectRatio, size: undefined } : {}),
+      ...(isUpscale ? { aspectRatio: undefined } : {}),
       providerOptions: {
         ...providerOptions,
         google: googleOptions as Record<string, JSONValue>
@@ -301,6 +345,39 @@ class CherryInAnthropicMessagesLanguageModel extends AnthropicMessagesLanguageMo
   }
 }
 
+function includeGeminiToolPromptUsage(usage: LanguageModelV3Usage): LanguageModelV3Usage {
+  const toolPrompt = usage.raw?.toolUsePromptTokenCount
+  const prompt = usage.raw?.promptTokenCount ?? 0
+  if (typeof toolPrompt !== 'number' || toolPrompt <= 0 || typeof prompt !== 'number' || prompt < 0) return usage
+
+  // CherryIN bills promptTokenCount and toolUsePromptTokenCount together.
+  const total = prompt + toolPrompt
+  const noCache = total - (usage.inputTokens.cacheRead ?? 0)
+  if (!Number.isSafeInteger(total) || noCache < 0 || total === usage.inputTokens.total) return usage
+  return { ...usage, inputTokens: { ...usage.inputTokens, total, noCache } }
+}
+
+class CherryInGeminiLanguageModel extends GoogleGenerativeAILanguageModel {
+  override async doGenerate(options: LanguageModelV3CallOptions) {
+    const result = await super.doGenerate(options)
+    return { ...result, usage: includeGeminiToolPromptUsage(result.usage) }
+  }
+
+  override async doStream(options: LanguageModelV3CallOptions) {
+    const result = await super.doStream(options)
+    const stream = result.stream.pipeThrough(
+      new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
+        transform(part, controller) {
+          controller.enqueue(
+            part.type === 'finish' ? { ...part, usage: includeGeminiToolPromptUsage(part.usage) } : part
+          )
+        }
+      })
+    )
+    return { ...result, stream }
+  }
+}
+
 export const createCherryIn = (options: CherryInProviderSettings = {}): CherryInProvider => {
   const {
     baseURL = DEFAULT_CHERRYIN_BASE_URL,
@@ -312,6 +389,20 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
 
   const getJsonHeaders = createJsonHeadersGetter(options)
   const getAuthHeaders = createAuthHeadersGetter(options)
+  const geminiApiRoot = geminiBaseURL.replace(/\/models\/?$|\/$/, '')
+
+  const geminiFetch = (apiModelId: string): FetchFunction | undefined => {
+    const modelId = stripGooglePrefix(apiModelId)
+    if (modelId === apiModelId) return fetch
+    // The SDK uses bare model IDs for feature detection; the relay needs the catalog ID.
+    const sdkPath = `${geminiApiRoot}/models/${modelId}:`
+    const relayPath = `${geminiApiRoot}/models/${apiModelId.replace(/^models\//i, '')}:`
+    return (input, init) =>
+      (fetch ?? globalThis.fetch)(
+        typeof input === 'string' && input.startsWith(sdkPath) ? `${relayPath}${input.slice(sdkPath.length)}` : input,
+        init
+      )
+  }
 
   const url = ({ path }: { path: string; modelId: string }) => `${withoutTrailingSlash(baseURL)}${path}`
 
@@ -335,9 +426,9 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
     })
 
   const createGeminiModel = (modelId: string) =>
-    new GoogleGenerativeAILanguageModel(modelId, {
+    new CherryInGeminiLanguageModel(stripGooglePrefix(modelId), {
       provider: `${CHERRYIN_PROVIDER_NAME}.google`,
-      baseURL: geminiBaseURL,
+      baseURL: geminiApiRoot,
       headers: () => {
         const headers = getJsonHeaders()
         const apiKey = toBearerToken(headers.Authorization)
@@ -346,8 +437,8 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
           'x-goog-api-key': apiKey
         }
       },
-      fetch,
-      generateId: () => `${CHERRYIN_PROVIDER_NAME}-${Date.now()}`,
+      fetch: geminiFetch(modelId),
+      generateId: generateGeminiId,
       supportedUrls: () => ({})
     })
 
@@ -440,19 +531,19 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
     })
 
   const createImageModel = (modelId: string, settings: OpenAIProviderSettings = {}) => {
-    if (isGoogleImageModel(modelId)) {
+    if (endpointType === 'gemini' || isGoogleImageModel(modelId)) {
       const googleProvider = createGoogleGenerativeAI({
         apiKey: resolveApiKey(options),
-        baseURL: geminiBaseURL,
+        baseURL: geminiApiRoot,
         headers: {
           ...resolveConfiguredHeaders(options.headers),
           ...settings.headers
         },
-        fetch,
+        fetch: geminiFetch(modelId),
         name: `${CHERRYIN_PROVIDER_NAME}.google`
       })
       const isGeminiImage = isGoogleGeminiImageModel(modelId)
-      const googleImageModel = googleProvider.image(modelId)
+      const googleImageModel = googleProvider.image(stripGooglePrefix(modelId))
       return withGoogleImageOptions(googleImageModel, CHERRYIN_PROVIDER_NAME, isGeminiImage)
     }
 

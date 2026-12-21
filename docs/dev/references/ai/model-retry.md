@@ -2,6 +2,7 @@
 description: User-configurable same-model retry plus fallback models via ai-retry wrapModel, driven by chat.retry.* preferences
 sources:
   - src/main/ai/runtime/aiSdk/retry
+  - src/main/ai/provider/deepseekOutputBudget.ts
   - src/renderer/pages/settings/ModelSettings/ModelSettings.tsx
 ---
 
@@ -32,6 +33,10 @@ retain their no-retry policy. The reduction applies to the current model call.
 After key failover, the replacement credential shares its attempt count across
 budget reduction and transient retry. Pre-content stream errors use the options
 that opened the failing stream, including any preceding reduction.
+
+If the official DeepSeek Chat Completions endpoint rejects an SDK-managed
+`max_tokens` value above the unsigned 32-bit range for `deepseek-flash`,
+the provider repair reads the output token ceiling from the model registry.
 
 For Chat Completions, a compatible host can reject the optional
 `stream_options.include_usage` field. Chat and trusted desktop Work calls
@@ -90,12 +95,16 @@ in `buildAgentParams`, closed over that model). So for each configured fallback
    active model and duplicates, with diagnostics for each skipped entry.
 2. **Capability-gates** native image, PDF, audio, and video input plus active
    tools. A fallback reuses the primary's request shape and tools/system, so it
-   must support everything that the primary preserved natively.
+   must support everything that the primary preserved natively. Astra Responses
+   video fallbacks are skipped because retry cannot install their required hosted
+   `video_read` tool into the primary agent's tool set.
 3. Runs the **same `buildAgentParams` pipeline** as the primary for that model →
    `{ sdkConfig, plugins, options }`, resolves it via
    `resolveLanguageModel(providerId, settings, modelId, plugins)` (the `plugins`
    arg applies the fallback's own middleware), and lifts its own
    sampling/`providerOptions`/`headers` as a per-fallback call-option override.
+   Fields omitted by the fallback are cleared before its adapter runs so it
+   cannot inherit the primary model’s custom sampling or provider options.
 4. A deleted provider/model (`NOT_FOUND`) is logged + skipped. Abort,
    configuration, authentication, plugin, and other unexpected errors propagate
    instead of being silently converted into "no fallback".
@@ -113,6 +122,12 @@ replacement key still receives the configured same-model retry for other
 retryable errors (such as 503/529) before cross-model fallback begins. A recognized
 context overflow reaches retry from the provider adapter as a non-retryable
 failure. Chat context recovery can retry with a compacted prompt.
+
+For HTTP 409 with a `Cherry-Error-Code` of `REQUEST_ALREADY_COMPLETED`,
+`REQUEST_OUTCOME_UNKNOWN` or `REQUEST_IN_PROGRESS`, the original generation
+may already have run. The provider boundary marks the error non-retryable,
+and the model wrapper also prevents cross-model fallback. An ordinary 409
+without these codes retains its SDK retry policy.
 
 ```ts
 // ai-retry's condition-based API (ai-retry/language-model). The retry STRATEGY
@@ -150,6 +165,11 @@ resolved model right before constructing the `ToolLoopAgent`.
 > handle the request shape. Per-fallback tools/system without a separate
 > `buildAgentParams` recompute would need the context-driven feature refactor
 > tracked in #16197.
+>
+> **Exception:** GPT-6.2+ OpenAI Responses fallbacks that send the system prompt
+> as a `developer` message rewrite the leading system turn to their own assembled
+> prompt (`withFallbackSystemPrompt`). Every other fallback keeps the primary's,
+> including OpenAI Codex OAuth, which sends top-level `instructions`.
 
 The `wrapModel` hook input is typed `LanguageModelV3` on purpose. The plugin
 engine validates the resolved value at its public `resolveModel` boundary
@@ -203,7 +223,7 @@ per-batch retry handles residual 429s. The degrade-to-vector-results fallback in
 
 ## Interaction with other retry knobs
 
-Pi and Pi Durable internal object requests reuse `createRetryableWrap` through the
+Pi Durable internal object requests reuse `createRetryableWrap` through the
 caller-owned single-step path. `RuntimeExecutor.streamText` / `generateText` apply the
 wrapper after provider middleware. An explicit request count enables three retries,
 independently of the chat retry toggle and count; backoff uses `chat.retry.backoff_enabled`.
@@ -213,8 +233,7 @@ disabled. The AI SDK integration sets the retry budget and backoff for recognize
 in Pi Durable, including failures after content has been forwarded. Pi Durable persists the plan
 and resumes the generation at the scheduled time. See
 [Pi Durable model recovery](../../../../src/main/ai/runtime/piDurable/README.md).
-An explicit zero keeps HTTP gateway requests outside the wrapper. See the
-[Pi model request contract](../../../../src/main/ai/runtime/pi/README.md#model-requests).
+An explicit zero keeps HTTP gateway requests outside the wrapper.
 
 - **AI SDK `maxRetries`** is set to `0` when ai-retry owns retries or API-key
   failover. A route guard on its own preserves an explicit SDK retry budget.
