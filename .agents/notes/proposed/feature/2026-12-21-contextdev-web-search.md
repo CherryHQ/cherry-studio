@@ -10,7 +10,9 @@ A user who already relies on Context.dev for web research can select other provi
 
 ## Proposal
 
-Add an opt-in Desktop provider with independent `searchKeywords` and `fetchUrls` settings and an optional key. Keep existing defaults. Route protocol handling through the web search package and reuse the host transport for cancellation and timeouts. Search returns snippets. Fetch requests Markdown only for an explicitly selected public URL. Explain which inputs leave the device and when credits may apply.
+Let Desktop users choose Context.dev for `searchKeywords`, `fetchUrls`, or both. Both require the user’s own [Context.dev API key](https://www.context.dev/dashboard/api-keys). The [keyless guide](https://docs.context.dev/keyless.md) reserves anonymous access for evaluation and agent sessions. Before activation, explain that Context.dev receives the query or the selected public URL and that requests may consume credits.
+
+Desktop owns credentials, settings and cancellation. The web search package uses the injected transport to request snippets for a search or Markdown for a page the user explicitly selects.
 
 ## Alternatives considered
 
@@ -18,12 +20,14 @@ Existing Exa MCP and Firecrawl remain useful for users without a provider prefer
 
 ## Acceptance criteria
 
-- AC1 — Existing profiles keep their selections. A user can enable either capability independently and clear a saved key. (verification: renderer)
-- AC2 — Anonymous web searches return at most ten results. With a key the configured limit applies up to 100. Neither mode fetches the returned pages automatically. (verification: unit)
-- AC3 — Fetching a public URL yields Markdown with a source link. Blank content and malformed responses surface as errors. (verification: unit)
-- AC4 — Cancellation stops the request. A rate limit or authentication error reveals no credentials and triggers no silent retry through another mode. (verification: unit)
-- AC5 — A user can follow a documented example to search for public documentation and read one selected result. Capture the settings before and after the change. (verification: Electron)
+- AC1 — Existing profiles keep their providers. Settings link to key creation and let users enable each capability separately only with a nonblank key. (verification: renderer)
+- AC2 — Without a key, including after removal, both operations fail before cache access or network activity. Changing keys cannot expose prior results or let a stale response repopulate the cache. (verification: unit)
+- AC3 — Search respects the configured limit up to 100, preserves local path filters and never fetches result pages automatically. An empty filtered result stays empty. (verification: unit)
+- AC4 — A selected public page returns Markdown and a source link. Reject blank or malformed responses and exclude unsafe links after URL resolution, including credentials and local addresses such as `127.1`. (verification: unit)
+- AC5 — Cancellation stops the request. Timeouts during connection or body reads remain distinguishable from cancellation and other network failures. (verification: unit)
+- AC6 — Authentication failures and rate limits surface without retry or fallback. Credentials reach only the Context.dev API in the authorization header, never a redirect target, URL, error or log. (verification: unit)
+- AC7 — Follow the documented Desktop example to search public documentation and open one result. Remove the key and repeat both actions. Verify zero additional requests and capture redacted settings before and after. (verification: Electron)
 
 ## Risks
 
-Queries and URLs may contain private data. Keep activation explicit and warn users to avoid sensitive inputs. Never put credentials in URLs or diagnostics. Preserve local path filters when a remote filter accepts whole domains only.
+Queries and URLs may contain private data. Warn against submitting sensitive inputs. Treat returned content as untrusted. Apply Desktop’s public URL policy before submission and when opening links. Do not forward credentials across redirects or load embedded resources automatically.
