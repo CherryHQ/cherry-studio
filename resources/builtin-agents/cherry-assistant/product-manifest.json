@@ -990,8 +990,8 @@
     }
   ],
   "providers": {
-    "version": "4a5c189a267b8c77",
-    "count": 70,
+    "version": "887e1913461d950c",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1172,6 +1172,14 @@
       {
         "id": "minimax",
         "name": "MiniMax"
+      },
+      {
+        "id": "elevenlabs",
+        "name": "ElevenLabs"
+      },
+      {
+        "id": "volcengine-speech",
+        "name": "Volcengine Speech"
       },
       {
         "id": "groq",
