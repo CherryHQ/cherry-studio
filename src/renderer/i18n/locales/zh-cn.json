@@ -880,6 +880,8 @@
   "apiGateway.connections.no_address": "找不到局域网地址。",
   "apiGateway.description": "通过 OpenAI 和 Anthropic 兼容的 HTTP API 暴露 Cherry Studio 的 AI 功能",
   "apiGateway.documentation.title": "API 文档",
+  "apiGateway.embedding.download": "尚未下载。请前往设置 → 本地模型下载。",
+  "apiGateway.embedding.title": "本地嵌入模型 · {{dimensions}} 维",
   "apiGateway.fields.apiKey.copyTooltip": "复制 API 密钥",
   "apiGateway.fields.apiKey.label": "API 密钥",
   "apiGateway.fields.apiKey.placeholder": "API 密钥将自动生成",

@@ -902,6 +902,8 @@
   "apiGateway.connections.no_address": "Nie znaleziono adresu sieci lokalnej.",
   "apiGateway.description": "Udostępniaj możliwości AI Cherry Studio za pośrednictwem interfejsów HTTP API zgodnych z OpenAI i Anthropic",
   "apiGateway.documentation.title": "Dokumentacja API",
+  "apiGateway.embedding.download": "Nie pobrano modelu. Pobierz go w sekcji Ustawienia → Modele lokalne.",
+  "apiGateway.embedding.title": "Wektory lokalne · {{dimensions}} wymiary",
   "apiGateway.fields.apiKey.copyTooltip": "Kopiuj klucz API",
   "apiGateway.fields.apiKey.label": "Klucz API",
   "apiGateway.fields.apiKey.placeholder": "Klucz API zostanie wygenerowany automatycznie",

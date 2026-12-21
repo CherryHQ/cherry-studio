@@ -21,6 +21,7 @@ import {
   resolveDocsLanguage
 } from './openapiDocs'
 import { chatRoutes } from './routes/chat'
+import { embeddingsRoutes } from './routes/embeddings'
 import { createGeminiRoutes } from './routes/gemini'
 import { grokBuildRoutes } from './routes/grokBuild'
 import { knowledgeRoutes } from './routes/knowledge'
@@ -56,6 +57,7 @@ const buildV1Routes = (mcpSessions: McpSessionStore, surface: GatewaySurface) =>
     })
     .use(messagesRoutes)
     .use(chatRoutes)
+    .use(surface === 'public' ? embeddingsRoutes : [])
     .use(grokBuildRoutes)
     .use(responsesRoutes)
     .use(modelsRoutes)
@@ -182,6 +184,7 @@ export function buildApp({
           health: 'GET /health',
           docs: `GET ${OPENAPI_PATH}`,
           docs_json: `GET ${OPENAPI_PATH}/json`,
+          ...(surface === 'public' && { embeddings: 'POST /v1/embeddings' }),
           chat_completions: 'POST /v1/chat/completions',
           messages: 'POST /v1/messages',
           generate_content: 'POST /v1beta/models/{model}:generateContent',

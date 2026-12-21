@@ -880,6 +880,8 @@
   "apiGateway.connections.no_address": "Keine lokale Netzwerkadresse gefunden.",
   "apiGateway.description": "Stellen Sie die KI-Funktionen von Cherry Studio über eine OpenAI-kompatible HTTP-API bereit",
   "apiGateway.documentation.title": "API-Dokumentation",
+  "apiGateway.embedding.download": "Noch nicht heruntergeladen. Unter Einstellungen → Lokale Modelle herunterladen.",
+  "apiGateway.embedding.title": "Lokale Embeddings · {{dimensions}} Dimensionen",
   "apiGateway.fields.apiKey.copyTooltip": "API-Schlüssel kopieren",
   "apiGateway.fields.apiKey.label": "API-Schlüssel",
   "apiGateway.fields.apiKey.placeholder": "API-Schlüssel wird automatisch generiert",

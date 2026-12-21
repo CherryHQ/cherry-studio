@@ -880,6 +880,8 @@
   "apiGateway.connections.no_address": "No local network address found.",
   "apiGateway.description": "Expose Cherry Studio's AI capabilities through OpenAI- and Anthropic-compatible HTTP APIs",
   "apiGateway.documentation.title": "API Documentation",
+  "apiGateway.embedding.download": "Not downloaded. Download it in Settings → Local Models.",
+  "apiGateway.embedding.title": "Local embeddings · {{dimensions}} dimensions",
   "apiGateway.fields.apiKey.copyTooltip": "Copy API Key",
   "apiGateway.fields.apiKey.label": "API Key",
   "apiGateway.fields.apiKey.placeholder": "API key will be auto-generated",

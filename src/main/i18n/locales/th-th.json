@@ -89,6 +89,7 @@
   "apiGateway.docs.language_switcher_label": "ภาษาของเอกสาร",
   "apiGateway.docs.operations.chat_completions": "สร้าง Chat Completion คำขอและเนื้อหาการตอบสนองเป็นไปตามรูปแบบ OpenAI Chat Completions ตั้งค่า `stream: true` สำหรับเอาต์พุตแบบเพิ่มทีละส่วน",
   "apiGateway.docs.operations.count_tokens": "ประมาณจำนวนอินพุตโทเค็นที่ชุดข้อความในรูปแบบ Anthropic ใช้",
+  "apiGateway.docs.operations.embeddings": "สร้างเวกเตอร์ด้วย `qwen3-embedding-0.6b` บนคอมพิวเตอร์เครื่องนี้เท่านั้น",
   "apiGateway.docs.operations.generate_content": "สร้างเนื้อหาผ่านเมธอด `generateContent` ของ Gemini คำขอและเนื้อหาการตอบสนองเป็นไปตามรูปแบบ Gemini API โดย `streamGenerateContent` ให้บริการในเส้นทางเดียวกัน",
   "apiGateway.docs.operations.get_knowledge_base": "ดึงฐานความรู้เดี่ยวตาม ID",
   "apiGateway.docs.operations.get_mcp_server": "ดูรายละเอียดของ MCP Server และรายการเครื่องมือของมัน",

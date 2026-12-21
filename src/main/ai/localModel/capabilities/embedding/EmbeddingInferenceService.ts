@@ -18,6 +18,10 @@ export class EmbeddingInferenceService extends InferenceServiceBase<EmbeddingInf
     return this.run('qwen3-embedding-0.6b', 'embed', () => ({ ...this.resolveModel(), texts }), { signal })
   }
 
+  async embedWithUsage(texts: string[], signal?: AbortSignal) {
+    return this.run('qwen3-embedding-0.6b', 'embedWithUsage', () => ({ ...this.resolveModel(), texts }), { signal })
+  }
+
   /** Count tokens via the pipeline's own tokenizer, off the main thread — the main
    * process must never import `@huggingface/transformers` itself (see
    * localEmbeddingTokenLimit.ts, which transitively requires onnxruntime-node). */

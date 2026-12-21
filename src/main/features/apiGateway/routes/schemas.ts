@@ -13,6 +13,16 @@
 
 import * as z from 'zod'
 
+import { LOCAL_EMBEDDING_DIMENSIONS } from '@shared/data/presets/localEmbedding'
+
+const embeddingText = z.string().min(1, 'Input must not be empty')
+export const EmbeddingsBodySchema = z.looseObject({
+  model: z.string().min(1, 'Model is required'),
+  input: z.union([embeddingText, z.array(embeddingText).min(1).max(2048)]),
+  encoding_format: z.enum(['float', 'base64']).optional(),
+  dimensions: z.literal(LOCAL_EMBEDDING_DIMENSIONS).optional()
+})
+
 /**
  * A chat/message entry. `role` (and, for the estimator, `content`) is validated so
  * the entries carry real types; the rest of each message stays loose and the

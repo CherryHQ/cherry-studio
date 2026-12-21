@@ -174,6 +174,24 @@ describe('api gateway model listing', () => {
 
   // The listing shares isPublicGatewayRoutableModel with the renderer's gateway picker: it must never
   // advertise a model the proxy cannot route (non-chat classes, un-addressable provider ids).
+  it('keeps local embeddings out of both chat catalogs', async () => {
+    const providerId = 'local-embedding'
+    const apiModelId = 'qwen3-embedding-0.6b'
+    mocks.listProviders.mockReturnValue([{ id: providerId, name: 'Local Models' }])
+    mocks.listModels.mockReturnValue([
+      {
+        id: providerId + '::' + apiModelId,
+        providerId,
+        apiModelId,
+        ownedBy: 'Qwen',
+        capabilities: [MODEL_CAPABILITY.EMBEDDING]
+      },
+      { id: providerId + '::chat', providerId, apiModelId: 'chat', ownedBy: 'Qwen', capabilities: [] }
+    ])
+    expect((await getModels()).data.map((model) => model.id)).toEqual(['local-embedding:chat'])
+    expect((await getGatewayModelCatalog()).map(({ apiModel }) => apiModel.id)).toEqual(['local-embedding:chat'])
+  })
+
   it('does not expose non-chat (audio/video/transcription) models', async () => {
     mocks.listProviders.mockReturnValue([{ id: 'openai', name: 'OpenAI' }])
     mocks.listModels.mockImplementation(() => [

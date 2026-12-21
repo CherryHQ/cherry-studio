@@ -880,6 +880,8 @@
   "apiGateway.connections.no_address": "Δεν βρέθηκε διεύθυνση τοπικού δικτύου.",
   "apiGateway.description": "Εκθέτει τις δυνατότητες AI του Cherry Studio μέσω API HTTP συμβατών με OpenAI",
   "apiGateway.documentation.title": "Τεκμηρίωση API",
+  "apiGateway.embedding.download": "Δεν έχει ληφθεί. Κάντε λήψη από τις Ρυθμίσεις → Τοπικά μοντέλα.",
+  "apiGateway.embedding.title": "Τοπικά διανύσματα · {{dimensions}} διαστάσεις",
   "apiGateway.fields.apiKey.copyTooltip": "Αντιγραφή Κλειδιού API",
   "apiGateway.fields.apiKey.label": "Κλειδί API",
   "apiGateway.fields.apiKey.placeholder": "Το κλειδί API θα δημιουργηθεί αυτόματα",

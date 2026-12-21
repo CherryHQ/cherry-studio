@@ -89,6 +89,7 @@
   "apiGateway.docs.language_switcher_label": "Idioma da documentação",
   "apiGateway.docs.operations.chat_completions": "Cria uma conclusão de conversa. Os corpos do pedido e da resposta seguem o formato OpenAI Chat Completions; com `stream: true` a saída é incremental.",
   "apiGateway.docs.operations.count_tokens": "Estima quantos tokens de entrada são consumidos por um conjunto de mensagens no formato Anthropic.",
+  "apiGateway.docs.operations.embeddings": "Crie vetores com `qwen3-embedding-0.6b` apenas neste computador.",
   "apiGateway.docs.operations.generate_content": "Gera conteúdo através do método `generateContent` do Gemini. Os corpos do pedido e da resposta seguem o formato da API Gemini; `streamGenerateContent` é servido no mesmo caminho.",
   "apiGateway.docs.operations.get_knowledge_base": "Obtém uma base de conhecimento pelo respetivo ID.",
   "apiGateway.docs.operations.get_mcp_server": "Obter os detalhes de um servidor MCP e a respetiva lista de ferramentas.",

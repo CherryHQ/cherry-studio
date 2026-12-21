@@ -89,6 +89,7 @@
   "apiGateway.docs.language_switcher_label": "Documentation language",
   "apiGateway.docs.operations.chat_completions": "Create a chat completion. Request and response bodies follow the OpenAI Chat Completions format; set `stream: true` for incremental output.",
   "apiGateway.docs.operations.count_tokens": "Estimate how many input tokens a set of Anthropic-format messages uses.",
+  "apiGateway.docs.operations.embeddings": "Create embeddings with `qwen3-embedding-0.6b` on this computer only.",
   "apiGateway.docs.operations.generate_content": "Generate content through Gemini's `generateContent` method. Request and response bodies follow the Gemini API format; `streamGenerateContent` is served on the same path.",
   "apiGateway.docs.operations.get_knowledge_base": "Fetch a single knowledge base by ID.",
   "apiGateway.docs.operations.get_mcp_server": "Get an MCP server's details and its tool list.",

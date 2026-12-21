@@ -880,6 +880,8 @@
   "apiGateway.connections.no_address": "Nessun indirizzo di rete locale trovato.",
   "apiGateway.description": "Esponi le funzionalità IA di Cherry Studio tramite API HTTP compatibili con OpenAI e Anthropic",
   "apiGateway.documentation.title": "Documentazione API",
+  "apiGateway.embedding.download": "Modello non scaricato. Scaricalo in Impostazioni → Modelli locali.",
+  "apiGateway.embedding.title": "Embedding locali · {{dimensions}} dimensioni",
   "apiGateway.fields.apiKey.copyTooltip": "Copia chiave API",
   "apiGateway.fields.apiKey.label": "Chiave API",
   "apiGateway.fields.apiKey.placeholder": "La chiave API verrà generata automaticamente",

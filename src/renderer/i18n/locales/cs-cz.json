@@ -880,6 +880,8 @@
   "apiGateway.connections.no_address": "Nebyla nalezena adresa v místní síti.",
   "apiGateway.description": "Zpřístupní AI funkce Cherry Studio přes HTTP API kompatibilní s OpenAI a Anthropic",
   "apiGateway.documentation.title": "Dokumentace API",
+  "apiGateway.embedding.download": "Model není stažený. Stáhněte ho v Nastavení → Místní modely.",
+  "apiGateway.embedding.title": "Místní vektory · {{dimensions}} rozměrů",
   "apiGateway.fields.apiKey.copyTooltip": "Kopírovat klíč API",
   "apiGateway.fields.apiKey.label": "Klíč API",
   "apiGateway.fields.apiKey.placeholder": "Klíč API bude vygenerován automaticky",

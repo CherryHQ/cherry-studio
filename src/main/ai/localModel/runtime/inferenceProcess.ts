@@ -17,6 +17,7 @@ import type { InferenceInitData, LocalInferenceRuntimeProfile } from './protocol
 
 export type EmbeddingInferenceContract = {
   methods: {
+    embedWithUsage: UtilityProcessMethod<EmbeddingEmbedPayload, { embeddings: number[][]; promptTokens: number }>
     embed: UtilityProcessMethod<EmbeddingEmbedPayload, number[][]>
     countTokens: UtilityProcessMethod<EmbeddingCountTokensPayload, number[]>
   }

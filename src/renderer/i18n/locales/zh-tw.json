@@ -880,6 +880,8 @@
   "apiGateway.connections.no_address": "找不到區域網路位址。",
   "apiGateway.description": "透過 OpenAI 和 Anthropic 相容的 HTTP API 公開 Cherry Studio 的 AI 功能",
   "apiGateway.documentation.title": "API 說明文件",
+  "apiGateway.embedding.download": "尚未下載。請前往設定 → 本機模型下載。",
+  "apiGateway.embedding.title": "本機嵌入模型 · {{dimensions}} 維",
   "apiGateway.fields.apiKey.copyTooltip": "複製 API 金鑰",
   "apiGateway.fields.apiKey.label": "API 金鑰",
   "apiGateway.fields.apiKey.placeholder": "API 金鑰會自動產生",

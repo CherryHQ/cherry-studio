@@ -902,6 +902,8 @@
   "apiGateway.connections.no_address": "Адрес локальной сети не найден.",
   "apiGateway.description": "Предоставляет возможности ИИ Cherry Studio через HTTP API, совместимые с OpenAI",
   "apiGateway.documentation.title": "Документация API",
+  "apiGateway.embedding.download": "Модель не скачана. Скачайте её в разделе «Настройки → Локальные модели».",
+  "apiGateway.embedding.title": "Локальные векторы · размерность {{dimensions}}",
   "apiGateway.fields.apiKey.copyTooltip": "Копировать API ключ",
   "apiGateway.fields.apiKey.label": "API Ключ",
   "apiGateway.fields.apiKey.placeholder": "API ключ будет сгенерирован автоматически",

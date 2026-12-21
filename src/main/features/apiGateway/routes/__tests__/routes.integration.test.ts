@@ -14,6 +14,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // All mock fns live in vi.hoisted so the (hoisted) vi.mock factories can close
 // over them without a TDZ error.
 const {
+  embedWithUsage,
+  refreshStatus,
+  download,
   mockGetModels,
   mockEstimateAnthropicRequestTokens,
   mockIsInternalRequest,
@@ -24,6 +27,12 @@ const {
   mockProcessMessage,
   mockResolveGatewayModelAddress
 } = vi.hoisted(() => ({
+  embedWithUsage: vi.fn(async (texts: string[]) => ({
+    embeddings: texts.map((text) => Array(1024).fill(text.length)),
+    promptTokens: 7
+  })),
+  refreshStatus: vi.fn(() => ({ status: 'ready' })),
+  download: vi.fn(),
   mockGetModels: vi.fn(async () => ({ object: 'list', data: [{ id: 'openai:gpt-4' }] })),
   mockEstimateAnthropicRequestTokens: vi.fn(async () => 42),
   mockIsInternalRequest: vi.fn((headers: Headers) => {
@@ -53,6 +62,8 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const { MockMainPreferenceServiceExport } = await import('@test-mocks/main/PreferenceService')
   const overrides = {
+    EmbeddingInferenceService: { embedWithUsage },
+    LocalModelService: { refreshStatus, download, isModelReady: () => refreshStatus().status === 'ready' },
     PreferenceService: { ...MockMainPreferenceServiceExport.preferenceService, get: mockPreferenceGet },
     ApiGatewayService: {
       isInternalRequest: mockIsInternalRequest,
@@ -105,6 +116,8 @@ vi.mock('@data/services/KnowledgeBaseService', () => ({
   knowledgeBaseService: { list: vi.fn(async () => ({ items: [], total: 0, page: 1 })), getById: vi.fn() }
 }))
 
+import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
+
 import { buildApp } from '../../app'
 import { ApiGateway } from '../../server'
 import { CountTokensBodySchema, MessagesBodySchema } from '../schemas'
@@ -143,6 +156,7 @@ describe('API gateway routes (integration)', () => {
       expect(status).toBe(200)
 
       expect(body.endpoints).toBeDefined()
+      expect(body.endpoints.embeddings).toBe('POST /v1/embeddings')
     })
 
     it('OpenAPI spec advertises an absolute server URL from host/port', async () => {
@@ -164,6 +178,7 @@ describe('API gateway routes (integration)', () => {
       const { status, body } = await read(await get(app, '/openapi/json', {}))
       expect(status).toBe(200)
       expect(body.info.description).toBe('apiGateway.docs.description::en-US')
+      expect(body.paths['/v1/embeddings'].post.description).toBe('apiGateway.docs.operations.embeddings::en-US')
       const health = body.paths['/health'].get
 
       expect(health.description).toBe('apiGateway.docs.operations.health::en-US')
@@ -884,6 +899,106 @@ describe('API gateway routes (integration)', () => {
     })
   })
 
+  describe('local embeddings', () => {
+    const model = 'qwen3-embedding-0.6b'
+    it.each([
+      { input: '' },
+      { input: [] },
+      { input: ['ok', ''] },
+      { input: [42] },
+      { input: Array(2049).fill('a') },
+      { input: 'a', dimensions: 512 },
+      { input: 'a', encoding_format: 'binary' }
+    ])('rejects invalid request %# before inference', async (body) => {
+      expect(await read(await post(app, '/v1/embeddings', { model, ...body }))).toMatchObject({
+        status: 400,
+        body: { error: { type: 'invalid_request_error' } }
+      })
+      expect(embedWithUsage).not.toHaveBeenCalled()
+    })
+    it('keeps the route off the internal listener', async () => {
+      expect(
+        (
+          await post(
+            internalApp,
+            '/v1/embeddings',
+            { model, input: 'hello' },
+            { 'content-type': 'application/json', 'x-api-key': 'internal-agent-key' }
+          )
+        ).status
+      ).toBe(404)
+    })
+
+    it('rejects other providers without routing to them', async () => {
+      expect(await read(await post(app, '/v1/embeddings', { model: 'other:' + model, input: 'a' }))).toMatchObject({
+        status: 404,
+        body: { error: { code: 'model_not_found' } }
+      })
+      expect(embedWithUsage).not.toHaveBeenCalled()
+    })
+    it.each(['not_downloaded', 'downloading', 'error', 'unsupported'])(
+      'does not download or run a %s model',
+      async (status) => {
+        refreshStatus.mockReturnValueOnce({ status })
+        expect(await read(await post(app, '/v1/embeddings', { model, input: 'a' }))).toMatchObject({
+          status: 503,
+          body: { error: { type: 'server_error' } }
+        })
+        expect(download).not.toHaveBeenCalled()
+        expect(embedWithUsage).not.toHaveBeenCalled()
+      }
+    )
+    it('rejects inputs exceeding the model context with an OpenAI error', async () => {
+      embedWithUsage.mockRejectedValueOnce(
+        Object.assign(new Error('Input exceeds context'), { code: 'EMBEDDING_INPUT_TOO_LONG' })
+      )
+      expect(await read(await post(app, '/v1/embeddings', { model, input: '0'.repeat(40_000) }))).toMatchObject({
+        status: 400,
+        body: { error: { type: 'invalid_request_error', code: 'context_length_exceeded' } }
+      })
+    })
+
+    it('returns 503 when removal stops in-flight inference before files are deleted', async () => {
+      embedWithUsage.mockRejectedValueOnce(
+        new UtilityProcessError('PROCESS_EXITED', 'exited as requested', {
+          processId: 'inference.embedding',
+          exitCode: 0,
+          intentional: true
+        })
+      )
+      expect(await read(await post(app, '/v1/embeddings', { model, input: 'a' }))).toMatchObject({
+        status: 503,
+        body: { error: { code: 'model_not_ready' } }
+      })
+    })
+
+    it('returns 500 when the ready model worker crashes', async () => {
+      embedWithUsage.mockRejectedValueOnce(
+        new UtilityProcessError('PROCESS_EXITED', 'worker crashed', {
+          processId: 'inference.embedding',
+          exitCode: 139,
+          intentional: false
+        })
+      )
+      expect((await post(app, '/v1/embeddings', { model, input: 'a' })).status).toBe(500)
+    })
+
+    it('publishes dimensions as a singleton enum in OpenAPI 3.0.3', async () => {
+      const { body } = await read(await get(app, '/openapi/json', {}))
+      expect(body.openapi).toBe('3.0.3')
+      const schema = body.paths['/v1/embeddings'].post.requestBody.content['application/json'].schema
+      expect(schema.properties.dimensions).toMatchObject({ type: 'number', enum: [1024] })
+      expect(schema.properties.dimensions.const).toBeUndefined()
+      expect(JSON.stringify(body)).not.toMatch(/"(?:const|\$schema)":/)
+    })
+
+    it('returns a retryable error if the model disappears after the readiness check', async () => {
+      refreshStatus.mockReturnValueOnce({ status: 'ready' }).mockReturnValueOnce({ status: 'not_downloaded' })
+      embedWithUsage.mockRejectedValueOnce(new Error('model removed'))
+      expect((await post(app, '/v1/embeddings', { model, input: 'a' })).status).toBe(503)
+    })
+  })
+
   describe('LAN exposure (non-loopback peer)', () => {
     beforeEach(() => {
       mockPreferenceGet.mockImplementation((key) => (key === 'feature.api_gateway.host' ? '0.0.0.0' : 'test-key'))
@@ -920,6 +1035,8 @@ describe('API gateway routes (integration)', () => {
       const body = { contents: [{ role: 'user', parts: [{ text: 'Hello' }] }] }
       expect((await postFromLan(geminiPath, body, { 'content-type': 'application/json' })).status).toBe(401)
       expect((await postFromLan(geminiPath, body, AUTH)).status).toBe(200)
+      expect((await postFromLan('/v1/embeddings', { model: 'qwen3-embedding-0.6b', input: 'hello' })).status).toBe(403)
+      expect(embedWithUsage).not.toHaveBeenCalled()
       expect((await postFromLan('/v1/mcps/x/mcp', {})).status).toBe(403)
       expect((await getFromLan('/v1/remote/connect', { upgrade: 'websocket' })).status).toBe(403)
     })
@@ -943,6 +1060,70 @@ describe('API gateway routes (integration)', () => {
 })
 
 describe('local model access on real HTTP sockets', () => {
+  it('serves ordered embeddings only on the running local gateway', async () => {
+    const gateway = new ApiGateway({ host: '127.0.0.1', port: 0 })
+    await gateway.start()
+    const url = `http://127.0.0.1:${gateway.getPort()}/v1/embeddings`
+    const model = 'qwen3-embedding-0.6b'
+    const headers = { 'content-type': 'application/json', connection: 'close' }
+    const options = { method: 'POST', headers, body: JSON.stringify({ model, input: 'hello' }) }
+    try {
+      expect(await read(await fetch(url, options))).toEqual({
+        status: 200,
+        body: {
+          object: 'list',
+          model,
+          data: [{ index: 0, object: 'embedding', embedding: Array(1024).fill(5) }],
+          usage: { prompt_tokens: 7, total_tokens: 7 }
+        }
+      })
+      const floats = await read(await fetch(url, { ...options, body: JSON.stringify({ model, input: ['a', 'bb'] }) }))
+      expect(floats.status).toBe(200)
+      expect(floats.body.data).toEqual([
+        { object: 'embedding', index: 0, embedding: Array(1024).fill(1) },
+        { object: 'embedding', index: 1, embedding: Array(1024).fill(2) }
+      ])
+      const batch = await read(
+        await fetch(url, {
+          ...options,
+          headers: { ...headers, authorization: 'Bearer unused' },
+          body: JSON.stringify({
+            model: 'local-embedding:' + model,
+            input: ['ab', 'c'],
+            encoding_format: 'base64',
+            dimensions: 1024
+          })
+        })
+      )
+      expect(batch.status).toBe(200)
+      expect(batch.body.model).toBe(model)
+      expect(batch.body.data).toEqual(
+        [2, 1].map((n, index) => ({
+          object: 'embedding',
+          index,
+          embedding: Buffer.from(new Float32Array(1024).fill(n).buffer).toString('base64')
+        }))
+      )
+      expect((await fetch(url, { ...options, headers: { ...headers, origin: 'https://example.org' } })).status).toBe(
+        401
+      )
+      expect(
+        (await fetch(url, { ...options, headers: { ...headers, authorization: 'Bearer internal-agent-key' } })).status
+      ).toBe(403)
+      const hostStatus = await new Promise<number | undefined>((resolve, reject) => {
+        const req = request(url, { method: 'POST', headers: { ...headers, host: 'untrusted.example' } }, (res) => {
+          res.resume()
+          resolve(res.statusCode)
+        })
+        req.on('error', reject).end(options.body)
+      })
+      expect(hostStatus).toBe(401)
+    } finally {
+      await gateway.stop()
+    }
+    await expect(fetch(url, options)).rejects.toMatchObject({ cause: { code: 'ECONNREFUSED' } })
+  })
+
   it('accepts keyless native clients without admitting external browser origins or internal credentials', async () => {
     const gateway = new ApiGateway({ host: '127.0.0.1', port: 0 })
     await gateway.start()

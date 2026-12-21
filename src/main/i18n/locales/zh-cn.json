@@ -89,6 +89,7 @@
   "apiGateway.docs.language_switcher_label": "文档语言",
   "apiGateway.docs.operations.chat_completions": "创建一次对话补全。请求与响应格式与 OpenAI Chat Completions 一致；设置 `stream: true` 可流式输出。",
   "apiGateway.docs.operations.count_tokens": "估算一组 Anthropic 格式消息占用的输入 token 数量。",
+  "apiGateway.docs.operations.embeddings": "仅限本机调用 `qwen3-embedding-0.6b` 生成嵌入向量。",
   "apiGateway.docs.operations.generate_content": "通过 Gemini 的 `generateContent` 方法生成内容。请求与响应格式与 Gemini API 一致；`streamGenerateContent` 走同一路径。",
   "apiGateway.docs.operations.get_knowledge_base": "按 ID 获取单个知识库。",
   "apiGateway.docs.operations.get_mcp_server": "获取指定 MCP 服务器的详情及其工具列表。",

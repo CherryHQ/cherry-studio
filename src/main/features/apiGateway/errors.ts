@@ -153,7 +153,7 @@ const typeForStatus = (status: number): string => {
 const anthropicEnvelope = (type: string, message: string) => ({ type: 'error' as const, error: { type, message } })
 
 /** OpenAI dialect envelope. */
-const openaiEnvelope = (type: string, message: string, code: string) => ({ error: { message, type, code } })
+export const openaiEnvelope = (type: string, message: string, code: string) => ({ error: { message, type, code } })
 
 /** Cherry REST envelope — mirrors the v2 `DataApiError` vocabulary. */
 const restEnvelope = (code: string, message: string, details?: Record<string, unknown>) => ({
@@ -644,7 +644,8 @@ function dialectForPath(request: Request): 'anthropic' | 'openai' | 'google' | '
   }
   if (pathname.startsWith('/v1/messages')) return 'anthropic'
   if (pathname === `/v1${GROK_SESSION_SUMMARY_PATH}/chat/completions`) return 'openai'
-  if (pathname.startsWith('/v1/chat') || pathname.startsWith('/v1/responses')) return 'openai'
+  if (pathname.startsWith('/v1/embeddings') || pathname.startsWith('/v1/chat') || pathname.startsWith('/v1/responses'))
+    return 'openai'
   if (pathname.startsWith('/v1beta')) return 'google'
   if (MCP_PROXY_PATH.test(pathname)) return 'mcp'
   return 'rest'

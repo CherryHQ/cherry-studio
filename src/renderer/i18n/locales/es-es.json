@@ -880,6 +880,8 @@
   "apiGateway.connections.no_address": "No se encontró ninguna dirección de red local.",
   "apiGateway.description": "Expone las capacidades de IA de Cherry Studio a través de APIs HTTP compatibles con OpenAI",
   "apiGateway.documentation.title": "Documentación API",
+  "apiGateway.embedding.download": "Sin descargar. Descarga el modelo en Ajustes → Modelos locales.",
+  "apiGateway.embedding.title": "Vectores locales · {{dimensions}} dimensiones",
   "apiGateway.fields.apiKey.copyTooltip": "Copiar Clave API",
   "apiGateway.fields.apiKey.label": "Clave API",
   "apiGateway.fields.apiKey.placeholder": "La clave API se generará automáticamente",
