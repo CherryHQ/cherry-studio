@@ -1,12 +1,11 @@
 import { arrayMove } from '@dnd-kit/helpers'
 import { useNavigate } from '@tanstack/react-router'
 import { ExternalLink } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
-import { Button, ScrollArea } from '@cherrystudio/ui'
-import { Sortable } from '@cherrystudio/ui'
+import { Button, ScrollArea, Sortable, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import agentsIcon from '@renderer/assets/images/apps/launchpad-agents.svg'
 import apiGatewayIcon from '@renderer/assets/images/apps/launchpad-api-gateway.svg'
@@ -71,6 +70,127 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
   notes: notesIcon,
   api_gateway: apiGatewayIcon,
   usage: usageIcon
+}
+
+function useLabelOverflow(text: string) {
+  const [element, labelRef] = useState<HTMLSpanElement | null>(null)
+  const [isOverflowing, setIsOverflowing] = useState(false)
+  const remeasure = useCallback(() => {
+    if (element) setIsOverflowing(element.scrollWidth > element.clientWidth + 1)
+  }, [element])
+
+  useLayoutEffect(() => {
+    remeasure()
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(remeasure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [element, text, remeasure])
+
+  return { labelRef, isOverflowing, remeasure }
+}
+
+function LaunchpadTile({
+  resourceId,
+  text,
+  menuItems,
+  icon,
+  onClick,
+  draggable,
+  dragHandleRef,
+  suppressTooltip
+}: {
+  resourceId: string
+  text: string
+  menuItems: MenuAction[]
+  icon: ReactNode
+  onClick: () => void
+  draggable?: boolean
+  dragHandleRef?: (element: Element | null) => void
+  suppressTooltip?: boolean
+}) {
+  const { labelRef, isOverflowing, remeasure } = useLabelOverflow(text)
+  const [contextMenuOpen, setContextMenuOpen] = useState(false)
+  const [restoredTooltipOpen, setRestoredTooltipOpen] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const wasSuppressedRef = useRef(Boolean(suppressTooltip))
+  const lastInputPointerRef = useRef(false)
+  const setButtonRef = useCallback(
+    (button: HTMLButtonElement | null) => {
+      buttonRef.current = button
+      dragHandleRef?.(button)
+    },
+    [dragHandleRef]
+  )
+  const canShowTooltip = isOverflowing && !suppressTooltip && !contextMenuOpen
+
+  // Dropping or canceling keeps focus on the handle, so Radix receives no new focus event.
+  useEffect(() => {
+    const wasSuppressed = wasSuppressedRef.current
+    wasSuppressedRef.current = Boolean(suppressTooltip)
+    if (!canShowTooltip) {
+      setRestoredTooltipOpen(false)
+    } else if (wasSuppressed && !lastInputPointerRef.current) {
+      const button = buttonRef.current
+      if (button && document.activeElement === button && button.matches(':focus-visible')) {
+        setRestoredTooltipOpen(true)
+      }
+    }
+  }, [canShowTooltip, suppressTooltip])
+
+  // Activity can hide the page without blurring the handle.
+  useEffect(() => {
+    if (!restoredTooltipOpen) return
+    return () => setRestoredTooltipOpen(false)
+  }, [restoredTooltipOpen])
+
+  // Toggling isDisabled would remount the button and interrupt focus, menus or dragging.
+  return (
+    <Tooltip
+      content={text}
+      placement="top"
+      delay={300}
+      fullWidthTrigger
+      isOpen={canShowTooltip ? restoredTooltipOpen || undefined : false}
+      onOpenChange={(open) => {
+        if (!open) setRestoredTooltipOpen(false)
+      }}>
+      <CommandContextMenu
+        location="resource.context"
+        target={{ resourceId }}
+        contributions={menuItems}
+        onOpenChange={setContextMenuOpen}>
+        <button
+          ref={setButtonRef}
+          type="button"
+          data-dnd-row-control={draggable ? '' : undefined}
+          onPointerEnter={remeasure}
+          onPointerDown={() => {
+            lastInputPointerRef.current = true
+          }}
+          onKeyDownCapture={(event) => {
+            // The drag sensor stops Space before it can bubble to React.
+            if (!suppressTooltip && event.code === 'Space') lastInputPointerRef.current = false
+          }}
+          onFocus={remeasure}
+          onBlur={() => {
+            lastInputPointerRef.current = false
+            setRestoredTooltipOpen(false)
+          }}
+          onClick={onClick}
+          className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-2xl px-1 py-2 text-center outline-none motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105 motion-safe:active:scale-95">
+          <span className="relative flex size-14 items-center justify-center">
+            <span className={APP_ICON_SURFACE_CLASS}>
+              <span className={APP_ICON_FRAME_CLASS}>{icon}</span>
+            </span>
+          </span>
+          <span ref={labelRef} className="w-full truncate text-[13px] leading-[18px] text-foreground">
+            {text}
+          </span>
+        </button>
+      </CommandContextMenu>
+    </Tooltip>
+  )
 }
 
 export default function LaunchpadPage() {
@@ -338,29 +458,6 @@ export default function LaunchpadPage() {
     [orderedMiniApps, reorderMiniAppsByStatus, t]
   )
 
-  const renderAppMenuItem = (item: (typeof appMenuItems)[number]) => (
-    <CommandContextMenu
-      key={item.id}
-      location="resource.context"
-      target={{ resourceId: item.id }}
-      contributions={item.menuItems}>
-      <button
-        type="button"
-        data-dnd-row-control
-        onClick={() => openLaunchpadItem(item.id)}
-        className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-2xl px-1 py-2 text-center outline-none motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105 motion-safe:active:scale-95">
-        <span className="relative flex size-14 items-center justify-center">
-          <span className={APP_ICON_SURFACE_CLASS}>
-            <span className={APP_ICON_FRAME_CLASS}>
-              <img src={item.iconSrc} alt="" className={APP_ICON_CLASS} draggable={false} />
-            </span>
-          </span>
-        </span>
-        <span className="w-full truncate text-[13px] leading-[18px] text-foreground">{item.text}</span>
-      </button>
-    </CommandContextMenu>
-  )
-
   const renderMiniAppItem = (app: MiniAppType) => (
     <div
       key={app.appId}
@@ -392,21 +489,13 @@ export default function LaunchpadPage() {
 
   const renderPluginPageItem = (item: (typeof pluginPageItems)[number]) => (
     <div key={item.id} className={LAUNCHPAD_ITEM_CLASS}>
-      <CommandContextMenu location="resource.context" target={{ resourceId: item.id }} contributions={item.menuItems}>
-        <button
-          type="button"
-          onClick={() => void navigateToUrl(item.url)}
-          className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-2xl px-1 py-2 text-center outline-none motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105 motion-safe:active:scale-95">
-          <span className="relative flex size-14 items-center justify-center">
-            <span className={APP_ICON_SURFACE_CLASS}>
-              <span className={APP_ICON_FRAME_CLASS}>
-                <PluginIcon icon={item.icon} svgIcon={item.svgIcon} variant="tile" />
-              </span>
-            </span>
-          </span>
-          <span className="w-full truncate text-[13px] leading-[18px] text-foreground">{item.text}</span>
-        </button>
-      </CommandContextMenu>
+      <LaunchpadTile
+        resourceId={item.id}
+        text={item.text}
+        menuItems={item.menuItems}
+        icon={<PluginIcon icon={item.icon} svgIcon={item.svgIcon} variant="tile" />}
+        onClick={() => void navigateToUrl(item.url)}
+      />
     </div>
   )
 
@@ -419,6 +508,7 @@ export default function LaunchpadPage() {
             <div className={LAUNCHPAD_GRID_CLASS}>
               <Sortable
                 items={appMenuItems}
+                dragHandle="button"
                 itemKey="id"
                 layout="grid"
                 listStyle={SORTABLE_CONTENTS_STYLE}
@@ -426,7 +516,18 @@ export default function LaunchpadPage() {
                 onDragEnd={handleSortableDragSettled}
                 onDragCancel={handleSortableDragSettled}
                 onSortEnd={handleAppsSortEnd}
-                renderItem={(item) => renderAppMenuItem(item)}
+                renderItem={(item, state) => (
+                  <LaunchpadTile
+                    resourceId={item.id}
+                    text={item.text}
+                    menuItems={item.menuItems}
+                    icon={<img src={item.iconSrc} alt="" className={APP_ICON_CLASS} draggable={false} />}
+                    onClick={() => openLaunchpadItem(item.id)}
+                    draggable
+                    dragHandleRef={state.dragHandleProps?.ref}
+                    suppressTooltip={state.dragging || state.overlay}
+                  />
+                )}
               />
             </div>
           </section>

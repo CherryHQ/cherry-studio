@@ -69,8 +69,9 @@ Provider-scoped options merge after capability defaults, so explicit Gemini safe
 cached context reach the same provider for HTTP and object callers.
 
 On `openai-chat-completions`, tool-schema middleware normalizes incompatible enums
-and removes `propertyNames` for recognizable Gemini raw model IDs, including
-custom relays. Recognition is a compatibility heuristic that leaves opaque aliases
+and `const` values (turning compatible string `const` into a single-value `enum` and
+moving other `const` values into `description`) and removes `propertyNames` for
+recognizable Gemini raw model IDs, including custom relays. Recognition is a compatibility heuristic that leaves opaque aliases
 unrecognized. Normalization can relax the constraints sent to the provider. MCP
 tools still validate against the original schema, and gateway callers validate
 their own tools. On the CherryIN Chat Completions route, the middleware omits
@@ -86,8 +87,9 @@ unchanged. A tool with an unresolved or external reference reached by the Google
 notification names it while the request continues with the remaining tools. A forced
 choice of an omitted tool is reset to automatic selection. The same omission rule
 applies when promotion would lose a nested resource scope or shared references
-exceed the local expansion limits. These limits do not reproduce the adapter's
-full serialized-size accounting.
+exceed the Google adapter's node, size, or depth budgets. The preflight accounts
+for both raw schema metadata and repeated reference expansion after enum and
+`anyOf.required` normalization.
 For native Gemini, the middleware also normalizes reachable `anyOf[*].required`
 constraints and reports the tool name and branch location before sending the
 request if a constraint cannot be safely normalized.

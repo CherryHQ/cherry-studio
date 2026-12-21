@@ -53,7 +53,11 @@ export function formatErrorMessageWithPrefix(error: unknown, prefix: string): st
   const actionableMessage = getActionableAiErrorMessage(error)
   if (actionableMessage) return actionableMessage
   const msg = getErrorMessage(error)
-  return `${prefix}: ${msg}`
+  const normalizedPrefix = prefix
+    .trimEnd()
+    .replace(/(?<!\.)\.$/, '')
+    .replace(/。$/, '')
+  return `${normalizedPrefix}: ${msg}`
 }
 
 function getActionableAiErrorMessage(error: unknown): string | undefined {
@@ -208,7 +212,7 @@ export const serializeError = (error: AiSdkErrorUnion): SerializedError => {
   if ('availableTools' in error) serializedError.availableTools = error.availableTools ?? null
   if ('reason' in error) serializedError.reason = error.reason
   if ('lastError' in error) serializedError.lastError = serializeNestedProviderError(error.lastError)
-  if ('errors' in error) serializedError.errors = error.errors.map(serializeNestedProviderError)
+  if ('errors' in error) serializedError.errors = error.errors.map((nested) => serializeNestedProviderError(nested))
   if ('originalError' in error)
     serializedError.originalError = InvalidToolInputError.isInstance(error.originalError)
       ? serializeInvalidToolInputError(error.originalError)

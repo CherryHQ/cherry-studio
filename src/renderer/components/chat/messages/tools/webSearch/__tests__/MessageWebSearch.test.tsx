@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { toolResultService } from '@renderer/services/aiTransport'
 
+import type * as MessageListModule from '../../../MessageListProvider'
 import type { ToolCallView, ToolExecutionState } from '../../model/toolCallView'
 import { MessageWebSearchToolTitle } from '../MessageWebSearch'
 
@@ -13,14 +14,34 @@ vi.mock('react-i18next', async (importOriginal) => {
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string, params?: Record<string, number>) => {
+      t: (key: string, params?: Record<string, string | number>) => {
         if (key === 'message.websearch.fetch_empty') return 'No search results found'
         if (key === 'message.websearch.fetch_opaque') return 'Searched by the model'
+        if (key === 'message.tools.truncated') return `${key} ${params?.size}`
         if (key === 'message.tools.error') return 'Failed'
         if (key === 'message.websearch.fetch_complete') return `${params?.count} search results`
         return key
       }
     })
+  }
+})
+
+const actions = vi.hoisted(() => ({ openExternalUrl: vi.fn() as undefined | ReturnType<typeof vi.fn> }))
+vi.mock('../../../MessageListProvider', async (importOriginal) => ({
+  ...(await importOriginal<typeof MessageListModule>()),
+  useOptionalMessageListActions: () => actions
+}))
+
+it('renders text without an external navigation capability', () => {
+  actions.openExternalUrl = undefined
+  try {
+    const rawOutput = [{ id: 1, url: 'https://example.org', title: 'No action', content: 'Preview' }]
+    render(<MessageWebSearchToolTitle view={createWebSearchView({ rawOutput })} />)
+    fireEvent.click(screen.getByRole('button'))
+    expect(screen.getByText('No action')).toBeVisible()
+    expect(screen.queryByRole('link')).toBeNull()
+  } finally {
+    actions.openExternalUrl = vi.fn()
   }
 })
 
@@ -77,7 +98,7 @@ describe('MessageWebSearchToolTitle', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('shows the query in the header and renders each result as a link with favicon and domain', async () => {
+  it('shows the query in the header and renders each result as a link with a local rank and domain', async () => {
     render(
       <MessageWebSearchToolTitle
         view={createWebSearchView({
@@ -99,6 +120,20 @@ describe('MessageWebSearchToolTitle', () => {
     expect(link).toHaveAttribute('href', 'https://www.cherry-ai.com/blog')
 
     expect(screen.getByText('cherry-ai.com')).toBeInTheDocument()
+    expect(screen.queryByTestId('favicon')).toBeNull()
+  })
+
+  it('groups exact duplicates without changing citation targets or exposing tracking parameters', () => {
+    const url = 'https://example.org/doc?token=hidden'
+    const rawOutput = [
+      { id: 1, url, title: 'Docs', content: 'Useful extract' },
+      { id: 2, url, title: 'Repeated', content: 'Copy' }
+    ]
+    render(<MessageWebSearchToolTitle view={createWebSearchView({ rawOutput })} />)
+    fireEvent.click(screen.getByRole('button'))
+    expect(screen.getByRole('link')).toHaveAttribute('href', url)
+    expect(screen.getByText('Useful extract')).toBeVisible()
+    expect(screen.queryByText(/hidden/)).toBeNull()
   })
 })
 
@@ -154,7 +189,7 @@ describe('MessageWebSearchToolTitle — provider-executed Responses actions', ()
       />
     )
 
-    expect(screen.getByText('https://example.com/news')).toBeInTheDocument()
+    expect(screen.getByText('example.com/news')).toBeInTheDocument()
     expect(screen.getByText('Searched by the model')).toBeInTheDocument()
   })
 })
@@ -185,7 +220,7 @@ describe('MessageWebSearchToolTitle — long text history', () => {
       const first = screen.getByText(expected.slice(0, 50_000), { normalizer: (value) => value }).textContent ?? ''
       expect(first).toHaveLength(50_000)
       expect(first).not.toContain('END_OF_RESULT')
-      expect(screen.getByText('message.tools.truncated')).toBeInTheDocument()
+      expect(screen.getByText(/message.tools.truncated/)).toBeInTheDocument()
       fireEvent.click(next)
       const last = screen.getByText(expected.slice(50_000), { normalizer: (value) => value }).textContent ?? ''
       expect(last).toContain('END_OF_RESULT')
@@ -202,12 +237,48 @@ describe('MessageWebSearchToolTitle — long text history', () => {
     fireEvent.click(screen.getByRole('button'))
     expect(await screen.findByText(text)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'common.next' })).not.toBeInTheDocument()
-    expect(screen.queryByText('message.tools.truncated')).not.toBeInTheDocument()
+    expect(screen.queryByText(/message.tools.truncated/)).not.toBeInTheDocument()
   })
 })
 
+it('reports UTF-8 bytes for a non-ASCII inline result', async () => {
+  render(
+    <MessageWebSearchToolTitle view={createWebSearchView({ name: 'WebSearch', rawOutput: '文'.repeat(60_000) })} />
+  )
+  fireEvent.click(screen.getByRole('button'))
+  expect(await screen.findByText(/message.tools.truncated/)).toHaveTextContent('176 KB')
+})
+
 describe('MessageWebSearchToolTitle — deferred history', () => {
+  it('retains the saved excerpt when the backing file cannot be read', async () => {
+    const ref = { topicId: 'missing-websearch', messageId: 'message', toolCallId: 'search' }
+    const release = toolResultService.retainTopic(ref.topicId)
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({ ok: true, data: { status: 'missing' } })
+    const { unmount } = render(
+      <MessageWebSearchToolTitle
+        view={createWebSearchView({
+          name: 'WebSearch',
+          rawOutput: {
+            $deferredToolResult: ref,
+            excerpt: { head: 'Saved head', tail: 'Saved tail' }
+          }
+        })}
+      />
+    )
+    try {
+      fireEvent.click(screen.getByRole('button'))
+      expect(await screen.findByText(/Saved head/)).toHaveTextContent('Saved tail')
+      expect(await screen.findByText('message.tools.noData')).toBeInTheDocument()
+    } finally {
+      unmount()
+      release()
+    }
+  })
+
   it('reads bounded saved text pages on expansion and reaches the saved tail', async () => {
+    const saved = new TextEncoder().encode('文'.repeat(100_000) + 'END_OF_RESULT')
+    const firstText = new TextDecoder().decode(saved.subarray(0, 262_143))
+    const tailText = new TextDecoder().decode(saved.subarray(262_143))
     const ref = { topicId: 'websearch-history', messageId: 'message', toolCallId: 'search' }
     const release = toolResultService.retainTopic(ref.topicId)
     const request = vi.mocked(window.api.ipcApi.request)
@@ -218,9 +289,9 @@ describe('MessageWebSearchToolTitle — deferred history', () => {
         data:
           options.purpose === 'preview'
             ? { status: 'ready', purpose: 'preview', output: 'Preview only', truncated: true }
-            : options.cursor
-              ? { status: 'ready', purpose: 'text-range', text: 'END_OF_RESULT' }
-              : { status: 'ready', purpose: 'text-range', text: 'Saved first page', nextCursor: 50_000 }
+            : options.cursor === 262_143
+              ? { status: 'ready', purpose: 'text-range', text: tailText }
+              : { status: 'ready', purpose: 'text-range', text: firstText, nextCursor: 262_143 }
       }
     })
     const { unmount } = render(
@@ -229,13 +300,13 @@ describe('MessageWebSearchToolTitle — deferred history', () => {
       />
     )
     try {
-      expect(screen.queryByText('Saved first page')).not.toBeInTheDocument()
+      expect(screen.queryByText(firstText)).not.toBeInTheDocument()
       fireEvent.click(await screen.findByRole('button'))
-      expect(await screen.findByText('Saved first page')).toBeInTheDocument()
+      expect(await screen.findByText(firstText)).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'common.next' }))
-      expect(await screen.findByText('END_OF_RESULT')).toBeInTheDocument()
+      expect(await screen.findByText(tailText)).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'common.previous' }))
-      expect(await screen.findByText('Saved first page')).toBeInTheDocument()
+      expect(await screen.findByText(firstText)).toBeInTheDocument()
     } finally {
       unmount()
       release()

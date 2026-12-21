@@ -43,44 +43,36 @@ function page() {
   )
 }
 
-async function openDialog(from: 'header' | 'empty') {
+async function openDialog() {
   const user = userEvent.setup()
   const { rerender } = render(page())
-  const [header, empty] = screen.getAllByRole('button', { name: 'Add subscription source' })
-  const trigger = from === 'header' ? header : empty
-  trigger.focus()
+  const header = screen.getByRole('button', { name: 'Add subscription source' })
+  header.focus()
   await user.keyboard('{Enter}')
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByRole('textbox')).toHaveFocus()
-  return { user, dialog, trigger, header, empty, rerender }
+  return { user, dialog, header, rerender }
 }
 
 describe('Add subscription source focus', () => {
-  it.each([
-    ['header', 'Escape'],
-    ['header', 'Cancel'],
-    ['header', 'Close'],
-    ['empty', 'Escape'],
-    ['empty', 'Cancel']
-  ] as const)('returns to the %s action on %s and continues in tab order', async (from, action) => {
-    const { user, dialog, trigger, empty } = await openDialog(from)
-    if (action === 'Escape') await user.keyboard('{Escape}')
-    else await user.click(dialog.getByRole('button', { name: action }))
-    await waitFor(() => expect(trigger).toHaveFocus())
-    await user.tab()
-    expect(from === 'header' ? empty : screen.getByRole('button', { name: 'Cherry Studio Curated' })).toHaveFocus()
-  })
+  it.each(['Escape', 'Cancel', 'Close'])(
+    'returns to the header on %s and continues to built-in registries',
+    async (action) => {
+      const { user, dialog, header } = await openDialog()
+      if (action === 'Escape') await user.keyboard('{Escape}')
+      else await user.click(dialog.getByRole('button', { name: action }))
+      await waitFor(() => expect(header).toHaveFocus())
+      await user.tab()
+      expect(screen.getByRole('button', { name: 'Cherry Studio Curated' })).toHaveFocus()
+    }
+  )
 
-  it.each([
-    ['header', 'before'],
-    ['empty', 'before'],
-    ['empty', 'after']
-  ] as const)('focuses the header after adding from %s when sources update %s close', async (from, timing) => {
-    const { user, dialog, header, empty, rerender } = await openDialog(from)
+  it.each(['before', 'after'])('focuses the header when sources update %s close', async (timing) => {
+    const { user, dialog, header, rerender } = await openDialog()
     const publish = () => {
       MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [source])
       rerender(page())
-      expect(empty).not.toBeInTheDocument()
+      expect(screen.getByText('Team Feed')).toBeInTheDocument()
     }
     const pending = Promise.withResolvers<typeof source>()
     request.mockImplementation((method) => (method === 'skill.subscription.add' ? pending.promise : []))

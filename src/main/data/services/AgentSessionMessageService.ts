@@ -46,7 +46,7 @@ import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceE
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
-import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
+import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { resolveAgentSessionRunHistory, type RunEditPlan } from '@data/services/agentSessionRunHistory'
 import {
@@ -54,15 +54,27 @@ import {
   agentSessionService,
   type CreateAgentSessionInput
 } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import {
+  attachErrorPartIfMissing,
+  attachTerminalSentinelPart,
+  type TerminalSentinelKey
+} from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
-import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
+import {
+  asMessagePartId,
+  MessagePartBody,
+  type MessagePartEntry,
+  type MessagePartId,
+  newMessagePartId
+} from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import {
   hasTaskPlanToolPart,
@@ -93,6 +105,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { collectToolOutputMediaRefIds, hasInlineToolMedia } from '@shared/ai/toolMediaRef'
 import {
   applyApprovalDecisions,
   type ApprovalDecision,
@@ -100,7 +113,7 @@ import {
   toolResultValue,
   isPersistedToolOutput
 } from '@shared/ai/transport'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiErrorFactory, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type {
   AgentSessionMessageEntity,
   AgentSessionMessageReadQuery,
@@ -130,6 +143,7 @@ import {
   SCHEDULED_RUN_REPORT_PART_TYPE,
   ScheduledRunReportPartDataSchema
 } from '@shared/data/types/uiParts'
+import type { SerializedError } from '@shared/types/error'
 
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
 import { AgentSessionEditError } from './AgentSessionEditError'
@@ -166,6 +180,7 @@ import {
   messageProvenanceSql,
   setMessageProvenanceTx,
   deleteMessageProvenanceTx,
+  deleteMessageProvenancesTx,
   refreshImportedHistoryMessageCountTx
 } from './importedSessionHistory'
 import { isAssistantActivityTransition, isConversationActivityRole } from './utils/activityTime'
@@ -173,6 +188,16 @@ import { type SearchFetchContext, searchWithCursor } from './utils/ftsSearch'
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
 
 export type ExpectedAgent = string | { id: string; updatedAt: string; model: string | null; type: string }
+
+type MessageWriteReferences = Pick<AgentSessionMessageRow, 'sessionId' | 'parentId' | 'modelId' | 'contextId'>
+
+function missingReferenceDetails(sessionId: string, resource: string, id: string) {
+  return {
+    i18nKey: 'turn.persist_failed',
+    detailI18nKey: 'turn.persist_missing_reference',
+    detailI18nValues: { resource, id, sessionId }
+  }
+}
 
 type SessionMessageRow = AgentSessionMessageRow & { provenance?: MessageProvenance | null }
 
@@ -438,6 +463,32 @@ type SavedAgentSessionMessage = {
   activityTimestamp: number | null
 }
 
+function isArchivedProviderMetadataEnvelope(
+  storedOutput: unknown,
+  partPayload?: CherryMessagePart
+): storedOutput is { output: unknown; resultProviderMetadata?: unknown } {
+  if (
+    partPayload !== undefined &&
+    isToolUIPart(partPayload) &&
+    partPayload.state === 'output-available' &&
+    isDeferredToolOutput(partPayload.output) &&
+    !partPayload.output.archivedProviderMetadata
+  ) {
+    return false
+  }
+  return (
+    typeof storedOutput === 'object' &&
+    storedOutput !== null &&
+    !Array.isArray(storedOutput) &&
+    'output' in storedOutput &&
+    'resultProviderMetadata' in storedOutput
+  )
+}
+
+function unwrapArchivedToolOutput(storedOutput: unknown, partPayload?: CherryMessagePart): unknown {
+  return isArchivedProviderMetadataEnvelope(storedOutput, partPayload) ? storedOutput.output : storedOutput
+}
+
 function replaceAgentSessionMessageFileRefsTx(
   tx: DbOrTx,
   messageId: string,
@@ -452,15 +503,34 @@ function replaceAgentSessionMessageFileRefsTx(
     .from(sessionMessagesTable)
     .where(eq(sessionMessagesTable.id, messageId))
     .get()?.snapshot
-  const ids = [
-    ...new Set(
-      (data.parts ?? [])
-        .filter((part) => part.type === 'file')
-        .flatMap((part) => [readCherryMeta(part)?.fileEntryId, readCherryMeta(part)?.workingFileEntryId])
-        .filter((id): id is string => Boolean(id))
+  const parts = data.parts ?? []
+  const attachmentIds = new Set(
+    parts
+      .filter((part) => part.type === 'file')
+      .flatMap((part) => [readCherryMeta(part)?.fileEntryId, readCherryMeta(part)?.workingFileEntryId])
+      .filter((id): id is string => Boolean(id))
+  )
+  const partsByToolCallId = new Map<string, CherryMessagePart>()
+  for (const part of parts) {
+    if (isToolUIPart(part) && !partsByToolCallId.has(part.toolCallId)) partsByToolCallId.set(part.toolCallId, part)
+  }
+  const toolOutputRows = tx
+    .select({ toolCallId: sessionToolOutputsTable.toolCallId, output: sessionToolOutputsTable.output })
+    .from(sessionToolOutputsTable)
+    .where(eq(sessionToolOutputsTable.messageId, messageId))
+    .all()
+  const toolOutputIds = new Set([
+    ...parts
+      .filter(
+        (part): part is Extract<CherryMessagePart, { state: 'output-available' }> =>
+          isToolUIPart(part) && part.state === 'output-available'
+      )
+      .flatMap((part) => collectToolOutputMediaRefIds(part.output)),
+    ...toolOutputRows.flatMap((row) =>
+      collectToolOutputMediaRefIds(unwrapArchivedToolOutput(row.output, partsByToolCallId.get(row.toolCallId)))
     )
-  ]
-  const attachmentIds = new Set(ids)
+  ])
+  const ids = [...new Set([...attachmentIds, ...toolOutputIds])]
   if (snapshot?.avatarFileId && !ids.includes(snapshot.avatarFileId)) ids.push(snapshot.avatarFileId)
   if (ids.length === 0) return
 
@@ -480,6 +550,9 @@ function replaceAgentSessionMessageFileRefsTx(
     .flatMap((fileEntryId) => [
       ...(attachmentIds.has(fileEntryId)
         ? [{ fileEntryId, sourceId: messageId, role: 'attachment' as const, createdAt: now, updatedAt: now }]
+        : []),
+      ...(toolOutputIds.has(fileEntryId)
+        ? [{ fileEntryId, sourceId: messageId, role: 'tool_output' as const, createdAt: now, updatedAt: now }]
         : []),
       ...(fileEntryId === snapshot?.avatarFileId
         ? [{ fileEntryId, sourceId: messageId, role: 'author_avatar' as const, createdAt: now, updatedAt: now }]
@@ -1137,12 +1210,12 @@ export class AgentSessionMessageService {
 
   readChildMessages(sessionId: string): CherryUIMessage[] {
     const db = application.get('DbService').getDb()
-    return readStoredAgentSessionPath(db, sessionId).map((row) => ({
+    return readStoredAgentSessionPath(db, sessionId, undefined, true).map((row) => ({
       id: row.id,
       role: row.role as CherryUIMessage['role'],
       metadata: { status: row.status as MessageStatus },
       parts: row.data.parts,
-      partIds: readAgentSessionMessagePartIdsTx(db, row.id)
+      partIds: row.partIds ?? []
     }))
   }
 
@@ -1457,31 +1530,27 @@ export class AgentSessionMessageService {
     this.publishDeliveryMutation(changed.map((messageId) => ({ sessionId, messageId, kind: 'membership' })))
   }
 
-  hasUnsettledWork(sessionId: string): boolean {
-    return Boolean(
-      application
-        .get('DbService')
-        .getDb()
-        .select({ id: sessionMessagesTable.id })
-        .from(sessionMessagesTable)
-        .where(
-          or(
-            and(
-              eq(sessionMessagesTable.sessionId, sessionId),
-              or(
-                inArray(sessionMessagesTable.status, ['pending', 'streaming']),
-                inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-              )
-            ),
-            and(
-              eq(sessionMessagesTable.deliverySenderSessionId, sessionId),
-              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-            )
-          )
+  private hasUnsettledWorkTx(tx: DbOrTx, sessionId: string): boolean {
+    // 3-arm UNION ALL lets SQLite probe each partial index directly instead of full-scanning the session.
+    return (
+      tx.all<{ id: string }>(sql`
+        SELECT id FROM (
+          SELECT id FROM agent_session_message
+          WHERE session_id = ${sessionId} AND status = 'pending'
+          UNION ALL
+          SELECT id FROM agent_session_message
+          WHERE session_id = ${sessionId} AND delivery_status IN ('accepted', 'delivering')
+          UNION ALL
+          SELECT id FROM agent_session_message
+          WHERE delivery_sender_session_id = ${sessionId} AND delivery_status IN ('accepted', 'delivering')
         )
-        .limit(1)
-        .get()
+        LIMIT 1
+      `).length > 0
     )
+  }
+
+  hasUnsettledWork(sessionId: string): boolean {
+    return this.hasUnsettledWorkTx(application.get('DbService').getDb(), sessionId)
   }
 
   stampMessageContextTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[], contextId: string): void {
@@ -1516,8 +1585,17 @@ export class AgentSessionMessageService {
       if (context.handoffStatus !== 'pending' || previous?.status !== 'reclaimable' || previous?.parentContextId)
         throw new Error('Message already bound; create a new input')
     }
-    const nextContextId =
-      row.contextId === null || (previous && previous.status === 'reclaimable') ? contextId : row.contextId
+    const stampedContext =
+      row.contextId === null
+        ? undefined
+        : row.contextId === row.inputContextId
+          ? previous
+          : tx
+              .select({ status: agentSessionContextTable.status })
+              .from(agentSessionContextTable)
+              .where(eq(agentSessionContextTable.id, row.contextId))
+              .get()
+    const nextContextId = row.contextId === null || stampedContext?.status === 'reclaimable' ? contextId : row.contextId
     tx.update(sessionMessagesTable)
       .set({
         inputContextId: contextId,
@@ -1683,29 +1761,7 @@ export class AgentSessionMessageService {
     const user = rows.find((row) => row.id === messageId)
     if (!user || user.role !== 'user' || user.delivery || source.session.type !== 'conversation')
       throw new AgentSessionEditError('invalid_target')
-    if (
-      tx
-        .select({ id: sessionMessagesTable.id })
-        .from(sessionMessagesTable)
-        .where(
-          or(
-            and(
-              eq(sessionMessagesTable.sessionId, sessionId),
-              or(
-                inArray(sessionMessagesTable.status, ['pending', 'streaming']),
-                inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-              )
-            ),
-            and(
-              eq(sessionMessagesTable.deliverySenderSessionId, sessionId),
-              inArray(sessionMessagesTable.deliveryStatus, ['accepted', 'delivering'])
-            )
-          )
-        )
-        .limit(1)
-        .get()
-    )
-      throw new AgentSessionEditError('busy')
+    if (this.hasUnsettledWorkTx(tx, sessionId)) throw new AgentSessionEditError('busy')
     return {
       ...source,
       rows,
@@ -1744,7 +1800,11 @@ export class AgentSessionMessageService {
       .where(eq(sessionTable.id, sessionId))
       .run()
     tx.delete(sessionMessagesTable).where(replaced).run()
-    for (const row of rows) deleteMessageProvenanceTx(tx, sessionId, row.id)
+    deleteMessageProvenancesTx(
+      tx,
+      sessionId,
+      rows.map((row) => row.id)
+    )
     if (rows.length) refreshImportedHistoryMessageCountTx(tx, sessionId)
     return agentSessionContextService.markOrphanedSessionContextsReclaimableTx(tx, sessionId)
   }
@@ -1808,9 +1868,24 @@ export class AgentSessionMessageService {
 
   readRunHistoryTx(tx: DbOrTx, sessionId: string, messageId?: string) {
     const activeHead = getAgentSessionHead(tx, sessionId)
+    // Project only the narrow fields resolveAgentSessionRunHistory inspects (omit searchableText, stats, snapshots, full data/delivery JSON).
     const metadata = (head: string) =>
       tx
-        .select()
+        .select({
+          id: sessionMessagesTable.id,
+          parentId: sessionMessagesTable.parentId,
+          role: sessionMessagesTable.role,
+          status: sessionMessagesTable.status,
+          replyId: sessionMessagesTable.replyId,
+          pos: sessionMessagesTable.pos,
+          contextId: sessionMessagesTable.contextId,
+          inputContextId: sessionMessagesTable.inputContextId,
+          nativeInputId: sessionMessagesTable.nativeInputId,
+          hasDelivery: sql<number>`CASE WHEN ${sessionMessagesTable.delivery} IS NOT NULL THEN 1 ELSE 0 END`,
+          nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
+          locallyHandled: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.locallyHandled')`,
+          importedHistory: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.importedHistory')`
+        })
         .from(sessionMessagesTable)
         .where(
           and(
@@ -1819,6 +1894,23 @@ export class AgentSessionMessageService {
           )
         )
         .all()
+        .map((row) => ({
+          id: row.id,
+          parentId: row.parentId,
+          role: row.role,
+          status: row.status,
+          replyId: row.replyId,
+          pos: row.pos,
+          contextId: row.contextId,
+          inputContextId: row.inputContextId,
+          nativeInputId: row.nativeInputId,
+          delivery: row.hasDelivery ? true : null,
+          data: {
+            nativePlaced: row.nativePlaced ? (true as const) : undefined,
+            locallyHandled: row.locallyHandled ? true : undefined,
+            importedHistory: row.importedHistory ? true : undefined
+          }
+        }))
     let head = activeHead
     let rows = head ? metadata(head) : []
     if (messageId && !rows.some((row) => row.id === messageId)) {
@@ -2034,8 +2126,15 @@ export class AgentSessionMessageService {
       cursor: query.cursor,
       createdAtFrom: query.createdAtFrom,
       cursorConfig: MESSAGE_CURSOR_CONFIG,
-      fetchRows: ({ ftsConditions, cursor, createdAtFromMs, offset, chunkSize }: SearchFetchContext) => {
+      fetchRows: ({ hasIndexedFts, buildConditions, cursor, createdAtFromMs, chunkSize }: SearchFetchContext) => {
         const createdAtCondition = createdAtFromMs !== undefined ? sql`sm.created_at >= ${createdAtFromMs}` : sql`1 = 1`
+        const conditions = buildConditions(sql`sm.searchable_text`, sql`fts.searchable_text`)
+        const ftsJoin = hasIndexedFts ? sql`JOIN agent_session_message_fts fts ON sm.fts_rowid = fts.rowid` : sql``
+        // Pin join order when streaming without FTS MATCH so SQLite walks agent_session_message_created_at_id_idx and early-exits.
+        const sessionJoin =
+          !hasIndexedFts && !query.sessionId
+            ? sql`CROSS JOIN agent_session s ON s.id = sm.session_id`
+            : sql`JOIN agent_session s ON s.id = sm.session_id`
 
         // Reports show only as markers, so search leaves them and their forked copies out.
         return db.all<SessionMessageSearchRow>(sql`
@@ -2049,15 +2148,15 @@ export class AgentSessionMessageService {
             sm.role,
             sm.created_at AS "createdAt"
           FROM agent_session_message sm
-          JOIN agent_session_message_fts fts ON sm.fts_rowid = fts.rowid
-          JOIN agent_session s ON s.id = sm.session_id
+          ${ftsJoin}
+          ${sessionJoin}
           LEFT JOIN agent a ON a.id = s.agent_id
           WHERE s.type = 'conversation' AND sm.searchable_text != ''
             AND s.deleted_at IS NULL
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${messageSessionCondition}
             AND ${createdAtCondition}
-            AND ${sql.join(ftsConditions, sql` AND `)}
+            AND ${sql.join(conditions, sql` AND `)}
             AND ${
               cursor
                 ? sql`(sm.created_at < ${cursor.createdAt} OR (sm.created_at = ${cursor.createdAt} AND sm.id < ${cursor.id}))`
@@ -2065,9 +2164,9 @@ export class AgentSessionMessageService {
             }
           ORDER BY sm.created_at DESC, sm.id DESC
           LIMIT ${chunkSize}
-          OFFSET ${offset}
         `)
       },
+      getRowCursor: (row) => ({ createdAt: Number(row.createdAt), id: row.rowId }),
       getSearchableText: (row) => row.searchableText,
       buildSnippet: buildSearchSnippet,
       mapRow: (row, { snippet }) => ({
@@ -2091,12 +2190,31 @@ export class AgentSessionMessageService {
     const matchQuery = toFtsMatchQuery(query.q)
     const snippetTerms = [...extractMatchTerms(query.q), ...extractShortTerms(query.q)]
 
-    const fetchMatchRows = (shortTerms: string[], chunkLimit: number, offset: number): SessionMessageSearchRow[] => {
+    const scanLimit = Math.max(limit, 20) * RANKED_SESSION_SEARCH_SCAN_MULTIPLIER
+    const fastLimit = Math.min(Math.max(limit * 3, 40), scanLimit)
+
+    const dedupeBySession = (candidates: SessionMessageSearchRow[]): SessionMessageSearchRow[] => {
+      const seen = new Set<string>()
+      const distinct: SessionMessageSearchRow[] = []
+      for (const row of candidates) {
+        if (seen.has(row.sessionId)) continue
+        seen.add(row.sessionId)
+        distinct.push(row)
+        if (distinct.length === limit) break
+      }
+      return distinct
+    }
+
+    // Two-stage adaptive dedup: fast bounded fetch first; escalate to single-pass ROW_NUMBER() CTE only if noisy sessions saturate fastLimit.
+    const fetchDistinctMatchRows = (shortTerms: string[]): SessionMessageSearchRow[] => {
       if (!matchQuery) return []
       const shortTermConditions = shortTerms.map(
         (term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`
       )
-      return database.all<SessionMessageSearchRow>(sql`
+      const shortTermSql =
+        shortTermConditions.length > 0 ? sql`AND ${sql.join(shortTermConditions, sql` AND `)}` : sql``
+
+      const fastRows = database.all<SessionMessageSearchRow>(sql`
         SELECT
           sm.id AS "rowId",
           sm.searchable_text AS "searchableText",
@@ -2111,46 +2229,21 @@ export class AgentSessionMessageService {
         JOIN agent_session s ON s.id = sm.session_id
         LEFT JOIN agent a ON a.id = s.agent_id
         WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
-            AND s.deleted_at IS NULL
+          AND s.deleted_at IS NULL
           AND json_extract(sm.data, '$.stagedFollowup') IS NULL
           AND ${agentCondition}
           AND ${addressableCondition}
-          ${shortTermConditions.length > 0 ? sql`AND ${sql.join(shortTermConditions, sql` AND `)}` : sql``}
+          ${shortTermSql}
         ORDER BY bm25(agent_session_message_fts), sm.created_at DESC, sm.id DESC
-        LIMIT ${chunkLimit}
-        OFFSET ${offset}
+        LIMIT ${fastLimit}
       `)
-    }
-
-    const collectDistinctSessions = (
-      fetchRows: (chunkLimit: number, offset: number) => SessionMessageSearchRow[]
-    ): SessionMessageSearchRow[] => {
-      const rows: SessionMessageSearchRow[] = []
-      const seenSessionIds = new Set<string>()
-      const chunkLimit = Math.max(limit, 20)
-      const scanLimit = chunkLimit * RANKED_SESSION_SEARCH_SCAN_MULTIPLIER
-      let offset = 0
-      while (rows.length < limit && offset < scanLimit) {
-        const chunk = fetchRows(Math.min(chunkLimit, scanLimit - offset), offset)
-        for (const row of chunk) {
-          if (seenSessionIds.has(row.sessionId)) continue
-          seenSessionIds.add(row.sessionId)
-          rows.push(row)
-          if (rows.length === limit) break
-        }
-        if (chunk.length < chunkLimit) break
-        offset += chunk.length
+      const fastDistinct = dedupeBySession(fastRows)
+      if (fastDistinct.length >= limit || fastRows.length < fastLimit || fastLimit >= scanLimit) {
+        return fastDistinct
       }
-      return rows
-    }
 
-    let rows: SessionMessageSearchRow[]
-    if (needsLikeFallback(query.q)) {
-      const terms = [...new Set(extractFtsTokens(query.q))].slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
-      if (terms.length === 0) return []
-      const conditions = terms.map((term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`)
-      rows = collectDistinctSessions((chunkLimit, offset) =>
-        database.all<SessionMessageSearchRow>(sql`
+      return database.all<SessionMessageSearchRow>(sql`
+        WITH ranked_candidates AS (
           SELECT
             sm.id AS "rowId",
             sm.searchable_text AS "searchableText",
@@ -2159,7 +2252,52 @@ export class AgentSessionMessageService {
             s.agent_id AS "agentId",
             a.name AS "agentName",
             sm.role,
-            sm.created_at AS "createdAt"
+            sm.created_at AS "createdAt",
+            bm25(agent_session_message_fts) AS "rankScore"
+          FROM agent_session_message_fts
+          JOIN agent_session_message sm ON sm.fts_rowid = agent_session_message_fts.rowid
+          JOIN agent_session s ON s.id = sm.session_id
+          LEFT JOIN agent a ON a.id = s.agent_id
+          WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
+            AND s.deleted_at IS NULL
+            AND json_extract(sm.data, '$.stagedFollowup') IS NULL
+            AND ${agentCondition}
+            AND ${addressableCondition}
+            ${shortTermSql}
+          ORDER BY "rankScore", sm.created_at DESC, sm.id DESC
+          LIMIT ${scanLimit}
+        ),
+        deduped AS (
+          SELECT
+            *,
+            ROW_NUMBER() OVER (PARTITION BY "sessionId" ORDER BY "rankScore", "createdAt" DESC, "rowId" DESC) AS rn
+          FROM ranked_candidates
+        )
+        SELECT "rowId", "searchableText", "sessionId", "sessionName", "agentId", "agentName", role, "createdAt"
+        FROM deduped
+        WHERE rn = 1
+        ORDER BY "rankScore", "createdAt" DESC, "rowId" DESC
+        LIMIT ${limit}
+      `)
+    }
+
+    let rows: SessionMessageSearchRow[]
+    if (needsLikeFallback(query.q)) {
+      const terms = [...new Set(extractFtsTokens(query.q))].slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
+      if (terms.length === 0) return []
+      const conditions = terms.map((term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`)
+      rows = database.all<SessionMessageSearchRow>(sql`
+        WITH ranked_candidates AS (
+          SELECT
+            sm.id AS "rowId",
+            sm.searchable_text AS "searchableText",
+            sm.session_id AS "sessionId",
+            s.name AS "sessionName",
+            s.agent_id AS "agentId",
+            a.name AS "agentName",
+            sm.role,
+            sm.created_at AS "createdAt",
+            length(sm.searchable_text) AS "textLen"
           FROM agent_session_message sm
           JOIN agent_session s ON s.id = sm.session_id
           LEFT JOIN agent a ON a.id = s.agent_id
@@ -2168,20 +2306,30 @@ export class AgentSessionMessageService {
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${addressableCondition}
             AND ${sql.join(conditions, sql` AND `)}
-          ORDER BY length(sm.searchable_text), sm.created_at DESC, sm.id DESC
-          LIMIT ${chunkLimit}
-          OFFSET ${offset}
-        `)
-      )
+          ORDER BY "textLen", sm.created_at DESC, sm.id DESC
+          LIMIT ${scanLimit}
+        ),
+        deduped AS (
+          SELECT
+            *,
+            ROW_NUMBER() OVER (PARTITION BY "sessionId" ORDER BY "textLen", "createdAt" DESC, "rowId" DESC) AS rn
+          FROM ranked_candidates
+        )
+        SELECT "rowId", "searchableText", "sessionId", "sessionName", "agentId", "agentName", role, "createdAt"
+        FROM deduped
+        WHERE rn = 1
+        ORDER BY "textLen", "createdAt" DESC, "rowId" DESC
+        LIMIT ${limit}
+      `)
       return rows.map((row) =>
         mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, terms, 'substring'))
       )
     }
 
     const shortTerms = extractShortTerms(query.q)
-    rows = collectDistinctSessions((chunkLimit, offset) => fetchMatchRows(shortTerms, chunkLimit, offset))
+    rows = fetchDistinctMatchRows(shortTerms)
     if (rows.length === 0 && shortTerms.length > 0) {
-      rows = collectDistinctSessions((chunkLimit, offset) => fetchMatchRows([], chunkLimit, offset))
+      rows = fetchDistinctMatchRows([])
     }
     return rows.map((row) =>
       mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, snippetTerms, 'substring'))
@@ -2394,12 +2542,17 @@ export class AgentSessionMessageService {
 
     const hasNext = rows.length > limit
     const pageRows = hasNext ? rows.slice(0, limit) : rows
-    const readRow = database
-      .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-      .from(sessionMessagesTable)
-      .where(eq(sessionMessagesTable.id, sql.placeholder('id')))
-      .prepare()
-    let selectedRows = pageRows.map(({ id }) => readRow.get({ id })!)
+    const pageRowIds = pageRows.map(({ id }) => id)
+    const rowsById = new Map<string, SessionMessageRow>()
+    for (let i = 0; i < pageRowIds.length; i += SQLITE_INARRAY_CHUNK) {
+      const batch = database
+        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+        .from(sessionMessagesTable)
+        .where(inArray(sessionMessagesTable.id, pageRowIds.slice(i, i + SQLITE_INARRAY_CHUNK)))
+        .all()
+      for (const row of batch) rowsById.set(row.id, row)
+    }
+    let selectedRows = pageRows.map(({ id }) => rowsById.get(id)!)
     const ownerIds = [...new Set(selectedRows.flatMap((row) => (row.replyId ? [row.replyId] : [])))]
     const pageTail = pageRows.at(-1)
     const owner =
@@ -2709,7 +2862,7 @@ export class AgentSessionMessageService {
         and(
           eq(parts.sessionId, sessionId),
           sql`(${parts.type} = 'dynamic-tool' OR ${parts.type} LIKE 'tool-%')`,
-          sql`json_extract(${parts.payload}, '$.toolCallId') = ${toolCallId}`
+          sql`${parts.payload} ->> '$.toolCallId' = ${toolCallId}`
         )
       )
       .all()
@@ -2855,7 +3008,7 @@ export class AgentSessionMessageService {
       .where(
         and(
           eq(sessionMessagesTable.sessionId, sessionId),
-          sql`json_type(${sessionMessagesTable.data}, '$.localSessionCost') = 'object'`
+          sql`json_valid(${sessionMessagesTable.data}) AND json_type(${sessionMessagesTable.data}, '$.localSessionCost') = 'object'`
         )
       )
       .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
@@ -3051,7 +3204,8 @@ export class AgentSessionMessageService {
    */
   resolveCrashOrphanedMessages(
     messages: Array<{ id: string; data: AgentSessionMessageEntity['data'] }>,
-    sessionIds: string[] = []
+    sessionIds: string[] = [],
+    sentinelKey: TerminalSentinelKey = 'turn.orphaned_by_restart'
   ): void {
     if (messages.length === 0) return
     const reclaimed = application.get('DbService').withWriteTx((tx) => {
@@ -3070,7 +3224,8 @@ export class AgentSessionMessageService {
             .all()
         )
         if (!existing) continue
-        const incomingBody = MessagePartBody.fromFreshParts(message.data.parts ?? [])
+        const incomingParts = attachTerminalSentinelPart(message.data.parts, sentinelKey)
+        const incomingBody = MessagePartBody.fromFreshParts(incomingParts)
         const { storedBody, offloaded, retainedArchiveKeys } = this.extractMessageToolOutputs(
           existing.sessionId,
           message.id,
@@ -3122,11 +3277,37 @@ export class AgentSessionMessageService {
   }
 
   /** Best-effort terminalization after a live assistant persistence failure. */
-  markAssistantMessageTerminalError(sessionId: string, messageId: string): void {
+  markAssistantMessageTerminalError(
+    sessionId: string,
+    messageId: string,
+    reason: TerminalSentinelKey | SerializedError = 'turn.persist_failed'
+  ): void {
     const changed = application.get('DbService').withWriteTx((tx) => {
+      const [existing] = attachAgentSessionMessagePartsTx(
+        tx,
+        tx
+          .select({
+            id: sessionMessagesTable.id,
+            sessionId: sessionMessagesTable.sessionId,
+            data: sessionMessagesTable.data
+          })
+          .from(sessionMessagesTable)
+          .where(
+            and(
+              eq(sessionMessagesTable.sessionId, sessionId),
+              eq(sessionMessagesTable.id, messageId),
+              eq(sessionMessagesTable.role, 'assistant'),
+              eq(sessionMessagesTable.status, 'pending')
+            )
+          )
+          .all(),
+        true
+      )
+      if (!existing) return 0
+      const updatedAt = Date.now()
       const result = tx
         .update(sessionMessagesTable)
-        .set({ status: 'error', updatedAt: Date.now() })
+        .set({ status: 'error', updatedAt })
         .where(
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
@@ -3136,9 +3317,25 @@ export class AgentSessionMessageService {
           )
         )
         .run()
-      return result
+      if (result.changes > 0) {
+        const nextParts = attachErrorPartIfMissing(existing.data.parts, reason)
+        if (nextParts.length !== existing.data.parts.length) {
+          const entries: MessagePartEntry[] = existing.data.parts.map((payload, index) => [
+            asMessagePartId(existing.partIds![index]),
+            { payload, pos: existing.partPositions?.[index] ?? null }
+          ])
+          entries.push([newMessagePartId(), { payload: nextParts.at(-1)!, pos: null }])
+          replaceAgentSessionMessagePartsTx(tx, {
+            sessionId,
+            messageId,
+            body: MessagePartBody.fromEntries(entries, { sessionId, messageId }),
+            timestampMs: updatedAt
+          })
+        }
+      }
+      return result.changes
     })
-    if (changed.changes > 0) this.publishDeliveryChange(sessionId, messageId, 'projection')
+    if (changed > 0) this.publishDeliveryChange(sessionId, messageId, 'projection')
   }
 
   protectNativeFollowupFiles(
@@ -3397,6 +3594,83 @@ export class AgentSessionMessageService {
     return attachAgentSessionMessagePartsTx(db, [row])[0]
   }
 
+  private resolveExistingModelIdTx(
+    db: DbOrTx,
+    modelId: string | null | undefined,
+    target: { sessionId: string; messageId: string }
+  ): string | null {
+    if (modelId == null) return null
+    if (db.select({ id: userModelTable.id }).from(userModelTable).where(eq(userModelTable.id, modelId)).get())
+      return modelId
+    logger.warn('Clearing dangling modelId while saving agent session message', { ...target, modelId })
+    return null
+  }
+
+  private resolveExistingContextIdTx(
+    db: DbOrTx,
+    sessionId: string,
+    contextId: string | null,
+    messageId: string
+  ): string | null {
+    if (contextId == null) return null
+    const context = db
+      .select({ id: agentSessionContextTable.id })
+      .from(agentSessionContextTable)
+      .where(and(eq(agentSessionContextTable.id, contextId), eq(agentSessionContextTable.sessionId, sessionId)))
+      .get()
+    if (context) return context.id
+    logger.warn('Clearing dangling contextId while saving agent session message', { sessionId, messageId, contextId })
+    return null
+  }
+
+  private buildForeignKeyReferenceErrorTx(
+    db: DbOrTx,
+    messageId: string,
+    { sessionId, parentId, modelId, contextId }: MessageWriteReferences
+  ) {
+    const missing = (resource: string, id: string) =>
+      Object.assign(
+        DataApiErrorFactory.dataInconsistent(
+          'AgentSessionMessage',
+          `Cannot save message '${messageId}' in session '${sessionId}': referenced ${resource} '${id}' not found`
+        ),
+        missingReferenceDetails(sessionId, resource, id)
+      )
+    if (!db.select({ id: sessionTable.id }).from(sessionTable).where(eq(sessionTable.id, sessionId)).get())
+      return missing('Session', sessionId)
+    if (
+      parentId != null &&
+      !db
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, parentId)))
+        .get()
+    )
+      return missing('Message parent', parentId)
+    if (
+      modelId != null &&
+      !db.select({ id: userModelTable.id }).from(userModelTable).where(eq(userModelTable.id, modelId)).get()
+    )
+      return missing('Model', modelId)
+    if (
+      contextId != null &&
+      !db
+        .select({ id: agentSessionContextTable.id })
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.id, contextId))
+        .get()
+    )
+      return missing('Agent session context', contextId)
+    return missing('Referenced record', 'unknown')
+  }
+
+  private messageWriteSqliteHandlers(db: DbOrTx, messageId: string, refs: MessageWriteReferences) {
+    return {
+      ...defaultHandlersFor('Message', messageId),
+      foreignKey: () => this.buildForeignKeyReferenceErrorTx(db, messageId, refs)
+    } satisfies SqliteErrorHandlers
+  }
+
   private upsertMessage(
     db: DbOrTx,
     params: SaveAgentSessionMessageParams,
@@ -3426,7 +3700,18 @@ export class AgentSessionMessageService {
 
     const resolvedContextId =
       existingRow?.contextId ??
-      ((message.role as string) === 'root' ? null : (params.contextId ?? params.nativeContextId ?? null))
+      this.resolveExistingContextIdTx(
+        db,
+        sessionId,
+        (message.role as string) === 'root' ? null : (params.contextId ?? params.nativeContextId ?? null),
+        messageId
+      )
+
+    // A stream can retain a model ID after ON DELETE SET NULL has cleared the placeholder.
+    const modelId =
+      existingRow && (message.modelId === undefined || message.modelId === existingRow.modelId)
+        ? existingRow.modelId
+        : this.resolveExistingModelIdTx(db, message.modelId, { sessionId, messageId })
 
     const incomingBody =
       params.partBody ??
@@ -3452,7 +3737,6 @@ export class AgentSessionMessageService {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
       }
       const updatedAtMs = timestampMs
-      const modelId = message.modelId === undefined ? existingRow.modelId : message.modelId
       const messageSnapshot =
         message.messageSnapshot === undefined ? existingRow.messageSnapshot : message.messageSnapshot
       const stats = mergeMessageRuntimeStats(existingRow.stats, runtimeStats) ?? null
@@ -3496,9 +3780,22 @@ export class AgentSessionMessageService {
             })
             .where(eq(sessionMessagesTable.id, existingRow.id))
             .run(),
-        defaultHandlersFor('Message', String(existingRow.id))
+        this.messageWriteSqliteHandlers(db, messageId, {
+          sessionId,
+          parentId: existingRow.parentId,
+          modelId,
+          contextId: resolvedContextId
+        })
       )
       if (resolvedContextId && params.runtimeAnchor !== undefined) {
+        if (existingRow.contextId && params.contextId && existingRow.contextId !== params.contextId) {
+          logger.warn('Assistant context mismatch while persisting checkpoint', {
+            sessionId,
+            messageId: existingRow.id,
+            existingContextId: existingRow.contextId,
+            runtimeContextId: params.contextId
+          })
+        }
         agentSessionContextService.saveCheckpointTx(db, resolvedContextId, existingRow.id, params.runtimeAnchor)
       }
       replaceAgentSessionMessagePartsTx(db, {
@@ -3535,8 +3832,19 @@ export class AgentSessionMessageService {
       }
     }
 
-    const parentId = params.parentId ?? getAgentSessionHead(db, sessionId) ?? ensureAgentSessionRootTx(db, sessionId)
-    validateAgentSessionParent(db, sessionId, parentId)
+    let parentId: string
+    try {
+      // Check the session first even when the caller supplies a parent.
+      const head = getAgentSessionHead(db, sessionId)
+      parentId = params.parentId ?? head ?? ensureAgentSessionRootTx(db, sessionId)
+      validateAgentSessionParent(db, sessionId, parentId)
+    } catch (error) {
+      if (isDataApiResourceNotFoundError(error, 'Session') || isDataApiResourceNotFoundError(error, 'Message parent')) {
+        const { resource, id } = error.details ?? {}
+        if (resource && id) Object.assign(error, missingReferenceDetails(sessionId, resource, id))
+      }
+      throw error
+    }
     const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
       sessionId,
       messageId,
@@ -3551,7 +3859,7 @@ export class AgentSessionMessageService {
       contextId: resolvedContextId,
       status,
       data: params.stageFollowup ? { ...stored.data, stagedFollowup: true } : stored.data,
-      modelId: message.modelId,
+      modelId,
       messageSnapshot: message.messageSnapshot,
       stats: mergeMessageRuntimeStats(undefined, runtimeStats) ?? null,
       delivery: message.delivery,
@@ -3563,7 +3871,10 @@ export class AgentSessionMessageService {
       updatedAt: timestampMs
     }
 
-    const [saved] = db.insert(sessionMessagesTable).values(insertData).returning().all()
+    const [saved] = withSqliteErrors(
+      () => db.insert(sessionMessagesTable).values(insertData).returning().all(),
+      this.messageWriteSqliteHandlers(db, messageId, { sessionId, parentId, modelId, contextId: resolvedContextId })
+    )
     if (resolvedContextId && params.runtimeAnchor !== undefined) {
       agentSessionContextService.saveCheckpointTx(db, resolvedContextId, saved.id, params.runtimeAnchor)
     }
@@ -3865,20 +4176,16 @@ export class AgentSessionMessageService {
 
   /**
    * A run captured its conversation before it started; the conversation may since have moved to
-   * another Agent or task, so its report may go there only while the binding still holds.
+   * another Agent or been unbound from the task, so its report may go there only while the binding still holds.
    */
   private assertScheduledReportReceiverTx(tx: DbOrTx, sessionId: string, agentId: string, taskId: string): void {
     const [receiver] = tx
-      .select({
-        agentId: sessionTable.agentId,
-        taskId: sessionTable.taskId,
-        isTaskReuseTarget: sessionTable.isTaskReuseTarget
-      })
+      .select({ agentId: sessionTable.agentId })
       .from(sessionTable)
       .where(and(eq(sessionTable.id, sessionId), isNull(sessionTable.deletedAt)))
       .limit(1)
       .all()
-    if (receiver && (receiver.agentId !== agentId || receiver.taskId !== taskId || !receiver.isTaskReuseTarget)) {
+    if (receiver && (receiver.agentId !== agentId || !agentTaskConversationService.isBoundTx(tx, taskId, sessionId))) {
       throw new AgentSessionDeliveryRoutingError(
         AGENT_SESSION_DELIVERY_ERROR_CODES.TARGET_UNAVAILABLE,
         `Target Session is no longer bound to task ${taskId}: ${sessionId}`
@@ -4094,6 +4401,7 @@ export class AgentSessionMessageService {
         sessionId: saved.sessionId,
         messageId: saved.id
       })
+      agentTaskConversationService.linkTx(tx, input.scheduledRun.taskId, saved.sessionId)
     }
     return saved
   }
@@ -4117,31 +4425,29 @@ export class AgentSessionMessageService {
   }
 
   listRecoverableSessionDeliveries(sessionId?: string): AgentSessionMessageEntity[] {
+    const db = application.get('DbService').getDb()
     const filters = [inArray(sessionMessagesTable.deliveryStatus, [...AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES])]
     if (sessionId) filters.push(eq(sessionMessagesTable.sessionId, sessionId))
-    return application
-      .get('DbService')
-      .getDb()
+    const rows = db
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)
       .where(and(...filters))
       .orderBy(sessionMessagesTable.createdAt, sessionMessagesTable.id)
       .all()
-      .map((row) => this.rowToEntity(this.withParts(application.get('DbService').getDb(), row)))
+    return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
   listAcceptedSessionDeliveries(sessionId?: string): AgentSessionMessageEntity[] {
+    const db = application.get('DbService').getDb()
     const filters = [eq(sessionMessagesTable.deliveryStatus, 'accepted')]
     if (sessionId) filters.push(eq(sessionMessagesTable.sessionId, sessionId))
-    return application
-      .get('DbService')
-      .getDb()
+    const rows = db
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)
       .where(and(...filters))
       .orderBy(sessionMessagesTable.createdAt, sessionMessagesTable.id)
       .all()
-      .map((row) => this.rowToEntity(this.withParts(application.get('DbService').getDb(), row)))
+    return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
   findDeliveringSessionDeliveryByTurnRef(turnRef: string): AgentSessionMessageEntity | null {
@@ -4167,6 +4473,13 @@ export class AgentSessionMessageService {
       })),
       messages.map((message) => message.sessionId)
     )
+    const seenRunIds = new Set<string>()
+    for (const message of messages) {
+      const scheduledRun = message.delivery?.scheduledRun
+      if (!scheduledRun || seenRunIds.has(scheduledRun.runId)) continue
+      seenRunIds.add(scheduledRun.runId)
+      agentTaskRunService.notifyRunChange(scheduledRun.taskId, scheduledRun.runId, 'projection')
+    }
   }
 
   /** Publish a delivery claim's existing request projection and new assistant placeholder. */
@@ -4215,16 +4528,15 @@ export class AgentSessionMessageService {
       filters.push(eq(sessionMessagesTable.sessionId, query.sessionId))
     }
 
-    return application
-      .get('DbService')
-      .getDb()
+    const db = application.get('DbService').getDb()
+    const rows = db
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)
       .where(and(...filters))
       .orderBy(desc(sessionMessagesTable.createdAt), desc(sessionMessagesTable.id))
       .limit(Math.min(Math.max(query.limit ?? 20, 1), 100))
       .all()
-      .map((row) => this.rowToEntity(this.withParts(application.get('DbService').getDb(), row)))
+    return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
   }
 
   transitionSessionDelivery(
@@ -5036,6 +5348,169 @@ export class AgentSessionMessageService {
     agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
     agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
     return true
+  }
+
+  /** Returns inline or archived tool outputs still holding inline media for post-save externalization. */
+  getToolOutputsForExternalization(
+    sessionId: string,
+    messageId: string
+  ): Array<{ partId: string; toolCallId: string; output: unknown; input: unknown }> {
+    const db = application.get('DbService').getDb()
+    const messageRow = db
+      .select({ id: sessionMessagesTable.id })
+      .from(sessionMessagesTable)
+      .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+      .get()
+    if (!messageRow) return []
+
+    const partRows = db
+      .select({ id: sessionMessagePartsTable.id, payload: sessionMessagePartsTable.payload })
+      .from(sessionMessagePartsTable)
+      .where(eq(sessionMessagePartsTable.messageId, messageId))
+      .all()
+    const archivedRows = db
+      .select({
+        partId: sessionToolOutputsTable.partId,
+        toolCallId: sessionToolOutputsTable.toolCallId,
+        output: sessionToolOutputsTable.output
+      })
+      .from(sessionToolOutputsTable)
+      .where(eq(sessionToolOutputsTable.messageId, messageId))
+      .all()
+
+    const partsById = new Map(partRows.map((row) => [row.id, row.payload]))
+    const partsByToolCallId = new Map<string, CherryMessagePart>()
+    for (const row of partRows) {
+      if (isToolUIPart(row.payload) && !partsByToolCallId.has(row.payload.toolCallId)) {
+        partsByToolCallId.set(row.payload.toolCallId, row.payload)
+      }
+    }
+
+    const targets: Array<{ partId: string; toolCallId: string; output: unknown; input: unknown }> = []
+    const seenKeys = new Set<string>()
+
+    for (const row of archivedRows) {
+      const partPayload = partsById.get(row.partId) ?? partsByToolCallId.get(row.toolCallId)
+      const output = unwrapArchivedToolOutput(row.output, partPayload)
+      seenKeys.add(archiveKey(row.toolCallId, row.partId))
+      if (isPersistedToolOutput(output) || isDeferredToolOutput(output) || !hasInlineToolMedia(output)) continue
+      targets.push({
+        partId: row.partId,
+        toolCallId: row.toolCallId,
+        output,
+        input: partPayload && isToolUIPart(partPayload) ? partPayload.input : undefined
+      })
+    }
+
+    for (const row of partRows) {
+      const part = row.payload
+      if (!isToolUIPart(part) || part.state !== 'output-available') continue
+      if (isDeferredToolOutput(part.output) || isPersistedToolOutput(part.output)) continue
+      if (seenKeys.has(archiveKey(part.toolCallId, row.id)) || seenKeys.has(archiveKey(part.toolCallId, ''))) continue
+      if (!hasInlineToolMedia(part.output)) continue
+      targets.push({
+        partId: row.id,
+        toolCallId: part.toolCallId,
+        output: part.output,
+        input: part.input
+      })
+    }
+
+    return targets
+  }
+
+  /** Replaces inline tool outputs (in parts or offloaded rows) with image_ref markers and syncs file refs. */
+  replaceToolOutputMedia(
+    sessionId: string,
+    messageId: string,
+    replacements: ReadonlyArray<{ partId: string; toolCallId: string; output: unknown }>
+  ): boolean {
+    if (replacements.length === 0) return false
+    return application.get('DbService').withWriteTx((tx) => {
+      const messageRow = tx
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+        .get()
+      if (!messageRow) return false
+
+      const now = Date.now()
+      let updated = false
+      for (const { partId, toolCallId, output } of replacements) {
+        const archived = tx
+          .select({ output: sessionToolOutputsTable.output })
+          .from(sessionToolOutputsTable)
+          .where(
+            and(
+              eq(sessionToolOutputsTable.messageId, messageId),
+              eq(sessionToolOutputsTable.toolCallId, toolCallId),
+              eq(sessionToolOutputsTable.partId, partId)
+            )
+          )
+          .get()
+        const partRow = tx
+          .select({ payload: sessionMessagePartsTable.payload })
+          .from(sessionMessagePartsTable)
+          .where(and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.id, partId)))
+          .get()
+
+        if (archived) {
+          const preserveArchivedMeta =
+            partRow !== undefined &&
+            isToolUIPart(partRow.payload) &&
+            partRow.payload.state === 'output-available' &&
+            isDeferredToolOutput(partRow.payload.output) &&
+            Boolean(partRow.payload.output.archivedProviderMetadata)
+          const existingArchived = archived.output
+          const nextStored =
+            preserveArchivedMeta &&
+            typeof existingArchived === 'object' &&
+            existingArchived !== null &&
+            !Array.isArray(existingArchived) &&
+            'resultProviderMetadata' in existingArchived
+              ? { output, resultProviderMetadata: (existingArchived as Record<string, unknown>).resultProviderMetadata }
+              : output
+          tx.update(sessionToolOutputsTable)
+            .set({ output: nextStored, updatedAt: now })
+            .where(
+              and(
+                eq(sessionToolOutputsTable.messageId, messageId),
+                eq(sessionToolOutputsTable.toolCallId, toolCallId),
+                eq(sessionToolOutputsTable.partId, partId)
+              )
+            )
+            .run()
+          updated = true
+          continue
+        }
+
+        if (
+          partRow &&
+          isToolUIPart(partRow.payload) &&
+          partRow.payload.toolCallId === toolCallId &&
+          partRow.payload.state === 'output-available' &&
+          !isDeferredToolOutput(partRow.payload.output) &&
+          !isPersistedToolOutput(partRow.payload.output)
+        ) {
+          tx.update(sessionMessagePartsTable)
+            .set({ payload: { ...partRow.payload, output }, updatedAt: now })
+            .where(and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.id, partId)))
+            .run()
+          updated = true
+        }
+      }
+
+      if (!updated) return false
+      const currentParts = tx
+        .select({ payload: sessionMessagePartsTable.payload })
+        .from(sessionMessagePartsTable)
+        .where(eq(sessionMessagePartsTable.messageId, messageId))
+        .orderBy(asc(sessionMessagePartsTable.seq))
+        .all()
+        .map((row) => row.payload)
+      replaceAgentSessionMessageFileRefsTx(tx, messageId, { parts: currentParts }, false)
+      return true
+    })
   }
 
   private notifyToolApprovalChange(sessionId: string, messageId: string): void {

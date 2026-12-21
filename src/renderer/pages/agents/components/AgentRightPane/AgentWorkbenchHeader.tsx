@@ -25,7 +25,6 @@ import {
   DropdownMenuTrigger,
   Tooltip
 } from '@cherrystudio/ui'
-import { RightSidebarCollapseIcon } from '@renderer/components/icons/SidebarToggleIcons'
 import NavbarIcon from '@renderer/components/NavbarIcon'
 import { useOptionalTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { ipcApi } from '@renderer/ipc'
@@ -35,6 +34,7 @@ import { HeaderSlotContext } from './AgentResourceHeaderSlot'
 import { useAgentWorkbench } from './AgentWorkbenchContext'
 import { WORKBENCH_LAUNCHER_PANE_ID } from './agentWorkbenchModel'
 import { isGroupShowingLauncher, type WorkbenchDockGroup } from './agentWorkbenchTabLayout'
+import { WorkbenchDockToggles } from './AgentWorkbenchToolbar'
 
 export function WorkbenchHeaderTrailing({
   group = 'right',
@@ -59,7 +59,6 @@ export function WorkbenchHeaderTrailing({
   } = useAgentWorkbench()
   const terminal = useOptionalTerminalResources()
 
-  const isOpen = dockState.openByGroup[group]
   const isMaximized = dockState.maximizedGroup === group
   const showingLauncher = isGroupShowingLauncher(dockState, group)
   const canMoveActiveTab = Boolean(activeTabKey && !showingLauncher)
@@ -76,6 +75,7 @@ export function WorkbenchHeaderTrailing({
   const slot = use(HeaderSlotContext)
   const [menuOpen, setMenuOpen] = useState(false)
   const skipResourceCloseFocusRef = useRef(false)
+  const resourceCloseFocusRef = useRef<((event: Event) => void) | undefined>(undefined)
   const extraMenu = menuOpen && !showingLauncher ? (slot?.getActiveMoreMenu() ?? null) : null
   const cleanupWarning = Boolean(terminal?.cleanupWarning || hasCleanupWarning)
   const cleanup = useSWR(menuOpen && cleanupWarning ? 'terminal-cleanup-list' : null, () =>
@@ -84,11 +84,18 @@ export function WorkbenchHeaderTrailing({
 
   const maximizeLabel = t(isMaximized ? 'common.minimize' : 'common.maximize')
   const MaximizeIcon = isMaximized ? Minimize2 : Maximize2
-  const closeLabel = t(group === 'bottom' ? 'common.close' : 'common.close_sidebar')
+  const closeLabel = t('common.close')
 
   return (
     <>
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+      <DropdownMenu
+        open={menuOpen}
+        onOpenChange={(open) => {
+          if (open) {
+            resourceCloseFocusRef.current = showingLauncher ? undefined : slot?.getActiveMoreMenu()?.onCloseAutoFocus
+          }
+          setMenuOpen(open)
+        }}>
         <Tooltip content={t('agent.workbench.more_actions')} placement="bottom" delay={600} asChild>
           <DropdownMenuTrigger asChild>
             <Button
@@ -97,7 +104,7 @@ export function WorkbenchHeaderTrailing({
               aria-label={t('agent.workbench.more_actions')}
               data-testid={group === 'bottom' ? 'workbench-bottom-more-button' : 'workbench-more-button'}
               data-workbench-more-button={group}
-              className="relative size-6.5 shrink-0 text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]">
+              className="relative size-6.5 shrink-0 text-muted-foreground [-webkit-app-region:no-drag] hover:text-foreground">
               <MoreHorizontal className="size-3.5" />
               {cleanupWarning && (
                 <span
@@ -113,11 +120,13 @@ export function WorkbenchHeaderTrailing({
           align="end"
           className="max-h-[70vh] w-64 overflow-y-auto"
           onCloseAutoFocus={(event) => {
+            const restoreResourceFocus = resourceCloseFocusRef.current
+            resourceCloseFocusRef.current = undefined
             if (skipResourceCloseFocusRef.current) {
               skipResourceCloseFocusRef.current = false
               return
             }
-            extraMenu?.onCloseAutoFocus?.(event)
+            restoreResourceFocus?.(event)
           }}>
           {canMoveActiveTab && activeTabKey && (
             <>
@@ -228,15 +237,19 @@ export function WorkbenchHeaderTrailing({
             </NavbarIcon>
           </Tooltip>
         )}
-        <Tooltip content={closeLabel} delay={800} isDisabled={!isOpen}>
-          <NavbarIcon
-            tone="conversation"
-            data-testid={group === 'bottom' ? 'workbench-bottom-close-button' : 'workbench-close-button'}
-            aria-label={closeLabel}
-            onClick={() => closeGroupAndRestoreFocus(group)}>
-            {group === 'bottom' ? <PanelBottomClose className="size-3.5" /> : <RightSidebarCollapseIcon />}
-          </NavbarIcon>
-        </Tooltip>
+        {group === 'right' ? (
+          <WorkbenchDockToggles />
+        ) : (
+          <Tooltip content={closeLabel} delay={800}>
+            <NavbarIcon
+              tone="conversation"
+              data-testid="workbench-bottom-close-button"
+              aria-label={closeLabel}
+              onClick={() => closeGroupAndRestoreFocus(group)}>
+              <PanelBottomClose className="size-3.5" />
+            </NavbarIcon>
+          </Tooltip>
+        )}
       </div>
     </>
   )

@@ -58,6 +58,8 @@ Sign-in goes through accounts-portal with `@cherryinternal/accounts-portal`
 (`portalSignIn.ts`). The SDK asks Config Service for the `community_desktop`
 registration, and the login page may offer to continue in the other region.
 The loopback callback completes whichever region the browser returns from.
+A browser already signed in at accounts-portal is asked only to confirm the
+account or switch to another one.
 The desktop sends the identity tokens only to that region's Cloud API, and only
 if it is a trusted Cloud origin; `enterCloud` (`POST /accounts-portal/v1/enter`)
 exchanges them for a Cherry Cloud session bound to the device key and machine
@@ -71,6 +73,15 @@ another Config Service, and `MAIN_VITE_CHERRY_CLOUD_REGION_ORIGINS`
 Service names that origin. The accounts-portal SDK accepts only HTTPS Cloud API
 origins, so signing in against a local HTTP backend needs a TLS proxy in front
 of it.
+
+## Token refresh
+
+A refresh rotates both tokens on the server. If its answer is lost, the server
+returns the same result for 60 seconds to the old refresh token under a new
+request ID, then refuses it and the user has to sign in again. `requestRefresh`
+therefore retries a dropped, timed-out or replayed (`409 REQUEST_REPLAYED`)
+refresh with backoff, signing each attempt anew, and stops while the old token is
+still accepted. A device that is already offline fails at once.
 
 ## AMD entry
 

@@ -10,8 +10,8 @@ import { MessageContentProvider } from '@renderer/components/chat/messages/Messa
 import type { MessageListItem } from '@renderer/components/chat/messages/types'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import {
-  formatScheduledRunReportLabel,
-  getScheduledRunReport
+  getScheduledRunReport,
+  scheduledRunReportTaskName
 } from '@renderer/components/chat/messages/utils/scheduledRunReport'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
 import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
@@ -480,7 +480,8 @@ export function GlobalSearchMessagePreviewPanel({
                   isActive={message.id === activeMessageId}
                   roleLabel={t(getMessageRoleLabelKey(message.role))}
                   reportLabel={
-                    report && formatScheduledRunReportLabel(t, report, message.delivery?.senderSnapshot?.sessionName)
+                    report &&
+                    `${t('agent.session_delivery.scheduled_run.label')} ${scheduledRunReportTaskName(report, message.delivery?.senderSnapshot?.sessionName)}`
                   }
                   onOpen={openPreviewMessage}
                 />
