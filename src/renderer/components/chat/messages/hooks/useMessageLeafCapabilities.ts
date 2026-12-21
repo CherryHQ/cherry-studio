@@ -125,12 +125,12 @@ export function useMessageLeafCapabilities({
   const mcpServers = useMemo(() => mcpServersData?.items ?? [], [mcpServersData])
 
   const previewFile = useCallback<NonNullable<MessageListActions['previewFile']>>(
-    async (target) => {
+    async (target, opener) => {
       if (getFileTypeByExt(target.ext) === FILE_TYPE.TEXT) {
         // Main owns path resolution; the inline text preview reads the path it hands back.
         const path = await resolveHandlePath(target.handle)
         if (path) {
-          await preview(path, target.name, FILE_TYPE.TEXT, target.ext)
+          await preview(path, target.name, FILE_TYPE.TEXT, target.ext, opener)
           return
         }
       }
@@ -154,9 +154,10 @@ export function useMessageLeafCapabilities({
   }, [])
 
   const subscribeToolProgress = useCallback<NonNullable<MessageListActions['subscribeToolProgress']>>(
-    (toolId, onProgress) => {
+    (toolId, onProgress, topicId) => {
       const removeListener = ipcApi.on('mcp.tool.call_progress', (data) => {
-        if (data.callId === toolId) {
+        if (data.topicId && topicId && data.topicId !== topicId) return
+        if (data.callId === toolId && data.progress >= 0) {
           onProgress(data.progress)
         }
       })

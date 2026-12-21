@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { EmojiIcon } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
-import type { ActionDescriptor, ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ActionDescriptor, ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -130,7 +130,7 @@ export function buildResolvedIconTypeActions(
 
 export function buildResolvedIconTypeMenuAction(
   parentActionId: string,
-  label: ReactNode,
+  label: string,
   icon: ReactNode,
   order: number,
   currentIconType: AssistantIconType,

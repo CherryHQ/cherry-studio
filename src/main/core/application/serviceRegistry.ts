@@ -4,6 +4,7 @@ import { DbService } from '@data/db/DbService'
 import { PreferenceService } from '@data/PreferenceService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { ArtifactBackfillService } from '@main/ai/agents/ArtifactBackfillService'
 import { AgentDelegationService } from '@main/ai/agentSession/AgentDelegationService'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
@@ -17,10 +18,12 @@ import { AsrInferenceService } from '@main/ai/localModel'
 import { EmbeddingInferenceService } from '@main/ai/localModel'
 import { LocalModelService } from '@main/ai/localModel'
 import { OcrInferenceService } from '@main/ai/localModel'
+import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
 import { LocalAgentMcpBridgeService } from '@main/ai/mcp/LocalAgentMcpBridgeService'
 import { McpAppViewService } from '@main/ai/mcp/McpAppViewService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
+import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { ClaudeCodeTraceBridgeService, NodeTraceService, TraceStorageService } from '@main/ai/observability'
 import {
   ClaudeCodeBinaryService,
@@ -142,6 +145,7 @@ export const services = {
   WindowManager,
   UtilityProcessManager,
   TerminalService,
+  AgentWorkspaceStorageService,
   DbService,
   ArtifactBackfillService,
   CacheService,
@@ -212,6 +216,8 @@ export const services = {
   OfficialAnnouncementService,
   QuickAssistantService,
   McpRuntimeService,
+  McpTaskService,
+  McpEventSubscriptionService,
   McpCatalogService,
   McpAppViewService,
   BinaryManager,

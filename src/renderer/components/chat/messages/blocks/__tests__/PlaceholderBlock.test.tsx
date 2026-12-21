@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import PlaceholderBlock, { formatPlaceholderElapsed } from '../PlaceholderBlock'
@@ -10,7 +10,7 @@ const translations: Record<string, string> = {
   'message.tools.placeholder.elapsed.seconds': '{{seconds}} seconds',
   'message.tools.placeholder.generating': 'Generating response',
   'message.tools.placeholder.preparing': 'Preparing response',
-  'message.tools.placeholder.thinking': 'Thinking',
+  'stream.thinking': 'Thinking',
   'message.tools.placeholder.usingTools': 'Working with tools'
 }
 
@@ -32,13 +32,20 @@ describe('PlaceholderBlock', () => {
     vi.useRealTimers()
   })
 
-  it('shows the requested generation stage with shimmer text', () => {
+  it('skips short waits and shows the thinking status after 300ms', async () => {
+    vi.useFakeTimers()
     render(<PlaceholderBlock isProcessing createdAt={new Date().toISOString()} status="thinking" />)
 
+    await act(async () => {
+      vi.advanceTimersByTime(299)
+    })
+    expect(screen.queryByRole('status')).toBeNull()
+    await act(async () => {
+      vi.advanceTimersByTime(1)
+    })
     const statusText = screen.getByTestId('message-status-text')
     expect(statusText).toHaveTextContent('Thinking')
-    expect(statusText.className).toContain('animation-shimmer')
-    expect(screen.queryByTestId('beat-loader')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('Thinking')
   })
 
   it('formats elapsed time across seconds, minutes, hours, and days', () => {

@@ -329,3 +329,25 @@ it('merges subagent_control wait and stop states into SubagentStatusContext', ()
   expect(screen.getByTestId('status-1')).toHaveTextContent('invoking')
   expect(screen.getByTestId('status-2')).toHaveTextContent('cancelled')
 })
+
+it('does not hijack third-party MCP to_markdown tools into Cherry ToMarkdownTool', async () => {
+  const part: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: 'third-party-md-1',
+    toolName: 'mcp__other__to_markdown',
+    state: 'output-available',
+    input: { url: 'https://example.com' },
+    output: 'Converted markdown text',
+    callProviderMetadata: {
+      cherry: {
+        transport: 'pi-agent',
+        tool: { type: 'mcp', name: 'to_markdown', serverId: 'other', serverName: 'other' }
+      }
+    }
+  }
+  const user = userEvent.setup()
+  render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
+
+  await user.click(screen.getByRole('button', { name: /to_markdown/ }))
+  expect(await screen.findByText('Converted markdown text')).toBeVisible()
+})

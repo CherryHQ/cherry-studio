@@ -21,6 +21,7 @@ export {
   useOptionalRightPanelActions,
   useOptionalRightPanelState,
   useRightPanelActions,
+  useRightPanelEntries,
   useRightPanelComposerElevated,
   useRightPanelPresentationMaximized,
   useRightPanelState

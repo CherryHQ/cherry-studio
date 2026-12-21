@@ -37,6 +37,7 @@ Lifecycle IPC / Trash purge / BackupManager
             ├─ AgentSessionDeliveryService: queue drain and wakeups
             ├─ AiStreamManager: dispatch admission and abort/drain
             ├─ AgentSessionRuntimeService: runtime close barriers
+            ├─ TerminalService: conversation process shutdown
             ├─ AgentWorkspaceStorageService: storage conversion and recovery
             └─ ChannelManager: reconcile current connection intent
 ```
@@ -78,8 +79,11 @@ transaction. Cross-runtime reassignment only closes mismatched live connections 
 `agent_session.agentId` (clearing incompatible model overrides); it leaves existing
 `agent_session_context` rows, messages, and checkpoints intact until the next turn completes
 native admission (see [Agent Session Architecture](./agent-session-architecture.md#cross-harness-switching-and-scoped-autogc)).
-Only the root owns their shared system workspace, so storage operations
-process it once under the root's identity; deleting a child cannot remove that workspace.
+Only root Sessions reference a system workspace for themselves; a child archive uses
+its root's, and deleting a child cannot remove it. Several roots can reference one system
+workspace, such as a scheduled task's run Sessions sharing their bound conversation's.
+Storage operations process a shared workspace once, under one root's identity. Deletion
+removes the workspace row and its files only after the last Session that references it.
 Undo supplies explicit entity
 IDs; no temporary restore snapshot or archive-operation journal is stored in DB.
 Pins removed at archive time are not recreated. Session archive retains the
@@ -156,11 +160,52 @@ clears the marker only if it still belongs to that Job; failures remain missed.
 Recovery can reconcile a completed Job whose post-settlement update was interrupted.
 This does not strengthen the harness's existing at-least-once execution contract.
 
+Deleting a task first purges its run Sessions, the background Sessions its runs used,
+aborting any work still running in them. It then deletes the schedule in one
+transaction, and the run audit rows and conversation links cascade. By default the
+task's conversations are neither closed nor archived; they stay as they are, no longer
+linked to the task. With `deleteConversations`, the same transaction first moves the
+conversations the task links, the ones it bound or reported into
+(`AgentTaskService.listRelatedConversationIds`), to the Recycle Bin.
+Run retention deletes run Sessions through `deleteRunSessionsPermanently`, which
+refuses a busy Session instead of aborting it. Unlike a user's permanent deletion, it
+asks nobody about workspace environments, so like the trash purge it releases the
+environments no other Session uses.
+
 Reconciliation reads owners including archived rows. Missing owners permit
 schedule deletion; archived owners require suspension, not deletion; active owners
 with residual archive markers follow the same restore rules. The initial DB-only
 pass runs during service readiness, before JobManager's deferred startup recovery.
 Retention disabled does not disable reconciliation or make archived rows orphans.
+
+## Default workspace changes
+
+`AgentLifecycleService.setSessionWorkspace()` handles the `ai.agent.session.workspace.set` IPC
+command for empty conversations. Active Agent work must finish or stop first. Retained terminal resources
+alone do not prevent a change. A Host admission barrier precedes the database commit;
+new commands use the new binding, while existing shells retain their cwd, environment,
+program and input control. Pending preparations recheck their captured workspace revision.
+Idle runtime connections reconcile or rebuild on the next fresh turn.
+
+`AgentWorkspaceStorageService` holds independent in-memory registrations for each
+preparation, terminal and runtime working directory, including plugin environments.
+The owner releases its ID after confirmed cleanup or cancellation before use. A Claude
+warm query keeps protection until CLI exit or handoff to a protected connection.
+Failed cleanup stays retryable by its owner. A shell's last reported working directory
+supplements its launch path.
+
+Automatic reclaim reserves each candidate and its artifacts against overlapping
+admissions. Other workspaces remain usable. Each eligible sweep also checks a snapshot
+of visible same-user process working directories on macOS and Linux, including after restart.
+Linux skips individual processes that exit or deny access. Their directories remain
+protected by any active registrations. If the scan cannot read its own working directory
+or encounters an unexpected I/O error, deletion is deferred. Windows relies on managed terminal Job Object cleanup
+and live registrations. No usage journal or process replay is required. Releasing a
+registration does not schedule deletion or bypass existing claims and freshness rules.
+
+Explicit archive, restore and purge reserve storage while `AgentLifecycleService` drains
+the relevant owners, then hand the reservation to the storage operation without an
+admission gap. Storage conversion and orphan reclaim do not close conversations.
 
 ## Purge and artifact ownership
 
@@ -180,17 +225,22 @@ safety boundary outside the send hot path (see
 are never recursively deleted by this workflow.
 
 After a Session is archived and its runtime closes, its system workspace is
-compressed to a sibling `<sessionId>.tar.gz`. User workspace rows and directories
+compressed to a sibling `<sessionId>.tar.gz` once no live root Session references it;
+archive jobs and the lifecycle sweep leave a workspace another live Session uses unpacked. User workspace rows and directories
 are retained unchanged. Compression uses an `.archiving` directory and a temporary
 archive; the original contents are removed only after the archive is validated
 and published. Failures retain the files for a later lifecycle sweep to retry.
 Linked or special files prevent compression rather than being silently omitted.
+Terminal admission closes with the conversation. Workspace archive, purge and recovery additionally wait for confirmed terminal scope cleanup; uncertainty retains the original files for retry. Restoring a Session allows new terminal launches without resuming old processes.
 Archive shutdown drains pending Claude idle-prewarm preparation and subprocess disposal
 before filesystem work starts, including idle or replaced entries already detached
 from the warm-query map. Failed disposal remains tracked and blocks conversion until retried.
 
 Workspace registration and storage reclamation share `AgentWorkspaceStorageService`
-in the AI domain. Registration enters through `ai.agent.workspace.register` IPC;
+in the AI domain. Both trusted plugin runtimes use `ctx.api.workspace.register`.
+The main process registers the workspace through one handler for local and IPC plugin calls.
+Native renderer commands still use `ai.agent.workspace.register`. Selecting a directory with
+`ctx.api.files.pickDirectory` only returns a path or `null` and requires a window.
 DataApi retains workspace queries, metadata updates, and ordering. The domain service
 owns the process-local reservations, resolves filesystem identities, and combines
 persisted claims with those reservations before its synchronous database write;
@@ -255,16 +305,24 @@ Plugins contribute an `AgentWorkspaceProvisioner` through
 `agentWorkspaceProvisionerToken` (`@cherrystudio/plugin-sdk/server/agent`); the
 host never interprets the directory.
 
-`WorkspaceEnvironmentService` owns creation, binding, and release behind the
-`agent.workspace.environment.*` IPC routes:
+`WorkspaceEnvironmentService` owns creation, binding, and release. Native renderer
+commands use `agent.workspace.environment.*` and receive progress through
+`agent.workspace.environment.progress`. Trusted plugins in both processes call
+`ctx.api.agent.sessions.create` with a provisioner. Server callers receive progress
+locally. Renderer callers receive `plugin.host.progress` only in the originating
+window, matched by call ID. Disabling the caller cancels pending creation. Closing
+or pooling its window also cancels the request.
 
 - **Create** validates the provisioner options, runs `provision` outside any
-  transaction (progress goes out as `agent.workspace.environment.progress`), then
+  transaction, then
   inserts the `agent_workspace_environment` row with `provisioner_state_json`,
   creates or binds the Session (`workspaceId` stays on the logical workspace while
   `environmentId` points to the environment), and applies optional `entityWrites`
   (`created-environment`) through `applyEntityWriteIntentsTx` in one
   `withWriteTx`. Cancellation or a failed commit calls `rollback`.
+- **Fork** can reuse a binding, choose another active environment or provision one
+  before the runtime copies history. [Agent Session Fork](./agent-session-fork.md)
+  covers the journal, rollback and transaction boundaries.
 - **Session binding & working directory** keep `agent_session.workspace_id` on
   the logical workspace so grouping and selectors need no filtering, while
   `getSessionWorkingDirectory(session)` resolves `session.environment?.path ??
@@ -312,7 +370,7 @@ owns the Agent-specific participants, using two stages:
    their original identity; close awaits their stream listeners before its final projection
    flush. Retained root failures, a timeout or failed final flush abort the backup attempt.
 
-The repository's Claude SDK 0.3.311 patch forwards the existing native idle event after background
+The repository's Claude SDK patch forwards the existing native idle event after background
 work. The adapter waits for this authority before releasing background occupancy; an empty visible
 task list alone cannot permit backup.
 

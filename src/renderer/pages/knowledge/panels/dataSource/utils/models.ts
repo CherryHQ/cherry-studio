@@ -9,6 +9,7 @@ import {
   type KnowledgeItemStatus,
   type KnowledgeItemType
 } from '@shared/data/types/knowledge'
+import { parsePosixPath, parseWindowsPath } from '@shared/utils/file'
 
 export type DataSourceStatus = 'completed' | 'processing' | 'failed'
 export type DataSourceStatusIcon = 'check' | 'loader' | 'alert'
@@ -123,6 +124,21 @@ export const resolveDataSourceStatusViewModel = (status: KnowledgeItemStatus): D
   }
 }
 
+// Include both JS trim() whitespace (U+FEFF) and Unicode White_Space (U+0085).
+const DIRECTORY_EDGE_WHITESPACE_PATTERN = /^[\s\p{White_Space}]+|[\s\p{White_Space}]+$/gu
+
+const formatDirectoryEdgeWhitespaceChar = (char: string): string => {
+  if (char === ' ') return '␣'
+  if (char === '\t') return '␉'
+  const codePoint = char.codePointAt(0)
+  return codePoint === undefined ? char : `[U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}]`
+}
+
+const formatDirectoryEdgeWhitespace = (name: string): string =>
+  name.replace(DIRECTORY_EDGE_WHITESPACE_PATTERN, (edge) =>
+    Array.from(edge, formatDirectoryEdgeWhitespaceChar).join('')
+  )
+
 export const dataSourceTypeDisplayConfig: DataSourceTypeDisplayConfigMap = {
   file: {
     filterLabelKey: 'knowledge.data_source.filters.file',
@@ -152,7 +168,17 @@ export const dataSourceTypeDisplayConfig: DataSourceTypeDisplayConfigMap = {
       icon: Folder,
       iconClassName: 'text-violet-500'
     },
-    getTitle: (item) => getKnowledgeItemDisplayTitle(item),
+    getTitle: (item) => {
+      // Stored relative paths are POSIX. Only a Windows source uses backslashes as separators.
+      const { relativePath, source } = item.data
+      const path = relativePath || source
+      const parsePath = relativePath || source.startsWith('/') ? parsePosixPath : parseWindowsPath
+      const name = parsePath(path).segments.at(-1)
+      if (!name) return getKnowledgeItemDisplayTitle(item)
+
+      // Keep All can retain distinct names that differ only by edge whitespace.
+      return formatDirectoryEdgeWhitespace(name)
+    },
     getSuffix: () => '',
     getMetaParts: (item, { language }) => getRelativeMetaParts(item.updatedAt, language),
     getStatus: resolveDataSourceStatusViewModel

@@ -8,7 +8,8 @@ import type {
   AcpGatewayModel,
   AcpHostBinary,
   AcpLaunch,
-  AcpModelSelection
+  AcpModelSelection,
+  AcpModelSelectionContext
 } from '@cherrystudio/agent-runtime-acp/profile'
 import {
   readNegotiatedAcpUsage,
@@ -19,7 +20,12 @@ import {
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { ampAcpAdapter, ampSubscriptionUsage, readAmpSkills } from '@cherrystudio/agent-runtime-amp-acp'
 import { ampCli } from '@cherrystudio/agent-runtime-amp-acp/cli'
-import { antigravityPreset, createAntigravityAdapter } from '@cherrystudio/agent-runtime-antigravity-acp'
+import {
+  antigravityPreset,
+  createAntigravityAdapter,
+  readAntigravitySubscriptionUsage
+} from '@cherrystudio/agent-runtime-antigravity-acp'
+import { antigravityCli } from '@cherrystudio/agent-runtime-antigravity-acp/cli'
 import { clinePreset } from '@cherrystudio/agent-runtime-cline-acp'
 import { codeBuddyPreset } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import {
@@ -130,7 +136,6 @@ type DesktopAcpPreset = {
         read(launch: LaunchSpec, spawn: SpawnStdio, signal: AbortSignal): Promise<RuntimeAccountResult>
       }
   subscriptionUsage?:
-    | 'unsupported'
     | { transport: 'acp'; read: AcpSubscriptionUsageReader }
     | (({ transport: 'cli'; executable: string } | { transport: 'terminal' }) & {
         read(
@@ -146,7 +151,7 @@ type DesktopAcpPreset = {
     signal: AbortSignal
   ): Promise<readonly { name: string; description: string; descriptionPrefix?: true }[]>
   protocol?: AcpHarnessAdapter | ((decide: RequestDecision, launch: AcpLaunch) => AcpHarnessAdapter)
-  selectModel?(configured: string | undefined, launch: AcpLaunch): AcpModelSelection
+  selectModel?(configured: string | undefined, launch: AcpLaunch, context?: AcpModelSelectionContext): AcpModelSelection
   catalogId?(model: string, available: readonly string[]): string
   defaultEnv?(): Record<string, string>
   automationName?(name: string, input: unknown): string | undefined
@@ -316,6 +321,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
   [
     antigravityPreset.id,
     {
+      selectModel: antigravityPreset.selectModel,
       protocol: (_decide, launch) => {
         const home = application.getPath('sys.home')
         if (
@@ -336,7 +342,11 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
           watchTranscript: createAntigravityTranscriptWatcher(() => application.getPath('external.antigravity.brain'))
         })
       },
-      subscriptionUsage: 'unsupported'
+      subscriptionUsage: {
+        transport: 'cli',
+        executable: antigravityCli.executable,
+        read: readAntigravitySubscriptionUsage
+      }
     }
   ],
   [

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, or, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -134,13 +134,29 @@ export class AgentGlobalSkillService {
   }
 
   listBySourcePluginId(sourcePluginId: string): InstalledSkill[] {
-    const rows = this.selectWithComponent(this.db)
-      .where(
-        or(eq(pluginComponentTable.pluginId, sourcePluginId), eq(agentGlobalSkillTable.sourcePluginId, sourcePluginId))
-      )
+    const targetIds = pluginComponentService.listByPluginAndKind(sourcePluginId, 'skill').map((c) => c.targetId)
+    const predicate =
+      targetIds.length > 0
+        ? or(inArray(agentGlobalSkillTable.id, targetIds), eq(agentGlobalSkillTable.sourcePluginId, sourcePluginId))
+        : eq(agentGlobalSkillTable.sourcePluginId, sourcePluginId)
+    const rows = this.selectWithComponent(this.db).where(predicate).orderBy(asc(agentGlobalSkillTable.createdAt)).all()
+    return rows.map((row) => this.rowToInstalledSkill(row.skill, row.component, row.installation))
+  }
+
+  listPluginSkillRefs(): Array<{ id: string; folderName: string; sourcePluginId: string }> {
+    const rows = this.db
+      .select({
+        id: agentGlobalSkillTable.id,
+        folderName: agentGlobalSkillTable.folderName,
+        sourcePluginId: agentGlobalSkillTable.sourcePluginId
+      })
+      .from(agentGlobalSkillTable)
+      .where(isNotNull(agentGlobalSkillTable.sourcePluginId))
       .orderBy(asc(agentGlobalSkillTable.createdAt))
       .all()
-    return rows.map((row) => this.rowToInstalledSkill(row.skill, row.component, row.installation))
+    return rows.filter((row): row is { id: string; folderName: string; sourcePluginId: string } =>
+      Boolean(row.sourcePluginId)
+    )
   }
 
   insert(values: InsertAgentGlobalSkillRow): AgentGlobalSkillRow {
@@ -175,15 +191,21 @@ export class AgentGlobalSkillService {
   }
 
   notifyGlobalEnabledChange(skillId: string): void {
+    this.notifyGlobalEnabledChanges([skillId])
+  }
+
+  notifyGlobalEnabledChanges(skillIds: readonly string[]): void {
+    if (skillIds.length === 0) return
+    const ids = [...skillIds]
     notifyDataApiDataChange([
-      { endpoint: '/skills', kind: 'projection', entityIds: [skillId] },
+      { endpoint: '/skills', kind: 'projection', entityIds: ids },
       {
         endpoint: '/skills',
         kind: 'membership',
         dimension: SKILL_LIST_MEMBERSHIP_DIMENSIONS.AGENT_ID,
-        entityIds: [skillId]
+        entityIds: ids
       },
-      { endpoint: '/skills/:skillId', entityIds: [skillId] }
+      { endpoint: '/skills/:skillId', entityIds: ids }
     ])
   }
 
