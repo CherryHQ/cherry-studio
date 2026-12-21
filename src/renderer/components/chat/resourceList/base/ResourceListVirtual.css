@@ -1,0 +1,27 @@
+@property --resource-list-top-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes resource-list-top-fade-in {
+  from {
+    --resource-list-top-fade: 0px;
+  }
+
+  to {
+    --resource-list-top-fade: 1.5rem;
+  }
+}
+
+@layer app {
+  /* Mask the viewport itself so top fading works on translucent dark vibrancy without overlapping the header. */
+  @supports (animation-timeline: scroll(self)) {
+    .resource-list-top-fade {
+      mask-image: linear-gradient(to bottom, transparent 0px, #000 var(--resource-list-top-fade));
+      animation: resource-list-top-fade-in linear both;
+      animation-timeline: scroll(self);
+      animation-range: 0px 1.5rem;
+    }
+  }
+}

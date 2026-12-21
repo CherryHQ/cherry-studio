@@ -168,11 +168,7 @@ function Header({ actions, children, className, count, icon, ref, title, ...prop
   return (
     <div
       ref={ref}
-      className={cn(
-        'relative z-10 flex shrink-0 flex-col gap-1 px-1.5 [&+*]:[--list-overlap:2rem]',
-        presentationClassNames.header,
-        className
-      )}
+      className={cn('flex shrink-0 flex-col gap-1 px-1.5', presentationClassNames.header, className)}
       {...props}>
       {(title || actions) && (
         <div className="flex h-5 items-center gap-1.5">
