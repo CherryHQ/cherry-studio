@@ -431,7 +431,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     if (!hasCurrentFailure && !isProviderBadRequest(source)) return category
     const structuredCodeCategory = getStructuredProviderErrorCategory(source)
     if (hasCurrentFailure) {
-      category = structuredCodeCategory ?? classifyErrorCategory({ text: current, status: 400 })
+      const currentCategory = classifyErrorCategory({ text: current, status: 400 })
+      category =
+        structuredCodeCategory && structuredCodeCategory !== 'bad_request'
+          ? structuredCodeCategory
+          : detail.endsWith('…') && currentCategory === 'bad_request'
+            ? category
+            : currentCategory
     }
     if (category === 'stream') return 'bad_request'
     if ((category === 'rate_limit' || category === 'auth') && isPiGatewayRelay(current, category)) {

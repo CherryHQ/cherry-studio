@@ -443,6 +443,26 @@ describe('classifyError', () => {
     }
   })
 
+  it.each([false, true])('uses the current API-key failure in a generic envelope (long: %s)', (long) => {
+    const detail = `Previous error: ${piRefusal}\nCurrent failure: ${long ? 'diagnostic '.repeat(70) : ''}Invalid API key`
+    const error = long
+      ? serializeError(
+          new APICallError({
+            message: 'Bad Request',
+            url: 'https://fixture.invalid',
+            requestBodyValues: {},
+            statusCode: 400,
+            responseBody: JSON.stringify({ error: { type: 'invalid_request_error', message: detail } })
+          })
+        )
+      : makeError({ message: '400: ' + JSON.stringify({ error: { type: 'invalid_request_error', message: detail } }) })
+    expect(classifyError(error, 'aimock')).toEqual({
+      category: 'auth',
+      i18nKey: 'error.diagnosis.auth',
+      navTarget: '/settings/provider?id=aimock'
+    })
+  })
+
   it.each(['downstream invalid api key', oauth.message])(
     'keeps parameter recovery when the authentication failure is historical: %s',
     (historical) => {
