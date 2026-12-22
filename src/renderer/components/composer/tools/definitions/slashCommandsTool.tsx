@@ -175,6 +175,9 @@ const slashCommandsTool = defineTool({
               slashCommandsLabel,
               cmd.command,
               ...(name === label ? [] : [name]),
+              ...(skillToken && cmd.rawDescription && cmd.rawDescription !== cmd.description
+                ? [cmd.rawDescription]
+                : []),
               ...(skillToken && skillToken.label !== name ? [skillToken.label] : []),
               ...(descriptionKey ? getQuickPanelSearchAliases(t, descriptionKey) : [])
             ],

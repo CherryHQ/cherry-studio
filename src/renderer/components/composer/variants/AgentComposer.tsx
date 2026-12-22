@@ -59,7 +59,7 @@ import { useCherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuo
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
-import { useAvailableSkills } from '@renderer/hooks/useSkills'
+import { type AvailableSkill, useAvailableSkills, useInstalledSkills } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import {
   handOffAgentDraft,
@@ -74,6 +74,7 @@ import type { ThinkingOption } from '@renderer/types/reasoning'
 import { TopicType } from '@renderer/types/topic'
 import { findLocalPlanModeOption, isUnifiedLocalPermissionMode } from '@renderer/utils/agent/localAgentLabels'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
+import { getBuiltinSkillDescription } from '@renderer/utils/builtinSkill'
 import { isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
 import { anyFileExt, isSupportedExtension } from '@renderer/utils/file'
 import {
@@ -191,7 +192,7 @@ const AGENT_NEW_SESSION_TOOL_ID = 'composer:new-session'
 const EMPTY_ACCESSIBLE_PATHS: readonly AbsoluteFilePath[] = []
 
 const createSkillQuickPanelItems = (
-  skills: readonly LocalSkill[],
+  skills: readonly AvailableSkill[],
   options: {
     skillLabel: string
     onInsertSkill: (skill: LocalSkill, inputAdapter?: QuickPanelInputAdapter) => void
@@ -203,7 +204,10 @@ const createSkillQuickPanelItems = (
     description: skill.description ?? undefined,
     icon: <ToolCase size={16} />,
     filterText: [skill.name, skill.description].filter(Boolean).join(' '),
-    searchAliases: [options.skillLabel],
+    searchAliases: [
+      options.skillLabel,
+      ...(skill.rawDescription && skill.rawDescription !== skill.description ? [skill.rawDescription] : [])
+    ],
     action: ({ inputAdapter }) => {
       options.onInsertSkill(skill, inputAdapter)
     }
@@ -428,6 +432,8 @@ const AgentComposerRoot = ({
   const commands = useAgentSessionSlashCommands(sessionId)
   const compact = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId ?? '__none__'))?.compact
   const { t } = useTranslation()
+  const hasSkillCommands = Boolean(agent && agent.type !== 'local' && commands?.some((command) => command.skill))
+  const { skills: installedSkills, loading: skillsLoading } = useInstalledSkills(agentId, { enabled: hasSkillCommands })
   const sessionSlashCommands = useMemo(() => {
     const builtins =
       agent &&
@@ -455,7 +461,23 @@ const AgentComposerRoot = ({
         catalog = [...catalog, goal]
       }
     }
+    const builtinSkills = new Set(
+      hasSkillCommands && !skillsLoading
+        ? installedSkills
+            .filter((skill) => skill.isEnabled && skill.source === 'builtin')
+            .map((skill) => skill.folderName)
+        : []
+    )
     catalog = catalog.map((command) => {
+      if (command.skill) {
+        const skillId = command.command.replace(/^\/(?:skill:|\$)?/, '')
+        if (!builtinSkills.has(skillId)) return command
+        return {
+          ...command,
+          rawDescription: command.description,
+          description: getBuiltinSkillDescription(skillId, command.description, t)
+        }
+      }
       if (command.goalStatus) return { ...command, description: t('chat.input.slash_commands.commands.goal') }
       const descriptionKey =
         command.builtin === true && agent && agent.type !== 'local'
@@ -472,7 +494,7 @@ const AgentComposerRoot = ({
         builtin: true
       }
     ]
-  }, [agent, commands, compact, t])
+  }, [agent, commands, compact, hasSkillCommands, installedSkills, skillsLoading, t])
   const sessionData = useMemo(() => {
     if (!session || !agent) return undefined
     const accessiblePaths = toAccessiblePaths(
@@ -821,7 +843,7 @@ const AgentComposerInner = ({
   const supportsCherrySkills = capabilities?.skills !== false
   const supportsCherryMcp = capabilities?.mcp !== false
   const supportsKnowledgeBases = capabilities?.knowledgeBases !== false
-  const [selectedSkills, setSelectedSkills] = useState<LocalSkill[]>(() =>
+  const [skillSelections, setSelectedSkills] = useState<LocalSkill[]>(() =>
     supportsCherrySkills ? getCachedSkillTokens(initialDraft.tokens).map(getSkillFromCachedToken) : []
   )
   const [shouldValidateSkills, setShouldValidateSkills] = useState(initialDraft.shouldValidateSkills)
@@ -901,7 +923,7 @@ const AgentComposerInner = ({
   )
   const skillsDataEnabled =
     supportsCherrySkills &&
-    (selectedSkills.length > 0 ||
+    (skillSelections.length > 0 ||
       getCachedSkillTokens(draftTokens).length > 0 ||
       rootPanelVisible ||
       skillsPanelVisible)
@@ -924,6 +946,11 @@ const AgentComposerInner = ({
   const skillByFilename = useMemo(
     () => new Map(availableSkills.map((skill) => [skill.filename, skill])),
     [availableSkills]
+  )
+  // Resolve restored and newly inserted chips against the current locale without dropping unavailable selections.
+  const selectedSkills = useMemo(
+    () => skillSelections.map((skill) => skillByFilename.get(skill.filename) ?? skill),
+    [skillByFilename, skillSelections]
   )
   const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesDataEnabled

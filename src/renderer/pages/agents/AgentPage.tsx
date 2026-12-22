@@ -863,9 +863,7 @@ const AgentPage = () => {
           })
         })
       ])
-      setSkillComposerLaunch(
-        createSkillComposerLaunch(routeSessionId, skill, t('settings.skills.launchDraft', { name: skill.name }))
-      )
+      setSkillComposerLaunch(createSkillComposerLaunch(routeSessionId, skill, t))
     } catch (err) {
       setSkillComposerLaunch(null)
       logger.error('Failed to prepare Skill session', err as Error, {

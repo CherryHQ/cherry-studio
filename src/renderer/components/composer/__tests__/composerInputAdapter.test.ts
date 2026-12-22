@@ -8,7 +8,7 @@ import {
   appendComposerText,
   createComposerInputAdapter,
   insertKnowledgeBaseTokenAtStart,
-  refreshComposerTokenLabel,
+  refreshComposerTokenDisplay,
   updateComposerToken
 } from '../composerInputAdapter'
 import { createComposerEditorPreset } from '../composerPreset'
@@ -188,6 +188,34 @@ describe('createComposerInputAdapter', () => {
     }
   })
 
+  it.each(['Use the review skill.', '/skill:review'])(
+    'updates the tooltip in place without changing %s',
+    (promptText) => {
+      const editor = createEditor()
+      const adapter = createComposerInputAdapter(editor)
+      const command = promptText.startsWith('/')
+      const token = {
+        id: command ? 'skill:/skill:review' : 'skill:review',
+        kind: 'skill' as const,
+        label: 'review',
+        description: 'Review changes',
+        promptText,
+        ...(!command && { payload: { filename: 'review', name: 'review', description: 'Review changes' } })
+      }
+      adapter.insertText('before ')
+      adapter.insertToken!(token)
+      adapter.insertText('after')
+      const before = serializeComposerDocument(editor)
+      const description = '检查变更'
+      const display = { description, ...(token.payload && { payload: { ...token.payload, description } }) }
+      refreshComposerTokenDisplay(editor, { ...token, ...display, promptText: 'REPLACED' })
+      expect(serializeComposerDocument(editor)).toEqual({
+        text: before.text,
+        tokens: [{ ...before.tokens[0], ...display }]
+      })
+    }
+  )
+
   it('refreshes only the label of an existing token, preserving its prompt text and position', () => {
     const currentEditor = createEditor()
     insertKnowledgeBaseTokenAtStart(currentEditor, {
@@ -197,7 +225,7 @@ describe('createComposerInputAdapter', () => {
       promptText: 'Search Knowledge One.'
     })
 
-    refreshComposerTokenLabel(currentEditor, {
+    refreshComposerTokenDisplay(currentEditor, {
       id: 'knowledge:kb-1',
       kind: 'knowledge',
       label: 'Retrieval · KB One',

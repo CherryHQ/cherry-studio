@@ -6,11 +6,14 @@ import { Profiler, useEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { QuickPanelProvider, useQuickPanelSession } from '@renderer/components/QuickPanel'
+import enUs from '@renderer/i18n/locales/en-us.json'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
 
 import { ComposerLayerActiveProvider } from '../ComposerContext'
 import ComposerSurface from '../ComposerSurfaceRuntime'
 import { ComposerToolMenu, ComposerToolRuntimeProvider, useComposerToolDispatch } from '../ComposerToolRuntime'
 import { ComposerPanelSymbol } from '../quickPanel'
+import { createComposerSkillCommandToken } from '../tokens'
 import type { ComposerToolLauncher } from '../toolLauncher'
 
 vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
@@ -30,6 +33,7 @@ interface FixtureOptions {
   showScreenshot?: boolean
   promptSuggestion?: string
   hasAgentCommands?: boolean
+  skillCommand?: { command: string; description: string; skill: true }
   tools?: ({ label: string } & Pick<
     ComposerToolLauncher,
     'disabled' | 'submenu' | 'rootSearchLoading' | 'rootSearchItems'
@@ -43,12 +47,20 @@ function Composer({
   promptSuggestion,
   tools = [{ label: 'Alpha' }, { label: 'Beta' }, { label: 'Gamma' }],
   version = 1,
+  skillCommand,
   hasAgentCommands = true
 }: FixtureOptions & { select: (label: string) => void }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(skillCommand?.command ?? '')
+  const [draftTokens] = useState(
+    () =>
+      skillCommand && [
+        { ...createComposerSkillCommandToken(skillCommand.command, skillCommand.description), index: 0, textOffset: 0 }
+      ]
+  )
   return (
     <ComposerSurface
       text={text}
+      draftTokens={draftTokens}
       onTextChange={setText}
       tokens={[]}
       managedTokenKinds={[]}
@@ -69,7 +81,7 @@ function Composer({
       enableSpellCheck={false}
       fontSize={14}
       narrowMode={false}
-      agentSlashCommands={hasAgentCommands ? COMMANDS : undefined}
+      agentSlashCommands={skillCommand ? [skillCommand] : hasAgentCommands ? COMMANDS : undefined}
       toolLaunchersVersion={version}
       getToolLaunchers={() =>
         tools.map((tool) => ({
@@ -153,6 +165,19 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+})
+
+it('refreshes a restored native skill chip title when the command catalog changes language', async () => {
+  const key = 'agent.skills.builtin.cherry-agent-management.description'
+  const command = '/skill:cherry-agent-management'
+  const select = vi.fn()
+  const fixture = (description: string) =>
+    createFixture(select, { skillCommand: { command, description, skill: true } })
+  const view = render(fixture(enUs[key]))
+  expect(await screen.findByTitle(enUs[key])).toHaveTextContent('cherry-agent-management')
+  view.rerender(fixture(zhCn[key]))
+  expect(await screen.findByTitle(zhCn[key])).toHaveTextContent('cherry-agent-management')
+  expect(screen.queryByTitle(enUs[key])).not.toBeInTheDocument()
 })
 
 it('shows usable rows on + before the first viewport resize and uses the current action after reopening', async () => {
