@@ -6,10 +6,12 @@ import { afterEach, vi } from 'vitest'
 
 import {
   assertOwnedAppIsolation,
+  hasOwnedAppActiveTasks,
   inspectOwnedNotificationHistory,
   inspectOwnedWindowsByUrl,
   isOwnedGlobalShortcutRegistered,
   prepareOwnedWindowsNotifications,
+  requestOwnedAppQuit,
   setOwnedMainWindowFocus
 } from '../debugBridge'
 import type { AppRecord } from '../lifecycle'
@@ -284,4 +286,121 @@ describe('owned application debug bridge', () => {
       expect(evaluateCdpExpressionMock).not.toHaveBeenCalled()
     }
   )
+
+  function productionApplication(
+    paths: Record<string, string>,
+    getService: (name: string) => unknown
+  ): Record<string, unknown> {
+    return {
+      get: getService,
+      getOptional: getService,
+      getExisting: getService,
+      getPath: (key: string) => paths[key],
+      isReady: () => true
+    }
+  }
+
+  it('locates the Application singleton through its API when the production bundle mangles export names', async () => {
+    const record = ownedApp('macos')
+    const homeDirectory = join(process.cwd(), 'isolated-profile', 'home')
+    const services = { RuntimeActivityService: { hasActiveTasks: () => true } }
+    const application = productionApplication(
+      {
+        'sys.home': homeDirectory,
+        'sys.temp': join(homeDirectory, 'temp'),
+        'sys.appdata': join(homeDirectory, 'AppData')
+      },
+      (name) => services[name as keyof typeof services]
+    )
+    const exportsWithGetter: Record<string, unknown> = { __esModule: true }
+    Object.defineProperty(exportsWithGetter, 't', { enumerable: true, get: () => application })
+    const context = createVmContext({
+      URL,
+      process: {
+        env: { CLAUDE_CONFIG_DIR: join(homeDirectory, '.claude'), CODEX_HOME: join(homeDirectory, '.codex') },
+        mainModule: {
+          require: (name: string) =>
+            name === 'node:module'
+              ? { _cache: { '/out/main/Application-minified.js': { exports: exportsWithGetter } } }
+              : { app: { quit: () => {} } }
+        }
+      }
+    })
+    evaluateCdpExpressionMock.mockImplementation(async (_url: string, expression: string) =>
+      runInContext(expression, context)
+    )
+    vi.stubGlobal('fetch', async () =>
+      Response.json([{ type: 'node', webSocketDebuggerUrl: 'ws://127.0.0.1:9229/main-process' }])
+    )
+
+    await expect(assertOwnedAppIsolation(record, homeDirectory)).resolves.toBeUndefined()
+    await expect(hasOwnedAppActiveTasks(record)).resolves.toBe(true)
+  })
+
+  it('requests quit through a minified Application instance once active tasks finish', async () => {
+    const record = ownedApp('windows')
+    let activeTasks = true
+    let quitCalled = false
+    const application = productionApplication({}, (name) =>
+      name === 'RuntimeActivityService' ? { hasActiveTasks: () => activeTasks } : undefined
+    )
+    const context = createVmContext({
+      URL,
+      Date,
+      setTimeout,
+      setImmediate,
+      process: {
+        mainModule: {
+          require: (name: string) =>
+            name === 'node:module'
+              ? { _cache: { '/out/main/Application-minified.js': { exports: { a: application } } } }
+              : {
+                  app: {
+                    quit: () => {
+                      quitCalled = true
+                    }
+                  }
+                }
+        }
+      }
+    })
+    evaluateCdpExpressionMock.mockImplementation(async (_url: string, expression: string) =>
+      runInContext(expression, context)
+    )
+    vi.stubGlobal('fetch', async () =>
+      Response.json([{ type: 'node', webSocketDebuggerUrl: 'ws://127.0.0.1:9229/main-process' }])
+    )
+    setTimeout(() => {
+      activeTasks = false
+    }, 50)
+
+    await requestOwnedAppQuit(record)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(quitCalled).toBe(true)
+  })
+
+  it('fails clearly when no cached module exposes the Application singleton', async () => {
+    const record = ownedApp('macos')
+    const context = createVmContext({
+      URL,
+      process: {
+        mainModule: {
+          require: (name: string) =>
+            name === 'node:module'
+              ? { _cache: { '/out/main/unrelated.js': { exports: { t: { unrelated: true } } } } }
+              : {}
+        }
+      }
+    })
+    evaluateCdpExpressionMock.mockImplementation(async (_url: string, expression: string) =>
+      runInContext(expression, context)
+    )
+    vi.stubGlobal('fetch', async () =>
+      Response.json([{ type: 'node', webSocketDebuggerUrl: 'ws://127.0.0.1:9229/main-process' }])
+    )
+
+    await expect(hasOwnedAppActiveTasks(record)).rejects.toThrow(
+      'Cherry Studio application instance is unavailable in the main process'
+    )
+  })
 })

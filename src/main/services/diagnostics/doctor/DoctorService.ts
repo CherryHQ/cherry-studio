@@ -372,7 +372,17 @@ export class DoctorService extends BaseService {
     if (!this.allReady) throw new Error('Doctor is not ready')
     const subject = this.resolveSubject(subjectRef)
     if (subjectRef.kind === 'operation' && !subject?.modelId) {
-      const ids = this.selectChecks(this.implicitCheckIds(subjectRef, 'quick', subject), 'live', subject)
+      // AC2: a live run adds the provider's model-free checks (DNS, TLS, proxy); model probes stay filtered out.
+      const providerIds = subject?.providerId
+        ? this.implicitCheckIds(subjectRef, 'live', subject).filter(
+            (id) => DOCTOR_CHECK_CATALOG[id].tier === 'live' && DOCTOR_CHECK_CATALOG[id].scope !== 'global'
+          )
+        : []
+      const ids = this.selectChecks(
+        [...this.implicitCheckIds(subjectRef, 'quick', subject), ...providerIds],
+        'live',
+        subject
+      )
       return this.runSelected(subjectRef, 'live', ids)
     }
     const imageOnly = subjectRef.kind === 'operation' && subjectRef.imageOnly === true

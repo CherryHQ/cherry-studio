@@ -1,10 +1,14 @@
 import { acpConfigRecord } from '@cherrystudio/agent-runtime-acp/profile'
 import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
+import { kiroInstaller } from './cli'
+import { projectKiroToolCall } from './tools'
+
 export { type KiroQuotaIdentity, readKiroSubscriptionUsage } from './accountUsage'
-export { kiroInstaller } from './cli'
+export { kiroInstaller }
 
 export const kiroAcpAdapter: AcpHarnessAdapter = {
+  projectToolCall: projectKiroToolCall,
   bind: ({ agent, sessionId }) => ({
     describeCommand: ({ _meta }) => (acpConfigRecord(_meta?.kiro)?.type === 'skill' ? { skill: true } : undefined),
     steer: {

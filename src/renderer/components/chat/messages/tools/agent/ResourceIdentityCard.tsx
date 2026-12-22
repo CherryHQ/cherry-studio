@@ -11,8 +11,8 @@ import { resolveChatEntryTopicIdForAssistant } from '@renderer/utils/conversatio
 import { cn } from '@renderer/utils/style'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import type { ResourceIdentityResult } from '../model/resourceIdentityResult'
 import { ResultCard } from '../shared/ResultCard'
-import type { ResourceIdentityResult } from './resourceIdentityResult'
 import { ResourceAvatar } from './ResourceIdentityRow'
 
 const logger = loggerService.withContext('ResourceIdentityCard')

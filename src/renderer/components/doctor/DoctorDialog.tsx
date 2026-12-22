@@ -11,11 +11,12 @@ import {
 } from '@renderer/components/feedback/DiagnosticUploadPanel'
 import { useDoctorController } from '@renderer/hooks/doctor'
 import { captureDiagnosticAiDiagnosis } from '@renderer/services/diagnosticAiSnapshot'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { POPUP_EXIT_MS, type PopupInjectedProps } from '@renderer/services/popup'
 import type { AppErrorContext } from '@shared/types/appError'
 import type { DiagnosticAiDiagnosis } from '@shared/types/diagnosticAi'
 import type { DoctorNavigateTarget, DoctorRunTier } from '@shared/types/doctor'
+import type { DoctorMessageIncident } from '@shared/types/doctorAgent'
 import type { DoctorPanel } from '@shared/utils/doctor'
 
 import { DoctorChecksPanel } from './DoctorChecksPanel'
@@ -35,7 +36,7 @@ const PANEL_TITLE_KEYS = {
 export interface DoctorDialogParams {
   readonly initialPanel: DoctorPanel
   readonly initialDescription?: string
-  readonly chatTopicId?: string
+  readonly incident?: DoctorMessageIncident
   readonly initialRunTier?: DoctorRunTier
   /** The same fault snapshot the error detail was opened with. Report and export carry it through. */
   readonly errorContext?: AppErrorContext
@@ -49,7 +50,7 @@ type DoctorDialogProps = DoctorDialogParams & PopupInjectedProps<Record<string, 
 export function DoctorDialog({
   aiDiagnosis,
   errorContext,
-  chatTopicId,
+  incident,
   initialDescription,
   initialPanel,
   initialRunTier,
@@ -82,7 +83,7 @@ export function DoctorDialog({
   )
 
   const navigate = useCallback(
-    (target: DoctorNavigateTarget) => void finishHandoff(() => openSettingsTab(target)),
+    (target: DoctorNavigateTarget) => void finishHandoff(() => openRoute(target)),
     [finishHandoff]
   )
   const controller = useDoctorController({
@@ -150,7 +151,7 @@ export function DoctorDialog({
           if (controller.isCloseBlocked) event.preventDefault()
         }}>
         <DialogHeader
-          className={cn('flex-row items-start gap-3 px-6 pt-6 pr-12 pb-4', isExportPanel && 'border-b border-border')}>
+          className={cn('flex-row items-start gap-2 pt-5 pr-12 pb-4 pl-5', isExportPanel && 'border-b border-border')}>
           {controller.session.activePanel !== 'checks' && canReturnToChecks ? (
             <Button
               type="button"
@@ -201,7 +202,7 @@ export function DoctorDialog({
           <DiagnosticUploadPanel
             ref={reportPanelRef}
             aiDiagnosis={panelDiagnosis}
-            chatTopicId={chatTopicId}
+            incident={incident}
             settingsLayout={settingsLayout}
             description={controller.session.descriptionDraft}
             errorContext={errorContext}

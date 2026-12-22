@@ -2,7 +2,7 @@ import { AlertCircle, ChevronRight, CircleCheck, Loader2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { UserDataRelocationIpcChannels } from '@shared/types/userDataRelocation'
 import type { SupportLinkPurpose } from '@shared/utils/officialLinks'
@@ -20,43 +20,45 @@ const RelocationApp = () => {
         <h1 className="text-sm font-medium text-foreground">{t('relocation.title')}</h1>
       </header>
 
-      <main className="flex min-h-0 flex-1 justify-center overflow-y-auto px-8 py-6 [-webkit-app-region:no-drag]">
-        <div className="flex min-h-full w-full max-w-[420px] flex-col">
-          <div className="flex flex-1 flex-col items-center justify-center gap-4">
-            {!progress && <Spinner label={t('relocation.preparing')} />}
-            {stage === 'preparing' && <Spinner label={t('relocation.preparing')} />}
-            {stage === 'copying' && progress && (
-              <Copying label={t('relocation.copying')} copied={progress.bytesCopied} total={progress.bytesTotal} />
-            )}
-            {stage === 'committing' && <Spinner label={t('relocation.committing')} />}
-            {stage === 'completed' && (
-              <Completion
-                title={t('relocation.completed.title')}
-                description={t('relocation.completed.description')}
-                buttonLabel={t('relocation.restart_success')}
-                onRestart={restart}
-              />
-            )}
-            {stage === 'failed' && (
-              <Failure
-                title={t('relocation.failed.title')}
-                description={t('relocation.failed.description')}
-                buttonLabel={t('relocation.restart_failure')}
-                error={progress?.error}
-                onRestart={restart}
+      <main className="flex min-h-0 flex-1 flex-col [-webkit-app-region:no-drag]">
+        <ScrollArea className="flex-1" contentProps={{ className: 'flex min-h-full justify-center px-8 py-6' }}>
+          <div className="flex min-h-full w-full max-w-[420px] flex-col">
+            <div className="flex flex-1 flex-col items-center justify-center gap-4">
+              {!progress && <Spinner label={t('relocation.preparing')} />}
+              {stage === 'preparing' && <Spinner label={t('relocation.preparing')} />}
+              {stage === 'copying' && progress && (
+                <Copying label={t('relocation.copying')} copied={progress.bytesCopied} total={progress.bytesTotal} />
+              )}
+              {stage === 'committing' && <Spinner label={t('relocation.committing')} />}
+              {stage === 'completed' && (
+                <Completion
+                  title={t('relocation.completed.title')}
+                  description={t('relocation.completed.description')}
+                  buttonLabel={t('relocation.restart_success')}
+                  onRestart={restart}
+                />
+              )}
+              {stage === 'failed' && (
+                <Failure
+                  title={t('relocation.failed.title')}
+                  description={t('relocation.failed.description')}
+                  buttonLabel={t('relocation.restart_failure')}
+                  error={progress?.error}
+                  onRestart={restart}
+                />
+              )}
+            </div>
+
+            {progress && (
+              <Paths
+                fromLabel={t('relocation.from')}
+                toLabel={t('relocation.to')}
+                from={progress.from}
+                to={progress.to}
               />
             )}
           </div>
-
-          {progress && (
-            <Paths
-              fromLabel={t('relocation.from')}
-              toLabel={t('relocation.to')}
-              from={progress.from}
-              to={progress.to}
-            />
-          )}
-        </div>
+        </ScrollArea>
       </main>
     </div>
   )

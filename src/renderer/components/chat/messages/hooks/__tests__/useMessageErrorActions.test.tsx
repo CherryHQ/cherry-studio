@@ -73,12 +73,14 @@ describe('useMessageErrorActions', () => {
       persistedAt: '2026-01-02T03:04:05.000Z',
       status: 'error'
     } satisfies MessageListItem
+    const traceAttemptId = '9bbafab1-06ad-488d-8538-4533e96fef35'
     const error = {
       message: 'runtime failed',
       name: 'AgentRuntimeError',
       stack: '',
       statusCode: 503,
-      responseBody: '{"error":"runtime"}'
+      responseBody: '{"error":"runtime"}',
+      traceAttemptId
     }
     const diagnosticReport = { location: 'Agent conversation' }
     const getDoctorSubject = () => ({ kind: 'agent' as const, agentId: 'agent-1' })
@@ -94,7 +96,8 @@ describe('useMessageErrorActions', () => {
         incident: {
           topicId: 'agent-session:session-1',
           messageId: 'message-1',
-          errorId: expect.any(String)
+          errorId: expect.any(String),
+          traceAttemptId
         },
         diagnosticReport,
         error,

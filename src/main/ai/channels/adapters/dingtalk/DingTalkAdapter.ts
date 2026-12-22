@@ -15,7 +15,6 @@ import { sanitizeFilename } from '@shared/utils/file'
 import {
   ChannelAdapter,
   type ChannelAdapterConfig,
-  type ChannelStreamErrorOptions,
   type ChannelStreamOutcome,
   type SendMessageOptions
 } from '../../ChannelAdapter'
@@ -449,17 +448,16 @@ export class DingTalkAdapter extends ChannelAdapter {
     chatId: string,
     text: string,
     opts: SendMessageOptions | undefined,
-    error: boolean,
-    suppress = false
+    error: boolean
   ): Promise<boolean> {
     const context = this.replies.get(this.key(chatId, opts?.replyToMessageId))
-    if (!context) return suppress
+    if (!context) return false
     this.closeContext(context)
     await context.cardPromise
     await context.flusher?.waitForFlush()
     context.active = false
     context.expiresAt = Date.now() + 10 * 60_000
-    if (suppress || !this.alive) return true
+    if (!this.alive) return true
     if (context.cardState === 'uncertain') throw new Error(t('common.dingtalk_delivery_failed'))
     if (context.cardState !== 'delivered') return false
     await this.api.updateCard(context.cardId!, text, true, error)
@@ -480,13 +478,8 @@ export class DingTalkAdapter extends ChannelAdapter {
     return true
   }
 
-  override async onStreamError(
-    chatId: string,
-    error: string,
-    opts?: SendMessageOptions,
-    options?: ChannelStreamErrorOptions
-  ): Promise<boolean> {
-    return this.finish(chatId, error, opts, true, options?.suppressDelivery)
+  override async onStreamError(chatId: string, error: string, opts?: SendMessageOptions): Promise<boolean> {
+    return this.finish(chatId, error, opts, true)
   }
 }
 

@@ -69,6 +69,7 @@ const DEFAULT_LISTING = [
   'cache.json',
   'version.log',
   'restore-journal.json',
+  'restore-staging.corrupt-1766140800000',
   '.claude',
   '.copilot_token',
   'config.json',
@@ -95,6 +96,8 @@ const DEFAULT_LISTING = [
   'holiday-photos',
   // User file with a database-like name
   'cherrystudio.sqlite-personal-backup',
+  // User-named lookalike of a restore quarantine
+  'restore-staging.corrupt-mine',
   // Marker removed after the wipe commits
   'data-reset.pending.json'
 ]
@@ -110,6 +113,7 @@ const EXPECTED_WIPED = [
   'cache.json',
   'version.log',
   'restore-journal.json',
+  'restore-staging.corrupt-1766140800000',
   '.claude',
   '.copilot_token',
   'config.json',
@@ -135,6 +139,7 @@ const EXPECTED_KEPT = [
   '.pi',
   'holiday-photos',
   'cherrystudio.sqlite-personal-backup',
+  'restore-staging.corrupt-mine',
   'data-reset.pending.json'
 ]
 

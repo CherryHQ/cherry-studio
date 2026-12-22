@@ -249,14 +249,6 @@ describe('ChannelAdapterListener', () => {
     expect(adapter.sendMessage).not.toHaveBeenCalled()
   })
 
-  it('cleans up suppressed task errors without sending a second failure summary', async () => {
-    const adapter = makeAdapter()
-    const listener = new ChannelAdapterListener(adapter, 'chat-1', true)
-    await listener.onError({ status: 'error', error: { stack: '', name: 'Error', message: 'failed' } })
-    expect(adapter.onStreamError).toHaveBeenCalledWith('chat-1', 'failed', undefined, { suppressDelivery: true })
-    expect(adapter.sendMessage).not.toHaveBeenCalled()
-  })
-
   it('keeps a live adapter subscription during transport loss but drops a retired adapter', () => {
     let alive = true
     const listener = new ChannelAdapterListener(
