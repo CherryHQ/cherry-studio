@@ -582,6 +582,7 @@ const Sessions = ({
         status: {
           'needs-you': t('agent.session.group.status.needs_you'),
           active: t('agent.session.group.status.active'),
+          idle: t('agent.session.group.status.idle'),
           done: t('agent.session.group.status.done')
         }
       },
