@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-22-provider-key-workspace.md
+2026-12-22-provider-key-workspace.md: fb412bff0de3c88b0700d9dda379ee336cd6e7da
+2026-12-22-provider-key-workspace.zh.md: 4c0b4726183a1948a66f8579bf61842240d7a343
