@@ -476,6 +476,14 @@ applies to the `open-responses` adapter, which collects system text into
 top-level `instructions`. Native inline instruction roles are preserved on
 eligible adapters, including the OpenAI Responses adapter.
 
+For non-Claude-Code requests targeting `openai-chat-completions` without the
+`mid-conversation-system` beta, leading `system` messages stay untouched and
+non-leading `system` messages are downgraded in place to `user` content
+(preserving original text without adding a synthetic prefix, and dropping
+empty/non-text non-leading system messages). This keeps strict OpenAI-compatible
+chat templates from rejecting mid-conversation `system` roles while keeping
+`messages[0]` stable for upstream KV prefix caching.
+
 If a Responses upstream explicitly rejects the `developer` role with HTTP
 400 before output, an authenticated Claude Code request retries once with the
 same route and credential. Startup instructions move to `instructions` and

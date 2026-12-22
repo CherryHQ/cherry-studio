@@ -4,6 +4,10 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { convertToModelMessages, generateText } from 'ai'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { toModelMessages } from '@main/ai/messages/messageRules'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
+
+import { positionInlineSystemMessages } from '../../utils/inlineSystemMessages'
 import { type ExtendedChatCompletionCreateParams, OpenAiMessageConverter } from '../converters/OpenAiMessageConverter'
 
 const converter = new OpenAiMessageConverter()
@@ -320,6 +324,71 @@ describe('OpenAiMessageConverter', () => {
         output: '12:00'
       }
     ])
+  })
+
+  it('serializes downgraded trailing system reminders without changing the leading wire prefix', async () => {
+    type WireMessage = { role: string; content: unknown }
+    const capture = async (reminder: string): Promise<{ messages: WireMessage[] }> => {
+      const request = params({
+        messages: [
+          { role: 'system', content: 'S' },
+          { role: 'user', content: 'U' },
+          { role: 'assistant', content: 'OK' },
+          { role: 'user', content: 'proceed' },
+          { role: 'system', content: reminder }
+        ]
+      })
+      const uiMessages = positionInlineSystemMessages(
+        converter.toUIMessages(request),
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        undefined
+      )
+      let sent: { messages: WireMessage[] } | undefined
+      const model = createOpenAICompatible({
+        name: 'fixture',
+        baseURL: 'https://example.test/v1',
+        fetch: async (_url, init) => {
+          sent = JSON.parse(String(init?.body))
+          return Response.json({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+          })
+        }
+      }).chatModel('fixture')
+
+      const result = await generateText({
+        model,
+        messages: await toModelMessages(uiMessages),
+        maxRetries: 0
+      })
+
+      expect(result.text).toBe('OK')
+      expect(sent).toBeDefined()
+      return sent!
+    }
+
+    const sent1 = await capture('Reminder: counter=1')
+    const sent2 = await capture('Reminder: counter=2')
+
+    for (const [sent, reminder] of [
+      [sent1, 'Reminder: counter=1'],
+      [sent2, 'Reminder: counter=2']
+    ] as const) {
+      expect(sent.messages[0]).toEqual({ role: 'system', content: 'S' })
+      expect(JSON.stringify(sent.messages[0])).not.toContain('Reminder')
+      expect(sent.messages.slice(1).some((m) => m.role === 'system')).toBe(false)
+      expect(sent.messages[3]).toEqual({
+        role: 'user',
+        content: [
+          { type: 'text', text: 'proceed' },
+          { type: 'text', text: reminder }
+        ]
+      })
+    }
+
+    expect(JSON.stringify(sent1.messages.slice(0, 3))).toBe(JSON.stringify(sent2.messages.slice(0, 3)))
+    const sent1UserContent = sent1.messages[3].content as Array<{ type: string; text: string }>
+    const sent2UserContent = sent2.messages[3].content as Array<{ type: string; text: string }>
+    expect(JSON.stringify(sent1UserContent[0])).toBe(JSON.stringify(sent2UserContent[0]))
   })
 })
 

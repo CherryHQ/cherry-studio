@@ -154,12 +154,108 @@ describe('positionInlineSystemMessages', () => {
     expect(sdkAcceptsAsDowngradeSignal(status, message)).toBe(true)
   })
 
-  it('folds OpenAI-compatible inline system messages when the client cannot downgrade', () => {
+  it('downgrades OpenAI-compatible inline system messages in place when the client cannot downgrade', () => {
     expect(positionInlineSystemMessages(inline, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined)).toEqual([
-      { ...inline[0], parts: [{ type: 'text', text: 'Base.\n\nMCP connecting.' }] },
-      inline[1]
+      inline[0],
+      inline[1],
+      msg('user', 'MCP connecting.', 's1')
     ])
   })
+
+  it('keeps leading system S isolated and downgrades a trailing reminder in place for OpenAI Chat Completions', () => {
+    const input = [
+      msg('system', 'S', 's0'),
+      msg('user', 'U', 'u0'),
+      msg('assistant', 'OK', 'a0'),
+      msg('user', 'proceed', 'u1'),
+      msg('system', 'Reminder: counter=1', 's1')
+    ]
+
+    const out = positionInlineSystemMessages(input, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined)
+
+    expect(out).toHaveLength(5)
+    expect(out[0]).toEqual({ ...input[0], role: 'system', parts: [{ type: 'text', text: 'S' }] })
+    expect(JSON.stringify(out[0])).not.toContain('Reminder')
+    expect(out[4]).toEqual({ ...input[4], role: 'user', parts: [{ type: 'text', text: 'Reminder: counter=1' }] })
+    expect(out.slice(1).some((m) => m.role === 'system')).toBe(false)
+  })
+
+  it('keeps the leading prefix byte-identical when only a trailing OpenAI Chat Completions reminder changes', () => {
+    const base = [
+      msg('system', 'S', 's0'),
+      msg('user', 'U', 'u0'),
+      msg('assistant', 'OK', 'a0'),
+      msg('user', 'proceed', 'u1')
+    ]
+
+    const out1 = positionInlineSystemMessages(
+      [...base, msg('system', 'Reminder: counter=1', 's1')],
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      undefined
+    )
+    const out2 = positionInlineSystemMessages(
+      [...base, msg('system', 'Reminder: counter=2', 's1')],
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      undefined
+    )
+
+    expect(out1.slice(0, 4)).toEqual(out2.slice(0, 4))
+    expect(JSON.stringify(out1.slice(0, 4))).toBe(JSON.stringify(out2.slice(0, 4)))
+  })
+
+  it('handles missing leading system, multiple leading systems, empty non-leading systems, and metadata', () => {
+    expect(
+      positionInlineSystemMessages(
+        [msg('user', 'U', 'u0'), msg('system', 'Reminder', 's1')],
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        undefined
+      )
+    ).toEqual([msg('user', 'U', 'u0'), msg('user', 'Reminder', 's1')])
+
+    const multiLeading = [
+      msg('system', 'S0', 's0'),
+      msg('system', 'S1', 's1'),
+      msg('user', 'U', 'u0'),
+      msg('system', 'Reminder', 's2')
+    ]
+    expect(positionInlineSystemMessages(multiLeading, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined)).toEqual([
+      multiLeading[0],
+      multiLeading[1],
+      multiLeading[2],
+      msg('user', 'Reminder', 's2')
+    ])
+
+    const withEmpty: CherryUIMessage[] = [
+      msg('system', 'S', 's0'),
+      msg('user', 'U', 'u0'),
+      { id: 'empty', role: 'system', parts: [] },
+      { id: 'blank', role: 'system', parts: [{ type: 'text', text: '   ' }] },
+      { id: 'non-text', role: 'system', parts: [{ type: 'reasoning', text: 'thought' }] }
+    ]
+    expect(positionInlineSystemMessages(withEmpty, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined)).toEqual([
+      withEmpty[0],
+      withEmpty[1]
+    ])
+
+    const keptPart = { type: 'text' as const, text: 'Reminder', providerMetadata: { custom: { tag: 'v1' } } }
+    const withMetadata: CherryUIMessage[] = [
+      msg('system', 'S', 's0'),
+      msg('user', 'U', 'u0'),
+      { id: 'meta', role: 'system', parts: [{ type: 'text', text: '' }, keptPart] }
+    ]
+    expect(positionInlineSystemMessages(withMetadata, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, undefined)).toEqual([
+      withMetadata[0],
+      withMetadata[1],
+      { id: 'meta', role: 'user', parts: [keptPart] }
+    ])
+  })
+
+  it.each([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_RESPONSES])(
+    'preserves inline system messages for external callers when %s accepts them',
+    (endpoint) => {
+      expect(positionInlineSystemMessages(inline, endpoint, undefined, false)).toBe(inline)
+    }
+  )
 
   it('rejects with a 400 the Agent SDK downgrades from when the client negotiated the beta', () => {
     let thrown: unknown

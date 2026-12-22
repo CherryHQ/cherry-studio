@@ -20,6 +20,11 @@ import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
  * with a 400; Ollama chat hands the messages to a per-model renderer that may instead
  * drop a later system message silently. The gateway resolves one endpoint type for all
  * of them and has no per-backend capability signal, so neither can stay in place.
+ *
+ * For non-Claude-Code requests targeting `openai-chat-completions` without the beta
+ * header, `positionInlineSystemMessages` downgrades non-leading `system` messages in
+ * place to `role: 'user'` rather than hoisting them into `messages[0]`, keeping strict
+ * templates happy without invalidating the leading KV cache prefix.
  */
 const SYSTEM_IN_PLACE_ENDPOINTS: ReadonlySet<EndpointType> = new Set([
   ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
@@ -57,6 +62,24 @@ export function hoistSystemMessages(messages: CherryUIMessage[]): CherryUIMessag
   if (!text) return rest
 
   return [{ ...system[0], role: 'system', parts: [{ type: 'text', text }] }, ...rest]
+}
+
+function downgradeNonLeadingSystemMessages(messages: CherryUIMessage[]): CherryUIMessage[] {
+  const firstNonSystem = messages.findIndex((message) => message.role !== 'system')
+  if (firstNonSystem === -1) return messages
+
+  const result: CherryUIMessage[] = messages.slice(0, firstNonSystem)
+  for (let index = firstNonSystem; index < messages.length; index++) {
+    const message = messages[index]
+    if (message.role !== 'system') {
+      result.push(message)
+      continue
+    }
+    const textParts = message.parts.filter((part) => part.type === 'text' && part.text.trim().length > 0)
+    if (textParts.length === 0) continue
+    result.push({ ...message, role: 'user', parts: textParts })
+  }
+  return result
 }
 
 /** The beta a client sets to declare it can send — and downgrade from — inline system messages. */
@@ -115,6 +138,8 @@ export function positionInlineSystemMessages(
         )
       }
     })
+  } else if (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) {
+    return downgradeNonLeadingSystemMessages(messages)
   }
   // Keep the adapter's existing serialization of the initialization instruction blocks.
   if (claudeCodeAdapter === 'open-responses') return messages
