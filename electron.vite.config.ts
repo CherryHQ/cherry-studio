@@ -425,6 +425,7 @@ const allConfigs: UserConfig = {
         },
         external: ['electron'],
         output: {
+          keepNames: true,
           entryFileNames: '[name].js',
           format: 'cjs'
         }
@@ -524,7 +525,11 @@ const allConfigs: UserConfig = {
       }
     },
     worker: {
-      format: 'es'
+      format: 'es',
+      // Vite bundles new Worker() entries separately. PDF.js checks Annotation by class name.
+      rolldownOptions: {
+        output: { keepNames: true }
+      }
     },
     build: {
       ...(rendererOutDir ? { outDir: rendererOutDir, emptyOutDir: true } : {}),
@@ -542,6 +547,7 @@ const allConfigs: UserConfig = {
           warn(warning)
         },
         output: {
+          keepNames: true,
           comments: isProd ? { legal: false } : undefined,
           advancedChunks: {
             // Without this, groups recursively capture dependencies — React
