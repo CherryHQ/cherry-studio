@@ -61,7 +61,6 @@ import type {
 import { useModelListKeyboardNav } from './useModelListKeyboardNav'
 import { useModelSelectorData } from './useModelSelectorData'
 import { getProviderDisplayName } from './utils'
-import { resolveWebSearchCapabilityState } from './webSearchCapability'
 
 const logger = loggerService.withContext('ModelSelector')
 
@@ -391,30 +390,10 @@ function ModelRow({
       <Star className={cn('size-3', item.isPinned && 'fill-warning text-warning')} aria-hidden="true" />
     </ModelSelectorRowActionButton>
   )
-  // The hover card skips tab stops, so keep settings keyboard-accessible on the row.
-  const webSearchState = useMemo(
-    () => resolveWebSearchCapabilityState(item.model, item.provider),
-    [item.model, item.provider]
-  )
-  const webSearchSettingsAction =
-    webSearchState === 'external' ? (
-      <ModelSelectorRowActionButton
-        aria-label={t('models.detail.web_search_open_settings')}
-        className="size-4 rounded-sm hover:bg-transparent"
-        pinned={false}
-        selected={isSelected}
-        onClick={(event) => {
-          event.stopPropagation()
-          onNavigateToWebSearchSettings()
-        }}>
-        <Settings2 className="size-3" />
-      </ModelSelectorRowActionButton>
-    ) : null
   const actions =
-    pinAction || webSearchSettingsAction || hasDescription ? (
+    pinAction || hasDescription ? (
       <>
         {pinAction}
-        {webSearchSettingsAction}
         {hasDescription ? (
           <span id={descriptionId} className="sr-only">
             {description}
