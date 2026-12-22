@@ -52,6 +52,7 @@ import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { isAbortError } from '@main/utils/error'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { compactionAnchorChunkId } from '@shared/ai/compaction'
+import { isDeepSeekModel } from '@shared/utils/model'
 
 import type { RequestFeature } from '../feature'
 import { createOverflowRecoveryMiddleware } from './contextOverflowRecovery'
@@ -200,7 +201,9 @@ export const inLoopCompactionFeature: RequestFeature = {
           foldedCount: Math.max(0, history.length - compacted.length)
         })
         const replay = toAISDK(compacted)
-        return usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) ? omitCompactedAnthropicThinking(replay) : replay
+        return usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) && !isDeepSeekModel(scope.model, scope.provider)
+          ? omitCompactedAnthropicThinking(replay)
+          : replay
       } catch (error) {
         if (!(signal ?? scope.signal)?.aborted) {
           logger.warn('overflow recovery compaction failed', {
@@ -360,7 +363,7 @@ export const inLoopCompactionFeature: RequestFeature = {
           })
           return foldCache ? { messages: candidate } : undefined
         }
-        if (usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope)) {
+        if (usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) && !isDeepSeekModel(scope.model, scope.provider)) {
           compacted = omitCompactedAnthropicThinking(compacted)
         }
         const completedAt = new Date().toISOString()

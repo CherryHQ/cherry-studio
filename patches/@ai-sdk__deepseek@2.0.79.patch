@@ -1,0 +1,124 @@
+diff --git a/dist/index.js b/dist/index.js
+index 5d7dd4e99a89b04b8af3b22adc04528a4adef667..20e0efcb230e20f7a6d10f0549b1629d729c6ba4 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -154,6 +154,9 @@ var deepseekFilePartProviderOptions = (0, import_provider_utils2.lazySchema)(
+ 
+ // src/chat/is-deepseek-v4-model.ts
+ function isDeepSeekV4Model(modelId) {
++  if (/(^|[/.:-])v[4-9](?:\.\d+)?(?=[-/:.]|$)/i.test(modelId)) {
++    return true;
++  }
+   return !/(^|[/.])deepseek-(?:chat|reasoner|v[1-3](?:\.\d+)?)(?=[-/:.]|$)/.test(
+     modelId
+   );
+@@ -404,7 +407,7 @@ async function convertToDeepSeekChatMessages({
+           ...(deepseekMessageOptions == null ? void 0 : deepseekMessageOptions.prefix) === true && {
+             prefix: true
+           },
+-          reasoning_content: reasoning != null ? reasoning : isDeepSeekV4 ? "" : void 0,
++          reasoning_content: reasoning != null ? reasoning : isDeepSeekV4 || (index > lastUserMessageIndex && toolCalls.length > 0) ? "" : void 0,
+           tool_calls: toolCalls.length > 0 ? toolCalls : void 0
+         });
+         break;
+diff --git a/dist/index.mjs b/dist/index.mjs
+index ea5f0d506eb9bb02c9b775454ea5895ae56b1095..6e09ce8235b725a1a722a1c447f6ce14f82eddc5 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -156,6 +156,9 @@ var deepseekFilePartProviderOptions = lazySchema2(
+ 
+ // src/chat/is-deepseek-v4-model.ts
+ function isDeepSeekV4Model(modelId) {
++  if (/(^|[/.:-])v[4-9](?:\.\d+)?(?=[-/:.]|$)/i.test(modelId)) {
++    return true;
++  }
+   return !/(^|[/.])deepseek-(?:chat|reasoner|v[1-3](?:\.\d+)?)(?=[-/:.]|$)/.test(
+     modelId
+   );
+@@ -406,7 +409,7 @@ async function convertToDeepSeekChatMessages({
+           ...(deepseekMessageOptions == null ? void 0 : deepseekMessageOptions.prefix) === true && {
+             prefix: true
+           },
+-          reasoning_content: reasoning != null ? reasoning : isDeepSeekV4 ? "" : void 0,
++          reasoning_content: reasoning != null ? reasoning : isDeepSeekV4 || (index > lastUserMessageIndex && toolCalls.length > 0) ? "" : void 0,
+           tool_calls: toolCalls.length > 0 ? toolCalls : void 0
+         });
+         break;
+diff --git a/dist/internal/index.js b/dist/internal/index.js
+index 2b52b3804281b89508fe946355a67ead8ed7b10e..d9e828bf2ee34e714a7df8e45d48cd2d171c7485 100644
+--- a/dist/internal/index.js
++++ b/dist/internal/index.js
+@@ -151,6 +151,9 @@ var deepseekFilePartProviderOptions = (0, import_provider_utils2.lazySchema)(
+ 
+ // src/chat/is-deepseek-v4-model.ts
+ function isDeepSeekV4Model(modelId) {
++  if (/(^|[/.:-])v[4-9](?:\.\d+)?(?=[-/:.]|$)/i.test(modelId)) {
++    return true;
++  }
+   return !/(^|[/.])deepseek-(?:chat|reasoner|v[1-3](?:\.\d+)?)(?=[-/:.]|$)/.test(
+     modelId
+   );
+@@ -401,7 +404,7 @@ async function convertToDeepSeekChatMessages({
+           ...(deepseekMessageOptions == null ? void 0 : deepseekMessageOptions.prefix) === true && {
+             prefix: true
+           },
+-          reasoning_content: reasoning != null ? reasoning : isDeepSeekV4 ? "" : void 0,
++          reasoning_content: reasoning != null ? reasoning : isDeepSeekV4 || (index > lastUserMessageIndex && toolCalls.length > 0) ? "" : void 0,
+           tool_calls: toolCalls.length > 0 ? toolCalls : void 0
+         });
+         break;
+diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
+index b39a3bcd49907642efde6436bb68beaa0e93e8a2..61b91ae374e6458d727e41a0d15d1a4aae8fbf36 100644
+--- a/dist/internal/index.mjs
++++ b/dist/internal/index.mjs
+@@ -146,6 +146,9 @@ var deepseekFilePartProviderOptions = lazySchema2(
+ 
+ // src/chat/is-deepseek-v4-model.ts
+ function isDeepSeekV4Model(modelId) {
++  if (/(^|[/.:-])v[4-9](?:\.\d+)?(?=[-/:.]|$)/i.test(modelId)) {
++    return true;
++  }
+   return !/(^|[/.])deepseek-(?:chat|reasoner|v[1-3](?:\.\d+)?)(?=[-/:.]|$)/.test(
+     modelId
+   );
+@@ -396,7 +399,7 @@ async function convertToDeepSeekChatMessages({
+           ...(deepseekMessageOptions == null ? void 0 : deepseekMessageOptions.prefix) === true && {
+             prefix: true
+           },
+-          reasoning_content: reasoning != null ? reasoning : isDeepSeekV4 ? "" : void 0,
++          reasoning_content: reasoning != null ? reasoning : isDeepSeekV4 || (index > lastUserMessageIndex && toolCalls.length > 0) ? "" : void 0,
+           tool_calls: toolCalls.length > 0 ? toolCalls : void 0
+         });
+         break;
+diff --git a/src/chat/convert-to-deepseek-chat-messages.ts b/src/chat/convert-to-deepseek-chat-messages.ts
+index 4e6e30dbcb271086a9c1bd26ddd40dbaf8acc17f..18e43f8d3f8c59fa6dfd9ba3bc6ec8abdd7bd2a2 100644
+--- a/src/chat/convert-to-deepseek-chat-messages.ts
++++ b/src/chat/convert-to-deepseek-chat-messages.ts
+@@ -332,7 +332,12 @@ export async function convertToDeepSeekChatMessages({
+           ...(deepseekMessageOptions?.prefix === true && {
+             prefix: true,
+           }),
+-          reasoning_content: reasoning ?? (isDeepSeekV4 ? '' : undefined),
++          reasoning_content:
++            reasoning ??
++            (isDeepSeekV4 ||
++            (index > lastUserMessageIndex && toolCalls.length > 0)
++              ? ''
++              : undefined),
+           tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
+         });
+ 
+diff --git a/src/chat/is-deepseek-v4-model.ts b/src/chat/is-deepseek-v4-model.ts
+index a3b2c4c95ad97f2ab8d2a8e190a59cf4a89a7be4..b73abb54cb70b45055bccfa455a8eaed3c7224e1 100644
+--- a/src/chat/is-deepseek-v4-model.ts
++++ b/src/chat/is-deepseek-v4-model.ts
+@@ -8,6 +8,9 @@
+  * their previous behavior; unrecognized IDs inherit the current protocol.
+  */
+ export function isDeepSeekV4Model(modelId: string): boolean {
++  if (/(^|[/.:-])v[4-9](?:\.\d+)?(?=[-/:.]|$)/i.test(modelId)) {
++    return true;
++  }
+   return !/(^|[/.])deepseek-(?:chat|reasoner|v[1-3](?:\.\d+)?)(?=[-/:.]|$)/.test(
+     modelId,
+   );

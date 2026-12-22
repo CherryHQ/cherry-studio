@@ -1,7 +1,8 @@
 diff --git a/dist/index.d.mts b/dist/index.d.mts
+index b6784e9a4c21c7e42b621ad86c9f9e6934d1743c..9c100955ce0347253537cbfd168c7226e34ee8e0 100644
 --- a/dist/index.d.mts
 +++ b/dist/index.d.mts
-@@ -29,11 +29,11 @@
+@@ -29,11 +29,11 @@ type AnthropicUsageIteration = {
      /**
       * Number of input tokens consumed in this iteration.
       */
@@ -16,9 +17,10 @@ diff --git a/dist/index.d.mts b/dist/index.d.mts
       * Number of cache-creation input tokens consumed in this iteration.
       */
 diff --git a/dist/index.d.ts b/dist/index.d.ts
+index b6784e9a4c21c7e42b621ad86c9f9e6934d1743c..9c100955ce0347253537cbfd168c7226e34ee8e0 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -29,11 +29,11 @@
+@@ -29,11 +29,11 @@ type AnthropicUsageIteration = {
      /**
       * Number of input tokens consumed in this iteration.
       */
@@ -33,9 +35,10 @@ diff --git a/dist/index.d.ts b/dist/index.d.ts
       * Number of cache-creation input tokens consumed in this iteration.
       */
 diff --git a/dist/index.js b/dist/index.js
+index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464bba29171 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -126,7 +126,7 @@
+@@ -126,7 +126,7 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
            import_v42.z.object({
              type: import_v42.z.literal("thinking"),
              thinking: import_v42.z.string(),
@@ -44,7 +47,7 @@ diff --git a/dist/index.js b/dist/index.js
            }),
            import_v42.z.object({
              type: import_v42.z.literal("redacted_thinking"),
-@@ -367,8 +367,8 @@
+@@ -367,8 +367,8 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
        stop_details: anthropicStopDetailsSchema.nullish(),
        input_transformations: import_v42.z.array(anthropicInputTransformationSchema).nullish(),
        usage: import_v42.z.looseObject({
@@ -55,7 +58,7 @@ diff --git a/dist/index.js b/dist/index.js
          output_tokens_details: import_v42.z.object({
            thinking_tokens: import_v42.z.number().nullish()
          }).nullish(),
-@@ -383,13 +383,13 @@
+@@ -383,13 +383,13 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
                import_v42.z.literal("fallback_message")
              ]),
              model: import_v42.z.string().nullish(),
@@ -72,7 +75,7 @@ diff --git a/dist/index.js b/dist/index.js
        container: import_v42.z.object({
          expires_at: import_v42.z.string(),
          id: import_v42.z.string(),
-@@ -433,10 +433,10 @@
+@@ -433,10 +433,10 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
            model: import_v42.z.string().nullish(),
            role: import_v42.z.string().nullish(),
            usage: import_v42.z.looseObject({
@@ -85,7 +88,7 @@ diff --git a/dist/index.js b/dist/index.js
            // Programmatic tool calling: content may be pre-populated for deferred tool calls
            content: import_v42.z.array(
              import_v42.z.discriminatedUnion("type", [
-@@ -792,7 +792,7 @@
+@@ -792,7 +792,7 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
          }),
          usage: import_v42.z.looseObject({
            input_tokens: import_v42.z.number().nullish(),
@@ -94,7 +97,7 @@ diff --git a/dist/index.js b/dist/index.js
            output_tokens_details: import_v42.z.object({
              thinking_tokens: import_v42.z.number().nullish()
            }).nullish(),
-@@ -807,13 +807,13 @@
+@@ -807,13 +807,13 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
                  import_v42.z.literal("fallback_message")
                ]),
                model: import_v42.z.string().nullish(),
@@ -111,7 +114,7 @@ diff --git a/dist/index.js b/dist/index.js
          input_transformations: import_v42.z.array(anthropicInputTransformationSchema).nullish(),
          context_management: import_v42.z.object({
            applied_edits: import_v42.z.array(
-@@ -2018,8 +2018,8 @@
+@@ -2018,8 +2018,8 @@ function convertAnthropicMessagesUsage({
      if (executorIterations.length > 0) {
        const totals = executorIterations.reduce(
          (acc, iter) => ({
@@ -122,7 +125,7 @@ diff --git a/dist/index.js b/dist/index.js
          }),
          { input: 0, output: 0 }
        );
-@@ -2035,14 +2035,14 @@
+@@ -2035,14 +2035,14 @@ function convertAnthropicMessagesUsage({
    }
    return {
      inputTokens: {
@@ -141,7 +144,7 @@ diff --git a/dist/index.js b/dist/index.js
        reasoning: reasoningTokens
      },
      raw: rawUsage != null ? rawUsage : usage
-@@ -3798,7 +3798,7 @@
+@@ -3798,7 +3798,7 @@ var AnthropicMessagesLanguageModel = class {
        warnings.push({
          type: "compatibility",
          feature: "maxOutputTokens",
@@ -150,7 +153,7 @@ diff --git a/dist/index.js b/dist/index.js
        });
      }
      if (rejectsSamplingParameters) {
-@@ -3940,12 +3940,12 @@
+@@ -3940,12 +3940,12 @@ var AnthropicMessagesLanguageModel = class {
      const thinkingDisplay = thinkingType === "adaptive" && thinking != null && "display" in thinking ? thinking.display : void 0;
      const thinkingBlockBinding = thinking != null && "blockBinding" in thinking ? thinking.blockBinding : void 0;
      const sendThinkingConfig = sendThinking || thinkingBlockBinding != null;
@@ -165,7 +168,7 @@ diff --git a/dist/index.js b/dist/index.js
        temperature,
        top_k: topK,
        top_p: topP,
-@@ -4121,7 +4121,9 @@
+@@ -4121,7 +4121,9 @@ var AnthropicMessagesLanguageModel = class {
            details: "topP is not supported when thinking is enabled"
          });
        }
@@ -176,7 +179,16 @@ diff --git a/dist/index.js b/dist/index.js
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
-@@ -4843,8 +4845,8 @@
+@@ -4362,7 +4364,7 @@ var AnthropicMessagesLanguageModel = class {
+             text: part.thinking,
+             providerMetadata: {
+               anthropic: {
+-                signature: part.signature
++                signature: part.signature ?? ""
+               }
+             }
+           });
+@@ -4843,8 +4845,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
      const usage = {
@@ -187,7 +199,43 @@ diff --git a/dist/index.js b/dist/index.js
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -5639,7 +5641,9 @@
+@@ -4910,7 +4912,7 @@ var AnthropicMessagesLanguageModel = class {
+                   return;
+                 }
+                 case "thinking": {
+-                  contentBlocks[value.index] = { type: "reasoning" };
++                  contentBlocks[value.index] = { type: "reasoning", hasSignature: false };
+                   controller.enqueue({
+                     type: "reasoning-start",
+                     id: String(value.index)
+@@ -5367,7 +5369,14 @@ var AnthropicMessagesLanguageModel = class {
+                   case "reasoning": {
+                     controller.enqueue({
+                       type: "reasoning-end",
+-                      id: String(value.index)
++                      id: String(value.index),
++                      ...contentBlock.hasSignature === false && {
++                        providerMetadata: {
++                          anthropic: {
++                            signature: ""
++                          }
++                        }
++                      }
+                     });
+                     break;
+                   }
+@@ -5466,6 +5475,10 @@ var AnthropicMessagesLanguageModel = class {
+                 }
+                 case "signature_delta": {
+                   if (blockType === "thinking") {
++                    const contentBlock = contentBlocks[value.index];
++                    if (contentBlock != null && contentBlock.type === "reasoning") {
++                      contentBlock.hasSignature = true;
++                    }
+                     controller.enqueue({
+                       type: "reasoning-delta",
+                       id: String(value.index),
+@@ -5639,7 +5652,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -198,7 +246,7 @@ diff --git a/dist/index.js b/dist/index.js
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -5747,6 +5751,7 @@
+@@ -5747,6 +5762,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -207,9 +255,10 @@ diff --git a/dist/index.js b/dist/index.js
            message: error.message,
            url,
 diff --git a/dist/index.mjs b/dist/index.mjs
+index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89d063827a 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -17,6 +17,7 @@
+@@ -17,6 +17,7 @@ var VERSION = true ? "3.0.125" : "0.0.0-test";
  // src/anthropic-messages-language-model.ts
  import {
    APICallError,
@@ -217,7 +266,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
    InvalidResponseDataError
  } from "@ai-sdk/provider";
  import {
-@@ -126,7 +127,7 @@
+@@ -126,7 +127,7 @@ var anthropicMessagesResponseSchema = lazySchema2(
            z2.object({
              type: z2.literal("thinking"),
              thinking: z2.string(),
@@ -226,7 +275,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
            }),
            z2.object({
              type: z2.literal("redacted_thinking"),
-@@ -367,8 +368,8 @@
+@@ -367,8 +368,8 @@ var anthropicMessagesResponseSchema = lazySchema2(
        stop_details: anthropicStopDetailsSchema.nullish(),
        input_transformations: z2.array(anthropicInputTransformationSchema).nullish(),
        usage: z2.looseObject({
@@ -237,7 +286,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
          output_tokens_details: z2.object({
            thinking_tokens: z2.number().nullish()
          }).nullish(),
-@@ -383,13 +384,13 @@
+@@ -383,13 +384,13 @@ var anthropicMessagesResponseSchema = lazySchema2(
                z2.literal("fallback_message")
              ]),
              model: z2.string().nullish(),
@@ -254,7 +303,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
        container: z2.object({
          expires_at: z2.string(),
          id: z2.string(),
-@@ -433,10 +434,10 @@
+@@ -433,10 +434,10 @@ var anthropicMessagesChunkSchema = lazySchema2(
            model: z2.string().nullish(),
            role: z2.string().nullish(),
            usage: z2.looseObject({
@@ -267,7 +316,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
            // Programmatic tool calling: content may be pre-populated for deferred tool calls
            content: z2.array(
              z2.discriminatedUnion("type", [
-@@ -792,7 +793,7 @@
+@@ -792,7 +793,7 @@ var anthropicMessagesChunkSchema = lazySchema2(
          }),
          usage: z2.looseObject({
            input_tokens: z2.number().nullish(),
@@ -276,7 +325,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
            output_tokens_details: z2.object({
              thinking_tokens: z2.number().nullish()
            }).nullish(),
-@@ -807,13 +808,13 @@
+@@ -807,13 +808,13 @@ var anthropicMessagesChunkSchema = lazySchema2(
                  z2.literal("fallback_message")
                ]),
                model: z2.string().nullish(),
@@ -293,7 +342,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
          input_transformations: z2.array(anthropicInputTransformationSchema).nullish(),
          context_management: z2.object({
            applied_edits: z2.array(
-@@ -2048,8 +2049,8 @@
+@@ -2048,8 +2049,8 @@ function convertAnthropicMessagesUsage({
      if (executorIterations.length > 0) {
        const totals = executorIterations.reduce(
          (acc, iter) => ({
@@ -304,7 +353,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
          }),
          { input: 0, output: 0 }
        );
-@@ -2065,14 +2066,14 @@
+@@ -2065,14 +2066,14 @@ function convertAnthropicMessagesUsage({
    }
    return {
      inputTokens: {
@@ -323,7 +372,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
        reasoning: reasoningTokens
      },
      raw: rawUsage != null ? rawUsage : usage
-@@ -3854,7 +3855,7 @@
+@@ -3854,7 +3855,7 @@ var AnthropicMessagesLanguageModel = class {
        warnings.push({
          type: "compatibility",
          feature: "maxOutputTokens",
@@ -332,7 +381,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
        });
      }
      if (rejectsSamplingParameters) {
-@@ -3996,12 +3997,12 @@
+@@ -3996,12 +3997,12 @@ var AnthropicMessagesLanguageModel = class {
      const thinkingDisplay = thinkingType === "adaptive" && thinking != null && "display" in thinking ? thinking.display : void 0;
      const thinkingBlockBinding = thinking != null && "blockBinding" in thinking ? thinking.blockBinding : void 0;
      const sendThinkingConfig = sendThinking || thinkingBlockBinding != null;
@@ -347,7 +396,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
        temperature,
        top_k: topK,
        top_p: topP,
-@@ -4177,7 +4178,9 @@
+@@ -4177,7 +4178,9 @@ var AnthropicMessagesLanguageModel = class {
            details: "topP is not supported when thinking is enabled"
          });
        }
@@ -358,7 +407,16 @@ diff --git a/dist/index.mjs b/dist/index.mjs
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
-@@ -4899,8 +4902,8 @@
+@@ -4418,7 +4421,7 @@ var AnthropicMessagesLanguageModel = class {
+             text: part.thinking,
+             providerMetadata: {
+               anthropic: {
+-                signature: part.signature
++                signature: part.signature ?? ""
+               }
+             }
+           });
+@@ -4899,8 +4902,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
      const usage = {
@@ -369,7 +427,43 @@ diff --git a/dist/index.mjs b/dist/index.mjs
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -5695,7 +5698,9 @@
+@@ -4966,7 +4969,7 @@ var AnthropicMessagesLanguageModel = class {
+                   return;
+                 }
+                 case "thinking": {
+-                  contentBlocks[value.index] = { type: "reasoning" };
++                  contentBlocks[value.index] = { type: "reasoning", hasSignature: false };
+                   controller.enqueue({
+                     type: "reasoning-start",
+                     id: String(value.index)
+@@ -5423,7 +5426,14 @@ var AnthropicMessagesLanguageModel = class {
+                   case "reasoning": {
+                     controller.enqueue({
+                       type: "reasoning-end",
+-                      id: String(value.index)
++                      id: String(value.index),
++                      ...contentBlock.hasSignature === false && {
++                        providerMetadata: {
++                          anthropic: {
++                            signature: ""
++                          }
++                        }
++                      }
+                     });
+                     break;
+                   }
+@@ -5522,6 +5532,10 @@ var AnthropicMessagesLanguageModel = class {
+                 }
+                 case "signature_delta": {
+                   if (blockType === "thinking") {
++                    const contentBlock = contentBlocks[value.index];
++                    if (contentBlock != null && contentBlock.type === "reasoning") {
++                      contentBlock.hasSignature = true;
++                    }
+                     controller.enqueue({
+                       type: "reasoning-delta",
+                       id: String(value.index),
+@@ -5695,7 +5709,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -380,7 +474,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -5803,6 +5808,7 @@
+@@ -5803,6 +5819,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -389,9 +483,10 @@ diff --git a/dist/index.mjs b/dist/index.mjs
            message: error.message,
            url,
 diff --git a/dist/internal/index.js b/dist/internal/index.js
+index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c75b64e57 100644
 --- a/dist/internal/index.js
 +++ b/dist/internal/index.js
-@@ -120,7 +120,7 @@
+@@ -120,7 +120,7 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
            import_v42.z.object({
              type: import_v42.z.literal("thinking"),
              thinking: import_v42.z.string(),
@@ -400,7 +495,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
            }),
            import_v42.z.object({
              type: import_v42.z.literal("redacted_thinking"),
-@@ -361,8 +361,8 @@
+@@ -361,8 +361,8 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
        stop_details: anthropicStopDetailsSchema.nullish(),
        input_transformations: import_v42.z.array(anthropicInputTransformationSchema).nullish(),
        usage: import_v42.z.looseObject({
@@ -411,7 +506,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
          output_tokens_details: import_v42.z.object({
            thinking_tokens: import_v42.z.number().nullish()
          }).nullish(),
-@@ -377,13 +377,13 @@
+@@ -377,13 +377,13 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
                import_v42.z.literal("fallback_message")
              ]),
              model: import_v42.z.string().nullish(),
@@ -428,7 +523,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
        container: import_v42.z.object({
          expires_at: import_v42.z.string(),
          id: import_v42.z.string(),
-@@ -427,10 +427,10 @@
+@@ -427,10 +427,10 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
            model: import_v42.z.string().nullish(),
            role: import_v42.z.string().nullish(),
            usage: import_v42.z.looseObject({
@@ -441,7 +536,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
            // Programmatic tool calling: content may be pre-populated for deferred tool calls
            content: import_v42.z.array(
              import_v42.z.discriminatedUnion("type", [
-@@ -786,7 +786,7 @@
+@@ -786,7 +786,7 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
          }),
          usage: import_v42.z.looseObject({
            input_tokens: import_v42.z.number().nullish(),
@@ -450,7 +545,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
            output_tokens_details: import_v42.z.object({
              thinking_tokens: import_v42.z.number().nullish()
            }).nullish(),
-@@ -801,13 +801,13 @@
+@@ -801,13 +801,13 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
                  import_v42.z.literal("fallback_message")
                ]),
                model: import_v42.z.string().nullish(),
@@ -467,7 +562,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
          input_transformations: import_v42.z.array(anthropicInputTransformationSchema).nullish(),
          context_management: import_v42.z.object({
            applied_edits: import_v42.z.array(
-@@ -1614,7 +1614,7 @@
+@@ -1614,7 +1614,7 @@ async function prepareTools({
          anthropicTools2.push({
            name: tool.name,
            description: tool.description,
@@ -476,7 +571,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
            cache_control: cacheControl,
            ...eagerInputStreaming ? { eager_input_streaming: true } : {},
            ...supportsStrictTools === true && tool.strict != null ? { strict: tool.strict } : {},
-@@ -2012,8 +2012,8 @@
+@@ -2012,8 +2012,8 @@ function convertAnthropicMessagesUsage({
      if (executorIterations.length > 0) {
        const totals = executorIterations.reduce(
          (acc, iter) => ({
@@ -487,7 +582,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
          }),
          { input: 0, output: 0 }
        );
-@@ -2029,14 +2029,14 @@
+@@ -2029,14 +2029,14 @@ function convertAnthropicMessagesUsage({
    }
    return {
      inputTokens: {
@@ -506,7 +601,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
        reasoning: reasoningTokens
      },
      raw: rawUsage != null ? rawUsage : usage
-@@ -3565,7 +3565,7 @@
+@@ -3565,7 +3565,7 @@ function sanitizeSchema(schema) {
          ])
        );
      }
@@ -515,7 +610,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
      if (schema.required != null) {
        result.required = schema.required;
      }
-@@ -3792,7 +3792,7 @@
+@@ -3792,7 +3792,7 @@ var AnthropicMessagesLanguageModel = class {
        warnings.push({
          type: "compatibility",
          feature: "maxOutputTokens",
@@ -524,7 +619,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
        });
      }
      if (rejectsSamplingParameters) {
-@@ -3934,12 +3934,12 @@
+@@ -3934,12 +3934,12 @@ var AnthropicMessagesLanguageModel = class {
      const thinkingDisplay = thinkingType === "adaptive" && thinking != null && "display" in thinking ? thinking.display : void 0;
      const thinkingBlockBinding = thinking != null && "blockBinding" in thinking ? thinking.blockBinding : void 0;
      const sendThinkingConfig = sendThinking || thinkingBlockBinding != null;
@@ -539,7 +634,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
        temperature,
        top_k: topK,
        top_p: topP,
-@@ -4115,7 +4115,9 @@
+@@ -4115,7 +4115,9 @@ var AnthropicMessagesLanguageModel = class {
            details: "topP is not supported when thinking is enabled"
          });
        }
@@ -550,7 +645,16 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
-@@ -4837,8 +4839,8 @@
+@@ -4356,7 +4358,7 @@ var AnthropicMessagesLanguageModel = class {
+             text: part.thinking,
+             providerMetadata: {
+               anthropic: {
+-                signature: part.signature
++                signature: part.signature ?? ""
+               }
+             }
+           });
+@@ -4837,8 +4839,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
      const usage = {
@@ -561,7 +665,43 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -5633,7 +5635,9 @@
+@@ -4904,7 +4906,7 @@ var AnthropicMessagesLanguageModel = class {
+                   return;
+                 }
+                 case "thinking": {
+-                  contentBlocks[value.index] = { type: "reasoning" };
++                  contentBlocks[value.index] = { type: "reasoning", hasSignature: false };
+                   controller.enqueue({
+                     type: "reasoning-start",
+                     id: String(value.index)
+@@ -5361,7 +5363,14 @@ var AnthropicMessagesLanguageModel = class {
+                   case "reasoning": {
+                     controller.enqueue({
+                       type: "reasoning-end",
+-                      id: String(value.index)
++                      id: String(value.index),
++                      ...contentBlock.hasSignature === false && {
++                        providerMetadata: {
++                          anthropic: {
++                            signature: ""
++                          }
++                        }
++                      }
+                     });
+                     break;
+                   }
+@@ -5460,6 +5469,10 @@ var AnthropicMessagesLanguageModel = class {
+                 }
+                 case "signature_delta": {
+                   if (blockType === "thinking") {
++                    const contentBlock = contentBlocks[value.index];
++                    if (contentBlock != null && contentBlock.type === "reasoning") {
++                      contentBlock.hasSignature = true;
++                    }
+                     controller.enqueue({
+                       type: "reasoning-delta",
+                       id: String(value.index),
+@@ -5633,7 +5646,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -572,7 +712,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -5741,6 +5745,7 @@
+@@ -5741,6 +5756,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -581,6 +721,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
            message: error.message,
            url,
 diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
+index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d50ab7e2c7 100644
 --- a/dist/internal/index.mjs
 +++ b/dist/internal/index.mjs
 @@ -1,6 +1,7 @@
@@ -591,7 +732,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
    InvalidResponseDataError
  } from "@ai-sdk/provider";
  import {
-@@ -110,7 +111,7 @@
+@@ -110,7 +111,7 @@ var anthropicMessagesResponseSchema = lazySchema2(
            z2.object({
              type: z2.literal("thinking"),
              thinking: z2.string(),
@@ -600,7 +741,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
            }),
            z2.object({
              type: z2.literal("redacted_thinking"),
-@@ -351,8 +352,8 @@
+@@ -351,8 +352,8 @@ var anthropicMessagesResponseSchema = lazySchema2(
        stop_details: anthropicStopDetailsSchema.nullish(),
        input_transformations: z2.array(anthropicInputTransformationSchema).nullish(),
        usage: z2.looseObject({
@@ -611,7 +752,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
          output_tokens_details: z2.object({
            thinking_tokens: z2.number().nullish()
          }).nullish(),
-@@ -367,13 +368,13 @@
+@@ -367,13 +368,13 @@ var anthropicMessagesResponseSchema = lazySchema2(
                z2.literal("fallback_message")
              ]),
              model: z2.string().nullish(),
@@ -628,7 +769,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
        container: z2.object({
          expires_at: z2.string(),
          id: z2.string(),
-@@ -417,10 +418,10 @@
+@@ -417,10 +418,10 @@ var anthropicMessagesChunkSchema = lazySchema2(
            model: z2.string().nullish(),
            role: z2.string().nullish(),
            usage: z2.looseObject({
@@ -641,7 +782,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
            // Programmatic tool calling: content may be pre-populated for deferred tool calls
            content: z2.array(
              z2.discriminatedUnion("type", [
-@@ -776,7 +777,7 @@
+@@ -776,7 +777,7 @@ var anthropicMessagesChunkSchema = lazySchema2(
          }),
          usage: z2.looseObject({
            input_tokens: z2.number().nullish(),
@@ -650,7 +791,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
            output_tokens_details: z2.object({
              thinking_tokens: z2.number().nullish()
            }).nullish(),
-@@ -791,13 +792,13 @@
+@@ -791,13 +792,13 @@ var anthropicMessagesChunkSchema = lazySchema2(
                  z2.literal("fallback_message")
                ]),
                model: z2.string().nullish(),
@@ -667,7 +808,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
          input_transformations: z2.array(anthropicInputTransformationSchema).nullish(),
          context_management: z2.object({
            applied_edits: z2.array(
-@@ -1634,7 +1635,7 @@
+@@ -1634,7 +1635,7 @@ async function prepareTools({
          anthropicTools2.push({
            name: tool.name,
            description: tool.description,
@@ -676,7 +817,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
            cache_control: cacheControl,
            ...eagerInputStreaming ? { eager_input_streaming: true } : {},
            ...supportsStrictTools === true && tool.strict != null ? { strict: tool.strict } : {},
-@@ -2032,8 +2033,8 @@
+@@ -2032,8 +2033,8 @@ function convertAnthropicMessagesUsage({
      if (executorIterations.length > 0) {
        const totals = executorIterations.reduce(
          (acc, iter) => ({
@@ -687,7 +828,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
          }),
          { input: 0, output: 0 }
        );
-@@ -2049,14 +2050,14 @@
+@@ -2049,14 +2050,14 @@ function convertAnthropicMessagesUsage({
    }
    return {
      inputTokens: {
@@ -706,7 +847,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
        reasoning: reasoningTokens
      },
      raw: rawUsage != null ? rawUsage : usage
-@@ -3611,7 +3612,7 @@
+@@ -3611,7 +3612,7 @@ function sanitizeSchema(schema) {
          ])
        );
      }
@@ -715,7 +856,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
      if (schema.required != null) {
        result.required = schema.required;
      }
-@@ -3838,7 +3839,7 @@
+@@ -3838,7 +3839,7 @@ var AnthropicMessagesLanguageModel = class {
        warnings.push({
          type: "compatibility",
          feature: "maxOutputTokens",
@@ -724,7 +865,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
        });
      }
      if (rejectsSamplingParameters) {
-@@ -3980,12 +3981,12 @@
+@@ -3980,12 +3981,12 @@ var AnthropicMessagesLanguageModel = class {
      const thinkingDisplay = thinkingType === "adaptive" && thinking != null && "display" in thinking ? thinking.display : void 0;
      const thinkingBlockBinding = thinking != null && "blockBinding" in thinking ? thinking.blockBinding : void 0;
      const sendThinkingConfig = sendThinking || thinkingBlockBinding != null;
@@ -739,7 +880,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
        temperature,
        top_k: topK,
        top_p: topP,
-@@ -4161,7 +4162,9 @@
+@@ -4161,7 +4162,9 @@ var AnthropicMessagesLanguageModel = class {
            details: "topP is not supported when thinking is enabled"
          });
        }
@@ -750,7 +891,16 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
-@@ -4883,8 +4886,8 @@
+@@ -4402,7 +4405,7 @@ var AnthropicMessagesLanguageModel = class {
+             text: part.thinking,
+             providerMetadata: {
+               anthropic: {
+-                signature: part.signature
++                signature: part.signature ?? ""
+               }
+             }
+           });
+@@ -4883,8 +4886,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
      const usage = {
@@ -761,7 +911,43 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -5679,7 +5682,9 @@
+@@ -4950,7 +4953,7 @@ var AnthropicMessagesLanguageModel = class {
+                   return;
+                 }
+                 case "thinking": {
+-                  contentBlocks[value.index] = { type: "reasoning" };
++                  contentBlocks[value.index] = { type: "reasoning", hasSignature: false };
+                   controller.enqueue({
+                     type: "reasoning-start",
+                     id: String(value.index)
+@@ -5407,7 +5410,14 @@ var AnthropicMessagesLanguageModel = class {
+                   case "reasoning": {
+                     controller.enqueue({
+                       type: "reasoning-end",
+-                      id: String(value.index)
++                      id: String(value.index),
++                      ...contentBlock.hasSignature === false && {
++                        providerMetadata: {
++                          anthropic: {
++                            signature: ""
++                          }
++                        }
++                      }
+                     });
+                     break;
+                   }
+@@ -5506,6 +5516,10 @@ var AnthropicMessagesLanguageModel = class {
+                 }
+                 case "signature_delta": {
+                   if (blockType === "thinking") {
++                    const contentBlock = contentBlocks[value.index];
++                    if (contentBlock != null && contentBlock.type === "reasoning") {
++                      contentBlock.hasSignature = true;
++                    }
+                     controller.enqueue({
+                       type: "reasoning-delta",
+                       id: String(value.index),
+@@ -5679,7 +5693,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -772,7 +958,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -5787,6 +5792,7 @@
+@@ -5787,6 +5803,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -781,27 +967,29 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
            message: error.message,
            url,
 diff --git a/src/anthropic-message-metadata.ts b/src/anthropic-message-metadata.ts
+index f2fdd8bda9cdd858da13724f30904bf18b93085b..3718a7f94fafffa4fd0c99ea4a6b5347e18ce52b 100644
 --- a/src/anthropic-message-metadata.ts
 +++ b/src/anthropic-message-metadata.ts
-@@ -28,12 +28,12 @@
+@@ -28,12 +28,12 @@ export type AnthropicUsageIteration = {
    /**
     * Number of input tokens consumed in this iteration.
     */
 -  inputTokens: number;
 +  inputTokens?: number | null;
-
+ 
    /**
     * Number of output tokens generated in this iteration.
     */
 -  outputTokens: number;
 +  outputTokens?: number | null;
-
+ 
    /**
     * Number of cache-creation input tokens consumed in this iteration.
 diff --git a/src/anthropic-messages-api.ts b/src/anthropic-messages-api.ts
+index 403bea7b95b0a635b8677cf1ff73712caf44c76c..52fb23963c3e71dc2f2aa33583a064ffbdffb8a0 100644
 --- a/src/anthropic-messages-api.ts
 +++ b/src/anthropic-messages-api.ts
-@@ -964,8 +964,8 @@
+@@ -964,8 +964,8 @@ export const anthropicMessagesResponseSchema = lazySchema(() =>
          .array(anthropicInputTransformationSchema)
          .nullish(),
        usage: z.looseObject({
@@ -812,7 +1000,7 @@ diff --git a/src/anthropic-messages-api.ts b/src/anthropic-messages-api.ts
          output_tokens_details: z
            .object({
              thinking_tokens: z.number().nullish(),
-@@ -983,14 +983,14 @@
+@@ -983,14 +983,14 @@ export const anthropicMessagesResponseSchema = lazySchema(() =>
                  z.literal('fallback_message'),
                ]),
                model: z.string().nullish(),
@@ -830,7 +1018,7 @@ diff --git a/src/anthropic-messages-api.ts b/src/anthropic-messages-api.ts
        container: z
          .object({
            expires_at: z.string(),
-@@ -1043,10 +1043,10 @@
+@@ -1043,10 +1043,10 @@ export const anthropicMessagesChunkSchema = lazySchema(() =>
            model: z.string().nullish(),
            role: z.string().nullish(),
            usage: z.looseObject({
@@ -843,7 +1031,7 @@ diff --git a/src/anthropic-messages-api.ts b/src/anthropic-messages-api.ts
            // Programmatic tool calling: content may be pre-populated for deferred tool calls
            content: z
              .array(
-@@ -1418,7 +1418,7 @@
+@@ -1418,7 +1418,7 @@ export const anthropicMessagesChunkSchema = lazySchema(() =>
          }),
          usage: z.looseObject({
            input_tokens: z.number().nullish(),
@@ -852,7 +1040,7 @@ diff --git a/src/anthropic-messages-api.ts b/src/anthropic-messages-api.ts
            output_tokens_details: z
              .object({
                thinking_tokens: z.number().nullish(),
-@@ -1436,14 +1436,14 @@
+@@ -1436,14 +1436,14 @@ export const anthropicMessagesChunkSchema = lazySchema(() =>
                    z.literal('fallback_message'),
                  ]),
                  model: z.string().nullish(),
@@ -871,6 +1059,7 @@ diff --git a/src/anthropic-messages-api.ts b/src/anthropic-messages-api.ts
            .array(anthropicInputTransformationSchema)
            .nullish(),
 diff --git a/src/anthropic-messages-language-model.ts b/src/anthropic-messages-language-model.ts
+index fd5d6c86e177baaaf9b7905b74ec0d306566e18f..1587050605e27c97112e79172af3b9586ef8381d 100644
 --- a/src/anthropic-messages-language-model.ts
 +++ b/src/anthropic-messages-language-model.ts
 @@ -1,5 +1,6 @@
@@ -880,7 +1069,16 @@ diff --git a/src/anthropic-messages-language-model.ts b/src/anthropic-messages-l
    InvalidResponseDataError,
    type JSONObject,
    type LanguageModelV3,
-@@ -1686,8 +1687,8 @@
+@@ -1136,7 +1137,7 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+             text: part.thinking,
+             providerMetadata: {
+               anthropic: {
+-                signature: part.signature,
++                signature: part.signature ?? '',
+               } satisfies AnthropicReasoningMetadata,
+             },
+           });
+@@ -1686,8 +1687,8 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
        raw: undefined,
      };
      const usage: AnthropicMessagesUsage = {
@@ -891,7 +1089,56 @@ diff --git a/src/anthropic-messages-language-model.ts b/src/anthropic-messages-l
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null,
-@@ -2749,7 +2750,9 @@
+@@ -1719,7 +1720,7 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+           };
+         }
+       | { type: 'text'; citations: Citation[] }
+-      | { type: 'reasoning' }
++      | { type: 'reasoning'; hasSignature?: boolean }
+     > = {};
+     const mcpToolCalls: Record<string, LanguageModelV3ToolCall> = {};
+     const serverToolCalls: Record<string, string> = {}; // tool_use_id -> provider tool name
+@@ -1821,7 +1822,10 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+                 }
+ 
+                 case 'thinking': {
+-                  contentBlocks[value.index] = { type: 'reasoning' };
++                  contentBlocks[value.index] = {
++                    type: 'reasoning',
++                    hasSignature: false,
++                  };
+                   controller.enqueue({
+                     type: 'reasoning-start',
+                     id: String(value.index),
+@@ -2373,6 +2377,13 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+                     controller.enqueue({
+                       type: 'reasoning-end',
+                       id: String(value.index),
++                      ...(contentBlock.hasSignature === false && {
++                        providerMetadata: {
++                          anthropic: {
++                            signature: '',
++                          } satisfies AnthropicReasoningMetadata,
++                        },
++                      }),
+                     });
+                     break;
+                   }
+@@ -2515,6 +2526,13 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+                 case 'signature_delta': {
+                   // signature are only supported on thinking blocks:
+                   if (blockType === 'thinking') {
++                    const contentBlock = contentBlocks[value.index];
++                    if (
++                      contentBlock != null &&
++                      contentBlock.type === 'reasoning'
++                    ) {
++                      contentBlock.hasSignature = true;
++                    }
+                     controller.enqueue({
+                       type: 'reasoning-delta',
+                       id: String(value.index),
+@@ -2749,7 +2767,9 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
                ) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -902,18 +1149,19 @@ diff --git a/src/anthropic-messages-language-model.ts b/src/anthropic-messages-l
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -2901,6 +2904,7 @@
+@@ -2901,6 +2921,7 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
        // We handle the case where the first chunk is an error here and transform
        // it into an APICallError.
        if (result.value?.type === 'error') {
 +        if (TypeValidationError.isInstance(result.value.error)) throw result.value.error;
          const error = result.value.error as { message: string; type: string };
-
+ 
          throw new APICallError({
 diff --git a/src/convert-anthropic-messages-usage.ts b/src/convert-anthropic-messages-usage.ts
+index 2fc3cb2beebb0a562edd3ec597b9a4796c2933b6..6bc4a5da22063932e7ad36cbe8ca66cb0d4cc400 100644
 --- a/src/convert-anthropic-messages-usage.ts
 +++ b/src/convert-anthropic-messages-usage.ts
-@@ -19,15 +19,15 @@
+@@ -19,15 +19,15 @@ import type { JSONObject, LanguageModelV3Usage } from '@ai-sdk/provider';
  export type AnthropicUsageIteration = {
    type: 'compaction' | 'message' | 'advisor_message' | 'fallback_message';
    model?: string | null;
@@ -924,7 +1172,7 @@ diff --git a/src/convert-anthropic-messages-usage.ts b/src/convert-anthropic-mes
    cache_creation_input_tokens?: number | null;
    cache_read_input_tokens?: number | null;
  };
-
+ 
  export type AnthropicMessagesUsage = {
 -  input_tokens: number;
 -  output_tokens: number;
@@ -933,7 +1181,7 @@ diff --git a/src/convert-anthropic-messages-usage.ts b/src/convert-anthropic-mes
    output_tokens_details?: {
      thinking_tokens?: number | null;
    } | null;
-@@ -66,8 +66,8 @@
+@@ -66,8 +66,8 @@ export function convertAnthropicMessagesUsage({
    // answer comes from the fallback model, so the executor `message` iteration
    // is the blocked primary attempt (zero output). The top-level totals already
    // reflect the fallback answer, so they are used directly.
@@ -941,12 +1189,12 @@ diff --git a/src/convert-anthropic-messages-usage.ts b/src/convert-anthropic-mes
 -  let outputTokens: number;
 +  let inputTokens: number | null | undefined;
 +  let outputTokens: number | null | undefined;
-
+ 
    const servedByFallback = usage.iterations?.some(
      iter => iter.type === 'fallback_message',
-@@ -79,10 +79,10 @@
+@@ -79,10 +79,10 @@ export function convertAnthropicMessagesUsage({
      );
-
+ 
      if (executorIterations.length > 0) {
 -      const totals = executorIterations.reduce(
 +      const totals = executorIterations.reduce<{ input: number | undefined; output: number | undefined }>(
@@ -958,8 +1206,8 @@ diff --git a/src/convert-anthropic-messages-usage.ts b/src/convert-anthropic-mes
          }),
          { input: 0, output: 0 },
        );
-@@ -99,15 +99,15 @@
-
+@@ -99,15 +99,15 @@ export function convertAnthropicMessagesUsage({
+ 
    return {
      inputTokens: {
 -      total: inputTokens + cacheCreationTokens + cacheReadTokens,

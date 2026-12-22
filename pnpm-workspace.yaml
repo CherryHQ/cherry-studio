@@ -188,6 +188,7 @@ patchedDependencies:
   # Drop task validators after terminal reads, pushed completion or abandoned waits.
   # Remove when the SDK handles those paths without releaseTaskOutputCheck.
   "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch
+  "@ai-sdk/deepseek@2.0.79": patches/@ai-sdk__deepseek@2.0.79.patch
 
 allowBuilds:
   "@google/genai": false

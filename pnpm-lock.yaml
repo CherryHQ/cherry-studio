@@ -232,10 +232,11 @@ packageExtensionsChecksum: sha256-i0RyTBirXMUv5Nuf2tMr/xpwyETiQET3DhLlE4ZPRfA=
 
 patchedDependencies:
   '@ai-sdk/amazon-bedrock@4.0.96': 7f2fa5c38067d9e6a9f575a279b30ca54ee5bfc4984d97ad2f13a7c2662d85ee
-  '@ai-sdk/anthropic': cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c
+  '@ai-sdk/anthropic': 34fa05fc7095b4ed8111a3460059880c02f6750d23c3e24a2d6b17e9a047ad4d
+  '@ai-sdk/deepseek@2.0.79': c6d19a23c34002df4e5775d8b2d62f0192b93c5d04a0d6b58f774c8f8e3b2558
   '@ai-sdk/google@3.0.146': fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501
   '@ai-sdk/mistral@3.0.30': 3710fecbbc04d615926d406e0c6beb4fc855a1491e8014d2ada2c1ee7f86a452
-  '@ai-sdk/open-responses@1.0.34': 65ba6f6ecfda3207c661980ab6f4fa4b7a7bc5ba163ff6048186db6947e2e8b9
+  '@ai-sdk/open-responses@1.0.34': 27d205acff17d4c0ccebdf194f45aa220f7c13e5d4426ca5f6b41adc393aa7a8
   '@ai-sdk/openai-compatible@2.0.72': 25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2
   '@ai-sdk/openai@3.0.149': 743ed11490a381beebbb8345bd60c2f6ad0d1c3549437402e3354026aaebe0f1
   '@aiden0z/pptx-renderer@1.2.2': cef8fdac29413f0b6e59df97fe5c874f536c1bc064d77aa88f7d5028f78a6329
@@ -443,7 +444,7 @@ importers:
         version: 4.0.96(patch_hash=7f2fa5c38067d9e6a9f575a279b30ca54ee5bfc4984d97ad2f13a7c2662d85ee)(zod@4.6.6)
       '@ai-sdk/anthropic':
         specifier: 3.0.125
-        version: 3.0.125(patch_hash=cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c)(zod@4.6.6)
+        version: 3.0.125(patch_hash=34fa05fc7095b4ed8111a3460059880c02f6750d23c3e24a2d6b17e9a047ad4d)(zod@4.6.6)
       '@ai-sdk/azure':
         specifier: ^3.0.116
         version: 3.0.116(zod@4.6.6)
@@ -479,7 +480,7 @@ importers:
         version: 3.0.30(patch_hash=3710fecbbc04d615926d406e0c6beb4fc855a1491e8014d2ada2c1ee7f86a452)(zod@4.6.6)
       '@ai-sdk/open-responses':
         specifier: 1.0.34
-        version: 1.0.34(patch_hash=65ba6f6ecfda3207c661980ab6f4fa4b7a7bc5ba163ff6048186db6947e2e8b9)(zod@4.6.6)
+        version: 1.0.34(patch_hash=27d205acff17d4c0ccebdf194f45aa220f7c13e5d4426ca5f6b41adc393aa7a8)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.149
         version: 3.0.149(patch_hash=743ed11490a381beebbb8345bd60c2f6ad0d1c3549437402e3354026aaebe0f1)(zod@4.6.6)
@@ -2530,7 +2531,7 @@ importers:
     dependencies:
       '@ai-sdk/anthropic':
         specifier: 3.0.125
-        version: 3.0.125(patch_hash=cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c)(zod@4.6.6)
+        version: 3.0.125(patch_hash=34fa05fc7095b4ed8111a3460059880c02f6750d23c3e24a2d6b17e9a047ad4d)(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 3.0.146
         version: 3.0.146(patch_hash=fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501)(zod@4.6.6)
@@ -2561,13 +2562,13 @@ importers:
     dependencies:
       '@ai-sdk/anthropic':
         specifier: 3.0.125
-        version: 3.0.125(patch_hash=cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c)(zod@4.6.6)
+        version: 3.0.125(patch_hash=34fa05fc7095b4ed8111a3460059880c02f6750d23c3e24a2d6b17e9a047ad4d)(zod@4.6.6)
       '@ai-sdk/azure':
         specifier: ^3.0.116
         version: 3.0.116(zod@4.6.6)
       '@ai-sdk/deepseek':
         specifier: 2.0.79
-        version: 2.0.79(zod@4.6.6)
+        version: 2.0.79(patch_hash=c6d19a23c34002df4e5775d8b2d62f0192b93c5d04a0d6b58f774c8f8e3b2558)(zod@4.6.6)
       '@ai-sdk/google':
         specifier: 3.0.146
         version: 3.0.146(patch_hash=fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501)(zod@4.6.6)
@@ -17531,7 +17532,7 @@ snapshots:
 
   '@ai-sdk/amazon-bedrock@4.0.96(patch_hash=7f2fa5c38067d9e6a9f575a279b30ca54ee5bfc4984d97ad2f13a7c2662d85ee)(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/anthropic': 3.0.125(patch_hash=cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c)(zod@4.6.6)
+      '@ai-sdk/anthropic': 3.0.125(patch_hash=34fa05fc7095b4ed8111a3460059880c02f6750d23c3e24a2d6b17e9a047ad4d)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
       '@smithy/eventstream-codec': 4.2.14
@@ -17539,7 +17540,7 @@ snapshots:
       aws4fetch: 1.0.20
       zod: 4.6.6
 
-  '@ai-sdk/anthropic@3.0.125(patch_hash=cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c)(zod@4.6.6)':
+  '@ai-sdk/anthropic@3.0.125(patch_hash=34fa05fc7095b4ed8111a3460059880c02f6750d23c3e24a2d6b17e9a047ad4d)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
@@ -17578,7 +17579,7 @@ snapshots:
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
       zod: 4.6.6
 
-  '@ai-sdk/deepseek@2.0.79(zod@4.6.6)':
+  '@ai-sdk/deepseek@2.0.79(patch_hash=c6d19a23c34002df4e5775d8b2d62f0192b93c5d04a0d6b58f774c8f8e3b2558)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
@@ -17599,7 +17600,7 @@ snapshots:
 
   '@ai-sdk/google-vertex@4.0.188(supports-color@8.1.1)(zod@4.6.6)':
     dependencies:
-      '@ai-sdk/anthropic': 3.0.125(patch_hash=cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c)(zod@4.6.6)
+      '@ai-sdk/anthropic': 3.0.125(patch_hash=34fa05fc7095b4ed8111a3460059880c02f6750d23c3e24a2d6b17e9a047ad4d)(zod@4.6.6)
       '@ai-sdk/google': 3.0.146(patch_hash=fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501)(zod@4.6.6)
       '@ai-sdk/openai-compatible': 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
@@ -17634,7 +17635,7 @@ snapshots:
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
       zod: 4.6.6
 
-  '@ai-sdk/open-responses@1.0.34(patch_hash=65ba6f6ecfda3207c661980ab6f4fa4b7a7bc5ba163ff6048186db6947e2e8b9)(zod@4.6.6)':
+  '@ai-sdk/open-responses@1.0.34(patch_hash=27d205acff17d4c0ccebdf194f45aa220f7c13e5d4426ca5f6b41adc393aa7a8)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
