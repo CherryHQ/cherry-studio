@@ -2496,4 +2496,133 @@ describe('McpTaskService', () => {
     expect(metaAfterRestartStaleA.questionDigest).toBe(digestB)
     expect(metaAfterRestartStaleA.pendingInputRequests).toEqual(promptB)
   })
+
+  it('persists lastRemoteUpdatedAtMs across restarts so stale working snapshots cannot cause duplicate wakeups', async () => {
+    let remoteTaskId = ''
+    const h = createHarness((server, tasks) => {
+      server.registerTool('restart_stale_working_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = await tasks.createTask(ctx, { pollIntervalMs: 60_000, ttlMs: 60_000 })
+        remoteTaskId = handle.taskId
+        return result
+      })
+    })
+    await h.start()
+    h.requestInteraction.mockRejectedValue(new Error('dismissed'))
+
+    const detached = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'restart_stale_working_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: {
+        agentId: 'agent-1',
+        sessionId: 'sess-restart-working',
+        topicId: 't-restart-working',
+        windowId: 'win-1'
+      }
+    })
+    const { mcpTask } = JSON.parse((detached.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+
+    const promptB = {
+      stepB: {
+        method: 'elicitation/create',
+        params: { mode: 'form', message: 'Restart Prompt B?', requestedSchema: { type: 'object', properties: {} } }
+      }
+    }
+    const baseMs = Math.floor(Date.now() / 1_000) * 1_000
+    const createdAt = new Date(baseMs).toISOString()
+    const promptUpdatedAt = new Date(baseMs + 2_000).toISOString()
+    const staleWorkingUpdatedAt = new Date(baseMs + 2_000).toISOString()
+    const newerWorkingUpdatedAt = new Date(baseMs + 4_000).toISOString()
+
+    h.fireTaskUpdated({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt,
+      lastUpdatedAt: promptUpdatedAt,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Prompt B',
+      inputRequests: promptB
+    })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 2_000 })
+
+    const rowB = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const metaB = extractMcpTaskJobMetadata(rowB)
+    expect(metaB.lastRemoteUpdatedAtMs).toBe(baseMs + 2_000)
+
+    // Restart clears in-memory taskUpdateState; persisted lastRemoteUpdatedAtMs must still guard stale working polls.
+    await h.service._doStop()
+    BaseService.resetInstances()
+    const restarted = new McpTaskService()
+    onTestFinished(async () => {
+      await restarted._doStop()
+    })
+    await restarted._doInit()
+    await restarted._doAllReady()
+
+    // Equal timestamp working snapshot must be ignored.
+    h.getTaskSpy.mockResolvedValueOnce({
+      taskId: remoteTaskId,
+      status: 'working',
+      createdAt,
+      lastUpdatedAt: staleWorkingUpdatedAt,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Stale working equal ts'
+    })
+    await restarted.getTask(mcpTask.taskId, { refresh: true })
+
+    // Missing timestamp working snapshot must also be ignored.
+    h.getTaskSpy.mockResolvedValueOnce({
+      taskId: remoteTaskId,
+      status: 'working',
+      createdAt,
+      lastUpdatedAt: '',
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Stale working missing ts'
+    })
+    await restarted.getTask(mcpTask.taskId, { refresh: true })
+
+    // Re-delivering the same prompt must not cause a duplicate wakeup.
+    h.getTaskSpy.mockResolvedValueOnce({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt,
+      lastUpdatedAt: promptUpdatedAt,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Prompt B',
+      inputRequests: promptB
+    })
+    await restarted.getTask(mcpTask.taskId, { refresh: true })
+    restarted.flushPendingWakeups()
+
+    const rowAfterStale = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const metaAfterStale = extractMcpTaskJobMetadata(rowAfterStale)
+    expect(h.deliveries).toHaveLength(1)
+    expect(metaAfterStale.taskStatus).toBe('input_required')
+    expect(metaAfterStale.pendingInputRequests).toEqual(promptB)
+    expect(metaAfterStale.lastRemoteUpdatedAtMs).toBe(baseMs + 2_000)
+
+    // Strictly newer working snapshot must advance state, clear prompt fields, and persist the new timestamp.
+    h.getTaskSpy.mockResolvedValueOnce({
+      taskId: remoteTaskId,
+      status: 'working',
+      createdAt,
+      lastUpdatedAt: newerWorkingUpdatedAt,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Resumed working'
+    })
+    await restarted.getTask(mcpTask.taskId, { refresh: true })
+
+    const rowAfterNewer = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const metaAfterNewer = extractMcpTaskJobMetadata(rowAfterNewer)
+    expect(metaAfterNewer.taskStatus).toBe('working')
+    expect(metaAfterNewer.pendingInputRequests).toBeNull()
+    expect(metaAfterNewer.fulfilledInputKeys).toBeNull()
+    expect(metaAfterNewer.lastRemoteUpdatedAtMs).toBe(baseMs + 4_000)
+  })
 })

@@ -102,6 +102,14 @@ interface FastPathWaiter {
   onNeedsInteraction: () => void
 }
 
+function mergeRemoteUpdatedAtMs(prev: number | null | undefined, next: number | undefined): number | null {
+  const validPrev = typeof prev === 'number' && Number.isFinite(prev) ? prev : null
+  const validNext = typeof next === 'number' && Number.isFinite(next) ? next : null
+  if (validPrev === null) return validNext
+  if (validNext === null) return validPrev
+  return Math.max(validPrev, validNext)
+}
+
 /**
  * Coordinates durable MCP background tasks (`io.modelcontextprotocol/tasks`, SEP-2663)
  * backed by `job` rows (`type = 'mcp.task'`) and `CacheService` live progress:
@@ -124,6 +132,18 @@ export class McpTaskService extends BaseService {
 
   private getTaskUpdateGeneration(taskId: string): number {
     return this.taskUpdateState.get(taskId)?.generation ?? 0
+  }
+
+  private resolvePrevRemoteUpdatedAtMs(
+    taskId: string,
+    row: Pick<McpTaskRecord, 'lastRemoteUpdatedAtMs'>
+  ): number | undefined {
+    return (
+      mergeRemoteUpdatedAtMs(
+        this.taskUpdateState.get(taskId)?.lastRemoteUpdatedAtMs,
+        row.lastRemoteUpdatedAtMs ?? undefined
+      ) ?? undefined
+    )
   }
 
   private recordTaskUpdateApplied(taskId: string, remoteUpdatedAtMs?: number): void {
@@ -757,7 +777,8 @@ export class McpTaskService extends BaseService {
         cancelRequestedAt: null,
         pendingWakeStatus: null,
         wakeSentAt: null,
-        lastWokeStatus: null
+        lastWokeStatus: null,
+        lastRemoteUpdatedAtMs: null
       }
 
       const created = jobService.createTx(tx, {
@@ -1023,7 +1044,7 @@ export class McpTaskService extends BaseService {
       ) {
         return
       }
-      const prevRemoteUpdatedAtMs = this.taskUpdateState.get(taskId)?.lastRemoteUpdatedAtMs
+      const prevRemoteUpdatedAtMs = this.resolvePrevRemoteUpdatedAtMs(taskId, current)
       if (
         Number.isFinite(remoteUpdatedAtMs) &&
         prevRemoteUpdatedAtMs !== undefined &&
@@ -1042,7 +1063,7 @@ export class McpTaskService extends BaseService {
           : current.expiresAt
 
     if (detailed.status === 'working') {
-      const prevRemoteUpdatedAtMs = this.taskUpdateState.get(taskId)?.lastRemoteUpdatedAtMs
+      const prevRemoteUpdatedAtMs = this.resolvePrevRemoteUpdatedAtMs(taskId, current)
       // Keep outstanding/fulfilled prompt identity until a strictly newer working snapshot confirms advancement.
       if (
         prevRemoteUpdatedAtMs !== undefined &&
@@ -1099,6 +1120,7 @@ export class McpTaskService extends BaseService {
           pendingInputRequests: null,
           fulfilledInputKeys: null,
           questionDigest: null,
+          lastRemoteUpdatedAtMs: mergeRemoteUpdatedAtMs(meta.lastRemoteUpdatedAtMs, remoteUpdatedAtMs),
           ...(meta.pendingWakeStatus === 'input_required' ? { pendingWakeStatus: null } : {}),
           ...(meta.lastWokeStatus === 'input_required' ? { lastWokeStatus: null } : {})
         }
@@ -1216,6 +1238,7 @@ export class McpTaskService extends BaseService {
       detailed.ttlMs === null ? null : typeof detailed.ttlMs === 'number' ? (nextExpiresAt ?? null) : row.expiresAt
     const resolvedPollIntervalMs = detailed.pollIntervalMs ?? row.pollIntervalMs
     const resolvedStatusMessage = detailed.statusMessage ?? row.statusMessage
+    const nextRemoteUpdatedAtMs = mergeRemoteUpdatedAtMs(row.lastRemoteUpdatedAtMs, remoteUpdatedAtMs)
 
     if (pendingEntries.length === 0) {
       // A stale snapshot whose inputs are already fulfilled must not overwrite a newer pending prompt.
@@ -1230,7 +1253,8 @@ export class McpTaskService extends BaseService {
       const hasMetaChange =
         resolvedExpiresAt !== row.expiresAt ||
         resolvedPollIntervalMs !== row.pollIntervalMs ||
-        resolvedStatusMessage !== row.statusMessage
+        resolvedStatusMessage !== row.statusMessage ||
+        nextRemoteUpdatedAtMs !== row.lastRemoteUpdatedAtMs
       if (hasMetaChange) {
         const updatedMetaOnly = application.get('DbService').withWriteTx((tx) => {
           const snap = jobService.getByIdTx(tx, row.id)
@@ -1241,6 +1265,7 @@ export class McpTaskService extends BaseService {
             ...meta,
             statusMessage: detailed.statusMessage ?? current.statusMessage,
             pollIntervalMs: detailed.pollIntervalMs ?? meta.pollIntervalMs,
+            lastRemoteUpdatedAtMs: mergeRemoteUpdatedAtMs(meta.lastRemoteUpdatedAtMs, remoteUpdatedAtMs),
             ...(detailed.ttlMs === null
               ? { expiresAt: null }
               : detailed.ttlMs !== undefined
@@ -1277,6 +1302,7 @@ export class McpTaskService extends BaseService {
       resolvedExpiresAt !== row.expiresAt ||
       resolvedPollIntervalMs !== row.pollIntervalMs ||
       resolvedStatusMessage !== row.statusMessage ||
+      nextRemoteUpdatedAtMs !== row.lastRemoteUpdatedAtMs ||
       (!hasInteractiveInput && row.pendingWakeStatus === 'input_required')
 
     let updated: McpTaskRecord | null = row
@@ -1307,6 +1333,7 @@ export class McpTaskService extends BaseService {
           taskStatus: 'input_required',
           statusMessage: detailed.statusMessage ?? current.statusMessage,
           pollIntervalMs: detailed.pollIntervalMs ?? meta.pollIntervalMs,
+          lastRemoteUpdatedAtMs: mergeRemoteUpdatedAtMs(meta.lastRemoteUpdatedAtMs, remoteUpdatedAtMs),
           ...(detailed.ttlMs === null
             ? { expiresAt: null }
             : detailed.ttlMs !== undefined

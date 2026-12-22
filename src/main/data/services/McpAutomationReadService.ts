@@ -53,6 +53,7 @@ export interface McpTaskJobMetadata extends Record<string, unknown> {
   pendingWakeStatus: string | null
   wakeSentAt: number | null
   lastWokeStatus: string | null
+  lastRemoteUpdatedAtMs?: number | null
 }
 
 export interface McpTaskRecord {
@@ -81,6 +82,7 @@ export interface McpTaskRecord {
   pendingWakeStatus: string | null
   wakeSentAt: number | null
   lastWokeStatus: string | null
+  lastRemoteUpdatedAtMs: number | null
   createdAt: number
   updatedAt: number
 }
@@ -204,7 +206,11 @@ export function extractMcpTaskJobMetadata(job: Pick<JobSnapshot | JobRow, 'metad
     cancelRequestedAt: typeof raw.cancelRequestedAt === 'number' ? raw.cancelRequestedAt : null,
     pendingWakeStatus: typeof raw.pendingWakeStatus === 'string' ? raw.pendingWakeStatus : null,
     wakeSentAt: typeof raw.wakeSentAt === 'number' ? raw.wakeSentAt : null,
-    lastWokeStatus: typeof raw.lastWokeStatus === 'string' ? raw.lastWokeStatus : null
+    lastWokeStatus: typeof raw.lastWokeStatus === 'string' ? raw.lastWokeStatus : null,
+    lastRemoteUpdatedAtMs:
+      typeof raw.lastRemoteUpdatedAtMs === 'number' && Number.isFinite(raw.lastRemoteUpdatedAtMs)
+        ? raw.lastRemoteUpdatedAtMs
+        : null
   }
 }
 
@@ -269,6 +275,7 @@ export function jobToMcpTaskRecord(
     pendingWakeStatus: meta.pendingWakeStatus,
     wakeSentAt: meta.wakeSentAt,
     lastWokeStatus: meta.lastWokeStatus,
+    lastRemoteUpdatedAtMs: meta.lastRemoteUpdatedAtMs ?? null,
     createdAt: toTimestampMs(job.createdAt),
     updatedAt: toTimestampMs(job.updatedAt)
   }
