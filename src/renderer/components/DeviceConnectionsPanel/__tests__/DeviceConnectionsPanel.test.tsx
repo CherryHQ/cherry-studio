@@ -233,6 +233,17 @@ describe('DeviceConnectionsPanel', () => {
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_mode')).toBe('official')
   })
 
+  it('lets long connection method labels wrap within the space reserved for the selected checkmark', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'custom')
+    render(<DeviceConnectionsPanel />)
+
+    await user.click(await screen.findByRole('combobox', { name: enUS['deviceConnections.relay.method'] }))
+
+    // A single unbroken label otherwise stays wider than the space left by the indicator padding.
+    expect(screen.getByRole('listbox')).toHaveClass('wrap-anywhere')
+  })
+
   it('keeps the active Relay when the menu is dismissed and stops it when choosing an unconfigured service', async () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'official')

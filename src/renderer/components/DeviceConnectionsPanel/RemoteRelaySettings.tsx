@@ -129,7 +129,7 @@ export function RemoteRelaySettings({
         </SelectValue>
       </SelectTrigger>
       {/* Item alignment lets the menu open over the trigger when the window is short. */}
-      <SelectContent className="max-w-[calc(100vw-20px)]" position="item-aligned">
+      <SelectContent className="max-w-[calc(100vw-20px)] wrap-anywhere" position="item-aligned">
         <SelectItem value="official">{t('deviceConnections.relay.title')}</SelectItem>
         <SelectItem value="custom">{t('deviceConnections.relay.customize')}</SelectItem>
       </SelectContent>
