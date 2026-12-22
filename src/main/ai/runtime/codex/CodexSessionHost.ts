@@ -238,7 +238,10 @@ export class CodexSessionHost extends LocalConnection {
             const toolName = resolveCodexApprovalToolName(title, input, this.codexTools.get(itemId)?.name)
             const canonicalTool = buildCodexCanonicalTool(itemId, toolName, input)
             const decision = await this.approve(itemId, title, input, approvalSignal, {
-              approval: { options },
+              approval: {
+                options,
+                ...((title === 'Codex: Command' || title === 'Codex: File change') && { denialDelivery: 'steer' })
+              },
               ...(canonicalTool && { canonicalTool })
             })
             const optionId = decision.updatedInput?.localPermissionOption

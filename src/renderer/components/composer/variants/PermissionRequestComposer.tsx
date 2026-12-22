@@ -689,11 +689,21 @@ export default function PermissionRequestComposer({
   const primaryRejectOption =
     temporaryRejects?.find((option) => option.label === 'deny') ??
     temporaryRejects?.find((option) => option.decision === 'decline') ??
-    temporaryRejects?.find((option) => option.label === 'cancel')
-  const acceptsReason = !localOptions || (request.toolCall.approvalPrompt?.acceptsDenialReason && !!primaryRejectOption)
+    temporaryRejects?.find((option) => option.decision === 'cancel' || option.label === 'cancel')
+  const prompt = request.toolCall.approvalPrompt
+  const denialDelivery =
+    prompt?.denialDelivery && primaryRejectOption
+      ? primaryRejectOption.decision === 'cancel'
+        ? 'followUp'
+        : prompt.denialDelivery
+      : undefined
+  const acceptsReason = !localOptions || denialDelivery || (prompt?.acceptsDenialReason && !!primaryRejectOption)
   const resolvedLocalOptions = localOptions?.map((option) => ({
     option,
-    buttonLabel: resolveLocalPermissionLabel(option, t)
+    buttonLabel:
+      option.label === 'cancel' && temporaryRejects?.length === 1 && option === primaryRejectOption
+        ? t('agent.toolPermission.button.deny')
+        : resolveLocalPermissionLabel(option, t)
   }))
   const isStackedLocalLayout = Boolean(
     resolvedLocalOptions &&
@@ -756,11 +766,12 @@ export default function PermissionRequestComposer({
         match: request.match,
         approved: false,
         ...(primaryRejectOption && { updatedInput: { localPermissionOption: primaryRejectOption.optionId } }),
+        ...(reason && denialDelivery && { denialDelivery }),
         reason
       },
       'deny'
     )
-  }, [isSubmitting, primaryRejectOption, rejectionReason, request.match, respond])
+  }, [denialDelivery, isSubmitting, primaryRejectOption, rejectionReason, request.match, respond])
 
   const submitDefault = () => {
     if (hasRejectionReason) return void deny()

@@ -107,10 +107,26 @@ matching task name and background status, with a link to the task in Agent sessi
 Shell commands are shown in full in a scrollable, copyable preview. Write approvals
 include the proposed contents even when the completed tool row has no reliable diff.
 Questions and approvals appear above the composer. The normal draft stays mounted
-and its tools are disabled until the decision is complete. Provider-defined choices
-keep their option IDs. An adapter can also declare `acceptsDenialReason` when it
+and its tools are disabled until the decision is complete. When no text input is
+available, the card contains its own actions and hides the composer toolbar.
+Collapsing the details leaves those actions available.
+Provider-defined choices keep their option IDs. An adapter can also declare `acceptsDenialReason` when it
 can send feedback with a temporary denial. Local Claude Code returns that text in
-the `canUseTool` denial message. Requests limited to option IDs omit the editor.
+the `canUseTool` denial message. Requests limited to option IDs omit the editor unless
+the adapter declares `denialDelivery`.
+
+Antigravity (AGY) offers feedback on primary interactive sessions that support
+additional prompts and provide a one-time rejection. The desktop waits for the
+original turn to finish before sending feedback in the same session. AGY can
+reject a new prompt while processing a permission response. Older sessions
+without this capability keep the button-only layout.
+
+For Codex commands and file changes, the desktop sends typed feedback as a user
+message after the denial is accepted. A native `decline` steers the current turn.
+When only `cancel` is offered as a temporary refusal, the button reads Deny and
+the next message waits for the original turn to end. If both options are available,
+Cancel remains separate and interrupts without sending feedback. A failed send
+or an unconfirmed cancellation returns the instruction to the draft.
 
 Enter in the editor submits a non-empty denial reason. When keyboard shortcuts
 are available, Enter approves an empty field and Escape denies the request.

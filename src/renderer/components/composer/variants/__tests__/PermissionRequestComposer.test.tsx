@@ -1146,6 +1146,63 @@ describe('PermissionRequestComposer', () => {
     )
   })
 
+  it.each(['decline', 'cancel'] as const)(
+    'labels a lone local Cancel as Deny and preserves its %s option',
+    async (decision) => {
+      const request = makeRequest({
+        approvalOptions: [
+          { optionId: 'yes-once', name: 'Yes, allow once', decision: 'accept', label: 'allow_once' },
+          { optionId: 'rej-cancel', name: 'Cancel', decision, label: 'cancel' }
+        ]
+      })
+      const onRespond = vi.fn()
+      render(<PermissionRequestComposer request={request} onRespond={onRespond} />)
+      expect(screen.queryByRole('textbox')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: /^Deny/ }))
+      await waitFor(() =>
+        expect(onRespond).toHaveBeenCalledExactlyOnceWith({
+          match: request.match,
+          approved: false,
+          updatedInput: { localPermissionOption: 'rej-cancel' },
+          reason: undefined
+        })
+      )
+    }
+  )
+
+  it.each([
+    ['decline', 'steer', 'steer'],
+    ['cancel', 'steer', 'followUp'],
+    ['decline', 'followUp', 'followUp']
+  ] as const)('routes a typed %s with %s delivery as one user instruction', async (decision, delivery, expected) => {
+    const request = makeRequest()
+    const options = [
+      { optionId: 'ok', name: 'Allow', decision: 'accept' as const },
+      {
+        optionId: 'no',
+        name: 'Reject',
+        decision,
+        label: decision === 'cancel' ? ('cancel' as const) : ('deny' as const)
+      }
+    ]
+    const toolCall = { ...request.toolCall, approvalPrompt: { options, denialDelivery: delivery } }
+    const onRespond = vi.fn()
+    render(<PermissionRequestComposer request={{ ...request, toolCall }} onRespond={onRespond} />)
+    const reason = screen.getByRole('textbox')
+    expect(screen.getByRole('button', { name: /^Deny/ })).toBeVisible()
+    fireEvent.change(reason, { target: { value: '  Only inspect  ' } })
+    fireEvent.keyDown(reason, { key: 'Enter' })
+    await waitFor(() =>
+      expect(onRespond).toHaveBeenCalledExactlyOnceWith({
+        match: request.match,
+        approved: false,
+        reason: 'Only inspect',
+        denialDelivery: expected,
+        updatedInput: { localPermissionOption: 'no' }
+      })
+    )
+  })
+
   it('orders compact local permission options from deny to allow (matching built-in agents)', () => {
     const request = makeRequest({
       approvalOptions: [
@@ -1435,6 +1492,9 @@ describe('PermissionRequestComposer', () => {
 
       render(<PermissionRequestComposer request={request} onRespond={vi.fn()} />)
       const actions = screen.getByTestId('permission-actions')
+      act(() => {
+        observerCallback?.([], {} as ResizeObserver)
+      })
       expect(actions).toHaveAttribute('data-layout', 'inline')
 
       observedWidth = 260
