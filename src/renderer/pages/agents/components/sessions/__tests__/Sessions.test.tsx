@@ -1200,10 +1200,10 @@ describe('Sessions', () => {
     const hoverCard = activity.closest('[data-slot="hover-card-content"]')!
 
     expect(hoverCard).toHaveTextContent('A task name long enough that the truncated row can never show it in full')
-    expect(hoverCard).toHaveTextContent('Last activity: 2026-03-05 06:30')
+    expect(hoverCard).toHaveTextContent('Last activity: 3/5/2026, 6:30 AM')
     // Last activity, not creation or last update.
-    expect(hoverCard).not.toHaveTextContent('2026-01-02')
-    expect(hoverCard).not.toHaveTextContent('2026-01-03')
+    expect(hoverCard).not.toHaveTextContent('1/2/2026')
+    expect(hoverCard).not.toHaveTextContent('1/3/2026')
     expect(hoverCard).toHaveTextContent('Embedded Project A')
 
     await user.click(hoverCard)
@@ -2237,6 +2237,7 @@ describe('Sessions', () => {
   it('keeps rows stable through same-day refreshes and regroups them after midnight', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(new Date(2026, 0, 7, 23, 58))
+    preferenceMocks.values.set('agent.session.show', { time: true })
     preferenceMocks.values.set('agent.session.display_mode', 'time')
     setupSessions({
       sessions: [
@@ -2250,6 +2251,8 @@ describe('Sessions', () => {
     })
     render(<SessionsForTest />)
     expect(screen.getByText('Today')).toBeInTheDocument()
+    expect(screen.getByText('12:00 PM')).toBeInTheDocument()
+    expect(screen.getByText('12/1/2025, 12:00 AM')).toBeInTheDocument()
     const rowRenders = topicStreamStatusMocks.useTopicStreamStatus.mock.calls.length
 
     await act(async () => {
@@ -2262,6 +2265,7 @@ describe('Sessions', () => {
       vi.advanceTimersByTime(120_000)
     })
     expect(screen.queryByText('Today')).not.toBeInTheDocument()
+    expect(screen.getByText('1/7, 12:00 PM')).toBeInTheDocument()
     expect(screen.getByText('Yesterday')).toBeInTheDocument()
   })
 
@@ -5794,6 +5798,7 @@ describe('Sessions', () => {
         createSession({
           id: 'session-meta',
           name: 'Meta session',
+          lastActivityAt: new Date(2020, 0, 1, 14, 35).toISOString(),
           agentId: 'agent-a',
           workspaceId: 'ws-a',
           workspace: makeWorkspace('/work/alpha', { id: 'ws-a', name: 'Alpha Repo', type: 'user' }),
@@ -5813,7 +5818,7 @@ describe('Sessions', () => {
     const timeView = render(<SessionsForTest />)
     expect(screen.getByTestId('agent-session-agent-icon')).toBeInTheDocument()
     expect(screen.getByTestId('agent-session-meta-project')).toHaveTextContent('Alpha Repo')
-    expect(screen.queryByTestId('agent-session-meta-time')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-time')).toHaveTextContent('1/1/2020, 2:35 PM')
     expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
     timeView.unmount()
 

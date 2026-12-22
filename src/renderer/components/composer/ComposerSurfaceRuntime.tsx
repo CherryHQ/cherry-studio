@@ -270,6 +270,7 @@ export interface ComposerSurfaceEditingState {
   description?: string
   sendLabel?: string
   cancelDisabled?: boolean
+  saveDisabled?: boolean
   messageId: string
   highlightKey?: number
   onCancel: () => void
@@ -2358,12 +2359,12 @@ export default function ComposerSurfaceRuntime({
   const onSaveEditing = editingState?.onSave
   const saveEditingDraft = useCallback(() => {
     if (!editor || !onSaveEditing) return
-    if (sendDisabled) {
+    if (editingState?.saveDisabled ?? sendDisabled) {
       showBlockedSendReason()
       return
     }
     void onSaveEditing(serializeComposerDocument(editor))
-  }, [editor, onSaveEditing, sendDisabled, showBlockedSendReason])
+  }, [editor, onSaveEditing, editingState?.saveDisabled, sendDisabled, showBlockedSendReason])
 
   const handleExpandControlClick = useCallback(() => {
     if (hasCustomHeight) {
@@ -2649,7 +2650,7 @@ export default function ComposerSurfaceRuntime({
           data-ui="part:composer-input"
           data-composer-editor-frame=""
           className={cn(
-            'group/composer-editor relative flex min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
+            'relative flex min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
             editingState && 'mt-2'
           )}
           onTransitionEnd={handleTransitionEnd}

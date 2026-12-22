@@ -1712,14 +1712,12 @@ const Sessions = ({
         const customGroup = sessionGroupById.get(customGroupId)
         if (!customGroup) return null
         return (
-          <Tooltip title={t('common.more')} delay={500}>
-            <CustomGroupHeaderMoreMenu
-              group={{ id: customGroup.id, name: customGroup.name }}
-              onDelete={handleDeleteSessionGroup}
-              onRename={setRenamingSessionGroup}
-              t={t}
-            />
-          </Tooltip>
+          <CustomGroupHeaderMoreMenu
+            group={{ id: customGroup.id, name: customGroup.name }}
+            onDelete={handleDeleteSessionGroup}
+            onRename={setRenamingSessionGroup}
+            t={t}
+          />
         )
       }
 
@@ -1752,49 +1750,43 @@ const Sessions = ({
       return (
         <>
           {canManageAgentGroup && agentGroupId && (
-            <Tooltip title={t('common.more')} delay={500}>
-              <AgentGroupMoreMenu
-                agentId={agentGroupId}
-                isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
-                assistantIconType={assistantIconType}
-                deleteAgentDisabled={deletingAgentId !== null}
-                deleteSessionsOnly={isProtectedBuiltinAgentRole(
-                  agentById.get(agentGroupId)?.configuration?.builtin_role
-                )}
-                pinDisabled={isAgentPinActionDisabled}
-                pinned={agentPinnedIdSet.has(agentGroupId)}
-                onArchiveSessions={handleArchiveSessions}
-                onDeleteAgent={handleDeleteAgent}
-                onPermanentDeleteAgent={
-                  isAgentGroupPermanentDeleteEligible(agentGroupId) ? handlePermanentDeleteAgent : undefined
-                }
-                permanentDeleteShortcut={permanentDeleteShortcut}
-                onEdit={openAgentEditor}
-                onSetAgentIconType={setAssistantIconType}
-                onTogglePin={handleToggleAgentPin}
-                onToggleSidebar={handleToggleAgentSidebar}
-                sidebarPinned={sidebarAgentFavoriteIdSet.has(agentGroupId)}
-              />
-            </Tooltip>
+            <AgentGroupMoreMenu
+              agentId={agentGroupId}
+              isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
+              assistantIconType={assistantIconType}
+              deleteAgentDisabled={deletingAgentId !== null}
+              deleteSessionsOnly={isProtectedBuiltinAgentRole(agentById.get(agentGroupId)?.configuration?.builtin_role)}
+              pinDisabled={isAgentPinActionDisabled}
+              pinned={agentPinnedIdSet.has(agentGroupId)}
+              onArchiveSessions={handleArchiveSessions}
+              onDeleteAgent={handleDeleteAgent}
+              onPermanentDeleteAgent={
+                isAgentGroupPermanentDeleteEligible(agentGroupId) ? handlePermanentDeleteAgent : undefined
+              }
+              permanentDeleteShortcut={permanentDeleteShortcut}
+              onEdit={openAgentEditor}
+              onSetAgentIconType={setAssistantIconType}
+              onTogglePin={handleToggleAgentPin}
+              onToggleSidebar={handleToggleAgentSidebar}
+              sidebarPinned={sidebarAgentFavoriteIdSet.has(agentGroupId)}
+            />
           )}
           {workdirPath && (
-            <Tooltip title={t('common.more')} delay={500}>
-              <WorkdirGroupMoreMenu
-                canPin={!!workspaceId}
-                pinned={pinnedGroupIds.has(group.id)}
-                pinDisabled={isWorkspacePinActionDisabled}
-                onTogglePin={handleToggleWorkspacePin}
-                canDelete={!!workspaceId}
-                canRename={!!workspaceId}
-                deleteDisabled={!!deletingWorkspaceGroupId}
-                group={group}
-                renameDisabled={isUpdatingWorkspace}
-                workdirPath={workdirPath}
-                onDelete={handleDeleteWorkdirGroup}
-                onOpen={handleOpenWorkdirGroup}
-                onRename={handleStartEditWorkdirGroup}
-              />
-            </Tooltip>
+            <WorkdirGroupMoreMenu
+              canPin={!!workspaceId}
+              pinned={pinnedGroupIds.has(group.id)}
+              pinDisabled={isWorkspacePinActionDisabled}
+              onTogglePin={handleToggleWorkspacePin}
+              canDelete={!!workspaceId}
+              canRename={!!workspaceId}
+              deleteDisabled={!!deletingWorkspaceGroupId}
+              group={group}
+              renameDisabled={isUpdatingWorkspace}
+              workdirPath={workdirPath}
+              onDelete={handleDeleteWorkdirGroup}
+              onOpen={handleOpenWorkdirGroup}
+              onRename={handleStartEditWorkdirGroup}
+            />
           )}
           {canCreateSession && (
             <Tooltip title={t('agent.session.new')} delay={500}>
@@ -2162,10 +2154,18 @@ const Sessions = ({
       }>
       <ResourceList.Header>
         {isRightPanel ? (
-          <ResourceList.Search
-            aria-label={t('agent.session.search.title')}
-            placeholder={t('agent.session.search.placeholder')}
-          />
+          <div className="flex items-center gap-1 pt-1">
+            <ResourceList.Search
+              wrapperClassName="min-w-0 flex-1 pt-0"
+              aria-label={t('agent.session.search.title')}
+              placeholder={t('agent.session.search.placeholder')}
+            />
+            <SessionListOptionsMenu
+              placement="right-panel"
+              mode={displayMode}
+              hasAgentFilter={Boolean(agentIdFilter)}
+            />
+          </div>
         ) : (
           <>
             <ResourceList.HeaderItem
@@ -2217,6 +2217,7 @@ const Sessions = ({
           defaultModelId={defaultModelId}
           displayMode={displayMode}
           effectiveShow={effectiveShow}
+          groupNow={groupNow}
           enabledSidebarBadgeEntries={enabledSidebarBadgeEntries}
           error={listError}
           isDraggable={isDraggableMode}

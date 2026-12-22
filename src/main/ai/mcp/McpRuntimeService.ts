@@ -184,6 +184,16 @@ export function connectRetryDelayMs(error: unknown, attempts: number): number {
   return MCP_CONNECT_RETRY_BASE_MS * 2 ** (attempts - 1)
 }
 
+function isExpiredUrlSessionError(server: McpServer, error: unknown): boolean {
+  if (mcpTransportKind(server) !== 'url') return false
+  for (let cause = error, depth = 0; cause && depth < 5; cause = (cause as Error).cause, depth++) {
+    if (UnauthorizedError.isInstance(cause) || InsufficientScopeError.isInstance(cause)) return false
+    const status = SseError.isInstance(cause) ? cause.code : SdkHttpError.isInstance(cause) ? cause.status : undefined
+    if (status !== undefined) return status === 404
+  }
+  return false
+}
+
 interface PendingInteraction {
   windowId: WindowId
   validate?: (value: unknown) => boolean
@@ -310,6 +320,8 @@ export class McpRuntimeService extends BaseService {
           ...this.connections.keys(),
           ...this.pendingConnections.keys(),
           ...this.pendingAuthorizations.keys(),
+          ...this.pendingProbes.keys(),
+          ...this.pendingConnectionClosures.keys(),
           ...this.connectionVersionModes.keys(),
           ...this.pendingScopeChallenges.keys()
         ]
@@ -473,6 +485,16 @@ export class McpRuntimeService extends BaseService {
       id: server.id,
       fingerprint
     })
+  }
+
+  private isServerConfigCurrent(serverId: string, serverKey: string): boolean {
+    let current: McpServer | undefined
+    try {
+      current = mcpServerService.findByIdOrName(serverId)
+    } catch {
+      return false
+    }
+    return Boolean(current?.isActive && this.getServerKey(current) === serverKey)
   }
 
   private isServerKeyForId(serverKey: string, serverId: string): boolean {
@@ -692,6 +714,12 @@ export class McpRuntimeService extends BaseService {
 
     if (this.pendingConnectionClosures.has(serverKey)) {
       await waitForConnection(this.closeConnection(serverKey), signal)
+      signal?.throwIfAborted()
+      if (this.stopping || this.isStopped || this.isDestroyed) throw new Error('MCP runtime is stopping')
+      if (this.removedServerIds.has(server.id)) throw new Error(`MCP server ${server.name} has been removed`)
+      if (!this.isServerConfigCurrent(server.id, serverKey)) {
+        throw new DOMException('MCP connection replaced', 'AbortError')
+      }
       return this.getOrCreateConnection(server, requestContext, signal)
     }
 
@@ -804,6 +832,22 @@ export class McpRuntimeService extends BaseService {
         await existing.health()
       } catch (error) {
         assertCurrent()
+        if (isExpiredUrlSessionError(server, error)) {
+          const closeGeneration = this.serverCloseGenerations.get(server.id)
+          getServerLogger(server).info('MCP session expired during health probe; reinitializing', { error })
+          await this.closeConnection(serverKey, existing).catch((closeError) => {
+            this.logFailure(server, 'mcp.close', closeError)
+          })
+          if (this.stopping || this.isStopped || this.isDestroyed) throw new Error('MCP runtime is stopping')
+          if (this.removedServerIds.has(server.id)) throw new Error(`MCP server ${server.name} has been removed`)
+          if (
+            this.serverCloseGenerations.get(server.id) !== closeGeneration ||
+            !this.isServerConfigCurrent(server.id, serverKey)
+          ) {
+            throw new DOMException('MCP connection replaced', 'AbortError')
+          }
+          return undefined
+        }
         this.logFailure(server, 'mcp.health', error)
         this.recordScopeChallenge(server, error)
         this.recordConnectionFailure(server, error, false)
@@ -2125,7 +2169,7 @@ export class McpRuntimeService extends BaseService {
       | McpRuntimeStatus
       | undefined
     if (hadInFlight || current?.state === 'connecting' || current?.state === 'connected' || current?.authorizing) {
-      this.setServerStatus(serverId, 'error', new Error('MCP server configuration changed'))
+      this.setServerStatus(serverId, 'error', new Error(t('mcp.server.configuration_changed')))
     }
   }
 

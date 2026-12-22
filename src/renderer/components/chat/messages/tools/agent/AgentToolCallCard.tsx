@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { projectFileEdits, loadRecordedEdits } from '@renderer/services/agentDiff'
+import { cn } from '@renderer/utils/style'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import {
@@ -390,7 +391,11 @@ export function AgentToolCallCard({
       errorText={hasError ? errorText : undefined}
       contentTestId={`collapse-content-${presentation.key}`}
       headerClassName={presentation.headerClassName}
-      bodyClassName={shell && showPreview ? 'mt-0 rounded-none bg-transparent p-0' : presentation.bodyClassName}
+      bodyClassName={cn(
+        presentation.bodyClassName,
+        shell && 'max-h-none overflow-visible',
+        shell && showPreview && 'mt-0 rounded-none bg-transparent p-0'
+      )}
       actions={combinedActions}
       interactiveHeader={presentation.interactiveHeader}
       headerLink={presentation.headerLink}

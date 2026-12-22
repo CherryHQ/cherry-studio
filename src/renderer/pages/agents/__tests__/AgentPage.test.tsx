@@ -827,10 +827,7 @@ describe('AgentPage', () => {
           return {
             session: reusable,
             created: false,
-            deletedDuplicateSessionIds:
-              workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM
-                ? reusableSessions.slice(1).map((session) => session.id)
-                : []
+            deletedDuplicateSessionIds: []
           }
         }
 
@@ -1702,7 +1699,7 @@ describe('AgentPage', () => {
     expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
   })
 
-  it('reuses the latest empty system session and deletes duplicate empty system sessions from the classic-layout agent create dialog', async () => {
+  it('reuses the latest empty system session without closing older sessions from the classic-layout agent create dialog', async () => {
     agentPageMocks.sessionDisplayMode = 'agent'
     agentPageMocks.routeSearch = { sessionId: 'session-existing' }
     agentPageMocks.agents = [
@@ -1750,7 +1747,9 @@ describe('AgentPage', () => {
     )
     expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
     expect(agentPageMocks.dataApiDelete).not.toHaveBeenCalled()
-    expect(agentPageMocks.closeConversationTabs).toHaveBeenCalledWith('agents', ['session-empty-system-old'])
+    expect(agentPageMocks.closeConversationTabs.mock.calls.flatMap(([, ids]) => ids)).not.toContain(
+      'session-empty-system-old'
+    )
   })
 
   it('reuses the latest empty session when an older candidate has an invalid timestamp', async () => {
@@ -1825,7 +1824,7 @@ describe('AgentPage', () => {
     )
   })
 
-  it('reuses the latest empty system session and deletes duplicate empty system sessions from the composer button', async () => {
+  it('reuses the latest empty system session without closing older sessions from the composer button', async () => {
     agentPageMocks.sessionDisplayMode = 'agent'
     activeSessionMocks.session = {
       ...agentPageMocks.persistedSession,
@@ -1875,10 +1874,12 @@ describe('AgentPage', () => {
     await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-active'))
     expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
     expect(agentPageMocks.dataApiDelete).not.toHaveBeenCalled()
-    expect(agentPageMocks.closeConversationTabs).toHaveBeenCalledWith('agents', [
-      'session-empty-system-middle',
+    expect(agentPageMocks.closeConversationTabs.mock.calls.flatMap(([, ids]) => ids)).not.toContain(
+      'session-empty-system-middle'
+    )
+    expect(agentPageMocks.closeConversationTabs.mock.calls.flatMap(([, ids]) => ids)).not.toContain(
       'session-empty-system-oldest'
-    ])
+    )
   })
 
   it('does not reuse an empty session from a different workspace from the classic-layout composer button', async () => {

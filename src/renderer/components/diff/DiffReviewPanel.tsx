@@ -220,21 +220,19 @@ function SessionDiffReviewPanel({
 
   const recordedPreviews = useRef(new WeakMap<DiffFileSummary, DiffFileContent>())
   const [refreshSeq, setRefreshSeq] = useState(0)
-  const scopeLoads = useMemo(() => {
+  const [scopeLoads] = useState(() => {
     // Requests live across updates to other sources, including while a slow plugin is pending.
-    void pluginI18nVersion
-    void createSourceContext
     return new Map<
       string,
       { source: AgentDiffSourceContribution; controller: AbortController; result: Promise<LoadedScopeEntry[]> }
     >()
-  }, [createSourceContext, pluginI18nVersion])
+  })
   useEffect(
     () => () => {
       for (const load of scopeLoads.values()) load.controller.abort()
       scopeLoads.clear()
     },
-    [active, scopeLoads]
+    [active, scopeLoads, createSourceContext, pluginI18nVersion]
   )
   const [loadedScopes, setLoadedScopes] = useState<LoadedScopeEntry[]>([])
   const [scopesLoaded, setScopesLoaded] = useState(false)
@@ -345,7 +343,6 @@ function SessionDiffReviewPanel({
   // Load scopes across built-in and plugin diff sources.
   useEffect(() => {
     if (!active) return
-    void refreshSeq
     const seq = ++scopesSeqRef.current
     const controller = new AbortController()
 
@@ -504,7 +501,16 @@ function SessionDiffReviewPanel({
       clearTimeout(timeoutTimer)
       controller.abort()
     }
-  }, [active, orderedSources, createSourceContext, scopeLoads, refreshSeq, targetRequest, builtInSource])
+  }, [
+    active,
+    orderedSources,
+    createSourceContext,
+    scopeLoads,
+    pluginI18nVersion,
+    refreshSeq,
+    targetRequest,
+    builtInSource
+  ])
 
   // Keep an open tree interactive, but suspend its preview from the first render of a new request.
   const target = targetRequest?.target

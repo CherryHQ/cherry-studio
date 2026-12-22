@@ -166,7 +166,7 @@ describe('CodexSessionHost approval canonical tool projection', () => {
       const approval = await session.waitForApprovalRequest('cmd-1')
       expect(approval.request.toolName).toBe('Codex: Command')
       expect(readCherryCallMeta({ callProviderMetadata: approval.request.providerMetadata })).toMatchObject({
-        approval: { options: DEFAULT_APPROVAL_OPTIONS },
+        approval: { options: DEFAULT_APPROVAL_OPTIONS, denialDelivery: 'steer' },
         canonicalTool: {
           kind: 'shell',
           rawName: 'commandExecution',
@@ -221,7 +221,7 @@ describe('CodexSessionHost approval canonical tool projection', () => {
       const approval = await session.waitForApprovalRequest('fc-1')
       expect(approval.request.toolName).toBe('Codex: File change')
       expect(readCherryCallMeta({ callProviderMetadata: approval.request.providerMetadata })).toMatchObject({
-        approval: { options: DEFAULT_APPROVAL_OPTIONS },
+        approval: { options: DEFAULT_APPROVAL_OPTIONS, denialDelivery: 'steer' },
         canonicalTool: {
           kind: 'edit',
           rawName: 'fileChange',
