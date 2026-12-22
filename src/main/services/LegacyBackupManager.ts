@@ -447,8 +447,10 @@ class BackupManager {
         payload.edition === getPackageEdition() &&
         live.length > 0 &&
         live.every((item, index) => index === 0 || item.folderMillis > live[index - 1].folderMillis) &&
-        JSON.stringify(payload.migrationChain) === JSON.stringify(live) &&
-        JSON.stringify(live) === JSON.stringify(bundled)
+        live.length === bundled.length &&
+        isMigrationChainPrefix(live, bundled) &&
+        payload.migrationChain.length === bundled.length &&
+        isMigrationChainPrefix(payload.migrationChain, bundled)
     } catch {
       // Unreadable bookkeeping cannot establish compatibility.
     }

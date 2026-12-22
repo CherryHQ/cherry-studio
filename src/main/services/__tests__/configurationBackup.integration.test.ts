@@ -6,13 +6,17 @@ import { gzipSync, gunzipSync } from 'node:zlib'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { ZipArchive } from 'archiver'
+import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { app } from 'electron'
 import StreamZip from 'node-stream-zip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { BaseService } from '@main/core/lifecycle'
 import { captureConfiguration, type ConfigurationPayload } from '@main/data/db/restore/configurationBackup'
 import { agentTable } from '@main/data/db/schemas/agent'
 import { agentSessionTable } from '@main/data/db/schemas/agentSession'
@@ -21,13 +25,16 @@ import { agentWorkspaceTable } from '@main/data/db/schemas/agentWorkspace'
 import { assistantTable } from '@main/data/db/schemas/assistant'
 import { fileEntryTable } from '@main/data/db/schemas/file'
 import { messageTable } from '@main/data/db/schemas/message'
+import { preferenceTable } from '@main/data/db/schemas/preference'
 import { topicTable } from '@main/data/db/schemas/topic'
 import { translateHistoryTable } from '@main/data/db/schemas/translateHistory'
+import { PreferenceService } from '@main/data/PreferenceService'
 import type * as FileModule from '@main/utils/file'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 import BackupManager from '../LegacyBackupManager'
 
+vi.unmock('@main/data/PreferenceService')
 vi.mock('@main/utils/appEdition', () => ({ getPackageEdition: () => 'global' }))
 vi.mock('@main/utils/system', () => ({ getDeviceType: () => 'test-device', getHostname: () => 'test-host' }))
 
@@ -240,6 +247,107 @@ describe('real configuration archives', () => {
       ['Configuration/configuration.json', JSON.stringify(payload)]
     ])
 
+  it('preserves destination permissions, identity and backup settings in SQLite and the restarted preference cache', async () => {
+    const portable = { 'ui.theme_mode': 'dark', 'chat.message.font_size': 19 }
+    const local = {
+      'data.backup.s3.auto_sync': false,
+      'data.backup.s3.endpoint': 'target',
+      'data.backup.s3.bucket': 'local',
+      'data.backup.s3.access_key_id': 'target-key',
+      'data.backup.s3.secret_access_key': 'target-secret',
+      'app.privacy.data_collection.enabled': false,
+      'app.privacy.policy_version': '',
+      'app.user.id': 'target-id',
+      'app.computer_use.approved_apps': [],
+      'app.launch_on_boot': false,
+      'feature.api_gateway.enabled': false
+    }
+    const rows = (values: Record<string, unknown>) => Object.entries(values).map(([key, value]) => ({ key, value }))
+    const source = new Database(dbh.sqlite.serialize())
+    let output: string
+    try {
+      const db = drizzle({ client: source, casing: 'snake_case' })
+      MockMainDbServiceUtils.setDb(db)
+      db.insert(preferenceTable)
+        .values(
+          rows({
+            ...portable,
+            'data.backup.s3.auto_sync': true,
+            'data.backup.s3.endpoint': 'source',
+            'data.backup.s3.bucket': 'remote',
+            'data.backup.s3.access_key_id': 'source-key',
+            'data.backup.s3.secret_access_key': 'source-secret',
+            'app.privacy.data_collection.enabled': true,
+            'app.privacy.policy_version': '1',
+            'app.user.id': 'source-id',
+            'app.computer_use.approved_apps': ['com.example.app'],
+            'app.launch_on_boot': true,
+            'feature.api_gateway.enabled': true
+          })
+        )
+        .run()
+      output = await manager.exportConfiguration(root)
+    } finally {
+      MockMainDbServiceUtils.setDb(dbh.db)
+      source.close()
+    }
+    dbh.db
+      .insert(preferenceTable)
+      .values(rows({ ...local, 'ui.theme_mode': 'light', 'chat.message.font_size': 14 }))
+      .run()
+    await manager.restore({} as Electron.IpcMainInvokeEvent, output)
+    BaseService.resetInstances()
+    const service = new PreferenceService()
+    await service._doInit()
+    const expected = { ...portable, ...local }
+    const saved = Object.fromEntries(
+      dbh.db
+        .select()
+        .from(preferenceTable)
+        .all()
+        .map(({ key, value }) => [key, value])
+    )
+    expect(saved).toMatchObject(expected)
+    for (const key of Object.keys(expected) as (keyof typeof expected)[])
+      expect(service.get(key), key).toEqual(expected[key])
+  })
+
+  it.each([
+    '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6',
+    'e08d0b24a0baed5af792929261ba48a96c356b444da5f6c794e69ec2434bb905'
+  ])('exports and restores known 0042 revision %s on upgraded and fresh profiles', async (revision) => {
+    const update = dbh.sqlite.prepare('UPDATE __drizzle_migrations SET hash = ? WHERE created_at = 1795662594367')
+    const current = dbh.sqlite
+      .prepare('SELECT hash FROM __drizzle_migrations WHERE created_at = 1795662594367')
+      .pluck()
+      .get()
+    const fresh = await manager.exportConfiguration(root)
+    try {
+      update.run(revision)
+      const upgraded = await manager.exportConfiguration(root)
+      await manager.restore({} as Electron.IpcMainInvokeEvent, upgraded)
+      await manager.restore({} as Electron.IpcMainInvokeEvent, fresh)
+      update.run(current)
+      await manager.restore({} as Electron.IpcMainInvokeEvent, upgraded)
+      expect(application.relaunch).toHaveBeenCalledTimes(3)
+    } finally {
+      update.run(current)
+    }
+  })
+
+  it.each([1795662594367, 0])('rejects an unknown live migration hash at %s', async (timestamp) => {
+    const entry = captureConfiguration(dbh.db, 'global').migrationChain.find(
+      (item) => !timestamp || item.folderMillis === timestamp
+    )!
+    const update = dbh.sqlite.prepare('UPDATE __drizzle_migrations SET hash = ? WHERE created_at = ?')
+    try {
+      update.run('unknown', entry.folderMillis)
+      await expect(manager.exportConfiguration(root)).rejects.toThrow('BACKUP_CONFIGURATION_INCOMPATIBLE')
+    } finally {
+      update.run(entry.hash, entry.folderMillis)
+    }
+  })
+
   it('inflates every entry and proves history, FTS, attachments, deleted pages and runtime files are absent', async () => {
     seed()
     const privateFiles = {
@@ -440,6 +548,13 @@ describe('real configuration archives', () => {
       'forked chain',
       (p: ConfigurationPayload) => {
         p.migrationChain[0].hash = 'fork'
+      },
+      'INCOMPATIBLE'
+    ],
+    [
+      'unknown 0042 revision',
+      (p: ConfigurationPayload) => {
+        p.migrationChain.find((item) => item.folderMillis === 1795662594367)!.hash = 'f'.repeat(64)
       },
       'INCOMPATIBLE'
     ],

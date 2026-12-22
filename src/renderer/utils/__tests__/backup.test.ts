@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import {
   BACKUP_ACTIVE_WRITERS_ERROR_CODE,
   BACKUP_BACKGROUND_TASKS_ERROR_CODE,
   BACKUP_CONFIGURATION_CONFLICT,
   BACKUP_CONFIGURATION_INCOMPATIBLE,
   BACKUP_CONFIGURATION_INVALID,
-  BACKUP_DISK_FULL_ERROR_CODE
+  BACKUP_DISK_FULL_ERROR_CODE,
+  BACKUP_OPERATION_BUSY_ERROR_CODE
 } from '@shared/types/backup'
 
 import { getLocalizedBackupErrorMessage } from '../backup'
@@ -22,11 +24,20 @@ vi.mock('@renderer/i18n/resolver', () => ({
 }))
 
 describe('getLocalizedBackupErrorMessage', () => {
+  it('prefers structured disk space to the legacy message', () => {
+    const error = new IpcError(BACKUP_DISK_FULL_ERROR_CODE, 'BACKUP_DISK_FULL:1', { availableBytes: 536870912 })
+    expect(getLocalizedBackupErrorMessage(error)).toBe('localized:backup.error.disk_full_with_available:512 MB')
+  })
+
   it.each([
+    [BACKUP_OPERATION_BUSY_ERROR_CODE, 'backup.error.operation_busy'],
+    [BACKUP_ACTIVE_WRITERS_ERROR_CODE, 'backup.error.active_data_writers'],
+    [BACKUP_BACKGROUND_TASKS_ERROR_CODE, 'backup.error.background_tasks'],
     [BACKUP_CONFIGURATION_INVALID, 'backup.error.configuration_invalid'],
     [BACKUP_CONFIGURATION_INCOMPATIBLE, 'backup.error.configuration_incompatible'],
     [BACKUP_CONFIGURATION_CONFLICT, 'backup.error.configuration_conflict']
-  ])('maps %s to its configuration-specific localized message', (code, key) => {
+  ])('maps %s to its localized message for both IPC channels', (code, key) => {
+    expect(getLocalizedBackupErrorMessage(new IpcError(code, 'BACKUP_DISK_FULL:1'))).toBe(`localized:${key}`)
     expect(getLocalizedBackupErrorMessage(new Error(`IPC failure: ${code}: safe diagnostic`))).toBe(`localized:${key}`)
   })
   it('maps a WebDAV upload size rejection after IPC without exposing the server response', () => {

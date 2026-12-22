@@ -7,6 +7,7 @@ import { PopupHost } from '@renderer/components/PopupHost'
 import english from '@renderer/i18n/locales/en-us.json'
 import { POPUP_EXIT_MS, popupService } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import { IpcChannel } from '@shared/IpcChannel'
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), backup: vi.fn(), selectFolder: vi.fn() }))
@@ -112,9 +113,12 @@ describe('configuration export popup', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
-  it('reports a localized failure and keeps export available for retry', async () => {
+  it.each([
+    new IpcError('BACKUP_CONFIGURATION_INVALID', 'oversized'),
+    new Error('BACKUP_CONFIGURATION_INVALID: oversized')
+  ])('localizes %s and keeps export available for retry', async (error) => {
     const user = userEvent.setup()
-    mocks.request.mockRejectedValueOnce(new Error('BACKUP_CONFIGURATION_INVALID: oversized'))
+    mocks.request.mockRejectedValueOnce(error)
     show({ scope: 'configuration' })
     await user.click(await screen.findByRole('button', { name: 'Export configuration' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(english['backup.error.configuration_invalid']))

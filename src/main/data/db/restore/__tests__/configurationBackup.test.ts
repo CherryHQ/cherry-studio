@@ -242,6 +242,77 @@ describe('configuration backup projection and merge', () => {
       .run()
   }
 
+  it.each([
+    {
+      customParameters: [
+        { name: 'label', type: 'string', value: 'test' },
+        { name: 'seed', type: 'number', value: 42 },
+        { name: 'enabled', type: 'boolean', value: false },
+        { name: 'options', type: 'json', value: { nested: [1, null] } }
+      ]
+    },
+    { customParameters: null }
+  ] as const)('imports and replaces model parameters with $customParameters', ({ customParameters }) => {
+    seed()
+    dbh.db
+      .update(userModelTable)
+      .set({ customParameters: customParameters && [...customParameters] })
+      .run()
+    const payload = captureConfiguration(dbh.db, 'global')
+    dbh.db.delete(assistantTable).run()
+    dbh.db.delete(userModelTable).run()
+    apply(payload)
+    expect(dbh.db.select().from(userModelTable).get()?.customParameters).toEqual(customParameters)
+    dbh.db
+      .update(userModelTable)
+      .set({ customParameters: [{ name: 'old', type: 'string', value: 'x' }] })
+      .run()
+    apply(payload)
+    expect(dbh.db.select().from(userModelTable).get()?.customParameters).toEqual(customParameters)
+  })
+
+  const localKeys = Object.keys(DefaultPreferences.default).filter(
+    (key) =>
+      [
+        'data.backup.local.',
+        'data.backup.nutstore.',
+        'data.backup.s3.',
+        'data.backup.webdav.',
+        'app.privacy.',
+        'app.user.',
+        'app.computer_use.',
+        'feature.api_gateway.',
+        'feature.remote_access.',
+        'data.integration.',
+        'app.proxy.'
+      ].some((prefix) => key.startsWith(prefix)) ||
+      [
+        'app.browser.agent_control.enabled',
+        'app.fetch.allow_private_network',
+        'agent.skills.external_export.enabled',
+        'feature.voice.auto_read.disclosure_confirmed',
+        'app.launch_on_boot',
+        'feature.voice.input.device_id',
+        'app.onboarding.provider_setup.status',
+        'agent.workbench.hints',
+        'chat.save.knowledge.last_base_id',
+        'ui.sidebar_shortcut',
+        'ui.sidebar.favorites',
+        'feature.binary.install_settings',
+        'data.export.markdown.path',
+        'feature.notes.path',
+        'feature.code_cli.workspace'
+      ].includes(key)
+  )
+
+  it('rejects each destination-owned preference even when substituted for a portable key', () => {
+    const payload = captureConfiguration(dbh.db, 'global')
+    for (const key of localKeys) {
+      payload.tables.preference[0].key = key
+      expect(() => validateConfigurationPayload(payload), key).toThrow('BACKUP_CONFIGURATION_INVALID')
+    }
+  })
+
   it('materializes every supported preference, preserving explicit null, false, empty and nested values through restore', () => {
     const values = {
       'chat.code.fancy_block': null,
@@ -251,23 +322,28 @@ describe('configuration backup projection and merge', () => {
       'chat.input.send_message_shortcut': { key: 'Enter', modifiers: { ctrl: true }, alternatives: [] }
     }
     for (const [key, value] of Object.entries(values)) dbh.db.insert(preferenceTable).values({ key, value }).run()
-    for (const key of [
-      'ui.sidebar_shortcut',
-      'ui.sidebar.favorites',
-      'chat.save.knowledge.last_base_id',
-      'target.unknown'
-    ]) {
-      dbh.db.insert(preferenceTable).values({ key, value: 'local-only' }).run()
+    for (const key of [...localKeys, 'target.unknown']) {
+      dbh.db.insert(preferenceTable).values({ key, value: 'source-only' }).run()
     }
     const payload = captureConfiguration(dbh.db, 'global')
     const exported = Object.fromEntries(payload.tables.preference.map(({ key, value }) => [key, value]))
-    expect(Object.keys(exported).sort()).toEqual(
-      Object.keys(DefaultPreferences.default)
-        .filter(
-          (key) => !['ui.sidebar_shortcut', 'ui.sidebar.favorites', 'chat.save.knowledge.last_base_id'].includes(key)
-        )
-        .sort()
+    expect(new Set(CONFIGURATION_PREFERENCE_KEYS).size).toBe(CONFIGURATION_PREFERENCE_KEYS.length)
+    expect(CONFIGURATION_PREFERENCE_KEYS.every((key) => Object.hasOwn(DefaultPreferences.default, key))).toBe(true)
+    expect(CONFIGURATION_PREFERENCE_KEYS).toEqual(expect.arrayContaining(Object.keys(values)))
+    expect(CONFIGURATION_PREFERENCE_KEYS.filter((key) => localKeys.includes(key))).toEqual([])
+    expect(localKeys).toEqual(
+      expect.arrayContaining([
+        'data.backup.s3.auto_sync',
+        'app.privacy.data_collection.enabled',
+        'app.user.id',
+        'app.computer_use.approved_apps',
+        'app.launch_on_boot',
+        'feature.api_gateway.enabled',
+        'feature.remote_access.relay_enabled'
+      ])
     )
+    expect(Object.keys(exported).sort()).toEqual([...CONFIGURATION_PREFERENCE_KEYS].sort())
+    dbh.db.update(preferenceTable).set({ value: 'local-only' }).run()
     expect(exported).toMatchObject(values)
     expect(exported['chat.code.editor.enabled']).toBe(DefaultPreferences.default['chat.code.editor.enabled'])
     expect(payload.tables.preference.every((row) => Object.keys(row).sort().join(',') === 'key,scope,value')).toBe(true)
@@ -287,7 +363,7 @@ describe('configuration backup projection and merge', () => {
     )
     expect(restored).toMatchObject(exported)
     expect(restored['target.unknown']).toBe('local-only')
-    expect(restored['ui.sidebar_shortcut']).toBe('local-only')
+    for (const key of localKeys) expect(restored[key], key).toBe('local-only')
     expect(
       dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, 'chat.input.send_message_shortcut')).get()
         ?.createdAt
@@ -307,11 +383,6 @@ describe('configuration backup projection and merge', () => {
       env_vars: { SOURCE: 'yes' }
     })
     expect(payload.tables.group.map(({ id }) => id)).toEqual(['group'])
-    expect(
-      payload.tables.preference.some(({ key }) =>
-        ['ui.sidebar_shortcut', 'ui.sidebar.favorites', 'chat.save.knowledge.last_base_id'].includes(key)
-      )
-    ).toBe(false)
   })
 
   it('merges colliding definitions, preserves local status/setup and target-only rows, and imports new status', () => {
@@ -525,6 +596,12 @@ describe('configuration backup projection and merge', () => {
       'duplicate identity',
       (p: ConfigurationPayload) => {
         p.tables.agent.push(p.tables.agent[0])
+      }
+    ],
+    [
+      'invalid model parameters',
+      (p: ConfigurationPayload) => {
+        Object.assign(p.tables.user_model[0], { customParameters: [{ name: 'seed', type: 'number', value: 'bad' }] })
       }
     ],
     [
