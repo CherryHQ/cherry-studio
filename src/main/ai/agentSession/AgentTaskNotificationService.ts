@@ -42,6 +42,7 @@ interface ShellWakeupRecord {
 }
 interface ShellWakeupOwnerState {
   owner: ShellWakeupOwner
+  pending: Set<TerminalResourceId>
   generation: number
   inFlight?: {
     route: 'active' | 'idle'
@@ -85,7 +86,6 @@ export class AgentTaskNotificationService extends BaseService {
 
   protected override onInit() {
     const terminal = application.get('TerminalService')
-    this.registerDisposable(this.shellCompletions)
     this.registerDisposable(
       terminal.onResourceState((state) => {
         const conversation = this.conversations.get(state.host.conversationId)
@@ -100,7 +100,8 @@ export class AgentTaskNotificationService extends BaseService {
     )
   }
 
-  protected override onStop() {
+  protected override onDestroy() {
+    this.shellCompletions.dispose()
     this.conversations.clear()
   }
 
@@ -126,7 +127,7 @@ export class AgentTaskNotificationService extends BaseService {
       }
       const ownerKey = shellWakeupOwnerKey(owner)
       if (!conversation.wakeupOwners.has(ownerKey)) {
-        conversation.wakeupOwners.set(ownerKey, { owner, generation: 0 })
+        conversation.wakeupOwners.set(ownerKey, { owner, generation: 0, pending: new Set() })
       }
       wakeup = {
         owner,
@@ -166,6 +167,7 @@ export class AgentTaskNotificationService extends BaseService {
         this.cancelSingleExecutionWakeup(conversation, execution)
       } else if (execution.receiptPublished && wakeup.state === 'running' && !wakeup.takenOver) {
         wakeup.state = 'pending'
+        conversation.wakeupOwners.get(wakeup.ownerKey)!.pending.add(execution.id)
         wakeup.completedAt = Date.now()
         this.shellCompletions.fire(wakeup.owner)
       }
@@ -179,7 +181,7 @@ export class AgentTaskNotificationService extends BaseService {
     wakeup.state = 'cancelled'
     wakeup.tokenNonce = undefined
     if (ownerState) {
-      ownerState.generation++
+      ownerState.pending.delete(execution.id)
       if (ownerState.inFlight?.executionIds.includes(execution.id)) {
         ownerState.inFlight.executionIds = ownerState.inFlight.executionIds.filter((id) => id !== execution.id)
         if (ownerState.inFlight.executionIds.length === 0) ownerState.inFlight = undefined
@@ -191,16 +193,9 @@ export class AgentTaskNotificationService extends BaseService {
     }
   }
 
-  private hasPendingWakeupForOwner(conversation: Conversation, ownerKey: string): boolean {
-    for (const execution of conversation.executions.values()) {
-      if (execution.wakeup?.ownerKey === ownerKey && execution.wakeup.state === 'pending') return true
-    }
-    return false
-  }
-
-  private notifyOwnerIfPending(conversation: Conversation, ownerState: ShellWakeupOwnerState): void {
+  private notifyOwnerIfPending(ownerState: ShellWakeupOwnerState): void {
     if (ownerState.inFlight || ownerState.retryBatch) return
-    if (this.hasPendingWakeupForOwner(conversation, shellWakeupOwnerKey(ownerState.owner))) {
+    if (ownerState.pending.size > 0) {
       this.shellCompletions.fire(ownerState.owner)
     }
   }
@@ -237,6 +232,7 @@ export class AgentTaskNotificationService extends BaseService {
           const list = claimedByOwner.get(wakeup.ownerKey) ?? []
           list.push(execution.id)
           claimedByOwner.set(wakeup.ownerKey, list)
+          ownerState.pending.delete(execution.id)
           wakeup.state = 'active_request'
           wakeup.attempts++
           wakeup.batchId = batchId
@@ -286,7 +282,7 @@ export class AgentTaskNotificationService extends BaseService {
         if (now >= ownerState.retryBatch.retryAt) return ownerState.owner
         continue
       }
-      if (this.hasPendingWakeupForOwner(conversation, shellWakeupOwnerKey(ownerState.owner))) {
+      if (ownerState.pending.size > 0) {
         return ownerState.owner
       }
     }
@@ -306,10 +302,7 @@ export class AgentTaskNotificationService extends BaseService {
           needsCheck = true
           break
         }
-        if (
-          !ownerState.inFlight &&
-          this.hasPendingWakeupForOwner(conversation, shellWakeupOwnerKey(ownerState.owner))
-        ) {
+        if (!ownerState.inFlight && ownerState.pending.size > 0) {
           needsCheck = true
           break
         }
@@ -432,15 +425,18 @@ export class AgentTaskNotificationService extends BaseService {
     }
 
     const maxBatchSize = options?.maxBatchSize ?? DEFAULT_SHELL_COMPLETION_BATCH_SIZE
-    const candidates = [...conversation.executions.values()]
+    const candidates = [...ownerState.pending]
+      .map((id) => conversation.executions.get(id)!)
       .filter(
         (execution) =>
           execution.wakeup?.ownerKey === ownerKey && execution.wakeup.state === 'pending' && execution.state
       )
       .sort((a, b) => (a.wakeup!.completedAt ?? 0) - (b.wakeup!.completedAt ?? 0))
+      .filter((execution, _, items) => execution.wakeup!.attempts === items[0].wakeup!.attempts)
       .slice(0, maxBatchSize)
     if (candidates.length === 0) return undefined
 
+    const attempt = candidates[0].wakeup!.attempts + 1
     const batchId = randomUUID()
     const submissionId = `shell-task:${batchId}`
     const nonce = randomUUID()
@@ -448,7 +444,7 @@ export class AgentTaskNotificationService extends BaseService {
       conversationId,
       route: 'idle',
       batchId,
-      attempt: 1,
+      attempt,
       nonce,
       ownerKey,
       ownerGeneration: ownerState.generation
@@ -458,7 +454,8 @@ export class AgentTaskNotificationService extends BaseService {
     for (const execution of candidates) {
       const wakeup = execution.wakeup!
       wakeup.state = 'idle_continuation'
-      wakeup.attempts = 1
+      ownerState.pending.delete(execution.id)
+      wakeup.attempts = attempt
       wakeup.batchId = batchId
       wakeup.submissionId = submissionId
       wakeup.tokenNonce = nonce
@@ -471,7 +468,7 @@ export class AgentTaskNotificationService extends BaseService {
       token,
       batchId,
       submissionId,
-      attempt: 1,
+      attempt,
       executionIds,
       admitted: false
     }
@@ -480,7 +477,7 @@ export class AgentTaskNotificationService extends BaseService {
       owner: ownerState.owner,
       batchId,
       submissionId,
-      attempt: 1,
+      attempt,
       maxAttempts,
       tasks,
       admitted: false
@@ -575,7 +572,7 @@ export class AgentTaskNotificationService extends BaseService {
       }
     }
 
-    for (const ownerState of touchedOwners) this.notifyOwnerIfPending(conversation, ownerState)
+    for (const ownerState of touchedOwners) this.notifyOwnerIfPending(ownerState)
     return acknowledged
   }
 
@@ -604,6 +601,8 @@ export class AgentTaskNotificationService extends BaseService {
           if (consumeBudget && wakeup.attempts >= maxAttempts) {
             wakeup.state = 'exhausted'
           } else {
+            if (!consumeBudget) wakeup.attempts--
+            ownerState.pending.add(execution.id)
             wakeup.state = 'pending'
           }
           if (execution.completion === 'claimed') execution.completion = 'pending'
@@ -619,7 +618,7 @@ export class AgentTaskNotificationService extends BaseService {
     }
     for (const ownerState of touchedOwners) {
       if (ownerState.inFlight?.token.nonce === token.nonce) ownerState.inFlight = undefined
-      this.notifyOwnerIfPending(conversation, ownerState)
+      this.notifyOwnerIfPending(ownerState)
     }
     return released
   }
@@ -659,7 +658,8 @@ export class AgentTaskNotificationService extends BaseService {
       const wakeup = execution?.wakeup
       if (!wakeup || wakeup.state !== 'idle_continuation' || wakeup.tokenNonce !== token.nonce) continue
       wakeup.state = 'pending'
-      wakeup.attempts = 0
+      ownerState.pending.add(execution.id)
+      wakeup.attempts--
       wakeup.batchId = undefined
       wakeup.submissionId = undefined
       wakeup.tokenNonce = undefined
@@ -710,7 +710,7 @@ export class AgentTaskNotificationService extends BaseService {
       wakeup.tokenNonce = undefined
     }
     if (ownerState.retryBatch?.batchId === inFlight.batchId) ownerState.retryBatch = undefined
-    this.notifyOwnerIfPending(conversation, ownerState)
+    this.notifyOwnerIfPending(ownerState)
     return { status: 'exhausted' }
   }
 
@@ -738,6 +738,7 @@ export class AgentTaskNotificationService extends BaseService {
       const wakeup = execution.wakeup
       if (wakeup && matchesOwner(wakeup.owner)) {
         if (!isTerminalShellWakeupState(wakeup.state)) {
+          conversation.wakeupOwners.get(wakeup.ownerKey)?.pending.delete(execution.id)
           wakeup.state = 'cancelled'
           wakeup.tokenNonce = undefined
           count++
@@ -764,7 +765,6 @@ export class AgentTaskNotificationService extends BaseService {
       if (!matchesOwner(ownerState.owner)) continue
       if (filter.executionId !== undefined) {
         if (ownerState.inFlight?.executionIds.includes(filter.executionId)) {
-          ownerState.generation++
           ownerState.inFlight.executionIds = ownerState.inFlight.executionIds.filter((id) => id !== filter.executionId)
           if (ownerState.inFlight.executionIds.length === 0) ownerState.inFlight = undefined
         }
@@ -813,7 +813,10 @@ export class AgentTaskNotificationService extends BaseService {
       const execution = conversation?.executions.get(executionId)
       if (execution?.completion === 'pending' && execution.state?.context.contextId === thread) {
         execution.completion = 'delivered'
-        if (execution.wakeup?.state === 'pending') execution.wakeup.state = 'acknowledged'
+        if (execution.wakeup?.state === 'pending') {
+          conversation?.wakeupOwners.get(execution.wakeup.ownerKey)?.pending.delete(execution.id)
+          execution.wakeup.state = 'acknowledged'
+        }
       }
     }
   }

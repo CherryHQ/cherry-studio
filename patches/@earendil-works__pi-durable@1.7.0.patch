@@ -204,6 +204,26 @@ index cb9461c..d9121e5 100644
              if (compacted !== undefined && overflow !== undefined) {
                  const [outcome] = await runtime.outcomes([compacted], context);
                  if (outcome?.status !== "completed" || outcome.result.entryId === undefined) {
+@@ -66,10 +66,14 @@ export const GenerationTask = defineTask({
+             const view = await runtime.context(conversationId, context);
+-            // The model owes an answer only to a context ending in a user message or tool results; system messages say
+-            // nothing it answers. Otherwise, as for a continue after an answer or in an empty conversation, end the run
+-            // before any request.
++            // Explicit notifications supply their system event in beforeRequest. Ordinary continues
++            // may inherit a failed run's first entry, but never its notification authorization.
+             const last = view.messages.findLast((message) => message.role !== "system");
+-            if (last?.role !== "user" && last?.role !== "toolResult")
+-                return failNothingToAnswer(runtime, context);
++            if (last?.role !== "user" && last?.role !== "toolResult") {
++                const run = (await runtime.snapshot(LiveDoc, conversationId, context))?.run;
++                const notification = run?.taskId === runtime.taskId && run.turns === 0 &&
++                    run.notification !== undefined && run.notification === run.first;
++                if (!notification)
++                    return failNothingToAnswer(runtime, context);
++            }
+             const shown = replaySections(view.messages);
+             let env;
+             try {
 @@ -92,8 +92,9 @@ export const GenerationTask = defineTask({
              if (threshold === "blocking") {
                  // Compact first and prepare again; the transcript is unchanged until the compaction appends.
@@ -603,12 +623,14 @@ index e3b8d23..051a57c 100644
      callId: string;
      name: string;
      /** `sleeping` or `waiting` while the call is parked (spec suspendable §4.2); a parked slot holds no output. */
-@@ -111,6 +112,8 @@ export type RunFailure = {
+@@ -111,6 +112,10 @@ export type RunFailure = {
  };
  /** Run control (spec §8.2). */
  export type LiveRun = {
 +    /** First generation task, stable across tool rounds and retries. */
 +    id?: TaskId;
++    /** Explicit notification marker for the initial request of this run only. */
++    notification?: EntryId;
      /** The task that settles the run's inputs: its generation, handed from one to the next. */
      taskId: TaskId;
      /** The run's placed inputs, settled when it ends; `[]` once it answered and runs only its `afterRun` tasks. */

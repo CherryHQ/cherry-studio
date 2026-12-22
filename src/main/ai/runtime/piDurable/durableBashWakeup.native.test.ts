@@ -379,6 +379,7 @@ describe.skipIf(process.platform === 'win32')(
 
         // AC6: inspect bounded notice message sent to model — no raw stdout/stderr logs or command text.
         const wakeupNotice = capturedNoticeMessages[2]
+        expect(JSON.parse(wakeupNotice).role).toBe('system')
         expect(wakeupNotice).toContain('[Automatic background Bash task completion event]')
         expect(wakeupNotice).toContain(exec.id)
         expect(wakeupNotice).toContain('bash-bg-1')
@@ -417,10 +418,10 @@ describe.skipIf(process.platform === 'win32')(
       const foregroundStarted = join(directory, 'fg-started')
       const releaseForeground = join(directory, 'release-fg')
       let step = 0
-      const capturedRequests: string[] = []
+      let secondRequest: unknown
       script = respondingModel((call) => {
         step++
-        capturedRequests.push(JSON.stringify(call.messages))
+        if (step === 2) secondRequest = call.messages
         if (step === 1) {
           return assistantReply(
             [
@@ -459,10 +460,22 @@ describe.skipIf(process.platform === 'win32')(
         const { assistant } = await turn
         expect(step).toBe(2)
 
-        const secondReq = capturedRequests[1]
-        expect(secondReq).toContain('FG_RESULT_OK')
-        expect(secondReq).toContain('[Automatic background Bash task completion event]')
-        expect(secondReq).toContain('bash-bg-active')
+        expect(secondRequest).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              role: 'toolResult',
+              toolCallId: 'bash-fg-wait',
+              isError: false,
+              content: expect.arrayContaining([
+                expect.objectContaining({ type: 'text', text: expect.stringContaining('FG_RESULT_OK') })
+              ])
+            }),
+            expect.objectContaining({
+              role: 'system',
+              content: expect.stringMatching(/\[Automatic background Bash task completion event\][\s\S]*bash-bg-active/)
+            })
+          ])
+        )
 
         // Wait briefly and ensure NO extra idle turn fires.
         await new Promise((resolve) => setTimeout(resolve, 250))

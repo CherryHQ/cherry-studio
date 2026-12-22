@@ -108,6 +108,57 @@ describe.skipIf(process.platform === 'win32')(
       return service.list(sessionId).find((entry) => entry.id === id)!
     }
 
+    it.each(['idle', 'active'])('keeps a %s claim valid when a sibling stops', async (route) => {
+      const a = await startWakeupTask('a', 'printf A')
+      await waitFinal(a.ref.id)
+      const claim =
+        route === 'idle'
+          ? tasks.claimIdleShellWakeups(sessionId, owner)
+          : tasks.claimActiveShellCompletions(sessionId, owner.nativeThreadId)
+      const b = await startWakeupTask('b', '/bin/sleep 30')
+      await service.mutate(
+        b.ref,
+        {
+          kind: 'stop',
+          id: b.ref.id,
+          actor: { kind: 'agent', context: b.lease.context },
+          controlRevision: b.resource.controlRevision,
+          cancelRevision: b.resource.cancelRevision,
+          reason: 'task_stop'
+        },
+        'stop-sibling'
+      )
+      await waitFinal(b.ref.id)
+      expect(tasks.getShellWakeupState(sessionId, b.ref.id)).toBe('cancelled')
+      expect(tasks.acknowledgeShellClaim(claim!.token)).toBe(true)
+      expect(tasks.getShellWakeupState(sessionId, a.ref.id)).toBe('acknowledged')
+    })
+
+    it('shares the delivery budget across active failures and idle admission', async () => {
+      const a = await startWakeupTask('budget', 'printf A')
+      await waitFinal(a.ref.id)
+      for (let i = 0; i < 2; i++) {
+        const active = tasks.claimActiveShellCompletions(sessionId, owner.nativeThreadId)!
+        expect(tasks.releaseActiveShellClaim(active.token)).toBe(true)
+      }
+      const busy = tasks.claimIdleShellWakeups(sessionId, owner)!
+      tasks.releaseIdleShellClaimUnadmitted(busy.token)
+      const idle = tasks.claimIdleShellWakeups(sessionId, owner)!
+      expect(idle.attempt).toBe(3)
+      expect(tasks.failIdleShellClaim(idle.token, { retryable: true }).status).toBe('exhausted')
+    })
+
+    it('signals new completions after a service restart', async () => {
+      await tasks._doStop()
+      await tasks._doInit()
+      const ready = vi.fn()
+      const sub = tasks.onShellCompletionReady(ready)
+      const task = await startWakeupTask('restart', 'printf A')
+      await waitFinal(task.ref.id)
+      expect(ready).toHaveBeenCalledWith(owner)
+      sub.dispose()
+    })
+
     it('enforces AC7 per-owner exclusivity: idle admission of task 2 waits until task 1 active claim settles and rejects late tokens', async () => {
       const gate1 = path.join(dir, 'gate-1')
       const gate2 = path.join(dir, 'gate-2')

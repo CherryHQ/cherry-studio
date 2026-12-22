@@ -5,6 +5,7 @@ import type { Op } from '@earendil-works/chord/delta'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
+  defineDoc,
   CompactionEntry,
   InboxDoc,
   LiveDoc,
@@ -120,6 +121,16 @@ interface PiDurableRuntimeBehavior {
   readonly owns?: (thread: ThreadId) => boolean
   configureRoot?(thread: ThreadId): AgentChange | Promise<AgentChange>
 }
+const shellRuns = defineDoc({
+  kind: 'cherry.shell-runs',
+  version: 1,
+  scope: 'conversation',
+  history: 'latest',
+  fork: 'initial',
+  checkpointWhen: () => false,
+  initial: (): { batches: Record<string, { marker: EntryId; requestId: string; attempt: number }> } => ({ batches: {} })
+})
+
 export interface ShellTaskContinuationDraft {
   readonly submissionId: string
   readonly batchId: string
@@ -127,7 +138,6 @@ export interface ShellTaskContinuationDraft {
   readonly replyId: string
   readonly toolCallIds: readonly string[]
   readonly executionIds: readonly string[]
-  readonly text: string
 }
 
 export type ShellTaskSubmitResult =
@@ -982,6 +992,25 @@ export async function createPiDurableRuntime(
       entry.admission = completed.then(() => {})
       return track(completed)
     }
+    async function shellStatus(submissionId: string): Promise<ShellTaskLookupResult> {
+      const id = entry.conversation.id
+      const runs = await native.snapshot(shellRuns, id, context)
+      const requestId = runs?.batches[submissionId]?.requestId
+      if (!requestId) return { status: 'not_found' }
+      const record = await committedStorage.submissionByRequest(id, requestId, context)
+      if (record?.type !== 'continue') return { status: 'failed', reason: 'missing_continuation' }
+      if (record.status === 'placed') return { status: 'in_flight', nativeSubmissionId: String(record.id) }
+      if (record.status === 'unanswered')
+        return record.reason === 'aborted' ? { status: 'cancelled' } : { status: 'failed', reason: record.reason }
+      const answer = (await committedStorage.entry(id, record.answer, context))?.entry
+      const assistant = answer?.model?.find((message) => message.role === 'assistant')
+      if (assistant?.role !== 'assistant') return { status: 'failed', reason: 'missing_answer' }
+      if (assistant.stopReason === 'aborted') return { status: 'cancelled' }
+      return ['stop', 'length', 'toolUse'].includes(assistant.stopReason)
+        ? { status: 'accepted' }
+        : { status: 'failed', reason: assistant.stopReason }
+    }
+
     async function compact(instructions?: string): ReturnType<PiDurableThreadHandle['durable']['compact']> {
       if (unavailable()) return rejected('compact', 'closed')
       try {
@@ -1043,62 +1072,7 @@ export async function createPiDurableRuntime(
         submitStagedFollowup: (draft) => submit(draft, 'follow-up', true),
         async lookupShellTask(submissionId) {
           if (unavailable()) return { status: 'failed', reason: 'closed' }
-          return track(
-            (async (): Promise<ShellTaskLookupResult> => {
-              const record = await committedStorage.submissionByRequest(entry.conversation.id, submissionId, context)
-              if (!record) return { status: 'not_found' }
-              if (record.status === 'queued' || record.status === 'placed') {
-                return { status: 'in_flight', nativeSubmissionId: String(record.id) }
-              }
-              if (record.type === 'input' && record.status === 'done') {
-                const answer = (await committedStorage.entry(entry.conversation.id, record.answer, context))?.entry
-                const assistant = answer?.model?.find((message) => message.role === 'assistant')
-                if (
-                  assistant?.role === 'assistant' &&
-                  (assistant.stopReason === 'stop' ||
-                    assistant.stopReason === 'length' ||
-                    assistant.stopReason === 'toolUse')
-                ) {
-                  return { status: 'accepted' }
-                }
-                if (assistant?.role === 'assistant' && assistant.stopReason === 'aborted') {
-                  return { status: 'cancelled' }
-                }
-                return { status: 'failed', reason: assistant?.role === 'assistant' ? assistant.stopReason : 'failed' }
-              }
-              if (record.status === 'unanswered') {
-                if (record.reason === 'aborted') return { status: 'cancelled' }
-                if (record.entry !== undefined) {
-                  const after = await committedStorage.scanEntries(
-                    {
-                      conversationId: entry.conversation.id,
-                      minEntryId: (record.entry + 1) as EntryId,
-                      order: 'ascending'
-                    },
-                    256,
-                    undefined,
-                    context
-                  )
-                  const accepted = after.items.some((item) =>
-                    item.model?.some(
-                      (message) =>
-                        message.role === 'assistant' &&
-                        (message.stopReason === 'stop' ||
-                          message.stopReason === 'length' ||
-                          message.stopReason === 'toolUse')
-                    )
-                  )
-                  if (accepted) return { status: 'accepted' }
-                  const liveState = await native.snapshot(LiveDoc, entry.conversation.id, context)
-                  if (liveState?.run && liveState.run.first === record.entry) {
-                    return { status: 'in_flight', nativeSubmissionId: String(record.id) }
-                  }
-                }
-                return { status: 'failed', reason: record.reason }
-              }
-              return { status: 'failed', reason: 'unknown' }
-            })()
-          )
+          return track(shellStatus(submissionId))
         },
         submitShellTask(draft) {
           if (unavailable())
@@ -1108,103 +1082,45 @@ export async function createPiDurableRuntime(
             if (entry.managedChild)
               return { status: 'rejected', code: 'child-thread', message: 'Child threads cannot accept root wakes' }
             try {
-              const existing = await committedStorage.submissionByRequest(
-                entry.conversation.id,
-                draft.submissionId,
-                context
-              )
-              if (existing) {
-                if (existing.status === 'queued' || existing.status === 'placed') {
-                  return { status: 'in_flight', nativeSubmissionId: String(existing.id) }
-                }
-                if (existing.type === 'input' && existing.status === 'done') {
-                  const answer = (await committedStorage.entry(entry.conversation.id, existing.answer, context))?.entry
-                  const assistant = answer?.model?.find((message) => message.role === 'assistant')
-                  if (
-                    assistant?.role === 'assistant' &&
-                    (assistant.stopReason === 'stop' ||
-                      assistant.stopReason === 'length' ||
-                      assistant.stopReason === 'toolUse')
-                  ) {
-                    return { status: 'already_accepted' }
-                  }
-                  if (assistant?.role === 'assistant' && assistant.stopReason === 'aborted') {
-                    return { status: 'cancelled' }
-                  }
-                }
-                if (existing.status === 'unanswered' && existing.reason === 'aborted') {
-                  return { status: 'cancelled' }
-                }
-                if (existing.entry !== undefined) {
-                  const after = await committedStorage.scanEntries(
-                    {
-                      conversationId: entry.conversation.id,
-                      minEntryId: (existing.entry + 1) as EntryId,
-                      order: 'ascending'
-                    },
-                    256,
-                    undefined,
-                    context
-                  )
-                  const accepted = after.items.some((item) =>
-                    item.model?.some(
-                      (message) =>
-                        message.role === 'assistant' &&
-                        (message.stopReason === 'stop' ||
-                          message.stopReason === 'length' ||
-                          message.stopReason === 'toolUse')
-                    )
-                  )
-                  if (accepted) return { status: 'already_accepted' }
-                  const liveState = await native.snapshot(LiveDoc, entry.conversation.id, context)
-                  if (liveState?.run) return { status: 'busy' }
-                  const inboxState = await native.snapshot(InboxDoc, entry.conversation.id, context)
-                  if (inboxState?.items.some((item) => item.mode !== 'write') && !inboxState.followUpsPaused) {
-                    return { status: 'busy' }
-                  }
-                  const retrySubmission = await entry.conversation.submit(
-                    {
-                      type: 'continue',
-                      requestId: `${draft.submissionId}:continue:${draft.attempt}`
-                    },
-                    context
-                  )
-                  return { status: 'admitted', nativeSubmissionId: String(retrySubmission.id) }
-                }
-                return {
-                  status: 'rejected',
-                  code: 'unplaced',
-                  message: `Previous shell-task submission ${draft.submissionId} ended before placement`
-                }
-              }
-
-              const liveState = await native.snapshot(LiveDoc, entry.conversation.id, context)
-              if (liveState?.run) return { status: 'busy' }
-              const inboxState = await native.snapshot(InboxDoc, entry.conversation.id, context)
-              if (inboxState?.items.some((item) => item.mode !== 'write') && !inboxState.followUpsPaused) {
-                return { status: 'busy' }
-              }
-              const submission = await entry.conversation.submit(
-                {
-                  type: 'input',
-                  content: draft.text,
-                  requestId: draft.submissionId,
-                  whenBusy: 'reject',
-                  whenIdle: 'start',
-                  entry: {
-                    kind: ENTRY_KINDS.shellTaskNotification,
-                    data: {
-                      submissionId: draft.submissionId,
-                      batchId: draft.batchId,
-                      replyId: draft.replyId,
-                      toolCallIds: [...draft.toolCallIds],
-                      executionIds: [...draft.executionIds]
-                    }
-                  }
-                },
-                context
-              )
-              return { status: 'admitted', nativeSubmissionId: String(submission.id) }
+              const status = await shellStatus(draft.submissionId)
+              if (status.status === 'accepted') return { status: 'already_accepted' }
+              if (status.status === 'cancelled') return status
+              if (status.status === 'in_flight' && status.nativeSubmissionId)
+                return { status: 'in_flight', nativeSubmissionId: status.nativeSubmissionId }
+              const id = entry.conversation.id
+              return await native.commit(async (tx): Promise<ShellTaskSubmitResult> => {
+                const live = await tx.doc(LiveDoc, id)
+                const inbox = await tx.doc(InboxDoc, id)
+                if (live.run || (inbox.items.some((item) => item.mode !== 'write') && !inbox.followUpsPaused))
+                  return { status: 'busy' }
+                const runs = await tx.doc(shellRuns, id)
+                const previous = runs.batches[draft.submissionId]
+                if (previous && previous.attempt >= draft.attempt)
+                  return { status: 'rejected', code: 'stale', message: 'Shell attempt already settled' }
+                const requestId = previous ? `${draft.submissionId}:continue:${draft.attempt}` : draft.submissionId
+                // Admit before the first table write. A failed commit leaves neither a marker nor a run.
+                const submission = await entry.conversation.admit(tx, { type: 'continue', requestId })
+                const marker =
+                  previous?.marker ??
+                  (
+                    await tx.appendEntry(id, {
+                      kind: ENTRY_KINDS.shellTaskNotification,
+                      data: {
+                        submissionId: draft.submissionId,
+                        batchId: draft.batchId,
+                        replyId: draft.replyId,
+                        toolCallIds: [...draft.toolCallIds],
+                        executionIds: [...draft.executionIds]
+                      }
+                    })
+                  ).id
+                const run = (await tx.doc(LiveDoc, id)).run
+                if (!run?.inputs.includes(submission)) throw new Error('Missing shell continuation run')
+                run.first = marker
+                run.notification = marker
+                runs.batches[draft.submissionId] = { marker, requestId, attempt: draft.attempt }
+                return { status: 'admitted', nativeSubmissionId: String(submission) }
+              }, context)
             } catch (cause) {
               if (cause instanceof ConversationBusy) return { status: 'busy' }
               if (!closing) report(cause)

@@ -167,10 +167,13 @@ export class TerminalService extends BaseService {
   private pending = 0
   private screenBytes = 0
 
+  protected override onDestroy() {
+    this.changes.dispose()
+    this.resourceStates.dispose()
+    this.closedConversations.dispose()
+  }
+
   protected onInit(): void {
-    this.registerDisposable(this.changes)
-    this.registerDisposable(this.resourceStates)
-    this.registerDisposable(this.closedConversations)
     application.get('UtilityProcessManager').register(definition)
     this.accepting = true
     this.terminalExitedPublisher = internalEventRegistry.registerEvent({

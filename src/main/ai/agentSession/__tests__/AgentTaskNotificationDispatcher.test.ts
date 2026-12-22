@@ -240,6 +240,19 @@ describe('AgentTaskNotificationDispatcher', () => {
     expect(mocks.admitShellTaskContinuation).toHaveBeenCalledTimes(1)
   })
 
+  it('resumes idle dispatch after restart and stops on a stale acknowledgement', async () => {
+    await dispatcher._doStop()
+    await dispatcher._doInit()
+    const claim = makeClaim()
+    mocks.listInFlightIdleShellClaims.mockReturnValueOnce([claim])
+    mocks.lookupShellTaskContinuation.mockResolvedValueOnce({ status: 'accepted' })
+    mocks.acknowledgeShellClaim.mockReturnValueOnce(false)
+    for (const listener of mocks.shellReadyListeners) listener(owner)
+    await service.drainSessionQueues([sessionId])
+    expect(mocks.acknowledgeShellClaim).toHaveBeenCalledWith(claim.token)
+    expect(mocks.peekNextShellWakeupOwner).not.toHaveBeenCalled()
+  })
+
   it('holds ambiguous admissions without releasing and reconciles them via lookup before retrying or acknowledging', async () => {
     const claim = makeClaim()
     mocks.peekNextShellWakeupOwner.mockReturnValueOnce(owner).mockReturnValue(undefined)

@@ -233,62 +233,52 @@ export async function prepareDurableDesktop(
       })
     )
     // A replacement desktop still owes notifications for work retained by the previous connection.
-    const activeClaims = new Map<number, { token: ShellClaimToken; cleanupAbort: () => void }>()
-    const releaseTaskClaim = (taskId: number) => {
-      const active = activeClaims.get(taskId)
-      if (!active) return
-      activeClaims.delete(taskId)
-      active.cleanupAbort()
-      terminalTools.releaseActiveClaim(active.token, { consumeBudget: true })
+    const claims = new Map<number, { active?: ShellClaimToken; idle?: ShellClaimToken; cleanupAbort: () => void }>()
+    const settle = (taskId: number, accepted = false) => {
+      const claim = claims.get(taskId)
+      if (!claim) return
+      claims.delete(taskId)
+      claim.cleanupAbort()
+      if (claim.active) {
+        if (accepted) terminalTools.acknowledgeClaim(claim.active)
+        else terminalTools.releaseActiveClaim(claim.active, { consumeBudget: true })
+      }
+      if (accepted && claim.idle) terminalTools.acknowledgeClaim(claim.idle)
     }
     registry.install(
       native.defineExtension({
         name: 'cherry.shell-completions',
         hooks: [
           native.hook(native.GenerationTask, {
-            beforeRequest(request, api, context) {
-              releaseTaskClaim(api.taskId)
-              const thread = String(api.conversationId)
-              const claim = terminalTools.claimActiveCompletions(thread)
-              if (!claim) return
-              const onAbort = () => releaseTaskClaim(api.taskId)
+            async beforeRequest(request, api, context) {
+              settle(api.taskId)
+              const live = await api.snapshot(native.LiveDoc, api.conversationId, context)
+              const first = live?.run?.turns === 0 ? live.run.notification : undefined
+              const marker = first === undefined ? undefined : await api.entry(first, context)
+              const data = marker?.kind === 'cherry.shell-task-notification' ? marker.data : undefined
+              const idle =
+                data && typeof data === 'object' && !Array.isArray(data) && typeof data.submissionId === 'string'
+                  ? terminalTools.findIdleClaimBySubmission(data.submissionId)
+                  : undefined
+              const active = terminalTools.claimActiveCompletions(String(api.conversationId))
+              if (!idle && !active) return
+              const onAbort = () => settle(api.taskId)
               context.abortSignal?.addEventListener('abort', onAbort, { once: true })
-              const cleanupAbort = () => context.abortSignal?.removeEventListener('abort', onAbort)
-              activeClaims.set(api.taskId, { token: claim.token, cleanupAbort })
+              claims.set(api.taskId, {
+                active: active?.token,
+                idle: idle?.token,
+                cleanupAbort: () => context.abortSignal?.removeEventListener('abort', onAbort)
+              })
+              const items = [...(idle?.tasks ?? []), ...(active?.tasks ?? [])]
               return {
                 messages: [
                   ...request.messages,
-                  {
-                    role: 'system' as const,
-                    content: formatShellTaskCompletionNotice(claim.tasks),
-                    timestamp: Date.now()
-                  }
+                  { role: 'system' as const, content: formatShellTaskCompletionNotice(items), timestamp: Date.now() }
                 ]
               }
             },
-            async afterResponse(message, api, context) {
-              const accepted =
-                message.stopReason === 'stop' || message.stopReason === 'length' || message.stopReason === 'toolUse'
-              const active = activeClaims.get(api.taskId)
-              if (active) {
-                activeClaims.delete(api.taskId)
-                active.cleanupAbort()
-                if (accepted) terminalTools.acknowledgeClaim(active.token)
-                else terminalTools.releaseActiveClaim(active.token, { consumeBudget: true })
-              }
-              if (!accepted) return
-              const live = await api.snapshot(native.LiveDoc, api.conversationId, context).catch(() => undefined)
-              const firstId = live?.run?.first
-              if (firstId === undefined) return
-              const firstEntry = await api.entry(firstId, context).catch(() => undefined)
-              const data = firstEntry?.kind === 'cherry.shell-task-notification' ? firstEntry.data : undefined
-              const submissionId =
-                data && typeof data === 'object' && !Array.isArray(data) && typeof data.submissionId === 'string'
-                  ? data.submissionId
-                  : undefined
-              if (!submissionId) return
-              const idleClaim = terminalTools.findIdleClaimBySubmission(submissionId)
-              if (idleClaim) terminalTools.acknowledgeClaim(idleClaim.token)
+            afterResponse(message, api) {
+              settle(api.taskId, ['stop', 'length', 'toolUse'].includes(message.stopReason))
             }
           })
         ]

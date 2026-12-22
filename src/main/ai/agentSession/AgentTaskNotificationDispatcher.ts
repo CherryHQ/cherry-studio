@@ -18,6 +18,7 @@ export class AgentTaskNotificationDispatcher extends BaseService {
   private readonly shellRetryTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
   protected override onInit() {
+    this.isShuttingDown = false
     const delivery = application.get('AgentSessionDeliveryService')
     const tasks = application.get('AgentTaskNotificationService')
     this.subscriptions = [
@@ -79,8 +80,7 @@ export class AgentTaskNotificationDispatcher extends BaseService {
         const claim = inFlightClaims[0]
         const lookup = await runtime.lookupShellTaskContinuation(claim.owner, claim.submissionId)
         if (lookup.status === 'accepted') {
-          tasks.acknowledgeShellClaim(claim.token)
-          outcome = 'continue'
+          outcome = tasks.acknowledgeShellClaim(claim.token) ? 'continue' : 'blocked'
           return
         }
         if (lookup.status === 'in_flight') {
@@ -148,8 +148,7 @@ export class AgentTaskNotificationDispatcher extends BaseService {
         return
       }
       if (result.status === 'already_accepted') {
-        tasks.acknowledgeShellClaim(claim.token)
-        outcome = 'continue'
+        outcome = tasks.acknowledgeShellClaim(claim.token) ? 'continue' : 'blocked'
         return
       }
       if (result.status === 'busy') {

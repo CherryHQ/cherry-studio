@@ -401,7 +401,6 @@ export interface AgentRuntimeConnection {
     readonly replyId: string
     readonly toolCallIds: readonly string[]
     readonly executionIds: readonly string[]
-    readonly text: string
   }): Promise<
     | { readonly status: 'admitted'; readonly nativeSubmissionId: string }
     | { readonly status: 'in_flight'; readonly nativeSubmissionId: string }
@@ -498,6 +497,7 @@ export interface RuntimeCommandContext {
 }
 
 export interface AgentSessionRuntimeDriver {
+  readonly supportsShellTaskContinuation?: boolean
   readonly type: string
   commands?(context: RuntimeCommandContext): RuntimeCommandCapabilities | Promise<RuntimeCommandCapabilities>
   readGoalStatus?(context: AgentSessionContextRow): Promise<AgentGoalStatus | null>

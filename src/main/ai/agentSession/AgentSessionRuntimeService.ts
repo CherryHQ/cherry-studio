@@ -19,11 +19,7 @@ import { modelService } from '@data/services/ModelService'
 import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
-import {
-  formatShellTaskCompletionNotice,
-  type IdleShellWakeupClaim,
-  type ShellWakeupOwner
-} from '@main/ai/agentSession/shellCompletion'
+import { type IdleShellWakeupClaim, type ShellWakeupOwner } from '@main/ai/agentSession/shellCompletion'
 import {
   externalizePersistedAgentSessionToolMedia,
   hasInlineToolOutputMedia
@@ -1244,7 +1240,8 @@ export class AgentSessionRuntimeService extends BaseService {
       const session = agentSessionService.getById(owner.sessionId)
       if (!session || session.deletedAt != null) return { valid: false }
       const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
-      if (!agent || agent.type !== 'pi-durable') return { valid: false }
+      if (!agent || !runtimeDriverRegistry.getAgentSessionDriver(agent.type)?.supportsShellTaskContinuation)
+        return { valid: false }
       const head = agentSessionMessageService.captureHead(owner.sessionId)
       const context = childContexts.resolveBranchContextTx(application.get('DbService').getDb(), owner.sessionId, head)
         .branchContext?.row
@@ -1356,8 +1353,7 @@ export class AgentSessionRuntimeService extends BaseService {
       attempt: claim.attempt,
       replyId: owner.replyId,
       toolCallIds,
-      executionIds: claim.tasks.map((task) => task.executionId),
-      text: formatShellTaskCompletionNotice(claim.tasks)
+      executionIds: claim.tasks.map((task) => task.executionId)
     })
     if (
       (result.status === 'admitted' || result.status === 'in_flight') &&
