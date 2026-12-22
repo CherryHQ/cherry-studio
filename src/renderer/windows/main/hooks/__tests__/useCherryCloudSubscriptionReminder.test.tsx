@@ -74,7 +74,8 @@ function receipt(reason: 'initial' | 'focus_refresh' | 'notification', fresh = t
             quotaExhaustedModelIds: [],
             amdActivationRequiredModels: [],
             signInRequiredModels: [],
-            catalogModelIds: [defaultModelId]
+            catalogModelIds: [defaultModelId],
+            gatewayAvailableModelIds: [defaultModelId]
           }
         }
       : { freshness: 'unknown' as const, error: null },

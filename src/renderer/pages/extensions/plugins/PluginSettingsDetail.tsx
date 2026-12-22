@@ -53,6 +53,7 @@ import {
   SettingsContentColumn,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { usePluginAccess } from '@renderer/hooks/usePluginAccess'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   clearPluginUiPersistCache,
@@ -64,10 +65,13 @@ import {
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
+import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
+import type { ComponentChange } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
+import McpPermissionTable from '../mcp/McpPermissionTable'
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const INITIAL_VISIBLE_SKILLS = 6
@@ -310,13 +314,15 @@ function PluginSchemaFieldRow({
   )
 }
 
-function getTransportLabel(type: 'stdio' | 'sse' | 'streamableHttp'): string {
+type PluginTransport = PluginCatalogItem['mcpServers'][number]['type']
+
+function getTransportLabel(type: Exclude<PluginTransport, 'inMemory'>): string {
   if (type === 'streamableHttp') return 'Streamable HTTP'
   if (type === 'sse') return 'SSE'
   return 'stdio'
 }
 
-function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): string {
+function getTransportBadgeClass(type: PluginTransport): string {
   if (type === 'sse') return 'border border-success-border bg-success-subtle text-success-subtle-foreground'
   if (type === 'streamableHttp') return 'border border-info-border bg-info-subtle text-info-subtle-foreground'
   return 'border-0 bg-muted text-muted-foreground'
@@ -612,6 +618,26 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     }
   }
 
+  const hasBuiltinComponents = Boolean(
+    catalogItem?.builtin && (catalogItem.skills.length || catalogItem.mcpServers.length)
+  )
+  const {
+    data: access,
+    isLoading: loadingAccess,
+    mutate: mutateAccess
+  } = usePluginAccess(pluginId, hasBuiltinComponents)
+  const [savingComponent, setSavingComponent] = useState(false)
+  const toggleComponent = async (body: ComponentChange) => {
+    setSavingComponent(true)
+    try {
+      await mutateAccess(await ipcApi.request('plugin.access.patch', { pluginId, change: body }), false)
+    } catch {
+      toast.error({ title: t('common.save_failed') })
+    } finally {
+      setSavingComponent(false)
+    }
+  }
+
   const display = catalogItem?.display
   const skills = catalogItem?.skills ?? []
   const visibleSkills = showAllSkills ? skills : skills.slice(0, INITIAL_VISIBLE_SKILLS)
@@ -619,6 +645,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const isExternalPackage = Boolean(catalogItem && !catalogItem.builtin)
   const isBusy = clearingCache || clearingData || uninstalling
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+  const componentLocked = !access || !isEnabled || savingComponent || isBusy || toggling
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
   const customCard = CustomComponent ? (
     <section className="mt-8 px-4 first:mt-6">
@@ -865,42 +892,60 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                 const targetSkillId = skill.installedSkillId
                 return (
                   <div key={skill.id}>
-                    <SettingRow
-                      role={targetSkillId ? 'button' : undefined}
-                      tabIndex={targetSkillId ? 0 : undefined}
-                      onClick={
-                        targetSkillId
-                          ? () =>
-                              void navigate({
-                                to: '/app/marketplace/skills/$skillId',
-                                params: { skillId: targetSkillId }
-                              })
-                          : undefined
-                      }
-                      onKeyDown={
-                        targetSkillId
-                          ? (event) => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault()
+                    <div className="flex items-center gap-3">
+                      <SettingRow
+                        role={targetSkillId ? 'button' : undefined}
+                        tabIndex={targetSkillId ? 0 : undefined}
+                        onClick={
+                          targetSkillId
+                            ? () =>
                                 void navigate({
                                   to: '/app/marketplace/skills/$skillId',
                                   params: { skillId: targetSkillId }
                                 })
+                            : undefined
+                        }
+                        onKeyDown={
+                          targetSkillId
+                            ? (event) => {
+                                if (event.key === 'Enter' || event.key === ' ') {
+                                  event.preventDefault()
+                                  void navigate({
+                                    to: '/app/marketplace/skills/$skillId',
+                                    params: { skillId: targetSkillId }
+                                  })
+                                }
                               }
-                            }
-                          : undefined
-                      }
-                      className={cn('py-1.5', targetSkillId && 'cursor-pointer rounded-md hover:bg-muted/40')}>
-                      <div className="min-w-0 flex-1">
-                        <SettingRowTitle className="truncate font-medium">{skill.name}</SettingRowTitle>
-                        {skill.description && (
-                          <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
-                            {skill.description}
-                          </p>
+                            : undefined
+                        }
+                        className={cn(
+                          'min-w-0 flex-1 py-1.5',
+                          targetSkillId && 'cursor-pointer rounded-md hover:bg-muted/40'
+                        )}>
+                        <div className="min-w-0 flex-1">
+                          <SettingRowTitle className="truncate font-medium">{skill.name}</SettingRowTitle>
+                          {skill.description && (
+                            <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
+                              {skill.description}
+                            </p>
+                          )}
+                        </div>
+                        {targetSkillId && (
+                          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                         )}
-                      </div>
-                      {targetSkillId && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-                    </SettingRow>
+                      </SettingRow>
+                      {catalogItem?.builtin && (
+                        <Switch
+                          size="xs"
+                          aria-label={skill.name}
+                          checked={!access?.disabledSkills.includes(skill.id)}
+                          disabled={componentLocked}
+                          onCheckedChange={(next) =>
+                            void toggleComponent({ kind: 'skill', name: skill.id, enabled: next })
+                          }
+                        />
+                      )}
+                    </div>
                     <SettingDivider className={settingsFlatDividerClassName} />
                   </div>
                 )
@@ -926,6 +971,53 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               <SettingTitle>{t('settings.plugins.mcpServersSection', { count: mcpServers.length })}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
               {mcpServers.map((server) => {
+                if (catalogItem?.builtin && server.tools) {
+                  const settings = access?.servers[server.name]
+                  if (!settings) {
+                    return (
+                      <div key={server.name} role="status" className="text-sm text-muted-foreground">
+                        {loadingAccess ? t('common.loading') : t('settings.mcp.runtimeStatus.unavailable')}
+                      </div>
+                    )
+                  }
+                  const locked = componentLocked || !settings.enabled
+                  const changeTool = (name: string, field: 'enabled' | 'autoApprove', value: boolean | null) =>
+                    void toggleComponent({ kind: 'tool', server: server.name, name, field, value })
+                  return (
+                    <div key={server.name} className="pb-3">
+                      <SettingRow>
+                        <SettingRowTitle>
+                          {title} <span className="ml-2 font-mono text-xs text-muted-foreground">{server.name}</span>
+                        </SettingRowTitle>
+                        <Switch
+                          size="sm"
+                          aria-label={title + ' · ' + server.name}
+                          checked={settings.enabled}
+                          disabled={componentLocked}
+                          onCheckedChange={(next) =>
+                            void toggleComponent({ kind: 'server', server: server.name, enabled: next })
+                          }
+                        />
+                      </SettingRow>
+                      <McpPermissionTable
+                        data={server.tools.map((name) => ({
+                          id: name,
+                          name,
+                          title: t(builtinToolLabelKey(name), { defaultValue: name })
+                        }))}
+                        nameLabel={t('settings.mcp.tools.availableTools')}
+                        enableLabel={t('settings.mcp.tools.enable')}
+                        getSettings={({ name }) => ({
+                          enabled: settings.toolSettings[name]?.enabled !== false,
+                          autoApprove: settings.toolSettings[name]?.autoApprove !== false
+                        })}
+                        disabled={locked}
+                        onChange={(tool, field, value) => changeTool(tool.name, field, value)}
+                        onReset={(tool, field) => changeTool(tool.name, field, null)}
+                      />
+                    </div>
+                  )
+                }
                 const targetServerId = server.installedServerId
                 return (
                   <div key={server.key}>
@@ -970,7 +1062,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                           'shrink-0 px-1.5 py-px text-xs font-normal',
                           getTransportBadgeClass(server.type)
                         )}>
-                        {getTransportLabel(server.type)}
+                        {server.type === 'inMemory'
+                          ? t('settings.plugins.builtinBadge')
+                          : getTransportLabel(server.type)}
                       </Badge>
                       {targetServerId && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
                     </SettingRow>

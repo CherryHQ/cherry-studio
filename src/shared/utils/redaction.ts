@@ -176,8 +176,8 @@ export function redactSecretText(text: string, extraKeys: readonly string[] = []
     .replace(withExtras, `$1"${REDACTED}"`)
 }
 
-const AUTH_HEADER_PREFIX =
-  '(?:[Pp][Rr][Oo][Xx][Yy]-)?[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]["\']?\\s*[:=]\\s*["\']?'
+// Require a whole header name so serialized policy fields keep their descriptions.
+const AUTH_HEADER_PREFIX = String.raw`(?<![\p{ID_Continue}\p{Join_Control}$.-])(?:[Pp][Rr][Oo][Xx][Yy]-)?[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]["']?\s*[:=]\s*["']?`
 const AUTH_TOKEN_BOUNDARY = '(?=$|[\\s"\',;}\\]\\)])'
 const AUTH_TOKEN_VALUE =
   `(?!["']?(?:<redacted>|\\[REDACTED\\])["']?${AUTH_TOKEN_BOUNDARY})` +
@@ -203,14 +203,14 @@ export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> 
     name: 'bearer-token',
     re: new RegExp(
       `(?<=${AUTH_HEADER_PREFIX})\\b[Bb][Ee][Aa][Rr][Ee][Rr]\\s+${AUTH_TOKEN_VALUE}|\\bBearer\\s+[A-Za-z0-9_\\-.~+/]+=*${AUTH_TOKEN_BOUNDARY}`,
-      'g'
+      'gu'
     )
   },
   {
     name: 'basic-auth',
     re: new RegExp(
       `(?<=${AUTH_HEADER_PREFIX})\\b[Bb][Aa][Ss][Ii][Cc]\\s+${AUTH_TOKEN_VALUE}|\\b[Bb][Aa][Ss][Ii][Cc]\\s+(?:${BASIC_PADDED_BASE64}|${BASIC_UNPADDED_BASE64})${AUTH_TOKEN_BOUNDARY}`,
-      'g'
+      'gu'
     )
   },
   {

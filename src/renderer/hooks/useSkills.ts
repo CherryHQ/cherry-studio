@@ -70,13 +70,17 @@ function logAndRethrowSkillMutationError(action: string, error: unknown): never 
 }
 
 const SKILL_CATALOG_KEY = 'skill.list_catalog'
+const AGENT_SKILLS_KEY = 'skill.list_for_agent'
 
 /** Refresh both SQLite consumers and the filesystem-enriched catalog after skill mutations. */
 export function useInvalidateSkills() {
   const invalidate = useInvalidateCache()
   const { mutate } = useSWRConfig()
   return useCallback(async () => {
-    await Promise.all([invalidate('/skills'), mutate((key) => Array.isArray(key) && key[0] === SKILL_CATALOG_KEY)])
+    await Promise.all([
+      invalidate('/skills'),
+      mutate((key) => Array.isArray(key) && (key[0] === SKILL_CATALOG_KEY || key[0] === AGENT_SKILLS_KEY))
+    ])
   }, [invalidate, mutate])
 }
 
@@ -153,15 +157,28 @@ export function useReconcileSkillsOnOpen(enabled: boolean): void {
  */
 export function useInstalledSkills(agentId?: string, options: { enabled?: boolean } = {}) {
   const enabled = options.enabled !== false
-  const { data, isLoading, isRefreshing, error, refetch } = useQuery('/skills', {
-    enabled,
-    ...(agentId ? { query: { agentId } } : {})
+  const globalQuery = useQuery('/skills', { enabled: enabled && !agentId })
+  const agentQuery = useSWR<InstalledSkill[], Error>(
+    enabled && agentId ? ([AGENT_SKILLS_KEY, agentId] as const) : null,
+    () => ipcApi.request('skill.list_for_agent', { agentId: agentId! }),
+    { revalidateOnFocus: false, shouldRetryOnError: false, keepPreviousData: true }
+  )
+  const refetchGlobal = globalQuery.refetch
+  const mutateAgent = agentQuery.mutate
+  useDataChange(enabled ? (agentId ? ['/skills', '/agents'] : '/skills') : [], () => {
+    if (agentId) void mutateAgent()
+    else void refetchGlobal()
   })
-  useDataChange(enabled ? '/skills' : [], () => refetch())
   const refresh = useCallback(async () => {
     await ipcApi.request('skill.reconcile', {})
-    return refetch()
-  }, [refetch])
+    if (agentId) return mutateAgent()
+    return refetchGlobal()
+  }, [agentId, mutateAgent, refetchGlobal])
+
+  const data = agentId ? agentQuery.data : globalQuery.data
+  const isLoading = agentId ? agentQuery.isLoading : globalQuery.isLoading
+  const isRefreshing = agentId ? agentQuery.isValidating : globalQuery.isRefreshing
+  const error = agentId ? agentQuery.error : globalQuery.error
 
   return {
     skills: data ?? (EMPTY_SKILLS as InstalledSkill[]),

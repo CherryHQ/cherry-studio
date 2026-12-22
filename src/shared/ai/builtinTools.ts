@@ -756,6 +756,11 @@ export type McpResourceReadResult = z.infer<typeof mcpResourceReadResultSchema>
 export const MCP_TASK_LIST_TOOL_NAME = 'mcp_task_list'
 export const MCP_TASK_STATUS_TOOL_NAME = 'mcp_task_status'
 export const MCP_TASK_CANCEL_TOOL_NAME = 'mcp_task_cancel'
+export const MCP_TASK_TOOL_NAMES = [
+  MCP_TASK_LIST_TOOL_NAME,
+  MCP_TASK_STATUS_TOOL_NAME,
+  MCP_TASK_CANCEL_TOOL_NAME
+] as const
 
 // ── mcp_events_* ────────────────────────────────────────────────
 

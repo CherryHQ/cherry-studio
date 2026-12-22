@@ -208,12 +208,11 @@ export class ClaudeOwner {
     }
   }
 
-  private contextWindow(model: string): number | undefined {
-    const native = this.contextWindows.get(model)
-    if (native !== undefined) return native
+  private contextBudget(model: string) {
     const declared = this.runtime.contextWindow
     const normalize = (id: string) => id.replace(/\[1m\]$/i, '')
-    return declared && normalize(declared.model) === normalize(model) ? declared.tokens : undefined
+    if (declared && normalize(declared.model) === normalize(model)) return declared
+    return { tokens: this.contextWindows.get(model), outputReservation: undefined }
   }
 
   async contextUsage(projection: ClaudeProjection): Promise<OperationResult<ThreadContextUsage>> {
@@ -225,7 +224,8 @@ export class ClaudeOwner {
     let result: OperationResult<ThreadContextUsage>
     try {
       const native = await this.sdk.getContextUsage()
-      const value = normalizeContextUsage(native, this.contextWindow(native.model))
+      const budget = this.contextBudget(native.model)
+      const value = normalizeContextUsage(native, budget.tokens, budget.outputReservation)
       result = {
         status: 'confirmed',
         value: { ...value, revision: `${this.activeSession}:${epoch}:${value.revision}` }
@@ -677,7 +677,7 @@ export class ClaudeOwner {
       const usage =
         event.type === 'message_start' ? event.message.usage : event.type === 'message_delta' ? event.usage : undefined
       const model = this.contextModel ?? this.config.model
-      const window = model ? this.contextWindow(model) : undefined
+      const budget = model ? this.contextBudget(model) : undefined
       if (event.type === 'message_start') this.liveInputUsage = {}
       if (usage) {
         for (const key of ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'] as const)
@@ -694,7 +694,10 @@ export class ClaudeOwner {
             status: 'confirmed',
             value: {
               model,
-              ...(window === undefined ? {} : { contextWindow: window }),
+              ...(budget?.tokens !== undefined && { contextWindow: budget.tokens }),
+              ...(budget?.outputReservation !== undefined && {
+                outputReservation: { tokens: budget.outputReservation, precision: 'reported' as const }
+              }),
               revision: `${this.activeSession}:${this.contextEpoch}:${message.uuid}`,
               basis: 'last-request',
               used: { tokens, precision: 'reported' }

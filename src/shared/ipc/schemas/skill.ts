@@ -97,6 +97,10 @@ export const skillRequestSchemas = {
     input: z.object({ directoryPath: z.string() }),
     output: z.custom<SkillResult<InstalledSkill>>()
   }),
+  'skill.list_for_agent': defineRoute({
+    input: z.strictObject({ agentId: z.string().min(1), search: z.string().trim().min(1).optional() }),
+    output: z.custom<InstalledSkill[]>()
+  }),
   'skill.list_catalog': defineRoute({
     input: z.object({ search: z.string().trim().min(1).optional() }),
     output: z.custom<SkillCatalogEntry[]>()

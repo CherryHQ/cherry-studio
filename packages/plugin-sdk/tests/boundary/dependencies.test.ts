@@ -119,6 +119,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     expect(Object.keys(manifest.exports ?? {})).toEqual([
       '.',
       './api',
+      './build',
       './host',
       './server',
       './server/agent',

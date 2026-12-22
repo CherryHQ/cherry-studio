@@ -10,7 +10,10 @@ sources:
   - src/renderer/pages/launchpad/LaunchpadPage.tsx
   - src/renderer/hooks/useApiGateway.ts
   - src/renderer/pages/settings/ToolSettings/ApiGatewaySettings
-  - src/renderer/pages/settings/DeviceConnectionsSettings
+  - src/renderer/components/DeviceConnectionsPanel
+  - src/renderer/routes/settings/device-connections.tsx
+  - src/renderer/pages/phoneRemote
+  - src/renderer/routes/app/phone-remote.tsx
 ---
 
 # Unified Gateway Reference
@@ -107,7 +110,7 @@ to enable it. It is disabled by default.
 | Another local app uses Cherry Studio's models | Start it and copy the client’s gateway URL. Model requests on loopback do not require a key. The gateway translates supported API protocols for the configured provider. |
 | An Agent uses a Cherry-managed model | Pi and Pi Durable call the gateway in process without a listener. Claude Code uses the internal loopback listener, started on demand independently of the public gateway setting. |
 | PDF translation | Cherry Studio starts the gateway temporarily for the translation task and releases it afterward. You do not need to enable it manually. |
-| A paired device connects to Cherry Studio | For LAN or VPN, choose **Custom → LAN / VPN connection → Allow network access** in **Settings → Device Connections**, then continue to the scan step and approve pairing. Allowing network access starts the gateway if needed. See [LAN exposure](#lan-exposure) for the access boundary. |
+| A paired device connects to Cherry Studio | For LAN or VPN, choose **Custom → LAN / VPN connection → Allow network access** in **Phone Remote** (sidebar, Launchpad, or **Settings → Phone Remote**), then continue to the scan step and approve pairing. Allowing network access starts the gateway if needed. See [LAN exposure](#lan-exposure) for the access boundary. |
 
 ### Start the gateway for a client
 
@@ -196,7 +199,9 @@ src/main/ipc/handlers/apiGateway.ts       ← thin lifecycle-service adapters
 src/main/data/services/ApiGatewayPairedDeviceService.ts ← paired-device persistence + remote authorization grants
 src/renderer/hooks/useApiGateway.ts       ← renderer state (config + running + loading) and actions
 src/renderer/pages/settings/ToolSettings/ApiGatewaySettings/   ← API client settings UI
-src/renderer/pages/settings/DeviceConnectionsSettings/         ← remote pairing approval and paired-device access UI
+src/renderer/components/DeviceConnectionsPanel/                ← Phone Remote panel: remote pairing approval and paired-device access UI
+src/renderer/pages/phoneRemote/                                ← Phone Remote app page (`/app/phone-remote`)
+src/renderer/routes/settings/device-connections.tsx             ← Settings entry for the same panel
 ```
 
 ## HTTP surface
@@ -289,7 +294,7 @@ are off, the listener returns to loopback.
 
 The root guard checks the socket peer before CORS. LAN model API sharing allows
 model listing, generation, and token counting after API key verification.
-Device Connections allows the encrypted `/v1/remote/connect` WebSocket upgrade.
+Phone Remote pairing allows the encrypted `/v1/remote/connect` WebSocket upgrade.
 MCP, knowledge bases, and OpenAPI docs remain loopback-only. Plain HTTP does
 not encrypt the gateway key.
 
@@ -307,17 +312,23 @@ issues Claude Code a credential bound to its Agent session. The listener
 verifies that credential against the claimed session before opening its replay
 checkpoint. Calling `ensureInternalGateway` without a session ID returns the
 general internal key, which grants no checkpoint access.
-`createScopedCredential({ path, model })` issues a key for a single consumer run
-that only calls that path with that model and is revoked by `dispose`. Local
+`createScopedCredential({ paths, model })` issues a key for a single consumer run
+that only calls those paths with that model and is revoked by `dispose`. Local
 Agent connections may additionally bind `agentSessionId` in this in-memory scope;
 request headers cannot override that binding or attribute an unbound scoped key.
+Every scoped credential uses the public Cloud catalog, including Code tools and
+BabelDOC PDF translation. Binding an Agent session ID does not change this rule.
+Work agent session credentials keep their existing access.
 The runtime host resolves the active assistant message at request start. The
 internal listener accepts only those keys, sent in a header. The public listener
 rejects internal credentials. The public gateway lists enabled CherryAI subscription
-chat models granted by the current Cherry Cloud entitlement snapshot as
-`cherryai-subscription:<apiModelId>`. If the snapshot refresh fails or takes
-longer than one second, the directory returns the other providers' models.
-The provider checks entitlements before sending
+chat models as `cherryai-subscription:<apiModelId>` only when the current Cherry
+Cloud snapshot both grants them and lists them in the server's gateway catalog
+(`gatewayAvailableModelIds`). Public and scoped generation requests check the final
+model after continuation routing. An unreadable catalog opens no Cloud models. Token-count
+endpoints skip the catalog and estimate from the stored model. If the snapshot
+refresh fails or takes longer than one second, the directory returns the other
+providers' models. The provider checks entitlements before sending
 requests, and the server enforces quota. Internal consumers still apply
 their feature-specific model selection rules. Gateway requests run without
 Cherry's retries or fallback models.
@@ -554,7 +565,7 @@ cache and config lives in the Preference subsystem.
 | `api_gateway.lan_http.set_enabled` | open or close LAN model API sharing | `ApiGatewayService.setLanHttpEnabled(enabled)` |
 | `api_gateway.lan_http.addresses` | reachable-interface URLs for the currently bound port | `ApiGatewayService.getLanHttpAddresses()` |
 | `api_gateway.models` | configured display names, model IDs, and ownership for the gateway catalog | `getGatewayModelCatalog()` |
-| `api_gateway.remote.recover_identity` | main window only, check or retry the local identity, or confirm a reset with the current revision | `RemoteAccessService.recoverIdentity()` |
+| `api_gateway.remote.recover_identity` | main or active detached application window only, check or retry the local identity, or confirm a reset with the current revision | `RemoteAccessService.recoverIdentity()` |
 | `api_gateway.remote.list_address_options` | available interface addresses for direct pairing setup | `ApiGatewayService.getRemoteEndpoint().addressOptions` |
 | `api_gateway.remote.create_invitation` | active LAN endpoint + one-time invitation and desktop identity; failures use the standard IpcApi error channel | `ApiGatewayService.createRemoteInvitation()` |
 | `api_gateway.remote.list_claims` / `api_gateway.remote.decide_pairing` | pending pairing claims and the local approve/reject decision with granted capabilities | `RemoteAccessService` |
@@ -565,6 +576,13 @@ key and revokes all Noise grants. On each phone, add the desktop again with a ne
 
 `api_gateway.remote.pairing_changed` is a payload-free signal that refreshes
 pending claims in every settings window.
+
+Main keeps a single invitation and pending claim, so each `create_invitation`
+replaces the previous ones and broadcasts `api_gateway.remote.invitation_created`
+with the new `invitationId`. Every mounted pairing panel refreshes its claims, and
+a panel showing a different invitation drops that QR code and offers Refresh.
+Panels create invitations only on an explicit scan or refresh; a panel hidden by
+React Activity ends its scan and returns idle when shown again.
 
 ### Preferences (`feature.api_gateway.*`)
 
@@ -589,7 +607,9 @@ the three IpcApi actions plus `setApiGatewayConfig`. Main owns writes to the
 protocol URLs based on the listening port, model IDs from the gateway catalog, a LAN sharing switch, and
 advanced port and credential controls.
 
-`DeviceConnectionsSettings` owns device pairing and access revocation. When
+`DeviceConnectionsPanel` owns device pairing and access revocation. The Phone Remote
+app (`/app/phone-remote`) and Settings (`/settings/device-connections`) render the same
+panel and share the `settings.device_connections.step` onboarding step. When
 the gateway is stopped, it links to Unified Gateway settings.
 The pairing section uses the same gateway-required guidance. If LAN intent is
 enabled but its listener is down, the page offers Retry alongside Disable LAN
