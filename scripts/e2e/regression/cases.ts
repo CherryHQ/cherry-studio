@@ -888,6 +888,13 @@ export const REGRESSION_CASES = [
     tasks: ['chat-core', 'daily-1222', 'daily-20261222'],
     phase: 'chatCore',
     capabilities: []
+  },
+  {
+    id: 'MP-182',
+    title: 'MCP JSON import trust confirmation shows the working directory of each stdio server',
+    tasks: ['mcp-skills', 'daily-1222', 'daily-20261222'],
+    phase: 'integrations',
+    capabilities: []
   }
 ] as const
 

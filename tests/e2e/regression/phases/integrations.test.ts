@@ -19,6 +19,7 @@ import { sendChatMarker } from '../helpers/chat'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
 import { openMcpServers, openSkillsLibrary } from '../helpers/settings'
+import { mcpImportTrustWorkingDirectory } from '../scenarios/mcpImportTrustWorkingDirectory'
 import { skillChatTrigger } from '../scenarios/skillChatTrigger'
 import { toolSettings } from '../scenarios/toolSettings'
 
@@ -338,4 +339,8 @@ test(...caseDefinition('MP-139'), async ({ app, mainWindow: page }, testInfo) =>
 
 test(...caseDefinition('MP-138'), async ({ app, mainWindow: page }, testInfo) => {
   await skillChatTrigger(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-182'), async ({ app, mainWindow: page }, testInfo) => {
+  await mcpImportTrustWorkingDirectory(app, page, testInfo)
 })
