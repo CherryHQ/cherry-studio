@@ -1,8 +1,16 @@
 {
   "name": "@cherrystudio/agent-runtime-pi-acp",
   "version": "0.0.0",
-  "private": true,
   "description": "Pi-specific ACP session behavior and bundled bridge for the installed Pi CLI.",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/agent-runtime-pi-acp"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -15,6 +23,9 @@
       "types": "./dist/cli.d.mts",
       "default": "./dist/cli.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown",
