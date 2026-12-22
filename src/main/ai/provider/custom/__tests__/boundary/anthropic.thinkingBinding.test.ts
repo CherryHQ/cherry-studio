@@ -15,6 +15,7 @@ import { anthropicThinkingBindingFeature } from '../../../../runtime/aiSdk/param
 import { buildContextOptions } from '../../../../runtime/aiSdk/params/features/contextBuild'
 import { conversationStateReplayFeature } from '../../../../runtime/aiSdk/params/features/conversationStateReplay'
 import type { RequestScope } from '../../../../runtime/aiSdk/params/scope'
+import { createRetryableWrap } from '../../../../runtime/aiSdk/retry/createRetryableWrap'
 import { dropEmptyContentParts } from '../../../../streamManager/persistence/PersistenceBackend'
 import { createAihubmix } from '../../aihubmix/aihubmixProvider'
 
@@ -34,13 +35,24 @@ const prompt: LanguageModelV3CallOptions['prompt'] = [
   { role: 'user', content: [{ type: 'text', text: 'Follow up.' }] }
 ]
 
+const signatureError = 'Invalid `signature` in `thinking` block. The block is bound to a different conversation.'
+function rejectRequest(message = signatureError) {
+  return Response.json({ type: 'error', error: { type: 'invalid_request_error', message } }, { status: 400 })
+}
+
 async function send({
+  respond,
+  stream = false,
+  requestRepairRetries = 3,
   providerId = 'anthropic',
   baseURL = directURL,
   wireModel = modelId,
   contextOwner,
   callOptions
 }: {
+  respond?: (body: unknown) => Response | undefined
+  stream?: boolean
+  requestRepairRetries?: number
   providerId?: string
   baseURL?: string
   wireModel?: string
@@ -60,6 +72,8 @@ async function send({
     fetch: async (_url, init) => {
       body = JSON.parse(String(init?.body))
       headers = new Headers(init?.headers)
+      const response = respond?.(body)
+      if (response) return response
       return Response.json({
         id: 'message',
         type: 'message',
@@ -80,7 +94,14 @@ async function send({
   const model = context.middlewares?.length
     ? wrapLanguageModel({ model: sdkModel, middleware: context.middlewares })
     : sdkModel
-  await model.doGenerate({ prompt, ...callOptions })
+  const wrap = createRetryableWrap({
+    fallbacks: [],
+    requestRepairRetries,
+    retryPolicy: { enabled: false, maxAttempts: 3, backoffEnabled: false, fallbackModelIds: [] }
+  })
+  const wrapped = wrap?.(model) ?? model
+  if (stream) await wrapped.doStream({ prompt, ...callOptions })
+  else await wrapped.doGenerate({ prompt, ...callOptions })
   return { body, headers }
 }
 
@@ -206,7 +227,7 @@ describe('Anthropic Messages thinking binding', () => {
     { providerId: 'custom', wireModel: 'claude-haiku-5-5' },
     { providerId: 'anthropic', wireModel: modelId },
     { providerId: 'custom', wireModel: modelId, thinking: { type: 'between_tools' } }
-  ])('omits history signatures on compatible endpoints %#', async ({ providerId, wireModel, thinking }) => {
+  ])('retains accepted history signatures on compatible endpoints %#', async ({ providerId, wireModel, thinking }) => {
     const { body, headers } = await send({
       providerId,
       wireModel,
@@ -214,10 +235,67 @@ describe('Anthropic Messages thinking binding', () => {
       callOptions: { providerOptions: { anthropic: { thinking } } }
     })
     expect(headers.get('anthropic-beta') ?? '').not.toContain(beta)
-    expect(body).toMatchObject({ messages: [{}, { content: [{ type: 'text', text: 'Earlier answer.' }] }, {}] })
+    expect(JSON.stringify(body)).toContain('signed-by-claude')
   })
 
-  it('keeps only the current tool chain signed on compatible endpoints', async () => {
+  it.each([
+    { label: 'a generic 400', message: 'Bad Request' },
+    { label: 'a request signature', message: 'Invalid signature in request' },
+    { label: 'caller ownership', contextOwner: 'caller' as const },
+    { label: 'an official endpoint', baseURL: directURL },
+    { label: 'disabled repairs', requestRepairRetries: 0 },
+    { label: 'disabled replay', callOptions: { providerOptions: { anthropic: { sendReasoning: false } } } },
+    { label: 'no history', callOptions: { prompt: [prompt[0]] } }
+  ])('does not repair $label', async ({ message, ...options }) => {
+    const calls: unknown[] = []
+    await expect(
+      send({
+        baseURL: 'https://gateway.example/v1',
+        ...options,
+        respond(body) {
+          calls.push(body)
+          return rejectRequest(message)
+        }
+      })
+    ).rejects.toThrow()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('does not retry a cancelled request after a signature rejection', async () => {
+    const controller = new AbortController()
+    let calls = 0
+    await expect(
+      send({
+        baseURL: 'https://gateway.example/v1',
+        callOptions: { abortSignal: controller.signal },
+        respond() {
+          calls++
+          controller.abort()
+          return rejectRequest()
+        }
+      })
+    ).rejects.toThrow()
+    expect(calls).toBe(1)
+  })
+
+  it.each([false, true])('stops after one rejected repair (stream %s)', async (stream) => {
+    const calls: unknown[] = []
+    await expect(
+      send({
+        baseURL: 'https://gateway.example/v1',
+        stream,
+        respond(body) {
+          calls.push(body)
+          return rejectRequest()
+        }
+      })
+    ).rejects.toThrow()
+    expect(calls).toHaveLength(2)
+    expect(JSON.stringify(calls[0])).toContain('signed-by-claude')
+    expect(JSON.stringify(calls[1])).not.toContain('signed-by-claude')
+  })
+
+  it('repairs a rejected history without changing the current tool chain', async () => {
     const step = (id: string): LanguageModelV3CallOptions['prompt'] => [
       {
         role: 'assistant',
@@ -231,7 +309,13 @@ describe('Anthropic Messages thinking binding', () => {
         content: [{ type: 'tool-result', toolCallId: id, toolName: 'lookup', output: { type: 'text', value: 'Found' } }]
       }
     ]
+    const calls: unknown[] = []
     const { body } = await send({
+      wireModel: 'claude-haiku-5-5',
+      respond(request) {
+        calls.push(request)
+        return calls.length === 1 ? rejectRequest() : undefined
+      },
       providerId: 'custom',
       baseURL: 'https://gateway.example/v1',
       callOptions: {
@@ -239,6 +323,8 @@ describe('Anthropic Messages thinking binding', () => {
         tools: [{ type: 'function', name: 'lookup', inputSchema: { type: 'object' } }]
       }
     })
+    expect(calls).toHaveLength(2)
+    expect(JSON.stringify(calls[0])).toContain('signed-by-claude')
     expect(body).toMatchObject({
       messages: [
         {},

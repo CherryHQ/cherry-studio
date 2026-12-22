@@ -53,6 +53,13 @@ HTTP 400. If the error explicitly recommends setting `reasoning_effort` to
 the existing attempt budget. The retry preserves the tools. Subsequent calls
 start with the configured effort, even for the same model and host.
 
+On compatible Anthropic Messages endpoints, a pre-stream HTTP 400 that
+explicitly rejects a thinking signature or its conversation binding allows
+one repair within the attempt budget. The Anthropic adapter retries on the
+same model without signed or redacted thinking from before the latest user
+message. Tool steps in the current turn retain their thinking. The repair
+requires removable history and applies only to this call.
+
 Authenticated Claude Code Responses requests can repair an explicit HTTP 400
 rejection of the `developer` role once on the same model and credential. See
 [the gateway's instruction placement rules](../api-gateway/README.md#streaming-response-commitment).
