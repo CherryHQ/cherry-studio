@@ -270,6 +270,30 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     expect(snapshot.isDisabled('mcp__server__search')).toBe(false)
   })
 
+  // Catches a replacement server inheriting a removed mount's claimed name (and approvals)
+  // through the prewarm path when the snapshot had other mounts but not that key.
+  it('does not bind a replacement server to a removed mount name', async () => {
+    const servers: Record<string, { id: string; name: string; isActive: boolean }> = {
+      'mcp-a': { id: 'mcp-a', name: 'docs', isActive: true },
+      'mcp-b': { id: 'mcp-b', name: 'docs', isActive: true },
+      'mcp-c': { id: 'mcp-c', name: 'wiki', isActive: true }
+    }
+    mocks.findMcpServer.mockImplementation((id: string) => servers[id])
+    mocks.getById.mockImplementation((id: string) => servers[id])
+    // docs (mcp-a) is mounted but undiscovered; wiki's tool is known, so this is no prewarm.
+    mocks.listMcpTools.mockImplementation((serverId: string) => (serverId === 'mcp-c' ? [{ name: 'search' }] : []))
+    const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-a', 'mcp-c']))
+    expect(snapshot.mcpIdentity('mcp__wiki__search')?.serverId).toBe('mcp-c')
+
+    // mcp-a is removed and mcp-b registers under the same claimed name.
+    mocks.listMcpTools.mockReturnValue([{ name: 'search' }])
+    await snapshot.update(makeAgent([], ['mcp-b', 'mcp-c']))
+
+    expect(snapshot.mcpIdentity('mcp__docs__search')).toBeUndefined()
+    expect(accessFor(snapshot, 'mcp__docs__search').enabled).toBe(false)
+    expect(snapshot.mcpIdentity('mcp__wiki__search')?.serverId).toBe('mcp-c')
+  })
+
   it('resolves the runtime name Claude Code derives from the SDK server key', async () => {
     mocks.listMcpTools.mockReturnValueOnce([{ name: 'docs.search', description: 'Search docs' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
