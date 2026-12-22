@@ -283,6 +283,21 @@ export const CommandCodeModelsResponseSchema = z.object({
   )
 })
 
+// === Malibu (OpenAI-compatible with served limits and media output types) ===
+
+export const MalibuModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      owned_by: z.string().optional(),
+      context_length: z.number().nullish(),
+      max_output_tokens: z.number().nullish(),
+      /** Declared by the image and video generators; chat models omit it. */
+      output_modalities: z.array(z.string()).nullish()
+    })
+  )
+})
+
 // === OVMS (OpenVINO Model Server) ===
 
 export const OVMSConfigResponseSchema = z.record(

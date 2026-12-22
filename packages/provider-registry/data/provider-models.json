@@ -27356,6 +27356,218 @@
       }
     },
     {
+      "apiModelId": "claude-fable-5.2",
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000
+      },
+      "modelId": "claude-fable-5-2",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "claude-opus-5.5",
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000
+      },
+      "modelId": "claude-opus-5-5",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "claude-sonnet-5.5",
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000
+      },
+      "modelId": "claude-sonnet-5-5",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash",
+      "limits": {
+        "maxOutputTokens": 131072
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-1214",
+      "limits": {
+        "maxOutputTokens": 131072
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "deepseek-v4-flash",
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "deepseek-v4-flash",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "deepseek-v4-pro-0813",
+      "limits": {
+        "maxOutputTokens": 131072
+      },
+      "modelId": "deepseek-v4-pro",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "deepseek-v4-pro",
+      "limits": {
+        "maxOutputTokens": 131072
+      },
+      "modelId": "deepseek-v4-pro",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "gemini-4-argon",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "gemini-4-argon",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "gemini-4-carbon",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "gemini-4-carbon",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "gemini-4-neon",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "gemini-4-neon",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "glm-5.3-flash",
+      "capabilities": {
+        "remove": ["image-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 65536
+      },
+      "modelId": "glm-5-3-flash",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "gpt-6.2-astra",
+      "limits": {
+        "contextWindow": 400000
+      },
+      "modelId": "gpt-6-2-astra",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "grok-4.7",
+      "limits": {
+        "maxOutputTokens": 131072
+      },
+      "modelId": "grok-4-7",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "inkling-2-mini",
+      "capabilities": {
+        "remove": ["image-recognition"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "inkling-2-mini",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "kimi-k3",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "kimi-k3",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "kimi-k3.1-pro",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "maxOutputTokens": 131072
+      },
+      "modelId": "kimi-k3-1-pro",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "kimi-k3.1-pro-highspeed",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "maxOutputTokens": 131072
+      },
+      "modelId": "kimi-k3-1-pro-highspeed",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "llama-3.2-3b-instruct",
+      "limits": {
+        "contextWindow": 20000
+      },
+      "modelId": "llama-3-2-3b-instruct",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "mimo-v2.6-pro",
+      "capabilities": {
+        "remove": ["audio-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "modelId": "mimo-v2-6-pro",
+      "providerId": "malibu"
+    },
+    {
+      "apiModelId": "qwen3.8-27b",
+      "capabilities": {
+        "remove": ["image-recognition", "video-recognition"]
+      },
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "qwen3-8-27b",
+      "providerId": "malibu"
+    },
+    {
       "apiModelId": "mimo-v2.5",
       "modelId": "mimo-v2-5",
       "providerId": "mimo",
@@ -62200,5 +62412,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "df7a44f5ed054ec4"
+  "version": "3e7158d3ba5bc64b"
 }
