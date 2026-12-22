@@ -366,6 +366,7 @@
   "agent.right_pane.info.desktop_control.stopping": "Se oprește",
   "agent.right_pane.info.desktop_control.title": "Control desktop",
   "agent.right_pane.info.desktop_control.unconfirmed": "Curățare neconfirmată",
+  "agent.right_pane.info.finished_tasks": "Sarcini încheiate",
   "agent.right_pane.info.mcp_servers": "Conectori MCP",
   "agent.right_pane.info.other_tasks": "Alte sarcini",
   "agent.right_pane.info.plan": "Plan",

@@ -359,7 +359,7 @@ export class ClaudeOwner {
         parent_tool_use_id: null,
         session_id: this.activeSession
       }
-      if (policy !== 'steer') projection.control.beginTurn()
+      if (policy !== 'steer') projection.control.startForegroundInput(uuid)
       if (uuid !== inputId) this.nativeInputIds.set(inputId, uuid)
       this.inputs.set(uuid, input)
       this.queue.push({ input, message, resolve })
@@ -794,6 +794,7 @@ export class ClaudeOwner {
       }
     }
     const steers: string[] = []
+    const boundaryInputUuids: string[] = []
     const requesting = message.type === 'system' && message.subtype === 'status' && message.status === 'requesting'
     if (message.type === 'assistant' || message.type === 'stream_event' || message.type === 'result' || requesting) {
       // Request membership precedes streamed content; reply UUIDs may still describe the original turn.
@@ -807,6 +808,7 @@ export class ClaudeOwner {
         if (typeof uuid !== 'string') continue
         const input = this.inputs.get(uuid)
         if (!input) continue
+        boundaryInputUuids.push(uuid)
         if (input.steer && !input.boundary) {
           input.boundary = true
           steers.push(input.state.inputId)
@@ -835,7 +837,8 @@ export class ClaudeOwner {
       steers.length ? [{ type: 'input-boundary', inputIds: steers }] : [],
       compactedContext && message.type === 'system' && message.subtype === 'compact_boundary'
         ? await this.compactionSummary(message.session_id, message.uuid)
-        : undefined
+        : undefined,
+      steers.length ? boundaryInputUuids : undefined
     )
   }
 

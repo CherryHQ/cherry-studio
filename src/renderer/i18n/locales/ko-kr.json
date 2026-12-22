@@ -366,6 +366,7 @@
   "agent.right_pane.info.desktop_control.stopping": "중지 중",
   "agent.right_pane.info.desktop_control.title": "데스크톱 제어",
   "agent.right_pane.info.desktop_control.unconfirmed": "정리 여부 확인되지 않음",
+  "agent.right_pane.info.finished_tasks": "완료된 작업",
   "agent.right_pane.info.mcp_servers": "MCP 커넥터",
   "agent.right_pane.info.other_tasks": "다른 작업",
   "agent.right_pane.info.plan": "계획",

@@ -366,6 +366,7 @@
   "agent.right_pane.info.desktop_control.stopping": "Stopping",
   "agent.right_pane.info.desktop_control.title": "Desktop control",
   "agent.right_pane.info.desktop_control.unconfirmed": "Cleanup unconfirmed",
+  "agent.right_pane.info.finished_tasks": "Finished tasks",
   "agent.right_pane.info.mcp_servers": "MCP Connectors",
   "agent.right_pane.info.other_tasks": "Other tasks",
   "agent.right_pane.info.plan": "Plan",

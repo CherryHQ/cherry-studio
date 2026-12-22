@@ -366,6 +366,7 @@
   "agent.right_pane.info.desktop_control.stopping": "Arrêt en cours",
   "agent.right_pane.info.desktop_control.title": "Contrôle du bureau",
   "agent.right_pane.info.desktop_control.unconfirmed": "Nettoyage non confirmé",
+  "agent.right_pane.info.finished_tasks": "Tâches terminées",
   "agent.right_pane.info.mcp_servers": "Connecteurs MCP",
   "agent.right_pane.info.other_tasks": "Autres tâches",
   "agent.right_pane.info.plan": "Plan",
