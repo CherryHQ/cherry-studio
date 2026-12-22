@@ -426,6 +426,11 @@
           "id": "sidebar-shortcut:core.app:paintings",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "paintings" } },
           "type": "shortcut"
+        },
+        {
+          "id": "sidebar-shortcut:core.app:marketplace",
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "marketplace" } },
+          "type": "shortcut"
         }
       ],
       "status": "classified",

@@ -64,7 +64,8 @@ describe('DefaultPreferences', () => {
       'agents',
       'assistants',
       'translate',
-      'paintings'
+      'paintings',
+      'marketplace'
     ].map((resourceId) => {
       const target: SidebarShortcutTarget = {
         kind: 'resource',

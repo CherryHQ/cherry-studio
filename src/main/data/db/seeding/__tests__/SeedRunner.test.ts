@@ -203,7 +203,7 @@ describe('SeedRunner', () => {
       new SeedRunner(dbh.db).runAll(seeders)
       new SeedRunner(dbh.db).runAll(seeders)
 
-      expect(readSidebar()).toEqual(['agents', 'assistants', 'translate', 'paintings'].map(appShortcut))
+      expect(readSidebar()).toEqual(['agents', 'assistants', 'translate', 'paintings', 'marketplace'].map(appShortcut))
     })
 
     it('removes only Phone Remote from an upgraded sidebar, once', () => {
@@ -233,6 +233,22 @@ describe('SeedRunner', () => {
         .run()
       new SeedRunner(dbh.db).runAll(seeders)
       expect(readSidebar()).toEqual(repinned)
+    })
+
+    it('appends only Extensions once to an upgraded sidebar that never had it', () => {
+      const stored = [appShortcut('notes'), appShortcut('agents')]
+      dbh.db
+        .insert(appStateTable)
+        .values({ key: BOOTSTRAP_MARKER_KEY, value: { completedAt: 1 } })
+        .run()
+      dbh.db.insert(preferenceTable).values({ scope: 'default', key: 'ui.sidebar_shortcut', value: stored }).run()
+
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual([...stored, appShortcut('marketplace')])
+
+      dbh.db.update(preferenceTable).set({ value: stored }).where(eq(preferenceTable.key, 'ui.sidebar_shortcut')).run()
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(stored)
     })
   })
 
