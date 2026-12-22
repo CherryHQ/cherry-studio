@@ -27,6 +27,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { loggerService } from '@logger'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { durableContextIdentity } from '@main/ai/agentSession/durableNativeContext'
+import { getManualCompactionTurn } from '@main/ai/agentSession/manualCompactCommand'
 import {
   prepareNativeSubmission,
   lookupNativeInput,
@@ -96,10 +97,6 @@ type DurableChildResource = {
   /** In-flight commands keep the native handle alive through admission. */
   pins: number
   finished: boolean
-}
-
-function isCompactCommand(text: string) {
-  return /^\/compact(?:\s|$)/.test(text.trim())
 }
 
 function isClearCommand(text: string) {
@@ -476,7 +473,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     const message = await expandPiSkillPrompt(this.input.sessionId, input.message)
     if (this.stopGeneration !== stopGeneration || this.closing) return
     const text = buildAgentUserContent(message)
-    const manual = !input.systemReminder && isCompactCommand(text)
+    const manual = getManualCompactionTurn('pi-durable', text, !!input.systemReminder)
     if (manual && this.sending) throw new Error('Durable cannot compact while native work is running')
     // Compaction is not an input run; the host holds input behind its compaction occupancy.
     if (this.compacting) throw new Error('Durable is compacting')
@@ -509,9 +506,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.compacting = true
       this.events.push({ type: 'compaction-start', trigger })
       try {
-        const compacted = await this.handle.durable.compact(
-          manual ? text.trim().slice('/compact'.length).trim() || undefined : undefined
-        )
+        const compacted = await this.handle.durable.compact(manual?.instructions || undefined)
         if (compacted.status !== 'confirmed') throw new Error(compacted.error.message)
         if (manual && !this.closing && !compacted.value.compacted)
           this.projection?.notice(t('common.agent_compaction_unchanged'))
@@ -607,7 +602,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           this.compacting ||
           this.handle !== handle ||
           (kind === 'steer' ? !this.active : !this.sending) ||
-          isCompactCommand(text) ||
+          getManualCompactionTurn('pi-durable', text, false) ||
           isClearCommand(text)
         )
           return {

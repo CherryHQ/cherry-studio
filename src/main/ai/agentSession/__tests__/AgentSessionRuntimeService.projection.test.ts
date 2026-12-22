@@ -63,7 +63,7 @@ async function fixture(
       providerId: 'test',
       modelId: 'model',
       name: 'Model',
-      capabilities: [],
+      capabilities: ['function-call'],
       supportsStreaming: true,
       orderKey: 'a0'
     })
@@ -1526,7 +1526,7 @@ it('releases unplaced inputBinding when recovering an unresolved steer across re
       providerId: 'test',
       modelId: 'model',
       name: 'Model',
-      capabilities: [],
+      capabilities: ['function-call'],
       supportsStreaming: true,
       orderKey: 'a0'
     })

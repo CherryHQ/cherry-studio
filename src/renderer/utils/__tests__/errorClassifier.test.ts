@@ -12,7 +12,7 @@ import {
   getProviderAuthenticationFailure,
   isUnattributedClaudeCodeExit
 } from '../errorClassifier'
-import { serializeToastError } from '../errorToast'
+import { errorToastPresentations, serializeToastError } from '../errorToast'
 
 function makeError(overrides: Partial<SerializedError> = {}): SerializedError {
   return { name: 'Error', message: 'test error', stack: null, ...overrides }
@@ -62,6 +62,15 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  it('provides model switching guidance for unsupported tools', () => {
+    expect(classifyError(makeError({ message: 'MODEL_TOOL_CALLING_UNSUPPORTED' }), 'openai')).toMatchObject({
+      category: 'tool_unsupported',
+      i18nKey: 'error.diagnosis.tool_unsupported',
+      navTarget: '/settings/provider?id=openai'
+    })
+    expect(errorToastPresentations.tool_unsupported).toEqual({ type: 'warning', action: 'switchModel' })
+  })
+
   describe.each(['cherryai-subscription', 'cherryai'])('managed provider %s', (providerId) => {
     it.each([400, 401, 403, 404, 429])('omits provider settings for HTTP %i', (statusCode) => {
       expect(classifyError(makeApiCallAttempt({ statusCode }), providerId).navTarget).toBeNull()

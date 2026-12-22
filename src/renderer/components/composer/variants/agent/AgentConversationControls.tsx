@@ -12,6 +12,7 @@ import { type ResourceEditDialogTarget } from '@renderer/components/resourceCata
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
+import { isModelToolCallingDisabled } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { getProviderDisplayNameById } from '@renderer/utils/naming'
 import { cn } from '@renderer/utils/style'
@@ -251,6 +252,7 @@ function ModelControl({
         value={model}
         onSelect={onModelSelect}
         filter={modelFilter}
+        isModelDisabled={isModelToolCallingDisabled}
         shortcut={canChangeModel ? 'chat.model.select' : undefined}
         side={side}
         align={align}

@@ -6,11 +6,12 @@ import type * as ReactHookForm from 'react-hook-form'
 import { useWatch } from 'react-hook-form'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as AgentModelFilterModule from '@renderer/hooks/agent/useAgentModelFilter'
 import type { AutoConfigProgressView } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import type { AgentType } from '@shared/data/types/agent'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { MODEL_CAPABILITY, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import type { ResourceCreateWizardFormValues, ResourceCreateWizardKind } from '../types'
@@ -44,7 +45,7 @@ function makeModel(id: UniqueModelId = 'provider::default'): Model {
     providerId: 'provider',
     apiModelId: id.split('::')[1],
     name: 'Default model',
-    capabilities: [],
+    capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
     supportsStreaming: true,
     isEnabled: true,
     isHidden: false
@@ -107,7 +108,8 @@ vi.mock('@renderer/hooks/useProvider', () => ({
   useProviderById: () => ({ provider: modelHook.defaultProvider })
 }))
 
-vi.mock('@renderer/hooks/agent/useAgentModelFilter', () => ({
+vi.mock('@renderer/hooks/agent/useAgentModelFilter', async (importOriginal) => ({
+  ...(await importOriginal<typeof AgentModelFilterModule>()),
   useAgentModelFilter: (agentType: AgentType | undefined) => (model: Model, provider?: Provider) =>
     modelHook.agentModelFilter(agentType, model, provider)
 }))
@@ -263,12 +265,28 @@ const draft = {
 ${'Keep every instruction across tab switches.\n'.repeat(40)}DRAFT_END  `
 }
 
-function StepHarness({ form }: { form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues> }) {
+function StepHarness({
+  form,
+  modelFilter,
+  isModelDisabled
+}: {
+  modelFilter?: (model: Model) => boolean
+  isModelDisabled?: (model: Model) => boolean
+  form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues>
+}) {
   const modelId = useWatch({ control: form.control, name: 'modelId' })
   const name = useWatch({ control: form.control, name: 'name' })
 
   return (
     <>
+      {[[], [MODEL_CAPABILITY.FUNCTION_CALL]].map((capabilities, index) => {
+        const model = { ...makeModel(), capabilities }
+        return !modelFilter || modelFilter(model) ? (
+          <button type="button" key={index} disabled={isModelDisabled?.(model)}>
+            {index ? 'capable' : 'incapable'}
+          </button>
+        ) : null
+      })}
       <div data-testid="model-id">{modelId ?? 'empty'}</div>
       <div data-testid="name">{name || 'empty'}</div>
       <DraftValues form={form} />
@@ -636,6 +654,15 @@ describe('ResourceCreateWizard', () => {
     )
 
     expect(await screen.findByTestId('model-id')).toHaveTextContent('provider::default')
+  })
+
+  it('lists incapable agent models as disabled and does not preselect one', async () => {
+    modelHook.defaultModel = { ...makeModel(), capabilities: [] }
+    render(<ResourceCreateWizard kind="agent" open onOpenChange={vi.fn()} onSubmit={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: 'incapable' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'capable' })).toBeEnabled()
+    expect(await screen.findByTestId('model-id')).toHaveTextContent('empty')
   })
 
   it('does not prefill a disabled default model', async () => {
