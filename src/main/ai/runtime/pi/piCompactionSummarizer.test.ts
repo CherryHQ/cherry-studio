@@ -115,4 +115,62 @@ describe('createPiCompactionSummarizer', () => {
     await expect(summarizerFor()(request([filler(1)], meteredStream(completeSimple)))).rejects.toThrow('Unauthorized')
     expect(completeSimple).toHaveBeenCalledTimes(1)
   })
+
+  it(`keeps a nearby constraint when a recent segment is oversized`, async () => {
+    const completeSimple = vi.fn().mockResolvedValue(assistant({ content: [{ type: 'text', text: 'summary' }] }))
+    const messages: Message[] = [
+      { role: 'user', content: 'initial task', timestamp: 0 },
+      { role: 'user', content: 'IMPORTANT USER CONSTRAINT', timestamp: 1 },
+      { role: 'user', content: 'x'.repeat(30_000), timestamp: 2 }
+    ]
+    await summarizerFor()(request(messages, meteredStream(completeSimple)))
+    const prompt = completeSimple.mock.calls[0][1].messages.at(-1)!.content as string
+    expect(prompt).toContain('IMPORTANT USER CONSTRAINT')
+  })
+
+  it(`bounds prior checkpoints and focus while disabling provider cache retention`, async () => {
+    const completeSimple = vi
+      .fn()
+      .mockResolvedValueOnce(
+        assistant({
+          stopReason: 'error',
+          errorMessage: 'request (8315 tokens) exceeds the available context size (8192 tokens)'
+        })
+      )
+      .mockResolvedValueOnce(assistant({ content: [{ type: 'text', text: 'summary' }] }))
+    const stream = meteredStream(completeSimple)
+    const req = {
+      ...request([filler(1)], stream),
+      previousSummary: 'p'.repeat(220_000),
+      instructions: 'i'.repeat(100_000)
+    }
+    await summarizerFor()(req)
+    const prompt = completeSimple.mock.calls[0][1].messages.at(-1)!.content as string
+    expect(prompt.length).toBeLessThan(26_000)
+    const attempts = completeSimple.mock.calls.map((call) => (call[1].messages.at(-1)!.content as string).length)
+    expect(attempts).toHaveLength(2)
+    expect(attempts[1]).toBeLessThan(attempts[0])
+    expect(completeSimple.mock.calls[0][2]).toMatchObject({ cacheRetention: 'none' })
+  })
+
+  it(`retries a stop response when input and cache reads exceed the model window`, async () => {
+    const completeSimple = vi
+      .fn()
+      .mockResolvedValueOnce(
+        assistant({
+          stopReason: 'stop',
+          usage: { ...usage, input: 9_000, cacheRead: 2_000, totalTokens: 11_000 },
+          content: [{ type: 'text', text: 'oversized result' }]
+        })
+      )
+      .mockResolvedValueOnce(assistant({ content: [{ type: 'text', text: 'summary' }] }))
+    const result = await summarizerFor()(
+      request(
+        Array.from({ length: 20 }, (_, i) => filler(i)),
+        meteredStream(completeSimple)
+      )
+    )
+    expect(result).toMatchObject({ summary: 'summary' })
+    expect(completeSimple).toHaveBeenCalledTimes(2)
+  })
 })

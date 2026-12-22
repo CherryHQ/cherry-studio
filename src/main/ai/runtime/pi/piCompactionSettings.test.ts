@@ -16,4 +16,12 @@ describe('resolvePiCompactionSettings', () => {
     expect(8_000 - reserveTokens).toBeGreaterThanOrEqual(1_600)
     expect(keepRecentTokens).toBeLessThan(8_000 - reserveTokens)
   })
+
+  it(`normalizes fractional and large fallback budgets to safe integers`, () => {
+    const fractional = resolvePiCompactionSettings(32_768, 8_192.5)
+    expect(Number.isSafeInteger(fractional.reserveTokens)).toBe(true)
+    expect(Number.isSafeInteger(fractional.keepRecentTokens)).toBe(true)
+    expect(fractional.reserveTokens + fractional.keepRecentTokens).toBeLessThan(32_768)
+    expect(resolvePiCompactionSettings(262_144, 32_768).keepRecentTokens).toBe(20_000)
+  })
 })

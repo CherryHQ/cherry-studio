@@ -7,15 +7,19 @@ const ESTIMATE_MARGIN_RATIO = 0.1
 const SUMMARY_INPUT_RATIO = 0.8
 
 export function resolvePiCompactionSettings(contextWindow: number, maxOutputTokens: number) {
+  const window = Number.isSafeInteger(contextWindow) && contextWindow > 0 ? contextWindow : 1
+  const output = Number.isFinite(maxOutputTokens) ? Math.max(0, Math.floor(maxOutputTokens)) : 0
+  const keepRecentTokens = Math.min(Math.floor(window * MIN_INPUT_ROOM_RATIO), 20_000)
+  const reserveTokens = Math.min(
+    output + Math.ceil(window * ESTIMATE_MARGIN_RATIO),
+    Math.floor(window * (1 - MIN_INPUT_ROOM_RATIO)),
+    Math.max(1, window - keepRecentTokens - 1)
+  )
   return {
-    reserveTokens: Math.min(
-      maxOutputTokens + Math.ceil(contextWindow * ESTIMATE_MARGIN_RATIO),
-      Math.floor(contextWindow * (1 - MIN_INPUT_ROOM_RATIO))
-    ),
-    keepRecentTokens: Math.floor(contextWindow * MIN_INPUT_ROOM_RATIO)
+    reserveTokens: Math.max(0, Math.floor(reserveTokens)),
+    keepRecentTokens: Math.max(0, Math.floor(keepRecentTokens))
   }
 }
-
 export function resolvePiSummaryInputBudget(contextWindow: number, maxOutputTokens: number): number {
   return Math.floor(resolveInputRoom(contextWindow, maxOutputTokens) * SUMMARY_INPUT_RATIO)
 }

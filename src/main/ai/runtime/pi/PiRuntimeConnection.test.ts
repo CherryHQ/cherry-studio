@@ -1557,10 +1557,13 @@ describe('desktop Pi root connection', () => {
   })
 
   it('compacts through the Pi facet without replaying history or creating a second user input', async () => {
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 256_000 }, stream: script.model })
+    )
     const { connection, events } = await connect()
-    await connection.send({ message: message(`history to summarize ${'x'.repeat(60_000)}`) })
+    await connection.send({ message: message(`older turn ${'x'.repeat(16_000)}`) })
     await done(events)
-    await connection.send({ message: message(`another fact ${'y'.repeat(30_000)}`) })
+    await connection.send({ message: message(`recent turn ${'y'.repeat(84_040)}`) })
     await expect.poll(() => events.filter((event) => event.type === 'turn-complete')).toHaveLength(2)
     const before = events.length
     await expect(connection.compact!('keep the important facts')).resolves.toMatchObject({ status: 'confirmed' })

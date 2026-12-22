@@ -424,6 +424,15 @@ describe('resolveSessionCompaction', () => {
     expect(resolved).toMatchObject({ reserveTokens: 10, keepRecentTokens: 5, summarize: childSummarize })
   })
 
+  it(`derives a feasible fallback pair for a small window`, () => {
+    const resolved = resolveSessionCompaction({
+      inherited: { enabled: true, reserveTokens: 8_000, keepRecentTokens: 2_000 },
+      nativeBudgets: { reserveTokens: 8_000, keepRecentTokens: 2_000 },
+      model: { contextWindow: 10_000 }
+    })
+    expect(resolved.reserveTokens + resolved.keepRecentTokens).toBeLessThan(10_000)
+    expect(10_000 - resolved.reserveTokens).toBeGreaterThan(resolved.keepRecentTokens)
+  })
   it('keeps the summarizer but falls back to native budgets when inherited budgets exceed the window', () => {
     const summarize: CompactionSummarizer = async () => 'summary'
     const resolved = resolveSessionCompaction({

@@ -89,7 +89,16 @@ export function resolveSessionCompaction<S extends { reserveTokens: number; keep
     ...nativeBudgets,
     ...inherited,
     ...(!compactionBudgetsFitModel(inherited, model)
-      ? { reserveTokens: nativeBudgets.reserveTokens, keepRecentTokens: nativeBudgets.keepRecentTokens }
+      ? (() => {
+          const keepRecentTokens = Math.min(nativeBudgets.keepRecentTokens, Math.floor(model.contextWindow / 3))
+          return {
+            reserveTokens: Math.min(
+              nativeBudgets.reserveTokens,
+              Math.max(0, model.contextWindow - keepRecentTokens - 1)
+            ),
+            keepRecentTokens
+          }
+        })()
       : {}),
     ...pinned
   }
