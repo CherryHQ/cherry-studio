@@ -112,15 +112,20 @@ and keeps the draft.
 
 Agent session input can show one muted next-prompt suggestion after an observed
 turn completes successfully. `agent.input.suggestions.enabled` defaults to
-`true` and can be disabled in the input settings. Ordinary chat, message
+`true` and can be disabled under Settings → General → Prompt prediction or
+from the switch shown when hovering over a suggestion. Ordinary chat, message
 editing and reopening history do not generate suggestions.
 
-Tab or the forward arrow (Right in LTR, Left in RTL) fills literal editable text without sending; Escape
-cancels it for that reply. Existing drafts, attachments and queued follow-ups
-suppress it. Quick-panel handling, prompt-variable navigation, Shift+Tab and
-IME composition keep their existing behavior. Unaccepted suggestions are not
-saved in drafts or session history, and stale results are ignored after a
-session/model change or new turn.
+Click the Tab badge, press Tab, or press the forward arrow (Right in LTR,
+Left in RTL) to fill the draft without sending. Escape dismisses the suggestion
+for that reply. Draft text, attachments and queued follow-ups hide the suggestion.
+Clearing the draft makes it available again, even after accepting it.
+
+The renderer keeps the latest completed prediction or dismissal per session in
+memory. Returning to the session in the same window reuses it if the reply and
+model still match. A new turn invalidates it. Predictions are separate from drafts
+and session history. Quick panels, prompt-variable navigation, Shift+Tab and IME
+composition keep their existing behavior.
 
 Claude Code uses its native suggestion option and events, preserving the runtime's
 suppression rules. Pi and Pi Durable predict from their effective native context,
@@ -197,24 +202,45 @@ Proactive compaction is attempted only when estimated history is **strictly grea
 resolved. The kept-recent fraction is `0.375` in `src/main/ai/constants.ts`.
 `model.maxInputTokens` is not an input to these formulas; filling it alone does not
 establish a compaction budget. Crossing the trigger does not guarantee that the
-request fits: if no earlier prefix can be folded, the durable stage serves history
-as-is — the non-LLM fallbacks below may still trim it before it reaches the provider.
+request fits: if no earlier prefix can be folded (no keep boundary), the durable
+stage first attempts the hard-ceiling window below and serves the marker-applied
+history unchanged only when no trim is needed or no fitting window exists — so
+older history may already be dropped at this stage (for example, when a large
+stored summary pushes the effective history over the ceiling while the newest
+turn fits on its own), and the non-LLM fallbacks below may trim it further before
+it reaches the provider.
 
-Compaction can fail open. When a compression model is resolved but the produced
-summary is empty or summarization throws, the turn-start durable-compaction stage
-applies the non-LLM hard-ceiling window (`CONTEXT_HARD_CEILING_RATIO` of the input
-room, never below the trigger): oldest turns are dropped at `user` boundaries until
-the estimate fits. When even the newest turn plus the preserved prefix cannot fit
-(single-message overflow), history is served as-is so the provider 400 classifies
-with a recovery action. When no compression model resolves, the durable stage returns
-before evaluating any ceiling; with context building and compression enabled and a
-known request-model window, request construction instead installs the separate
-sliding-window fallback (`onBeforeCompress` in `contextBuild.ts`), which drops oldest
-whole turns until under budget — so over-budget history may still lose its oldest
-turns before reaching the provider. An in-loop summarization failure stops further
-in-loop summarizer retries for that request, but the same hard-ceiling window stays
-active on every step. A finite
-`max_messages` also short-circuits turn-start durable compaction: the window
+The assistant editor warns when a selected compression model is missing from the local
+catalog or cannot chat. This check does not query the provider. If summarization throws at
+turn start or during a tool loop, the same progress marker settles as `failed` and warns
+that the request continues without that fold. Only a fixed error category reaches the
+marker. Empty summaries and unchanged histories settle as `skipped` without a warning.
+
+Compaction can fail open. When a compression model is resolved, the turn-start
+durable-compaction stage applies the non-LLM hard-ceiling window
+(`CONTEXT_HARD_CEILING_RATIO` of the input room, never below the trigger) whenever
+the marker-applied history is served without a fold — no keep boundary exists (for
+example, a large stored summary alone pushes the effective history over the ceiling
+while the newest turn fits on its own), the produced summary is empty, or
+summarization throws — and also windows a successful fold that still leaves the
+history over the ceiling. Oldest turns are dropped at `user` boundaries, preserving
+leading `system` rows within budget, until the re-estimated candidate fits. When
+even the newest turn plus the preserved prefix cannot fit (single-message
+overflow), no fitting window exists and history is served as-is so the provider 400
+classifies with a recovery action. When no compression model resolves (or context
+building / compression is disabled), the durable stage returns before evaluating
+any ceiling. Request construction instead installs the separate sliding-window
+fallback (`onBeforeCompress` in `contextBuild.ts`) only when context building and
+compression are enabled, no compressor resolves, and the request model declares a
+known window. That fallback is best effort: it drops eligible oldest whole turns
+until under budget, but keeps at least `MIN_MESSAGES_KEPT` messages, returns the
+history unchanged when at most that many remain or no turn can be dropped entirely,
+and the downstream Janitor likewise preserves the most recent turn(s) and can leave
+an over-budget history unchanged — so neither stage guarantees a fitting request,
+and any remaining overflow reaches the provider to classify. An in-loop
+summarization failure stops further in-loop summarizer retries for that request and
+lets it continue, but the same hard-ceiling window stays active on every step.
+A finite `max_messages` also short-circuits turn-start durable compaction: the window
 is computed over raw rows without applying existing compaction summaries, so the two settings do not
 compose, although the in-loop hook can still run.
 
@@ -234,7 +260,7 @@ With the context-build layer enabled, the following behavior applies:
 | Sliding-window fallback when no compression model resolves | Absent; it also requires a known window |
 | `max_messages` | Still applies, independently of the master toggle |
 | Persist-time tool-output trimming | Still applies at `truncate_threshold`; offloads individual oversized tool results, with per-tool exemptions and fail-open behaviour, so it is not a cap on total history |
-| Attachment budgeting | Falls back to a fixed per-file character cap for inlined text |
+| Attachment budgeting | Uses a valid `maxInputTokens` limit when available. If the budget cannot be computed, a fixed per-file character cap applies |
 
 There is no hidden default window. If no selected runtime model declares a valid window, that request
 has no window-derived compaction trigger, and it also runs without the in-loop hook. With unlimited

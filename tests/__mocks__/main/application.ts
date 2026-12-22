@@ -155,13 +155,33 @@ export const defaultServiceInstances = {
     drainInFlight: vi.fn(async () => ({ stragglerIds: [] })),
     listActiveWork: vi.fn(() => [])
   },
+  AgentWorkspaceStorageService: {
+    createOrphanSweep: vi.fn(() => async () => []),
+    restoreWorkspaces: vi.fn(async (_workspaces: unknown[], activate: () => unknown) => activate()),
+    isRelocationBlocked: vi.fn(() => false),
+    acquireUsage: vi.fn(async () => crypto.randomUUID()),
+    releaseUsage: vi.fn(),
+    observeUsageCwd: vi.fn(),
+    markUsageUnconfirmed: vi.fn()
+  },
+  TerminalService: {
+    pendingShellCompletions: vi.fn(() => []),
+    acknowledgeShellCompletions: vi.fn(),
+    prepareReopenConversation: vi.fn(async () => {}),
+    reopenConversation: vi.fn(async () => {}),
+    closeConversation: vi.fn(async () => []),
+    hasActiveResources: vi.fn(() => false)
+  },
   PowerService: {
     preventSleep: vi.fn(() => ({ dispose: vi.fn() })),
     onResume: vi.fn(() => ({ dispose: vi.fn() }))
   },
   PluginRegistryService: {
+    onDidActivate: vi.fn(() => ({ dispose: vi.fn() })),
     registerProtectedDataPathsProvider: vi.fn(() => ({ dispose: vi.fn() })),
-    getProtectedDataPaths: vi.fn(() => [])
+    getProtectedDataPaths: vi.fn(() => []),
+    observe: vi.fn(async () => {}),
+    collect: vi.fn(async () => [])
   },
   RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const
@@ -202,10 +222,11 @@ export function createMockApplication(overrides: ServiceOverrides = {}) {
     // Mirror real ServiceContainer semantics: resolve without creating, and
     // return undefined (never throw) for an unregistered service.
     getInstance(name: string) {
+      if (serviceOverrides.has(name)) return serviceOverrides.get(name)
       return name in serviceInstances ? serviceInstances[name as keyof typeof serviceInstances] : undefined
     }
     has(name: string) {
-      return name in serviceInstances
+      return serviceOverrides.has(name) || name in serviceInstances
     }
     register() {}
     setInstance() {}

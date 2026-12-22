@@ -35,6 +35,8 @@ export const ToolApprovalOptionSchema = z.object({
 export type ToolApprovalOption = z.infer<typeof ToolApprovalOptionSchema>
 
 export const ToolApprovalPromptSchema = z.object({
+  /** The adapter delivers a free-text reason with a temporary denial. */
+  acceptsDenialReason: z.boolean().optional(),
   options: z.array(ToolApprovalOptionSchema)
 })
 export type ToolApprovalPrompt = z.infer<typeof ToolApprovalPromptSchema>
@@ -64,7 +66,9 @@ export type ToolLocation = z.infer<typeof ToolLocationSchema>
 
 export const ToolDiffHunkSchema = z.object({
   oldString: z.string().optional(),
-  newString: z.string()
+  newString: z.string(),
+  oldStartLine: z.number().int().positive().optional(),
+  newStartLine: z.number().int().positive().optional()
 })
 export type ToolDiffHunk = z.infer<typeof ToolDiffHunkSchema>
 
@@ -83,8 +87,11 @@ export const ToolContentBlockSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('diff'),
     path: z.string(),
+    changeKind: z.enum(['added', 'deleted', 'unknown']).optional(),
     oldText: z.string().nullish(),
-    newText: z.string()
+    newText: z.string(),
+    oldStartLine: z.number().int().positive().optional(),
+    newStartLine: z.number().int().positive().optional()
   }),
   z.object({
     type: z.literal('terminal'),
@@ -114,6 +121,8 @@ const commonToolFields = {
 export const ToolEditEntrySchema = z.object({
   oldString: z.string(),
   newString: z.string(),
+  oldStartLine: z.number().int().positive().optional(),
+  newStartLine: z.number().int().positive().optional(),
   replaceAll: z.boolean().optional()
 })
 export type ToolEditEntry = z.infer<typeof ToolEditEntrySchema>
@@ -154,6 +163,8 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('write'),
+    /** Only set when the driver reports an explicit file creation. */
+    created: z.literal(true).optional(),
     filePath: z.string().optional(),
     content: z.string().optional(),
     ...commonToolFields
@@ -163,6 +174,8 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
     filePath: z.string().optional(),
     oldString: z.string().optional(),
     newString: z.string().optional(),
+    oldStartLine: z.number().int().positive().optional(),
+    newStartLine: z.number().int().positive().optional(),
     replaceAll: z.boolean().optional(),
     hunks: z.array(ToolDiffHunkSchema).optional(),
     ...commonToolFields
@@ -440,7 +453,7 @@ export function stripCanonicalToolOutput<T extends CanonicalToolCall>(canonical:
 
 const UNSAFE_SHELL_TOKEN_RE = /[\s"'\\$`|&;<>()!*?[\]{}~#]/
 
-function quoteShellToken(token: string): string {
+export function quoteShellToken(token: string): string {
   if (token.length === 0) return "''"
   if (!UNSAFE_SHELL_TOKEN_RE.test(token)) return token
   return `'${token.replaceAll("'", "'\\''")}'`

@@ -488,3 +488,86 @@ describe('updatedPartValue part-tool-terminal', () => {
     })
   })
 })
+
+describe('normalizeStoredMessagePart Cursor and Pi inference', () => {
+  it('infers canonicalTool for historical Cursor UpdateTodos, CreatePlan, and Edit parts', () => {
+    const todosPart = normalizeStoredMessagePart({
+      type: 'dynamic-tool',
+      toolCallId: 'cur-todo',
+      toolName: 'UpdateTodos',
+      state: 'output-available',
+      input: { todos: [{ content: 'Verify build', status: 'inProgress' }] },
+      output: {}
+    } as unknown as CherryMessagePart) as {
+      callProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+    }
+    expect(CanonicalToolCallSchema.parse(todosPart.callProviderMetadata?.cherry?.canonicalTool)).toMatchObject({
+      kind: 'todo_write',
+      todos: [{ content: 'Verify build', status: 'in_progress' }]
+    })
+
+    const planPart = normalizeStoredMessagePart({
+      type: 'dynamic-tool',
+      toolCallId: 'cur-plan',
+      toolName: 'CreatePlan',
+      state: 'output-available',
+      input: { plan: '1. Audit\n2. Fix' },
+      output: {}
+    } as unknown as CherryMessagePart) as {
+      callProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+    }
+    expect(CanonicalToolCallSchema.parse(planPart.callProviderMetadata?.cherry?.canonicalTool)).toMatchObject({
+      kind: 'exit_plan_mode',
+      plan: '1. Audit\n2. Fix'
+    })
+
+    const editPart = normalizeStoredMessagePart({
+      type: 'dynamic-tool',
+      toolCallId: 'cur-edit',
+      toolName: 'Edit',
+      state: 'output-available',
+      input: { path: '/repo/app.ts' },
+      output: { diffString: '@@ -1 +1 @@\n-old\n+new' }
+    } as unknown as CherryMessagePart) as {
+      callProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+    }
+    expect(CanonicalToolCallSchema.parse(editPart.callProviderMetadata?.cherry?.canonicalTool)).toMatchObject({
+      kind: 'edit',
+      filePath: '/repo/app.ts',
+      oldString: 'old',
+      newString: 'new'
+    })
+  })
+
+  it('infers pi:codemode for historical Pi codemode parts without cherry:meta shadowing', () => {
+    const piPart = normalizeStoredMessagePart({
+      type: 'dynamic-tool',
+      toolCallId: 'pi-cm',
+      toolName: 'codemode',
+      state: 'output-available',
+      input: { code: 'return 42' },
+      output: {},
+      callProviderMetadata: { cherry: { transport: 'pi-agent' } }
+    } as unknown as CherryMessagePart) as {
+      callProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+    }
+    expect(CanonicalToolCallSchema.parse(piPart.callProviderMetadata?.cherry?.canonicalTool)).toMatchObject({
+      kind: 'custom',
+      customType: 'pi:codemode'
+    })
+  })
+
+  it('ignores malformed historical Cursor UpdateTodos entries instead of crashing history normalization', () => {
+    const dirtyTodoPart = normalizeStoredMessagePart({
+      type: 'dynamic-tool',
+      toolCallId: 'cur-dirty-todo',
+      toolName: 'UpdateTodos',
+      state: 'output-available',
+      input: { todos: [null] },
+      output: {}
+    } as unknown as CherryMessagePart) as {
+      callProviderMetadata?: { cherry?: { canonicalTool?: unknown } }
+    }
+    expect(dirtyTodoPart.callProviderMetadata?.cherry?.canonicalTool).toBeUndefined()
+  })
+})

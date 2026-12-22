@@ -179,6 +179,59 @@ describe('local protocol processes', () => {
     }
   )
 
+  it('joins OpenCode skill processes before releasing a failed ACP startup', async () => {
+    const launch = await import('../acp/acpLaunch')
+    const { acpPreset } = await import('../acp/acpPresets')
+    const { config, target } = localLaunch({
+      ...fixtureConfig('acp', 'normal'),
+      presetId: 'opencode',
+      executableOverride: undefined
+    })
+    const prepare = launch.prepareAcpChatLaunch
+    const chat = vi
+      .spyOn(launch, 'prepareAcpChatLaunch')
+      .mockImplementationOnce((options, ...args) =>
+        prepare({ ...options, executableOverride: process.execPath, args: ['-e', 'process.exit(1)'] }, ...args)
+      )
+    const exited = vi.fn()
+    const discovery = vi.spyOn(acpPreset('opencode')!, 'readSkills').mockImplementationOnce(async (spec, spawn) => {
+      const child = spawn({ ...spec, executable: process.execPath, args: ['-e', 'setTimeout(() => {}, 2000)'] })
+      void child.closed.then(exited)
+      return []
+    })
+    const onStartupReleased = vi.fn(() => exited.mock.calls.length)
+    try {
+      await expect(
+        connectAcp(
+          { sessionId: 'session', agentId: 'agent', modelId: 'runtime:agent', localTarget: target, onStartupReleased },
+          config,
+          cwd
+        )
+      ).rejects.toThrow()
+      expect(discovery).toHaveBeenCalledOnce()
+      expect(onStartupReleased).toHaveReturnedWith(1)
+    } finally {
+      chat.mockRestore()
+      discovery.mockRestore()
+    }
+  })
+
+  it('confirms startup cleanup when an ACP executable disappeared', async () => {
+    const { config, target } = localLaunch({
+      ...fixtureConfig('acp', 'normal'),
+      executableOverride: path.join(cwd, 'missing-cli')
+    })
+    const onStartupReleased = vi.fn()
+    await expect(
+      connectAcp(
+        { sessionId: 'session', agentId: 'agent', modelId: 'runtime:agent', localTarget: target, onStartupReleased },
+        config,
+        cwd
+      )
+    ).rejects.toThrow()
+    expect(onStartupReleased).toHaveBeenCalledOnce()
+  })
+
   it('uses the Antigravity launch flag when the Agent requests bypass and ACP does not advertise it', async () => {
     const { config, target } = localLaunch({
       ...fixtureConfig('acp', 'antigravity-native-permissions'),
@@ -3298,6 +3351,42 @@ describe('local protocol processes', () => {
     await overridden.drained
   })
 
+  it('keeps Antigravity usable when the server has no model control for a saved Agent preference', async () => {
+    const { connection, events, text, closeAndDrain } = create('acp', 'no-models', 'saved-model', 'antigravity-acp')
+    await connection.start(cwd)
+    expect(connection.localSessionInfo.modelSelection).toBe('unsupported')
+    expect(connection.localSessionInfo.activeModel).toBeUndefined()
+    await connection.send(input)
+    await connection.send(input)
+    await closeAndDrain()
+    const readings = events.flatMap((event) =>
+      event.type === 'context-usage' && event.result.status === 'confirmed' ? [event.result.value.model] : []
+    )
+    expect(readings).toEqual(['', ''])
+    expect(text()).toBe('turn 1: helloturn 2: hello')
+  })
+
+  it('rejects an explicit Antigravity model override without a model selector', async () => {
+    const { connection, closeAndDrain } = create(
+      'acp',
+      'no-models',
+      'requested-model',
+      'antigravity-acp',
+      undefined,
+      false,
+      true
+    )
+    await expect(connection.start(cwd)).rejects.toThrow('This ACP session does not support model switching')
+    await closeAndDrain()
+  })
+
+  it('still applies the saved Antigravity preference when the session offers model selection', async () => {
+    const { connection, closeAndDrain } = create('acp', 'normal', 'fixture-model', 'antigravity-acp')
+    await connection.start(cwd)
+    expect(connection.localSessionInfo.activeModel?.id).toBe('fixture-model')
+    await closeAndDrain()
+  })
+
   it('advertises writeTextFile: false and terminal: false for antigravity-acp while keeping defaults for other ACP agents', async () => {
     const anti = create('acp', 'normal', undefined, 'antigravity-acp')
     await anti.connection.start(cwd)
@@ -6213,5 +6302,49 @@ describe('local protocol processes', () => {
 
     await sending
     await closeAndDrain()
+  })
+
+  it('preserves turnEnded unknown-result metadata on built-in ACP tool calls when turn finishes mid-call', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'builtin-acp-turn-ended-unknown-result',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-turn' })
+        if (method === 'session/prompt') {
+          update('s-turn', {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'kb-mid-1',
+            title: 'kb_search',
+            name: 'mcp__knowledge__kb_search',
+            kind: 'search',
+            status: 'in_progress',
+            rawInput: { query: 'canonical tools' }
+          })
+          reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+
+    const settledPart = observedParts(events).findLast(
+      (chunk) => chunk.type === 'dynamic-tool' && chunk.toolCallId === 'kb-mid-1'
+    )
+    expect(settledPart).toMatchObject({
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'custom',
+            customType: 'cherry:kb_search',
+            status: 'in_progress',
+            turnEnded: true
+          }
+        }
+      }
+    })
   })
 })

@@ -1,6 +1,8 @@
 // Single source of secret redaction for logs, traces, and diagnostics.
 // Shared by main and renderer; everything here is pure — no runtime state.
 
+import { maskApiKey } from './api'
+
 export const REDACTED = '<redacted>'
 
 // Substring stems matched against key names, case-insensitively; they subsume the
@@ -174,6 +176,21 @@ export function redactSecretText(text: string, extraKeys: readonly string[] = []
     .replace(withExtras, `$1"${REDACTED}"`)
 }
 
+// Require a whole header name so serialized policy fields keep their descriptions.
+const AUTH_HEADER_PREFIX = String.raw`(?<![\p{ID_Continue}\p{Join_Control}$.-])(?:[Pp][Rr][Oo][Xx][Yy]-)?[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]["']?\s*[:=]\s*["']?`
+const AUTH_TOKEN_BOUNDARY = '(?=$|[\\s"\',;}\\]\\)])'
+const AUTH_TOKEN_VALUE =
+  `(?!["']?(?:<redacted>|\\[REDACTED\\])["']?${AUTH_TOKEN_BOUNDARY})` +
+  '(?:"(?:\\\\.|[^"\\\\\\r\\n])+"|\'(?:\\\\.|[^\'\\\\\\r\\n])+\'|[^\\s"\',;}\\]\\)]+)'
+const BASIC_PADDED_BASE64 = '(?:[A-Za-z0-9+/_-]{4})*(?:[A-Za-z0-9+/_-]{2}==|[A-Za-z0-9+/_-]{3}=)'
+// Standalone unpadded Basic creds match RFC 7617 base64 carrying ':' (byte mod 3 = 0/1/2),
+// excluding plain/PascalCase English words so prose like "Basic authentication" or "Basic OpenClaw" survives.
+const BASIC_UNPADDED_BASE64 =
+  `(?!(?:[a-z]+|[A-Z]+|(?:[A-Z][a-z]+)+)${AUTH_TOKEN_BOUNDARY})` +
+  '(?=(?:[A-Za-z0-9+/_-]{4})+O[i-n][A-Za-z0-9+/_-]{2}|(?:[A-Za-z0-9+/_-]{4})*(?:[A-Za-z0-9+/_-][DTjz][op][A-Za-z0-9+/_-]|[A-Za-z0-9+/_-]{2}[AEIMQUYcgkosw048]6))' +
+  '(?:[A-Za-z0-9+/_-]{4})+(?:[A-Za-z0-9+/_-]{2,3})?'
+const URL_BASIC_AUTH_PATTERN = /(\b[a-z][a-z\d+.-]*:\/\/)[^\s/\\?#@]+:[^\s/\\?#@]+@/gi
+
 /** Well-known credential shapes that carry no key name, e.g. a bare `sk-…` inside an error body. */
 export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> = [
   {
@@ -182,7 +199,20 @@ export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> 
   },
   { name: 'aws-access-key', re: /\bAKIA[0-9A-Z]{16}\b/g },
   { name: 'aws-secret-key', re: /(?<=aws_secret_access_key\s*[=:]\s*)[A-Za-z0-9/+=]{40}/gi },
-  { name: 'bearer-token', re: /Bearer\s+[A-Za-z0-9_\-.~+/]+=*(?:\s|$)/g },
+  {
+    name: 'bearer-token',
+    re: new RegExp(
+      `(?<=${AUTH_HEADER_PREFIX})\\b[Bb][Ee][Aa][Rr][Ee][Rr]\\s+${AUTH_TOKEN_VALUE}|\\bBearer\\s+[A-Za-z0-9_\\-.~+/]+=*${AUTH_TOKEN_BOUNDARY}`,
+      'gu'
+    )
+  },
+  {
+    name: 'basic-auth',
+    re: new RegExp(
+      `(?<=${AUTH_HEADER_PREFIX})\\b[Bb][Aa][Ss][Ii][Cc]\\s+${AUTH_TOKEN_VALUE}|\\b[Bb][Aa][Ss][Ii][Cc]\\s+(?:${BASIC_PADDED_BASE64}|${BASIC_UNPADDED_BASE64})${AUTH_TOKEN_BOUNDARY}`,
+      'gu'
+    )
+  },
   {
     name: 'key-value-secret',
     re: /(?:api[_-]?key|api[_-]?secret|secret[_-]?key|password|passwd|token|access[_-]?token|client[_-]?secret)\s*[=:]\s*['"]?([^\s'"]{16,})['"]?/gi
@@ -190,6 +220,8 @@ export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> 
   { name: 'github-pat', re: /\bghp_[A-Za-z0-9]{36,}\b/g },
   { name: 'anthropic-key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g },
   { name: 'openai-key', re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g },
+  { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/g },
+  { name: 'jwt', re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g },
   // Mixed case required so uniform strings are not mistaken for SSH key content.
   {
     name: 'ssh-key-content',
@@ -197,8 +229,44 @@ export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> 
   }
 ]
 
-export function redactSecretTokens(text: string, replacement: string = REDACTED): string {
-  return SECRET_TOKEN_PATTERNS.reduce((result, { re }) => result.replace(re, replacement), text)
+/** Replacer for one recognized token: the whole match, plus the captured value for key=value shapes. */
+export type TokenReplacer = (match: string, value: string | undefined) => string
+
+export function redactSecretTokens(text: string, replacement: string | TokenReplacer = REDACTED): string {
+  const replace: TokenReplacer = typeof replacement === 'string' ? () => replacement : replacement
+  return SECRET_TOKEN_PATTERNS.reduce(
+    (result, { re }) =>
+      result.replace(re, (match, first) => replace(match, typeof first === 'string' ? first : undefined)),
+    text
+  )
+}
+
+const SCHEME_TOKEN_RE = /^(Bearer|Basic)\s+(?:"((?:\\.|[^"\\\r\n])+)"|'((?:\\.|[^'\\\r\n])+)'|(\S+))$/i
+
+/** A recognized token keeps its first two and last four characters, so a log line can still tell keys apart. */
+function maskToken(token: string): string {
+  return token.length > 8 ? maskApiKey(token) : '****'
+}
+
+function maskRecognizedToken(match: string, value: string | undefined): string {
+  if (value !== undefined) return match.replace(value, () => maskToken(value))
+  const scheme = SCHEME_TOKEN_RE.exec(match.trim())
+  if (scheme) {
+    if (scheme[2] !== undefined) return `${scheme[1]} "${maskToken(scheme[2])}"`
+    if (scheme[3] !== undefined) return `${scheme[1]} '${maskToken(scheme[3])}'`
+    return `${scheme[1]} ${maskToken(scheme[4])}`
+  }
+  if (match.startsWith('-----')) return REDACTED
+  return maskToken(match)
+}
+
+/**
+ * {@link redactSecretTokens} for log lines that must stay diagnosable: recognized tokens are
+ * masked to their shape (`sk****wxyz`, `Bearer ab****wxyz`) instead of removed; everything else,
+ * including keys under which a token sits, is left as written.
+ */
+export function maskSecretTokens(text: string): string {
+  return redactSecretTokens(text, maskRecognizedToken).replace(URL_BASIC_AUTH_PATTERN, `$1${REDACTED}@`)
 }
 
 /** Redact an exact runtime-known secret literal wherever it occurs. */

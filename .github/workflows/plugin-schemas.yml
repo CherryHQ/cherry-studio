@@ -1,0 +1,53 @@
+name: Official plugin schemas
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/plugin-schemas.yml
+      - scripts/official-plugins/**
+      - src/main/features/plugins/package/official/**
+      - src/main/features/plugins/__tests__/officialManifest.test.ts
+      - src/main/features/plugins/__tests__/officialArchive.test.ts
+      - package.json
+      - pnpm-lock.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-validation
+      - name: Check offline validation
+        run: |
+          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive}.test.ts scripts/official-plugins/{schemas,package}.test.ts
+      - name: Compare independent builds and validate both examples
+        run: |
+          pnpm plugin:schemas "$RUNNER_TEMP/schemas"
+          pnpm plugin:schemas "$RUNNER_TEMP/rebuilt"
+          diff -ru "$RUNNER_TEMP/schemas" "$RUNNER_TEMP/rebuilt"
+          pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/minimal.json"
+          pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/github.json"
+      - name: Round-trip an unsigned fixture across time zones and umasks
+        run: |
+          build="$RUNNER_TEMP/fixture"
+          mkdir -p "$build/com.cherryai.studio/ui"
+          cp "$RUNNER_TEMP/schemas/examples/minimal.json" "$build/plugin.json"
+          echo 'throw new Error("package checks must never execute this module")' > "$build/com.cherryai.studio/ui/index.mjs"
+          (umask 022; TZ=UTC pnpm plugin:pack "$build" "$RUNNER_TEMP/first")
+          (umask 077; TZ=America/Los_Angeles pnpm plugin:pack "$build" "$RUNNER_TEMP/second")
+          archive=package.tgz
+          cmp "$RUNNER_TEMP/first/$archive" "$RUNNER_TEMP/second/$archive"
+          digest="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/first/$archive" | openssl base64 -A)"
+          pnpm plugin:verify "$RUNNER_TEMP/second/$archive" "$digest"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: official-plugin-schemas
+          path: ${{ runner.temp }}/schemas
+          if-no-files-found: error

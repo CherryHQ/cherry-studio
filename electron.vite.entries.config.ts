@@ -23,6 +23,7 @@ export default {
     resolve: { alias: mainResolveAlias },
     build: {
       externalizeDeps: { include: mainExternalModules },
+      minify: 'oxc',
       emptyOutDir: true,
       outDir: resolve(__dirname, 'out/utility-process'),
       lib: {

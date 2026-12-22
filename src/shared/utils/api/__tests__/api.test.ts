@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import {
   formatApiHost,
@@ -118,6 +118,14 @@ describe('api', () => {
       const apiKeys = ['key,1', 'key2']
 
       expect(splitApiKeyString(joinApiKeyString(apiKeys))).toEqual(apiKeys)
+    })
+
+    it('escapes backslashes so keys round-trip through splitApiKeyString', () => {
+      const apiKeys = ['key\\', 'key2']
+      expect(splitApiKeyString(joinApiKeyString(apiKeys))).toEqual(apiKeys)
+
+      const mixedKeys = ['key\\,1', 'key\\\\', 'key3']
+      expect(splitApiKeyString(joinApiKeyString(mixedKeys))).toEqual(mixedKeys)
     })
   })
 
@@ -307,7 +315,9 @@ describe('api', () => {
 
   describe('withoutTrailingSharp', () => {
     it('removes trailing # from URL', () => {
-      expect(withoutTrailingSharp('https://api.example.com#')).toBe('https://api.example.com')
+      const result = withoutTrailingSharp('https://api.example.com#')
+      expectTypeOf(result).toEqualTypeOf<string>()
+      expect(result).toBe('https://api.example.com')
       expect(withoutTrailingSharp('http://localhost:3000#')).toBe('http://localhost:3000')
     })
 

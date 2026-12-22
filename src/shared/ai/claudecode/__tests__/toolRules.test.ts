@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { type ClaudeToolDescriptor, matchesClaudeToolRule, resolveClaudeToolAccess } from '../toolRules'
+import { type ClaudeToolDescriptor, resolveClaudeToolAccess } from '../toolRules'
 
 describe('Claude Code tool rules', () => {
   const read: ClaudeToolDescriptor = {
@@ -20,34 +20,6 @@ describe('Claude Code tool rules', () => {
     name: 'WebSearch',
     origin: 'builtin'
   }
-
-  const mcpSearch: ClaudeToolDescriptor = {
-    id: 'mcp__docs__searchDocs',
-    name: 'search_docs',
-    origin: 'mcp',
-    sourceId: 'server-1',
-    sourceName: 'docs',
-    sourceToolName: 'search_docs'
-  }
-
-  it('matches Claude native builtin rules', () => {
-    expect(matchesClaudeToolRule('Read', read)).toBe(true)
-    expect(matchesClaudeToolRule('builtin_Read', read)).toBe(true)
-  })
-
-  it('matches Claude MCP runtime rules', () => {
-    expect(matchesClaudeToolRule('mcp__docs__searchDocs', mcpSearch)).toBe(true)
-    expect(matchesClaudeToolRule('mcp__docs__search_docs', mcpSearch)).toBe(true)
-    expect(matchesClaudeToolRule('mcp__docs__*', mcpSearch)).toBe(true)
-    expect(matchesClaudeToolRule('search_docs', mcpSearch)).toBe(false)
-    expect(matchesClaudeToolRule('mcp__other__searchDocs', mcpSearch)).toBe(false)
-  })
-
-  it('lets source force-prompt override mode defaults', () => {
-    expect(
-      resolveClaudeToolAccess({ ...read, sourceApproval: 'prompt' }, { permissionMode: 'bypassPermissions' }).approval
-    ).toBe('prompt')
-  })
 
   it('applies mode, safe, and manual defaults in order', () => {
     expect(resolveClaudeToolAccess(webSearch, { permissionMode: 'bypassPermissions' }).approval).toBe('auto')

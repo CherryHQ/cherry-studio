@@ -20,6 +20,7 @@ import {
   isAskUserQuestionAcpToolName,
   projectAcpToolCall,
   resolveAcpSubagentSessionId,
+  resolveAcpToolName,
   type AcpToolCallState
 } from '@cherrystudio/agent-runtime-acp/tools'
 import {
@@ -48,6 +49,7 @@ import {
   selectedPermissionMode,
   type AgentPermissionMode
 } from '@cherrystudio/agent-runtime/cli'
+import type { SpawnStdio, StdioProcess } from '@cherrystudio/agent-runtime/stdio'
 import {
   formatShellCommandArgv,
   isAllowApprovalDecision,
@@ -57,6 +59,7 @@ import {
 } from '@cherrystudio/agent-runtime/tools'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { crossPlatformSpawn } from '@main/utils/processRunner'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
@@ -328,7 +331,33 @@ export class AcpConnection extends LocalConnection {
     this.toolInputs.delete(target.toolCallId)
     this.interactiveToolIds.add(target.toolCallId)
     const input = { ...toolInput, responseMode: 'native-request' }
-    const answer = await this.approve(target.toolCallId, tool, input, requestSignal)
+    let canonicalTool: CanonicalToolCall | undefined
+    if (tool === 'AskUserQuestion') {
+      const askUser = extractAcpAskUserQuestion({ name: tool, title: tool, rawInput: toolInput })
+      if (askUser) {
+        canonicalTool = {
+          kind: 'ask_user_question',
+          rawName: tool,
+          responseMode: 'native-request',
+          questions: askUser.questions,
+          ...(askUser.answers && { answers: askUser.answers })
+        }
+      }
+    } else if (tool === 'ExitPlanMode') {
+      const planText = typeof toolInput.plan === 'string' ? toolInput.plan : undefined
+      canonicalTool = {
+        kind: 'exit_plan_mode',
+        rawName: tool,
+        ...(planText !== undefined && { plan: planText })
+      }
+    }
+    const answer = await this.approve(
+      target.toolCallId,
+      tool,
+      input,
+      requestSignal,
+      canonicalTool ? { canonicalTool } : undefined
+    )
     if (turn.aborted || this.abort.signal.aborted) return settle({ approved: false }).reply
     if (requestSignal.aborted) {
       this.result(target.toolCallId, acpHostError.cancelled().message, true)
@@ -379,6 +408,7 @@ export class AcpConnection extends LocalConnection {
   private gatewayContextWindow?: number
   private resumeTokenPublished = false
   private launchConfigSignature: string | undefined
+  private readonly skillProcesses = new Set<StdioProcess>()
   private pendingCommandCatalog?: Promise<RuntimeCommand[]>
 
   override async getSupportedCommands() {
@@ -563,10 +593,17 @@ export class AcpConnection extends LocalConnection {
       declaration?.source === 'cli' && !this.headless && !this.config.executableOverride
         ? acpPreset(this.config.presetId)?.readSkills
         : undefined
+    const spawnSkillProcess: SpawnStdio = (spec) => {
+      this.abort.signal.throwIfAborted()
+      const child = spawnLocalAgentStdio(spec)
+      this.skillProcesses.add(child)
+      void child.closed.then(() => this.skillProcesses.delete(child))
+      return child
+    }
     const loadSkills =
       readSkills &&
       (() =>
-        readSkills({ ...launch, cwd }, spawnLocalAgentStdio, this.abort.signal).catch((error: unknown) => {
+        readSkills({ ...launch, cwd }, spawnSkillProcess, this.abort.signal).catch((error: unknown) => {
           if (!this.abort.signal.aborted) {
             logger.debug('Native Skill catalog unavailable', {
               presetId: this.config.presetId,
@@ -644,10 +681,7 @@ export class AcpConnection extends LocalConnection {
     this.shutdownRuntime = client.shutdown
     const agent = await client.initialize()
     const { response } = agent
-    this.localSessionInfo.subscriptionUsage =
-      acpPreset(this.config.presetId)?.subscriptionUsage !== 'unsupported' && advertisesAcpSubscriptionUsage(response)
-        ? true
-        : undefined
+    this.localSessionInfo.subscriptionUsage = advertisesAcpSubscriptionUsage(response) ? true : undefined
     this.localSessionInfo.protocolInfo = acpProtocolInfo(response)
     logger.info('ACP handshake completed', {
       agentId: this.agentId,
@@ -665,7 +699,7 @@ export class AcpConnection extends LocalConnection {
         config: this.config,
         headless: this.headless,
         signal: this.abort.signal,
-        isReadOnly: () => this.hostPermissionMode === 'plan'
+        permissionMode: () => this.hostPermissionMode
       })
     }
     const mcpServers = this.buildBrowserMcpServers(response.agentCapabilities?.mcpCapabilities?.http === true)
@@ -680,7 +714,11 @@ export class AcpConnection extends LocalConnection {
       ...(systemPrompt && { systemPrompt })
     }
     const configure = async (session: AcpThreadHandle<true>) => {
-      const selection = acpModelSelection(this.config, launch)
+      const boundGateway = !!this.config.sourceModelId || !!this.gatewayLease
+      const selection = acpModelSelection(this.config, launch, {
+        required: boundGateway || !!this.target.sessionModelOverride,
+        unsupported: session.acp.model.status === 'unsupported'
+      })
       if (
         this.authorizedGatewayModel &&
         selection.model &&
@@ -688,7 +726,6 @@ export class AcpConnection extends LocalConnection {
       ) {
         selection.model = this.authorizedGatewayModel
       }
-      const boundGateway = !!this.config.sourceModelId || !!this.gatewayLease
       if (!selection.model) return
       const available = session.acp.model.models.map(({ id }) => id)
       const model = boundGateway
@@ -847,7 +884,14 @@ export class AcpConnection extends LocalConnection {
             responseMode: 'native-request' as const
           }
           this.interactiveToolIds.add(approvalId)
-          const answer = await this.approve(approvalId, 'AskUserQuestion', questionInput, signal)
+          const answer = await this.approve(approvalId, 'AskUserQuestion', questionInput, signal, {
+            canonicalTool: {
+              kind: 'ask_user_question',
+              rawName: 'AskUserQuestion',
+              responseMode: 'native-request',
+              questions: questionInput.questions
+            }
+          })
           if (this.abort.signal.aborted || signal.aborted) return { outcome: { outcome: 'cancelled' } }
           const choice = answer.approved ? selectedQuestionAnswer(answer.updatedInput) : undefined
           const optionId = choice ? question.optionIdFor(choice) : undefined
@@ -2226,7 +2270,7 @@ export class AcpConnection extends LocalConnection {
         if (snapshot.success) this.events.push({ type: 'session-cost', snapshot: snapshot.data })
       }
       if (used < 0) return
-      const model = this.localSessionInfo.activeModel?.id ?? this.config.nativeModel ?? ''
+      const model = this.localSessionInfo.activeModel?.id ?? ''
       const contextWindow =
         size > 0
           ? size
@@ -2481,7 +2525,16 @@ export class AcpConnection extends LocalConnection {
   }
 
   private projectTool(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
-    const projected = this.harness?.projectToolCall?.(tool, output) ?? projectAcpToolCall(tool, output)
+    const wireName = resolveAcpToolName(tool)
+    const rawProjected =
+      this.harness?.projectToolCall?.(tool, output) ??
+      (wireName ? projectBuiltinToolCall(wireName, tool.rawInput, output) : undefined) ??
+      projectAcpToolCall(tool, output)
+    const projected: CanonicalToolCall = {
+      ...rawProjected,
+      ...(rawProjected.status === undefined && tool.status && { status: tool.status }),
+      ...(rawProjected.turnEnded === undefined && tool.turnEnded !== undefined && { turnEnded: tool.turnEnded })
+    }
     const linkedSessionId = resolveAcpSubagentSessionId(tool, output)
     if (!linkedSessionId) return projected
     if (projected.kind === 'subagent') {
@@ -2850,6 +2903,7 @@ export class AcpConnection extends LocalConnection {
   protected async stop() {
     try {
       await Promise.all([
+        ...[...this.skillProcesses].map((child) => child.closeAndJoin().then(() => child.closed)),
         ...[...this.terminals.values()].map((terminal) => stopLocalAgentProcess(terminal.child)),
         this.shutdownRuntime?.() ?? this.process.close()
       ])

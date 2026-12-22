@@ -14,6 +14,7 @@ import type { UniqueModelId } from '@shared/data/types/model'
 import {
   type AgentTaskEventPartData,
   type CherryReasoningMeta,
+  isStaticHiddenPart,
   readCherryMeta,
   withCherryMeta
 } from '@shared/data/types/uiParts'
@@ -134,6 +135,43 @@ export function dropEmptyContentParts(parts: CherryMessagePart[]): CherryMessage
   return filtered.length === parts.length ? parts : filtered
 }
 
+/**
+ * Whether persisted parts contain any user-visible or actionable turn output.
+ * Blank text/reasoning, hidden metadata, transient retry parts, and non-manual
+ * compaction markers do not count as a completed answer.
+ */
+export function hasRenderableTurnContent(parts: readonly CherryMessagePart[] | undefined): boolean {
+  if (!parts || parts.length === 0) return false
+  for (const part of parts) {
+    const meta = 'providerMetadata' in part ? part.providerMetadata : undefined
+    const cherry =
+      meta && typeof meta === 'object' && 'cherry' in meta
+        ? (meta as { cherry?: { hidden?: boolean } }).cherry
+        : undefined
+    if (cherry?.hidden === true) continue
+    if (isStaticHiddenPart(part)) continue
+    switch (part.type) {
+      case 'text':
+      case 'reasoning':
+        if (part.text.trim().length > 0) return true
+        continue
+      case 'data-retry':
+        continue
+      case 'data-agent-plan':
+        if (!part.data.removed && Boolean(part.data.markdown?.content.trim())) return true
+        continue
+      case 'data-compaction-anchor':
+        if (part.data.phase === 'agent-session' && part.data.status === 'done' && part.data.trigger === 'manual') {
+          return true
+        }
+        continue
+      default:
+        return true
+    }
+  }
+  return false
+}
+
 export interface PersistAssistantInput {
   /** Undefined when the stream errored before producing any chunks. */
   finalMessage?: CherryUIMessage
@@ -157,6 +195,9 @@ export type PersistenceBackend<K extends keyof SavedByBackend = keyof SavedByBac
     persistAssistant(input: PersistAssistantInput): SavedByBackend[Kind] | Promise<SavedByBackend[Kind]>
   }
 }[K] & {
+  /** Pre-created assistant placeholder id owned by this backend, if any. */
+  readonly assistantMessageId?: string
+
   /**
    * True for backends that finalize a pre-created placeholder row. They must
    * still write terminal status when a stream is paused before producing chunks.

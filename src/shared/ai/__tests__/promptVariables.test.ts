@@ -29,6 +29,45 @@ describe('replacePromptVariables', () => {
     }
   })
 
+  it.each([
+    [new Date(1960, 0, 15, 12, 20), -740, '1960-01-15T12:20:00+12:20', Date.UTC(1960, 0, 15)],
+    [new Date(1985, 0, 15, 5, 30), -330, '1985-01-15T05:30:00+05:30', Date.UTC(1985, 0, 15)]
+  ])('preserves the system offset of %s (%i minutes)', async (wallTime, offset, expected, instant) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(wallTime)
+    const systemOffset = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(offset)
+    try {
+      const timestamp = await replacePromptVariables('{{datetime}}', undefined, sources())
+
+      expect(timestamp).toBe(expected)
+      expect(Date.parse(timestamp)).toBe(instant)
+    } finally {
+      systemOffset.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([44.5, 44])('preserves the Monrovia instant when the runtime reports %s minutes', async (offset) => {
+    const instant = Date.UTC(1970, 0, 3, 20)
+    vi.useFakeTimers()
+    vi.setSystemTime(instant)
+    const systemOffset = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(offset)
+    const localHours = vi.spyOn(Date.prototype, 'getHours').mockReturnValue(19)
+    const localMinutes = vi.spyOn(Date.prototype, 'getMinutes').mockReturnValue(15)
+    const localSeconds = vi.spyOn(Date.prototype, 'getSeconds').mockReturnValue(30)
+    try {
+      const timestamp = await replacePromptVariables('{{datetime}}', undefined, sources())
+
+      expect(Date.parse(timestamp)).toBe(instant)
+    } finally {
+      localHours.mockRestore()
+      localMinutes.mockRestore()
+      localSeconds.mockRestore()
+      systemOffset.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('fills every sourced variable and the model name', async () => {
     const result = await replacePromptVariables(
       '{{username}} on {{system}}/{{arch}} speaks {{language}} to {{model_name}}',
