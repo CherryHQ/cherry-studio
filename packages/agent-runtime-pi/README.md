@@ -102,3 +102,7 @@ Type checking compares the API with Pi's command union. The native test records
 all 33 command names on stdin and uses local model and HTTP MCP fixtures.
 Set `PI_RPC_TEST_CLI` to an independently installed Pi JavaScript entry to
 repeat the scenario without workspace patches.
+
+Both entry points accept `placement: 'auto'` (default) or `'isolated'`.
+A Pi RPC stream has one current native session. Shared and in-process requests
+fail before the adapter calls the launcher.

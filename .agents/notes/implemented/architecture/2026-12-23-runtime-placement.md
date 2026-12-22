@@ -1,6 +1,6 @@
 # Agent Note: Runtime resource placement
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-23-runtime-placement.zh.md)
 
@@ -8,7 +8,7 @@ English | [中文](2026-12-23-runtime-placement.zh.md)
 
 Hosts need to reuse multiplexed backends without sharing a raw stdio reader or taking ownership of a borrowed service.
 
-## Proposal
+## Decision
 
 Scope each pool to one configured backend and trust boundary. Resolve auto to the adapter default. Isolated acquisitions create independent resources. Shared acquisitions reuse a routed backend. In-process execution uses a local object. A lease reports placement and ownership. Keep ThreadHandle access independent of resource ownership. Callers retain a lease through dispatched work. Existing direct launch APIs remain available.
 
@@ -16,12 +16,12 @@ Scope each pool to one configured backend and trust boundary. Resolve auto to th
 
 A global executable cache could mix credentials. A public connection layer would duplicate runtime access.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — Concurrent shared callers join startup and only the final release closes an owned backend. Failed startup and failed close can retry. (verification: unit tests)
-- AC2 — Borrowed resources survive release. Isolated resources are independent and in-process resources need no CLI. Unsupported choices fail before launch. (verification: unit tests)
-- AC3 — ACP shares one routed runtime within a pool. Pi RPC defaults to isolated execution and rejects shared execution. (verification: adapter tests)
+Separate pools by tenant. Keep leases through task settlement. Final ACP release waits for admitted prompts, so interrupt a stuck prompt explicitly. Each Pi RPC client retains its exclusive process.
 
-## Risks
+## Verification
 
-Sharing across different host callbacks or credentials can misroute data. Keep pools separate and expose only supported placements. A caller that releases its last lease during work can end that work.
+- AC1 — `packages/agent-runtime/tests/placement.test.ts` checks concurrent startup, duplicate release, exclusion during shutdown and retries.
+- AC2 — The same tests cover independent isolated instances, borrowed host objects and unsupported placements.
+- AC3 — `packages/agent-runtime-acp/tests/lifecycle.test.ts` checks child reuse, prompt completion and join retries. `packages/agent-runtime-pi/tests/rpc.test.ts` checks rejection before spawn.
