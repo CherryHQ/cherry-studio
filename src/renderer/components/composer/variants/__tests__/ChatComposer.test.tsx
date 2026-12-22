@@ -15,7 +15,7 @@ import {
   useEffect
 } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished as afterTest, vi } from 'vitest'
 
 import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
@@ -89,6 +89,9 @@ const mocks = vi.hoisted(() => ({
   modelPending: false,
   lastModelAudio: false,
   historicalModel: undefined as Model | undefined,
+  models: undefined as Model[] | undefined,
+  modelsLoading: undefined as boolean | undefined,
+  providers: undefined as Provider[] | undefined,
   modelMissing: undefined as boolean | undefined,
   selectedModel: undefined as Model | undefined,
   modelSelectorProps: [] as any[],
@@ -252,7 +255,6 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => {
       open: mocks.unifiedPanelOpen
     }
 
-    mocks.surfaceProps = props
     const sendAccessory =
       typeof props.sendAccessory === 'function'
         ? props.sendAccessory(inputAdapter, unifiedPanelControl)
@@ -273,6 +275,7 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => {
 
   return {
     default: (props: ComposerSurfaceProps) => {
+      mocks.surfaceProps = props
       const Surface = mocks.realSurface ?? MockComposerSurface
       return <Surface {...props} />
     }
@@ -620,6 +623,7 @@ vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
 vi.mock('@renderer/hooks/useModel', () => ({
   useDefaultModel: () => ({ setDefaultModel: mocks.setDefaultModel }),
   useModelById: (modelId?: string) => ({
+    isLoading: !!modelId && modelId === mocks.historicalModel?.id && mocks.modelsLoading,
     model: modelId
       ? {
           ...(modelId === mocks.historicalModel?.id ? mocks.historicalModel : modelId === modelB.id ? modelB : model),
@@ -631,7 +635,7 @@ vi.mock('@renderer/hooks/useModel', () => ({
   }),
   useModels: (...args: unknown[]) => {
     mocks.modelHookArgs.push(args)
-    return { models: [mocks.model ?? model, modelB] }
+    return { models: mocks.models ?? [mocks.model ?? model, modelB], isLoading: mocks.modelsLoading }
   }
 }))
 
@@ -648,7 +652,7 @@ vi.mock('@renderer/hooks/useProvider', async (importOriginal) => {
         providers:
           options?.enabled === false
             ? []
-            : [
+            : (mocks.providers ?? [
                 {
                   id: 'provider',
                   name: 'Provider',
@@ -664,7 +668,7 @@ vi.mock('@renderer/hooks/useProvider', async (importOriginal) => {
                   endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://test.invalid' } },
                   models: [mocks.model ?? model, modelB]
                 }
-              ]
+              ])
       }
     }
   }
@@ -830,6 +834,9 @@ describe('ChatComposer', () => {
     mocks.webSearchProviders = []
     mocks.providerPreset = undefined
     mocks.historicalModel = undefined
+    mocks.models = undefined
+    mocks.modelsLoading = undefined
+    mocks.providers = undefined
     mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
     mocks.contextWindow = 100
     mocks.quotaExhaustion = null
@@ -5239,7 +5246,7 @@ describe('ChatComposer', () => {
 
   type ReopenedTopic = 'assistant' | 'unanswered'
 
-  async function startAstraEdit(original: string, parts: unknown[], reopened?: ReopenedTopic) {
+  async function startAstraEdit(original: string, parts: unknown[], reopened?: ReopenedTopic, lockedModels?: Model[]) {
     const direct: Model = {
       ...model,
       id: 'openai::gpt-6.3-astra',
@@ -5271,7 +5278,9 @@ describe('ChatComposer', () => {
             createdAt: '2026-01-01'
           }}
           parts={parts}
-          lockedMentionedModels={reopened === 'unanswered' ? [] : [{ ...mocks.historicalModel, capabilities: [] }]}
+          lockedMentionedModels={
+            lockedModels ?? (reopened === 'unanswered' ? [] : [{ ...mocks.historicalModel, capabilities: [] }])
+          }
         />
         <ChatComposer
           topic={editTopic}
@@ -5279,7 +5288,8 @@ describe('ChatComposer', () => {
           useMentionedModelSelector={!!reopened}
           lastUsedModelId={reopened && mocks.historicalModel.id}
         />
-      </MessageEditingProvider>
+      </MessageEditingProvider>,
+      { wrapper: QuickPanelProvider }
     )
     await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn'))
     return { forkAndResend, editMessage, onSend }
@@ -5290,8 +5300,10 @@ describe('ChatComposer', () => {
     {
       audio = false,
       snapshot = false,
+      size = 1024,
+      lockedModels,
       reopened
-    }: { audio?: boolean; snapshot?: boolean; reopened?: ReopenedTopic } = {}
+    }: { audio?: boolean; snapshot?: boolean; size?: number; lockedModels?: Model[]; reopened?: ReopenedTopic } = {}
   ) {
     const ext = audio ? '.wav' : '.mp4'
     const filename = 'clip' + ext
@@ -5308,18 +5320,183 @@ describe('ChatComposer', () => {
       label: filename,
       index: 0,
       textOffset: 0,
-      payload: { ext, size: 1024 }
+      payload: { ext, size }
     }
     const text = {
       type: 'text',
       text: 'old',
       providerMetadata: snapshot ? { cherry: { composer: { version: 1, tokens: [token] } } } : undefined
     }
-    const actions = await startAstraEdit(original, [text, file], reopened)
+    const actions = await startAstraEdit(original, [text, file], reopened, lockedModels)
     const retained = mocks.surfaceProps!.tokens.find((token) => token.kind === 'file')!
     const draft = { text: 'old updated', tokens: [serializeComposerToken(retained)] }
     return { ...actions, draft, file }
   }
+
+  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const responses = ENDPOINT_TYPE.OPENAI_RESPONSES
+
+  async function editLockedWav({
+    size = 40_320_044,
+    endpoints = [responses],
+    defaults = [chat, chat],
+    loading = false
+  }: {
+    size?: number
+    endpoints?: Model['endpointTypes']
+    defaults?: Provider['defaultChatEndpoint'][]
+    loading?: boolean
+  } = {}) {
+    const snapshots: Model[] = ['first', 'second'].map((providerId) => ({
+      ...model,
+      id: createUniqueModelId(providerId, 'gpt-6.3-astra'),
+      providerId,
+      apiModelId: 'gpt-6.3-astra',
+      capabilities: []
+    }))
+    mocks.providers = snapshots.map(
+      ({ providerId }, index) =>
+        ({
+          id: providerId,
+          name: providerId,
+          defaultChatEndpoint: defaults[index]
+        }) as Provider
+    )
+    const catalog = snapshots.map((snapshot) => ({
+      ...snapshot,
+      capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION],
+      endpointTypes: endpoints
+    }))
+    mocks.modelsLoading = loading
+    mocks.models = loading ? [] : catalog
+    const edit = await editRetainedMedia('openai', { audio: true, snapshot: true, size, lockedModels: snapshots })
+    act(() => mocks.surfaceProps!.onTextChange(edit.draft.text))
+    return { ...edit, catalog }
+  }
+
+  it('blocks oversized retained WAV before forking when both locked Astra models override Chat Completions with Responses', async () => {
+    const { draft, forkAndResend, editMessage, onSend } = await editLockedWav()
+    await act(async () => {
+      await mocks.surfaceProps!.onSendDraft(draft)
+    })
+    expect.soft(forkAndResend).not.toHaveBeenCalled()
+    expect.soft(toast.error).toHaveBeenCalledWith('chat.input.unsupported_audio_file')
+    expect(editMessage).not.toHaveBeenCalled()
+    expect(onSend).not.toHaveBeenCalled()
+    expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn')
+    expect(mocks.surfaceProps?.text).toBe(draft.text)
+    expect(mocks.surfaceProps?.tokens.map(serializeComposerToken)).toContainEqual(draft.tokens[0])
+    expect(mocks.modelHookArgs).toContainEqual([undefined, { fetchEnabled: true }])
+  })
+
+  it('waits for locked models before validating a retained WAV on resend', async () => {
+    const { draft, forkAndResend, catalog } = await editLockedWav({ loading: true })
+    expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+    expect(mocks.surfaceProps?.editingState?.saveDisabled).toBe(false)
+    expect(mocks.surfaceProps?.sendBlockedReason).toBe('common.loading')
+    await act(async () => {
+      await mocks.surfaceProps!.onSendDraft(draft)
+    })
+    expect(forkAndResend).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+
+    mocks.modelsLoading = false
+    mocks.models = catalog
+    const text = draft.text + ' again'
+    act(() => mocks.surfaceProps!.onTextChange(text))
+    expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+    await act(async () => {
+      await mocks.surfaceProps!.onSendDraft({ ...draft, text })
+    })
+    expect(forkAndResend).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('chat.input.unsupported_audio_file')
+  })
+
+  it.each([
+    { scenario: 'at the Responses limit', options: { size: 39_321_576 } },
+    {
+      scenario: 'when both models override Responses with Chat Completions',
+      options: { endpoints: [chat], defaults: [responses, responses] }
+    }
+  ])('resends a retained WAV with locked models $scenario', async ({ options }) => {
+    const { draft, file, forkAndResend } = await editLockedWav(options)
+    await act(async () => {
+      await mocks.surfaceProps!.onSendDraft(draft)
+    })
+    expect(forkAndResend.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+  })
+
+  it('blocks oversized WAV when one locked model inherits Responses from its provider', async () => {
+    const { draft, forkAndResend } = await editLockedWav({ endpoints: [], defaults: [chat, responses] })
+    await act(async () => {
+      await mocks.surfaceProps!.onSendDraft(draft)
+    })
+    expect(forkAndResend).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('chat.input.unsupported_audio_file')
+  })
+
+  it('blocks oversized WAV on resend to a single inherited Responses model', async () => {
+    const { draft, forkAndResend } = await editRetainedMedia('openai', {
+      audio: true,
+      snapshot: true,
+      size: 40_320_044,
+      lockedModels: [{ ...model, id: 'openai::gpt-6.3-astra', providerId: 'openai', apiModelId: 'gpt-6.3-astra' }]
+    })
+    await act(async () => {
+      await mocks.surfaceProps!.onSendDraft(draft)
+    })
+    expect(forkAndResend).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('chat.input.unsupported_audio_file')
+  })
+
+  it.each(['locked models', 'an inherited model'])(
+    'saves via the edit header during loading of %s',
+    async (scenario) => {
+      const user = userEvent.setup()
+      const createRange = document.createRange.bind(document)
+      const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
+        const range = createRange()
+        range.getBoundingClientRect = () => new DOMRect()
+        range.getClientRects = () => [] as unknown as DOMRectList
+        return range
+      })
+      afterTest(() => rangeSpy.mockRestore())
+      mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
+      mocks.modelsLoading = true
+      const { draft, file, editMessage, forkAndResend, onSend } = await editRetainedMedia('openai', {
+        audio: true,
+        snapshot: true,
+        size: 40_320_044,
+        lockedModels: scenario === 'locked models' ? [model, modelB] : undefined
+      })
+      const save = await screen.findByRole('button', { name: 'common.save' })
+      act(() => mocks.surfaceProps!.onTextChange(draft.text))
+      await screen.findByText(draft.text)
+      const send = screen.getByRole('button', { name: 'chat.input.send' })
+      expect(send).toHaveAttribute('aria-disabled', 'true')
+      await user.click(send)
+      expect(toast.error).toHaveBeenCalledWith('common.loading')
+      expect(forkAndResend).not.toHaveBeenCalled()
+      vi.mocked(toast.error).mockClear()
+
+      await user.click(save)
+      expect.soft(toast.error).not.toHaveBeenCalled()
+      expect.soft(editMessage).toHaveBeenCalledTimes(1)
+      expect.soft(editMessage.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+      expect(forkAndResend).not.toHaveBeenCalled()
+      expect(onSend).not.toHaveBeenCalled()
+      expect(screen.queryByRole('button', { name: 'common.save' })).not.toBeInTheDocument()
+    }
+  )
+
+  it('saves an oversized WAV in place while locked models are loading', async () => {
+    const { draft, file, editMessage, forkAndResend } = await editLockedWav({ loading: true })
+    await act(async () => {
+      await mocks.surfaceProps!.editingState!.onSave?.(draft)
+    })
+    expect(editMessage.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+    expect(forkAndResend).not.toHaveBeenCalled()
+  })
 
   it.each([
     { reopened: 'assistant', lastUsed: 'aihubmix', allowsVideo: true },
