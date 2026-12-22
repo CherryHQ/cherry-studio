@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import i18next from 'i18next'
+import { expect, it, vi } from 'vitest'
 
 import { AgentToolCallCard } from '../AgentToolCallCard'
 
@@ -27,5 +28,37 @@ it.each([
   expect(screen.getAllByText(/Appendix B: final saved section\./)).toHaveLength(count)
   for (const extract of screen.getAllByText(/Appendix B: final saved section\./)) {
     expect(extract.textContent).toBe(content)
+  }
+})
+
+// An unreadable saved output must not make the bounded preview appear complete.
+it('shows loading and unavailable states instead of a partial extract when the full read fails', async () => {
+  const user = userEvent.setup()
+  const ref = { topicId: 'unavailable-web-fetch', messageId: 'message-1', toolCallId: 'fetch-1' }
+  let finish = () => {}
+  const request = vi.spyOn(window.api.ipcApi, 'request').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ ok: true, data: { status: 'unavailable' } })
+      })
+  )
+  try {
+    render(
+      <AgentToolCallCard
+        toolName="WebFetch"
+        input={{ url: 'https://example.com' }}
+        output={{ content: 'Partial saved extract' }}
+        outputReference={{ $deferredToolResult: ref }}
+        status="done"
+      />
+    )
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByText(i18next.t('common.loading'))).toBeVisible()
+    expect(screen.queryByText('Partial saved extract')).not.toBeInTheDocument()
+    await act(async () => finish())
+    expect(await screen.findByText(i18next.t('message.tools.noData'))).toBeVisible()
+    expect(screen.queryByText('Partial saved extract')).not.toBeInTheDocument()
+  } finally {
+    request.mockRestore()
   }
 })

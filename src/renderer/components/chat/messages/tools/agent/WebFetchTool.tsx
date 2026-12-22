@@ -1,6 +1,9 @@
 import { Globe } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { useToolResult } from '@renderer/hooks/useToolResult'
+import { normalizeToolOutputResponse } from '@renderer/utils/message/toolOutput'
+import type { DeferredToolResultRef } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { AgentToolsType, type ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
@@ -102,4 +105,13 @@ function FetchLabel({ count, empty, output }: { output: unknown; count: number; 
       {empty && <span className="text-muted-foreground text-xs">{t('message.tools.noData')}</span>}
     </span>
   )
+}
+
+export function DeferredWebFetchDetails({ input, resultRef }: { input?: unknown; resultRef: DeferredToolResultRef }) {
+  const { t } = useTranslation()
+  const { output, isLoading, state } = useToolResult(resultRef, 'full')
+  if (isLoading || state.status === 'pending') return <span role="status">{t('common.loading')}</span>
+  if (state.status !== 'ready') return <span role="status">{t('message.tools.noData')}</span>
+  const presentation = WebFetchTool({ input, output: normalizeToolOutputResponse(output) })
+  return presentation.renderBody?.() ?? <span role="status">{t('message.tools.noData')}</span>
 }

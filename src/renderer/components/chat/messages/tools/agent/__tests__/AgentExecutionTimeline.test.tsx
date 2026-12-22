@@ -354,15 +354,16 @@ it('does not hijack third-party MCP to_markdown tools into Cherry ToMarkdownTool
 
 // Deferred previews must not hide saved text beyond their transport limit.
 it.each([
-  ['web_fetch', 2500],
-  ['WebFetch', 20000]
-] as const)('loads saved %s text beyond its preview when expanded', async (toolName, repetitions) => {
+  ['web_fetch', 2500, 1],
+  ['WebFetch', 20000, 2]
+] as const)('loads saved %s text beyond its preview when expanded', async (toolName, repetitions, count) => {
   const user = userEvent.setup()
   const topicId = `web-fetch-${toolName}`
   const ref = { topicId, messageId: 'message-1', toolCallId: 'fetch-1' }
-  const url = 'https://example.com/saved'
+  const url = 'https://example.com/saved?token=PRIVATE_QUERY_TOKEN'
   const content = 'Saved page text. '.repeat(repetitions) + 'FINAL SAVED SECTION'
-  const saved = JSON.stringify([{ url, title: 'Saved page', content }])
+  const pages = Array.from({ length: count }, (_, i) => ({ url: url + i, title: `Saved page ${i}`, content }))
+  const saved = JSON.stringify(pages)
   const rangeSize = 256 * 1024
   const request = vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (_route, input) => {
     const options = input as { purpose: string; cursor?: number }
@@ -375,14 +376,16 @@ it.each([
               status: 'ready',
               purpose: 'preview',
               truncated: true,
-              output: [{ url, title: 'Saved page', content: content.slice(0, 8192) }]
+              output: pages.map((page) => ({ ...page, content: content.slice(0, 8192) }))
             }
-          : {
-              status: 'ready',
-              purpose: 'text-range',
-              text: saved.slice(cursor, cursor + rangeSize),
-              ...(cursor + rangeSize < saved.length ? { nextCursor: cursor + rangeSize } : {})
-            }
+          : options.purpose === 'full'
+            ? { status: 'ready', purpose: 'full', output: pages }
+            : {
+                status: 'ready',
+                purpose: 'text-range',
+                text: saved.slice(cursor, cursor + rangeSize),
+                ...(cursor + rangeSize < saved.length ? { nextCursor: cursor + rangeSize } : {})
+              }
     }
   })
   const part: CherryMessagePart = {
@@ -395,14 +398,15 @@ it.each([
   }
   try {
     render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
-    expect(await screen.findByText('Saved page')).toBeVisible()
-    expect(request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.objectContaining({ purpose: 'text-range' }))
+    if (count === 1) expect(await screen.findByText('Saved page 0')).toBeVisible()
+    else expect(await screen.findByText(String(count))).toBeVisible()
+    expect(request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.objectContaining({ purpose: 'full' }))
     await user.click(screen.getByRole('button'))
-    if (saved.length > rangeSize) {
-      await user.click(await screen.findByRole('button', { name: i18next.t('common.next') }))
-    }
-    expect(await screen.findByText(/FINAL SAVED SECTION/)).toBeVisible()
-    expect(request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'text-range', cursor: 0 })
+    const extracts = await screen.findAllByText(/FINAL SAVED SECTION/)
+    expect(extracts).toHaveLength(count)
+    for (const extract of extracts) expect(extract.textContent).toBe(content)
+    expect(document.body.textContent).not.toContain('PRIVATE_QUERY_TOKEN')
+    expect(request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'full' })
   } finally {
     request.mockRestore()
   }

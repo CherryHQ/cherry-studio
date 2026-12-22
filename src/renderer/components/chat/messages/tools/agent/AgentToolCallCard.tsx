@@ -42,6 +42,7 @@ import {
   resolveCanonicalToolPresentation
 } from './toolRendererRegistry'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
+import { DeferredWebFetchDetails } from './WebFetchTool'
 
 function shouldShowHeaderErrorText(
   toolName: string | undefined,
@@ -286,6 +287,8 @@ export function AgentToolCallCard({
     renderBody = undefined
   } else if (presentation.key === AgentToolsType.Write && changes.length) {
     renderBody = () => <AgentFileDiffView filePath={changes[0].filePath} hunks={changes[0].hunks} />
+  } else if (deferredOutput && presentation.key === AgentToolsType.WebFetch) {
+    renderBody = () => <DeferredWebFetchDetails input={input} resultRef={deferredOutput.$deferredToolResult} />
   } else if (deferredOutput && !isFile) {
     renderBody = () => <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
   }
