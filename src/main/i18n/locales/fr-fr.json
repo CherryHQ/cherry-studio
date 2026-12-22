@@ -79,6 +79,7 @@
   "agent.session.workspace_status.outside_root": "Le chemin de l’espace de travail système se trouve hors de la racine gérée des espaces de travail : {{path}}",
   "agent.session.workspace_status.relocation_pending": "Le déplacement de l’espace de travail système nécessite une récupération : {{path}}",
   "agent.session.workspace_status.unsupported_type": "Type d’espace de travail non pris en charge : {{type}}",
+  "agent.session.workspace_system_prompt_unreadable": "Impossible de lire le fichier d’instructions system.md de l’espace de travail. Rétablissez-le sous forme de fichier Markdown ordinaire ou déplacez cet élément hors de l’espace de travail pour utiliser les instructions par défaut.",
   "agent.task.converted_heartbeat_name": "Battement de cœur de {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown n’est pas pris en charge sur Windows ARM64, car le convertisseur de documents intégré ne dispose pas de version native pour cette plateforme. Réinstaller les dépendances ne résoudra pas cette limitation.",
   "ai.image.error.empty_response": "Le fournisseur d'images a renvoyé une réponse réussie mais sans données d'image exploitables (fournisseur « {{provider}} », modèle « {{model}} »). L'opération a peut-être été facturée. Elle n'a pas été relancée automatiquement.",
