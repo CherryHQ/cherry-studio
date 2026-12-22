@@ -401,7 +401,7 @@ also require their own lifecycle and product decisions.
 
 ## Personal Assistant managed plans
 
-A [Personal Assistant plan](../job-and-scheduler/overview.md#handler-owned-schedules) hands off a durable occurrence to its verified target. Foreground user input (P0) wins at the next selection boundary. A ready scheduled occurrence (P2) competes with other background inputs by ready time and its waiting allowance. The accepted run's terminal turn determines the execution outcome. Publication settles separately. Missed occurrences are recorded without running them.
+A [Personal Assistant plan](../job-and-scheduler/overview.md#handler-owned-schedules) hands off a durable occurrence to its verified target. Foreground user input (P0) wins at the next selection boundary. A ready scheduled occurrence (P2) competes with other background inputs by ready time and its waiting allowance. The terminal turn determines the execution outcome. Only confirmed execution failures count toward the three-failure pause. A rejected submission does not count. If admission is uncertain, recovery checks the original input before settlement. Successful execution resets the count even with an empty result. Publication settles separately. Missed occurrences are recorded without running them.
 
 When an interrupted scheduled turn has reserved its local messages but Pi has no native binding yet, recovery checks for pending user input before preparing the branch and again in the admission transaction. This applies to scheduled execution and previously reserved owner wake-ups. A user input that wins either check leaves the reservation in place for the next idle pass. A turn that Pi already accepted stays on its original recovery path.
 
@@ -587,8 +587,11 @@ inputs are excluded from this fallback.
 
 ### Personal Assistant work requests
 
-The global Pi root can use `list_work`, `dispatch_work`, `coordinate_project`
-and `cancel_work`. Direct project input stays in its workspace. Both roots
+Both Pi roots can use `list_work` and `dispatch_work`. The global root can
+also use `coordinate_project`. In an interactive user turn, either root can
+use `cancel_work` on its own directly assigned work. A global cancellation
+can reach the current children of a project assignment. Direct project
+input stays in its workspace. Both roots
 can answer their own users with text, files, UI or navigation links.
 A project handling a delegation reports exclusively through `reply`. It can
 assign only the default worker in that workspace. Custom Agents, ordinary

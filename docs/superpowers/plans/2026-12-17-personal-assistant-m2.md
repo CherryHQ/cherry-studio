@@ -85,7 +85,7 @@ expect(JSON.stringify(brief)).not.toContain(privateMarker)
 
 - [ ] **2.2** 运行 `pnpm test:main src/main/ai/agentSession/__tests__/coordinatorProjects.test.ts src/main/data/services/__tests__/AgentService.test.ts`，旧版按角色找第一条的路径不能通过多项目断言。
 - [ ] **2.3** 在锁内按范围查现存绑定。复用内置模板与 `createBuiltinAgentTx` 的创建原语，按工作区创建独立受管身份和主会话，在一笔事务中写入，提交后发通知。全局查找明确只认全局绑定，不能让 `findBuiltinAgentByRoleTx` 把某个项目实例当全局单例。普通编辑、导入和恢复操作不得写入受管绑定。
-- [ ] **2.4** 已有目标按原工作绑定直达。首次项目级判断才读取已授权的旧工作，不复制全局历史。模型按上下文选择续接、新建或项目协调。保持英文 SP、工具协议及前缀，当前范围与待办按增量 SR 提供。撤权后排除含受限内容的混合摘要，不能证明整个前缀可共享时回退到最小交接。
+- [ ] **2.4** 已有目标按原工作绑定直达。首次项目级判断才读取已授权的旧工作，不复制全局历史。模型按上下文选择续接、新建或项目协调。保持英文 SP、工具协议及前缀，当前范围与待办按增量 SR 提供。撤权后按当前授权核实读取与交接，旧授权不可复用。已读内容与摘要沿用原生规则。不能证明整个前缀可共享时回退到最小交接。
 - [ ] **2.5** 复跑 2.2 及 `pnpm test:main src/main/ai/runtime/piDurable/durablePromptPreview.test.ts src/main/ai/agents/__tests__/createBuiltinAssistantSession.test.ts`。比较全局和两个项目的角色指令，核实独立历史、相同工具配置下的前缀与过期短引用拒绝。
 - [ ] **2.6** 提交 `git commit -S --signoff -m "feat(personal-assistant): provision project coordinators on demand"`。
 
