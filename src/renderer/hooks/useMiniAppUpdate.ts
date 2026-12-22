@@ -30,8 +30,11 @@ export function useMiniAppUpdate(
     name: string
     onApplied?: () => void
     onChecked?: () => void
-    /** Replaces the failure toast, for a modal host that shows the failure inside itself. */
-    onFailed?: (failure: { cause: unknown; operation: string }) => void
+    /**
+     * Replaces the failure toast for a modal host that shows the failure inside itself.
+     * Returns false when the host can no longer show it (e.g. its tab closed), so the toast reports it instead.
+     */
+    onFailed?: (failure: { cause: unknown; operation: string }) => boolean
   }
 ) {
   const { t } = useTranslation()
@@ -41,11 +44,8 @@ export function useMiniAppUpdate(
   const [busy, setBusy] = useState(false)
 
   const reportFailure = (cause: unknown, operation: string) => {
-    if (options.onFailed) {
-      options.onFailed({ cause, operation })
-    } else {
-      toastAppError(t('miniApp.detail.action_failed'), cause, { source: 'miniapp', operation, recordId: appId })
-    }
+    if (options.onFailed?.({ cause, operation })) return
+    toastAppError(t('miniApp.detail.action_failed'), cause, { source: 'miniapp', operation, recordId: appId })
   }
 
   const check = async () => {

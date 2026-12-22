@@ -1,5 +1,5 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -388,6 +388,39 @@ describe('MiniAppDetailPanel', () => {
       source: 'miniapp'
     })
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  // Applying evicts the running app, which closes the tab owning this panel before the publish can fail.
+  it('reports an update apply that fails after the panel closed through a window toast with its cause', async () => {
+    answerWith(detail)
+    const view = render(<MiniAppDetailPanel appId={detail.appId} />)
+    await waitFor(() => screen.getByRole('heading', { name: 'My Game' }))
+    vi.mocked(toast.error).mockClear()
+    request.mockResolvedValueOnce({
+      status: 'ready',
+      version: '1.1.0',
+      addedOptional: [],
+      removed: [],
+      updateToken: 'tok-1'
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /check for update/i }))
+    const publish = Promise.withResolvers<never>()
+    request.mockReturnValueOnce(publish.promise)
+    await user.click(await screen.findByRole('button', { name: /update to 1\.1\.0/i }))
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('mini_app.update.apply', expect.objectContaining({ updateToken: 'tok-1' }))
+    )
+
+    view.unmount()
+    const failure = new Error('EACCES: staging directory')
+    await act(async () => publish.reject(failure))
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.objectContaining({ title: i18n.t('miniApp.detail.action_failed'), cause: failure })
+      )
+    )
   })
 
   it('offers replacing the package on a local app and never an update check', async () => {
