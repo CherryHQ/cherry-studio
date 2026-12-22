@@ -8,13 +8,29 @@ describe('createMountedServerNameClaimer', () => {
     expect(claim('codegraph', 'srv-1')).toBe('codegraph')
   })
 
-  // Catches an external `cherry_tools` normalizing onto the reserved built-in `cherry-tools`,
+  // Catches an external `web_search` normalizing onto the reserved built-in `web-search`,
   // which would hash-suffix the built-in tools approval policies match by exact name.
   it('reserves built-in names in normalized form', () => {
     const claim = createMountedServerNameClaimer()
-    expect(claim('cherry_tools', 'srv-1')).toMatch(/^cherry_tools-[0-9a-f]{8}$/)
+    expect(claim('web_search', 'srv-1')).toMatch(/^web_search-[0-9a-f]{8}$/)
+    expect(claim('cherry_tools', 'srv-1b')).toMatch(/^cherry_tools-[0-9a-f]{8}$/)
     expect(claim('cherry-tools', 'srv-2')).toMatch(/^cherry-tools-[0-9a-f]{8}$/)
     expect(claim('agent_memory', 'srv-3')).toMatch(/^agent_memory-[0-9a-f]{8}$/)
+  })
+
+  // The Claude Agent SDK rejects these as MCP server registration keys, so a server
+  // carrying one as its display name must register under a suffixed name instead.
+  it('reserves SDK-reserved server names', () => {
+    const claim = createMountedServerNameClaimer()
+    for (const [index, name] of [
+      '__proto__',
+      '__defineGetter__',
+      '__defineSetter__',
+      '__lookupGetter__',
+      '__lookupSetter__'
+    ].entries()) {
+      expect(claim(name, `srv-${index}`)).toMatch(new RegExp(`^${name}-[0-9a-f]{8}$`))
+    }
   })
 
   it('suffixes only the later of two same-name mounts and is stable per server id', () => {
