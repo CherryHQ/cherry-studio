@@ -34,7 +34,9 @@ export function buildPiMcpToolName(
   // Identity only seeds the hash. Shrink the server segment, never the tool segment, so a
   // long server name cannot truncate read_multiple_files into an unrecognizable stub.
   const hash = createHash('sha256').update(`${identity}\0${toolName}`).digest('hex').slice(0, 8)
-  const toolSegment = tool.length > 40 ? tool.slice(0, 40) : tool
+  // Overlong tools keep head and tail (the hash already seeds on the full tool name), so
+  // same-prefix tools stay distinguishable instead of collapsing to one truncated stub.
+  const toolSegment = tool.length > 40 ? `${tool.slice(0, 20)}_${tool.slice(-19)}` : tool
   const serverBudget = Math.max(8, 48 - toolSegment.length)
   const serverSegment = server.slice(0, serverBudget).replace(/_+$/, '') || server.slice(0, serverBudget)
   return `mcp__${serverSegment}__${toolSegment}_${hash}`
