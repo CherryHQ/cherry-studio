@@ -91,7 +91,6 @@ export interface TerminalResourceRef {
 }
 class HostCapacityError extends Error {}
 interface Execution {
-  completion?: 'pending' | 'delivered' | 'discarded'
   reservation?: { context: TerminalLease['context']; turnId: string; cancelled: boolean }
   ref: TerminalResourceRef
   kind: TerminalLaunch['kind']
@@ -143,6 +142,10 @@ interface Conversation {
 export class TerminalService extends BaseService {
   private readonly changes = new Emitter<TerminalConversationId>()
   readonly onDidChange = this.changes.event
+  private readonly resourceStates = new Emitter<TerminalResourceState>()
+  readonly onResourceState = this.resourceStates.event
+  private readonly closedConversations = new Emitter<TerminalConversationId>()
+  readonly onConversationClosed = this.closedConversations.event
   private readonly views = new Map<
     string,
     { owner: WindowId; ref: TerminalResourceRef; pending: boolean; lastOperation: number; offset: number }
@@ -164,8 +167,13 @@ export class TerminalService extends BaseService {
   private pending = 0
   private screenBytes = 0
 
+  protected override onDestroy() {
+    this.changes.dispose()
+    this.resourceStates.dispose()
+    this.closedConversations.dispose()
+  }
+
   protected onInit(): void {
-    this.registerDisposable(this.changes)
     application.get('UtilityProcessManager').register(definition)
     this.accepting = true
     this.terminalExitedPublisher = internalEventRegistry.registerEvent({
@@ -479,6 +487,7 @@ export class TerminalService extends BaseService {
     turnId: string
     launch: TerminalLaunch
     background?: boolean
+    onReserved?: (id: TerminalResourceId) => void
     signal?: AbortSignal
     onOutput?: Execution['onOutput']
   }): Promise<TerminalReceipt> {
@@ -536,6 +545,7 @@ export class TerminalService extends BaseService {
       ready: completion.promise,
       onOutput: input.onOutput
     }
+    input.onReserved?.(id)
     conversation.executions.set(id, execution)
     conversation.bindings.set(key, { signature, execution })
     this.bindingCount++
@@ -621,6 +631,7 @@ export class TerminalService extends BaseService {
     })().then((receipt) => {
       if (receipt.kind === 'resource' && (!execution.state || execution.state.revision <= receipt.resource.revision))
         execution.state = receipt.resource
+      if (receipt.kind === 'resource' && execution.state) this.resourceStates.fire(execution.state)
       if (receipt.kind === 'rejected' && (!dispatched || receipt.reason !== 'outcome_unknown'))
         conversation.executions.delete(id)
       completion.resolve(receipt)
@@ -814,41 +825,6 @@ export class TerminalService extends BaseService {
     if (execution?.ref.host.generation === ref.host.generation) execution.onOutput = undefined
   }
 
-  pendingShellCompletions(conversationId: TerminalConversationId, thread: string) {
-    const conversation = this.conversations.get(conversationId)
-    if (!conversation || conversation.sealed) return []
-    const updates: (Pick<TerminalResourceState, 'outputCursor' | 'stopReason' | 'cleanup'> & {
-      executionId: TerminalResourceId
-      process: TerminalResourceState['process'] | { kind: 'lost' }
-    })[] = []
-    for (const execution of conversation.executions.values()) {
-      const state = execution.state
-      if (execution.completion !== 'pending' || !state || state.context.contextId !== thread) continue
-      if (state.cleanup !== 'confirmed' && state.cleanup !== 'unconfirmed') continue
-      updates.push({
-        executionId: state.id,
-        outputCursor: state.outputCursor,
-        stopReason: state.stopReason,
-        cleanup: state.cleanup,
-        process: state.process.kind === 'lost' ? { kind: 'lost' } : state.process
-      })
-    }
-    return updates
-  }
-
-  acknowledgeShellCompletions(
-    conversationId: TerminalConversationId,
-    thread: string,
-    tasks: readonly { executionId: TerminalResourceId }[]
-  ) {
-    const conversation = this.conversations.get(conversationId)
-    for (const { executionId } of tasks) {
-      const execution = conversation?.executions.get(executionId)
-      if (execution?.completion === 'pending' && execution.state?.context.contextId === thread)
-        execution.completion = 'delivered'
-    }
-  }
-
   async wait(
     ref: TerminalResourceRef,
     options: {
@@ -918,7 +894,6 @@ export class TerminalService extends BaseService {
         const live = resource.process.kind === 'running' || resource.process.kind === 'starting'
         const expired = options.deadlineAt !== undefined && now >= options.deadlineAt
         if (options.foreground && live && !expired && resource.retention.kind === 'session') {
-          execution.completion ??= 'pending'
           return { status: 'running' as const, resource, cursor, promoted }
         }
         if (now >= end) return { status: 'running' as const, resource, cursor, promoted }
@@ -1265,7 +1240,10 @@ export class TerminalService extends BaseService {
         const execution = conversation.executions.get(receipt.resource.id)
         if (execution && (!execution.state || execution.state.revision <= receipt.resource.revision))
           execution.state = receipt.resource
-        if (execution) this.updateUsage(execution)
+        if (execution) {
+          this.updateUsage(execution)
+          if (execution.state) this.resourceStates.fire(execution.state)
+        }
         this.changes.fire(conversation.id)
       }
       return receipt
@@ -1381,6 +1359,7 @@ export class TerminalService extends BaseService {
                 })
               }
               this.updateUsage(execution)
+              if (execution.state) this.resourceStates.fire(execution.state)
               if (state.cleanup === 'confirmed' && state.outputCursor === execution.output.cursor) {
                 if (state.kind === 'pty' && state.screenAvailable !== false && !execution.screen) {
                   try {
@@ -1458,7 +1437,10 @@ export class TerminalService extends BaseService {
           revision: execution.state.revision + 1
         }
     }
-    for (const execution of conversation.executions.values()) this.updateUsage(execution)
+    for (const execution of conversation.executions.values()) {
+      this.updateUsage(execution)
+      if (execution.state) this.resourceStates.fire(execution.state)
+    }
     logger.error('Terminal Host lost; cleanup remains unconfirmed', { error, host: host.identity })
     this.changes.fire(conversation.id)
     host.retirement = this.retire(conversation, host)
@@ -1532,9 +1514,7 @@ export class TerminalService extends BaseService {
     const conversation = this.conversations.get(conversationId)
     if (!conversation) return []
     conversation.sealed = true
-    for (const execution of conversation.executions.values()) {
-      if (execution.kind === 'pipe') execution.completion = 'discarded'
-    }
+    this.closedConversations.fire(conversationId)
     conversation.revision++
     const host = conversation.host
     if (host && host.phase !== 'lost' && host.phase !== 'closing') {

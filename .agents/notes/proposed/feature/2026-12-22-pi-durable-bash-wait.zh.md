@@ -33,7 +33,7 @@ Pi Durable 选择策略。终端适配层限制前台等待时间，并请求现
 
 ### 完成通知
 
-[Bash 完成唤醒提案](2026-12-22-pi-durable-bash-wakeup.md)为符合条件的托管根线程任务放宽下文、AC6 和[共享终端完成规则](../architecture/2026-11-14-shared-agent-terminal.md#background-execution-and-retention)中的空闲投递限制。其他任务仍保持被动投递。
+[Bash 完成唤醒决策](../../implemented/feature/2026-12-22-pi-durable-bash-wakeup.md)为符合条件的托管根线程任务放宽下文、AC6 和[共享终端完成规则](../architecture/2026-11-14-shared-agent-terminal.md#background-execution-and-retention)中的空闲投递限制。其他任务仍保持被动投递。
 
 立即更新现有任务记录。对已返回运行中回执的任务，在所属会话下一次请求模型时带上一条限长摘要，包括同一轮内的下一次请求。摘要包含执行标识、真实退出状态或停止原因以及输出游标。日志由任务读取工具按需获取。重连和重放时按执行标识去重。不得追加第二条工具结果或投递到其他会话。被动投递等待下一次请求。删除会话时丢弃待投递摘要。
 
