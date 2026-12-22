@@ -1,0 +1,144 @@
+import { createPrivateKey, createPublicKey } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
+
+import { FlattenedSign } from 'jose'
+import semver from 'semver'
+
+import { maxTarballBytes, npmPackage } from '../../src/main/features/plugins/package/official/archive'
+import type { Catalog, Release } from '../../src/main/features/plugins/package/official/contracts'
+import {
+  assetUrl,
+  capabilityDigest,
+  catalogHeader,
+  maxCatalogBytes,
+  readCatalogCheckpoint,
+  verifyCatalog
+} from '../../src/main/features/plugins/package/official/trust'
+import { inspectReleaseArchive, npmMetadata, readRegularFile } from './package'
+
+function required(name: string) {
+  const value = process.env[name]
+  if (!value) throw new Error(`Missing ${name}`)
+  return value
+}
+
+function publicKey() {
+  return createPublicKey(required('PLUGIN_CATALOG_PUBLIC_KEY'))
+}
+
+async function sign(payload: Buffer) {
+  const key = createPrivateKey(required('PLUGIN_SIGNING_KEY'))
+  if (key.asymmetricKeyType !== 'ed25519' || !createPublicKey(key).equals(publicKey()))
+    throw new Error('Wrong catalog signing key')
+  return new FlattenedSign(payload).setProtectedHeader(catalogHeader).sign(key)
+}
+
+function packageRelease(path: string, sourceSha: string): Release {
+  if (!/^[0-9a-f]{40}$/.test(sourceSha)) throw new Error('Expected full source commit SHA')
+  const bytes = readRegularFile(path, maxTarballBytes)
+  const archive = inspectReleaseArchive(bytes)
+  const { manifest, integrity } = archive
+  if (!isDeepStrictEqual(archive.metadata, npmMetadata(manifest, sourceSha)))
+    throw new Error('Unexpected npm package identity')
+  return {
+    pluginId: manifest.pluginId,
+    version: manifest.version,
+    sourceSha,
+    integrity,
+    tarballLength: bytes.length,
+    channel: semver.prerelease(manifest.version) ? 'preview' : 'stable',
+    platform: 'universal',
+    engines: manifest.extension.engines,
+    capabilityDigest: capabilityDigest(archive),
+    assetUrl: assetUrl(manifest)
+  }
+}
+
+async function updateCatalog(action: string, previous: string, out: string, args: string[]) {
+  const key = publicKey()
+  const checkpoint = previous === '-' ? undefined : readRegularFile(previous, maxCatalogBytes)
+  if (!checkpoint && action !== 'append') throw new Error('Expected existing catalog')
+  const current: Catalog = checkpoint
+    ? await readCatalogCheckpoint(checkpoint, key)
+    : {
+        sequence: 0,
+        expiresAt: 0,
+        releases: [],
+        minimumSafeVersions: {},
+        revocations: []
+      }
+  // A push may have succeeded even though the runner missed the public readback.
+  async function replay(bytes: Buffer) {
+    const { sequence, expiresAt } = await verifyCatalog(bytes, key)
+    writeFileSync(out, bytes, { flag: 'wx' })
+    return { sequence, expiresAt }
+  }
+
+  const [first, second] = args
+  if (action === 'append' && args.length === 2) {
+    const release = packageRelease(first, second)
+    if (checkpoint && current.releases.some((entry) => isDeepStrictEqual(entry, release))) {
+      if (
+        current.revocations.some((r) => r.pluginId === release.pluginId && r.integrity === release.integrity) ||
+        semver.lt(release.version, current.minimumSafeVersions[release.pluginId])
+      )
+        throw new Error('Release unavailable')
+      return replay(checkpoint)
+    }
+    current.releases.push(release)
+    current.minimumSafeVersions[release.pluginId] ??= release.version
+  } else if (action === 'revoke' && args.length === 2) {
+    const target = current.releases.find((r) => r.pluginId === first && r.integrity === second)
+    if (!target) throw new Error('Unknown revocation target')
+    if (checkpoint && current.revocations.some((r) => r.pluginId === first && r.integrity === second))
+      return replay(checkpoint)
+    current.revocations.push({ pluginId: first, integrity: second })
+  } else if (action === 'floor' && args.length === 2) {
+    if (!current.releases.some((r) => r.pluginId === first && r.version === second))
+      throw new Error('Unknown floor target')
+    current.minimumSafeVersions[first] = second
+  } else if (action !== 'renew' || args.length !== 0) {
+    throw new Error('Expected append <archive> <source-sha>, revoke <id> <digest>, floor <id> <version> or renew')
+  }
+  current.sequence++
+  current.expiresAt = Math.floor(Date.now() / 1000) + 30 * 86400
+  const envelope = await sign(Buffer.from(JSON.stringify(current)))
+  if (action === 'append' || action === 'floor') {
+    // Leave room to revoke every remaining digest, even across sequence digit boundaries.
+    const revoked = new Set(current.revocations.map((r) => r.pluginId + ':' + r.integrity))
+    const revocations = [...current.revocations]
+    for (const { pluginId, integrity } of current.releases) {
+      if (!revoked.has(pluginId + ':' + integrity)) revocations.push({ pluginId, integrity })
+    }
+    const worstCase = { ...current, sequence: Number.MAX_SAFE_INTEGER, expiresAt: Number.MAX_SAFE_INTEGER, revocations }
+    const payload = Buffer.from(JSON.stringify(worstCase)).toString('base64url')
+    if (Buffer.byteLength(JSON.stringify({ ...envelope, payload })) > maxCatalogBytes)
+      throw new Error('Insufficient catalog space for emergency revocations')
+  }
+  const signed = Buffer.from(JSON.stringify(envelope))
+  await verifyCatalog(signed, key, checkpoint)
+  writeFileSync(out, signed, { flag: 'wx' })
+  return { sequence: current.sequence, expiresAt: current.expiresAt }
+}
+
+async function run([command, ...args]: string[]) {
+  const [first, second, ...rest] = args
+  if (command === 'check' && args.length === 2) {
+    const release = packageRelease(first, second)
+    return { name: npmPackage(release), ...release }
+  }
+  if (first && second && ['append', 'revoke', 'floor', 'renew'].includes(command)) {
+    return updateCatalog(command, first, second, rest)
+  }
+  throw new Error(
+    'Expected check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
+  )
+}
+
+run(process.argv.slice(2))
+  .then((result) => console.log(JSON.stringify(result)))
+  .catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : 'Release command failed')
+    process.exitCode = 1
+  })

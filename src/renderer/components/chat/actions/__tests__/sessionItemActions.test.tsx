@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import i18n from '@renderer/i18n/resolver'
+
 import {
   resolveSessionCommand,
   sessionCommandIds,
@@ -184,5 +186,18 @@ describe('session item actions', () => {
       })
       expect(resolveSessionCommand(blocked, 'session.toggle-done')).toBeUndefined()
     }
+  })
+
+  it.each([
+    { action: 'Complete', completed: false, headingKey: 'agent.session.group.status.done' },
+    { action: 'Restore', completed: true, headingKey: 'agent.session.group.status.active' }
+  ] as const)('uses the Greek group heading form for $action', async ({ completed, headingKey }) => {
+    await i18n.loadLanguages('el-GR')
+    const t = i18n.getFixedT('el-GR')
+    const context = createSessionActionFixture({ t, canToggleDone: true, completed })
+    const label = resolveSessionMenuActions(context).find((item) => item.id === 'session.toggle-done')?.label
+    const heading = t(headingKey)
+
+    expect(label?.toLocaleLowerCase('el-GR').match(/[\p{L}\p{M}]+/gu)).toContain(heading.toLocaleLowerCase('el-GR'))
   })
 })

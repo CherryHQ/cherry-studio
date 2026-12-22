@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import { ProviderBillingSchema, type ProviderBilling } from '@shared/data/types/providerBilling'
 
-import { resolveProviderBilling } from '../providerBilling'
+import { resolveProviderBilling, settleCherryInPricingSnapshot } from '../providerBilling'
+import { CHERRYIN_WEEKDAY_BILLING } from '../providerBillingDefaults'
 import { computeLanguageCost, createAiUsagePricingSnapshot } from '../usagePricing'
 
 const pricing = {
@@ -145,6 +146,29 @@ describe('provider billing', () => {
       )?.cost
     ).toBeCloseTo(0.92)
     expect(snapshot.inputTokenTiers?.[0].minInputTokens).toBe(200000)
+  })
+
+  it('settles every published rate when CherryIN peak pricing resolves off-peak', () => {
+    const resolved = resolveProviderBilling(null, CHERRYIN_WEEKDAY_BILLING, 'anthropic/claude-haiku-5.5', null)
+    const snapshot = { ...createAiUsagePricingSnapshot(resolved.pricing)!, billing: resolved.billing }
+    const settled = settleCherryInPricingSnapshot(
+      snapshot,
+      'anthropic/claude-haiku-5.5',
+      new Date('2026-12-21T08:00:00+08:00').getTime()
+    )!
+
+    expect(settled.inputPerMillionTokens).toBeCloseTo(0.05)
+    expect(settled.cacheWritePerMillionTokens).toBeCloseTo(0.0625)
+    expect(settled.inputTokenTiers?.[0].inputPerMillionTokens).toBeCloseTo(0.25)
+    expect(settled.inputTokenTiers?.[0].outputPerMillionTokens).toBeCloseTo(1.25)
+    expect(settled.inputTokenTiers?.[0].cacheReadPerMillionTokens).toBeCloseTo(0.025)
+    expect(settled.inputTokenTiers?.[0].cacheWritePerMillionTokens).toBeCloseTo(0.3125)
+    expect(
+      computeLanguageCost(
+        { inputTokens: 120000, outputTokens: 10000, inputTokenDetails: { cacheWriteTokens: 20000 } },
+        settled
+      )?.cost
+    ).toBeCloseTo(0.04375)
   })
 
   it('rejects ambiguous times, invalid zones and overlapping overnight periods', () => {

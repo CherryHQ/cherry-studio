@@ -13,7 +13,7 @@ const variants = [
   {
     label: 'request-materialized automation_repl',
     name: repl.name,
-    tool: repl.buildTool!({ browserEnabled: true, computerUseEnabled: false, mcpToolIds: new Set() })
+    tool: repl.buildTool!({ browserEnabled: true, computerUseEnabled: false, mcpToolIds: new Set() })!
   }
 ]
 
@@ -111,7 +111,7 @@ describe.each(variants)('$label output projection', ({ name, tool }) => {
 
 it('describes only the enabled automation surface', () => {
   const describeRequest = (computerUseEnabled: boolean) =>
-    repl.buildTool!({ browserEnabled: !computerUseEnabled, computerUseEnabled, mcpToolIds: new Set() }).description
+    repl.buildTool!({ browserEnabled: !computerUseEnabled, computerUseEnabled, mcpToolIds: new Set() })!.description
   expect(describeRequest(true)).toContain('cherry-computer')
   expect(describeRequest(true)).not.toContain('cherry-browser')
   expect(describeRequest(false)).not.toContain('cherry-computer')
