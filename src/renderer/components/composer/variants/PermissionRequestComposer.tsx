@@ -276,9 +276,9 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
     return (
       <div className="space-y-2 px-3 py-2">
         {typeof path === 'string' && <div className="break-all font-mono text-xs">{path}</div>}
-        <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">
-          {write.content}
-        </pre>
+        <ScrollArea className="max-h-60">
+          <pre className="m-0 whitespace-pre-wrap break-all font-mono text-xs">{write.content}</pre>
+        </ScrollArea>
       </div>
     )
   }
@@ -849,16 +849,16 @@ export default function PermissionRequestComposer({
             : undefined
         }
         actions={
-          <div
+          <ScrollArea
             ref={actionsRef}
             data-testid="permission-actions"
             data-layout={isStackedLocalLayout ? 'stacked' : 'inline'}
-            className={cn(
-              'flex min-w-0 max-w-full items-end',
-              isStackedLocalLayout
-                ? 'max-h-[35vh] w-full flex-col items-stretch gap-1.5 overflow-y-auto'
-                : 'flex-wrap justify-end gap-2'
-            )}>
+            className={isStackedLocalLayout ? 'max-h-[35vh] w-full' : 'max-w-full'}
+            contentProps={{
+              className: isStackedLocalLayout
+                ? 'flex flex-col items-stretch gap-1.5'
+                : 'flex flex-wrap items-end justify-end gap-2'
+            }}>
             {orderedLocalOptions ? (
               orderedLocalOptions.map(({ option, buttonLabel }) => {
                 const isPrimaryAllow = option === primaryAllowOption
@@ -938,7 +938,7 @@ export default function PermissionRequestComposer({
                 </Button>
               </>
             )}
-          </div>
+          </ScrollArea>
         }>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-1 text-muted-foreground text-xs">
           <span>{t('agent.toolPermission.source')}</span>

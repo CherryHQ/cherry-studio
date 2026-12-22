@@ -2649,7 +2649,7 @@ export default function ComposerSurfaceRuntime({
           data-ui="part:composer-input"
           data-composer-editor-frame=""
           className={cn(
-            'group/composer-editor relative flex min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
+            'relative flex min-w-0 flex-1 overflow-hidden transition-[height] ease-out',
             editingState && 'mt-2'
           )}
           onTransitionEnd={handleTransitionEnd}

@@ -1,8 +1,4 @@
-import { LightbulbOff } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
-
-import { Button, Kbd, Tooltip } from '@cherrystudio/ui'
-import { usePreference } from '@renderer/data/hooks/usePreference'
+import { Button, Kbd } from '@cherrystudio/ui'
 
 export function ComposerPromptSuggestion({
   text,
@@ -15,9 +11,6 @@ export function ComposerPromptSuggestion({
   compact?: boolean
   onAccept: () => void
 }) {
-  const { t } = useTranslation()
-  const [enabled, setEnabled] = usePreference('agent.input.suggestions.enabled')
-  const label = t('agent.input.suggestions.label')
   return (
     <div
       className="pointer-events-none absolute inset-x-0 top-0 flex min-w-0 items-center gap-2 text-muted-foreground"
@@ -32,19 +25,6 @@ export function ComposerPromptSuggestion({
         onClick={onAccept}>
         <Kbd className="bg-muted py-0 text-muted-foreground">Tab</Kbd>
       </Button>
-      <Tooltip content={label} asChild>
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          aria-label={label}
-          aria-pressed={enabled}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => void setEnabled(!enabled)}
-          className="opacity-0 group-hover/composer-editor:pointer-events-auto group-hover/composer-editor:opacity-100 focus-visible:opacity-100">
-          <LightbulbOff />
-        </Button>
-      </Tooltip>
     </div>
   )
 }

@@ -361,7 +361,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       onFocusCapture={markVoiceTargetCurrent}
       className={props.embedded ? undefined : `pt-2 ${belowControls ? 'mb-0.5' : 'mb-3'}`}>
       {props.topContent}
-      <div className="group/composer-editor relative flex min-w-0 flex-1">
+      <div className="relative flex min-w-0 flex-1">
         <ScrollArea
           type="auto"
           className="min-w-0 flex-1 [-webkit-app-region:no-drag]"

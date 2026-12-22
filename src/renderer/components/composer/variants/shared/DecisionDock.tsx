@@ -2,7 +2,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 import { type ComponentProps, type ReactNode, use, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, ScrollArea } from '@cherrystudio/ui'
 
 import { DecisionToolbarRefContext } from '../../ComposerContext'
 import { ComposerSurfaceFrame, ComposerTextInput } from '../../ComposerSurfaceFrame'
@@ -70,9 +70,12 @@ export function DecisionDock({
           </Button>
           {close}
         </div>
-        <div hidden={collapsed} className="min-h-0 overflow-y-auto overscroll-contain px-3 py-2.5">
+        <ScrollArea
+          hidden={collapsed}
+          viewportProps={{ className: 'overscroll-contain' }}
+          contentProps={{ className: 'px-3 py-2.5' }}>
           {children}
-        </div>
+        </ScrollArea>
       </div>
       <ComposerSurfaceFrame className="shrink-0 bg-composer-surface pt-2">
         {input && <ComposerTextInput fontSize={14} className="max-h-32 overflow-y-auto" {...input} />}

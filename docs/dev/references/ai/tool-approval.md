@@ -112,8 +112,10 @@ keep their option IDs. An adapter can also declare `acceptsDenialReason` when it
 can send feedback with a temporary denial. Local Claude Code returns that text in
 the `canUseTool` denial message. Requests limited to option IDs omit the editor.
 
-Typing a reason removes the allow actions. Enter in the editor submits a non-empty
-rejection and does nothing when blank or during IME composition.
+Enter in the editor submits a non-empty denial reason. When keyboard shortcuts
+are available, Enter approves an empty field and Escape denies the request.
+The editor ignores these shortcuts during IME composition. Explicit allow actions
+remain available and omit any draft denial reason.
 
 For knowledge base imports, the approval card shows each write destination in
 input order. A batch item inherits the request folder unless the item specifies
