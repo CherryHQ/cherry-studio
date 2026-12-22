@@ -27,12 +27,17 @@ export function buildPiMcpToolName(
   collides = false,
   identity = serverName
 ): string {
-  const name = `mcp__${serverName}__${toolName}`.replace(/[^A-Za-z0-9_]/g, '_')
+  const server = serverName.replace(/[^A-Za-z0-9_]/g, '_')
+  const tool = toolName.replace(/[^A-Za-z0-9_]/g, '_')
+  const name = `mcp__${server}__${tool}`
   if (name.length <= 64 && !collides) return name
-  // The identity (server id) only seeds the hash, so same-name servers disambiguate
-  // without exposing the id in the model-facing name.
+  // Identity only seeds the hash. Shrink the server segment, never the tool segment, so a
+  // long server name cannot truncate read_multiple_files into an unrecognizable stub.
   const hash = createHash('sha256').update(`${identity}\0${toolName}`).digest('hex').slice(0, 8)
-  return `${name.slice(0, 55)}_${hash}`
+  const toolSegment = tool.length > 40 ? tool.slice(0, 40) : tool
+  const serverBudget = Math.max(8, 48 - toolSegment.length)
+  const serverSegment = server.slice(0, serverBudget).replace(/_+$/, '') || server.slice(0, serverBudget)
+  return `mcp__${serverSegment}__${toolSegment}_${hash}`
 }
 
 export function isPiToolDisabled(
