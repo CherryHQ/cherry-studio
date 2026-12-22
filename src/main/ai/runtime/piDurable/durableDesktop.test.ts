@@ -188,6 +188,47 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     }
   })
 
+  // Production mounting path (buildAgentMcpServers claiming + durable registration), not a
+  // hand-built claimer: two same-name external servers must register distinct readable names.
+  it('registers two same-name external servers under distinct readable names', async () => {
+    const first = mcpServerService.create({ name: 'crm', isActive: true })
+    const second = mcpServerService.create({ name: 'crm', isActive: true })
+    catalogTools = [first, second].map((server) => ({
+      id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: 'ping' }),
+      name: 'ping',
+      serverId: server.id,
+      serverName: server.name,
+      type: 'mcp',
+      inputSchema: { type: 'object', properties: {} }
+    }))
+    const agent = agentService.createAgentWithId('same-name-agent', {
+      type: 'pi-durable',
+      name: 'Same name agent',
+      model: MODEL,
+      mcps: [first.id, second.id],
+      configuration: { permission_mode: 'auto' }
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
+    try {
+      const bare = desktop.mcp.metadata.get('mcp__crm__ping')
+      const suffixedName = [...desktop.mcp.metadata.keys()].find((name) => /^mcp__crm_[0-9a-f]{8}__ping$/.test(name))
+      expect(bare).toMatchObject({ name: 'ping' })
+      expect(suffixedName).toBeDefined()
+      // Which mount claims the bare name follows stored mount order; both must be present.
+      expect(new Set([bare?.serverId, desktop.mcp.metadata.get(suffixedName ?? '')?.serverId])).toEqual(
+        new Set([first.id, second.id])
+      )
+    } finally {
+      await desktop.close()
+    }
+  })
+
   it('removes knowledge reads at startup and retains their restriction during active work', async () => {
     const base = dbh.db
       .insert(knowledgeBaseTable)
