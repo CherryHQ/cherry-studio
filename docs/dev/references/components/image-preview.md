@@ -69,6 +69,10 @@ expanded-dialog behavior. When `enableToolbar` is true, `ImageToolbar` exposes:
 - reset to absolute pan `(0, 0)` and zoom `1`;
 - expanded dialog.
 
+Tab enters and leaves the toolbar, which stays visible while a control has
+focus. Arrow keys move between controls, and Home and End move to the first
+and last controls.
+
 The layout exposes pan, zoom, copy, download, and the expanded dialog through
 its preview ref so `CodeBlockView` tools and the RichEditor code block toolbar
 can operate on the same SVG. The Notes editor keeps zoom and pan in the

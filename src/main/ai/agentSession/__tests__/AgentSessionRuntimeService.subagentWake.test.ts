@@ -1,4 +1,3 @@
-import { defaultServiceInstances } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
@@ -61,12 +60,15 @@ vi.mock('@main/ai/utils/usageCapture', () => ({
 vi.mock('@main/services/TopicNamingService', () => ({
   topicNamingService: { maybeRenameAgentSession: mocks.maybeRenameAgentSession }
 }))
-vi.mock('@application', () => ({
-  application: {
-    get: (name: string) =>
-      name === 'RuntimeActivityService' ? defaultServiceInstances[name] : mocks.applicationGet(name)
-  }
-}))
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const result = mockApplicationFactory()
+  const container = result.application.getContainer()
+  result.application.get.mockImplementation((name: string) =>
+    name === 'RuntimeActivityService' ? container.get(name) : mocks.applicationGet(name)
+  )
+  return result
+})
 
 const { AgentSessionRuntimeService } = await import('../AgentSessionRuntimeService')
 const { runtimeDriverRegistry } = await import('../../runtime/registry')

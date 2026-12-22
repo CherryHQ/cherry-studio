@@ -1,3 +1,4 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ButtonHTMLAttributes, ReactNode, Ref, RefObject } from 'react'
@@ -131,6 +132,8 @@ describe('HtmlArtifactView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    MockUsePreferenceUtils.resetMocks()
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.html_artifact.default_view', 'preview')
     mocks.resizeObserverCallbacks = []
     mocks.createTempFile.mockResolvedValue('/tmp/artifacts-preview.html')
     mocks.ipcRequest.mockResolvedValue(undefined)
@@ -210,6 +213,46 @@ describe('HtmlArtifactView', () => {
       mocks.resizeObserverCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
     }
   }
+
+  it.each([
+    { html: '<p>Static</p>', kind: 'document', isStreaming: false },
+    { html: '<script>run()</script>', kind: 'document', isStreaming: false },
+    { html: '<p>Partial', kind: 'fragment', isStreaming: true }
+  ] as const)('starts and remounts $html as source without preview', (props) => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.code.html_artifact.default_view', 'code')
+    const view = render(<HtmlArtifactView {...props} title="Preview" />)
+    const checkSource = () => {
+      expect(screen.getByTestId('code-viewer').textContent).toBe(props.html)
+      expect(screen.queryByTestId('html-preview-frame')).toBeNull()
+      expect(screen.queryByTestId('interactive-html-webview')).toBeNull()
+      expect(screen.queryByTestId('html-artifact-consent-card')).toBeNull()
+    }
+    checkSource()
+    if (!props.isStreaming) {
+      fireEvent.click(screen.getByRole('button', { name: 'html_artifacts.preview' }))
+      expect(
+        screen.getByTestId(props.html.includes('script') ? 'html-artifact-consent-card' : 'html-preview-frame')
+      ).toBeInTheDocument()
+      expect(screen.queryByTestId('interactive-html-webview')).toBeNull()
+    }
+    view.unmount()
+    render(<HtmlArtifactView {...props} title="Preview" />)
+    checkSource()
+  })
+
+  it('copies and maximizes source without approving a script on close', async () => {
+    const user = userEvent.setup()
+    const html = ' <script>run()</script> '
+    render(<HtmlArtifactView title="Preview" html={html} />)
+    await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
+    expect(await navigator.clipboard.readText()).toBe(html)
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
+    await user.click(screen.getByRole('button', { name: 'common.maximize' }))
+    await user.click(await screen.findByTestId('html-artifacts-popup-close'))
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.preview' }))
+    expect(screen.getByTestId('html-artifact-consent-card')).toBeInTheDocument()
+    expect(screen.queryByTestId('interactive-html-webview')).toBeNull()
+  })
 
   it('switches directly between HTML and code in the message surface', () => {
     render(<HtmlArtifactView html="<h1>Hello</h1>" title="Preview" />)
@@ -1328,7 +1371,9 @@ describe('HtmlArtifactView', () => {
     ).join('\n')}\n\n<!-- SOURCE END -->\n\t `
     render(<HtmlArtifactView html={html} title="Preview" />)
 
-    expect(screen.queryByRole('button', { name: 'code_block.copy.source' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(html)
+    writeText.mockClear()
     await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
     await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
 
@@ -1393,13 +1438,13 @@ describe('HtmlArtifactView', () => {
     }
   )
 
-  it.each(['', ' \t\r\n '])('disables source copying for blank html %j and hides it in preview', async (html) => {
+  it.each(['', ' \t\r\n '])('disables source copying for blank html %j in both views', async (html) => {
     const user = userEvent.setup()
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     render(<HtmlArtifactView html={html} title="Preview" />)
 
-    expect(screen.queryByRole('button', { name: 'code_block.copy.source' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'code_block.copy.source' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
     const copyButton = screen.getByRole('button', { name: 'code_block.copy.source' })
     expect(copyButton).toBeDisabled()

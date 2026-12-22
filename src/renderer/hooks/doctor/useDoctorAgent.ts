@@ -42,7 +42,9 @@ export function useDoctorAgent({
       setBusy({ kind: 'start' })
       try {
         const result = await ipcApi.request('diagnostics.doctor.agent.start', { scope, reportRunId, modelId, incident })
-        if (result.status === 'stale') setFailure({ key, message: t('settings.doctor.messages.stale') })
+        if (result.status === 'disabled')
+          setFailure({ key, message: t('settings.doctor.agent.messages.plugin_disabled') })
+        else if (result.status === 'stale') setFailure({ key, message: t('settings.doctor.messages.stale') })
         else if (result.status === 'no_model')
           setFailure({ key, message: t('settings.doctor.agent.messages.no_model') })
         else if (result.status === 'failed')

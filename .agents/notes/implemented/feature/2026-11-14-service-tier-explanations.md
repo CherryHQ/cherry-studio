@@ -17,14 +17,16 @@ Two behaviors made this worse:
 
 ## Decision
 
-1. **Plain-language tier copy.** Each tier carries one short description in the renderer locale catalogs under `agent.speed.service_tier.<tier>.description`. Copy is Cherry-authored and never quotes provider marketing terms. Each description states the practical tradeoff in one sentence and names which dimension it touches (speed, cost, priority, or capacity).
-2. **Provider terms stay separate.** The registry `wire.values` mapping is projected to renderer models as a display-only `values` map on `requestControls.serviceTier` (`ProviderRegistryService.projectServiceTierControl` and `ModelService`). Provider-specific names (for example OpenAI's `priority`) appear only in a secondary "Provider value" line behind a per-section Details toggle. They are never used as the primary label.
-3. **Eligibility from the registry.** Selectable tiers come only from `requestControls.serviceTier.options` for the active endpoint. The sole exception is an unsupported saved tier: it stays visible as a disabled, unselectable radio with the explanation in Decision 4. Other undeclared tiers are not listed.
-4. **Unsupported selections are disabled, not coerced.** When the stored tier is not in the options for the active model, its radio is disabled with an explanation ("Not available for this model; using Standard") and the effective tier is named in it. The stored value is not rewritten on read; `resolveSupportedServiceTier` remains the submit-path coercion and is unchanged.
-5. **Selected and effective values stay visible.** The trigger and the popover show both the saved choice and the effective value whenever they differ, as `saved → effective`.
-6. **Safe default.** The default remains `standard`. No tier became the default through this change.
+The [reasoning slider repair](../bug-fix/2026-12-17-reasoning-slider.md) supersedes the earlier expanded descriptions and Details toggle. The fallback contract remains in force.
 
-Out of scope: a cost-confirmation step before sending, new provider tiers (including `flex` as a new value), and request-pipeline changes. The request pipeline already honors the effective tier.
+1. **Concise tier labels.** Standard, Auto, Fast and Flex appear in a compact dropdown without generic description paragraphs.
+2. **Provider terms stay separate.** The optional `requestControls.serviceTier.values` projection remains display metadata; the control does not expose wire values or a Details toggle.
+3. **Eligibility from the registry.** Selectable tiers come only from the active endpoint's `requestControls.serviceTier.options`. An unsupported saved tier remains visible but disabled.
+4. **Explain unsupported selections.** The disabled option visibly shows `saved → effective`. An associated screen-reader description explains the fallback without depending on a native tooltip. Reading the selection does not rewrite it.
+5. **Selected and effective values stay visible.** Both the outer trigger and the dropdown trigger show `saved → effective` when they differ. Supported choices show only their name.
+6. **Safe default.** The default remains `standard`; request mapping and submit-time coercion are unchanged.
+
+Out of scope: a cost-confirmation step, new provider tiers and request-pipeline changes.
 
 ## Alternatives considered
 
@@ -35,14 +37,10 @@ Out of scope: a cost-confirmation step before sending, new provider tiers (inclu
 
 ## Consequences
 
-The popover's service-tier rows now render a description line under every tier label, so the section is taller than before. `Model.requestControls.serviceTier` gains an optional display-only `values` map; the wire `delivery` detail stays out of the renderer. The popover's radio group value is the stored selection rather than the coerced one, so a saved-but-unsupported tier appears selected and disabled until the user picks a supported tier. Submit-time coercion in the composers is untouched, so requests still send the effective tier. Descriptions are generic tradeoffs that can drift if provider behavior changes; each names its dimension instead of a number. Disabling a radio for a stored value may surprise users who set the tier on another model; the explanation names the fallback so the change is visible rather than silent. All 17 locale catalogs carry the new keys; `pnpm i18n:check` rejects leftover placeholders before merge.
+The dropdown is compact. Its selected value is the saved choice, while requests use `resolveSupportedServiceTier` to obtain the effective tier. Unsupported saved choices remain selected and disabled until the user picks a supported option. The saved/effective arrow and accessible explanation keep that fallback visible without restoring verbose descriptions or provider parameter readouts.
 
 ## Verification
 
-- AC1 — `pnpm i18n:sync` ran and every one of the 17 locale catalogs carries a translated `agent.speed.service_tier.<tier>.description`; no `[to be translated]` placeholders remain.
-- AC2 — Each description states its primary tradeoff and names speed, cost, priority, or capacity; the primary labels remain the shared tier names in `agent.speed.service_tier.<tier>`.
-- AC3 — `src/renderer/components/__tests__/ModelSpeedControl.ui.test.tsx`: only declared tiers render as selectable radios; an unsupported saved tier appears once, disabled; the undeclared-tier case renders exactly the declared options plus the saved tier.
-- AC4 — `ModelSpeedControl.ui.test.tsx`: a stored `auto` on a `standard/fast/flex` endpoint renders disabled with the explanation and the effective tier named, and the radio group value stays the stored `auto` (the saved value is not rewritten).
-- AC5 — `ModelSpeedControl.ui.test.tsx`: the trigger shows `saved → effective` while they differ; the popover derives both from props on every render, so closing and reopening shows the same values.
-- AC6 — `ModelSpeedControl.ui.test.tsx`: `resolveSupportedServiceTier` returns `standard` for a model without a service-tier control.
-- AC7 — `ModelSpeedControl.ui.test.tsx` plus `src/main/data/services/__tests__/ProviderRegistryService.test.ts`: the projection exposes `values` without `wire`, provider terms render only after expanding Details, and the primary radio labels stay the shared tier names.
+- Regression — `src/renderer/components/__tests__/ModelSpeedControl.ui.test.tsx` verifies that only declared tiers are selectable and an unsupported saved tier appears once, disabled, without rewriting the selection.
+- Regression — The same tests verify the saved-to-effective text in both triggers and the disabled option's accessible description, and replacement by a supported choice.
+- Regression — `resolveSupportedServiceTier` retains Standard for models without a service-tier control. Provider wire mapping is unchanged.

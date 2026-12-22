@@ -1598,6 +1598,59 @@ describe('GlobalSearchPanel', () => {
     expect(mocks.onClose).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['row action', 'preview'])(
+    'keeps the selected branch when jumping to a shared message from %s',
+    async (entry) => {
+      const user = userEvent.setup()
+      const topic = {
+        id: 'topic-1',
+        name: 'Topic A',
+        assistantId: 'assistant-1',
+        activeNodeId: 'older-leaf',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        messages: []
+      }
+      mocks.dataApiGet.mockImplementation(async (path: string) =>
+        path === '/topics/topic-1/path' ? [{ id: 'message-1' }, { id: 'older-leaf' }] : topic
+      )
+      mocks.messageQueryResult = {
+        items: [
+          {
+            messageId: 'message-1',
+            topicId: 'topic-1',
+            topicName: 'Topic A',
+            snippet: 'needle shared ancestor',
+            topicCreatedAt: topic.createdAt,
+            topicUpdatedAt: topic.updatedAt,
+            createdAt: topic.createdAt
+          }
+        ]
+      }
+      render(<GlobalSearchPanel onClose={mocks.onClose} />)
+      await typeSearchQuery(user, 'needle')
+      await user.click(screen.getByRole('radio', { name: 'Messages' }))
+      const result = await screen.findByRole('option', { name: /needle shared ancestor/ })
+      if (entry === 'row action') {
+        fireEvent.mouseEnter(result)
+        await user.click(await screen.findByRole('button', { name: 'Jump to message' }))
+      } else {
+        await user.click(result)
+        await user.click(screen.getByRole('button', { name: 'Open preview target' }))
+      }
+      await waitFor(() =>
+        expect(mocks.eventEmit).toHaveBeenCalledWith(
+          'GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE',
+          expect.objectContaining({
+            messageId: 'message-1',
+            topic: expect.objectContaining({ activeNodeId: 'older-leaf' })
+          })
+        )
+      )
+      expect(mocks.dataApiPut).not.toHaveBeenCalled()
+    }
+  )
+
   it('locates the clicked preview message instead of the original search hit', async () => {
     const user = userEvent.setup()
     const topic = {

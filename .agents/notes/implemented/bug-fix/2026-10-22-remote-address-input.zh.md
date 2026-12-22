@@ -25,6 +25,6 @@ Status: implemented
 
 ## 验证
 
-- Regression — `DeviceConnectionsSettings.test.tsx`：HTTP/HTTPS 输入保存后重新打开保持不变，选择器显示原输入，二维码端点保持兼容，清空恢复自动地址，旧设置仍可打开。
+- Regression — `DeviceConnectionsPanel.test.tsx`：HTTP/HTTPS 输入保存后重新打开保持不变，选择器显示原输入，二维码端点保持兼容，清空恢复自动地址，旧设置仍可打开。
 - Regression — `ApiGatewayService.test.ts`：邀请端点不包含 `inputUrl`，同时仍拒绝无效的已存储目标地址。
 - Regression — 真实 Electron：HTTP 和 HTTPS 输入在保存并重新打开后保持不变；HTTP 选择在重新加载渲染页面后也保持不变。

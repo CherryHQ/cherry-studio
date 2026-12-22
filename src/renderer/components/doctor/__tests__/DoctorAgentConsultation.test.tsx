@@ -53,7 +53,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 vi.mock('@renderer/hooks/useModel', () => ({
   useModels: () => ({ models: mocks.models, isLoading: mocks.modelsLoading })
 }))
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettings }))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openRoute: mocks.openSettings }))
 vi.mock('@renderer/services/modelHealthCheck', () => ({ checkDoctorAgentModel: mocks.checkDoctorAgentModel }))
 // The real selector is a popover with its own tests; here it is a select so the filter and the choice can be checked.
 vi.mock('@renderer/components/DefaultModelSelector', () => ({
@@ -89,7 +89,7 @@ vi.mock('@renderer/components/DefaultModelSelector', () => ({
   }
 }))
 vi.mock('@renderer/components/markdown', () => ({
-  StaticMarkdown: ({ children }: { children: string }) => <div data-testid="markdown">{children}</div>
+  AppMarkdown: ({ children }: { children: string }) => <div data-testid="markdown">{children}</div>
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 

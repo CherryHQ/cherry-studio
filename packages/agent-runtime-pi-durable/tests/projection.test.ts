@@ -18,6 +18,8 @@ import {
   type ObservationPayload
 } from '@cherrystudio/agent-runtime'
 
+import { ENTRY_KINDS } from '../src/behavior/core/facts'
+import { HistoryFold } from '../src/behavior/history'
 import { previewTextAppends } from '../src/previewTextAppends'
 import { DurableProjection, type DurableObservation } from '../src/projection'
 
@@ -127,6 +129,31 @@ it('restores input history in one snapshot and resumes only the unfinished place
   expect(events.filter((event) => event.type === 'input.changed')).toEqual([])
   expect(projection.feed.snapshot.inputs.map((input) => input.inputId)).toEqual(['finished', active, 'next'])
   expect(batches[0]?.resumedInput).toBe(active)
+})
+
+it('reports the goal round of the current turn and clears it on a new user turn', async () => {
+  const { projection } = setup(view([]))
+  const observed: DurableObservation[] = []
+  const observation = projection.observe((batch) => {
+    observed.push(batch)
+  })
+  await observation.drain()
+  const round = { id: 'goal-round-1', goalId: 'goal-1', revision: 1, round: 1, kind: 'work' as const }
+  const fold = new HistoryFold(conversationId)
+  fold.addEntry({ id: 1 as EntryId, conversationId, kind: ENTRY_KINDS.goalRound, data: round })
+  fold.addEntry({ ...entry(2, 'Working'), data: { runId: taskId } })
+  projection.update(view([], live()), undefined, fold)
+  await observation.drain()
+  expect(observed.at(-1)?.turnOrigin).toEqual({ kind: 'goal-round', round: 1 })
+  fold.addEntry({
+    id: 3 as EntryId,
+    conversationId,
+    kind: 'pi.user',
+    model: [{ role: 'user', content: 'Next', timestamp: 1 }]
+  })
+  projection.update(view([entry(4, 'Next answer')]), undefined, fold)
+  await observation.drain()
+  expect(observed.at(-1)?.turnOrigin).toBeUndefined()
 })
 
 it('reuses the prior preview when a restarted task replays the same generation attempt', async () => {
@@ -454,7 +481,7 @@ describe('Durable preview identity', () => {
           parentTaskId: taskId,
           taskId: 8 as TaskId,
           callId: 'child',
-          name: 'read',
+          name: 'bash',
           status: 'running',
           arguments: {},
           output: 'first'
@@ -466,7 +493,11 @@ describe('Durable preview identity', () => {
       update(view([parent], { ...active, nestedTools: [{ ...active.nestedTools![0], output }] }))
       const parts = projection.feed.snapshot.messages[0].parts
       expect(parts).toHaveLength(2)
-      expect(parts[1]).toMatchObject({ toolCallId: 'child', output: { content: [{ text: output }] } })
+      expect(parts[1]).toMatchObject({
+        toolCallId: 'child',
+        callProviderMetadata: { pi: { toolTaskId: '8' } },
+        output: { content: [{ text: output }] }
+      })
     }
   })
 
@@ -483,7 +514,10 @@ describe('Durable preview identity', () => {
           toolCallId: 'parent',
           toolName: 'script',
           content: [{ type: 'text', text }],
-          nestedCalls: { complete: true, calls: [{ id: 'parent/key', name: 'read', status: 'ok', result: text }] },
+          nestedCalls: {
+            complete: true,
+            calls: [{ id: 'parent/key', toolTaskId: String(id), name: 'bash', status: 'ok', result: text }]
+          },
           isError: false,
           timestamp: 0
         }
@@ -500,7 +534,7 @@ describe('Durable preview identity', () => {
     expect(newer.parts).toMatchObject([
       { type: 'text', text: 'next' },
       { toolCallId: 'parent', state: 'output-available' },
-      { toolCallId: 'parent/key', output: 'second' }
+      { toolCallId: 'parent/key', callProviderMetadata: { pi: { toolTaskId: '4' } }, output: 'second' }
     ])
   })
 
@@ -1000,4 +1034,22 @@ it('retains exact input answer positions while another native Run remains active
   })
   await vi.waitFor(() => expect(reopened[0]?.answers).toEqual([{ inputId, entryId: '11' }]))
   await reattached.stop()
+})
+
+it('keeps the completed and live Bash task identities distinct before the first output', () => {
+  const assistant = fauxAssistantMessage(fauxToolCall('bash', {}, { id: 'same' }), { stopReason: 'toolUse' })
+  const result: EntryRecord = {
+    ...entry(11, ''),
+    byTaskId: 8 as TaskId,
+    model: [{ role: 'toolResult', toolCallId: 'same', toolName: 'bash', content: [], isError: false, timestamp: 0 }]
+  }
+  const { projection } = setup(
+    view([{ ...entry(10, ''), model: [assistant] }, result, { ...entry(12, ''), model: [assistant] }], {
+      run: live().run,
+      tools: [{ callId: 'same', name: 'bash', status: 'running', taskId: 9 as TaskId }]
+    })
+  )
+  expect(projection.feed.snapshot.messages.map((message) => message.parts[0])).toMatchObject(
+    ['8', '9'].map((toolTaskId) => ({ toolCallId: 'same', callProviderMetadata: { pi: { toolTaskId } } }))
+  )
 })

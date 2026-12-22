@@ -5,6 +5,19 @@ import { executionFailureSchema } from '@cherrystudio/remote-protocol/failure'
 import { toExecutionFailure } from '../executionFailure'
 
 describe('execution failure projection', () => {
+  it('omits the primary model when only the fallback provider is known', () => {
+    const error = { name: 'Error', stack: null, message: 'Bad request', providerId: 'backup' }
+    expect(toExecutionFailure(error, 'primary::model').failure.context).toStrictEqual({ providerId: 'backup' })
+  })
+
+  it('uses the failed model even when the fallback shares the primary provider', () => {
+    const error = { name: 'Error', stack: null, message: 'Bad request', providerId: 'openai', modelId: 'mini' }
+    expect(toExecutionFailure(error, 'openai::large').failure.context).toMatchObject({
+      providerId: 'openai',
+      modelId: 'mini'
+    })
+  })
+
   it('keeps a fresh Groq entitlement failure non-retryable with its HTTP status', () => {
     expect(
       toExecutionFailure(
