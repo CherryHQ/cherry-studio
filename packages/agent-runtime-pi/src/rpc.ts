@@ -4,8 +4,6 @@ import type { RpcCommand } from '@earendil-works/pi-coding-agent'
 
 import type { StdioProcess } from '@cherrystudio/agent-runtime/stdio'
 
-export type PiRequest = Extract<RpcCommand, { type: 'get_state' | 'prompt' | 'abort' | 'get_session_stats' }>
-
 export class PiRejection extends Error {}
 
 export function connectRpc(
@@ -14,7 +12,7 @@ export function connectRpc(
   disconnected: () => void
 ) {
   let sequence = 0
-  const pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>()
+  const pending = new Map<string, { command: string; resolve(value: unknown): void; reject(error: Error): void }>()
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
   let failure: Error | undefined
   const fail = (error: Error) => {
@@ -38,6 +36,7 @@ export function connectRpc(
       if (record.type !== 'response') return event(record)
       const request = pending.get(record.id)
       if (!request) return
+      if (record.command !== request.command) throw new Error('Unexpected response command')
       pending.delete(record.id)
       if (record.success === true) request.resolve(record.data)
       else request.reject(new PiRejection(record.error || 'Pi rejected request'))
@@ -45,12 +44,15 @@ export function connectRpc(
       fail(new Error('Invalid Pi RPC record'))
     }
   })
-  return (command: PiRequest) =>
+  return (command: RpcCommand) =>
     new Promise<unknown>((resolve, reject) => {
       if (failure) return reject(failure)
       const id = String(++sequence)
-      const timeout = setTimeout(() => fail(new Error('Pi RPC timed out: ' + command.type)), 30000)
+      const timeout = ['bash', 'compact', 'export_html'].includes(command.type)
+        ? undefined
+        : setTimeout(() => fail(new Error('Pi RPC timed out: ' + command.type)), 30000)
       pending.set(id, {
+        command: command.type,
         resolve(value) {
           clearTimeout(timeout)
           resolve(value)

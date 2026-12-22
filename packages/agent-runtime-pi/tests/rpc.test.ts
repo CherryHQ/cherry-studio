@@ -43,7 +43,7 @@ async function fixture() {
     events.push(e)
   })
   if (observed.status !== 'confirmed') throw Error('Missing observation')
-  const submit = (text = 'prompt') => handle.input!.submit!({ inputId: runtimeId(text), text })
+  const submit = (text = 'prompt') => handle.input.submit({ inputId: runtimeId(text), text })
   const end = (stopReason: string) =>
     send({ type: 'message_end', message: { role: 'assistant', content: [], stopReason, errorMessage: 'failed model' } })
   const outcome = async () => {

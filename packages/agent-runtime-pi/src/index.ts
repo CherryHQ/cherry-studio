@@ -8,13 +8,24 @@ import {
   ThreadFeed,
   type BackendId,
   type InputState,
+  type InputDraft,
+  type SubmitInput,
   type ThreadHandle,
   type Thread
 } from '@cherrystudio/agent-runtime'
-import { withStartupSignal, type LaunchSpec, type SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
+import {
+  withStartupSignal,
+  type LaunchSpec,
+  type StdioProcess,
+  type SpawnStdio
+} from '@cherrystudio/agent-runtime/stdio'
 
+import { commands } from './commands'
+import type { PiImage, PiCommands } from './protocol'
 import { connectRpc, PiRejection } from './rpc'
 import { createTurn } from './turn'
+
+export type { PiCommands, PiImage } from './protocol'
 
 export interface PiSessionOptions {
   backendId: BackendId
@@ -35,8 +46,12 @@ function failure(operation: string, error: unknown) {
   }
 }
 
-export async function startPiSession(options: PiSessionOptions): Promise<ThreadHandle> {
-  const { launch, spawn, backendId, report } = options
+async function openPi(
+  options: PiSessionOptions,
+  project?: (record: Record<string, unknown>) => void,
+  disconnect?: (closing: boolean) => void
+) {
+  const { launch, spawn, report } = options
   const signal = options.signal ?? new AbortController().signal
   signal.throwIfAborted()
   const args = [...launch.args, '--mode', 'rpc']
@@ -49,9 +64,7 @@ export async function startPiSession(options: PiSessionOptions): Promise<ThreadH
     env.CHERRY_PI_MCP = JSON.stringify({ nonce, servers: options.mcpServers })
   }
   const child = spawn({ ...launch, args, env })
-  const feed = new ThreadFeed({ type: 'snapshot', messages: [], inputs: [], activity: { state: 'idle' } }, report)
   let ready = !mcp
-  let active: ReturnType<typeof createTurn> | undefined
   let closing: Promise<void> | undefined
   let lost = false
   const close = () =>
@@ -60,6 +73,65 @@ export async function startPiSession(options: PiSessionOptions): Promise<ThreadH
       throw error
     }))
 
+  function event(record: Record<string, unknown>) {
+    if (record.type === 'extension_ui_request') {
+      if (record.message === nonce + ':ready') {
+        ready = true
+        return
+      }
+      if (record.message === nonce + ':failed') {
+        ready = false
+        if (initialized) {
+          report(new Error('Pi HTTP MCP discovery failed'))
+          void close().catch(report)
+        }
+        return
+      }
+      if (['confirm', 'input', 'select', 'editor'].includes(String(record.method)))
+        child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: record.id, cancelled: true }) + '\n')
+    }
+    try {
+      options.onEvent?.(record)
+    } catch (error) {
+      report(error)
+    }
+    project?.(record)
+  }
+  let initialized = false
+  const request = connectRpc(child, event, () => {
+    lost = true
+    disconnect?.(Boolean(closing))
+    if (!closing) void close().catch(report)
+  })
+  const api = commands(request)
+  const initial = await withStartupSignal(
+    signal,
+    async () => {
+      const value = state.parse(await api.get_state())
+      if (lost) throw new Error('Pi closed during startup')
+      if (!ready) throw new Error('Pi HTTP MCP extension failed to initialize')
+      initialized = true
+      return value
+    },
+    close
+  )
+  return { initial, api, close, closed: child.closed, unavailable: () => lost || Boolean(closing) }
+}
+
+export async function startPiRpc(
+  options: PiSessionOptions
+): Promise<{ commands: PiCommands; close: () => Promise<void>; closed: StdioProcess['closed'] }> {
+  const { api, close, closed } = await openPi(options)
+  return { commands: api, close, closed }
+}
+
+export interface PiThreadHandle extends ThreadHandle {
+  readonly input: { readonly submit: SubmitInput<InputDraft & { images?: PiImage[] }> }
+}
+export async function startPiSession(options: PiSessionOptions): Promise<PiThreadHandle> {
+  const { backendId, report } = options
+  const feed = new ThreadFeed({ type: 'snapshot', messages: [], inputs: [], activity: { state: 'idle' } }, report)
+  let active: ReturnType<typeof createTurn> | undefined
   function finish(outcome: InputState['outcome'], error?: string) {
     if (!active) return
     feed.publish({
@@ -75,58 +147,35 @@ export async function startPiSession(options: PiSessionOptions): Promise<ThreadH
     active = undefined
   }
 
-  function event(record: Record<string, unknown>) {
-    if (record.type === 'extension_ui_request') {
-      if (record.message === nonce + ':ready') {
-        ready = true
-        return
+  const { initial, api, close, unavailable } = await openPi(
+    options,
+    (record) => {
+      const result = active?.project(record)
+      if (active && result) {
+        active.accepted = true
+        finish(result.outcome, result.error)
       }
-      if (record.message === nonce + ':failed') return
-      if (['confirm', 'input', 'select', 'editor'].includes(String(record.method)))
-        child.stdin.write(JSON.stringify({ type: 'extension_ui_response', id: record.id, cancelled: true }) + '\n')
-    }
-    try {
-      options.onEvent?.(record)
-    } catch (error) {
-      report(error)
-    }
-    const result = active?.project(record)
-    if (active && result) {
-      active.accepted = true
-      finish(result.outcome, result.error)
-    }
-  }
-
-  const request = connectRpc(child, event, () => {
-    lost = true
-    finish('unanswered', 'Pi process closed before settlement')
-    feed.close(closing ? 'shutdown' : 'source-lost')
-    if (!closing) void close().catch(report)
-  })
-  const thread: Thread = await withStartupSignal(
-    signal,
-    async () => {
-      const initial = state.parse(await request({ type: 'get_state' }))
-      if (lost) throw new Error('Pi closed during startup')
-      if (!ready) throw new Error('Pi HTTP MCP extension failed to initialize')
-      return { backendId, id: runtimeId<'thread'>(initial.sessionId) }
     },
-    close
+    (closing) => {
+      finish('unanswered', 'Pi process closed before settlement')
+      feed.close(closing ? 'shutdown' : 'source-lost')
+    }
   )
+  const thread: Thread = { backendId, id: runtimeId<'thread'>(initial.sessionId) }
   return {
     thread,
     async observe(sink) {
-      if (lost || closing) return failure('observe', 'Pi session closed')
+      if (unavailable()) return failure('observe', 'Pi session closed')
       return { status: 'confirmed', value: feed.observe(sink) }
     },
     input: {
-      async submit({ inputId, text }) {
-        if (active || lost || closing)
+      async submit({ inputId, text, images }) {
+        if (active || unavailable())
           return { inputId, ...failure('prompt', new PiRejection('Pi session busy or closed')) }
         const turn = createTurn(feed, thread, inputId)
         active = turn
         try {
-          const response = await request({ type: 'prompt', message: text })
+          const response = await api.prompt(text, images)
           const handled = z.object({ disposition: z.literal('handled') }).safeParse(response).success
           const facts = handled ? (['accepted', 'locally-handled'] as const) : (['accepted'] as const)
           if (active === turn) {
@@ -144,7 +193,7 @@ export async function startPiSession(options: PiSessionOptions): Promise<ThreadH
     },
     async interrupt() {
       try {
-        await request({ type: 'abort' })
+        await api.abort()
         return { status: 'confirmed', value: undefined }
       } catch (error) {
         return failure('abort', error)
@@ -152,8 +201,8 @@ export async function startPiSession(options: PiSessionOptions): Promise<ThreadH
     },
     async contextUsage() {
       try {
-        const { model } = state.parse(await request({ type: 'get_state' }))
-        const { contextUsage } = stats.parse(await request({ type: 'get_session_stats' }))
+        const { model } = state.parse(await api.get_state())
+        const { contextUsage } = stats.parse(await api.get_session_stats())
         if (!model) return failure('contextUsage', 'No model')
         const id = model.provider + '/' + model.id
         return {
@@ -170,6 +219,14 @@ export async function startPiSession(options: PiSessionOptions): Promise<ThreadH
         }
       } catch (error) {
         return failure('contextUsage', error)
+      }
+    },
+    async compact(instructions) {
+      try {
+        const { summary } = await api.compact(instructions)
+        return { status: 'confirmed', value: { compacted: true, summary } }
+      } catch (error) {
+        return failure('compact', error)
       }
     },
     release: close

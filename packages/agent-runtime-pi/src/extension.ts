@@ -13,12 +13,18 @@ const configuration = z.object({
   )
 })
 
+// Pi reloads extensions on session navigation. Keep headers out of spawned shell environments.
+const configKey = Symbol.for('@cherrystudio/agent-runtime-pi/http-tools')
+const owner = process as NodeJS.Process & { [configKey]?: z.infer<typeof configuration> }
+
 export default function registerHttpTools(api: unknown) {
   const pi = api as ExtensionAPI
   const raw = process.env.CHERRY_PI_MCP
   delete process.env.CHERRY_PI_MCP
-  if (!raw) return
-  const { servers, nonce } = configuration.parse(JSON.parse(raw))
+  if (raw) owner[configKey] = configuration.parse(JSON.parse(raw))
+  const config = owner[configKey]
+  if (!config) return
+  const { servers, nonce } = config
   const clients = new Set<Client>()
   const close = async () => {
     await Promise.allSettled([...clients].map((client) => client.close()))

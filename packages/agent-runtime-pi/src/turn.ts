@@ -83,11 +83,14 @@ export function createTurn(feed: ThreadFeed, thread: Thread, inputId: InputId) {
         const parts: RuntimeMessage['parts'] =
           typeof content === 'string'
             ? [{ type: 'text', text: content }]
-            : content.flatMap((block) =>
-                block.type === 'text' && typeof block.text === 'string'
-                  ? [{ type: 'text' as const, text: block.text }]
-                  : []
-              )
+            : content.flatMap<RuntimeMessage['parts'][number]>((block) => {
+                if (block.type === 'text' && typeof block.text === 'string') return [{ type: 'text', text: block.text }]
+                if (block.type === 'image' && typeof block.mimeType === 'string' && typeof block.data === 'string')
+                  return [
+                    { type: 'file', mediaType: block.mimeType, url: 'data:' + block.mimeType + ';base64,' + block.data }
+                  ]
+                return []
+              })
         feed.publish({
           type: 'message.reconcile',
           message: { id: randomUUID(), role: 'user', parts, metadata: { inputId, completeness: 'complete' } }

@@ -21,7 +21,7 @@ const handle = await startPiSession({
 The host supplies a `SpawnStdio` from the common runtime contract. Its
 `closeAndJoin` should end stdin, wait for process exit and handle a stalled
 child. Use the returned handle's `observe`, `input.submit`, `interrupt`,
-`contextUsage` and `release` operations. One handle owns one process. Use
+`compact`, `contextUsage` and `release` operations. One handle owns one process. Use
 Pi's session arguments to resume an existing session. Observation covers live
 turns from this connection. Use `onEvent` for additional native events.
 
@@ -43,28 +43,53 @@ Discovery must finish before the handle is returned. A failed connection or
 duplicate normalized tool name rejects startup. Tool calls carry the server's
 headers and cancellation signal. Release the session in a finally block.
 
-## Coverage and migration limits
+Servers stay available when Pi reloads extensions during navigation. Start a
+new process when switching to a different server configuration or trust boundary.
 
-This package exposes four Pi 1.7.0 RPC commands through the thread handle.
-The native session test exercises all four against a Pi subprocess, a local
-model fixture and a header-protected MCP endpoint.
+## Native commands
 
-| RPC command | Tested behavior |
-| --- | --- |
-| `get_state` | Identify the native session and current model |
-| `prompt` | Submit text, stream a reply, call a knowledge tool, report a model error |
-| `abort` | Cancel an in-flight request and observe an aborted outcome |
-| `get_session_stats` | Read the current context window |
+Use `startPiRpc(options)` for the full Pi 1.7.0 protocol. It owns a separate
+process. Omit `--no-session` for persistent history. Supply `onEvent` at startup
+to receive streaming, tool, retry and settlement events.
 
-The command set alone does not establish parity with the ACP adapter. In
-particular, this package lacks image prompts, session listing and deletion,
-history replay, model and thinking-level controls, command discovery and
-specialized Pi tool presentation. The host owns authentication and CLI setup.
-Queueing, steering, compaction control, branching, export and shell commands
-are also outside this API.
+```ts
+import { startPiRpc } from '@cherrystudio/agent-runtime-pi'
 
-The package typecheck compares the supported and unsupported sets with Pi's
-`RpcCommand` union. On upgrade, classify new commands and add a native scenario
-for any new support. Run `pnpm exec vitest run packages/agent-runtime-pi/tests`
-from the repository root. Set `PI_RPC_TEST_CLI` to an independently installed
-Pi JavaScript entry to repeat the integration scenario without workspace patches.
+const client = await startPiRpc(options)
+try {
+  const { commands } = client
+  const result = await commands.switch_session(sessionPath)
+  if (!result.cancelled) {
+    const { messages } = await commands.get_messages()
+    renderHistory(messages)
+  }
+} finally {
+  await client.close()
+}
+```
+
+Each method in `PiCommands` uses its wire name and returns Pi's response data.
+Rejected commands throw. A prompt accepts text, optional images (base64 data
+without a URL prefix, MIME type and `type: 'image'`) and an optional streaming
+behavior. Thread input accepts the same images in the `images` field.
+Await `agent_settled` before closing a process after a started prompt.
+
+- Use `steer`, `follow_up` and `clear_queue` to adjust a running turn.
+- Inspect models and thinking levels before selecting or cycling them.
+- Read history through messages, incremental entries or the session tree.
+  Re-read `get_state` after creating, switching, forking or cloning a session.
+- Control automatic retry and compaction, cancel retries, request compaction,
+  discover commands and read session statistics.
+- Only explicit calls to `bash`, `abort_bash` and `export_html` send those RPCs.
+  The host controls whether to offer them. Configure Pi's model tools separately.
+
+Hosts own authentication, session listing and deletion. Existing ACP consumers
+can keep using the ACP package. The native client returns raw Pi history and events.
+
+## Verification
+
+Build the package before running `pnpm exec vitest run packages/agent-runtime-pi/tests`.
+Type checking compares the API with Pi's command union. The native test records
+all 33 command names on stdin and uses local model and HTTP MCP fixtures.
+Set `PI_RPC_TEST_CLI` to an independently installed Pi JavaScript entry to
+repeat the scenario without workspace patches.
