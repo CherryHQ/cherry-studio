@@ -1000,8 +1000,8 @@
     }
   ],
   "providers": {
-    "version": "4a5c189a267b8c77",
-    "count": 70,
+    "version": "d57bd58235725847",
+    "count": 71,
     "entries": [
       {
         "id": "cherryin",
@@ -1202,6 +1202,10 @@
       {
         "id": "grok",
         "name": "Grok"
+      },
+      {
+        "id": "trustedrouter",
+        "name": "TrustedRouter"
       },
       {
         "id": "mistral",
