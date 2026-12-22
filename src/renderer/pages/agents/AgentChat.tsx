@@ -1,9 +1,10 @@
+import { TriangleAlert } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
-import { Button, Checkbox, ConfirmDialog, ControlRow } from '@cherrystudio/ui'
+import { Button, Checkbox, ConfirmDialog, ControlRow, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
@@ -675,18 +676,6 @@ const AgentChat = ({
                 localSessionId={sessionSnapshot.id}
                 localView={localView}
                 model={activeModel}
-                workspace={
-                  sessionSnapshot.workspace && sessionSnapshot.environment
-                    ? {
-                        ...sessionSnapshot.workspace,
-                        name: sessionSnapshot.environment.name,
-                        path: sessionSnapshot.environment.path
-                      }
-                    : sessionSnapshot.workspace
-                }
-                workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
-                workspaceChanging={replacingSessionWorkspace || environmentBusy}
-                workspaceWarning={workspaceWarning}
                 selectAgentLabel={t('chat.alerts.select_agent')}
                 selectModelLabel={t('button.select_model')}
                 selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
@@ -694,13 +683,19 @@ const AgentChat = ({
                 agentTriggerMode={agentTriggerMode}
                 canChangeModel
                 showModelControl={false}
-                hideWorkspace={canChangeWorkspace}
+                hideWorkspace
                 onAgentChange={handleSessionAgentChange}
                 onModelSelect={(model) => handleAgentModelChange(model, true)}
-                onWorkspaceChange={canChangeWorkspace ? handleSessionWorkspaceChange : undefined}
                 modelFilter={agentModelFilter}
                 onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
               />
+              {!canChangeWorkspace && workspaceWarning && (
+                <Tooltip content={workspaceWarning} asChild>
+                  <span role="status" aria-label={workspaceWarning} tabIndex={0} className="text-warning">
+                    <TriangleAlert className="size-4" />
+                  </span>
+                </Tooltip>
+              )}
             </div>
           ) : undefined
         }

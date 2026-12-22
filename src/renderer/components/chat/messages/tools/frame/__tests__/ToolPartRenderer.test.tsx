@@ -961,7 +961,7 @@ describe('plan failure feedback', () => {
   it('discloses builtin todo_write errors without canonical metadata', async () => {
     const user = userEvent.setup()
     render(<ToolPartRenderer view={buildView({ ...failure, type: 'tool-todo_write' })} />)
-    await user.click(screen.getByRole('button'))
+    await user.click(screen.getByRole('button', { expanded: false }))
     expect(await screen.findByText(/Cannot save/)).toBeVisible()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
@@ -975,7 +975,7 @@ describe('plan failure feedback', () => {
       output: { isError: true, metadata: { type: 'provider' }, error: 'Cannot save' }
     })
     render(<ToolPartRenderer view={view} />)
-    await user.click(screen.getByRole('button'))
+    await user.click(screen.getByRole('button', { expanded: false }))
     expect(screen.getByText('Failed')).toBeVisible()
     expect(within(await screen.findByRole('alert')).getByText('Cannot save')).toBeVisible()
   })

@@ -12,11 +12,13 @@ import { AgentSessionDetailsContext, useAgentSessionDetails } from './useAgentSe
 export function AgentSessionDetailsProvider({
   sessionId,
   available,
+  showProjectGuide,
   indicator = null,
   children
 }: {
   sessionId?: string
   available: boolean
+  showProjectGuide?: boolean
   indicator?: 'warning' | 'active' | null
   children: ReactNode
 }) {
@@ -63,13 +65,14 @@ export function AgentSessionDetailsProvider({
       available,
       popupOpen: available && presentation.popupOpen,
       indicator,
+      showProjectGuide,
       triggerRef,
       suppressCloseFocusRef,
       setOpen,
       openDetails,
       dismissPopup
     }),
-    [presentation.popupOpen, available, indicator, setOpen, openDetails, dismissPopup]
+    [presentation.popupOpen, available, showProjectGuide, indicator, setOpen, openDetails, dismissPopup]
   )
   return (
     <AgentSessionDetailsContext value={state}>
@@ -106,6 +109,7 @@ export function AgentSessionDetailsToggle({
       size="icon-sm"
       variant="ghost"
       aria-label={label}
+      data-onboarding-target={state.showProjectGuide ? 'agent-project-overview' : undefined}
       className={cn(
         'relative text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
         buttonClassName
