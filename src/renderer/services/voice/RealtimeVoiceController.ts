@@ -321,6 +321,10 @@ export class RealtimeVoiceController {
       call.deferredSyncTurns.delete(turn.id)
       this.dispatchTurnToMain(call, turn)
     }
+    if (force && ready.length > 0) {
+      const maxSeq = Math.max(...ready.map((t) => t.sequence ?? -1))
+      if (maxSeq >= 0) call.order.dropPendingBefore(maxSeq)
+    }
     if (call.deferredSyncTurns.size === 0) {
       this.clearDeferredSyncTimer(call)
     }
