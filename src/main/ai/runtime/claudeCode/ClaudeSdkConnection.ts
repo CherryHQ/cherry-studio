@@ -45,6 +45,7 @@ import {
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { probeReadable } from '@main/utils/file'
+import { AGENT_IMAGE_EXTS, AgentImageLimitError, resolveMaxAgentImages } from '@shared/ai/agentImageLimits'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { LocalAgentNotice } from '@shared/ai/localAgent'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
@@ -72,9 +73,15 @@ import type {
 import type { ConsumedWarmQuery } from './ClaudeCodeWarmQueryManager'
 import { ClaudeMessageMetadata } from './ClaudeMessageMetadata'
 import { ClaudePromptSuggestion } from './ClaudePromptSuggestion'
-import { ClaudeCodeResultError, toAgentRuntimeEvent } from './ClaudeRuntimeState'
+import { toAgentRuntimeEvent } from './ClaudeRuntimeState'
 import { classifyClaudeFailure } from './failureFacts'
 import { ClaudeForkCheckpointSchema } from './forkCheckpoint'
+import {
+  restorePlacedImageInputs,
+  settleCompletedImageInputs,
+  toClaudeResultError,
+  trackPlacedImageInput
+} from './imageLimitAttribution'
 import { canSalvageClaudeOutput } from './processExitDiagnostics'
 import {
   createClaudeCodeProcessExitError,
@@ -134,6 +141,11 @@ export abstract class ClaudeSdkConnection<
   >()
   private runActive = false
   private pendingSubmissions = 0
+  // Submitted native-block counts keyed by native input id, consumed at the
+  // terminal `result` for image-limit attribution (#20030). Placement is the
+  // subset the native runtime reports as placed into the failing response.
+  private readonly pendingImageInputs: Array<{ inputId: string; count: number }> = []
+  private readonly placedImageInputs = new Set<string>()
   private hasPendingBackgroundResults = false
   private pendingAdmissionContextId?: string
   private slashCommand?: {
@@ -268,6 +280,7 @@ export abstract class ClaudeSdkConnection<
     }
     const admitted = applyNativeSubmissionResult(this.input.sessionId, contextId, result)
     if (result.status === 'acknowledged') {
+      this.trackSubmittedImageCount(draft.inputId, sdkMessage.message.content)
       this.runActive = true
       if (admitted) {
         this.context = admitted
@@ -280,17 +293,28 @@ export abstract class ClaudeSdkConnection<
     throw new Error(result.error?.message ?? result.status)
   }
 
-  private async prepareSdkUserMessage({
-    message,
-    context,
-    systemReminder
-  }: AgentRuntimeCommand): Promise<SDKUserMessage> {
+  // Record the native image blocks actually submitted so a provider
+  // `result` rejection naming a cap can be attributed to this input (#20030).
+  private trackSubmittedImageCount(inputId: string, content: SDKUserMessage['message']['content']): void {
+    const count = Array.isArray(content) ? content.filter((part) => part.type === 'image').length : 0
+    this.pendingImageInputs.push({ inputId, count })
+  }
+
+  private async prepareSdkUserMessage(input: AgentRuntimeCommand): Promise<SDKUserMessage> {
+    const { message, context, systemReminder } = input
+    const hasAdmitted = 'admittedMaxImages' in input
+    const admittedMaxImages = hasAdmitted ? input.admittedMaxImages : undefined
     const promptMessage = this.localAgentProtocol
       ? message
       : await expandClaudeSkillChips(this.input.sessionId, message, this.spawnOptions?.skills)
     return toSdkUserMessage(withAgentContext(promptMessage, context), this.resumeToken, systemReminder, {
       supportsAttachmentReads: this.assistantFileToolsEnabled,
-      supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
+      supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId),
+      maxImages: hasAdmitted
+        ? admittedMaxImages
+        : !isUniqueModelId(this.input.modelId)
+          ? undefined
+          : resolveModelImageLimit(this.input.modelId)
     })
   }
 
@@ -358,7 +382,8 @@ export abstract class ClaudeSdkConnection<
     return {
       steer: {
         whenIdle: 'may-start',
-        submit: async ({ inputId, message, context, systemReminder }) => {
+        submit: async (steerInput) => {
+          const { inputId, message, context, systemReminder } = steerInput
           const reject = (code: string, message: string) => ({
             status: 'rejected' as const,
             inputId,
@@ -375,7 +400,12 @@ export abstract class ClaudeSdkConnection<
           }
           let sdkMessage: SDKUserMessage
           try {
-            sdkMessage = await this.prepareSdkUserMessage({ message, context, systemReminder })
+            sdkMessage = await this.prepareSdkUserMessage({
+              message,
+              context,
+              systemReminder,
+              ...('admittedMaxImages' in steerInput ? { admittedMaxImages: steerInput.admittedMaxImages } : {})
+            })
           } catch (error) {
             return reject('not-dispatched', error instanceof Error ? error.message : String(error))
           }
@@ -383,7 +413,9 @@ export abstract class ClaudeSdkConnection<
             return reject('cancelled-before-dispatch', 'Claude stopped before dispatching the input')
           if (!canSteer()) return reject('closed', 'Claude session is unavailable')
           this.promptSuggestion.clear()
-          return steer.submit({ inputId, content: sdkMessage.message.content })
+          const submitted = await steer.submit({ inputId, content: sdkMessage.message.content })
+          if (submitted.status === 'acknowledged') this.trackSubmittedImageCount(inputId, sdkMessage.message.content)
+          return submitted
         }
       }
     }
@@ -586,9 +618,16 @@ export abstract class ClaudeSdkConnection<
             })
           }
           const recovery = refresh ? batch.recovery : undefined
+          if (recovery) restorePlacedImageInputs(this.placedImageInputs, this.pendingImageInputs, recovery.inputs)
           if (recovery) publishSources(recovery.messages, batch.retracted, true)
           let removed = !!recovery
           for (const event of batch.events) {
+            if (
+              event.type === 'input.changed' &&
+              event.input.inputId &&
+              this.pendingImageInputs.some((pending) => pending.inputId === event.input.inputId)
+            )
+              trackPlacedImageInput(this.placedImageInputs, event.input.inputId, event.input)
             if (
               event.type === 'input.changed' &&
               event.input.inputId !== command?.requestId &&
@@ -719,6 +758,7 @@ export abstract class ClaudeSdkConnection<
         process: this.processDiagnostics
       })
     )
+    if (salvaged) settleCompletedImageInputs(this.pendingImageInputs, this.placedImageInputs)
     return salvaged ? { type: 'turn-complete' } : { type: 'error', error: surfaced }
   }
 
@@ -735,6 +775,8 @@ export abstract class ClaudeSdkConnection<
       if (contextId === this.context?.id)
         this.hasPendingBackgroundResults = control.result.status !== 'confirmed' || control.result.value.length > 0
     } else if (control.type === 'input-boundary') {
+      for (const inputId of control.inputIds)
+        if (this.pendingImageInputs.some((pending) => pending.inputId === inputId)) this.placedImageInputs.add(inputId)
       this.eventQueue.push({ type: this.isRunActive ? 'steer-boundary' : 'run-started', inputIds: control.inputIds })
       this.runActive = true
       this.currentSources.clear()
@@ -792,11 +834,15 @@ export abstract class ClaudeSdkConnection<
       if (control.terminal || failure) this.runActive = false
       if (failure) {
         this.pendingAdmissionContextId = undefined
-        const error = new ClaudeCodeResultError(failure)
+        // Attribute the failure to the submitted inputs (#20030): an upstream
+        // image cap on an already-sent request surfaces as the typed
+        // sent-aware error instead of the generic result error.
+        const error = toClaudeResultError(failure, this.pendingImageInputs, this.placedImageInputs)
         logAiFailure(logger, 'Claude Code result failed', error, 'agent.claude.prompt', classifyClaudeFailure(error))
         return { type: 'error', error }
       }
       if (!control.terminal) return
+      settleCompletedImageInputs(this.pendingImageInputs, this.placedImageInputs)
       this.updateResumeToken(control.sessionId)
       const checkpoint = ClaudeForkCheckpointSchema.safeParse({
         runtime: 'claude-code',
@@ -1076,16 +1122,35 @@ function resolveModelImageSupport(uniqueModelId: UniqueModelId): boolean {
   }
 }
 
+/**
+ * Capability-driven multi-image limit for the turn's model (#20030).
+ * Unresolvable models keep the legacy unlimited behavior; only a declared
+ * limit enforces a pre-send rejection.
+ */
+function resolveModelImageLimit(uniqueModelId: UniqueModelId): number | undefined {
+  try {
+    const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+    return resolveMaxAgentImages(modelService.getByKey(providerId, modelId))
+  } catch (error) {
+    logger.warn('Failed to resolve model for image limit; assuming unlimited', {
+      uniqueModelId,
+      error
+    })
+    return undefined
+  }
+}
+
 async function toSdkUserMessage(
   message: AgentSessionMessageEntity,
   resumeToken?: string,
   systemReminder = false,
   {
     supportsAttachmentReads = false,
-    supportsImages = true
-  }: { supportsAttachmentReads?: boolean; supportsImages?: boolean } = {}
+    supportsImages = true,
+    maxImages
+  }: { supportsAttachmentReads?: boolean; supportsImages?: boolean; maxImages?: number } = {}
 ): Promise<SDKUserMessage> {
-  let content = await materializeUserContent(message, supportsImages, supportsAttachmentReads)
+  let content = await materializeUserContent(message, supportsImages, supportsAttachmentReads, maxImages)
   if (systemReminder) {
     content = applySteerReminder(content)
   }
@@ -1131,7 +1196,8 @@ function applySteerReminder(content: SDKUserMessage['message']['content']): SDKU
 async function materializeUserContent(
   message: AgentSessionMessageEntity,
   supportsImages: boolean,
-  supportsAttachmentReads: boolean
+  supportsAttachmentReads: boolean,
+  maxImages?: number
 ): Promise<SDKUserMessage['message']['content']> {
   const parts = message.data?.parts ?? []
   const firstPartyFileParts = parts.filter(
@@ -1174,6 +1240,24 @@ async function materializeUserContent(
   }
 
   const text = extractAgentMessageText(preparedParts)
+  // Capability-driven multi-image guard (#20030): static pre-check on the
+  // parts that would become native image blocks — before file I/O and before
+  // the paid SDK call. Supported models keep every image in the user's order;
+  // over-limit turns throw with the actual limit and the draft stays intact.
+  if (maxImages !== undefined && supportsImages) {
+    const nativeCandidates = [
+      ...preparedParts.filter((part): part is FileUIPart => part.type === 'file'),
+      ...firstPartyPathParts,
+      ...externalFileParts
+    ].filter((part) => {
+      const fileEntryId = readCherryMeta(part)?.fileEntryId
+      const originalPart = (fileEntryId && originalFirstPartyFiles.get(fileEntryId)) || part
+      return isImageFilePart(originalPart) && canBeClaudeImage(part)
+    })
+    if (nativeCandidates.length > maxImages) {
+      throw new AgentImageLimitError({ limit: maxImages, count: nativeCandidates.length, runtime: 'claude-code' })
+    }
+  }
   const images: ImageBlockParam[] = []
   const pathCandidates: Array<{ part: FileUIPart; required: boolean }> = []
   const unavailableParts: FileUIPart[] = []
@@ -1329,26 +1413,51 @@ function isImageFilePart(part: FileUIPart): boolean {
 function canBeClaudeImage(part: FileUIPart): boolean {
   const inlineType = part.url?.startsWith('data:') ? parseDataUrl(part.url)?.mediaType : undefined
   const mediaType = (inlineType ?? part.mediaType)?.toLowerCase()
-  if (!mediaType || mediaType === 'application/octet-stream') return true
+  if (!mediaType || mediaType === 'application/octet-stream') {
+    // Mirror shared `canBeClaudeNativeImagePart` (#20030 inv_8caa9ed990ab4fb6):
+    // a known image extension that is not natively supported (BMP, TIFF,
+    // AVIF, HEIC…) takes the local-path fallback and must not count toward
+    // the native cap. Unknown extensions defer to materialization and count.
+    // Conflicting generic-MIME metadata resolves from the actual file URL.
+    const filename = part.filename?.toLowerCase()
+    const url = part.url && !part.url.startsWith('data:') ? part.url.toLowerCase().split(/[?#]/, 1)[0] : undefined
+    const urlExt = url ? AGENT_IMAGE_EXTS.find((extension) => url.endsWith(extension)) : undefined
+    const nameExt = AGENT_IMAGE_EXTS.find((extension) => filename?.endsWith(extension))
+    const knownExt = urlExt ?? nameExt
+    if (knownExt) return (CLAUDE_NATIVE_EXTS as readonly string[]).includes(knownExt)
+    return true
+  }
   if (mediaType.startsWith('image/')) return toClaudeImageMediaType(mediaType) !== null
 
   const filename = part.filename?.toLowerCase()
   const url = part.url && !part.url.startsWith('data:') ? part.url.toLowerCase().split(/[?#]/, 1)[0] : undefined
-  return ['.jpg', '.jpeg', '.png', '.gif', '.webp'].some(
-    (extension) => filename?.endsWith(extension) || url?.endsWith(extension)
-  )
+  const resolvedExt =
+    AGENT_IMAGE_EXTS.find((extension) => url?.endsWith(extension)) ??
+    AGENT_IMAGE_EXTS.find((extension) => filename?.endsWith(extension))
+  if (!resolvedExt) return false
+  return (CLAUDE_NATIVE_EXTS as readonly string[]).includes(resolvedExt)
 }
 
+const CLAUDE_NATIVE_EXTS = ['.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.gif', '.webp'] as const
+
+// Mirror shared `toClaudeNativeMediaType` (#20030): legacy aliases such as
+// `image/pjpeg` (the extension-derived MIME for `.jfif`) resolve canonically
+// so admission counts and driver native routing agree on the same parts.
 function toClaudeImageMediaType(value: string | undefined) {
   switch (value?.toLowerCase()) {
     case 'image/jpg':
     case 'image/jpeg':
+    case 'image/pjpeg':
+    case 'image/x-jpeg':
       return 'image/jpeg'
     case 'image/png':
+    case 'image/x-png':
       return 'image/png'
     case 'image/gif':
+    case 'image/x-gif':
       return 'image/gif'
     case 'image/webp':
+    case 'image/x-webp':
       return 'image/webp'
     default:
       return null

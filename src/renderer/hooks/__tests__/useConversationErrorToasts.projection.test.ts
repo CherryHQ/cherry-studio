@@ -124,6 +124,37 @@ it('surfaces the trailing text detail when an error finish carries no data-error
   )
 })
 
+it('renders the typed image-limit warning for a plain serialized stream error (inv_24e82e2fc126ad4b)', async () => {
+  // Stream failures after startup arrive as plain serialized payloads
+  // (serializeError keeps i18nKey/limit/count), not IpcError wrappers. The
+  // typed warning must still win over the generic processing-error toast.
+  const ipc = projectionIpc()
+  const topic = 'stream-image-limit'
+  const { result } = renderHook(() => {
+    const feedback = useConversationErrorToasts(topic)
+    useTopicCompletion(topic, [], feedback.onFinish)
+    return feedback
+  })
+  act(() => result.current.track([], queued))
+  const view = terminal(topic, 'error')
+  view.messages[0].parts = [
+    {
+      type: 'data-error' as const,
+      data: {
+        name: 'AgentImageLimitError',
+        message: 'Already sent 2 images; limit 1',
+        i18nKey: 'agent_image_limit_exceeded_after_send',
+        limit: 1,
+        count: 2,
+        sent: true
+      }
+    }
+  ]
+  await act(async () => ipc.attachments[0].resolve(view))
+  await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1))
+  expect(toast.errorFromException).not.toHaveBeenCalled()
+})
+
 it('reports an unknown error when an error finish carries no detail', async () => {
   const ipc = projectionIpc()
   const topic = 'unstructured-error-bare'

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { AgentImageLimitError, assertRuntimeAgentImageLimit, isManualCompactParts } from '@shared/ai/agentImageLimits'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import {
   COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY,
@@ -13,13 +14,16 @@ import {
 import type { AiStreamOpenResponse, ComposerQueuedAttachment, ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { FileUIPart } from '@shared/data/types/message'
+import { parseUniqueModelId } from '@shared/data/types/model'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 import type { WindowId } from '@shared/ipc/types'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { type CanonicalFilePath, canonicalizeFilePath, toFileUrl } from '@shared/utils/file'
 
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '../core/lifecycle'
+import { agentService } from '../data/services/AgentService'
 import { agentSessionService } from '../data/services/AgentSessionService'
+import { modelService } from '../data/services/ModelService'
 import { getMetadataByPath } from '../services/file'
 import { isSameOrInside } from '../utils/file'
 import type { MainDispatchRequest, StreamListener } from './streamManager'
@@ -293,7 +297,17 @@ export class ComposerFollowupQueueService extends BaseService {
       return true
     } catch (error) {
       logger.warn('Failed to dispatch queued follow-up', { topicId, id, error })
-      if (record.items.some((candidate) => candidate.id === id)) record.paused = true
+      const retainedIndex = record.items.findIndex((candidate) => candidate.id === id)
+      if (retainedIndex !== -1) {
+        record.paused = true
+        // Publish the typed limit/count on the retained item (#20030) so the
+        // paused queue explains the rejection; other failures clear it.
+        const retained = record.items[retainedIndex]
+        record.items[retainedIndex] =
+          error instanceof AgentImageLimitError
+            ? { ...retained, rejection: { limit: error.limit, count: error.count } }
+            : { id: retained.id, draft: retained.draft, payload: retained.payload }
+      }
       return false
     } finally {
       record.sendingIds.delete(id)
@@ -311,7 +325,43 @@ export class ComposerFollowupQueueService extends BaseService {
     await this.send(topicId, head.id)
   }
 
+  /**
+   * Reject an over-limit queued follow-up before `buildFileParts` creates
+   * managed copies (#20030). Attachments are counted from their queued
+   * descriptors (filename/ext/path); materialization can still surface a
+   * different MIME, so dispatch validation remains authoritative. Fail-open
+   * on lookup errors — only the typed limit error propagates.
+   */
+  private assertItemImageLimit(topicId: string, item: ComposerFollowupQueueItem): void {
+    if (!isAgentSessionTopic(topicId)) return
+    try {
+      const session = agentSessionService.getById(extractAgentSessionId(topicId))
+      if (!session.agentId) return
+      const agent = agentService.getAgent(session.agentId)
+      if (!agent || agent.type === 'local') return
+      const candidate = session.model ?? agent.model
+      if (!candidate) return
+      const { providerId, modelId } = parseUniqueModelId(candidate)
+      const model = modelService.getByKey(providerId, modelId)
+      const parts = [
+        ...item.payload.userMessageParts,
+        ...(item.payload.attachments ?? []).map((attachment) => ({
+          type: 'file',
+          ...(attachment.path ? { url: toFileUrl(attachment.path) } : {}),
+          filename: attachment.origin_name || attachment.name,
+          name: attachment.origin_name || attachment.name,
+          ext: attachment.ext
+        }))
+      ]
+      if (agent.type === 'pi-durable' && isManualCompactParts(parts)) return
+      assertRuntimeAgentImageLimit(parts, model, agent.type)
+    } catch (error) {
+      if (error instanceof AgentImageLimitError) throw error
+    }
+  }
+
   private async dispatchItem(record: QueueRecord, item: ComposerFollowupQueueItem): Promise<boolean> {
+    this.assertItemImageLimit(record.topicId, item)
     const fileParts = await this.buildFileParts(record.topicId, item.payload.attachments ?? [])
     const payload = item.payload
     const request: MainDispatchRequest = {
