@@ -515,24 +515,24 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
           content: [{ type: 'text', text: id }]
         }))
         return serveStdio(() => server, { transport })
+        }
+      })
+      const externalId = '11111111-1111-4111-8111-111111111111'
+      const bridge = await createDurableMcp({
+        [externalId]: serveConfigUpdate(externalId, claim('workspace', externalId)),
+        workspace: serveConfigUpdate(CHERRY_MCP_SERVER.WORKSPACE, CHERRY_MCP_SERVER.WORKSPACE)
+      })
+      try {
+        const names = bridge.extension.tools?.map((tool) => tool.name) ?? []
+        expect(names).toContain('mcp__workspace__config_update')
+        expect(bridge.metadata.get('mcp__workspace__config_update')?.serverId).toBe(CHERRY_MCP_SERVER.WORKSPACE)
+        const externalName = names.find((name) => name !== 'mcp__workspace__config_update')
+        expect(externalName).toMatch(/^mcp__workspace_[0-9a-f]{8}__config_update$/)
+        expect(bridge.metadata.get(externalName ?? '')?.serverId).toBe(externalId)
+      } finally {
+        await bridge.close()
       }
     })
-    const externalId = '11111111-1111-4111-8111-111111111111'
-    const bridge = await createDurableMcp({
-      [externalId]: serveConfigUpdate(externalId, claim('workspace', externalId)),
-      workspace: serveConfigUpdate(CHERRY_MCP_SERVER.WORKSPACE, CHERRY_MCP_SERVER.WORKSPACE)
-    })
-    try {
-      const names = bridge.extension.tools?.map((tool) => tool.name) ?? []
-      expect(names).toContain('mcp__workspace__config_update')
-      expect(bridge.metadata.get('mcp__workspace__config_update')?.serverId).toBe(CHERRY_MCP_SERVER.WORKSPACE)
-      const externalName = names.find((name) => name !== 'mcp__workspace__config_update')
-      expect(externalName).toMatch(/^mcp__workspace_[0-9a-f]{8}__config_update$/)
-      expect(bridge.metadata.get(externalName ?? '')?.serverId).toBe(externalId)
-    } finally {
-      await bridge.close()
-    }
-  })
 
 it('activates SEP-2663 task coordination on production domain mount', async () => {
     const steps: string[] = []
