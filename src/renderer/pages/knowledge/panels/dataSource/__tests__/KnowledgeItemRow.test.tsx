@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { type ReactNode, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import csCz from '@renderer/i18n/locales/cs-cz.json'
 import deDe from '@renderer/i18n/locales/de-de.json'
@@ -590,6 +590,50 @@ describe('KnowledgeItemRow', () => {
       }
     })
 
+    it('keeps keyboard focus when a focused status shortens to fit and resets across failure', async () => {
+      const user = userEvent.setup()
+      const { rerender } = render(row('reading'))
+      const badge = screen.getByText('Reading').parentElement!
+      await user.tab()
+      await user.tab()
+      await user.tab()
+      expect(badge).toHaveFocus()
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Reading')
+
+      rerender(row('completed'))
+      expect(badge).toHaveFocus()
+      expect(badge).toHaveTextContent('Ready')
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+      rerender(row('reading'))
+      expect(badge).toHaveFocus()
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Reading')
+
+      const failed = { ...createUrlItem({ id: 'url' }), status: 'failed' as const, error: 'Parser error' }
+      rerender(<KnowledgeItemRow {...defaultHandlers} item={failed} />)
+      expect(screen.getByLabelText('Parser error')).toHaveAttribute('tabindex', '0')
+      rerender(row('completed'))
+      expect(screen.getByText('Ready').parentElement).not.toHaveAttribute('tabindex')
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    })
+
+    it('keeps status observers stable across unchanged row rerenders', () => {
+      using resize = vi.spyOn(window, 'ResizeObserver')
+      using mutation = vi.spyOn(window, 'MutationObserver')
+      using disconnectResize = vi.spyOn(ResizeObserver.prototype, 'disconnect')
+      using disconnectMutation = vi.spyOn(MutationObserver.prototype, 'disconnect')
+      const item = createUrlItem({ id: 'url', status: 'completed' })
+      const { rerender } = render(<KnowledgeItemRow {...defaultHandlers} item={item} />)
+      const label = screen.getByText('Ready')
+      using measure = vi.spyOn(label, 'scrollWidth', 'get')
+      const spies = [resize, mutation, disconnectResize, disconnectMutation, measure]
+      for (const spy of spies) spy.mockClear()
+
+      rerender(<KnowledgeItemRow {...defaultHandlers} item={item} selected />)
+      rerender(<KnowledgeItemRow {...defaultHandlers} item={item} />)
+      for (const spy of spies) expect.soft(spy).not.toHaveBeenCalled()
+    })
+
     it('updates an open tooltip while clipped and closes it immediately when Ready fits', async () => {
       const user = userEvent.setup()
       const { rerender } = render(row('reading'))
@@ -676,7 +720,7 @@ describe('KnowledgeItemRow', () => {
     })
   })
 
-  it('reveals the Czech ready status from the checkmark across zero-width and fitting labels', async () => {
+  async function setupCzechStatus() {
     const i18n = createInstance()
     await i18n.init({ lng: 'cs-CZ', keySeparator: false, resources: { 'cs-CZ': { translation: csCz } } })
     const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
@@ -686,7 +730,7 @@ describe('KnowledgeItemRow', () => {
 
     const status = 'Připraveno'
     const observers = new Map<Element, () => void>()
-    using observer = vi.spyOn(window, 'ResizeObserver')
+    const observer = vi.spyOn(window, 'ResizeObserver')
     observer.mockImplementation(
       class {
         constructor(private callback: ResizeObserverCallback) {}
@@ -699,8 +743,8 @@ describe('KnowledgeItemRow', () => {
         disconnect() {}
       }
     )
-    using client = vi.spyOn(Element.prototype, 'clientWidth', 'get')
-    using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    const client = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+    const scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
     client.mockReturnValue(0)
     scroll.mockImplementation(function (this: Element) {
       return this.textContent === status ? 61 : 0
@@ -722,6 +766,45 @@ describe('KnowledgeItemRow', () => {
       act(() => observers.get(within(cell).getByText(status))?.())
     }
 
+    onTestFinished(() => {
+      observer.mockRestore()
+      client.mockRestore()
+      scroll.mockRestore()
+    })
+    return { status, user, onClick, checkmark, resize }
+  }
+
+  it('keeps keyboard focus and restores the status tooltip across a resize round trip', async () => {
+    const { user, checkmark, resize, status } = await setupCzechStatus()
+    const badge = checkmark().parentElement!
+    await user.tab()
+    await user.tab()
+    await user.tab()
+    expect(badge).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+
+    resize(61)
+    expect(badge).toHaveFocus()
+    expect(badge).toHaveAttribute('tabindex', '-1')
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+    await user.hover(checkmark())
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    await user.unhover(checkmark())
+
+    resize(0)
+    expect(badge).toHaveFocus()
+    expect(badge).toHaveAttribute('tabindex', '0')
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Více' })).toHaveFocus()
+    resize(61)
+    await user.tab({ shift: true })
+    expect(screen.getByRole('checkbox')).toHaveFocus()
+  })
+
+  it('reveals the Czech ready status from the checkmark across zero-width and fitting labels', async () => {
+    const { user, onClick, checkmark, resize, status } = await setupCzechStatus()
     await user.hover(checkmark())
     expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
     resize(8)

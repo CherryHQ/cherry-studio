@@ -92,12 +92,13 @@ const KnowledgeItemStatusBadge = ({
 }) => {
   const [labelElement, setLabelElement] = useState<HTMLSpanElement | null>(null)
   const [overflowing, setOverflowing] = useState(false)
+  const [keyboardFocused, setKeyboardFocused] = useState(false)
+  const [tooltipOpen, setTooltipOpen] = useState(false)
 
   useLayoutEffect(() => {
     if (!labelElement) return undefined
 
     const update = () => setOverflowing(isStatusLabelOverflowing(labelElement))
-    update()
 
     const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
     resize?.observe(labelElement)
@@ -110,7 +111,20 @@ const KnowledgeItemStatusBadge = ({
       resize?.disconnect()
       mutation?.disconnect()
     }
+  }, [labelElement])
+
+  useLayoutEffect(() => {
+    if (labelElement) setOverflowing(isStatusLabelOverflowing(labelElement))
   }, [labelElement, statusText])
+
+  useLayoutEffect(() => {
+    if (failureReason) {
+      setKeyboardFocused(false)
+      setTooltipOpen(false)
+      return
+    }
+    if (keyboardFocused) setTooltipOpen(overflowing)
+  }, [failureReason, keyboardFocused, overflowing])
 
   const icon =
     status.icon === 'loader' ? (
@@ -128,7 +142,12 @@ const KnowledgeItemStatusBadge = ({
         failureReason && 'cursor-help',
         status.textClassName
       )}
-      tabIndex={failureReason || overflowing ? 0 : undefined}
+      tabIndex={failureReason || overflowing ? 0 : keyboardFocused ? -1 : undefined}
+      onFocus={failureReason ? undefined : (event) => setKeyboardFocused(event.currentTarget.matches(':focus-visible'))}
+      onBlur={failureReason ? undefined : () => setKeyboardFocused(false)}
+      onClick={(event) => {
+        if (event.detail > 0) setKeyboardFocused(false)
+      }}
       aria-label={failureReason ?? undefined}>
       {icon}
       <span ref={failureReason ? undefined : setLabelElement} className="@max-2xl:truncate">
@@ -151,7 +170,15 @@ const KnowledgeItemStatusBadge = ({
   }
 
   return (
-    <Tooltip content={statusText} placement="top" delay={300} isDisabled={!overflowing} asChild>
+    // Disabling an asChild tooltip replaces its trigger, so keep it mounted through keyboard focus.
+    <Tooltip
+      content={statusText}
+      placement="top"
+      delay={300}
+      isDisabled={!overflowing && !keyboardFocused}
+      isOpen={keyboardFocused ? overflowing && tooltipOpen : undefined}
+      onOpenChange={keyboardFocused ? setTooltipOpen : undefined}
+      asChild>
       {content}
     </Tooltip>
   )
@@ -251,6 +278,29 @@ const KnowledgeItemRow = ({
   // from creation, well before its chunk view (`completed`) exists.
   const canActivate = true
   const typeLabel = t(dataSourceTypeDisplayConfig[item.type].filterLabelKey)
+  const statusLabel = t(status.labelKey)
+  const statusText = useMemo<ReactNode>(() => {
+    if (item.type === 'directory' && item.status === 'preparing') {
+      return <KnowledgeDirectoryCopyStatus itemId={item.id} />
+    }
+    if (item.status === 'processing') {
+      return (
+        <>
+          {statusLabel}
+          <KnowledgeItemFileProcessingProgress itemId={item.id} />
+        </>
+      )
+    }
+    if (item.status === 'embedding') {
+      return (
+        <>
+          {statusLabel}
+          <KnowledgeItemEmbeddingProgress itemId={item.id} />
+        </>
+      )
+    }
+    return statusLabel
+  }, [item.id, item.status, item.type, statusLabel])
   const updatedAt = formatRelativeTime(item.updatedAt, language)
   const fullTitle = 'source' in item.data ? item.data.source : title
 
@@ -376,22 +426,7 @@ const KnowledgeItemRow = ({
         </div>
         <TruncatedGridCell text={typeLabel} className="text-xs text-muted-foreground" />
         <div role="gridcell">
-          <Status
-            itemId={item.id}
-            status={status}
-            failureReason={failureReason}
-            statusText={
-              item.type === 'directory' && item.status === 'preparing' ? (
-                <KnowledgeDirectoryCopyStatus itemId={item.id} />
-              ) : (
-                <>
-                  {t(status.labelKey)}
-                  {item.status === 'processing' ? <KnowledgeItemFileProcessingProgress itemId={item.id} /> : null}
-                  {item.status === 'embedding' ? <KnowledgeItemEmbeddingProgress itemId={item.id} /> : null}
-                </>
-              )
-            }
-          />
+          <Status itemId={item.id} status={status} failureReason={failureReason} statusText={statusText} />
         </div>
         <TruncatedGridCell text={updatedAt} className="text-xs text-foreground-tertiary" />
         <div role="gridcell" className="flex items-center justify-center" onClick={(event) => event.stopPropagation()}>
