@@ -499,6 +499,47 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
     return Object.keys(aiSdkTools).length > 0 ? aiSdkTools : undefined
   }
 
+  private extractToolChoice(params: ResponsesCreateParams): Pick<StreamTextOptions, 'toolChoice' | 'activeTools'> {
+    const choice = params.tool_choice
+    if (choice === 'auto' || choice === 'none' || choice === 'required') {
+      return { toolChoice: choice }
+    }
+    if (!choice || typeof choice !== 'object') return {}
+
+    let toolsIndexed = false
+    const resolveToolName = (name: string, namespace: unknown): string => {
+      const ns = typeof namespace === 'string' && !isBlankToolName(namespace) ? namespace : undefined
+      if (!ns) return name
+      if (!toolsIndexed) {
+        this.indexTools(params.tools)
+        toolsIndexed = true
+      }
+      return this.scopedToolNames.get(`${ns}\0${name}`) ?? `${ns}__${name}`
+    }
+
+    if (choice.type === 'function') {
+      if (typeof choice.name !== 'string' || isBlankToolName(choice.name)) return {}
+      const namespace = 'namespace' in choice ? choice.namespace : undefined
+      return { toolChoice: { type: 'tool', toolName: resolveToolName(choice.name, namespace) } }
+    }
+
+    if (choice.type === 'allowed_tools' && (choice.mode === 'auto' || choice.mode === 'required')) {
+      const allowedNames = new Set<string>()
+      if (Array.isArray(choice.tools)) {
+        for (const entry of choice.tools) {
+          if (entry && typeof entry === 'object' && entry.type === 'function' && typeof entry.name === 'string') {
+            if (isBlankToolName(entry.name)) continue
+            allowedNames.add(resolveToolName(entry.name, entry.namespace))
+          }
+        }
+      }
+      if (allowedNames.size === 0) return {}
+      return { toolChoice: choice.mode, activeTools: [...allowedNames] }
+    }
+
+    return {}
+  }
+
   /**
    * Extract stream/generation options from Responses API params
    */
@@ -507,7 +548,8 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
       maxOutputTokens: params.max_output_tokens ?? undefined,
       temperature: params.temperature ?? undefined,
       topP: params.top_p ?? undefined,
-      ...(params.text?.format && { output: openAiOutput(params.text.format) })
+      ...(params.text?.format && { output: openAiOutput(params.text.format) }),
+      ...this.extractToolChoice(params)
     }
   }
 
