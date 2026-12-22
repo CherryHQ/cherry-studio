@@ -241,18 +241,17 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
       'Connect mobile devices over a local, company or VPN network. Connections are encrypted and bound to each paired device.'
     // #26278 renders the settings description as body text; the help icon and its tooltip are gone.
     await expect(settings().getByText(connectionHelp, { exact: true })).toBeVisible()
-    const continueButton = () =>
-      page.getByRole('button', { name: 'Already installed? Connect your device', exact: true })
-    if (!(await continueButton().isVisible())) {
-      await page.getByRole('button', { name: 'Download mobile app', exact: true }).click()
-    }
-    await expect(continueButton()).toBeVisible()
-    await expect(page.getByRole('button', { name: 'iOS · App Store', exact: true })).toBeVisible()
+    const continueButton = settings().getByRole('button', { name: 'Already installed, pair device', exact: true })
+    const downloadButton = settings().getByRole('button', { name: 'Download mobile app', exact: true })
+    await expect(continueButton.or(downloadButton)).toBeVisible()
+    if (await downloadButton.isVisible()) await downloadButton.click()
+    await expect(continueButton).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Open App Store', exact: true })).toBeVisible()
     await page.getByRole('tab', { name: 'Android', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Get it on Google Play', exact: true })).toBeVisible()
     await screenshot('MP-141 mobile download guide')
-    await continueButton().click()
-    await expect(page.getByRole('button', { name: 'Download mobile app', exact: true })).toBeVisible()
+    await continueButton.click()
+    await expect(downloadButton).toBeVisible()
     await page.getByRole('combobox', { name: 'Connection method', exact: true }).click()
     await page.getByRole('option', { name: 'Custom', exact: true }).click()
     await page.getByRole('radio', { name: 'LAN / VPN connection', exact: true }).click()

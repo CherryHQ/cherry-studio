@@ -13,6 +13,7 @@ import { dismissOnboarding } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
 import { agentFilePreview } from '../scenarios/agentFilePreview'
 import { agentGlobalInstallApproval } from '../scenarios/agentGlobalInstallApproval'
+import { agentMemoryEditor } from '../scenarios/agentMemoryEditor'
 async function ensureAgentModel(
   app: Parameters<typeof ensureCustomChatProvider>[0],
   page: Parameters<typeof ensureCustomChatProvider>[1]
@@ -135,4 +136,10 @@ test(...caseDefinition('MP-152'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-58'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(8 * 60_000)
   await scheduledTasks(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-170'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(10 * 60_000)
+  const { model, providerId } = await ensureAgentModel(app, page)
+  await agentMemoryEditor(app, page, testInfo, { model, providerId })
 })
