@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 178
+ * Generated at: 2026-12-15T20:36:22.196Z
+ * Total icons: 179
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -166,6 +166,7 @@ import { TencentCloudTiIcon } from './tencent-cloud-ti'
 import { TesseractJsIcon } from './tesseract-js'
 import { ThinkAnyIcon } from './think-any'
 import { TingwuIcon } from './tingwu/tingwu'
+import { TinyFishIcon } from './tinyfish/tinyfish'
 import { TngIcon } from './tng'
 import { TogetherIcon } from './together'
 import { TokendanceIcon } from './tokendance'
@@ -346,6 +347,7 @@ export const PROVIDER_ICON_CATALOG = {
   'tesseract-js': TesseractJsIcon,
   'think-any': ThinkAnyIcon,
   tingwu: TingwuIcon,
+  tinyfish: TinyFishIcon,
   tng: TngIcon,
   together: TogetherIcon,
   tokendance: TokendanceIcon,

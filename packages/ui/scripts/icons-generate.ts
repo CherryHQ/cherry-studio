@@ -111,6 +111,7 @@ async function ensureOutputDir(type: IconType): Promise<string> {
 function toPascalCase(filename: string): string {
   const name = filename.replace(/\.svg$/, '')
   if (name === 'serpkite') return 'SerpKite'
+  if (name === 'tinyfish') return 'TinyFish'
 
   if (/^\d/.test(name)) {
     const match = name.match(/^(\d+)(.*)$/)

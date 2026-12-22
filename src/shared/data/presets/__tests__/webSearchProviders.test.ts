@@ -100,6 +100,26 @@ describe('web search provider schemas', () => {
     ])
   })
 
+  it('models TinyFish as an API-key-authenticated search and fetch provider with one host each', () => {
+    const tinyfish = PRESETS_WEB_SEARCH_PROVIDERS.find((preset) => preset.id === 'tinyfish')
+
+    expect(tinyfish).toBeDefined()
+    expect(tinyfish!.capabilities).toEqual([
+      {
+        feature: 'searchKeywords',
+        requiresApiHost: true,
+        requiresApiKey: true,
+        apiHost: 'https://api.search.tinyfish.ai'
+      },
+      {
+        feature: 'fetchUrls',
+        requiresApiHost: true,
+        requiresApiKey: true,
+        apiHost: 'https://api.fetch.tinyfish.ai'
+      }
+    ])
+  })
+
   it('models Duckduckgo as a hostless keyless keyword search provider', () => {
     const duckduckgo = PRESETS_WEB_SEARCH_PROVIDERS.find((preset) => preset.id === 'duckduckgo')
 
