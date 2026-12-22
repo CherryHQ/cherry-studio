@@ -10,11 +10,14 @@ import { copyJson } from '@earendil-works/chord/json'
 import {
   createAssistantMessageEventStream,
   createModels,
+  fauxProvider,
+  fauxAssistantMessage,
   type AssistantMessage,
   type Usage
 } from '@earendil-works/pi-ai'
 import {
   AgentDoc,
+  type ToolExecutionApi,
   configure,
   createRegistry,
   createSession,
@@ -23,6 +26,7 @@ import {
   type ConversationId,
   type InboxState
 } from '@earendil-works/pi-durable'
+import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base'
 import { childTimeline } from '@test-helpers/childTimeline'
@@ -85,6 +89,7 @@ import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import { TASK_RUN_RESULT_CORRECTION } from '@main/ai/agents/taskRunResult'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
+import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNotificationService'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { createDurableBackend, openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
@@ -328,6 +333,97 @@ describe('desktop Pi Durable connection', () => {
     await terminalService._doStop()
     vi.restoreAllMocks()
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps a retained Bash result across control changes and failed model requests',
+    { tags: ['native/macos'] },
+    async () => {
+      const notifications = new AgentTaskNotificationService()
+      MockApplicationUtils.setService('AgentTaskNotificationService', notifications)
+      onTestFinished(async () => {
+        await notifications._doStop()
+        MockApplicationUtils.resetServices()
+      })
+      await notifications._doInit()
+      const start = vi.spyOn(terminalService, 'start')
+      snapshot.agent.disabledTools = ['shell_task_stop']
+      const desktop = await prepareDurableDesktop(input)
+      const fake = fauxProvider({ tokensPerSecond: 100000 })
+      const requests: string[] = []
+      fake.setResponses(
+        [0, 1, 2].map((step) => (context) => {
+          requests.push(JSON.stringify(context.messages))
+          return step === 0
+            ? fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'Invalid model route' })
+            : fauxAssistantMessage('Done')
+        })
+      )
+      const models = createModels()
+      models.setProvider(fake.provider)
+      const native = await Harness.open(new MemoryStorage(), { registry: desktop.registry, models }, BACKGROUND_CONTEXT)
+      try {
+        const conversation = await native.createConversation(
+          {
+            ownership: { kind: 'ownerless' },
+            agent: { ...desktop.agentConfig, model: { provider: 'faux', modelId: 'faux-1' } }
+          },
+          BACKGROUND_CONTEXT
+        )
+        snapshot.agent.disabledTools = []
+        const previous = await prepareDurableDesktop(input)
+        const bash = previous.registry
+          .snapshot()
+          .installed()
+          .flatMap((extension) => extension.tools ?? [])
+          .find((tool) => tool.name === 'bash')!
+        const api = {
+          env: previous.environment,
+          conversationId: conversation.id,
+          taskId: 'tool-task',
+          callId: 'bg',
+          output: vi.fn(),
+          retainedOutput: () => ({ text: '', truncated: false }),
+          diagnostic: vi.fn()
+        } as unknown as ToolExecutionApi
+        try {
+          await bash.execute({ command: '/bin/sleep 0.5; exit 7', run_in_background: true }, api, BACKGROUND_CONTEXT)
+          expect(start.mock.calls[0][0].launch).not.toHaveProperty('deadlineAt')
+          snapshot.agent.disabledTools = ['shell_task_stop']
+          await previous.reconcile(input, true)
+          const now = Date.now()
+          await bash.execute({ command: 'true' }, { ...api, callId: 'after-disable' }, BACKGROUND_CONTEXT)
+          expect(start.mock.calls[1][0].launch).toMatchObject({ deadlineAt: expect.any(Number) })
+          expect((start.mock.calls[1][0].launch as { deadlineAt: number }).deadlineAt).toBeGreaterThanOrEqual(
+            now + 120000
+          )
+        } finally {
+          await previous.close()
+        }
+        const { lease } = start.mock.calls[0][0]
+        await vi.waitFor(() => expect(terminalService.list(lease.conversationId)[0].cleanup).toBe('confirmed'), {
+          timeout: 5000
+        })
+        const executionId = terminalService.list(lease.conversationId)[0].id
+        native.resume()
+        for (const requestId of ['failed', 'one', 'two']) {
+          const submission = await conversation.submit(
+            { type: 'input', content: 'Status?', requestId },
+            BACKGROUND_CONTEXT
+          )
+          await submission.wait(BACKGROUND_CONTEXT)
+        }
+        expect(requests).toHaveLength(3)
+        expect(requests[0]).toContain(executionId)
+        expect(requests[1]).toContain(executionId)
+        expect(requests[2]).not.toContain(executionId)
+        const entries = await conversation.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
+        expect(JSON.stringify(entries.items)).not.toContain(executionId)
+      } finally {
+        await native.close(BACKGROUND_CONTEXT)
+        await desktop.close()
+      }
+    }
+  )
 
   function useDoctorAgent() {
     vi.mocked(application.getPath).mockReturnValueOnce(join('resources', 'builtin-agents'))

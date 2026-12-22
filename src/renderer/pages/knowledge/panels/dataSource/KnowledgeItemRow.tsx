@@ -1,6 +1,6 @@
 import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
@@ -70,48 +70,15 @@ const KnowledgeDirectoryCopyStatus = ({ itemId }: { itemId: string }) => {
   return t('knowledge.data_source.status.copying', { percent: progress })
 }
 
-const TruncatedStatusLabel = ({ children }: { children: ReactNode }) => {
-  const [label, setLabel] = useState<HTMLSpanElement | null>(null)
-  const [overflowing, setOverflowing] = useState(false)
+function isStatusLabelOverflowing(label: HTMLElement): boolean {
+  if (label.scrollWidth > label.clientWidth) return true
+  if (typeof document === 'undefined' || typeof document.createRange !== 'function') return false
 
-  const updateOverflow = useCallback(() => {
-    if (!label) return
-    setOverflowing(label.scrollWidth > label.clientWidth)
-  }, [label])
-
-  useLayoutEffect(() => {
-    updateOverflow()
-  }, [updateOverflow, children])
-
-  useLayoutEffect(() => {
-    if (!label) return undefined
-    const cleanups: Array<() => void> = []
-
-    if (typeof ResizeObserver !== 'undefined') {
-      const resizeObserver = new ResizeObserver(updateOverflow)
-      resizeObserver.observe(label)
-      cleanups.push(() => resizeObserver.disconnect())
-    }
-
-    // Progress subscriptions can update the text without rerendering this label.
-    if (typeof MutationObserver !== 'undefined') {
-      const mutationObserver = new MutationObserver(updateOverflow)
-      mutationObserver.observe(label, { childList: true, characterData: true, subtree: true })
-      cleanups.push(() => mutationObserver.disconnect())
-    }
-
-    return () => {
-      for (const cleanup of cleanups) cleanup()
-    }
-  }, [label, updateOverflow])
-
-  return (
-    <Tooltip content={children} placement="top" delay={300} isDisabled={!overflowing} asChild>
-      <span ref={setLabel} className="@max-2xl:truncate">
-        {children}
-      </span>
-    </Tooltip>
-  )
+  // Integer widths can match even when a fraction of the text is clipped.
+  const range = document.createRange()
+  if (typeof range.getBoundingClientRect !== 'function') return false
+  range.selectNodeContents(label)
+  return range.getBoundingClientRect().width > label.getBoundingClientRect().width
 }
 
 const KnowledgeItemStatusBadge = ({
@@ -123,6 +90,42 @@ const KnowledgeItemStatusBadge = ({
   status: DataSourceStatusViewModel
   statusText: ReactNode
 }) => {
+  const [labelElement, setLabelElement] = useState<HTMLSpanElement | null>(null)
+  const [overflowing, setOverflowing] = useState(false)
+  const [keyboardFocused, setKeyboardFocused] = useState(false)
+  const [tooltipOpen, setTooltipOpen] = useState(false)
+
+  useLayoutEffect(() => {
+    if (!labelElement) return undefined
+
+    const update = () => setOverflowing(isStatusLabelOverflowing(labelElement))
+
+    const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    resize?.observe(labelElement)
+    if (labelElement.parentElement) resize?.observe(labelElement.parentElement)
+
+    // Progress suffixes subscribe to the cache independently of the badge.
+    const mutation = typeof MutationObserver !== 'undefined' ? new MutationObserver(update) : null
+    mutation?.observe(labelElement, { childList: true, characterData: true, subtree: true })
+    return () => {
+      resize?.disconnect()
+      mutation?.disconnect()
+    }
+  }, [labelElement])
+
+  useLayoutEffect(() => {
+    if (labelElement) setOverflowing(isStatusLabelOverflowing(labelElement))
+  }, [labelElement, statusText])
+
+  useLayoutEffect(() => {
+    if (failureReason) {
+      setKeyboardFocused(false)
+      setTooltipOpen(false)
+      return
+    }
+    if (keyboardFocused) setTooltipOpen(overflowing)
+  }, [failureReason, keyboardFocused, overflowing])
+
   const icon =
     status.icon === 'loader' ? (
       <LoaderCircle className={cn('size-3 animate-spin', status.textClassName)} />
@@ -139,14 +142,17 @@ const KnowledgeItemStatusBadge = ({
         failureReason && 'cursor-help',
         status.textClassName
       )}
-      tabIndex={failureReason ? 0 : undefined}
+      tabIndex={failureReason || overflowing ? 0 : keyboardFocused ? -1 : undefined}
+      onFocus={failureReason ? undefined : (event) => setKeyboardFocused(event.currentTarget.matches(':focus-visible'))}
+      onBlur={failureReason ? undefined : () => setKeyboardFocused(false)}
+      onClick={(event) => {
+        if (event.detail > 0) setKeyboardFocused(false)
+      }}
       aria-label={failureReason ?? undefined}>
       {icon}
-      {failureReason ? (
-        <span className="@max-2xl:truncate">{statusText}</span>
-      ) : (
-        <TruncatedStatusLabel>{statusText}</TruncatedStatusLabel>
-      )}
+      <span ref={failureReason ? undefined : setLabelElement} className="@max-2xl:truncate">
+        {statusText}
+      </span>
     </span>
   )
 
@@ -163,7 +169,19 @@ const KnowledgeItemStatusBadge = ({
     )
   }
 
-  return content
+  return (
+    // Disabling an asChild tooltip replaces its trigger, so keep it mounted through keyboard focus.
+    <Tooltip
+      content={statusText}
+      placement="top"
+      delay={300}
+      isDisabled={!overflowing && !keyboardFocused}
+      isOpen={keyboardFocused ? overflowing && tooltipOpen : undefined}
+      onOpenChange={keyboardFocused ? setTooltipOpen : undefined}
+      asChild>
+      {content}
+    </Tooltip>
+  )
 }
 
 const DirectoryStatus = ({
@@ -204,6 +222,7 @@ const TruncatedGridCell = ({ text, className }: { text: string; className: strin
     if (typeof ResizeObserver === 'undefined') return undefined
     const observer = new ResizeObserver(update)
     observer.observe(element)
+    observer.observe(label)
     return () => observer.disconnect()
   }, [element, text])
 
@@ -224,11 +243,18 @@ const TruncatedGridCell = ({ text, className }: { text: string; className: strin
       <div
         role="gridcell"
         ref={setElement}
-        className={cn('truncate', className)}
+        className={cn('relative truncate', className)}
         tabIndex={overflowing ? 0 : keyboardFocused ? -1 : undefined}
         onFocus={(event) => setKeyboardFocused(event.currentTarget.matches(':focus-visible'))}
         onBlur={() => setKeyboardFocused(false)}>
-        <span ref={textRef}>{text}</span>
+        {text}
+        {/* Observe the natural width separately so the visible text keeps its native ellipsis. */}
+        <span
+          ref={textRef}
+          aria-hidden="true"
+          data-text={text}
+          className="invisible absolute start-0 top-0 w-max before:content-[attr(data-text)]"
+        />
       </div>
     </Tooltip>
   )
@@ -260,6 +286,29 @@ const KnowledgeItemRow = ({
   // from creation, well before its chunk view (`completed`) exists.
   const canActivate = true
   const typeLabel = t(dataSourceTypeDisplayConfig[item.type].filterLabelKey)
+  const statusLabel = t(status.labelKey)
+  const statusText = useMemo<ReactNode>(() => {
+    if (item.type === 'directory' && item.status === 'preparing') {
+      return <KnowledgeDirectoryCopyStatus itemId={item.id} />
+    }
+    if (item.status === 'processing') {
+      return (
+        <>
+          {statusLabel}
+          <KnowledgeItemFileProcessingProgress itemId={item.id} />
+        </>
+      )
+    }
+    if (item.status === 'embedding') {
+      return (
+        <>
+          {statusLabel}
+          <KnowledgeItemEmbeddingProgress itemId={item.id} />
+        </>
+      )
+    }
+    return statusLabel
+  }, [item.id, item.status, item.type, statusLabel])
   const updatedAt = formatRelativeTime(item.updatedAt, language)
   const fullTitle = 'source' in item.data ? item.data.source : title
 
@@ -385,22 +434,7 @@ const KnowledgeItemRow = ({
         </div>
         <TruncatedGridCell text={typeLabel} className="text-xs text-muted-foreground" />
         <div role="gridcell">
-          <Status
-            itemId={item.id}
-            status={status}
-            failureReason={failureReason}
-            statusText={
-              item.type === 'directory' && item.status === 'preparing' ? (
-                <KnowledgeDirectoryCopyStatus itemId={item.id} />
-              ) : (
-                <>
-                  {t(status.labelKey)}
-                  {item.status === 'processing' ? <KnowledgeItemFileProcessingProgress itemId={item.id} /> : null}
-                  {item.status === 'embedding' ? <KnowledgeItemEmbeddingProgress itemId={item.id} /> : null}
-                </>
-              )
-            }
-          />
+          <Status itemId={item.id} status={status} failureReason={failureReason} statusText={statusText} />
         </div>
         <TruncatedGridCell text={updatedAt} className="text-xs text-foreground-tertiary" />
         <div role="gridcell" className="flex items-center justify-center" onClick={(event) => event.stopPropagation()}>

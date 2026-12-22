@@ -545,7 +545,7 @@ describe('AgentExecutionTimeline', () => {
       expect(mockGetToolResult).not.toHaveBeenCalled()
     })
 
-    it('shows Read error details without expansion', async () => {
+    it('keeps Read failure details behind the disclosure', async () => {
       const errorText = "ENOENT: no such file or directory, open '/nonexistent.ts'"
       const toolResponse = createToolResponse({
         tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
@@ -556,6 +556,8 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { expanded: false }))
       expect(await screen.findByRole('alert')).toHaveTextContent(errorText)
     })
 
@@ -1145,6 +1147,42 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('agent tool flow action', () => {
+    it('uses the assigned agent avatar and keeps a stable fallback for ambiguous roles', () => {
+      const original = mockUseQuery.getMockImplementation()
+      onTestFinished(() => {
+        if (original) mockUseQuery.mockImplementation(original)
+      })
+      MockUseDataApiUtils.mockQueryData('/agents', {
+        items: [
+          { id: 'reviewer', name: 'Review', avatarSrc: 'file:///review.webp' },
+          { id: 'other', name: 'Review', avatarSrc: 'file:///other.webp' },
+          { id: 'author', name: 'Author', configuration: { avatar: '✨' } }
+        ]
+      } as never)
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow: vi.fn() })
+      const task = (args: Record<string, string>) => (
+        <AgentExecutionTimeline
+          view={createToolResponse({
+            tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
+            status: 'done',
+            arguments: { description: 'Review changes', ...args },
+            response: 'ok'
+          })}
+        />
+      )
+      const { container, rerender } = render(task({ agentId: 'reviewer', subagent_type: 'Review' }))
+      expect(container.querySelector('img')).toHaveAttribute('src', 'file:///review.webp')
+      rerender(task({ subagent_type: 'Author' }))
+      expect(container).toHaveTextContent('✨')
+      rerender(task({ subagent_type: 'Review' }))
+      expect(container.querySelector('img')).toBeNull()
+      const fallback = () => container.querySelector('[data-cherry-ip-outfit]')?.getAttribute('data-cherry-ip-outfit')
+      const outfit = fallback()
+      expect(outfit).toBeTruthy()
+      rerender(task({ description: 'Updated description' }))
+      expect(fallback()).toBe(outfit)
+    })
+
     it.each(['Task', 'Agent'])(
       'shows the requested model and routes a nested %s click through the renderer chain',
       async (toolName) => {
@@ -1390,7 +1428,7 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('Bash streaming', () => {
-    it('should render Bash dedicated renderer with partial command during streaming', async () => {
+    it('expands the available Bash input before streaming output arrives', async () => {
       const toolResponse = createToolResponse({
         tool: { id: 'Bash', name: 'Bash', description: 'Execute command', type: 'provider' },
         status: 'streaming',
@@ -1399,8 +1437,11 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('npm install')).toBeVisible()
-      expect(screen.queryByRole('button')).toBeNull()
+      const trigger = screen.getByRole('button', { name: /npm install/ })
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await userEvent.setup().click(trigger)
+      expect(within(screen.getByTestId('collapse-content-Bash')).getByText('npm install')).toBeVisible()
+      expect(trigger).not.toHaveTextContent('npm install')
     })
   })
 

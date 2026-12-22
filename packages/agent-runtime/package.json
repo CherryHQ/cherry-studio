@@ -1,8 +1,16 @@
 {
   "name": "@cherrystudio/agent-runtime",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "Harness-neutral agent runtime contracts and observation utilities.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/agent-runtime"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -22,6 +30,9 @@
       "types": "./dist/tools.d.mts",
       "default": "./dist/tools.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown",

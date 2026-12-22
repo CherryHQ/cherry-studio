@@ -1,5 +1,5 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import i18n from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -143,11 +143,13 @@ it('keeps the terminal reading position and displayed output when a running comm
   const output = Array.from({ length: 60 }, (_, index) => 'download test ' + index).join('\n')
   const parts = [{ ...shell, output } as CherryMessagePart, read]
   const { rerender } = render(tree(parts))
-  const trigger = () => screen.getByText('pnpm test').closest('button')!
+  const row = () => screen.getByText('pnpm test').closest<HTMLElement>('[data-block-id]')!
+  const trigger = () =>
+    within(row()).getByRole('button', { name: (name) => name.includes(i18n.t('message.tools.activity.projectChecks')) })
   await screen.findByText('pnpm test')
   fireEvent.click(trigger())
   expect(trigger()).toHaveAttribute('aria-expanded', 'true')
-  const viewport = () => trigger().closest('[data-block-id]')!.querySelector<HTMLElement>('[data-stream-text] > div')!
+  const viewport = () => row().querySelector<HTMLElement>('[data-stream-text] > div')!
   // Give both terminal mounts the same scroll range in jsdom.
   using height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
   height.mockReturnValue(240)

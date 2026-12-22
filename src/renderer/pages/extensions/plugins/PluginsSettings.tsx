@@ -23,6 +23,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   uiPluginRegistry,
   type UiPluginRegistry,
+  usePluginsI18nVersion,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
@@ -243,9 +244,12 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
   )
 
   const truePlugins = useMemo(() => catalog.filter(isTruePlugin), [catalog])
+  const pluginIds = useMemo(() => truePlugins.map((item) => item.id), [truePlugins])
+  const localeVersion = usePluginsI18nVersion(pluginIds)
   const builtinBadgeLabel = t('settings.plugins.builtinBadge')
 
   const preparedCatalog = useMemo<readonly PreparedPluginItem[]>(() => {
+    void localeVersion
     void uiSnapshot.version
     const configureLabel = t('settings.plugins.configure')
     const detailsLabel = t('settings.plugins.details')
@@ -254,7 +258,9 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
       const settingsEntry = registry.getSettingsPage(item.id)
       const pluginNs = [getPluginI18nNamespace(item.id), 'translation']
       const title = settingsEntry
-        ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: item.id }))
+        ? String(
+            t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: item.display?.displayName ?? item.id })
+          )
         : (item.display?.displayName ?? item.id)
       const description = settingsEntry?.contribution.descriptionKey
         ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
@@ -268,7 +274,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
 
       return { item, title, description, pluginIcon, haystack, buttonLabel }
     })
-  }, [registry, t, truePlugins, uiSnapshot.version])
+  }, [registry, t, truePlugins, uiSnapshot.version, localeVersion])
 
   const filteredCatalog = useMemo(() => {
     const keywords = deferredSearchText.trim().toLowerCase().split(/\s+/).filter(Boolean)

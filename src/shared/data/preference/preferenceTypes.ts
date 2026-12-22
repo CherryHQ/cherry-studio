@@ -170,6 +170,7 @@ export type AgentSessionFilter =
   | 'imported'
   | 'active'
   | 'needs-you'
+  | 'idle'
   | 'done'
   | 'system'
   | 'user'

@@ -582,6 +582,7 @@ const Sessions = ({
         status: {
           'needs-you': t('agent.session.group.status.needs_you'),
           active: t('agent.session.group.status.active'),
+          idle: t('agent.session.group.status.idle'),
           done: t('agent.session.group.status.done')
         }
       },
@@ -2161,10 +2162,18 @@ const Sessions = ({
       }>
       <ResourceList.Header>
         {isRightPanel ? (
-          <ResourceList.Search
-            aria-label={t('agent.session.search.title')}
-            placeholder={t('agent.session.search.placeholder')}
-          />
+          <div className="flex items-center gap-1 pt-1">
+            <ResourceList.Search
+              wrapperClassName="min-w-0 flex-1 pt-0"
+              aria-label={t('agent.session.search.title')}
+              placeholder={t('agent.session.search.placeholder')}
+            />
+            <SessionListOptionsMenu
+              placement="right-panel"
+              mode={displayMode}
+              hasAgentFilter={Boolean(agentIdFilter)}
+            />
+          </div>
         ) : (
           <>
             <ResourceList.HeaderItem
@@ -2216,6 +2225,7 @@ const Sessions = ({
           defaultModelId={defaultModelId}
           displayMode={displayMode}
           effectiveShow={effectiveShow}
+          groupNow={groupNow}
           enabledSidebarBadgeEntries={enabledSidebarBadgeEntries}
           error={listError}
           isDraggable={isDraggableMode}

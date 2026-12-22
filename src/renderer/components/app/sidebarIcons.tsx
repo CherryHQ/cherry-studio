@@ -3,7 +3,6 @@ import {
   Archive,
   BotMessageSquare,
   Cable,
-  ChartColumn,
   Clock,
   Code,
   Database,
@@ -52,7 +51,6 @@ export const SIDEBAR_ICON_COMPONENTS = {
     <GatewayIcon {...props} width={size} height={size} viewBox="0 0 640 640" />
   ),
   phone_remote: MonitorSmartphone,
-  usage: ChartColumn,
   archive: Archive
 } satisfies Record<SidebarAppId, SidebarIconComponent>
 
@@ -82,9 +80,6 @@ const FILLED_PATHS: Partial<Record<SidebarGlyph, string>> = {
   // MonitorSmartphone's open screen outline would fill as a wedge; the screen keeps a notch for the phone.
   phone_remote:
     'M4 4h12a2 2 0 0 1 2 2v4h-2a2 2 0 0 0-2 2v3H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M9 15h2v3h1a1 1 0 0 1 0 2H8a1 1 0 0 1 0-2h1Z M18 11h2a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-2a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3Z M18 19.25h2v1.5h-2Z',
-  // ChartColumn's open axis path would fill as a wedge; only the bars are filled.
-  usage:
-    'M4.5 20v-6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v6z M10 20V9a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v11z M15.5 20V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v16z',
   archive:
     'M3 2h18a2 2 0 0 1 2 2v3a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2Z M3 10h18v9a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3Z M10 12a1 1 0 0 0 0 2h4a1 1 0 0 0 0-2Z',
   knowledgeBase:

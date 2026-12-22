@@ -58,6 +58,7 @@ describe('scheduled task conversation', () => {
     const next = {
       ...task('idle', 'active', 'conv'),
       nextRun: new Date(2026, 11, 17, 15, 0).toISOString(),
+      reuseRevision: 0,
       runSummary: null
     }
     render(

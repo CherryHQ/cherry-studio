@@ -81,7 +81,13 @@ export class ContentProjection {
   }
 
   entry(entry: EntryRecord, responseIds?: Map<string, string>): void {
-    if (!entry.model || entry.kind === 'cherry.imported-history' || entry.kind === 'cherry.reference-context') return
+    if (
+      !entry.model ||
+      entry.kind === 'cherry.imported-history' ||
+      entry.kind === 'cherry.reference-context' ||
+      entry.kind === 'cherry.shell-task-notification'
+    )
+      return
     for (const [index, message] of entry.model.entries()) {
       if (message.role === 'system') continue
       if (message.role === 'toolResult') {

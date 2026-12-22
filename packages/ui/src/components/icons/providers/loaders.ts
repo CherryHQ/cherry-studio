@@ -143,6 +143,7 @@ export const PROVIDER_ICON_LOADERS = {
   qiniu: () => import('./qiniu').then(({ QiniuIcon }) => QiniuIcon),
   querit: () => import('./querit').then(({ QueritIcon }) => QueritIcon),
   qwen: () => import('./qwen').then(({ QwenIcon }) => QwenIcon),
+  'qwen-token-plan': () => import('./qwen-token-plan/qwen-token-plan').then(({ QwenTokenPlanIcon }) => QwenTokenPlanIcon),
   qwencloud: () => import('./qwencloud/qwencloud').then(({ QwencloudIcon }) => QwencloudIcon),
   'radeon-cloud': () => import('./radeon-cloud').then(({ RadeonCloudIcon }) => RadeonCloudIcon),
   'rapid-mlx': () => import('./rapid-mlx/rapid-mlx').then(({ RapidMlxIcon }) => RapidMlxIcon),

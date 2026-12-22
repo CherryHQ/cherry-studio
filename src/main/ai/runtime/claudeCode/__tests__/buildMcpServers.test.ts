@@ -297,6 +297,25 @@ describe('buildMcpServers', () => {
     }
   })
 
+  it('honors a saved memory opt-out under the former server name without hiding workspace tools', async () => {
+    const disabledAgent = {
+      ...agent,
+      disabledTools: ['mcp__agent-memory__memory'],
+      configuration: { prompt_overrides: { memories: 'Custom memory guidance' } }
+    }
+    const result = buildMcpServers(session, disabledAgent, WITHOUT_HOST_TOOLS)
+    const { instance } = result!['workspace'] as McpSdkServerConfigWithInstance
+    const client = await connectMcpTestClient(instance)
+    try {
+      const names = (await client.listTools()).tools.map((tool) => tool.name)
+      expect(names).toContain('session_list')
+      expect(names).not.toContain('memory')
+      expect(client.getInstructions()).not.toContain('Custom memory guidance')
+    } finally {
+      await client.close()
+    }
+  })
+
   it('mounts extensions tools when resolved and omits open-env tools when sealed', async () => {
     const open = buildMcpServers(session, agent, WITHOUT_HOST_TOOLS)
     const { instance } = open!['extensions'] as McpSdkServerConfigWithInstance

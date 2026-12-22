@@ -209,6 +209,7 @@ export interface StreamExecution {
    *  own. Non-empty ⇒ the topic surfaces `awaiting-approval`; drives the `topic.stream.statuses` cache. */
   pendingApprovalToolCallIds?: Set<string>
   resolvedToolApprovals?: Map<string, boolean>
+  approvalTiming?: MessageRuntimeTiming
   /** Approval ids already published during this execution. */
   publishedApprovalIds?: Set<string>
   error?: SerializedError
