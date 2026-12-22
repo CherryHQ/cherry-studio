@@ -152,4 +152,28 @@ describe('delegated task card', () => {
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(read).toHaveBeenCalledTimes(1)
   })
+
+  it('keeps polling a retryable failure so a detached retry un-stales the card', async () => {
+    const failed = snapshot()
+    failed.terminal = true
+    failed.delivery.status = 'failed'
+    failed.delivery.outcome = 'failed'
+    failed.delivery.error = { code: 'TARGET_UNAVAILABLE', message: 'no model' }
+    failed.approvals = []
+    let current = failed
+    const read = vi
+      .spyOn(ipcApi, 'request')
+      // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
+      .mockImplementation(async () => structuredClone(current) as never)
+    mount()
+    expect(await screen.findByText('message.tools.error')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.cancel' })).not.toBeInTheDocument()
+    const callsWhileFailed = read.mock.calls.length
+    // Retry from a detached target window: the read resolves the delivering
+    // follow-up through the original receipt.
+    current = snapshot()
+    expect(await screen.findByRole('button', { name: 'common.cancel' }, { timeout: 10000 })).toBeInTheDocument()
+    expect(screen.getByText('chat.message.flow.status.awaiting_input')).toBeInTheDocument()
+    expect(read.mock.calls.length).toBeGreaterThan(callsWhileFailed)
+  }, 15000)
 })
