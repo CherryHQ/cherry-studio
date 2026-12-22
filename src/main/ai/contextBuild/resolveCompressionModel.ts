@@ -17,7 +17,7 @@ import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import { resolveSdkConfig } from '@main/ai/provider/sdkConfig'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
-import { isUniqueModelId, MODALITY, MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import { isNonChatModel } from '@shared/utils/model'
 
 import type { ConversationRef } from '../types'
@@ -67,12 +67,7 @@ export async function resolveCompressionModel(
     return null
   }
 
-  // Audio output is optional on multimodal chat models that can summarize text.
-  const capabilities =
-    model.inputModalities?.includes(MODALITY.TEXT) && model.outputModalities?.includes(MODALITY.TEXT)
-      ? model.capabilities.filter((capability) => capability !== MODEL_CAPABILITY.AUDIO_GENERATION)
-      : model.capabilities
-  if (isNonChatModel({ ...model, capabilities })) {
+  if (isNonChatModel(model)) {
     logger.warn('compression requires a chat model', { providerId, modelId })
     return null
   }

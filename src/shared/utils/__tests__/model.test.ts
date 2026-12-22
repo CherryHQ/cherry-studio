@@ -123,6 +123,18 @@ describe('shared model capability helpers', () => {
       expect(isNonChatModel(multimodalChatModel)).toBe(false)
     })
 
+    it.each(['qwencloud', 'dashscope'])('keeps %s Qwen Omni selectable unless chat is disabled', (providerId) => {
+      const omni = {
+        ...multimodalChatModel,
+        id: `${providerId}::qwen3-omni-flash` as const,
+        providerId,
+        apiModelId: 'qwen3-omni-flash',
+        capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION]
+      }
+      expect(isNonChatModel(omni)).toBe(false)
+      expect(isNonChatModel({ ...omni, supportsChat: false })).toBe(true)
+    })
+
     it('classifies dedicated speech-to-text / text-to-speech by explicit capability', () => {
       expect(isSpeechToTextModel(createModel([MODEL_CAPABILITY.AUDIO_TRANSCRIPT]))).toBe(true)
       expect(isTextToSpeechModel(createModel([MODEL_CAPABILITY.AUDIO_GENERATION]))).toBe(true)

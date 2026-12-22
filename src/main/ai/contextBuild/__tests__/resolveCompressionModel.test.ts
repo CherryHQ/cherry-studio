@@ -93,6 +93,22 @@ describe('resolveCompressionModel', () => {
     expect(await resolveCompressionModel('qwencloud::qwen3-omni-flash', CONVERSATION)).not.toBeNull()
   })
 
+  it('rejects a music generator even when its catalog lists text input and output', async () => {
+    providerLookup.mockReturnValue(makeProvider({ id: 'openrouter' }))
+    modelLookup.mockReturnValue(
+      makeModel({
+        id: 'openrouter::lyria-3-pro-preview',
+        providerId: 'openrouter',
+        apiModelId: 'google/lyria-3-pro-preview',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+        capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION],
+        inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+        outputModalities: [MODALITY.TEXT, MODALITY.AUDIO]
+      })
+    )
+    expect(await resolveCompressionModel('openrouter::lyria-3-pro-preview', CONVERSATION)).toBeNull()
+  })
+
   it.each([MODEL_CAPABILITY.EMBEDDING, MODEL_CAPABILITY.RERANK, MODEL_CAPABILITY.AUDIO_GENERATION])(
     'rejects a saved %s model even when its provider can construct a language model',
     async (capability) => {

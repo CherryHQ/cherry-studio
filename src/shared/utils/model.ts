@@ -85,6 +85,10 @@ export const isTextToImageModel = (model: Model): boolean =>
   model.capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION) &&
   !model.capabilities.includes(MODEL_CAPABILITY.REASONING)
 
+// These providers explicitly offer Omni Flash on Chat Completions despite its audio-generation capability.
+const isOmniChatModel = (model: Model): boolean =>
+  (model.providerId === 'qwencloud' || model.providerId === 'dashscope') && getRawModelId(model) === 'qwen3-omni-flash'
+
 export const isNonChatModel = (model: Model): boolean =>
   model.supportsChat === false ||
   endpointImpliedCapability(model.endpointTypes?.[0]) != null ||
@@ -92,8 +96,7 @@ export const isNonChatModel = (model: Model): boolean =>
   isRerankModel(model) ||
   isGenerateImageModel(model) ||
   isGenerateVideoModel(model) ||
-  isGenerateAudioModel(model) ||
-  isTextToSpeechModel(model) ||
+  (isGenerateAudioModel(model) && !isOmniChatModel(model)) ||
   isSpeechToTextModel(model)
 
 /**
