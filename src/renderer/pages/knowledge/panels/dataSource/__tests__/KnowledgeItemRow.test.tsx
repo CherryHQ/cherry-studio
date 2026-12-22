@@ -343,6 +343,53 @@ describe('KnowledgeItemRow', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('笔记')
   })
 
+  it('updates the time tooltip when font metrics change in a fixed-width cell', async () => {
+    const time = '39 minutes ago'
+    vi.mocked(formatRelativeTime).mockReturnValue(time)
+    const observers = new Map<Element, () => void>()
+    using observer = vi.spyOn(window, 'ResizeObserver')
+    observer.mockImplementation(
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          observers.set(target, () => this.callback([], this))
+        }
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    let textWidth = 82.05
+    using rect = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+    rect.mockImplementation(function (this: Element) {
+      return new DOMRect(0, 0, this.getAttribute('role') === 'gridcell' ? 86.25 : textWidth, 16)
+    })
+    const user = userEvent.setup()
+    render(<KnowledgeItemRow {...defaultHandlers} item={createNoteItem({ id: 'note' })} />)
+    let cell = screen.getByRole('gridcell', { name: time })
+    expect(cell).not.toHaveAttribute('tabindex')
+    const label = cell.querySelector('span')!
+    textWidth = 101.14
+    act(() => observers.get(label)?.())
+    cell = screen.getByRole('gridcell', { name: time })
+    expect(cell).toHaveAttribute('tabindex', '0')
+    await user.hover(cell)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(time)
+    await user.unhover(cell)
+    await user.tab()
+    await user.tab()
+    await user.tab()
+    expect(cell).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(time)
+
+    textWidth = 82.05
+    act(() => observers.get(cell.querySelector('span')!)?.())
+    expect(cell).toHaveFocus()
+    expect(cell).toHaveAttribute('tabindex', '-1')
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+    await user.tab()
+    expect(screen.getByRole('gridcell', { name: time })).not.toHaveAttribute('tabindex')
+  })
+
   it('reveals the truncated type and update time on keyboard focus', async () => {
     using rect = vi.spyOn(Element.prototype, 'getBoundingClientRect')
     rect.mockImplementation(function (this: Element) {
