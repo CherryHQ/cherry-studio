@@ -16,6 +16,8 @@ Offer a separate MIT package for installed Pi CLIs. Speak Pi JSONL directly, cor
 
 A process-level client exposes all 33 Pi 1.7.0 commands. Session navigation belongs to that client so switching sessions never changes the identity of a live thread handle. Bash execution, Bash cancellation and HTML export require explicit host calls. Text and image prompts do not select those operations.
 
+Publish a default Node launcher in the common stdio entry. Hosts can still inject their own process implementation. Share the launch mechanics with ACP, Codex, Claude and login flows while retaining SDK-specific shutdown. Derive Pi commands and results from the official SDK at build time.
+
 ## Alternatives considered
 
 Removing all optional dependencies affects unrelated native packages. An SDK peer alone transfers the installation problem to consumers. Upgrading pi-acp to 0.0.36 still leaves MCP disconnected. Replacing Pi with an embedded agent would lose the host's CLI installation.
@@ -27,6 +29,7 @@ Removing all optional dependencies affects unrelated native packages. An SDK pee
 - AC3 — A Pi session discovers and calls an HTTP MCP tool with configured headers. An unavailable server reports failure and session cleanup closes resources. (verification: unit)
 - AC4 — A clean installation of the MIT Pi tarball resolves its runtime and extension without pi-acp or a workspace. Existing ACP consumers still build. (verification: packaged artifact)
 - AC5 — The client covers all 33 native RPC commands, including images, steering, history, models, compaction and explicit shell and export calls. Command coverage follows the upstream union and native tests exercise the wire protocol. (verification: unit)
+- AC6 — External Node clients can launch an installed Pi without a spawn callback. Local runtimes reuse the shared process primitives, injected launchers still work and public declarations resolve without installing the Pi SDK. (verification: packaged artifact)
 
 ## Risks
 
