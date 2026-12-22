@@ -65,6 +65,8 @@ describe('RouteErrorFallback', () => {
   // B6: wired as defaultErrorComponent for every tab router, so it must not
   // statically reach the heavy error bucket.
   it('does not statically reach zod/ai/axios through its import graph', async () => {
+    // Earlier renders preload the detail service; let that lazy import settle so it is not counted here.
+    await import('@renderer/services/AppErrorDetailService')
     vi.resetModules()
     const loaded = vi.fn()
     const heavyDeps = ['zod', 'ai', 'axios']
