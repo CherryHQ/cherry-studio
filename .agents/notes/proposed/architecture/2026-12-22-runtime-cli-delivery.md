@@ -14,6 +14,8 @@ Ship the patched Claude SDK JavaScript with the adapter and preserve the upstrea
 
 Offer a separate MIT package for installed Pi CLIs. Speak Pi JSONL directly, correlate responses and distinguish prompt acceptance from settlement. Use a Pi extension for HTTP MCP tools, including server-specific headers. Keep configuration session-local and surface discovery failures. Preserve the existing ACP adapter for compatibility. Adoption by external hosts and switching existing desktop sessions are separate migrations.
 
+A process-level client exposes all 33 Pi 1.7.0 commands. Session navigation belongs to that client so switching sessions never changes the identity of a live thread handle. Bash execution, Bash cancellation and HTML export require explicit host calls. Text and image prompts do not select those operations.
+
 ## Alternatives considered
 
 Removing all optional dependencies affects unrelated native packages. An SDK peer alone transfers the installation problem to consumers. Upgrading pi-acp to 0.0.36 still leaves MCP disconnected. Replacing Pi with an embedded agent would lose the host's CLI installation.
@@ -24,6 +26,7 @@ Removing all optional dependencies affects unrelated native packages. An SDK pee
 - AC2 — A host starts Pi directly in RPC mode without pi-acp. Prompt acceptance, streamed events, cancellation, errors and process exit have distinct observable outcomes. (verification: unit)
 - AC3 — A Pi session discovers and calls an HTTP MCP tool with configured headers. An unavailable server reports failure and session cleanup closes resources. (verification: unit)
 - AC4 — A clean installation of the MIT Pi tarball resolves its runtime and extension without pi-acp or a workspace. Existing ACP consumers still build. (verification: packaged artifact)
+- AC5 — The client covers all 33 native RPC commands, including images, steering, history, models, compaction and explicit shell and export calls. Command coverage follows the upstream union and native tests exercise the wire protocol. (verification: unit)
 
 ## Risks
 
