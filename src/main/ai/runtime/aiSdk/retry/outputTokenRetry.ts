@@ -36,7 +36,12 @@ function parseJson(value: string): unknown {
   }
 }
 
-function lowerBudget(errorBody: string, current: number, fallbackMessage: string): number | undefined {
+function lowerBudget(
+  errorBody: string,
+  current: number,
+  fallbackMessage: string,
+  allowU32Repair = true
+): number | undefined {
   const json = parseJson(errorBody)
   const error = isPlainObject(json) ? (json.error ?? json) : (json ?? errorBody)
   const messages = isPlainObject(error) ? [error.message, error.param, fallbackMessage] : [error, fallbackMessage]
@@ -61,7 +66,7 @@ function lowerBudget(errorBody: string, current: number, fallbackMessage: string
     // it and fall through to the wire-maximum repair below.
     if (U32_DESERIALIZATION.test(detail) || U32_DESERIALIZATION.test(message)) u32Overflow = true
   }
-  if (u32Overflow) {
+  if (u32Overflow && allowU32Repair) {
     // First repair step lands on the largest value the wire format accepts;
     // a provider/model ceiling (e.g. DeepSeek's `[1, 393216]`) surfaces on the
     // next attempt through the ceiling patterns above.
@@ -109,13 +114,15 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
     // DeepSeek's u32 repair is endpoint-scoped (official chat completions only):
     // a relay sharing the `deepseek-flash` model id must retain the provider's
     // original 422 instead of entering the generic wire-maximum loop (#26443).
+    // That exclusion covers only the generic u32 step inside lowerBudget —
+    // numeric-ceiling replies (e.g. HTTP 400 `cannot be greater than
+    // max_model_len=max_total_tokens=300000`, #20240) still repair through the
+    // ceiling patterns on compatible endpoints.
     const isDeepSeekMaxTokensRepair = body.max_tokens === budget && body.model === 'deepseek-flash'
     const providerCeiling = isDeepSeekMaxTokensRepair
       ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, errorBody)
       : undefined
-    const next = isDeepSeekMaxTokensRepair
-      ? providerCeiling
-      : (providerCeiling ?? lowerBudget(errorBody, wireBudget, error.message))
+    const next = providerCeiling ?? lowerBudget(errorBody, wireBudget, error.message, !isDeepSeekMaxTokensRepair)
     if (next === undefined || next <= thinkingBudget) return
     return {
       model: current.model,
