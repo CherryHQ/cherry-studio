@@ -53,6 +53,7 @@ function task(status: ScheduledTaskListItem['status'], index = 0): ScheduledTask
     workspace: { type: 'system' },
     reuseSession: false,
     reuseSessionId: null,
+    reuseRevision: 0,
     enabled: status === 'active',
     status,
     createdAt: '2026-01-01T00:00:00Z',
