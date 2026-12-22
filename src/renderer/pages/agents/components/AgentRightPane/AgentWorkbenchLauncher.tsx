@@ -191,9 +191,15 @@ export function AgentWorkbenchLauncher({
     if (!active || focusSeq === 0 || focusSeq === lastHandledFocusSeqRef.current) return
     const node = launcherRef.current
     if (!node) return
-    lastHandledFocusSeqRef.current = focusSeq
-    if (hasVisibleBlockingOverlay() || node.contains(document.activeElement)) return
-    node.focus({ preventScroll: true })
+    const focusLauncher = () => {
+      lastHandledFocusSeqRef.current = focusSeq
+      if (hasVisibleBlockingOverlay() || node.contains(document.activeElement)) return
+      node.focus({ preventScroll: true })
+    }
+    // The persistent pane can still be inert until its host commits the open state.
+    if (!node.closest('[inert]')) return focusLauncher()
+    const frame = requestAnimationFrame(focusLauncher)
+    return () => cancelAnimationFrame(frame)
   }, [active, focusSeq])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
