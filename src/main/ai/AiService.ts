@@ -1959,7 +1959,12 @@ export class AiService extends BaseService {
       })
       models = mergeProviderModelsWithRegistry(remote.models, registryModels, remote.excludedModelIds)
     }
-    return remote.skippedModels ? { models, skippedModels: remote.skippedModels } : { models }
+    // Catalog supplementation must not hide the provider's skipped-model notice or partial flag.
+    return {
+      models,
+      ...(remote.skippedModels ? { skippedModels: remote.skippedModels } : {}),
+      ...(remote.isPartial ? { isPartial: true } : {})
+    }
   }
 
   /** Captures one model configuration for related probes without re-reading changing settings. */

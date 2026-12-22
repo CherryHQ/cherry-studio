@@ -71,6 +71,7 @@ import {
   AnthropicModelsResponseSchema,
   CodexModelsResponseSchema,
   CommandCodeModelsResponseSchema,
+  UncensoredLabsModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
   LMStudioModelsResponseSchema,
@@ -123,8 +124,15 @@ type ModelFetcher = {
   ) => Promise<ProviderModelListing>
 }
 
-function listing(models: Partial<Model>[], excluded?: ReadonlySet<string>): ProviderModelListing {
-  return excluded?.size ? { models, excludedModelIds: [...excluded] } : { models }
+function listing(
+  models: Partial<Model>[],
+  options?: { excluded?: ReadonlySet<string>; isPartial?: boolean }
+): ProviderModelListing {
+  return {
+    models,
+    ...(options?.excluded?.size ? { excludedModelIds: [...options.excluded] } : {}),
+    ...(options?.isPartial ? { isPartial: true } : {})
+  }
 }
 
 function getErrorType(error: unknown) {
@@ -154,11 +162,12 @@ function recoverOptionalModelListFailure<T>(error: unknown, context: Record<stri
 function warnSkippedOpenAIModelEntries(
   providerId: string,
   ...responses: Array<{ data: unknown[]; skippedModelCount?: number }>
-): void {
+): number {
   const skippedModelCount = responses.reduce((total, response) => total + (response.skippedModelCount ?? 0), 0)
   if (skippedModelCount > 0) {
     logger.warn('Skipped malformed OpenAI-compatible model entries', { providerId, skippedModelCount })
   }
+  return skippedModelCount
 }
 
 // ── API Layer ──
@@ -792,7 +801,7 @@ const openRouterFetcher: ModelFetcher = {
         })
       )
     ])
-    warnSkippedOpenAIModelEntries(
+    const skippedModelCount = warnSkippedOpenAIModelEntries(
       provider.id,
       modelsResponse,
       embedModelsResponse,
@@ -827,7 +836,7 @@ const openRouterFetcher: ModelFetcher = {
         }
         return model
       }),
-      excluded
+      { excluded, isPartial: skippedModelCount > 0 }
     )
   }
 }
@@ -867,7 +876,7 @@ const ppioFetcher: ModelFetcher = {
         })
       )
     ])
-    warnSkippedOpenAIModelEntries(provider.id, chat, embed, reranker)
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, chat, embed, reranker)
     const modelsById = new Map<string, Partial<Model>>()
     const mergeModel = (model: OpenAIModelResponseItem, capability?: (typeof MODEL_CAPABILITY.RERANK)[]) => {
       const id = model.id?.trim()
@@ -888,7 +897,7 @@ const ppioFetcher: ModelFetcher = {
     for (const model of embed.data) mergeModel(model)
     for (const model of reranker.data) mergeModel(model, [MODEL_CAPABILITY.RERANK])
 
-    return listing(Array.from(modelsById.values()))
+    return listing(Array.from(modelsById.values()), { isPartial: skippedModelCount > 0 })
   }
 }
 
@@ -986,12 +995,13 @@ const jinaFetcher: ModelFetcher = {
       responseSchema: OpenAIModelsResponseSchema,
       abortSignal: signal
     })
-    warnSkippedOpenAIModelEntries(provider.id, response)
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id).map((m) => {
         const apiModelId = m.id.replace(/^jina-ai\//, '')
         return toModel(apiModelId, provider, { name: m.name || apiModelId, ownedBy: m.owned_by })
-      })
+      }),
+      { isPartial: skippedModelCount > 0 }
     )
   }
 }
@@ -1012,14 +1022,15 @@ const huggingFaceFetcher: ModelFetcher = {
       responseSchema: OpenAIModelsResponseSchema,
       abortSignal: signal
     })
-    warnSkippedOpenAIModelEntries(provider.id, response)
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id).map((m) =>
         toModel(m.id, provider, {
           ownedBy: m.owned_by,
           endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
         })
-      )
+      ),
+      { isPartial: skippedModelCount > 0 }
     )
   }
 }
@@ -1034,11 +1045,12 @@ const openAIFetcher: ModelFetcher = {
       responseSchema: OpenAIModelsResponseSchema,
       abortSignal: signal
     })
-    warnSkippedOpenAIModelEntries(provider.id, response)
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id)
         .filter((m) => isSupportedOpenAIModel(m.id))
-        .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by }))
+        .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by })),
+      { isPartial: skippedModelCount > 0 }
     )
   }
 }
@@ -1089,7 +1101,7 @@ async function listOpenAICompatibleModels(
     responseSchema: OpenAIModelsResponseSchema,
     abortSignal: signal
   })
-  warnSkippedOpenAIModelEntries(provider.id, response)
+  const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
   const { supported, excluded } = partitionOpenAIModels(
     provider,
     dedup(response.data, (m) => m.id)
@@ -1101,7 +1113,7 @@ async function listOpenAICompatibleModels(
         ownedBy: m.owned_by
       })
     ),
-    excluded
+    { excluded, isPartial: skippedModelCount > 0 }
   )
 }
 
@@ -1194,6 +1206,170 @@ const commandCodeFetcher: ModelFetcher = {
   }
 }
 
+const UNCENSORED_LABS_SUPPORTED_ENDPOINTS: readonly EndpointType[] = [
+  ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+  ENDPOINT_TYPE.OPENAI_RESPONSES,
+  ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+]
+
+const UNCENSORED_LABS_ENDPOINT_SUFFIX_RE = /\/(?:chat\/completions|responses|messages)$/i
+
+function isPositiveSafeInteger(value: number | undefined): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function stripUncensoredLabsEndpointSuffix(rawBaseUrl: string): string {
+  try {
+    const url = new URL(rawBaseUrl)
+    url.pathname = url.pathname.replace(/\/+$/, '').replace(UNCENSORED_LABS_ENDPOINT_SUFFIX_RE, '')
+    return url.toString().replace(/\/+$/, '')
+  } catch {
+    return rawBaseUrl.replace(/\/+$/, '').replace(UNCENSORED_LABS_ENDPOINT_SUFFIX_RE, '').replace(/\/+$/, '')
+  }
+}
+
+function normalizeUncensoredLabsBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return ''
+
+  const hasTrailingSharp = trimmed.endsWith('#')
+  const withoutSharp = (hasTrailingSharp ? trimmed.slice(0, -1) : trimmed).replace(/\/+$/, '')
+  if (!withoutSharp) return ''
+
+  const catalogRoot = stripUncensoredLabsEndpointSuffix(withoutSharp)
+  if (!catalogRoot) return ''
+
+  return formatApiHost(catalogRoot, !hasTrailingSharp)
+}
+
+function resolveUncensoredLabsTarget(provider: Provider): {
+  modelsUrl: string
+  usesRegistryHost: boolean
+  effectiveBaseUrl: string
+} {
+  const effectiveBaseUrl = normalizeUncensoredLabsBaseUrl(getBaseUrl(provider))
+  const presetEndpointConfigs = providerRegistryService.getProviderPreset(
+    provider.id,
+    ['endpointConfigs'],
+    provider.presetProviderId
+  ).endpointConfigs
+  const registryBaseUrl =
+    (provider.defaultChatEndpoint ? presetEndpointConfigs?.[provider.defaultChatEndpoint]?.baseUrl : undefined) ??
+    presetEndpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl
+  const usesRegistryHost = Boolean(
+    registryBaseUrl && effectiveBaseUrl && effectiveBaseUrl === normalizeUncensoredLabsBaseUrl(registryBaseUrl)
+  )
+
+  if (usesRegistryHost) {
+    const registryModelsUrl = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default
+    if (registryModelsUrl) {
+      return { modelsUrl: registryModelsUrl, usesRegistryHost, effectiveBaseUrl }
+    }
+  }
+
+  return { modelsUrl: `${effectiveBaseUrl}/models`, usesRegistryHost, effectiveBaseUrl }
+}
+
+function resolveUncensoredLabsEndpointTypes(
+  provider: Provider,
+  usesRegistryHost: boolean,
+  effectiveBaseUrl: string
+): EndpointType[] | undefined {
+  const supported = UNCENSORED_LABS_SUPPORTED_ENDPOINTS.filter((ep) => {
+    const epBaseUrl = provider.endpointConfigs?.[ep]?.baseUrl?.trim()
+    if (epBaseUrl) {
+      return normalizeUncensoredLabsBaseUrl(epBaseUrl) === effectiveBaseUrl
+    }
+    return usesRegistryHost
+  })
+
+  const defaultEndpoint = provider.defaultChatEndpoint
+  const defaultEndpointBaseUrl = defaultEndpoint
+    ? provider.endpointConfigs?.[defaultEndpoint]?.baseUrl?.trim()
+    : undefined
+  const hasConfiguredDefault =
+    defaultEndpoint != null &&
+    (supported.includes(defaultEndpoint) ||
+      Boolean(defaultEndpointBaseUrl && normalizeUncensoredLabsBaseUrl(defaultEndpointBaseUrl) === effectiveBaseUrl))
+
+  const ordered = [...new Set([...(hasConfiguredDefault ? [defaultEndpoint] : []), ...supported])]
+  return ordered.length > 0 ? ordered : undefined
+}
+
+function mapUncensoredLabsOfferMetadata(
+  model: z.output<typeof UncensoredLabsModelsResponseSchema>['data'][number]
+): Partial<Model> {
+  const declaredCapabilities = model.capabilities
+  const declaredEfforts = model.reasoning_efforts
+  const capabilities: Model['capabilities'] = []
+
+  if (declaredCapabilities?.includes('tools')) {
+    capabilities.push(MODEL_CAPABILITY.FUNCTION_CALL)
+  }
+  if (declaredCapabilities?.includes('images')) {
+    capabilities.push(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+  }
+  if (declaredEfforts && declaredEfforts.length > 0) {
+    capabilities.push(MODEL_CAPABILITY.REASONING)
+  }
+
+  const hasText = declaredCapabilities?.includes('text') ?? false
+  const hasImages = declaredCapabilities?.includes('images') ?? false
+  const inputModalities: Model['inputModalities'] =
+    hasText || hasImages ? [MODALITY.TEXT, ...(hasImages ? [MODALITY.IMAGE] : [])] : undefined
+  const outputModalities: Model['outputModalities'] = hasText ? [MODALITY.TEXT] : undefined
+  const supportsStreaming =
+    declaredCapabilities && declaredCapabilities.length > 0 ? declaredCapabilities.includes('streaming') : undefined
+  const reasoning: Model['reasoning'] =
+    declaredEfforts && declaredEfforts.length > 0
+      ? {
+          controls: [{ kind: 'effort', values: declaredEfforts }],
+          selectableEfforts: declaredEfforts
+        }
+      : undefined
+
+  return {
+    ...(capabilities.length > 0 ? { capabilities } : {}),
+    ...(inputModalities ? { inputModalities } : {}),
+    ...(outputModalities ? { outputModalities } : {}),
+    ...(supportsStreaming !== undefined ? { supportsStreaming } : {}),
+    ...(reasoning ? { reasoning } : {}),
+    ...(model.pricing ? { pricing: model.pricing } : {})
+  }
+}
+
+const uncensoredLabsFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.uncensoredlabs),
+  fetch: async (provider, signal) => {
+    const { modelsUrl, usesRegistryHost, effectiveBaseUrl } = resolveUncensoredLabsTarget(provider)
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: UncensoredLabsModelsResponseSchema,
+      abortSignal: signal
+    })
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
+    const endpointTypes = resolveUncensoredLabsEndpointTypes(provider, usesRegistryHost, effectiveBaseUrl)
+    return listing(
+      dedup(
+        response.data.filter((m) => !m.status || m.status === 'available'),
+        (m) => m.id
+      ).map((m) =>
+        toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by,
+          ...(m.description ? { description: m.description } : {}),
+          ...(isPositiveSafeInteger(m.context_length) ? { contextWindow: m.context_length } : {}),
+          ...(isPositiveSafeInteger(m.max_output_tokens) ? { maxOutputTokens: m.max_output_tokens } : {}),
+          ...mapUncensoredLabsOfferMetadata(m),
+          ...(endpointTypes ? { endpointTypes } : {})
+        })
+      ),
+      { isPartial: skippedModelCount > 0 }
+    )
+  }
+}
+
 const poeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.poe),
   fetch: async (provider, signal) => {
@@ -1203,7 +1379,7 @@ const poeFetcher: ModelFetcher = {
       responseSchema: PoeModelsResponseSchema,
       abortSignal: signal
     })
-    warnSkippedOpenAIModelEntries(provider.id, response)
+    const skippedModelCount = warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id).map((m) => {
         const { registryOverride } = providerRegistryService.resolveModel(provider, m.id)
@@ -1212,7 +1388,8 @@ const poeFetcher: ModelFetcher = {
           ownedBy: m.owned_by,
           endpointTypes: resolvePoeEndpointTypes(m.supported_endpoints, registryOverride?.endpointTypes)
         })
-      })
+      }),
+      { isPartial: skippedModelCount > 0 }
     )
   }
 }
@@ -1409,6 +1586,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  uncensoredLabsFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 

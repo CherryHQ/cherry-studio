@@ -21,7 +21,11 @@ import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
-import { AIHubMixModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
+import {
+  AIHubMixModelsResponseSchema,
+  OpenAIModelsResponseSchema,
+  UncensoredLabsModelsResponseSchema
+} from '../listModelsSchemas'
 
 // The fetchers resolve the rotated API key (and, for Vertex, the iam-gcp auth
 // config + signed auth headers) off main-process singletons, then perform the
@@ -59,11 +63,7 @@ vi.mock('@main/data/services/ProviderRegistryService', async (importOriginal) =>
     providerRegistryService: {
       resolveModel: actual.providerRegistryService.resolveModel.bind(actual.providerRegistryService),
       isRegistryProvider: isRegistryProviderMock,
-      getProviderPreset: () => ({
-        endpointConfigs: {
-          'openai-chat-completions': { baseUrl: 'https://router.huggingface.co/v1' }
-        }
-      })
+      getProviderPreset: actual.providerRegistryService.getProviderPreset.bind(actual.providerRegistryService)
     }
   }
 })
@@ -246,9 +246,10 @@ describe('listModels — malformed OpenAI-compatible rows', () => {
       let responseIndex = 0
       aiSdkGetFromApiMock.mockImplementation(() => Promise.resolve({ value: responses[responseIndex++] }))
 
-      const { models } = await listModels(provider)
+      const result = await listModels(provider)
 
-      expect(models.map((model) => model.apiModelId)).toEqual(expectedModelIds)
+      expect(result.models.map((model) => model.apiModelId)).toEqual(expectedModelIds)
+      expect(result.isPartial).toBe(true)
       expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(responses.length)
       expect(
         mockMainLoggerService.warn.mock.calls.filter(
@@ -2377,6 +2378,682 @@ describe('listModels — Poe declared chat endpoints', () => {
     aiSdkGetFromApiMock.mockRejectedValue(new Error('listing failed'))
     expect(await listModels(provider)).toEqual({ models: [] })
     await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toThrow('listing failed')
+  })
+})
+
+describe('listModels — UncensoredLabs catalog limits and endpoints', () => {
+  const provider = makeProvider({
+    id: 'uncensoredlabs',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://uncensoredlabs.dev/v1',
+        modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+      },
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+    }
+  })
+
+  it('preserves contextWindow, maxOutputTokens, display name, and all three chat endpoints', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'deepseek-v4.1-flash-1214-abliterated',
+            name: 'DeepSeek V4.1 Flash 1214 Abliterated',
+            owned_by: 'DeepSeek',
+            description: 'Abliterated model weights.',
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            status: 'available'
+          },
+          {
+            id: 'offline-model',
+            name: 'Offline Model',
+            status: 'unavailable'
+          }
+        ]
+      }
+    })
+    const result = await listModels(provider, undefined, { throwOnError: true })
+    const { models } = result
+    expect(result.isPartial).toBeUndefined()
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
+    expect(aiSdkGetFromApiMock.mock.calls[0][0].url).toBe('https://uncensoredlabs.dev/v1/models')
+    expect(models).toHaveLength(1)
+    expect(models[0]).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash-1214-abliterated',
+      name: 'DeepSeek V4.1 Flash 1214 Abliterated',
+      ownedBy: 'DeepSeek',
+      description: 'Abliterated model weights.',
+      contextWindow: 1048576,
+      maxOutputTokens: 131072
+    })
+    expect(models[0].endpointTypes).toEqual([
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      ENDPOINT_TYPE.OPENAI_RESPONSES,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    ])
+  })
+
+  it('filters out secondary endpoints pointed at a different host even when discovery uses the official UncensoredLabs host', async () => {
+    const mixedHostProvider = makeProvider({
+      id: 'uncensoredlabs',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://uncensoredlabs.dev/v1',
+          modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+        },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://relay.example.com/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'qwen4-35b-a3b-abliterated',
+            name: 'Qwen4 35B A3B Abliterated',
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            status: 'available'
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(mixedHostProvider, undefined, { throwOnError: true })
+
+    expect(models).toHaveLength(1)
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES])
+    const discovered = makeModel({ ...models[0] })
+    // Even if a caller (such as Pi gateway binding) prefers Anthropic Messages when both Chat
+    // Completions and Messages are advertised, excluding the relay-bound Messages endpoint keeps
+    // routing on the discovery host.
+    const piPreferredEndpoint =
+      discovered.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
+      discovered.endpointTypes.includes(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+        ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        : undefined
+    expect(piPreferredEndpoint).toBeUndefined()
+    expect(resolveEffectiveEndpoint(mixedHostProvider, discovered, piPreferredEndpoint)).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://uncensoredlabs.dev/v1'
+    })
+  })
+
+  it('drops unsafe integer token limits while keeping the row and valid siblings intact', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        object: 'list',
+        data: [
+          {
+            id: 'mistral-5-nano-abliterated',
+            name: 'Mistral 5 Nano Abliterated',
+            context_length: 1048576,
+            max_output_tokens: 9007199254740992,
+            status: 'available'
+          },
+          {
+            id: 'qwen4-35b-a3b-abliterated',
+            name: 'Qwen4 35B A3B Abliterated',
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            status: 'available'
+          }
+        ]
+      })
+    )
+    aiSdkGetFromApiMock.mockImplementationOnce((options) => actual.getFromApi({ ...options, fetch: fetchMock }))
+
+    const result = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(result.isPartial).toBeUndefined()
+    expect(result.models).toHaveLength(2)
+    expect(result.models[0]).toMatchObject({
+      apiModelId: 'mistral-5-nano-abliterated',
+      contextWindow: 1048576
+    })
+    expect(result.models[0].maxOutputTokens).toBeUndefined()
+    expect(result.models[1]).toMatchObject({
+      apiModelId: 'qwen4-35b-a3b-abliterated',
+      contextWindow: 1048576,
+      maxOutputTokens: 131072
+    })
+  })
+
+  it.each([
+    {
+      label: 'edited Chat Completions host on the preset',
+      providerOverrides: {
+        id: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com/v1',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/v1/models'
+    },
+    {
+      label: 'edited Chat Completions host with /v1/chat/completions# suffix',
+      providerOverrides: {
+        id: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com/v1/chat/completions#',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/v1/models'
+    },
+    {
+      label: 'edited Chat Completions host with /v1/chat/completions suffix without hash',
+      providerOverrides: {
+        id: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com/v1/chat/completions',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/v1/models'
+    },
+    {
+      label: 'edited Chat Completions host with /chat/completions# suffix without /v1',
+      providerOverrides: {
+        id: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com/chat/completions#',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/models'
+    },
+    {
+      label: 'relay host with custom prefix and /v1',
+      providerOverrides: {
+        id: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com/custom-prefix/v1',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/custom-prefix/v1/models'
+    },
+    {
+      label: 'relay host with custom prefix and /v1/chat/completions# suffix',
+      providerOverrides: {
+        id: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com/custom-prefix/v1/chat/completions#',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/custom-prefix/v1/models'
+    },
+    {
+      label: 'cloned preset pointed at a custom relay without /v1 suffix',
+      providerOverrides: {
+        id: 'uncensoredlabs-relay-copy',
+        presetProviderId: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com/proxy#',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/proxy/models'
+    },
+    {
+      label: 'custom path ending in -responses# is not stripped as an endpoint suffix',
+      providerOverrides: {
+        id: 'uncensoredlabs-relay-copy',
+        presetProviderId: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.com/my-responses#',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/my-responses/models'
+    },
+    {
+      label: 'edited Responses default host on the preset',
+      providerOverrides: {
+        id: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://uncensoredlabs.dev/v1',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://responses-relay.example.com/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+        }
+      },
+      expectedUrl: 'https://responses-relay.example.com/v1/models'
+    },
+    {
+      label: 'edited Responses default host with /v1/responses# suffix',
+      providerOverrides: {
+        id: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://uncensoredlabs.dev/v1',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://relay.example.com/v1/responses#' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/v1/models'
+    },
+    {
+      label: 'edited Anthropic Messages default host with /v1/messages# suffix',
+      providerOverrides: {
+        id: 'uncensoredlabs',
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://uncensoredlabs.dev/v1',
+            modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+          },
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://relay.example.com/v1/messages#' }
+        }
+      },
+      expectedUrl: 'https://relay.example.com/v1/models'
+    }
+  ])(
+    'sends credentials and extra headers only to the configured relay ($label)',
+    async ({ providerOverrides, expectedUrl }) => {
+      const dummyKey = 'sk-relay-dummy-key'
+      getRotatedApiKeyMock.mockReturnValue(dummyKey)
+      aiSdkGetFromApiMock.mockResolvedValueOnce({
+        value: {
+          data: [{ id: 'relay-model', name: 'Relay Model', context_length: 65536, max_output_tokens: 8192 }]
+        }
+      })
+
+      const relayProvider = makeProvider({
+        ...providerOverrides,
+        settings: { extraHeaders: { 'X-Relay-Header': 'relay-only-secret' } }
+      })
+
+      const { models } = await listModels(relayProvider, undefined, { throwOnError: true })
+
+      expect(models).toHaveLength(1)
+      expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
+      const request = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string; headers?: Record<string, string> }
+      expect(request.url).toBe(expectedUrl)
+      expect(request.url).not.toContain('uncensoredlabs.dev')
+      const headers = new Headers(request.headers)
+      expect(headers.get('authorization')).toBe(`Bearer ${dummyKey}`)
+      expect(headers.get('x-api-key')).toBe(dummyKey)
+      expect(headers.get('x-relay-header')).toBe('relay-only-secret')
+
+      // Secondary endpoints still pointing at uncensoredlabs.dev must not be advertised on relay-discovered models.
+      const discovered = makeModel({ ...models[0] })
+      for (const preferred of [undefined, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_RESPONSES]) {
+        expect(resolveEffectiveEndpoint(relayProvider, discovered, preferred).baseUrl).not.toContain(
+          'uncensoredlabs.dev'
+        )
+      }
+    }
+  )
+
+  it.each([
+    {
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      expectedOrder: [
+        ENDPOINT_TYPE.OPENAI_RESPONSES,
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      ]
+    },
+    {
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      expectedOrder: [
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        ENDPOINT_TYPE.OPENAI_RESPONSES
+      ]
+    }
+  ])(
+    'puts provider defaultChatEndpoint ($defaultChatEndpoint) first while retaining the other supported protocols',
+    async ({ defaultChatEndpoint, expectedOrder }) => {
+      const configuredProvider = makeProvider({
+        ...provider,
+        defaultChatEndpoint
+      })
+      aiSdkGetFromApiMock.mockResolvedValueOnce({
+        value: {
+          data: [{ id: 'minimax-m3.1-flash', name: 'MiniMax M3.1 Flash', context_length: 1048576 }]
+        }
+      })
+
+      const { models } = await listModels(configuredProvider, undefined, { throwOnError: true })
+
+      expect(models).toHaveLength(1)
+      expect(models[0].endpointTypes).toEqual(expectedOrder)
+      const discoveredModel = makeModel({ ...models[0] })
+      expect(resolveEffectiveEndpoint(configuredProvider, discoveredModel)).toMatchObject({
+        endpointType: defaultChatEndpoint,
+        baseUrl: 'https://uncensoredlabs.dev/v1'
+      })
+      for (const retained of expectedOrder.slice(1)) {
+        expect(resolveEffectiveEndpoint(configuredProvider, discoveredModel, retained)).toMatchObject({
+          endpointType: retained,
+          baseUrl: 'https://uncensoredlabs.dev/v1'
+        })
+      }
+    }
+  )
+
+  it('requests /v1/models at the HTTP layer when saved host carries /v1/chat/completions#', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        object: 'list',
+        data: [
+          {
+            id: 'deepseek-v4.1-flash-1017-abliterated',
+            name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            status: 'available'
+          }
+        ]
+      })
+    )
+    aiSdkGetFromApiMock.mockImplementationOnce((options) => actual.getFromApi({ ...options, fetch: fetchMock }))
+
+    const relayProvider = makeProvider({
+      id: 'uncensoredlabs',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://relay.example.com/v1/chat/completions#',
+          modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+        },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://relay.example.com/v1/responses#' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://uncensoredlabs.dev/v1' }
+      }
+    })
+
+    const result = await listModels(relayProvider, undefined, { throwOnError: true })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://relay.example.com/v1/models')
+    expect(result.isPartial).toBeUndefined()
+    expect(result.models).toHaveLength(1)
+    expect(result.models[0]).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+      contextWindow: 1048576,
+      maxOutputTokens: 131072,
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES]
+    })
+  })
+
+  it('preserves models with malformed optional metadata and marks listings partial when unparseable rows are skipped', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        object: 'list',
+        data: [
+          {
+            id: 'deepseek-v4.1-flash-1017-abliterated',
+            name: null,
+            owned_by: null,
+            description: null,
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            status: null
+          },
+          {
+            id: 'minimax-m3.1-flash',
+            name: 'MiniMax M3.1 Flash',
+            owned_by: 'MiniMax',
+            description: { unexpected: 'object' },
+            context_length: '1048576',
+            max_output_tokens: 512000,
+            status: 'available'
+          },
+          {
+            id: 'nullable-limits-model',
+            name: '   ',
+            owned_by: 42,
+            description: null,
+            context_length: null,
+            max_output_tokens: null
+          },
+          { id: 'bad-status-type', status: 123 },
+          { name: 'missing-id' },
+          { id: '   ' },
+          null
+        ]
+      })
+    )
+    aiSdkGetFromApiMock.mockImplementationOnce((options) => actual.getFromApi({ ...options, fetch: fetchMock }))
+
+    const result = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(result.isPartial).toBe(true)
+    expect(result.models.map((m) => m.apiModelId)).toEqual([
+      'deepseek-v4.1-flash-1017-abliterated',
+      'minimax-m3.1-flash',
+      'nullable-limits-model'
+    ])
+    expect(result.models[0]).toMatchObject({
+      name: 'deepseek-v4.1-flash-1017-abliterated',
+      contextWindow: 1048576,
+      maxOutputTokens: 131072
+    })
+    expect(result.models[1]).toMatchObject({
+      apiModelId: 'minimax-m3.1-flash',
+      name: 'MiniMax M3.1 Flash',
+      ownedBy: 'MiniMax',
+      maxOutputTokens: 512000
+    })
+    expect(result.models[1].contextWindow).toBeUndefined()
+    expect(result.models[1].description).toBeUndefined()
+    expect(result.models[2]).toMatchObject({
+      apiModelId: 'nullable-limits-model',
+      name: 'nullable-limits-model'
+    })
+    expect(result.models[2].ownedBy).toBeUndefined()
+    expect(result.models[2].contextWindow).toBeUndefined()
+    expect(result.models[2].maxOutputTokens).toBeUndefined()
+    expect(
+      mockMainLoggerService.warn.mock.calls.filter(
+        ([message]) => message === 'Skipped malformed OpenAI-compatible model entries'
+      )
+    ).toEqual([
+      ['Skipped malformed OpenAI-compatible model entries', { providerId: 'uncensoredlabs', skippedModelCount: 4 }]
+    ])
+
+    // When all rows have valid ids/status (even with malformed optional metadata), nothing is dropped.
+    const parsedComplete = UncensoredLabsModelsResponseSchema.parse({
+      object: 'list',
+      data: [
+        { id: 'minimax-m3.1-flash', context_length: 'bad', max_output_tokens: 512000 },
+        { id: 'deepseek-v4.1-flash-1017-abliterated', context_length: 1048576 }
+      ]
+    })
+    expect(parsedComplete.skippedModelCount).toBe(0)
+    expect(parsedComplete.data).toHaveLength(2)
+    expect(parsedComplete.data[0]).toMatchObject({
+      id: 'minimax-m3.1-flash',
+      context_length: undefined,
+      max_output_tokens: 512000
+    })
+  })
+
+  it('maps live pricing, capabilities, modalities, and reasoning_efforts from /v1/models and tolerates malformed optional offer fields', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        object: 'list',
+        data: [
+          {
+            id: 'deepseek-v4.1-flash-1214-abliterated',
+            name: 'DeepSeek V4.1 Flash 1214 Abliterated',
+            owned_by: 'DeepSeek',
+            description: 'Abliterated model weights.',
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            pricing: {
+              input_nano_per_million: '120000000',
+              cached_nano_per_million: '19000000',
+              output_nano_per_million: '450000000'
+            },
+            capabilities: ['text', 'streaming', 'tools', 'images'],
+            reasoning_efforts: ['none', 'low', 'high', 'max'],
+            status: 'available'
+          },
+          {
+            id: 'glm-5.3-abliterated',
+            name: 'GLM-5.3 Abliterated',
+            owned_by: 'Zhipu AI',
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            pricing: {
+              input_nano_per_million: '1000000000',
+              cached_nano_per_million: '150000000',
+              output_nano_per_million: '2000000000'
+            },
+            capabilities: ['text', 'streaming', 'tools'],
+            reasoning_efforts: ['low', 'high', 'max'],
+            status: 'available'
+          },
+          {
+            id: 'custom-non-reasoning-free',
+            name: 'Custom Non-Reasoning Free',
+            pricing: {
+              input_nano_per_million: '0',
+              output_nano_per_million: '0'
+            },
+            capabilities: ['text'],
+            reasoning_efforts: [],
+            status: 'available'
+          },
+          {
+            id: 'tolerant-malformed-offer',
+            name: 'Tolerant Malformed Offer',
+            pricing: {
+              input_nano_per_million: '-50',
+              output_nano_per_million: 'not-a-number'
+            },
+            capabilities: 'invalid-not-an-array',
+            reasoning_efforts: ['low', 'future-tier', 123, 'high'],
+            status: 'available'
+          }
+        ]
+      })
+    )
+    aiSdkGetFromApiMock.mockImplementationOnce((options) => actual.getFromApi({ ...options, fetch: fetchMock }))
+
+    const result = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(result.isPartial).toBeUndefined()
+    expect(result.models).toHaveLength(4)
+
+    expect(result.models[0]).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash-1214-abliterated',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+      inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+      outputModalities: [MODALITY.TEXT],
+      supportsStreaming: true,
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'high', 'max'] }],
+        selectableEfforts: ['none', 'low', 'high', 'max']
+      },
+      pricing: {
+        input: { perMillionTokens: 0.12, currency: 'USD' },
+        output: { perMillionTokens: 0.45, currency: 'USD' },
+        cacheRead: { perMillionTokens: 0.019, currency: 'USD' },
+        cacheWrite: { perMillionTokens: null, currency: 'USD' }
+      }
+    })
+
+    expect(result.models[1]).toMatchObject({
+      apiModelId: 'glm-5.3-abliterated',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING],
+      inputModalities: [MODALITY.TEXT],
+      outputModalities: [MODALITY.TEXT],
+      supportsStreaming: true,
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high', 'max'] }],
+        selectableEfforts: ['low', 'high', 'max']
+      },
+      pricing: {
+        input: { perMillionTokens: 1, currency: 'USD' },
+        output: { perMillionTokens: 2, currency: 'USD' },
+        cacheRead: { perMillionTokens: 0.15, currency: 'USD' },
+        cacheWrite: { perMillionTokens: null, currency: 'USD' }
+      }
+    })
+
+    expect(result.models[2]).toMatchObject({
+      apiModelId: 'custom-non-reasoning-free',
+      capabilities: [],
+      inputModalities: [MODALITY.TEXT],
+      outputModalities: [MODALITY.TEXT],
+      supportsStreaming: false,
+      pricing: {
+        input: { perMillionTokens: 0, currency: 'USD' },
+        output: { perMillionTokens: 0, currency: 'USD' },
+        cacheWrite: { perMillionTokens: null, currency: 'USD' }
+      }
+    })
+    expect(result.models[2].reasoning).toBeUndefined()
+
+    expect(result.models[3]).toMatchObject({
+      apiModelId: 'tolerant-malformed-offer',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high'] }],
+        selectableEfforts: ['low', 'high']
+      }
+    })
+    expect(result.models[3].pricing).toBeUndefined()
+    expect(result.models[3].inputModalities).toBeUndefined()
   })
 })
 

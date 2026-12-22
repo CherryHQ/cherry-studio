@@ -171,6 +171,7 @@ import { TngIcon } from './tng'
 import { TogetherIcon } from './together'
 import { TokendanceIcon } from './tokendance'
 import { TwitterIcon } from './twitter'
+import { UncensoredlabsIcon } from './uncensoredlabs/uncensoredlabs'
 import { UpstageIcon } from './upstage'
 import { VercelIcon } from './vercel'
 import { VertexaiIcon } from './vertexai'
@@ -352,6 +353,7 @@ export const PROVIDER_ICON_CATALOG = {
   together: TogetherIcon,
   tokendance: TokendanceIcon,
   twitter: TwitterIcon,
+  uncensoredlabs: UncensoredlabsIcon,
   upstage: UpstageIcon,
   vercel: VercelIcon,
   vertexai: VertexaiIcon,

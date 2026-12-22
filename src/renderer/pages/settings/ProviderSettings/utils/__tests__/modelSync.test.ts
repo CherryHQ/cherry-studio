@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createRegistry } from '@cherrystudio/provider-registry'
 import { getModelDisplayTags } from '@renderer/utils/model/tags'
-import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { CreateModelSchema, CreateModelsSchema } from '@shared/data/api/schemas/models'
+import { CURRENCY, ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
 import { calculateModelListDerivedState } from '../../ModelList/modelListDerivedState'
@@ -353,7 +354,7 @@ describe('toCreateModelDto', () => {
     expect(dto.contextWindow).toBe(40960)
   })
 
-  it('omits contextWindow when the model has none', () => {
+  it('omits contextWindow and maxOutputTokens when the model has none', () => {
     const dto = toCreateModelDto('ollama', {
       id: 'ollama::acme:latest',
       providerId: 'ollama',
@@ -366,6 +367,71 @@ describe('toCreateModelDto', () => {
     })
 
     expect(dto).not.toHaveProperty('contextWindow')
+    expect(dto).not.toHaveProperty('maxOutputTokens')
+  })
+
+  it('forwards discovered contextWindow and maxOutputTokens in the create payload', () => {
+    const dto = toCreateModelDto('uncensoredlabs', {
+      id: 'uncensoredlabs::deepseek-v4.1-flash-1214-abliterated',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'deepseek-v4.1-flash-1214-abliterated',
+      name: 'DeepSeek V4.1 Flash 1214 Abliterated',
+      capabilities: [],
+      contextWindow: 1_048_576,
+      maxOutputTokens: 131_072,
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    })
+
+    expect(CreateModelSchema.parse(dto)).toMatchObject({
+      providerId: 'uncensoredlabs',
+      modelId: 'deepseek-v4.1-flash-1214-abliterated',
+      contextWindow: 1_048_576,
+      maxOutputTokens: 131_072
+    })
+  })
+
+  it('omits unsafe integer token limits so mixed batches still validate against CreateModelsSchema', async () => {
+    listModelsMock.mockResolvedValueOnce({
+      models: [
+        {
+          id: 'uncensoredlabs::mistral-5-nano-abliterated',
+          providerId: 'uncensoredlabs',
+          apiModelId: 'mistral-5-nano-abliterated',
+          name: 'Mistral 5 Nano Abliterated',
+          contextWindow: 1_048_576,
+          maxOutputTokens: 9_007_199_254_740_992
+        },
+        {
+          id: 'uncensoredlabs::qwen4-35b-a3b-abliterated',
+          providerId: 'uncensoredlabs',
+          apiModelId: 'qwen4-35b-a3b-abliterated',
+          name: 'Qwen4 35B A3B Abliterated',
+          contextWindow: 1_048_576,
+          maxOutputTokens: 131_072
+        }
+      ]
+    })
+    dataApiGetMock.mockResolvedValueOnce([])
+
+    const { models } = await fetchResolvedProviderModels('uncensoredlabs')
+    const dtos = models.map((model) => toCreateModelDto('uncensoredlabs', model))
+
+    expect(CreateModelsSchema.parse(dtos)).toMatchObject([
+      {
+        providerId: 'uncensoredlabs',
+        modelId: 'mistral-5-nano-abliterated',
+        contextWindow: 1_048_576
+      },
+      {
+        providerId: 'uncensoredlabs',
+        modelId: 'qwen4-35b-a3b-abliterated',
+        contextWindow: 1_048_576,
+        maxOutputTokens: 131_072
+      }
+    ])
+    expect(dtos[0]).not.toHaveProperty('maxOutputTokens')
   })
 
   it('keeps registry capabilities inherited for a preset-backed thinking model', () => {
@@ -405,4 +471,281 @@ it('preserves fetched Poe routing through registry enrichment and the create DTO
     modelId: row.apiModelId,
     endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
   })
+})
+
+it('gives fetched token limits precedence over registry enrichment and preserves both through creation', async () => {
+  listModelsMock.mockResolvedValueOnce({
+    models: [
+      {
+        id: 'uncensoredlabs::minimax-m3.1-flash',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'minimax-m3.1-flash',
+        name: 'MiniMax M3.1 Flash',
+        contextWindow: 1_048_576,
+        maxOutputTokens: 512_000,
+        endpointTypes: [
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          ENDPOINT_TYPE.OPENAI_RESPONSES,
+          ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        ]
+      },
+      {
+        id: 'uncensoredlabs::deepseek-v4.1-flash-1017-abliterated',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+        name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+        contextWindow: 1_048_576,
+        maxOutputTokens: 131_072,
+        endpointTypes: [
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          ENDPOINT_TYPE.OPENAI_RESPONSES,
+          ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        ]
+      },
+      {
+        id: 'uncensoredlabs::registry-only-limits',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'registry-only-limits',
+        name: 'registry-only-limits'
+      }
+    ]
+  })
+  dataApiGetMock.mockResolvedValueOnce([
+    {
+      id: 'uncensoredlabs::minimax-m3.1-flash',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'minimax-m3.1-flash',
+      presetModelId: 'minimax-m3-1-flash',
+      name: 'MiniMax-M3.1-Flash',
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      contextWindow: 1_000_000,
+      maxOutputTokens: 524_288
+    },
+    {
+      id: 'uncensoredlabs::registry-only-limits',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'registry-only-limits',
+      presetModelId: 'registry-only-limits',
+      name: 'Registry Only Limits',
+      contextWindow: 256_000,
+      maxOutputTokens: 16_384
+    }
+  ])
+
+  const { models } = await fetchResolvedProviderModels('uncensoredlabs')
+
+  expect(models[0]).toMatchObject({
+    apiModelId: 'minimax-m3.1-flash',
+    presetModelId: 'minimax-m3-1-flash',
+    capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+    contextWindow: 1_048_576,
+    maxOutputTokens: 512_000
+  })
+  expect(CreateModelSchema.parse(toCreateModelDto('uncensoredlabs', models[0]))).toMatchObject({
+    providerId: 'uncensoredlabs',
+    modelId: 'minimax-m3.1-flash',
+    contextWindow: 1_048_576,
+    maxOutputTokens: 512_000
+  })
+
+  expect(models[1]).toMatchObject({
+    apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+    contextWindow: 1_048_576,
+    maxOutputTokens: 131_072
+  })
+  expect(CreateModelSchema.parse(toCreateModelDto('uncensoredlabs', models[1]))).toMatchObject({
+    providerId: 'uncensoredlabs',
+    modelId: 'deepseek-v4.1-flash-1017-abliterated',
+    contextWindow: 1_048_576,
+    maxOutputTokens: 131_072
+  })
+
+  expect(models[2]).toMatchObject({
+    apiModelId: 'registry-only-limits',
+    contextWindow: 256_000,
+    maxOutputTokens: 16_384
+  })
+})
+
+it('preserves catalog partial completeness from ai.provider.model.list across registry enrichment', async () => {
+  listModelsMock.mockResolvedValueOnce({
+    models: [
+      {
+        id: 'uncensoredlabs::deepseek-v4.1-flash-1017-abliterated',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+        name: 'DeepSeek V4.1 Flash 1017 Abliterated'
+      }
+    ],
+    isPartial: true
+  })
+  dataApiGetMock.mockResolvedValueOnce([])
+
+  const partialResult = await fetchResolvedProviderModels('uncensoredlabs')
+  expect(partialResult.isPartial).toBe(true)
+  expect(partialResult.models).toHaveLength(1)
+
+  listModelsMock.mockResolvedValueOnce({
+    models: [
+      {
+        id: 'uncensoredlabs::deepseek-v4.1-flash-1017-abliterated',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+        name: 'DeepSeek V4.1 Flash 1017 Abliterated'
+      }
+    ]
+  })
+  dataApiGetMock.mockResolvedValueOnce([])
+
+  const completeResult = await fetchResolvedProviderModels('uncensoredlabs')
+  expect(completeResult.isPartial).toBeUndefined()
+})
+
+it('gives fetched pricing, modalities, and reasoning precedence over registry enrichment and forwards valid offer metadata in create DTOs', async () => {
+  listModelsMock.mockResolvedValueOnce({
+    models: [
+      {
+        id: 'uncensoredlabs::kimi-k3.1-pro',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'kimi-k3.1-pro',
+        name: 'Kimi K3.1 Pro',
+        contextWindow: 1_048_576,
+        maxOutputTokens: 131_072,
+        inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+        outputModalities: [MODALITY.TEXT],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['low', 'high', 'max'] }],
+          selectableEfforts: ['low', 'high', 'max']
+        },
+        pricing: {
+          input: { perMillionTokens: 0.25, currency: CURRENCY.USD },
+          output: { perMillionTokens: 2.5, currency: CURRENCY.USD },
+          cacheRead: { perMillionTokens: 0.15, currency: CURRENCY.USD },
+          cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+        }
+      },
+      {
+        id: 'uncensoredlabs::future-vision-abliterated',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'future-vision-abliterated',
+        name: 'Future Vision Abliterated',
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+        inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+        outputModalities: [MODALITY.TEXT],
+        contextWindow: 1_048_576,
+        maxOutputTokens: 131_072,
+        pricing: {
+          input: { perMillionTokens: 0.09, currency: CURRENCY.USD },
+          output: { perMillionTokens: 0.36, currency: CURRENCY.USD },
+          cacheRead: { perMillionTokens: 0.01, currency: CURRENCY.USD },
+          cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+        }
+      },
+      {
+        id: 'uncensoredlabs::malformed-pricing-sibling',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'malformed-pricing-sibling',
+        name: 'Malformed Pricing Sibling',
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
+        pricing: {
+          input: { perMillionTokens: -1, currency: CURRENCY.USD },
+          output: { perMillionTokens: 1, currency: CURRENCY.USD }
+        } as any
+      }
+    ]
+  })
+  dataApiGetMock.mockResolvedValueOnce([
+    {
+      id: 'uncensoredlabs::kimi-k3.1-pro',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'kimi-k3.1-pro',
+      presetModelId: 'kimi-k3-1-pro',
+      name: 'Kimi K3.1 Pro',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+      inputModalities: [MODALITY.TEXT, MODALITY.IMAGE, MODALITY.VIDEO],
+      outputModalities: [MODALITY.TEXT],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }],
+        selectableEfforts: ['low', 'medium', 'high', 'xhigh', 'max']
+      },
+      pricing: {
+        input: { perMillionTokens: 2, currency: CURRENCY.USD },
+        output: { perMillionTokens: 10, currency: CURRENCY.USD },
+        cacheRead: { perMillionTokens: 0.2, currency: CURRENCY.USD },
+        cacheWrite: { perMillionTokens: 2, currency: CURRENCY.USD }
+      }
+    },
+    {
+      id: 'uncensoredlabs::future-vision-abliterated',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'future-vision-abliterated',
+      name: 'Future Vision Abliterated',
+      capabilities: []
+    }
+  ])
+
+  const { models } = await fetchResolvedProviderModels('uncensoredlabs')
+
+  expect(models[0]).toMatchObject({
+    apiModelId: 'kimi-k3.1-pro',
+    presetModelId: 'kimi-k3-1-pro',
+    inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+    reasoning: {
+      controls: [{ kind: 'effort', values: ['low', 'high', 'max'] }],
+      selectableEfforts: ['low', 'high', 'max']
+    },
+    pricing: {
+      input: { perMillionTokens: 0.25, currency: CURRENCY.USD },
+      output: { perMillionTokens: 2.5, currency: CURRENCY.USD },
+      cacheRead: { perMillionTokens: 0.15, currency: CURRENCY.USD },
+      cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+    }
+  })
+
+  expect(models[1]).toMatchObject({
+    apiModelId: 'future-vision-abliterated',
+    capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+    inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+    outputModalities: [MODALITY.TEXT],
+    pricing: {
+      input: { perMillionTokens: 0.09, currency: CURRENCY.USD },
+      output: { perMillionTokens: 0.36, currency: CURRENCY.USD },
+      cacheRead: { perMillionTokens: 0.01, currency: CURRENCY.USD },
+      cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+    }
+  })
+
+  const dtos = models.map((model) => toCreateModelDto('uncensoredlabs', model))
+  expect(CreateModelsSchema.parse(dtos)).toMatchObject([
+    {
+      providerId: 'uncensoredlabs',
+      modelId: 'kimi-k3.1-pro',
+      inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+      pricing: {
+        input: { perMillionTokens: 0.25, currency: CURRENCY.USD },
+        output: { perMillionTokens: 2.5, currency: CURRENCY.USD },
+        cacheRead: { perMillionTokens: 0.15, currency: CURRENCY.USD },
+        cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+      }
+    },
+    {
+      providerId: 'uncensoredlabs',
+      modelId: 'future-vision-abliterated',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+      inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+      outputModalities: [MODALITY.TEXT],
+      pricing: {
+        input: { perMillionTokens: 0.09, currency: CURRENCY.USD },
+        output: { perMillionTokens: 0.36, currency: CURRENCY.USD },
+        cacheRead: { perMillionTokens: 0.01, currency: CURRENCY.USD },
+        cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+      }
+    },
+    {
+      providerId: 'uncensoredlabs',
+      modelId: 'malformed-pricing-sibling',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+  ])
+  expect(dtos[2]).not.toHaveProperty('pricing')
 })

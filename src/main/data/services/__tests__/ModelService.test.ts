@@ -28,7 +28,8 @@ import {
   CHERRYAI_DEFAULT_UNIQUE_MODEL_ID,
   CHERRYAI_PROVIDER_ID
 } from '@shared/data/presets/cherryai'
-import { createUniqueModelId, MODEL_CAPABILITY, ModelSchema } from '@shared/data/types/model'
+import { createUniqueModelId, CURRENCY, MODALITY, MODEL_CAPABILITY, ModelSchema } from '@shared/data/types/model'
+import { createAiUsagePricingSnapshot } from '@shared/utils/usagePricing'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
@@ -797,6 +798,230 @@ describe('ModelService.create', () => {
     expect(row.name).toBeNull()
     expect(row.capabilities).toBeNull()
     expect(row.supportsStreaming).toBeNull()
+  })
+
+  it('preserves fetched contextWindow and maxOutputTokens on saved preset-backed and unmatched models', async () => {
+    await dbh.db.insert(userProviderTable).values(providerRow('uncensoredlabs', 'UncensoredLabs'))
+
+    const minimaxRegistryData = {
+      presetModel: {
+        id: 'minimax-m3-1-flash',
+        name: 'MiniMax-M3.1-Flash',
+        capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+        contextWindow: 1_000_000,
+        maxOutputTokens: 524_288
+      } as any,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    const unmatchedRegistryData = {
+      presetModel: null,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+
+    resolveModelMock.mockImplementation((_ctx, modelId) =>
+      modelId === 'minimax-m3.1-flash' ? minimaxRegistryData : unmatchedRegistryData
+    )
+
+    const created = modelService.create([
+      {
+        dto: {
+          providerId: 'uncensoredlabs',
+          modelId: 'minimax-m3.1-flash',
+          name: 'MiniMax M3.1 Flash',
+          contextWindow: 1_048_576,
+          maxOutputTokens: 512_000
+        },
+        registryData: minimaxRegistryData
+      },
+      {
+        dto: {
+          providerId: 'uncensoredlabs',
+          modelId: 'deepseek-v4.1-flash-1017-abliterated',
+          name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+          contextWindow: 1_048_576,
+          maxOutputTokens: 131_072
+        },
+        registryData: unmatchedRegistryData
+      }
+    ])
+
+    expect(created).toHaveLength(2)
+    expect(created[0]).toMatchObject({
+      apiModelId: 'minimax-m3.1-flash',
+      contextWindow: 1_048_576,
+      maxOutputTokens: 512_000
+    })
+    expect(created[1]).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
+      contextWindow: 1_048_576,
+      maxOutputTokens: 131_072
+    })
+
+    const savedMinimax = modelService.getByKey('uncensoredlabs', 'minimax-m3.1-flash')
+    expect(savedMinimax.contextWindow).toBe(1_048_576)
+    expect(savedMinimax.maxOutputTokens).toBe(512_000)
+
+    const savedDeepSeek = modelService.getByKey('uncensoredlabs', 'deepseek-v4.1-flash-1017-abliterated')
+    expect(savedDeepSeek.contextWindow).toBe(1_048_576)
+    expect(savedDeepSeek.maxOutputTokens).toBe(131_072)
+  })
+
+  it('persists live host pricing and vision capabilities for unmatched and diverged UncensoredLabs offers without freezing baseline-equal pricing', async () => {
+    await dbh.db.insert(userProviderTable).values(providerRow('uncensoredlabs', 'UncensoredLabs'))
+
+    const kimiRegistryData = {
+      presetModel: {
+        id: 'kimi-k3-1-pro',
+        name: 'Kimi K3.1 Pro',
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+        inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+        outputModalities: [MODALITY.TEXT],
+        contextWindow: 1_048_576,
+        maxOutputTokens: 131_072,
+        pricing: {
+          input: { perMillionTokens: 0.25, currency: CURRENCY.USD },
+          output: { perMillionTokens: 2.5, currency: CURRENCY.USD },
+          cacheRead: { perMillionTokens: 0.15, currency: CURRENCY.USD },
+          cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+        }
+      } as any,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    const minimaxRegistryData = {
+      presetModel: {
+        id: 'minimax-m3-1-flash',
+        name: 'MiniMax M3.1 Flash',
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+        inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+        outputModalities: [MODALITY.TEXT],
+        contextWindow: 1_048_576,
+        maxOutputTokens: 512_000,
+        pricing: {
+          input: { perMillionTokens: 0.02, currency: CURRENCY.USD },
+          output: { perMillionTokens: 0.08, currency: CURRENCY.USD },
+          cacheRead: { perMillionTokens: 0.002, currency: CURRENCY.USD },
+          cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+        }
+      } as any,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    const unmatchedRegistryData = {
+      presetModel: null,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+
+    resolveModelMock.mockImplementation((_ctx, modelId) => {
+      if (modelId === 'kimi-k3.1-pro') return kimiRegistryData
+      if (modelId === 'minimax-m3.1-flash') return minimaxRegistryData
+      return unmatchedRegistryData
+    })
+
+    modelService.create([
+      {
+        // Baseline-equal offer pricing must not freeze a user override in SQLite.
+        dto: {
+          providerId: 'uncensoredlabs',
+          modelId: 'kimi-k3.1-pro',
+          name: 'Kimi K3.1 Pro',
+          inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+          outputModalities: [MODALITY.TEXT],
+          contextWindow: 1_048_576,
+          maxOutputTokens: 131_072,
+          pricing: {
+            input: { perMillionTokens: 0.25, currency: CURRENCY.USD },
+            output: { perMillionTokens: 2.5, currency: CURRENCY.USD },
+            cacheRead: { perMillionTokens: 0.15, currency: CURRENCY.USD },
+            cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+          }
+        },
+        registryData: kimiRegistryData
+      },
+      {
+        // Live host price update diverging from the bundled baseline must persist and reach usage snapshots.
+        dto: {
+          providerId: 'uncensoredlabs',
+          modelId: 'minimax-m3.1-flash',
+          name: 'MiniMax M3.1 Flash',
+          pricing: {
+            input: { perMillionTokens: 0.015, currency: CURRENCY.USD },
+            output: { perMillionTokens: 0.06, currency: CURRENCY.USD },
+            cacheRead: { perMillionTokens: 0.001, currency: CURRENCY.USD },
+            cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+          }
+        },
+        registryData: minimaxRegistryData
+      },
+      {
+        // Future unmatched -abliterated offer keeps live vision capability, modalities, limits, and pricing.
+        dto: {
+          providerId: 'uncensoredlabs',
+          modelId: 'future-vision-abliterated',
+          name: 'Future Vision Abliterated',
+          capabilities: [
+            MODEL_CAPABILITY.FUNCTION_CALL,
+            MODEL_CAPABILITY.IMAGE_RECOGNITION,
+            MODEL_CAPABILITY.REASONING
+          ],
+          inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+          outputModalities: [MODALITY.TEXT],
+          contextWindow: 1_048_576,
+          maxOutputTokens: 131_072,
+          pricing: {
+            input: { perMillionTokens: 0.09, currency: CURRENCY.USD },
+            output: { perMillionTokens: 0.36, currency: CURRENCY.USD },
+            cacheRead: { perMillionTokens: 0.01, currency: CURRENCY.USD },
+            cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+          }
+        },
+        registryData: unmatchedRegistryData
+      }
+    ])
+
+    const [kimiRow] = await dbh.db
+      .select()
+      .from(userModelTable)
+      .where(and(eq(userModelTable.providerId, 'uncensoredlabs'), eq(userModelTable.modelId, 'kimi-k3.1-pro')))
+    expect(kimiRow.pricing).toBeNull()
+
+    const savedKimi = modelService.getByKey('uncensoredlabs', 'kimi-k3.1-pro')
+    expect(savedKimi.hasCustomPricing).toBe(false)
+    expect(createAiUsagePricingSnapshot(savedKimi.pricing, '2026-12-22T00:00:00.000Z')).toEqual({
+      currency: 'USD',
+      inputPerMillionTokens: 0.25,
+      outputPerMillionTokens: 2.5,
+      cacheReadPerMillionTokens: 0.15,
+      capturedAt: '2026-12-22T00:00:00.000Z'
+    })
+
+    const savedMinimax = modelService.getByKey('uncensoredlabs', 'minimax-m3.1-flash')
+    expect(createAiUsagePricingSnapshot(savedMinimax.pricing, '2026-12-22T00:00:00.000Z')).toEqual({
+      currency: 'USD',
+      inputPerMillionTokens: 0.015,
+      outputPerMillionTokens: 0.06,
+      cacheReadPerMillionTokens: 0.001,
+      capturedAt: '2026-12-22T00:00:00.000Z'
+    })
+
+    const savedFuture = modelService.getByKey('uncensoredlabs', 'future-vision-abliterated')
+    expect(savedFuture.capabilities).toEqual([
+      MODEL_CAPABILITY.FUNCTION_CALL,
+      MODEL_CAPABILITY.IMAGE_RECOGNITION,
+      MODEL_CAPABILITY.REASONING
+    ])
+    expect(savedFuture.inputModalities).toEqual([MODALITY.TEXT, MODALITY.IMAGE])
+    expect(savedFuture.outputModalities).toEqual([MODALITY.TEXT])
+    expect(createAiUsagePricingSnapshot(savedFuture.pricing, '2026-12-22T00:00:00.000Z')).toEqual({
+      currency: 'USD',
+      inputPerMillionTokens: 0.09,
+      outputPerMillionTokens: 0.36,
+      cacheReadPerMillionTokens: 0.01,
+      capturedAt: '2026-12-22T00:00:00.000Z'
+    })
   })
 
   it('does not freeze baseline-equal fields sent by the create flow', async () => {

@@ -7,6 +7,8 @@
  */
 import * as z from 'zod'
 
+import { CURRENCY, REASONING_EFFORT, type ReasoningEffort, type RuntimeModelPricing } from '@shared/data/types/model'
+
 // === OpenAI-compatible (also used by OpenRouter, PPIO, etc.) ===
 
 const OpenAIModelSchema = z.looseObject({
@@ -282,6 +284,158 @@ export const CommandCodeModelsResponseSchema = z.object({
     })
   )
 })
+
+// === UncensoredLabs (OpenAI-compatible with limits, pricing, capabilities, and reasoning_efforts) ===
+
+const NON_NEGATIVE_INT_STRING_RE = /^\d+$/
+
+const UNCENSORED_LABS_REASONING_EFFORTS: ReadonlySet<string> = new Set([
+  REASONING_EFFORT.NONE,
+  REASONING_EFFORT.MINIMAL,
+  REASONING_EFFORT.LOW,
+  REASONING_EFFORT.MEDIUM,
+  REASONING_EFFORT.HIGH,
+  REASONING_EFFORT.XHIGH,
+  REASONING_EFFORT.MAX,
+  REASONING_EFFORT.ULTRA
+])
+
+function parseNanoUsdPerMillion(value: unknown): number | undefined {
+  let digits: string | undefined
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (NON_NEGATIVE_INT_STRING_RE.test(trimmed)) {
+      digits = trimmed
+    }
+  } else if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    digits = String(value)
+  }
+
+  if (!digits) return undefined
+  // Exact decimal shift by 9 places (1 USD = 1e9 nano-USD) to avoid float division drift.
+  const padded = digits.padStart(10, '0')
+  const whole = padded.slice(0, -9).replace(/^0+(?=\d)/, '')
+  const frac = padded.slice(-9).replace(/0+$/, '')
+  const parsed = Number(frac ? `${whole}.${frac}` : whole)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
+}
+
+const nullableOptionalString = z
+  .string()
+  .nullable()
+  .optional()
+  .transform((v) => {
+    const trimmed = v?.trim()
+    return trimmed ? trimmed : undefined
+  })
+
+const tolerantOptionalString = z
+  .unknown()
+  .optional()
+  .transform((v) => {
+    if (typeof v !== 'string') return undefined
+    const trimmed = v.trim()
+    return trimmed ? trimmed : undefined
+  })
+
+const tolerantOptionalPositiveSafeInt = z
+  .unknown()
+  .optional()
+  .transform((v) => {
+    return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : undefined
+  })
+
+const tolerantOptionalLowerStringArray = z
+  .unknown()
+  .optional()
+  .transform((v): string[] | undefined => {
+    if (!Array.isArray(v)) return undefined
+    const seen = new Set<string>()
+    const result: string[] = []
+    for (const item of v) {
+      if (typeof item !== 'string') continue
+      const normalized = item.trim().toLowerCase()
+      if (normalized && !seen.has(normalized)) {
+        seen.add(normalized)
+        result.push(normalized)
+      }
+    }
+    return result
+  })
+
+const tolerantOptionalReasoningEfforts = z
+  .unknown()
+  .optional()
+  .transform((v): ReasoningEffort[] | undefined => {
+    if (!Array.isArray(v)) return undefined
+    const seen = new Set<ReasoningEffort>()
+    const result: ReasoningEffort[] = []
+    for (const item of v) {
+      if (typeof item !== 'string') continue
+      const normalized = item.trim().toLowerCase()
+      if (!UNCENSORED_LABS_REASONING_EFFORTS.has(normalized)) continue
+      const effort = normalized as ReasoningEffort
+      if (!seen.has(effort)) {
+        seen.add(effort)
+        result.push(effort)
+      }
+    }
+    return result
+  })
+
+const tolerantOptionalUncensoredLabsPricing = z
+  .unknown()
+  .optional()
+  .transform((v): RuntimeModelPricing | undefined => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+    const record = v as Record<string, unknown>
+    const input = parseNanoUsdPerMillion(record.input_nano_per_million)
+    const output = parseNanoUsdPerMillion(record.output_nano_per_million)
+    if (input === undefined || output === undefined) return undefined
+    const cacheRead = parseNanoUsdPerMillion(record.cached_nano_per_million)
+    return {
+      input: { perMillionTokens: input, currency: CURRENCY.USD },
+      output: { perMillionTokens: output, currency: CURRENCY.USD },
+      ...(cacheRead !== undefined ? { cacheRead: { perMillionTokens: cacheRead, currency: CURRENCY.USD } } : {}),
+      // UncensoredLabs does not charge a separate cache-write rate; explicit null prevents
+      // inheriting a creator's cacheWrite price while usagePricing omits null rates cleanly.
+      cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+    }
+  })
+
+const UncensoredLabsModelSchema = z.looseObject({
+  id: z.string().refine((v) => v.trim().length > 0),
+  name: tolerantOptionalString,
+  owned_by: tolerantOptionalString,
+  description: tolerantOptionalString,
+  context_length: tolerantOptionalPositiveSafeInt,
+  max_output_tokens: tolerantOptionalPositiveSafeInt,
+  pricing: tolerantOptionalUncensoredLabsPricing,
+  capabilities: tolerantOptionalLowerStringArray,
+  reasoning_efforts: tolerantOptionalReasoningEfforts,
+  status: nullableOptionalString
+})
+
+export const UncensoredLabsModelsResponseSchema = z
+  .looseObject({
+    data: z.array(
+      z.unknown().transform((model) => {
+        const parsed = UncensoredLabsModelSchema.safeParse(model)
+        return parsed.success ? parsed.data : undefined
+      })
+    ),
+    object: z.string().optional()
+  })
+  .transform((response) => {
+    const data = response.data.filter(
+      (model): model is z.output<typeof UncensoredLabsModelSchema> => model !== undefined
+    )
+    return {
+      ...response,
+      data,
+      skippedModelCount: response.data.length - data.length
+    }
+  })
 
 // === OVMS (OpenVINO Model Server) ===
 
