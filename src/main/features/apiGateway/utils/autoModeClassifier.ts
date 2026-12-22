@@ -142,6 +142,14 @@ export function finalizeClassifierAnthropicMessage(message: Message, info: Claud
     message.stop_reason !== 'stop_sequence'
   ) {
     const text = messageContentText(message)
+    // AI SDK collapses upstream stop_sequence finishes into `end_turn` without `stop_sequence`.
+    if (message.stop_reason !== 'max_tokens' && STAGE1_STOPPED_VERDICT.test(text)) {
+      return {
+        ...message,
+        stop_reason: 'stop_sequence',
+        stop_sequence: AUTO_MODE_CLASSIFIER_STAGE1_STOP_SEQUENCE
+      }
+    }
     if (STAGE1_LEADING_VERDICT.test(text) && !STAGE1_COMPLETE_VERDICT.test(text)) {
       return applyLocalStopSequencesToAnthropicMessage(message, [AUTO_MODE_CLASSIFIER_STAGE1_STOP_SEQUENCE])
     }

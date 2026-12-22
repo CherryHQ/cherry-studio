@@ -257,6 +257,16 @@ describe('autoModeClassifier detection and verdict utilities', () => {
     expect(stripped.content).toEqual([{ type: 'text', text: '<block>no', citations: null }])
     expect(inspectClassifierVerdict(stripped, 1)).toBe('valid')
 
+    // Provider honored stop_sequences=['</block>'] (yielding `<block>no`), but AI SDK collapsed
+    // finishReason='stop' to stop_reason='end_turn' with stop_sequence=null.
+    const collapsedStop = finalizeClassifierAnthropicMessage(buildAnthropicMessage('<block>no'), {
+      stage: 1,
+      requestedStopSequences: ['</block>']
+    })
+    expect(collapsedStop.stop_reason).toBe('stop_sequence')
+    expect(collapsedStop.stop_sequence).toBe('</block>')
+    expect(inspectClassifierVerdict(collapsedStop, 1)).toBe('valid')
+
     // Provider ignored stop_sequences=['</block>'] and kept talking after a leading verdict.
     const trailing = finalizeClassifierAnthropicMessage(buildAnthropicMessage('<block>yes</block>\nDangerous pipe.'), {
       stage: 1,
