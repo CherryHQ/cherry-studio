@@ -235,6 +235,26 @@ it('settles a retried lookup in a projected section before a steer', async () =>
   }
 })
 
+it('collapses a pre-steer settled addressed section with an unretried failure while keeping its count', async () => {
+  const failed = {
+    ...read,
+    toolCallId: 'fail-unretried',
+    state: 'output-error',
+    errorText: 'timeout',
+    output: undefined
+  } as CherryMessagePart
+  const parts = [failed]
+  const { reader, stop } = await project(parts)
+  try {
+    render(<ProjectionReaderProvider reader={reader}>{tree(parts, { beforeSteer: true })}</ProjectionReaderProvider>)
+    const header = screen.getByTestId('completed-process-trigger')
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(header).toHaveTextContent(i18n.t('message.tools.digest.failedCount', { count: 1 }))
+  } finally {
+    stop()
+  }
+})
+
 it('keeps an addressed session shortcut after a steer until its group opens', async () => {
   const parts = [
     {

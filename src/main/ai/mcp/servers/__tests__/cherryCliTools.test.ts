@@ -15,6 +15,7 @@ const codeCliService = { installCli: vi.fn() }
 vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
+      if (name === 'PreferenceService') return { get: () => [] }
       if (name === 'BinaryManager') return binaryManager
       if (name === 'CodeCliService') return codeCliService
       throw new Error(`Unexpected service: ${name}`)
@@ -30,7 +31,7 @@ const clients: Client[] = []
 
 async function connectCli(): Promise<Client> {
   const client = await connectMcpTestClient(() => {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
+    const server = new McpServer({ name: 'extensions', version: '1.0.0' })
     registerCliTools(server)
     return server
   })
@@ -50,7 +51,7 @@ function json(result: Result) {
   return JSON.parse(textOf(result) || '{}')
 }
 
-describe('cherry-tools CLI tools', () => {
+describe('extensions CLI tools', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     binaryManager.getToolSnapshots.mockResolvedValue({})

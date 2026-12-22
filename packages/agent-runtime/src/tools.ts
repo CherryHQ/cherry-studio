@@ -453,7 +453,7 @@ export function stripCanonicalToolOutput<T extends CanonicalToolCall>(canonical:
 
 const UNSAFE_SHELL_TOKEN_RE = /[\s"'\\$`|&;<>()!*?[\]{}~#]/
 
-function quoteShellToken(token: string): string {
+export function quoteShellToken(token: string): string {
   if (token.length === 0) return "''"
   if (!UNSAFE_SHELL_TOKEN_RE.test(token)) return token
   return `'${token.replaceAll("'", "'\\''")}'`

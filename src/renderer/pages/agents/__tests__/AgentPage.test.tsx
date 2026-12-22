@@ -187,6 +187,10 @@ vi.mock('@data/hooks/usePreference', async () => {
   }
 })
 
+vi.mock('@renderer/hooks/agent/useAgentSessionStreamStatuses', () => ({
+  useAgentSessionStreamStatuses: () => new Map()
+}))
+
 vi.mock('@renderer/data/hooks/useCache', async () => {
   const React = await import('react')
 

@@ -1,9 +1,12 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ReactNode, type UIEvent } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type * as UiModule from '@cherrystudio/ui'
+import enUs from '@renderer/i18n/locales/en-us.json'
 import type { KnowledgeItemSort } from '@shared/data/api/schemas/knowledges'
 
 import { nextKnowledgeItemSort } from '../../../utils/itemSort'
@@ -34,17 +37,25 @@ vi.mock('@renderer/components/VirtualList', () => ({
   DynamicVirtualList: <T,>({
     list,
     children,
+    keepMountedIndexes = [],
     onScroll
   }: {
     list: T[]
+    keepMountedIndexes?: readonly number[]
     children: (item: T) => ReactNode
     onScroll?: (event: UIEvent<HTMLDivElement>) => void
   }) => {
+    const [scrolled, setScrolled] = useState(false)
     return (
-      <div data-testid="virtual-list" onScroll={onScroll}>
-        {list.map((item, index) => (
-          <div key={index}>{children(item)}</div>
-        ))}
+      <div
+        data-testid="virtual-list"
+        onScroll={(event) => {
+          setScrolled(event.currentTarget.scrollTop > 0)
+          onScroll?.(event)
+        }}>
+        {list.map((item, index) =>
+          !scrolled || index < 5 || keepMountedIndexes.includes(index) ? <div key={index}>{children(item)}</div> : null
+        )}
       </div>
     )
   }
@@ -66,7 +77,7 @@ vi.mock('../KnowledgeItemRow', () => ({
     onReindex?: () => void
     onViewChunks?: () => void
   }) => (
-    <div>
+    <div role="row" data-knowledge-item-id={item.id}>
       <button type="button" onClick={onClick}>
         {item.id}
       </button>
@@ -88,7 +99,7 @@ vi.mock('../KnowledgeItemRow', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) =>
+    t: (key: keyof typeof enUs) =>
       (
         ({
           'knowledge.data_source.table.select_all': '全选',
@@ -96,7 +107,9 @@ vi.mock('react-i18next', () => ({
           'knowledge.data_source.list.loading_more': '加载更多…',
           'knowledge.data_source.list.end_reached': '没有更多了'
         }) as Record<string, string>
-      )[key] ?? key
+      )[key] ??
+      enUs[key] ??
+      key
   })
 }))
 
@@ -126,6 +139,71 @@ const setScrollGeometry = (
 }
 
 describe('KnowledgeItemList', () => {
+  it('keeps the focused item mounted when the rendered range changes and releases it on focus transfer', () => {
+    const items = Array.from({ length: 53 }, (_, index) => createNoteItem({ id: `note-${index}` }))
+    render(<KnowledgeItemList items={items} isLoading={false} {...noopProps} />)
+    const focusedButton = screen.getByRole('button', { name: 'note-52' })
+    act(() => focusedButton.focus())
+    fireEvent.scroll(screen.getByTestId('virtual-list'), { target: { scrollTop: 100 } })
+    expect(focusedButton).toHaveFocus()
+    expect(focusedButton).toBeInTheDocument()
+    act(() => screen.getByRole('button', { name: 'note-0' }).focus())
+    expect(focusedButton).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'note-0' })).toHaveFocus()
+  })
+
+  it.each([
+    { width: 800, expectedScrollTop: 600, scenario: 'background height change' },
+    { width: 545, expectedScrollTop: 100, scenario: 'width change that wraps the row' }
+  ])(
+    'preserves manual scroll unless a layout resize needs to reveal focus ($scenario)',
+    ({ width, expectedScrollTop }) => {
+      const observers = new Map<Element, () => void>()
+      using observer = vi.spyOn(window, 'ResizeObserver')
+      observer.mockImplementation(
+        class {
+          constructor(private callback: ResizeObserverCallback) {}
+          observe(target: Element) {
+            observers.set(target, () => this.callback([], this))
+          }
+          unobserve(target: Element) {
+            observers.delete(target)
+          }
+          disconnect() {}
+        }
+      )
+      let frame: FrameRequestCallback | undefined
+      using requestFrame = vi.spyOn(window, 'requestAnimationFrame')
+      requestFrame.mockImplementation((callback) => {
+        frame = callback
+        return 1
+      })
+      using cancelFrame = vi.spyOn(window, 'cancelAnimationFrame')
+      cancelFrame.mockImplementation(() => {
+        frame = undefined
+      })
+      render(<KnowledgeItemList items={[createFileItem({ id: 'file-1' })]} isLoading={false} {...noopProps} />)
+      const list = screen.getByTestId('virtual-list')
+      const button = screen.getByRole('button', { name: 'file-1' })
+      const row = button.closest<HTMLElement>('[data-knowledge-item-id]')!
+      let bounds = new DOMRect(0, 0, 800, 44)
+      using rect = vi.spyOn(row, 'getBoundingClientRect')
+      rect.mockImplementation(() => bounds)
+      row.scrollIntoView = () => {
+        list.scrollTop = 100
+      }
+      act(() => button.focus())
+      fireEvent.scroll(list, { target: { scrollTop: 600 } })
+      bounds = new DOMRect(0, -500, width, 66)
+      act(() => {
+        observers.get(row)?.()
+        frame?.(0)
+      })
+      expect(button).toHaveFocus()
+      expect(list.scrollTop).toBe(expectedScrollTop)
+    }
+  )
+
   it('cycles accessible headers, restarts another column and supports keyboard activation', async () => {
     const user = userEvent.setup()
     const Harness = () => {
@@ -145,20 +223,63 @@ describe('KnowledgeItemList', () => {
       )
     }
     render(<Harness />)
-    const name = screen.getByRole('columnheader', { name: 'knowledge.data_source.table.columns.name' })
-    const updated = screen.getByRole('columnheader', { name: 'knowledge.data_source.table.columns.updated_at' })
-    const nameButton = screen.getByRole('button', { name: 'knowledge.data_source.table.columns.name' })
+    const name = screen.getByRole('columnheader', { name: 'Name' })
+    const updated = screen.getByRole('columnheader', { name: 'Updated' })
+    const nameButton = screen.getByRole('button', { name: 'Name' })
     await user.click(nameButton)
     expect(name).toHaveAttribute('aria-sort', 'ascending')
     await user.keyboard('{Enter}')
     expect(name).toHaveAttribute('aria-sort', 'descending')
     await user.keyboard(' ')
     expect(name).toHaveAttribute('aria-sort', 'none')
-    await user.click(screen.getByRole('button', { name: 'knowledge.data_source.table.columns.updated_at' }))
+    await user.click(screen.getByRole('button', { name: 'Updated' }))
     expect(updated).toHaveAttribute('aria-sort', 'descending')
     await user.click(nameButton)
     expect(name).toHaveAttribute('aria-sort', 'ascending')
     expect(updated).toHaveAttribute('aria-sort', 'none')
+  })
+
+  it.each(['Type', 'Updated'])('reveals the full %s column name on hover', async (label) => {
+    const user = userEvent.setup()
+    render(<KnowledgeItemList items={[createNoteItem({ id: 'note-1' })]} isLoading={false} {...noopProps} />)
+
+    await user.hover(screen.getByRole('button', { name: label }))
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(label)
+  })
+
+  it('lets pointer input pass through the sort tooltip and keeps keyboard sorting help', async () => {
+    const user = userEvent.setup()
+    const sortHint = enUs['knowledge.data_source.table.sort_hint']
+    const sortTooltipStyles = readFileSync(
+      'src/renderer/pages/knowledge/panels/dataSource/KnowledgeItemList.css',
+      'utf8'
+    )
+    const { container } = render(
+      <>
+        <style>{sortTooltipStyles}</style>
+        <KnowledgeItemList items={[createNoteItem({ id: 'note-1' })]} isLoading={false} {...noopProps} />
+      </>
+    )
+    const updated = screen.getByRole('button', { name: 'Updated' })
+    await user.hover(updated)
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip).toHaveTextContent('Updated')
+    expect(tooltip).toHaveTextContent(sortHint)
+    const content = tooltip.closest('[data-slot="tooltip-content"]')
+
+    // jsdom parses layers but omits their rules from computed styles.
+    const layer = container.querySelector('style')?.sheet?.cssRules[0] as CSSLayerBlockRule
+    const rule = layer.cssRules[0] as CSSStyleRule
+    expect(content?.parentElement?.matches(rule.selectorText)).toBe(true)
+    expect(rule.style.getPropertyValue('pointer-events')).toBe('none')
+
+    await user.unhover(updated)
+    await user.tab()
+    await user.tab()
+    const name = screen.getByRole('button', { name: 'Name' })
+    expect(name).toHaveFocus()
+    expect(name).toHaveAccessibleDescription(`Name ${sortHint}`)
   })
 
   it('does not request more items when there are no further pages', async () => {

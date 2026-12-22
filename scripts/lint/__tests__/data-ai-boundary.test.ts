@@ -40,3 +40,22 @@ it('rejects other ai/ imports from data/', () => {
     ].sort()
   )
 })
+
+it('rejects services/ and features/ imports from data/', () => {
+  const errors = boundaryErrors({
+    'src/main/services/probe/index.ts': 'export const serviceProbe = 1\n',
+    'src/main/features/probe/index.ts': 'export const featureProbe = 1\n',
+    'src/main/data/services/Probe.ts':
+      "import { serviceProbe } from '@main/services/probe'\nimport { featureProbe } from '@main/features/probe'\nexport const x = [serviceProbe, featureProbe]\n",
+    [HANDLER]:
+      "import { serviceProbe } from '@main/services/probe'\nimport { featureProbe } from '@main/features/probe'\nexport const x = [serviceProbe, featureProbe]\n"
+  })
+  expect(errors.map((d) => [d.filename, d.code, d.line]).sort()).toEqual(
+    [
+      [HANDLER, 'import-boundaries(no-restricted-paths)', 1],
+      [HANDLER, 'import-boundaries(no-restricted-paths)', 2],
+      ['src/main/data/services/Probe.ts', 'import-boundaries(no-restricted-paths)', 1],
+      ['src/main/data/services/Probe.ts', 'import-boundaries(no-restricted-paths)', 2]
+    ].sort()
+  )
+})

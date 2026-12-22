@@ -13,6 +13,10 @@
       "types": "./src/api/index.ts",
       "default": "./src/api/index.ts"
     },
+    "./build": {
+      "types": "./src/shared/hostImports.ts",
+      "default": "./src/shared/hostImports.ts"
+    },
     "./host": {
       "cherry-host": {
         "types": "./src/host/index.ts",

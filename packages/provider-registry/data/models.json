@@ -16176,6 +16176,28 @@
       "ownedBy": "mistral"
     },
     {
+      "capabilities": ["reasoning", "function-call", "image-recognition", "video-recognition"],
+      "contextWindow": 1048576,
+      "family": "kimi-k3.2",
+      "id": "k3-2-flash",
+      "inputModalities": ["text", "image", "video"],
+      "metadata": {},
+      "name": "Kimi K3.2 Flash",
+      "outputModalities": ["text"],
+      "ownedBy": "moonshot",
+      "reasoning": {
+        "controls": [
+          {
+            "default": "high",
+            "kind": "effort",
+            "values": ["low", "high", "max"]
+          }
+        ],
+        "defaultEffort": "high",
+        "supportedEfforts": ["low", "high", "max"]
+      }
+    },
+    {
       "capabilities": ["function-call", "reasoning", "structured-output"],
       "contextWindow": 262144,
       "family": "kimi",
@@ -26913,5 +26935,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "c9103e6270ffe265"
+  "version": "3a59fb1b51792cf7"
 }

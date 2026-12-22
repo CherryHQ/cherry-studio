@@ -447,6 +447,26 @@ describe('deriveSessionListView', () => {
     { id: 'b1', agentId: 'agent-b', orderKey: 'a1', lastActivityAt: '2026-01-07T09:00:00Z' }
   ] as SessionListItem[]
 
+  it('combines source, live status and workspace filters before grouping, including pinned sessions', () => {
+    const sessions = [
+      createSession({ id: 'task', pinned: true, linkedSource: 'scheduled' }),
+      createSession({ id: 'channel', linkedSource: 'channel' }),
+      createSession({ id: 'done', completedAt: localIso(2026, 1, 1) }),
+      createSession({ id: 'system', workspace: makeWorkspace('system', { type: 'system' }) }),
+      createSession({ id: 'approval' }),
+      createSession({ id: 'visible' })
+    ]
+    const view = deriveSessionListView(sessions, {
+      ...options,
+      hiddenFilters: ['scheduled', 'channel', 'system', 'done', 'needs-you'],
+      streamStateBySessionId: new Map([
+        ['approval', { isAwaitingApproval: true, isPending: true, status: 'awaiting-approval' }]
+      ])
+    })
+    expect(view.items.map((session) => session.id)).toEqual(['visible'])
+    expect(deriveSessionListView(sessions, { ...options, hiddenFilters: [] }).items).toHaveLength(6)
+  })
+
   it('orders sessions by agent rank and groups them by agent', () => {
     const view = deriveSessionListView(items, options)
 

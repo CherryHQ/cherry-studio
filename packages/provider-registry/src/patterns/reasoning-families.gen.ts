@@ -231,6 +231,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: 'mistral-small-2603' },
   { pattern: '^mistral-(?:small|medium)(?!.*instruct)' },
   // moonshot
+  { pattern: '^k3[.-]2-flash$', effort: ['low', 'high', 'max'], toggle: false },
   { pattern: '^kimi-k3[.-]1-pro(?:-highspeed)?$', effort: ['low', 'high', 'max'], toggle: false },
   { pattern: '^kimi-k2[.-]7-code', toggle: false },
   { pattern: '^kimi-k2[.-]8-preview$', effort: ['low', 'high', 'max'] },
