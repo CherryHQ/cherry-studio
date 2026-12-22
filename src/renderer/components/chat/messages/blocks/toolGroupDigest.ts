@@ -34,6 +34,7 @@ export interface ToolGroupDigest {
   runningCount: number
   deniedCount: number
   runningItem?: ToolRenderItem
+  lastCompletedItem?: ToolRenderItem
 }
 
 export type ToolDisplayFold =
@@ -274,7 +275,8 @@ export function mergeToolGroupDigest(left: ToolGroupDigest, right: ToolGroupDige
     waitingCount: left.waitingCount + right.waitingCount,
     deniedCount: left.deniedCount + right.deniedCount,
     runningCount: left.runningCount + right.runningCount,
-    runningItem: right.runningItem ?? left.runningItem
+    runningItem: right.runningItem ?? left.runningItem,
+    lastCompletedItem: right.lastCompletedItem ?? left.lastCompletedItem
   }
 }
 
@@ -305,6 +307,9 @@ export function digestToolItems(items: readonly ToolRenderItem[]): ToolGroupDige
         case 'streaming-input':
           digest.runningCount++
           digest.runningItem = item
+          break
+        case 'done':
+          digest.lastCompletedItem = item
           break
         case 'denied':
           digest.deniedCount++

@@ -5,6 +5,14 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { TERMINAL_LINK_CLASS, TERMINAL_SURFACE_CLASS } from '../shared/terminalOutputHelpers'
 
+export function ShellCommand({ command }: { command: string }) {
+  return (
+    <code className="block whitespace-pre-wrap break-all font-mono text-xs text-foreground not-last:border-b not-last:border-border/50 not-last:pb-2">
+      {command}
+    </code>
+  )
+}
+
 export const TerminalMetadataBadges = ({
   exitCode,
   signal,

@@ -1,3 +1,4 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
@@ -455,6 +456,34 @@ describe('SessionItem', () => {
 
     return { row: screen.getByRole('option'), onOpenInNewTab, onPress }
   }
+
+  it.each([
+    ['subagent', 'message.tools.status.running'],
+    ['local_bash', 'agent.composer.background_running']
+  ])('shows the activity of a %s after the parent is idle', (type, label) => {
+    const key = 'agent.session.background_tasks.session-a'
+    MockUseCacheUtils.setSharedCacheValue(key, [{ id: 'worker', type, description: 'Background task' }])
+    try {
+      const { row } = renderSessionRow(false)
+      expect(within(row).getByRole('img', { name: label })).toBeVisible()
+      if (type === 'local_bash') expect(within(row).queryByTestId('agent-session-stream-indicator')).toBeNull()
+    } finally {
+      MockUseCacheUtils.setSharedCacheValue(key, [])
+    }
+  })
+
+  it('shows a child waiting for action as needing attention', () => {
+    const key = 'agent.session.background_tasks.session-a'
+    MockUseCacheUtils.setSharedCacheValue(key, [
+      { id: 'child', type: 'subagent', description: 'Review', requiresAction: true }
+    ])
+    try {
+      const { row } = renderSessionRow(false)
+      expect(within(row).getByText('agent.session.group.status.needs_you')).toBeVisible()
+    } finally {
+      MockUseCacheUtils.setSharedCacheValue(key, [])
+    }
+  })
 
   function dispatchMouseEvent(target: HTMLElement, type: 'mousedown' | 'mouseup' | 'auxclick', button: number) {
     const event = new MouseEvent(type, { button, bubbles: true, cancelable: true })

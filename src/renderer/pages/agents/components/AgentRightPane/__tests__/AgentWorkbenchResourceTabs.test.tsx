@@ -467,6 +467,7 @@ function WorkbenchShell({
         <output aria-label="Cleanup count">{terminal.cleanup.data?.count}</output>
         <ShellExecutionActions toolCallId="pending-bash" toolTaskId="2" />
         <output aria-label="Terminal error">{terminal.error}</output>
+        <output aria-label="Terminal resource count">{terminal.resources.length}</output>
         <output aria-label="Terminal control revision">{terminal.resources[0]?.controlRevision}</output>
         <output aria-label="Selected terminal">{terminal.tabs.selectedTerminalId}</output>
         <output aria-label="Selected file mode">{selectedFile?.previewType ?? 'artifact'}</output>
@@ -1413,7 +1414,8 @@ it('refreshes once when completed shell cards first mount after the hidden pane 
     process: { kind: 'exited', exitCode: 0, signal: null }
   }))
   view.rerender(<App open={false} settled={['bash', 'powershell']} />)
-  await waitFor(() => expect(screen.getAllByRole('button', { name: t('terminal.output') })).toHaveLength(2))
+  await waitFor(() => expect(screen.getByLabelText('Terminal resource count')).toHaveTextContent('2'))
+  expect(screen.queryByRole('button', { name: t('terminal.output') })).not.toBeInTheDocument()
   expect(requests.filter((route) => route === 'terminal.list')).toHaveLength(1)
 })
 
@@ -1451,7 +1453,7 @@ it('refreshes a cached running command when its settled Bash card mounts with th
   view.rerender(<App open={false} settled={['bash']} />)
   expect(screen.queryByRole('button', { name: t('terminal.run_background') })).not.toBeInTheDocument()
   await waitFor(() => expect(screen.getByLabelText('Terminal control revision')).toHaveTextContent('1'))
-  expect(screen.getByRole('button', { name: t('terminal.output') })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: t('terminal.output') })).not.toBeInTheDocument()
 })
 
 it('omits browser from workbench launcher and toolbar pins when browserEnabled is false', async () => {

@@ -1740,6 +1740,7 @@ export class AcpConnection extends LocalConnection {
       tasks.push({
         id: subagent.sessionId,
         type: 'subagent',
+        ...(subagent.state.state === 'requires_action' && { requiresAction: true }),
         description: subagent.title ?? subagent.description ?? subagent.sessionId,
         ...(toolCallId && { toolCallId })
       })

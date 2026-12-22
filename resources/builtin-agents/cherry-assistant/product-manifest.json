@@ -1000,8 +1000,8 @@
     }
   ],
   "providers": {
-    "version": "4a5c189a267b8c77",
-    "count": 70,
+    "version": "cb03111d996b1479",
+    "count": 71,
     "entries": [
       {
         "id": "cherryin",
@@ -1170,6 +1170,10 @@
       {
         "id": "qwencloud",
         "name": "Qwen Cloud"
+      },
+      {
+        "id": "qwen-token-plan",
+        "name": "Qwen Token Plan"
       },
       {
         "id": "stepfun",
