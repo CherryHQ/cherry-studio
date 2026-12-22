@@ -162,6 +162,10 @@ export function builtinToolLabelKey(name: string): string {
   return `agent.tools.builtin.${name}.label`
 }
 
+export function builtinToolDescriptionKey(name: string): string {
+  return `agent.tools.builtin.${name}.description`
+}
+
 /** Normalize Pi's underscore-sanitized Cherry MCP server IDs (active or legacy) back to hyphenated IDs. */
 export function normalizeCherryMcpServerId(serverId: string | undefined): string | undefined {
   if (serverId === undefined) return undefined
