@@ -37,8 +37,6 @@ const notifications = getToastUtilities(resolveToastLabels)
 
 export interface ErrorToastContext {
   key?: string
-  /** Names the failed operation; the localized diagnosis then becomes the description. */
-  title?: string
   category?: ErrorCategory
   provider?: Pick<Provider, 'id' | 'name' | 'websites'>
   modelName?: string
@@ -81,23 +79,21 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     context.category && context.category !== classification.category
       ? `error.diagnosis.${context.category}`
       : classification.i18nKey
-  const run = actionKind ? actions[actionKind] : undefined
-  // Without a caller title, an unrecognized error's own text is the most useful heading.
-  const rawHeading = category === 'unknown' && !outputLimit && context.title === undefined
-  const summary = outputLimit
+  const title = outputLimit
     ? i18n.t('error.output_token_limit_reached')
     : planQuota
       ? i18n.t('models.detail.quota_insufficient_for_request')
-      : rawHeading
+      : category === 'unknown'
         ? details || i18n.t('error.unknown')
         : i18n.t(diagnosisKey)
+  const repeatsSignInTitle = diagnosisKey === 'chat.input.quota_notice.sign_in_required' && details === title
+  const run = actionKind ? actions[actionKind] : undefined
   let running = false
   const key = notifications[presentation.type]({
     key: context.key,
-    title: context.title ?? summary,
+    title,
     description:
       [
-        context.title !== undefined ? summary : undefined,
         context.mcpServer?.name ?? provider?.name,
         context.modelName,
         category === 'rate_limit' && context.retryAfterSeconds !== undefined
@@ -106,7 +102,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       ]
         .filter(Boolean)
         .join(' · ') || undefined,
-    details: rawHeading ? undefined : details,
+    details: repeatsSignInTitle || (category === 'unknown' && !outputLimit) ? undefined : details,
     action:
       run && actionKind
         ? {
