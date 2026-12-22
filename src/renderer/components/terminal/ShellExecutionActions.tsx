@@ -11,11 +11,13 @@ import { useOptionalTerminalResources } from './TerminalResourcesProvider'
 export function ShellExecutionActions({
   toolCallId,
   toolTaskId,
-  running
+  running,
+  hidden = false
 }: {
   toolCallId?: string
   toolTaskId?: string
   running?: boolean
+  hidden?: boolean
 }) {
   const { t } = useTranslation()
   const terminal = useOptionalTerminalResources()
@@ -28,7 +30,7 @@ export function ShellExecutionActions({
     (item) => toolCallId && toolTaskId && item.toolCallId === toolCallId && item.toolTaskId === toolTaskId
   )
   const { data } = useSWR(
-    sessionId && toolCallId && toolTaskId && !listed && terminal?.truncated
+    !hidden && sessionId && toolCallId && toolTaskId && !listed && terminal?.truncated
       ? (['terminal-call', sessionId, toolCallId, toolTaskId, running] as const)
       : null,
     async ([, sessionId, toolCallId, toolTaskId]) => {
@@ -43,7 +45,7 @@ export function ShellExecutionActions({
     { refreshInterval: running ? 500 : 0, dedupingInterval: 200 }
   )
   const resource = data && (!listed || data.revision > listed.revision) ? data : listed
-  if (!terminal || !resource) return null
+  if (hidden || !terminal || !resource) return null
   return (
     <div
       className="flex shrink-0 items-center gap-1"

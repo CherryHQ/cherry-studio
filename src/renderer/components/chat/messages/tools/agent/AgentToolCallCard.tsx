@@ -299,10 +299,15 @@ export function AgentToolCallCard({
     ) : (
       presentation.headerTrailing
     )
-  const shellExecutionAction =
-    toolTaskId && phase === 'running' ? (
-      <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
-    ) : null
+  // Settled cards still refresh the terminal resource list when mounted.
+  const shellExecutionAction = toolTaskId ? (
+    <ShellExecutionActions
+      toolCallId={toolCallId}
+      toolTaskId={toolTaskId}
+      running={isStreaming}
+      hidden={phase !== 'running'}
+    />
+  ) : null
   const hasMultipleActions = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean).length > 1
   const combinedActions =
     hasMultipleActions || shellExecutionAction ? (
