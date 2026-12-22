@@ -252,6 +252,7 @@ export function WorkbenchDockToggles() {
   const { t } = useTranslation()
   const {
     dockState,
+    rightWorkbenchOpen,
     isWorkbenchOpen,
     hasCleanupWarning,
     cleanupWarningLabel,
@@ -273,7 +274,7 @@ export function WorkbenchDockToggles() {
       {(['bottom', 'right'] as const).map((group) => {
         const bottom = group === 'bottom'
         const Icon = bottom ? PanelBottom : PanelRight
-        const open = dockState.openByGroup[group]
+        const open = bottom ? dockState.openByGroup.bottom : rightWorkbenchOpen
         const warning = !bottom && !isWorkbenchOpen && hasCleanupWarning
         const label = bottom ? bottomLabel : open ? t('common.close_sidebar') : toggleLabel
         const tooltip =
