@@ -1,10 +1,11 @@
 import { PassThrough } from 'node:stream'
 
-import { expect, it, vi } from 'vitest'
+import type { RpcCommand, RpcSessionState } from '@earendil-works/pi-coding-agent'
+import { expect, expectTypeOf, it, vi } from 'vitest'
 
 import { runtimeId, type ObservationPayload } from '@cherrystudio/agent-runtime'
 
-import { startPiSession } from '../src'
+import { startPiRpc, startPiSession } from '../src'
 
 async function fixture() {
   const stdin = new PassThrough()
@@ -145,5 +146,60 @@ it('allows prompt preflight to outlast the control timeout', async () => {
   } finally {
     vi.useRealTimers()
     await f.closeAndJoin()
+  }
+})
+
+it('forwards command fields unchanged and matches out-of-order replies with transport IDs', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const sent: RpcCommand[] = []
+  function reply(command: RpcCommand, data: unknown) {
+    stdout.write(
+      JSON.stringify({ type: 'response', id: command.id, command: command.type, success: true, data }) + '\n'
+    )
+  }
+  stdin.on('data', (chunk) => {
+    const command: RpcCommand = JSON.parse(chunk.toString())
+    if (command.type === 'get_state') reply(command, { sessionId: 'fixture' })
+    else sent.push(command)
+  })
+  const client = await startPiRpc({
+    backendId: runtimeId('pi'),
+    launch: { executable: 'pi', args: [], cwd: '.', env: {} },
+    report: console.error,
+    spawn: () => ({
+      stdin,
+      stdout,
+      stderr: new PassThrough(),
+      closed: new Promise(() => {}),
+      async closeAndJoin() {
+        stdout.end()
+      }
+    })
+  })
+  try {
+    expectTypeOf(client.request({ type: 'get_state' })).toEqualTypeOf<Promise<RpcSessionState>>()
+    const prompt: RpcCommand = {
+      id: 'caller',
+      type: 'prompt',
+      message: 'hello',
+      images: [{ type: 'image', mimeType: 'image/png', data: 'AA==' }],
+      streamingBehavior: 'followUp'
+    }
+    const bash: RpcCommand = { id: 'caller', type: 'bash', command: 'echo fixture', excludeFromContext: false }
+    const first = client.request(prompt)
+    const second = client.request(bash)
+    expect(sent).toEqual([
+      { ...prompt, id: expect.any(String) },
+      { ...bash, id: expect.any(String) }
+    ])
+    expect(sent[0].id).not.toBe(sent[1].id)
+    expect(prompt.id).toBe('caller')
+    reply(sent[1], { output: 'fixture' })
+    reply(sent[0], { disposition: 'queued' })
+    expect(await first).toEqual({ disposition: 'queued' })
+    expect(await second).toEqual({ output: 'fixture' })
+  } finally {
+    await client.close()
   }
 })

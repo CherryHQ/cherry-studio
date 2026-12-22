@@ -63,10 +63,9 @@ import { startPiRpc } from '@cherrystudio/agent-runtime-pi'
 
 const client = await startPiRpc(options)
 try {
-  const { commands } = client
-  const result = await commands.switch_session(sessionPath)
+  const result = await client.request({ type: 'switch_session', sessionPath })
   if (!result.cancelled) {
-    const { messages } = await commands.get_messages()
+    const { messages } = await client.request({ type: 'get_messages' })
     renderHistory(messages)
   }
 } finally {
@@ -76,7 +75,9 @@ try {
 
 The package bundles the official Pi RPC declarations at build time. Consumers
 can import `RpcCommand`, `RpcResponse` and `RpcSessionState` as types without
-installing the SDK. Each method in `PiCommands` uses its wire name and returns Pi's response data.
+installing the SDK. Pass an official `RpcCommand` to `client.request(command)`.
+The client assigns its own correlation ID, replacing any supplied `id`. All other
+fields pass through unchanged. The command type determines the returned data.
 Rejected commands throw. A prompt accepts text, optional images (base64 data
 without a URL prefix, MIME type and `type: 'image'`) and an optional streaming
 behavior. Thread input accepts the same images in the `images` field.

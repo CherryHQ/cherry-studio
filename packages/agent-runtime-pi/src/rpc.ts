@@ -1,6 +1,10 @@
-import type { RpcCommand } from '@earendil-works/pi-coding-agent'
+import type { RpcCommand, RpcResponse } from '@earendil-works/pi-coding-agent'
 
 import type { StdioProcess } from '@cherrystudio/agent-runtime/stdio'
+
+type Result<T> = T extends { data: infer D } ? D : void
+type Response<K> = Result<Extract<RpcResponse, { command: K; success: true }>>
+export type PiRequest = ReturnType<typeof connectRpc>
 
 export class PiRejection extends Error {}
 
@@ -54,8 +58,8 @@ export function connectRpc(
       fail(new Error('Invalid Pi RPC record'))
     }
   }
-  return (command: RpcCommand) =>
-    new Promise<unknown>((resolve, reject) => {
+  return <K extends RpcCommand['type']>(command: RpcCommand & { type: K }) =>
+    new Promise<Response<K>>((resolve, reject) => {
       if (failure) return reject(failure)
       const id = String(++sequence)
       const timeout = ['prompt', 'bash', 'compact', 'export_html'].includes(command.type)
@@ -65,7 +69,7 @@ export function connectRpc(
         command: command.type,
         resolve(value) {
           clearTimeout(timeout)
-          resolve(value)
+          resolve(value as Response<K>)
         },
         reject(error) {
           clearTimeout(timeout)

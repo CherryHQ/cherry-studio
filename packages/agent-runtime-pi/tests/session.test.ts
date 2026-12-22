@@ -11,9 +11,44 @@ import { expect, expectTypeOf, it } from 'vitest'
 import { runtimeId, type ObservationPayload } from '@cherrystudio/agent-runtime'
 import { spawnLocalAgentStdio } from '@cherrystudio/agent-runtime/stdio'
 
-import { startPiSession, startPiRpc, type PiCommands, type PiSessionOptions } from '../src'
+import { startPiSession, startPiRpc, type PiSessionOptions } from '../src'
 
-expectTypeOf<keyof PiCommands>().toEqualTypeOf<RpcCommand['type']>()
+const expected = [
+  'prompt',
+  'steer',
+  'follow_up',
+  'abort',
+  'clear_queue',
+  'new_session',
+  'get_state',
+  'set_model',
+  'cycle_model',
+  'get_available_models',
+  'set_thinking_level',
+  'cycle_thinking_level',
+  'get_available_thinking_levels',
+  'set_steering_mode',
+  'set_follow_up_mode',
+  'compact',
+  'set_auto_compaction',
+  'set_auto_retry',
+  'abort_retry',
+  'bash',
+  'abort_bash',
+  'get_session_stats',
+  'export_html',
+  'switch_session',
+  'fork',
+  'clone',
+  'get_fork_messages',
+  'get_entries',
+  'get_tree',
+  'get_last_assistant_text',
+  'set_session_name',
+  'get_messages',
+  'get_commands'
+] as const
+expectTypeOf<(typeof expected)[number]>().toEqualTypeOf<RpcCommand['type']>()
 
 it('exercises every native Pi command and keeps HTTP knowledge tools across session switches', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'pi-rpc-'))
@@ -177,7 +212,7 @@ it('exercises every native Pi command and keeps HTTP knowledge tools across sess
   try {
     const direct = await startPiRpc({ ...options('local-only'), spawn: undefined })
     try {
-      expect((await direct.commands.get_state()).model?.id).toBe('fixture')
+      expect((await direct.request({ type: 'get_state' })).model?.id).toBe('fixture')
     } finally {
       await direct.close()
     }
@@ -246,82 +281,99 @@ it('exercises every native Pi command and keeps HTTP knowledge tools across sess
         if (e.type === 'auto_retry_start' || e.type === 'auto_retry_end') retries.push(e)
       }
     })
-    const api = native.commands
+    const { request } = native
     try {
-      expect((await api.get_available_models()).models.some((m) => m.id === 'fixture')).toBe(true)
-      await api.cycle_model()
-      expect(await api.set_model('fixture', 'fixture')).toMatchObject({ id: 'fixture' })
-      expect((await api.get_available_thinking_levels()).levels).toContain('low')
-      await api.cycle_thinking_level()
-      await api.set_thinking_level('low')
-      await api.set_steering_mode('all')
-      await api.set_follow_up_mode('one-at-a-time')
-      await api.set_auto_compaction(false)
-      await api.set_auto_retry(false)
-      expect(await api.get_state()).toMatchObject({
+      expect((await request({ type: 'get_available_models' })).models.some((m) => m.id === 'fixture')).toBe(true)
+      await request({ type: 'cycle_model' })
+      expect(await request({ type: 'set_model', provider: 'fixture', modelId: 'fixture' })).toMatchObject({
+        id: 'fixture'
+      })
+      expect((await request({ type: 'get_available_thinking_levels' })).levels).toContain('low')
+      await request({ type: 'cycle_thinking_level' })
+      await request({ type: 'set_thinking_level', level: 'low' })
+      await request({ type: 'set_steering_mode', mode: 'all' })
+      await request({ type: 'set_follow_up_mode', mode: 'one-at-a-time' })
+      await request({ type: 'set_auto_compaction', enabled: false })
+      await request({ type: 'set_auto_retry', enabled: false })
+      expect(await request({ type: 'get_state' })).toMatchObject({
         thinkingLevel: 'low',
         steeringMode: 'all',
         followUpMode: 'one-at-a-time',
         autoCompactionEnabled: false
       })
-      expect((await api.get_commands()).commands).toBeInstanceOf(Array)
-      expect(await api.prompt('Describe this', [image])).toEqual({ disposition: 'started' })
+      expect((await request({ type: 'get_commands' })).commands).toBeInstanceOf(Array)
+      expect(await request({ type: 'prompt', message: 'Describe this', images: [image] })).toEqual({
+        disposition: 'started'
+      })
       await expect.poll(() => settled, { timeout: 5000 }).toBe(1)
       expect(imageSeen).toBe(true)
-      expect(await api.get_last_assistant_text()).toEqual({ text: 'missing' })
-      await api.set_session_name('original')
-      const original = await api.get_state()
+      expect(await request({ type: 'get_last_assistant_text' })).toEqual({ text: 'missing' })
+      await request({ type: 'set_session_name', name: 'original' })
+      const original = await request({ type: 'get_state' })
       expect(original.sessionName).toBe('original')
       expect(original.sessionFile).toBeTruthy()
-      expect((await api.get_messages()).messages.map((m) => m.role).slice(-2)).toEqual(['user', 'assistant'])
-      const { entries, leafId } = await api.get_entries()
+      expect((await request({ type: 'get_messages' })).messages.map((m) => m.role).slice(-2)).toEqual([
+        'user',
+        'assistant'
+      ])
+      const { entries, leafId } = await request({ type: 'get_entries' })
       expect(entries.length).toBeGreaterThan(1)
-      expect((await api.get_entries(leafId!)).entries).toHaveLength(0)
-      expect((await api.get_tree()).leafId).toBe(leafId)
-      const { messages } = await api.get_fork_messages()
+      expect((await request({ type: 'get_entries', since: leafId! })).entries).toHaveLength(0)
+      expect((await request({ type: 'get_tree' })).leafId).toBe(leafId)
+      const { messages } = await request({ type: 'get_fork_messages' })
       expect(messages[0].text).toContain('Describe this')
       mode = 'hold'
-      await api.prompt('waiting')
-      await expect.poll(async () => (await api.get_state()).isStreaming).toBe(true)
-      expect(await api.steer('adjust')).toEqual({ disposition: 'queued' })
-      expect(await api.follow_up('later')).toEqual({ disposition: 'queued' })
-      expect(await api.clear_queue()).toEqual({ steering: ['adjust'], followUp: ['later'] })
-      await api.abort()
+      await request({ type: 'prompt', message: 'waiting' })
+      await expect.poll(async () => (await request({ type: 'get_state' })).isStreaming).toBe(true)
+      expect(await request({ type: 'steer', message: 'adjust' })).toEqual({ disposition: 'queued' })
+      expect(await request({ type: 'follow_up', message: 'later' })).toEqual({ disposition: 'queued' })
+      expect(await request({ type: 'clear_queue' })).toEqual({ steering: ['adjust'], followUp: ['later'] })
+      await request({ type: 'abort' })
       await expect.poll(() => settled, { timeout: 5000 }).toBe(2)
       mode = 'tools'
-      expect(await api.bash('printf cherry', true)).toMatchObject({ exitCode: 0, output: 'cherry' })
-      const running = api.bash('printf ready > started && sleep 10', true)
+      expect(await request({ type: 'bash', command: 'printf cherry', excludeFromContext: true })).toMatchObject({
+        exitCode: 0,
+        output: 'cherry'
+      })
+      const running = request({ type: 'bash', command: 'printf ready > started && sleep 10', excludeFromContext: true })
       await expect.poll(() => readFile(join(cwd, 'started'), 'utf8').catch(() => ''), { timeout: 3000 }).toBe('ready')
-      await api.abort_bash()
+      await request({ type: 'abort_bash' })
       expect(await running).toMatchObject({ cancelled: true })
       const path = join(cwd, 'session.html')
-      expect(await api.export_html(path)).toEqual({ path })
+      expect(await request({ type: 'export_html', outputPath: path })).toEqual({ path })
       const data = (await readFile(path, 'utf8')).match(/id="session-data"[^>]*>([^<]+)/)?.[1]
       expect(Buffer.from(data ?? '', 'base64').toString()).toContain('Describe this')
-      expect(await api.clone()).toEqual({ cancelled: false })
-      expect((await api.get_state()).sessionId).not.toBe(original.sessionId)
-      expect(await api.fork(messages[0].entryId)).toMatchObject({ cancelled: false, text: 'Describe this' })
-      expect(await api.new_session()).toMatchObject({ cancelled: false })
-      expect((await api.get_messages()).messages.some((m) => m.role === 'user')).toBe(false)
-      expect(await api.switch_session(original.sessionFile!)).toMatchObject({ cancelled: false })
-      expect((await api.get_state()).sessionId).toBe(original.sessionId)
+      expect(await request({ type: 'clone' })).toEqual({ cancelled: false })
+      expect((await request({ type: 'get_state' })).sessionId).not.toBe(original.sessionId)
+      expect(await request({ type: 'fork', entryId: messages[0].entryId })).toMatchObject({
+        cancelled: false,
+        text: 'Describe this'
+      })
+      expect(await request({ type: 'new_session' })).toMatchObject({ cancelled: false })
+      expect((await request({ type: 'get_messages' })).messages.some((m) => m.role === 'user')).toBe(false)
+      expect(await request({ type: 'switch_session', sessionPath: original.sessionFile! })).toMatchObject({
+        cancelled: false
+      })
+      expect((await request({ type: 'get_state' })).sessionId).toBe(original.sessionId)
       calls.length = 0
       toolAvailable = false
-      await api.prompt('after switch')
+      await request({ type: 'prompt', message: 'after switch' })
       await expect.poll(() => settled, { timeout: 5000 }).toBe(3)
       expect(toolAvailable).toBe(true)
       expect(calls).toContain('tools/call')
-      expect(await api.get_last_assistant_text()).toEqual({ text: 'found' })
-      expect(await api.compact('Summarize')).toMatchObject({ summary: expect.any(String) })
+      expect(await request({ type: 'get_last_assistant_text' })).toEqual({ text: 'found' })
+      expect(await request({ type: 'compact', customInstructions: 'Summarize' })).toMatchObject({
+        summary: expect.any(String)
+      })
       mode = 'retry'
-      await api.set_auto_retry(true)
-      await api.prompt('retry please')
+      await request({ type: 'set_auto_retry', enabled: true })
+      await request({ type: 'prompt', message: 'retry please' })
       await expect.poll(() => retries.length, { timeout: 5000 }).toBe(1)
-      await api.abort_retry()
+      await request({ type: 'abort_retry' })
       await expect
         .poll(() => retries.at(-1))
         .toMatchObject({ type: 'auto_retry_end', success: false, finalError: 'Retry cancelled' })
-      expect([...exercised].sort()).toEqual(Object.keys(api).sort())
+      expect([...exercised].sort()).toEqual([...expected].sort())
     } finally {
       await native.close()
     }

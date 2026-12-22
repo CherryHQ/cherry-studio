@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
+import type { RpcCommand } from '@earendil-works/pi-coding-agent'
 import * as z from 'zod'
 
 import {
@@ -21,11 +22,10 @@ import {
   type SpawnStdio
 } from '@cherrystudio/agent-runtime/stdio'
 
-import { commands, type PiImage, type PiCommands } from './commands'
-import { connectRpc, PiRejection } from './rpc'
+import { connectRpc, PiRejection, type PiRequest } from './rpc'
 import { createTurn } from './turn'
 
-export type { PiCommands, PiImage } from './commands'
+export type PiImage = NonNullable<Extract<RpcCommand, { type: 'prompt' }>['images']>[number]
 export type { RpcCommand, RpcResponse, RpcSessionState } from '@earendil-works/pi-coding-agent'
 
 export interface PiSessionOptions {
@@ -105,11 +105,10 @@ async function openPi(
     disconnect?.(Boolean(closing))
     if (!closing) void close().catch(report)
   })
-  const api = commands(request)
   const initial = await withStartupSignal(
     signal,
     async () => {
-      const value = state.parse(await api.get_state())
+      const value = state.parse(await request({ type: 'get_state' }))
       if (lost) throw new Error('Pi closed during startup')
       if (!ready) throw new Error('Pi HTTP MCP extension failed to initialize')
       initialized = true
@@ -117,14 +116,14 @@ async function openPi(
     },
     close
   )
-  return { initial, api, close, closed: child.closed, unavailable: () => lost || Boolean(closing) }
+  return { initial, request, close, closed: child.closed, unavailable: () => lost || Boolean(closing) }
 }
 
 export async function startPiRpc(
   options: PiSessionOptions
-): Promise<{ commands: PiCommands; close: () => Promise<void>; closed: StdioProcess['closed'] }> {
-  const { api, close, closed } = await openPi(options)
-  return { commands: api, close, closed }
+): Promise<{ request: PiRequest; close: () => Promise<void>; closed: StdioProcess['closed'] }> {
+  const { request, close, closed } = await openPi(options)
+  return { request, close, closed }
 }
 
 export interface PiThreadHandle extends ThreadHandle {
@@ -154,7 +153,7 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
     clearTurn()
   }
 
-  const { initial, api, close, unavailable } = await openPi(
+  const { initial, request, close, unavailable } = await openPi(
     options,
     (record) => {
       const result = active?.project(record)
@@ -182,7 +181,7 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
         const turn = createTurn(feed, thread, inputId)
         active = turn
         try {
-          const response = await api.prompt(text, images)
+          const response = await request({ type: 'prompt', message: text, images })
           const handled = z.object({ disposition: z.literal('handled') }).safeParse(response).success
           const facts = handled ? (['accepted', 'locally-handled'] as const) : (['accepted'] as const)
           if (active === turn) {
@@ -190,7 +189,7 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
             feed.publish({ type: 'input.changed', input: { inputId, facts } })
             if (handled) {
               // Extension commands can replace the session even on a single-thread connection.
-              if ((await api.get_state()).sessionId !== thread.id) {
+              if ((await request({ type: 'get_state' })).sessionId !== thread.id) {
                 released = true
                 feed.close('source-lost')
               }
@@ -207,7 +206,7 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
     async interrupt() {
       if (released || unavailable()) return failure('interrupt', 'Pi session closed')
       try {
-        await api.abort()
+        await request({ type: 'abort' })
         return { status: 'confirmed', value: undefined }
       } catch (error) {
         return failure('abort', error)
@@ -216,8 +215,8 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
     async contextUsage() {
       if (released || unavailable()) return failure('contextUsage', 'Pi session closed')
       try {
-        const { model } = state.parse(await api.get_state())
-        const { contextUsage } = stats.parse(await api.get_session_stats())
+        const { model } = state.parse(await request({ type: 'get_state' }))
+        const { contextUsage } = stats.parse(await request({ type: 'get_session_stats' }))
         if (!model) return failure('contextUsage', 'No model')
         const id = model.provider + '/' + model.id
         return {
@@ -239,7 +238,7 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
     async compact(instructions) {
       if (released || unavailable()) return failure('compact', 'Pi session closed')
       try {
-        const { summary } = await api.compact(instructions)
+        const { summary } = await request({ type: 'compact', customInstructions: instructions })
         return { status: 'confirmed', value: { compacted: true, summary } }
       } catch (error) {
         return failure('compact', error)
