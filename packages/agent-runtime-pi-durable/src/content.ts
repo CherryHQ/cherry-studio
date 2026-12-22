@@ -1,9 +1,17 @@
 import { copyJson, isJsonValue } from '@earendil-works/chord/json'
 import type { AssistantMessage, ToolResultMessage, UserMessage } from '@earendil-works/pi-ai'
-import type { EntryRecord, LiveState, ToolSlot } from '@earendil-works/pi-durable'
+import {
+  AssistantEntry,
+  ToolResultEntry,
+  UserEntry,
+  type EntryRecord,
+  type LiveState,
+  type ToolSlot
+} from '@earendil-works/pi-durable'
 
 import { immutable, projectNestedTool, snapshotToolPart, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 
+import { ENTRY_KINDS } from './behavior/core/facts'
 import { productInputId } from './inputLookup'
 
 type ToolPart = Extract<RuntimeMessage['parts'][number], { type: 'dynamic-tool' }>
@@ -81,13 +89,7 @@ export class ContentProjection {
   }
 
   entry(entry: EntryRecord, responseIds?: Map<string, string>): void {
-    if (
-      !entry.model ||
-      entry.kind === 'cherry.imported-history' ||
-      entry.kind === 'cherry.reference-context' ||
-      entry.kind === 'cherry.shell-task-notification'
-    )
-      return
+    if (!entry.model || !isProjectedEntry(entry)) return
     for (const [index, message] of entry.model.entries()) {
       if (message.role === 'system') continue
       if (message.role === 'toolResult') {
@@ -229,6 +231,16 @@ export class ContentProjection {
     }
     return draft.seal()
   }
+}
+
+function isProjectedEntry(entry: EntryRecord): boolean {
+  return (
+    UserEntry.is(entry) ||
+    AssistantEntry.is(entry) ||
+    ToolResultEntry.is(entry) ||
+    entry.kind === 'cherry.user-input' ||
+    entry.kind === ENTRY_KINDS.subagentMessage
+  )
 }
 
 function isLiveShell(slot: ToolSlot) {
