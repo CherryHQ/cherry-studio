@@ -610,6 +610,6 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
       })
     } finally {
       await bridge.close()
-      }
+    }
   })
 })
