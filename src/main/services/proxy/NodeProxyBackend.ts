@@ -104,9 +104,11 @@ class SelectiveDispatcher extends Dispatcher {
       }
       throw new errors.ClientDestroyedError()
     }
-    const target =
-      opts.origin && this.shouldByPass(opts.origin.toString()) ? this.directDispatcher : this.proxyDispatcher
-    return this.dispatchTracked(target, opts, handler)
+    if (opts.origin && this.shouldByPass(opts.origin.toString())) {
+      // Bypassed direct dispatches never use proxyDispatcher and must not block its close().
+      return this.directDispatcher.dispatch(opts, handler)
+    }
+    return this.dispatchTracked(this.proxyDispatcher, opts, handler)
   }
 
   close(): Promise<void> {

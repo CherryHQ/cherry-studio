@@ -730,4 +730,53 @@ describe('NodeProxyBackend fetch dispatcher lifecycle', () => {
       expect(getGlobalDispatcher()).toBe(initialDispatcher)
     }
   })
+
+  it('closes the obsolete proxy agent immediately even while a bypassed direct request is active', async () => {
+    const initialDispatcher = getGlobalDispatcher()
+    const env = captureProxyEnv()
+    let markArrived!: () => void
+    const arrived = new Promise<void>((resolve) => {
+      markArrived = resolve
+    })
+    let finishBypassed!: () => void
+    const bypassedServer = await startTestHttpServer((_request, response) => {
+      markArrived()
+      finishBypassed = () => response.end('bypassed-ok')
+    })
+    const proxy = await startForwardingProxyServer()
+    const backend = new NodeProxyBackend()
+
+    try {
+      await backend.configure(
+        proxy.url,
+        { kind: 'http', url: proxy.url, displayOrigin: proxy.url },
+        ['127.0.0.1'],
+        () => env.setHttpProxy(proxy.url)
+      )
+      const firstDispatcher = getGlobalDispatcher()
+      const firstCloseSpy = vi.spyOn(firstDispatcher, 'close')
+      const underlyingAgent = Reflect.get(firstDispatcher, 'proxyDispatcher') as {
+        closed: boolean
+        destroyed: boolean
+      }
+
+      const fetchPromise = undiciFetch(`${bypassedServer.url}/stream`)
+      await arrived
+
+      await backend.configure(undefined, null, [], () => env.restore())
+      await firstCloseSpy.mock.results[0].value
+      expect(underlyingAgent.closed).toBe(true)
+      expect(underlyingAgent.destroyed).toBe(true)
+      expect(proxy.getHits()).toHaveLength(0)
+
+      finishBypassed()
+      const response = await fetchPromise
+      expect(await response.text()).toBe('bypassed-ok')
+    } finally {
+      finishBypassed?.()
+      await backend.configure(undefined, null, [], () => env.restore())
+      await Promise.all([bypassedServer.close(), proxy.close()])
+      expect(getGlobalDispatcher()).toBe(initialDispatcher)
+    }
+  })
 })
