@@ -19,13 +19,17 @@ import { modelService } from '@data/services/ModelService'
 import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
+import { getManualCompactionTurn } from '@main/ai/agentSession/manualCompactCommand'
+import { modelSupportsTools } from '@main/ai/agentSession/modelToolCapability'
 import { type IdleShellWakeupClaim, type ShellWakeupOwner } from '@main/ai/agentSession/shellCompletion'
 import {
   externalizePersistedAgentSessionToolMedia,
   hasInlineToolOutputMedia
 } from '@main/ai/contextBuild/toolMediaStore'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
+import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
+import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
@@ -108,7 +112,7 @@ import {
 } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { supportsPromptSuggestion, type PromptSuggestionCapability } from '@shared/ai/promptSuggestion'
-import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
+import { aiStreamAdmissionReasons, type AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import {
   AgentTypeSchema,
@@ -5582,6 +5586,21 @@ export class AgentSessionRuntimeService extends BaseService {
         type: 'reply-delivery-failed',
         turn,
         error: serializeError(new Error(`Agent ${entry.agentId} has no model configured`))
+      })
+      return
+    }
+    const isCompact = getManualCompactionTurn(
+      entry.agentType,
+      buildAgentUserContent(turn.userMessage),
+      turn.systemReminder === true
+    )
+    const providerModelId = getProviderModelId(turn.modelId)
+    if (providerModelId && !isCompact && !modelSupportsTools(providerModelId)) {
+      this.applyRuntimeStateEvent(entry, { type: 'clear-queue' })
+      this.applyRuntimeStateEvent(entry, {
+        type: 'reply-delivery-failed',
+        turn,
+        error: serializeError(new AiStreamAdmissionError(aiStreamAdmissionReasons.MODEL_TOOL_CALLING_UNSUPPORTED))
       })
       return
     }

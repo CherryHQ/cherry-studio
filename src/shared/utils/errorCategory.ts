@@ -10,6 +10,7 @@ export const ERROR_CATEGORIES = [
   'permission',
   'region',
   'model',
+  'tool_unsupported',
   'quota',
   'rate_limit',
   'context_length',
@@ -918,6 +919,14 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   ) {
     return 'parse'
   }
+
+  if (
+    (status === undefined || status === 400) &&
+    (msg.includes('the requested model does not support function calling') ||
+      msg.includes('the model does not support function calling.') ||
+      msg.includes('model_tool_calling_unsupported'))
+  )
+    return 'tool_unsupported'
 
   // Recover only a provider-request marker; HTTP codes inside a validation diagnostic name other resources.
   // Without structured status, the provider's invalid_request_error type remains a request rejection.

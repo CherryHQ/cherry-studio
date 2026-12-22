@@ -17,6 +17,7 @@ type AutoCreateEntryProps = {
   portalContainer: HTMLElement | null
   fallbackAvatar: string
   modelFilter?: ModelSelectorFilter
+  isModelDisabled?: ModelSelectorFilter
   includeAgentOnlyModels: boolean
   /** Locks the fields while the resource is being created. */
   disabled: boolean
@@ -34,6 +35,7 @@ export function AutoCreateEntry({
   portalContainer,
   fallbackAvatar,
   modelFilter,
+  isModelDisabled,
   includeAgentOnlyModels,
   disabled,
   onImagePendingChange,
@@ -92,6 +94,7 @@ export function AutoCreateEntry({
         form={form}
         portalContainer={portalContainer}
         modelFilter={modelFilter}
+        isModelDisabled={isModelDisabled}
         includeAgentOnlyModels={includeAgentOnlyModels}
         onSettingsNavigate={onSettingsNavigate}
         description={runtimeHint}

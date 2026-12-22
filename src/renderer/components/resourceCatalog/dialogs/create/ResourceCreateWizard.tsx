@@ -9,7 +9,7 @@ import { toAgentChannelDraft } from '@renderer/components/channel/channelDraft'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
-import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
+import { isModelToolCallingDisabled, useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useIsCherryCloudModelSelectable } from '@renderer/hooks/cherryCloud/useIsCherryCloudModelSelectable'
 import { type AutoConfigProgressView, useResourceAutoConfigure } from '@renderer/hooks/resourceCatalog'
 import { useDefaultModel, useModels } from '@renderer/hooks/useModel'
@@ -303,6 +303,7 @@ export function ResourceCreateWizard({
     availableModels.some((model) => model.id === defaultModel.id) &&
     defaultModelProvider?.isEnabled &&
     (!activeModelFilter || activeModelFilter(defaultModel, defaultModelProvider)) &&
+    (kind !== 'agent' || !isModelToolCallingDisabled(defaultModel)) &&
     isModelSelectable(defaultModel)
       ? defaultModel.id
       : null
@@ -706,6 +707,7 @@ export function ResourceCreateWizard({
                       portalContainer={dialogContentElement}
                       fallbackAvatar={getResourceCreateDefaultAvatar(kind)}
                       modelFilter={activeModelFilter}
+                      isModelDisabled={kind === 'agent' ? isModelToolCallingDisabled : undefined}
                       includeAgentOnlyModels={kind === 'agent'}
                       disabled={submitting}
                       onImagePendingChange={setImagePending}
@@ -786,6 +788,7 @@ export function ResourceCreateWizard({
                           portalContainer={dialogContentElement}
                           fallbackAvatar={getResourceCreateDefaultAvatar(kind)}
                           modelFilter={activeModelFilter}
+                          isModelDisabled={kind === 'agent' ? isModelToolCallingDisabled : undefined}
                           showAgentFields={kind === 'agent'}
                           onSettingsNavigate={closeBeforeAction}
                         />

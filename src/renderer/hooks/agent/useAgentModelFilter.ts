@@ -6,8 +6,7 @@
  * Pi also excludes providers whose authentication requires an external CLI.
  *
  * Default `null`-typed agents fall through to the shared "agent-friendly"
- * filter (drops embedding / rerank / image-generation models — none of
- * those make sense as chat targets).
+ * filter, which drops non-chat models.
  */
 
 import { useMemo } from 'react'
@@ -16,6 +15,9 @@ import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentType } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
+import { isFunctionCallingModel } from '@shared/utils/model'
+
+export const isModelToolCallingDisabled = (model: Model): boolean => !isFunctionCallingModel(model)
 
 type ModelPredicate = (model: Model, provider?: Provider) => boolean
 

@@ -20,7 +20,10 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
+import { getManualCompactionTurn } from '@main/ai/agentSession/manualCompactCommand'
+import { modelSupportsTools } from '@main/ai/agentSession/modelToolCapability'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
+import { extractAgentMessageText } from '@main/ai/runtime/agentUserContent'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { topicNamingService } from '@main/services/TopicNamingService'
@@ -28,6 +31,7 @@ import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { type ExecutionId, getProviderModelId } from '@shared/ai/executionIdentity'
 import { getLocalAgentProtocol, isLocalAgentPlaceholderTitle } from '@shared/ai/localAgent'
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
@@ -38,6 +42,7 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { validateEditedInput } from '../../agentSession/editInput'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
+import { AiStreamAdmissionError } from '../admission'
 import type { StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
@@ -86,6 +91,7 @@ export type ValidatedAgentDispatch = {
   userMessageId: string
   userMessageParts: CherryMessagePart[]
   deliveryMessage?: AgentSessionMessageEntity
+  compactionOnly?: boolean
   resendUnsent?: Pick<AgentSessionMessageEntity, 'id' | 'updatedAt'>
   shouldAutoNameInitialTurn: boolean
 }
@@ -213,6 +219,13 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (unsent && (unsent.role !== 'user' || unsent.status !== 'paused' || unsent.delivery || deliveryMessage))
       throw DataApiErrorFactory.resourceLocked('Message', unsent.id, 'a changed or already resent input')
     const userMessageParts = (unsent ? unsent.data.parts : (deliveryMessage?.data.parts ?? req.userMessageParts)) ?? []
+    const compactionOnly = !!providerUniqueModelId && !modelSupportsTools(providerUniqueModelId)
+    if (
+      compactionOnly &&
+      (deliveryMessage || !getManualCompactionTurn(agent.type, extractAgentMessageText(userMessageParts), false))
+    ) {
+      throw new AiStreamAdmissionError(aiStreamAdmissionReasons.MODEL_TOOL_CALLING_UNSUPPORTED)
+    }
     if (
       !deliveryMessage &&
       !AGENT_RUNTIME_CAPABILITIES[agent.type].knowledgeBases &&
@@ -281,6 +294,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       userMessageId: deliveryMessage?.id ?? uuidv7(),
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
+      ...(compactionOnly ? { compactionOnly } : {}),
       ...(unsent && { resendUnsent: { id: unsent.id, updatedAt: unsent.updatedAt } }),
       shouldAutoNameInitialTurn
     }
@@ -513,6 +527,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
       }
       this.assertAppendable(validated)
       const followUp = req.trigger === 'submit-message' ? req.followUp : undefined
+      // A steer becomes a system reminder and cannot execute a manual command.
+      if (validated.compactionOnly && !followUp) {
+        throw new AiStreamAdmissionError(aiStreamAdmissionReasons.MODEL_TOOL_CALLING_UNSUPPORTED)
+      }
       const stageFollowup = validated.agentType === 'pi-durable' && followUp === true
       const params = {
         sessionId: validated.sessionId,

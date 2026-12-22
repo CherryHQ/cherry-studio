@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 
 import type { StreamListener } from '../../types'
 import type { MainDispatchRequest } from '../dispatch'
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   ensureTraceIdTx: vi.fn(),
   getAgent: vi.fn(),
+  getModel: vi.fn(),
   captureHead: vi.fn(),
   branchTip: vi.fn(),
   saveMessage: vi.fn(),
@@ -69,7 +71,7 @@ vi.mock('@main/services/TopicNamingService', () => ({
 }))
 
 vi.mock('@data/services/ModelService', () => ({
-  modelService: { getNamesByUniqueIdsTx: () => mocks.getModelNames() }
+  modelService: { getByKey: mocks.getModel, getNamesByUniqueIdsTx: () => mocks.getModelNames() }
 }))
 
 vi.mock('@application', () => ({
@@ -112,6 +114,7 @@ describe('AgentChatContextProvider', () => {
       connect: vi.fn(),
       validateSession: mocks.runtimeValidateSession
     })
+    mocks.getModel.mockReturnValue({ capabilities: ['function-call'] })
     mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/tmp' } })
     mocks.ensureTraceIdTx.mockReturnValue('a'.repeat(32))
     mocks.getAgent.mockReturnValue({
@@ -181,6 +184,83 @@ describe('AgentChatContextProvider', () => {
     // clearAllMocks preserves return values: re-seed the name map so override
     // tests can't leak state into later cases.
     mocks.getModelNames.mockReturnValue(new Map())
+  })
+
+  it('refuses an incapable model before persisting rows', async () => {
+    mocks.getModel.mockReturnValue({ capabilities: [] })
+    await expect(provider.prepareDispatch(makeSubscriber(), openReq())).rejects.toMatchObject({
+      name: 'AiStreamAdmissionError',
+      reason: 'MODEL_TOOL_CALLING_UNSUPPORTED'
+    })
+    expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
+    expect(mocks.saveMessage).not.toHaveBeenCalled()
+  })
+
+  it('checks the session override but uses the agent default for scheduled work', async () => {
+    mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', model: 'anthropic::claude-opus' })
+    mocks.getModel.mockImplementation((_provider, id) => ({
+      capabilities: id === 'claude-opus' ? [] : ['function-call']
+    }))
+    await expect(provider.validateDispatch(openReq())).rejects.toMatchObject({
+      reason: 'MODEL_TOOL_CALLING_UNSUPPORTED'
+    })
+    await expect(provider.validateDispatch(openReq({ headless: true }))).resolves.toMatchObject({
+      uniqueModelId: 'anthropic::claude-sonnet'
+    })
+  })
+
+  it('leaves missing models to model resolution and propagates other lookup failures', async () => {
+    mocks.getModel.mockImplementationOnce(() => {
+      throw DataApiErrorFactory.notFound('Model', 'claude-sonnet')
+    })
+    await expect(provider.validateDispatch(openReq())).resolves.toMatchObject({
+      uniqueModelId: 'anthropic::claude-sonnet'
+    })
+    const failure = new Error('lookup failed')
+    mocks.getModel.mockImplementationOnce(() => {
+      throw failure
+    })
+    await expect(provider.validateDispatch(openReq())).rejects.toBe(failure)
+  })
+
+  describe('Pi Durable without tool support', () => {
+    beforeEach(() => {
+      runtimeDriverRegistry.register({
+        type: 'pi-durable',
+        connect: vi.fn(),
+        validateSession: mocks.runtimeValidateSession
+      })
+      mocks.getAgent.mockReturnValue({
+        id: 'agent-1',
+        name: 'Agent',
+        type: 'pi-durable',
+        model: 'anthropic::claude-sonnet'
+      })
+      mocks.getModel.mockReturnValue({ capabilities: [] })
+    })
+
+    it.each(['/compact', '  /compact  ', '/compact instructions'])('admits manual compaction %s', async (text) => {
+      await expect(
+        provider.validateDispatch(openReq({ userMessageParts: [{ type: 'text', text }] }))
+      ).resolves.toMatchObject({ uniqueModelId: 'anthropic::claude-sonnet' })
+    })
+
+    it.each(['hello', '/compactness', 'please /compact'])('refuses non-command text %s', async (text) => {
+      await expect(
+        provider.validateDispatch(openReq({ userMessageParts: [{ type: 'text', text }] }))
+      ).rejects.toMatchObject({ reason: 'MODEL_TOOL_CALLING_UNSUPPORTED' })
+    })
+
+    it('rejects a steer before storing it even if its text is /compact', async () => {
+      mocks.runtimeIsSessionBusy.mockReturnValue(true)
+      await expect(
+        provider.prepareDispatch(
+          makeSubscriber(),
+          openReq({ followUp: false, userMessageParts: [{ type: 'text', text: '/compact' }] })
+        )
+      ).rejects.toMatchObject({ reason: 'MODEL_TOOL_CALLING_UNSUPPORTED' })
+      expect(mocks.saveMessage).not.toHaveBeenCalled()
+    })
   })
 
   it('keeps the captured branch when the user changes selection during validation', async () => {
