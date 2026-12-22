@@ -8,6 +8,8 @@ import enUS from '@renderer/i18n/locales/en-us.json'
 import esES from '@renderer/i18n/locales/es-es.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import i18n from '@renderer/i18n/resolver'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 vi.mock('@renderer/services/toast', (importOriginal) => importOriginal())
 vi.mock('@cherrystudio/ui', async () => import('@cherrystudio/ui/components/primitives/toast'))
@@ -98,6 +100,26 @@ it('keeps Cloud rate limits retryable even when their text mentions quota', asyn
   expect(shown.action?.label).toBe(enUS['toast.error.retry'])
   await shown.action!.onClick()
   expect(retry).toHaveBeenCalledOnce()
+})
+
+// Observed in 2.2.10: "对话命名失败: Cherry Cloud model is unavailable" mixed languages in one toast.
+describe('operation-titled error toasts', () => {
+  const providerFailure = (message: string) =>
+    new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, { name: 'ModelUnavailableError', message, stack: null })
+
+  it.each([
+    ['Cherry Cloud model is unavailable', 'error.diagnosis.model'],
+    ['Cherry Cloud model availability could not be refreshed', 'error.diagnosis.unknown']
+  ] as const)('shows "%s" as the operation and a localized cause, raw text only in details', async (message, cause) => {
+    await i18n.changeLanguage('zh')
+    const title = zhCN['message.error.fetchTopicName']
+    const key = toast.errorFromException(providerFailure(message), { title })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.title).toBe(title)
+    expect(shown.description).toBe(zhCN[cause])
+    expect(shown.details).toBe(message)
+  })
 })
 
 describe('DSH runtime startup toasts', () => {
