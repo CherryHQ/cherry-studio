@@ -22638,6 +22638,47 @@
     },
     {
       "capabilities": [
+        "reasoning",
+        "function-call",
+        "image-recognition",
+        "video-recognition"
+      ],
+      "contextWindow": 1048576,
+      "family": "kimi-k3.2",
+      "id": "k3-2-flash",
+      "inputModalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "metadata": {},
+      "name": "Kimi K3.2 Flash",
+      "outputModalities": [
+        "text"
+      ],
+      "ownedBy": "moonshot",
+      "reasoning": {
+        "controls": [
+          {
+            "default": "high",
+            "kind": "effort",
+            "values": [
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        ],
+        "defaultEffort": "high",
+        "supportedEfforts": [
+          "low",
+          "high",
+          "max"
+        ]
+      }
+    },
+    {
+      "capabilities": [
         "function-call",
         "reasoning",
         "structured-output"
@@ -38345,5 +38386,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "041e864d3ba231d6"
+  "version": "313971b223e4bc14"
 }
