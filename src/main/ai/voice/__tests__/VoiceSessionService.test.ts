@@ -366,7 +366,8 @@ describe('VoiceSessionService file and admission contract', () => {
     expect(native.transcribe).not.toHaveBeenCalled()
     const [url, request] = vi.mocked(customFetch).mock.calls[0]
     expect(url).toBe('https://cloud.example/v1/audio/transcriptions')
-    expect((request?.body as FormData | undefined)?.get('file')).toMatchObject({ type: 'audio/webm' })
+    const form = await new Response(request?.body, { headers: request?.headers }).formData()
+    expect(form.get('file')).toMatchObject({ type: 'audio/webm' })
     expect(service.getState(a).phase).toBe('idle')
     await expect(files.getById(input.fileEntryId)).rejects.toBeDefined()
   })

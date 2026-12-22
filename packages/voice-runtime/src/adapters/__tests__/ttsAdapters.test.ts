@@ -59,6 +59,30 @@ describe('TTS adapters', () => {
 
     expect(chunks).toHaveLength(1)
     expect(Array.from(chunks[0]?.data ?? [])).toEqual([0x0a, 0x0b, 0x0c])
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as {
+      stream_options?: { exclude_aggregated_audio?: boolean }
+    }
+    expect(body.stream_options).toEqual({ exclude_aggregated_audio: true })
+  })
+
+  it('yields MiniMax audio when a short text arrives in a single status=2 frame', async () => {
+    const encoder = new TextEncoder()
+    const sse = 'data: {"base_resp":{"status_code":0},"data":{"audio":"010203","status":2}}\n\n'
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(streamFromChunks([encoder.encode(sse)]), { status: 200 }))
+
+    const adapter = createMiniMaxTtsAdapter({ apiKey: 'mm-key', region: 'cn' }, { fetch: fetchMock })
+    const chunks = []
+    for await (const chunk of adapter.synthesizeStream({
+      text: '嗨',
+      voiceId: 'female-shaonv'
+    })) {
+      chunks.push(chunk)
+    }
+
+    expect(chunks).toHaveLength(1)
+    expect(Array.from(chunks[0]?.data ?? [])).toEqual([0x01, 0x02, 0x03])
   })
 
   it('surfaces MiniMax API errors inside SSE payloads', async () => {
