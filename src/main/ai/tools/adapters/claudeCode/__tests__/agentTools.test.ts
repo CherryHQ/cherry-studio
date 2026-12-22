@@ -222,7 +222,7 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
         expect(snapshot.isDisabled('mcp__docs-706f9c9b__search')).toBe(false)
         expect(snapshot.disallowedToolNames()).toContain('mcp__docs__search')
         expect(snapshot.disallowedToolNames()).not.toContain('mcp__docs-706f9c9b__search')
-        }
+      }
     )
   })
 
@@ -249,5 +249,5 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     mocks.listMcpTools.mockReturnValue([{ name: 'docs.search' }, { name: 'docs_search' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
     expect(accessFor(snapshot, 'mcp__server__docs_search').enabled).toBe(false)
-    })
+  })
 })
