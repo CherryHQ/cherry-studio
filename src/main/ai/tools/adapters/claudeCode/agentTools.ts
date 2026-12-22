@@ -167,9 +167,14 @@ export async function createClaudeAgentToolPolicySnapshot(
     // Removing an earlier same-name mount mid-turn re-claims the survivor under the bare
     // name; its running registration still asks under the hash-suffixed name. Bind by
     // server id + tool name so the refresh does not invalidate the live identity.
-    if (!original) return undefined
+    if (!original) {
+      // Prewarm snapshot: no mounted identity to contradict the current one, and any
+      // rename/removal is already reflected in `identities`, so bind the exact match.
+      return tool ?? undefined
+    }
     return [...identities.values()].find(
-      (candidate) => candidate != null && candidate.serverId === original.serverId && candidate.name === original.name
+      (candidate): candidate is McpIdentity =>
+        candidate != null && candidate.serverId === original.serverId && candidate.name === original.name
     )
   }
 
