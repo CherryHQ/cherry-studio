@@ -45,6 +45,7 @@ import {
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { probeReadable } from '@main/utils/file'
+import { ModelImageResizeError } from '@main/utils/image'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { LocalAgentNotice } from '@shared/ai/localAgent'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
@@ -1207,7 +1208,14 @@ async function materializeUserContent(
     let parsed = fileEntryId && preparedDataUrl?.isBase64 ? preparedDataUrl : null
     if (!parsed) {
       const inlineType = toClaudeImageMediaType(preparedDataUrl?.mediaType)
-      const materialized = await materializeNativeFilePart(inlineType ? { ...part, mediaType: inlineType } : part)
+      let materialized: FileUIPart | null
+      try {
+        materialized = await materializeNativeFilePart(inlineType ? { ...part, mediaType: inlineType } : part)
+      } catch (error) {
+        if (!(error instanceof ModelImageResizeError)) throw error
+        routeWithoutImage(originalPart)
+        continue
+      }
       if (!materialized) {
         // Conversion found nothing sendable — the file itself may still be readable at its path.
         routeWithoutImage(originalPart)

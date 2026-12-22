@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import type { Options, SDKResultSuccess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
@@ -19,6 +21,7 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 import { t } from '@main/i18n'
 import * as processRunner from '@main/utils/processRunner'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
+import type { FileUIPart } from '@shared/data/types/message'
 
 import { assistantMessage, wireProcess } from '../../../../../../packages/agent-runtime-claude-code/tests/wireFixture'
 import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
@@ -158,10 +161,10 @@ async function session({
   })
   await connection.start(test.directory)
   const options = runtimeLaunch.options!
-  const input = (text: string) => ({
+  const input = (text: string, files: FileUIPart[] = []) => ({
     message: messages.saveMessage({
       sessionId,
-      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text }] } }
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text }, ...files] } }
     })
   })
   return { ...test, connection, events, options, input }
@@ -182,6 +185,37 @@ function result(sessionId: string, userId: string, extra: Partial<SDKResultSucce
     ...extra
   } as SDKResultSuccess
 }
+
+it.each([false, true])('clamps a direct image or sends its path on resize failure (fail=%s)', async (fail) => {
+  const { connection, directory, wire, input } = await session()
+  const imagePath = join(directory, 'large.png')
+  await sharp({ create: { width: 2001, height: 1000, channels: 3, background: fail ? '#123456' : '#654321' } })
+    .png()
+    .toFile(imagePath)
+  const turn = input('inspect', [
+    {
+      type: 'file',
+      mediaType: 'image/png',
+      filename: 'large.png',
+      url: pathToFileURL(imagePath).href
+    }
+  ])
+  if (fail) vi.spyOn(sharp.prototype, 'toBuffer').mockRejectedValueOnce(new Error('encode'))
+  await connection.send(turn)
+  await expect.poll(() => wire.inputs.at(-1)?.uuid).toBe(turn.message.id)
+  const content = wire.inputs.at(-1)!.message.content
+  if (fail) {
+    expect(content).toContain(imagePath)
+    return
+  }
+  const image = Array.isArray(content) && content.find((block) => block.type === 'image')
+  if (!image || image.source.type !== 'base64') throw new Error('Expected inline image')
+  expect(await sharp(Buffer.from(image.source.data, 'base64')).metadata()).toMatchObject({
+    width: 2000,
+    height: 1000,
+    format: 'png'
+  })
+})
 
 it('sends successive turns to the selected CLI in one SDK session with the local profile', async () => {
   const { connection, options, directory, spawn, wire, launch, events, input } = await session()
