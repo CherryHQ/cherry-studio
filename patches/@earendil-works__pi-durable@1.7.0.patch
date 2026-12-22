@@ -1488,7 +1488,7 @@ index dc06b0be86a2..78fd2c120ab3 100644
  export { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor, imageLimits, type PreparedImage, } from "./image-processor.ts";
  export { createReadTool, type ReadToolDetails, type ReadToolInput, type ReadToolOptions } from "./read.ts";
 diff --git a/dist/tools/edit-diff.js b/dist/tools/edit-diff.js
-index b072c1c..bcdbd3c 100644
+index b072c1c..722c40d 100644
 --- a/dist/tools/edit-diff.js
 +++ b/dist/tools/edit-diff.js
 @@ -1,6 +1,7 @@
@@ -1499,7 +1499,7 @@ index b072c1c..bcdbd3c 100644
  import * as Diff from "diff";
  export function detectLineEnding(content) {
      const crlfIdx = content.indexOf("\r\n");
-@@ -258,7 +259,100 @@ export function applyEditsToNormalizedContent(normalizedContent, edits, path) {
+@@ -258,7 +259,135 @@ export function applyEditsToNormalizedContent(normalizedContent, edits, path) {
      if (baseContent === newContent) {
          throw getNoChangeError(path, normalizedEdits.length);
      }
@@ -1517,16 +1517,34 @@ index b072c1c..bcdbd3c 100644
 +}
 +
 +// Match offsets can be fuzzy-normalized. Only line numbers are stable across that mapping.
-+function lineWindow(text, context) {
-+    let cursor = 0;
-+    let line = 0;
-+    return (first, last) => {
-+        while (line < first && cursor < text.length) {
++function lineLocator(text) {
++    let cursor = 0, line = 0;
++    return (target) => {
++        while (line > target) {
++            cursor = cursor <= 1 ? 0 : text.lastIndexOf("\n", cursor - 2) + 1;
++            line--;
++        }
++        while (line < target && cursor < text.length) {
 +            const end = text.indexOf("\n", cursor);
-+            cursor = end < 0 ? text.length : end + 1;
++            if (end < 0) return text.length;
++            cursor = end + 1;
 +            line++;
 +        }
-+        let start = cursor;
++        return cursor;
++    };
++}
++
++function linesEqual(a, aStart, aEnd, b, bStart, bEnd) {
++    if (aEnd - aStart !== bEnd - bStart) return false;
++    for (; aStart < aEnd; aStart++, bStart++)
++        if (a.charCodeAt(aStart) !== b.charCodeAt(bStart)) return false;
++    return true;
++}
++
++function lineWindow(text, context) {
++    const locate = lineLocator(text);
++    return (first, last) => {
++        let start = locate(first);
 +        for (let i = 0; i < context && start > 0; i++)
 +            start = start === 1 ? 0 : text.lastIndexOf("\n", start - 2) + 1;
 +        let longest = 0;
@@ -1557,6 +1575,10 @@ index b072c1c..bcdbd3c 100644
 +    const { baseContent, newContent, matchedEdits, replacementBaseContent } = applied;
 +    const oldWindow = lineWindow(baseContent, contextLines);
 +    const newWindow = lineWindow(newContent, contextLines);
++    const oldStart = lineLocator(baseContent), newStart = lineLocator(newContent);
++    const sameLine = (oldIndex, newIndex) => linesEqual(
++        baseContent, oldStart(oldIndex), oldStart(oldIndex + 1),
++        newContent, newStart(newIndex), newStart(newIndex + 1));
 +    let offset = 0, oldLine = 0, newLine = 0, maxLineChars = 0;
 +    for (const { matchIndex, matchLength, newText } of matchedEdits) {
 +        const gap = countBreaks(replacementBaseContent, offset, matchIndex);
@@ -1565,12 +1587,25 @@ index b072c1c..bcdbd3c 100644
 +        offset = matchIndex + matchLength;
 +        const removed = countBreaks(replacementBaseContent, matchIndex, offset);
 +        const added = countBreaks(newText, 0, newText.length);
-+        const endsLine = replacementBaseContent[offset - 1] === "\n";
-+        const oldEnd = oldLine + removed - (endsLine ? 1 : 0);
-+        const newEnd = newLine + added - (endsLine && (newText === "" || newText.endsWith("\n")) ? 1 : 0);
-+        maxLineChars = Math.max(maxLineChars, oldWindow(oldLine, oldEnd), newWindow(newLine, newEnd));
++        const startsLine = matchIndex === 0 || replacementBaseContent.charCodeAt(matchIndex - 1) === 10;
++        const endsLine = replacementBaseContent.charCodeAt(offset - 1) === 10;
++        const tailExclusive = endsLine && (newText.endsWith("\n") || (startsLine && newText === ""));
++        let oldFirst = oldLine, newFirst = newLine;
 +        oldLine += removed;
 +        newLine += added;
++        let oldLast = oldLine - (tailExclusive ? 1 : 0);
++        let newLast = newLine - (tailExclusive ? 1 : 0);
++        // Requests can include unchanged lines far outside the actual hunk.
++        while (oldFirst <= oldLast && newFirst <= newLast && sameLine(oldFirst, newFirst)) {
++            oldFirst++;
++            newFirst++;
++        }
++        while (oldFirst <= oldLast && newFirst <= newLast && sameLine(oldLast, newLast)) {
++            oldLast--;
++            newLast--;
++        }
++        if (oldFirst > oldLast && newFirst > newLast) continue;
++        maxLineChars = Math.max(maxLineChars, oldWindow(oldFirst, oldLast), newWindow(newFirst, newLast));
 +    }
 +    const patch = maxLineChars > MAX_EDIT_DIFF_LINE_CHARS
 +        ? undefined

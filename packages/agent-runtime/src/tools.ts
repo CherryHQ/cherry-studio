@@ -171,6 +171,7 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('edit'),
+    partial: z.boolean().optional(),
     filePath: z.string().optional(),
     oldString: z.string().optional(),
     newString: z.string().optional(),
@@ -182,6 +183,7 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('multi_edit'),
+    partial: z.boolean().optional(),
     filePath: z.string().optional(),
     edits: z.array(ToolEditEntrySchema),
     ...commonToolFields

@@ -10,6 +10,7 @@ import { expect, it, onTestFinished } from 'vitest'
 
 import { conversationId, HistoryFold, pages } from '../src/behavior/history'
 import { ContentProjection } from '../src/content'
+import { projectPiToolCall } from '../src/tools'
 import { openDurableHarness } from './behaviorHarness'
 
 async function editFile(original: string, calls: { oldText: string; newText: string }[]) {
@@ -137,4 +138,37 @@ it('checks the merged line after removing a newline and the fourth context line'
     { diffTruncatedReason: 'line_length', maxLineChars: 16385, firstChangedLine: 1 },
     { diffTruncatedReason: 'line_length', maxLineChars: 16385, firstChangedLine: 5 }
   ])
+})
+
+it('excludes unchanged long lines on either side of the requested substitution', async () => {
+  const prefix = 'x'.repeat(1024 * 1024) + '\n1\n2\n3\n4\n5\n6\n7\n8\n'
+  const suffix = '\n1\n2\n3\n4\n5\n' + 'y'.repeat(17000)
+  const oldText = prefix + 'old' + suffix
+  const { results } = await editFile(oldText + '\n', [{ oldText, newText: prefix + 'new' + suffix }])
+  const details = results[0].details
+  expect(details).not.toHaveProperty('diffTruncated')
+  expect(details).toMatchObject({ patch: expect.stringContaining('\n-old\n+new\n'), firstChangedLine: 10 })
+  expect(Buffer.byteLength(JSON.stringify(details))).toBeLessThan(256)
+})
+
+it('preserves a 16384-character source line and hunk offsets through both projections', async () => {
+  const line = 'a'.repeat(16383)
+  const { entries, results } = await editFile('1\n2\n3\n4\n5\n' + line + 'X\n', [{ oldText: 'X', newText: 'Y' }])
+  const details = results[0].details
+  expect(details).toMatchObject({ patch: expect.stringContaining('-' + line + 'X\n+' + line + 'Y') })
+  const content = ContentProjection.empty()
+  for (const entry of entries) content.entry(entry)
+  const part = content.tool(results[0].toolCallId)?.part
+  if (part?.state !== 'output-available') throw new Error('Missing edit output')
+  expect(part.output).toMatchObject({ details })
+  expect(projectPiToolCall('edit', part.input, part.output)).toMatchObject({
+    edits: [{ oldStartLine: 2, newStartLine: 2, newString: '2\n3\n4\n5\n' + line + 'Y' }]
+  })
+})
+
+it('preflights the fourth context line when newline deletion retains a prefix', async () => {
+  const { results } = await editFile('aX\nb\n1\n2\n3\n' + 'z'.repeat(17_000_000) + '\n', [
+    { oldText: 'X\n', newText: '' }
+  ])
+  expect(results[0].details).toMatchObject({ diffTruncatedReason: 'line_length', maxLineChars: 17_000_000 })
 })

@@ -169,8 +169,10 @@ export function extractEditPayloads(
           : []
       // A replacement template describes one match. Explicit hunks describe the actual edits.
       const partial =
-        !canonical.hunks?.length && (canonical.replaceAll ?? (isPlainRecord(input) && input.replace_all === true))
-      return hunks.length ? [{ filePath, changeKind: 'modified', hunks, partial }] : []
+        Boolean(canonical.partial) ||
+        (!canonical.hunks?.length &&
+          Boolean(canonical.replaceAll ?? (isPlainRecord(input) && input.replace_all === true)))
+      return hunks.length || partial ? [{ filePath, changeKind: 'modified', hunks, partial }] : []
     }
     if (canonical.kind === 'multi_edit') {
       const filePath = canonical.filePath?.trim()
@@ -183,9 +185,8 @@ export function extractEditPayloads(
           newStartLine: entry.newStartLine
         })
       )
-      return hunks.length
-        ? [{ filePath, changeKind: 'modified', hunks, partial: canonical.edits.some((entry) => entry.replaceAll) }]
-        : []
+      const partial = Boolean(canonical.partial) || canonical.edits.some((entry) => entry.replaceAll)
+      return hunks.length || partial ? [{ filePath, changeKind: 'modified', hunks, partial }] : []
     }
     if (canonical.kind === 'write') {
       const filePath = canonical.filePath?.trim()

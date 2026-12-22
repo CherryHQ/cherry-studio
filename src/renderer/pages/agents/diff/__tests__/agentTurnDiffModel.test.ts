@@ -422,6 +422,55 @@ describe('buildAgentSessionTurnDiffModel', () => {
     expect(model.partial).toBe(true)
   })
 
+  it.each(['edit', 'multi_edit'])(
+    'shows partial %s snippets without inventing ASCII quotes for a fuzzy match',
+    (kind) => {
+      const snippet = { oldString: '"old"', newString: 'TOKEN' }
+      const part = makeToolPart({
+        toolCallId: 'fuzzy',
+        toolName: 'edit',
+        input: { path: '/ws/f.txt' },
+        canonicalTool: {
+          kind,
+          filePath: '/ws/f.txt',
+          partial: true,
+          ...(kind === 'edit' ? snippet : { edits: [snippet] })
+        }
+      })
+      const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', [part])], {}, '/ws')
+      expect(model.toolDiffById.get('fuzzy')?.files).toMatchObject([{ path: 'f.txt', partial: true }])
+      expect(model.toolDiffById.get('fuzzy')?.hunks).toHaveLength(1)
+      expect(
+        reconstructScopedFileContents(model, SESSION_ALL_SCOPE_ID, 'f.txt', 'a'.repeat(17000) + 'TOKEN\n')
+      ).toBeNull()
+    }
+  )
+
+  it.each([{ kind: 'multi_edit', edits: [] }, { kind: 'edit' }])(
+    'stops reconstruction across an omitted $kind',
+    (canonical) => {
+      const step = (toolCallId: string, old_string: string, new_string: string) =>
+        makeToolPart({
+          toolCallId,
+          toolName: 'Edit',
+          input: { file_path: 'f.txt', old_string, new_string }
+        })
+      const omitted = makeToolPart({
+        toolCallId: 'gap',
+        toolName: 'edit',
+        input: {},
+        canonicalTool: { ...canonical, filePath: 'f.txt', partial: true }
+      })
+      const parts = [step('first', 'old', 'middle'), omitted, step('last', 'middle', 'new')]
+      const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', parts)], {})
+      expect(reconstructScopedFileContents(model, TOOL_CALL_SCOPE_PREFIX + 'last', 'f.txt', 'new')).toEqual({
+        oldContents: 'middle',
+        newContents: 'new'
+      })
+      expect(reconstructScopedFileContents(model, TOOL_CALL_SCOPE_PREFIX + 'first', 'f.txt', 'new')).toBeNull()
+    }
+  )
+
   it('does not unwind edits across an overwrite with an unknown baseline', () => {
     const edit = makeToolPart({
       toolCallId: 'e',

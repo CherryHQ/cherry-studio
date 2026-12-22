@@ -98,7 +98,9 @@ describe('Pi message display metadata', () => {
       { path: 'sample.html', edits: [{ oldText: 'target', newText: 'done' }] }
     )
     const metadata = {
-      cherry: { canonicalTool: { kind: 'multi_edit', edits: [{ oldString: 'target', newString: 'done' }] } }
+      cherry: {
+        canonicalTool: { kind: 'multi_edit', partial: true, edits: [{ oldString: 'target', newString: 'done' }] }
+      }
     }
     expect(part.callProviderMetadata).toMatchObject(metadata)
     expect(part.resultProviderMetadata).toMatchObject(metadata)
@@ -106,6 +108,22 @@ describe('Pi message display metadata', () => {
     const projected = projectMessagePartForRenderer(part, 'agent-session:test', 'message')
     expect(projected).toMatchObject({ output: { details } })
     expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThan(2048)
+  })
+
+  it('omits oversized edit arguments from both metadata copies while retaining a partial marker', () => {
+    const big = 'x'.repeat(1024 * 1024)
+    const part = output(
+      'edit',
+      { content: [], details: { diffTruncated: true } },
+      {
+        path: 'sample.html',
+        edits: [{ oldText: big, newText: big + '!' }]
+      }
+    )
+    for (const metadata of [part.callProviderMetadata, part.resultProviderMetadata]) {
+      expect(Buffer.byteLength(JSON.stringify(metadata))).toBeLessThan(2048)
+      expect(metadata).toMatchObject({ cherry: { canonicalTool: { kind: 'multi_edit', partial: true, edits: [] } } })
+    }
   })
 
   it('does not copy a legacy long line into call metadata when renderer output is deferred', () => {
