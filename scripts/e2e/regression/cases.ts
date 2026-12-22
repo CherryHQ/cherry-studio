@@ -881,6 +881,13 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1221', 'daily-20261221'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-183',
+    title: 'Dropped unsupported files use the singular or plural rejection by count',
+    tasks: ['chat-core', 'daily-1222', 'daily-20261222'],
+    phase: 'chatCore',
+    capabilities: []
   }
 ] as const
 
