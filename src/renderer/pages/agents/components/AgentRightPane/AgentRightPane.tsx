@@ -1136,12 +1136,12 @@ function AgentRightPaneStateProvider({
 
   const editMode = getFileEditMode(previewFileSelection)
   const fileSession = useMemo(() => {
-    void fileSessionVersion
+    fileSessionVersion
     return getFileEditSession(previewFileSelection)
   }, [fileSessionVersion, getFileEditSession, previewFileSelection])
 
   const dirtyFileKeys = useMemo(() => {
-    void fileSessionVersion
+    fileSessionVersion
     const dirty = new Set<string>()
     for (const tab of fileTabs) {
       const key = buildFileTabKey(tab)
@@ -1190,7 +1190,7 @@ function AgentRightPaneStateProvider({
     ARTIFACT_MISSING_WORKSPACE_TREE_OPTIONS
   )
   const hasSystemWorkspaceEntries = useMemo(() => {
-    void systemWorkspaceTreeVersion
+    systemWorkspaceTreeVersion
     return containsEntry(systemWorkspaceRoot)
   }, [systemWorkspaceRoot, systemWorkspaceTreeVersion])
 

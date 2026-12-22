@@ -921,7 +921,7 @@ describe('messageMenuBarActions', () => {
     captureScrollableAsBlobMock.mockImplementation(async (ref) => {
       captureQueued()
       await startQueuedCapturePromise
-      void ref.current
+      ref.current
     })
 
     const context = createActionContext({

@@ -285,7 +285,7 @@ function SessionDiffReviewPanel({
   // Load scopes across built-in and plugin diff sources.
   useEffect(() => {
     if (!active) return
-    void pluginI18nVersion
+    pluginI18nVersion
     const seq = ++scopesSeqRef.current
     const controller = new AbortController()
 

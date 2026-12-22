@@ -39,7 +39,6 @@ vi.mock('@renderer/services/resourceListRevealEvents', () => ({
 vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   Kbd: (await importOriginal<typeof UI>()).Kbd,
   Button: ({ children, variant, ...props }: React.ComponentProps<'button'> & { variant?: string }) => {
-    void variant
     return (
       <button type={props.type ?? 'button'} {...props}>
         {children}

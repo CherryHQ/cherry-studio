@@ -306,12 +306,10 @@ describe('fileHandlers', () => {
       options: { mode: 'range', offset: 0, length: 1, withContentHash: true }
     } as const
     // @ts-expect-error — an entry handle cannot request a bound content hash
-    const invalidEntry: InputFor<'file.read'> = entryHash
+    entryHash satisfies InputFor<'file.read'>
     // @ts-expect-error — range reads cannot request a bound content hash
-    const invalidRange: InputFor<'file.read'> = rangeHash
-    void valid
-    void invalidEntry
-    void invalidRange
+    rangeHash satisfies InputFor<'file.read'>
+    expect(valid.options?.withContentHash).toBe(true)
   })
 
   it('reads binary content from a managed entry through the generic FileHandle route', async () => {

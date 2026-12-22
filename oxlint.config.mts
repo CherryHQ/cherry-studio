@@ -1,5 +1,3 @@
-import { createRequire } from 'node:module'
-
 import { defineConfig } from 'oxlint'
 
 import { overrides as barrelOverrides } from './scripts/lint/barrel.mjs'
@@ -22,12 +20,6 @@ import { overrides as restrictedSyntaxOverrides } from './scripts/lint/restricte
 import { overrides as scrollAreaOverrides } from './scripts/lint/scroll-area.mjs'
 import { overrides as transactionBoundaryOverrides } from './scripts/lint/transaction-boundary.mjs'
 import { overrides as uiCompositionOverrides } from './scripts/lint/ui-composition.mjs'
-
-// tsrs 7.1 also ships tsrs-lint, which Oxlint prefers over our pinned type-aware linter.
-const resolveLinter = createRequire(import.meta.resolve('oxlint-tsgolint/package.json')).resolve
-process.env.OXLINT_TSGOLINT_PATH ??= resolveLinter(
-  `@oxlint-tsgolint/${process.platform}-${process.arch}/tsgolint${process.platform === 'win32' ? '.exe' : ''}`
-)
 
 export default defineConfig({
   categories: {},
@@ -316,7 +308,9 @@ export default defineConfig({
     'no-unused-vars': [
       'error',
       {
-        caughtErrors: 'none'
+        caughtErrors: 'none',
+        ignoreRestSiblings: true,
+        argsIgnorePattern: '^_'
       }
     ],
     'no-useless-rename': 'error',

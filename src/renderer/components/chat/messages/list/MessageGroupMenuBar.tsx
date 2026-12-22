@@ -226,7 +226,6 @@ const GroupMenuBar = ({
   $layout,
   ...props
 }: React.ComponentPropsWithoutRef<'div'> & { $layout: MultiModelMessageStyle }) => {
-  void $layout
   return (
     <div
       className={[

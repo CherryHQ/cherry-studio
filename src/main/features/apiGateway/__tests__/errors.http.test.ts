@@ -443,11 +443,7 @@ async function sdkSseFailure() {
         return 'synthetic error'
       }
     })
-    const drain = (async () => {
-      for await (const chunk of ui) {
-        void chunk
-      }
-    })()
+    const drain = Array.fromAsync(ui)
     const request = await fixture.nextRequest()
     expect(request.body.stream).toBe(true)
     request.fail(phrases[0])
