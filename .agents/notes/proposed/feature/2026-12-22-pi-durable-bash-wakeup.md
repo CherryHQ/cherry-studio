@@ -10,7 +10,7 @@ A user asks the Agent to compress a video and check its quality. Bash returns a 
 
 ## Proposal
 
-Replace only the idle delivery rule in [Bash wait AC6](2026-12-22-pi-durable-bash-wait.md#completion) for eligible tasks. Preserve the two clocks, process ownership and cleanup. A new model turn continues the [existing product reply](../../implemented/bug-fix/2026-11-09-agent-background-reply-continuity.md). The model decides what work remains.
+For eligible desktop Pi Durable root tasks, this proposal supersedes the prohibition on starting a model turn at completion in both the [shared terminal contract](../architecture/2026-11-14-shared-agent-terminal.md#background-execution-and-retention) and [Bash wait AC6](2026-12-22-pi-durable-bash-wait.md#completion). Only the session layer may admit that continuation. Shared terminal AC16 still applies. Agent Stop, reconnect and task management alone never trigger a turn. Preserve the two clocks, process ownership and cleanup. A new model turn continues the [existing product reply](../../implemented/bug-fix/2026-11-09-agent-background-reply-continuity.md). The model decides what work remains.
 
 ### Eligibility and ownership
 
