@@ -82,8 +82,12 @@ export function resolveEffectiveSkillSource(
   if (isConfirmedWrapper === false) return skill.source
   const hasWrapperId = isStandaloneSkillWrapperId(pluginId)
   if (hasWrapperId) {
-    if (pluginId.startsWith('skill-system-')) return 'system'
-    if (pluginId.startsWith('skill-local-') || pluginId.startsWith('skill-zip-')) return 'local'
+    // System imports retain their discovery namespace; local installs can use a name-shaped ID.
+    if (pluginId.startsWith('skill-system-')) {
+      if (skill.namespace !== pluginId) return 'system'
+    } else if (pluginId.startsWith('skill-local-') || pluginId.startsWith('skill-zip-')) {
+      return 'local'
+    }
   }
   // Catalog-confirmed ZIP installs can use the skill name as their ID.
   if ((isConfirmedWrapper || hasWrapperId) && skill.sourceUrl && !isHttpUrl(skill.sourceUrl)) return 'local'
