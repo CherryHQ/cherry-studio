@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { computeHunkLineStats, getCanonicalDiffBlocks } from '@renderer/components/chat/messages/tools/model/fileEdits'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
@@ -439,6 +439,96 @@ describe('buildAgentSessionTurnDiffModel', () => {
     expect(
       reconstructScopedFileContents(model, TOOL_CALL_SCOPE_PREFIX + 'e', 'a.ts', 'new in unrelated text')
     ).toBeNull()
+  })
+
+  it('preserves a legacy Codex deletion across scopes without reading the deleted file', async () => {
+    const edit = makeToolPart({
+      toolCallId: 'patch',
+      toolName: 'fileChange',
+      input: {},
+      canonicalTool: {
+        kind: 'generic',
+        name: 'fileChange',
+        title: 'Edit files',
+        writtenPaths: ['/ws/src/kept.ts'],
+        blocks: [
+          { type: 'diff', path: '/ws/src/kept.ts', oldText: 'before', newText: 'after' },
+          { type: 'diff', path: '/ws/src/legacy-removed.ts', oldText: 'removed line', newText: '' }
+        ]
+      }
+    })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', [edit])], {}, '/ws')
+    const path = 'src/legacy-removed.ts'
+    const files = [
+      { path: 'src/kept.ts', kind: 'modified' },
+      { path, kind: 'deleted', additions: 0, deletions: 1 }
+    ]
+    expect(model.turns[0].files).toMatchObject(files)
+    expect(model.sessionFiles).toMatchObject(files)
+    expect(model.toolDiffById.get('patch')?.files).toMatchObject(files)
+    expect(model.sessionFileHunks.get(path)).toEqual([{ oldString: 'removed line', newString: '' }])
+
+    const readWorkspaceFile = vi.fn(async () => null)
+    const source = createBuiltInSessionDiffSource(
+      model,
+      { partial: 'Partial', sessionAll: 'All', turnLabel: (n) => `Turn ${n}`, emptyMessage: 'Empty' },
+      { readWorkspaceFile }
+    )
+    const ctx = {
+      scope: { sessionId: 's', workspaceId: 'w', workspacePath: '/ws', isStreaming: false },
+      signal: new AbortController().signal
+    }
+    expect(await source.loadFileContents?.(ctx, TURN_SCOPE_PREFIX + 'turn', model.turns[0].files[1])).toBeNull()
+    expect(readWorkspaceFile).not.toHaveBeenCalled()
+  })
+
+  it('retains all removed lines in a legacy delete-only patch', () => {
+    const edit = makeToolPart({
+      toolCallId: 'delete',
+      toolName: 'fileChange',
+      input: {},
+      canonicalTool: {
+        kind: 'generic',
+        name: 'fileChange',
+        title: 'Edit files',
+        writtenPaths: [],
+        blocks: [{ type: 'diff', path: 'old.ts', oldText: 'one\ntwo', newText: '' }]
+      }
+    })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', [edit])], {})
+    expect(model.sessionFiles).toMatchObject([{ path: 'old.ts', kind: 'deleted', additions: 0, deletions: 2 }])
+    expect(model.sessionFileHunks.get('old.ts')).toEqual([{ oldString: 'one\ntwo', newString: '' }])
+  })
+
+  it('distinguishes emptied files, replacements and explicit kinds from legacy deletions', () => {
+    const edit = makeToolPart({
+      toolCallId: 'patch',
+      toolName: 'fileChange',
+      input: {},
+      canonicalTool: {
+        kind: 'generic',
+        name: 'fileChange',
+        title: 'Edit files',
+        writtenPaths: [' src\\empty.ts '],
+        blocks: [
+          { type: 'diff', path: 'src/empty.ts', oldText: 'before', newText: '' },
+          { type: 'diff', path: 'edit.ts', oldText: 'before', newText: '' },
+          { type: 'diff', path: 'edit.ts', newText: 'after' },
+          { type: 'diff', path: 'blank.ts', oldText: '', newText: '' },
+          { type: 'diff', path: 'missing.ts', newText: '' },
+          { type: 'diff', path: 'new.ts', changeKind: 'added', newText: 'new' },
+          { type: 'diff', path: 'unknown.ts', changeKind: 'unknown', oldText: 'before', newText: '' }
+        ]
+      }
+    })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', [edit])], {})
+    expect(model.sessionFiles).toMatchObject([
+      { path: 'src/empty.ts', kind: 'modified' },
+      { path: 'edit.ts', kind: 'modified', additions: 1 },
+      { path: 'blank.ts', kind: 'modified' },
+      { path: 'missing.ts', kind: 'modified' },
+      { path: 'new.ts', kind: 'added' }
+    ])
   })
 
   it('keeps emptied files editable and hides totals for ambiguous additions', () => {
