@@ -120,6 +120,10 @@ export async function agentRuntimeMessages(app: RegressionApp, page: Page, testI
       )
       const liveProcess = view.getByTestId('live-tool-group')
       await expect(liveProcess).toBeVisible({ timeout: 60_000 })
+      // A running tool group renders collapsed by default, so its tool rows are not mounted until expanded.
+      const liveProcessHeader = liveProcess.getByTestId('live-tool-group-header')
+      if ((await liveProcessHeader.getAttribute('aria-expanded')) !== 'true') await liveProcessHeader.click()
+      await expect(liveProcessHeader).toHaveAttribute('aria-expanded', 'true')
       const command = liveProcess
         .getByTestId('live-tool-group-content')
         .getByTestId('tool-command-preview')
