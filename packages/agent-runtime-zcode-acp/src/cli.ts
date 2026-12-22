@@ -2,6 +2,8 @@ import type { AcpCliPreset } from '@cherrystudio/agent-runtime-acp/profile'
 
 export const zcodeCli = {
   modelConfig: { tool: 'zcode', target: 'zcode-config', overrides: ['ZCODE_HOME'] },
+  modelSupport: { endpoints: ['anthropic-messages', 'openai-chat-completions'] },
+  launchBinding: { kind: 'overlay-home', variable: 'ZCODE_HOME' },
   id: 'zcode',
   permissionMode: {
     values: { plan: 'plan', guarded: 'default', edit: 'acceptEdits', build: 'acceptEdits', yolo: 'bypassPermissions' }

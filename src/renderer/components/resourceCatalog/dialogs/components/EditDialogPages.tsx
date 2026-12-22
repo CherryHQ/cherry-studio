@@ -29,7 +29,7 @@ export const settingsPillClassName =
   'h-8 max-w-56 justify-between gap-1.5 rounded-lg border-0 bg-muted/50 px-2.5 font-normal text-[13px] text-foreground shadow-none hover:bg-muted focus-visible:bg-muted aria-expanded:bg-muted dark:bg-muted/50 dark:focus-visible:bg-muted'
 
 const inlineInputClassName =
-  'h-auto rounded-lg border-transparent bg-transparent px-2 text-center shadow-none hover:bg-muted/50 focus-visible:border-transparent focus-visible:bg-muted/50 focus-visible:ring-0 dark:bg-transparent dark:hover:bg-muted/50 dark:focus-visible:bg-muted/50'
+  'h-auto rounded-lg border-transparent bg-transparent px-2 text-center shadow-none hover:bg-muted/50 focus-visible:border-transparent focus-visible:bg-muted/50 focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent dark:hover:bg-muted/50 dark:focus-visible:bg-muted/50'
 
 /**
  * Narrow paged edit dialog: a header with the page title (and a back button on sub-pages) above
@@ -104,10 +104,10 @@ export function EditDialogPageShell<TValues extends FieldValues>({
             <ScrollArea
               className="min-h-0 flex-1"
               viewportProps={{ ref: scrollRef }}
-              contentProps={{ className: cn('px-6 pt-6 pb-2', fill && 'flex h-full flex-col') }}>
+              contentProps={{ className: cn('px-5 pt-4 pb-2', fill && 'flex h-full flex-col') }}>
               {children}
             </ScrollArea>
-            <div className="flex min-h-5 shrink-0 items-center px-6 pb-3" aria-live="polite">
+            <div className="flex min-h-5 shrink-0 items-center px-5 pb-3" aria-live="polite">
               {rootError ? <p className="text-destructive text-xs">{rootError}</p> : null}
             </div>
           </form>

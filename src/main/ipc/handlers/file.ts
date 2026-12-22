@@ -63,6 +63,19 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
     application.get('FileEditService').write(requireManagedSender(senderId).windowId, input),
   'file.edit.close': async ({ editId }, { senderId }) =>
     application.get('FileEditService').close(requireManagedSender(senderId).windowId, editId),
+  'file.save_stream.open': async (options, { senderId }) =>
+    application.get('FileSaveStreamService').open(requireManagedSender(senderId).windowId, options),
+  'file.save_stream.write': async ({ streamId, chunk }, { senderId }) =>
+    application.get('FileSaveStreamService').write(requireManagedSender(senderId).windowId, streamId, chunk),
+  'file.save_stream.finish': async ({ streamId }, { senderId }) =>
+    application.get('FileSaveStreamService').finish(requireManagedSender(senderId).windowId, streamId),
+  'file.save_stream.abort': async ({ streamId }, { senderId }) =>
+    application.get('FileSaveStreamService').abort(requireManagedSender(senderId).windowId, streamId),
+  'file.save_text': async ({ name, content }, { senderId }) => {
+    const sender = senderWebContents(senderId)
+    if (!sender) throw new Error('file.save_text requires a managed window sender')
+    return (await fileStorage.save({ sender }, name, content)) !== null
+  },
   'file.read': async ({ handle, options }) => {
     const fileManager = application.get('FileManager')
     if (options.mode === 'range') {

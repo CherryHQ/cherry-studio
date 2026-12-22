@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { BundleFile, ModelBundle } from '../../catalog/types'
 import { downloadBundleFiles } from '../bundleDownload'
+import { DOWNLOAD_IDLE_TIMEOUT_MS } from '../downloadEngine'
 import { modelSourceOrder } from '../modelSource'
 
 const CONTENT = 'verified regional weights'
@@ -81,5 +82,65 @@ describe.each([
 
     expect(requested).toEqual([first])
     expect(existsSync(path.join(installDir, FILE.relPath))).toBe(false)
+  })
+})
+
+describe('sticky backup mirror stall recovery', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('recovers back to the original mirror when the sticky backup mirror stops responding', async () => {
+    vi.useFakeTimers()
+    const file1: BundleFile = { ...FILE, key: 'cfg-1', relPath: 'cfg-1.json' }
+    const file2: BundleFile = { ...FILE, key: 'cfg-2', relPath: 'cfg-2.json' }
+    const file3: BundleFile = { ...FILE, key: 'cfg-3', relPath: 'cfg-3.json' }
+    const requested: Array<{ url: string; step: number }> = []
+    let file1GlobalFailed = false
+    let step = 1
+    let markStalled!: () => void
+    const stalled = new Promise<void>((resolve) => {
+      markStalled = resolve
+    })
+
+    vi.mocked(net.fetch).mockImplementation(async (input, init) => {
+      const url = String(input)
+      requested.push({ url, step })
+      if (url === URLS.global && !file1GlobalFailed) {
+        file1GlobalFailed = true
+        return new Response(null, { status: 503 })
+      }
+      if (url === URLS.china && step >= 2) {
+        markStalled()
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new Error('aborted')), {
+            once: true
+          })
+        })
+      }
+      return new Response(CONTENT)
+    })
+
+    const download = downloadBundleFiles({ ...BUNDLE, files: [file1, file2, file3] }, [file1, file2, file3], {
+      sourceOrder: modelSourceOrder('global-first'),
+      signal: new AbortController().signal,
+      installDir,
+      onProgress: (fraction) => {
+        step = fraction >= 2 / 3 ? 3 : fraction >= 1 / 3 ? 2 : 1
+      }
+    })
+
+    await stalled
+    await vi.advanceTimersByTimeAsync(DOWNLOAD_IDLE_TIMEOUT_MS)
+    await download
+
+    expect(requested).toEqual([
+      { url: URLS.global, step: 1 },
+      { url: URLS.china, step: 1 },
+      { url: URLS.china, step: 2 },
+      { url: URLS.global, step: 2 },
+      { url: URLS.global, step: 3 }
+    ])
+    for (const file of [file1, file2, file3]) {
+      expect(readFileSync(path.join(installDir, file.relPath), 'utf8')).toBe(CONTENT)
+    }
   })
 })

@@ -1,27 +1,40 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
+import esES from '@renderer/i18n/locales/es-es.json'
+import zhCN from '@renderer/i18n/locales/zh-cn.json'
+import i18n from '@renderer/i18n/resolver'
 import { LocalizedToastError } from '@renderer/utils/errorToast'
-
-const { i18nMock } = vi.hoisted(() => ({
-  i18nMock: { language: 'en-US', t: (key: string) => key }
-}))
 
 vi.mock('@renderer/services/toast', (importOriginal) => importOriginal())
 vi.mock('@cherrystudio/ui', async () => import('@cherrystudio/ui/components/primitives/toast'))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
 
-i18nMock.t = (key: string) => enUS[key as keyof typeof enUS] ?? key
-vi.mock('@renderer/i18n/resolver', () => ({ default: i18nMock }))
+vi.mock('@renderer/i18n/resolver', async () => ({ default: (await import('i18next')).createInstance() }))
+
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 
 import { appErrorContextService } from '../AppErrorContextService'
 import { presentedRouteService } from '../PresentedRouteService'
 import { toast } from '../toast'
 
+beforeAll(async () => {
+  await i18n.init({
+    lng: 'en',
+    resources: { en: { translation: enUS }, es: { translation: esES }, zh: { translation: zhCN } },
+    keySeparator: false
+  })
+})
+
 beforeEach(() => {
   MockCacheUtils.resetMocks()
 })
-afterEach(() => toast.closeAll())
+
+afterEach(async () => {
+  toast.closeAll()
+  await i18n.changeLanguage('en')
+})
 
 describe('provider entitlement toasts', () => {
   it('shows permission without a billing action and preserves real quota recovery', () => {
@@ -119,6 +132,23 @@ required service tier.`
   })
 })
 
+it('warns only for tagged output limits and keeps the runtime message in the cause', () => {
+  const message = 'Incomplete response returned, reason: max_output_tokens'
+  const taggedError = { name: 'Error', message, i18nKey: 'output_token_limit_reached' }
+  const tagged = toast.errorFromException(taggedError)
+  const ordinary = toast.errorFromException({ name: 'Error', message })
+  const { toasts } = toast.getToastQueue()
+  expect(toasts.find((item) => item.key === tagged)).toMatchObject({
+    type: 'warning',
+    title: enUS['error.output_token_limit_reached'],
+    cause: taggedError
+  })
+  expect(toasts.find((item) => item.key === ordinary)).toMatchObject({
+    type: 'error',
+    title: enUS['toast.error.unexpected']
+  })
+})
+
 it('keeps Cloud rate limits retryable even when their text mentions quota', async () => {
   const retry = vi.fn().mockResolvedValue(false)
   const key = toast.errorFromException(
@@ -167,5 +197,53 @@ describe('DSH runtime startup toasts', () => {
       title: enUS['error.diagnosis.dsh'],
       action: { label: enUS['toast.error.retry'], onClick: expect.any(Function) }
     })
+  })
+})
+
+describe('provider sign-in toasts', () => {
+  // #26943: the Cherry AI pre-flight refusal carries the provider sign-in identity; its sign-in lives in
+  // Account settings, so the configure action follows the classification instead of the provider page.
+  const signInRefusal = (providerId: string) => ({
+    name: 'ModelUnavailableError',
+    message: 'Sign in to Cherry AI to use this model',
+    stack: null,
+    cause: null,
+    i18nKey: 'chat.provider_sign_in_required',
+    providerId,
+    streamStage: 'response-stream'
+  })
+
+  beforeEach(() => vi.mocked(openSettingsTab).mockClear())
+
+  it.each(['cherryai', 'cherryai-subscription'])('sends a %s sign-in refusal to Account settings', async (id) => {
+    const key = toast.errorFromException(signInRefusal(id), { provider: { id, name: 'CherryAI' } })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.title).toBe(enUS['chat.input.quota_notice.sign_in_required'])
+    expect(shown.action?.label).toBe('Open Account settings')
+    await shown.action!.onClick()
+    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
+  })
+
+  it.each([
+    ['es', esES['settings.profile.title']],
+    ['zh', zhCN['settings.profile.title']]
+  ])('names the profile destination in the %s sign-in action', async (language, title) => {
+    await i18n.changeLanguage(language)
+    const key = toast.errorFromException(signInRefusal('cherryai'), { provider: { id: 'cherryai', name: 'CherryAI' } })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.action?.label).toContain(title)
+    await shown.action!.onClick()
+    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
+  })
+
+  it('keeps another provider sign-in refusal on its provider settings page', async () => {
+    const key = toast.errorFromException(signInRefusal('openai'), { provider: { id: 'openai', name: 'OpenAI' } })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.action?.label).toBe(enUS['toast.error.configure'])
+    await shown.action!.onClick()
+    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
   })
 })

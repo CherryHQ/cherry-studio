@@ -2,6 +2,7 @@ import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import type { CompactThread, OperationResult } from '@cherrystudio/agent-runtime'
+import type { AcpLaunch, AcpModelSelection, AcpModelSelectionContext } from '@cherrystudio/agent-runtime-acp/profile'
 import {
   type AcpBackgroundTask,
   type AcpHarnessAdapter,
@@ -11,6 +12,7 @@ import {
 import { antigravityCli } from './cli'
 import { antigravityPermissions } from './permissions'
 import { ANTIGRAVITY_UUID_PATTERN, AntigravitySubagentBridge, type AntigravityTranscriptWatcher } from './subagent'
+import { projectAntigravityToolCall } from './tools'
 
 export { ANTIGRAVITY_UUID_PATTERN, AntigravitySubagentBridge, type AntigravityTranscriptWatcher }
 
@@ -214,7 +216,9 @@ export function createAntigravityAdapter(
     typeof options === 'function' ? { readCheckpoint: options } : (options ?? {})
   return {
     ...antigravityPermissions,
+    denialFollowUp: true,
     hostMutations: 'disabled',
+    projectToolCall: projectAntigravityToolCall,
     bind({ agent, agentInfo, sessionId, emitUpdate, nativeTurn, backgroundTasks }) {
       const subagents = new AntigravitySubagentBridge(sessionId, emitUpdate, watchTranscript)
       let advertisesCompact = false
@@ -423,5 +427,15 @@ export function createAntigravityAdapter(
 
 export const antigravityPreset = {
   id: antigravityCli.id,
-  protocol: createAntigravityAdapter()
+  protocol: createAntigravityAdapter(),
+  selectModel(
+    configured: string | undefined,
+    launch: AcpLaunch,
+    context?: AcpModelSelectionContext
+  ): AcpModelSelection {
+    if (context?.unsupported && !context.required) return {}
+    return { model: configured ?? launch.nativeModel }
+  }
 }
+
+export { readAntigravitySubscriptionUsage } from './accountUsage'

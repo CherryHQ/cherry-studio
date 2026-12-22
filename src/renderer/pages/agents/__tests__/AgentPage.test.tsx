@@ -77,7 +77,7 @@ const agentPageMocks = vi.hoisted(() => ({
   setClassicLayoutRightPaneOpenOverride: vi.fn(),
   setShowSidebar: vi.fn(),
   closeConversationTabs: vi.fn(),
-  sessionDisplayMode: 'time' as 'time' | 'workdir' | 'agent',
+  sessionDisplayMode: 'time' as 'time' | 'workdir' | 'agent' | 'status',
   sessionPanePosition: 'right' as 'left' | 'right',
   isActiveTab: false,
   showSidebar: false,
@@ -175,7 +175,7 @@ vi.mock('@data/hooks/usePreference', async () => {
           agentPageMocks.showSidebar = Boolean(nextValue)
           agentPageMocks.setShowSidebar(nextValue)
         } else if (key === 'agent.session.display_mode') {
-          agentPageMocks.sessionDisplayMode = nextValue as 'time' | 'workdir' | 'agent'
+          agentPageMocks.sessionDisplayMode = nextValue as 'time' | 'workdir' | 'agent' | 'status'
         } else if (key === 'agent.session.position') {
           agentPageMocks.sessionPanePosition = nextValue as 'left' | 'right'
         }
@@ -186,6 +186,10 @@ vi.mock('@data/hooks/usePreference', async () => {
     }
   }
 })
+
+vi.mock('@renderer/hooks/agent/useAgentSessionStreamStatuses', () => ({
+  useAgentSessionStreamStatuses: () => new Map()
+}))
 
 vi.mock('@renderer/data/hooks/useCache', async () => {
   const React = await import('react')
@@ -1203,6 +1207,35 @@ describe('AgentPage', () => {
       })
       await Promise.resolve()
     })
+  })
+
+  it('opens management once after a migrated tab finishes loading its bound session', async () => {
+    const user = userEvent.setup()
+    agentPageMocks.tabMetadata = { manageAgentsPending: true, retained: true }
+    activeSessionMocks.isLoading = true
+    const { rerender } = render(<AgentPage />)
+
+    activeSessionMocks.isLoading = false
+    activeSessionMocks.session = { ...agentPageMocks.persistedSession, id: 'session-initial' }
+    activeSessionMocks.sessionSource = 'query'
+    rerender(<AgentPage />)
+    const catalog = screen.getByTestId('resource-catalog-agent')
+    expect(agentPageMocks.tabMetadata).toEqual({ retained: true })
+    await user.click(within(catalog).getByRole('button', { name: '返回' }))
+    rerender(<AgentPage />)
+    expect(screen.queryByTestId('resource-catalog-agent')).not.toBeInTheDocument()
+  })
+
+  it('restores management when there is no session or agent to select', () => {
+    agentPageMocks.tabMetadata = { manageAgentsPending: true }
+    agentPageMocks.routeSearch = {}
+    agentPageMocks.tabUrl = '/app/agents'
+    agentPageMocks.agents = []
+
+    render(<AgentPage />)
+
+    expect(screen.getByTestId('resource-catalog-agent')).toBeInTheDocument()
+    expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
   })
 
   it('returns from agent management with the sidebar restored', () => {

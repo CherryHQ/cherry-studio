@@ -73,7 +73,14 @@ export class ToolRegistry {
     for (const entry of this.getAll()) {
       try {
         if (entry.applies && !entry.applies(scope)) continue
-        out.push(entry.buildTool ? { ...entry, tool: entry.buildTool(scope) } : entry)
+        if (!entry.buildTool) {
+          out.push(entry)
+          continue
+        }
+        const tool = entry.buildTool(scope)
+        if (!tool) continue
+        // Request-time approval must reach the SDK directly, including after a preference change.
+        out.push({ ...entry, tool, defer: tool.needsApproval ? 'never' : entry.defer })
       } catch (err) {
         logger.warn(`tool ${entry.name} request materialization threw; treating as inactive`, err as Error)
       }

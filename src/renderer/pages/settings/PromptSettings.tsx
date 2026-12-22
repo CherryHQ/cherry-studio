@@ -12,7 +12,6 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  EmojiIcon,
   EmptyState,
   ReorderableList,
   ScrollArea,
@@ -21,6 +20,7 @@ import {
 } from '@cherrystudio/ui'
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { useReorder } from '@data/hooks/useReorder'
+import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { PromptEditDialog } from '@renderer/components/resourceCatalog/dialogs/edit'
 import {
@@ -102,14 +102,14 @@ export function PromptSettings() {
         label: assistant.name,
         group: t('common.assistant_other'),
         target: { type: 'assistant' as const, id: assistant.id },
-        icon: <EmojiIcon emoji={assistant.emoji || '💬'} size={24} />
+        icon: <AvatarGlyph emoji={assistant.emoji || '💬'} size={24} />
       })),
       ...agentData.map((agent) => ({
         value: `agent:${agent.id}`,
         label: agent.name,
         group: t('common.agent_other'),
         target: { type: 'agent' as const, id: agent.id },
-        icon: <EmojiIcon emoji={getAgentAvatarFromConfiguration(agent.configuration)} size={24} />
+        icon: <AvatarGlyph emoji={getAgentAvatarFromConfiguration(agent.configuration)} size={24} />
       }))
     ],
     [agentData, assistantData, t]
@@ -281,7 +281,8 @@ export function PromptSettings() {
         <SettingDivider className={settingsFlatDividerClassName} />
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* The list's top padding keeps the first row's focus halo inside both clips; this margin cancels it. */}
+      <div className="-mt-[3px] flex min-h-0 flex-1 flex-col overflow-hidden">
         {error ? (
           <div className="flex min-h-full items-center justify-center p-4">
             <Alert
@@ -307,7 +308,7 @@ export function PromptSettings() {
             className="py-14"
           />
         ) : (
-          <ScrollArea contentProps={{ className: 'pb-3' }} className="min-h-0 flex-1">
+          <ScrollArea contentProps={{ className: 'pt-[3px] pb-3' }} className="min-h-0 flex-1">
             <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
               <ReorderableList
                 items={prompts}
@@ -452,7 +453,7 @@ function PromptRow({
         variant="ghost"
         aria-label={`${t('common.edit')} ${prompt.title}`}
         onClick={onEdit}
-        className="h-auto min-w-0 flex-1 cursor-pointer justify-start rounded-md px-0 py-1 text-left whitespace-normal hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset">
+        className="h-auto min-w-0 flex-1 cursor-pointer justify-start rounded-md px-0 py-1 text-left whitespace-normal hover:bg-transparent focus-visible:bg-transparent">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm leading-5 font-medium text-foreground">{prompt.title}</span>
           <span className="mt-0.5 block truncate text-xs leading-5 text-muted-foreground">{summary}</span>

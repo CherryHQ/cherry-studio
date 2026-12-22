@@ -14,11 +14,15 @@ export const CLAUDE_PERMISSION_MODES = {
 } as const satisfies PermissionModeCatalog
 
 export const claudeCli = {
+  legacyCliId: 'claude-code',
   modelConfig: {
+    tool: 'claude-code',
     target: 'claude-settings',
     overrides: ['CLAUDE_CONFIG_DIR', 'ANTHROPIC_MODEL'],
     nativeSelection: 'agent'
   },
+  modelSupport: { endpoints: ['anthropic-messages'] },
+  launchBinding: { kind: 'claude-settings' },
   id: 'claude',
   windowsShell: { variable: 'CLAUDE_CODE_GIT_BASH_PATH', allowSh: false },
   cliLogin: [

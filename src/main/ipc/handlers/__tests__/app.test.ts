@@ -62,9 +62,11 @@ vi.mock('electron', () => ({
 import { app } from 'electron'
 
 import { WindowType } from '@main/core/window/types'
+import { appRequestSchemas } from '@shared/ipc/schemas/app'
 
 import { appHandlers } from '../app'
 
+const quitService = { acknowledgePrompt: vi.fn(), respondPrompt: vi.fn() }
 const appUpdaterService = {
   checkForUpdates: vi.fn(),
   getReleaseHistory: vi.fn(),
@@ -83,6 +85,7 @@ beforeEach(() => {
   appGetPathMock.mockReturnValue('/mock/path')
   inspectTargetMock.mockReturnValue({ valid: true, targetEmpty: true })
   appGetMock.mockImplementation((name: string) => {
+    if (name === 'RuntimeQuitConfirmationService') return quitService
     if (name === 'AppUpdaterService') return appUpdaterService
     if (name === 'PreferenceService') return preferenceService
     if (name === 'WindowManager') return windowManager
@@ -154,6 +157,22 @@ describe('appHandlers', () => {
     windowManager.getWindowType.mockReturnValueOnce(WindowType.Screenshot)
     await appHandlers['app.surface.receiver']({ kind: 'error', ready: true }, ctx)
     expect(setMainSurfaceReceiverMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['w1', null])('uses the trusted quit prompt sender %s', async (senderId) => {
+    const requestId = 'attempt'
+    quitService.acknowledgePrompt.mockReturnValue(senderId !== null)
+    await expect(appHandlers['app.quit_confirmation.ack']({ requestId }, { senderId })).resolves.toBe(senderId !== null)
+    expect(quitService.acknowledgePrompt).toHaveBeenCalledWith(requestId, senderId)
+    await appHandlers['app.quit_confirmation.respond']({ requestId, decision: 'quit' }, { senderId })
+    expect(quitService.respondPrompt).toHaveBeenCalledWith(requestId, 'quit', senderId)
+  })
+
+  it('rejects empty quit IDs and unknown decisions at the IPC boundary', () => {
+    expect(appRequestSchemas['app.quit_confirmation.ack'].input.safeParse({ requestId: '' }).success).toBe(false)
+    const { input } = appRequestSchemas['app.quit_confirmation.respond']
+    expect(input.safeParse({ requestId: '', decision: 'quit' }).success).toBe(false)
+    expect(input.safeParse({ requestId: 'attempt', decision: 'yes' }).success).toBe(false)
   })
 
   it('path.resolve expands a leading tilde to the home directory and returns an absolute path', async () => {

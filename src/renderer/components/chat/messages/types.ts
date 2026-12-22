@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import type { DeleteMessageOptions, MessageDeleteAvailability } from '@renderer/hooks/chat/ChatWriteContext'
 import type { SerializedError } from '@renderer/types/error'
 import type { FileMetadata } from '@renderer/types/file'
@@ -7,10 +8,9 @@ import type { FileLocation } from '@renderer/types/fileLocation'
 import type { InputFilePreview } from '@renderer/types/inputFilePreview'
 import type { Citation, MessageUiState } from '@renderer/types/message'
 import type { MessageExportTarget, MessageExportView } from '@renderer/types/messageExport'
-import type { McpTool } from '@renderer/types/tool'
 import type { Topic } from '@renderer/types/topic'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
-import type { AgentSessionDelivery } from '@shared/ai/agentSessionDelivery'
+import type { AgentSessionDelivery, AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type {
@@ -34,8 +34,10 @@ import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 import type { OutputFor } from '@shared/ipc/types'
 import type { FileUrlString } from '@shared/types/file'
+import type { McpTool } from '@shared/types/mcp'
 
-import type { ActionAvailabilityInput } from '../actions/actionTypes'
+import type { MenuCommandBinding } from '../actions/bindMenu'
+import type { ActionAvailabilityInput } from '../actions/menuPresentation'
 
 export type { MessageUiState } from '@renderer/types/message'
 
@@ -196,6 +198,7 @@ export interface MessageToolApprovalMatch {
 
 export interface MessageToolApprovalInput {
   match: MessageToolApprovalMatch
+  denialDelivery?: 'steer' | 'followUp'
   approved: boolean
   reason?: string
   updatedInput?: Record<string, unknown>
@@ -224,6 +227,8 @@ export interface RemoveMessageErrorPartInput {
 export interface MessageListItem {
   /** Durable owner when this row is a segment of an execution. */
   sourceMessageId?: string
+  /** True only when the source message was split into multiple or non-content timeline rows. */
+  isFilteredSlice?: boolean
   isBeforeLatestRunInput?: boolean
   isRunBoundary?: boolean
   presentation?: 'content' | 'marker' | 'interrupted'
@@ -250,6 +255,9 @@ export interface MessageListItem {
   localTurnUsage?: LocalAgentTurnUsage
   stats?: MessageStats
   delivery?: AgentSessionDelivery
+  wakeupKind?: 'mcp-task' | 'mcp-events'
+  /** A forked copy of a task run's report, which has no delivery. */
+  scheduledRunReport?: AgentSessionScheduledRun
   waitingForModel?: boolean
   turnOrigin?: AutonomousTurnOrigin
   mentions?: Array<{
@@ -277,6 +285,8 @@ export interface AnchorMessage {
   role: MessageListItem['role']
   isActiveBranch?: boolean
   isContextBoundary?: boolean
+  /** Set on a task run's report, which previews as its marker instead of its text. */
+  reportRun?: AgentSessionScheduledRun
 }
 
 export interface MessageRenderConfig {
@@ -360,6 +370,8 @@ export interface MessageListState {
   messageTail?: MessageTailSlot
   /** Optional adapter-owned content rendered above the list group that opens with this message. */
   messageHead?: MessageTailSlot
+  /** Optional adapter-owned footer nodes keyed by message id (for example, turn diff summary bars). */
+  messageFooters?: ReadonlyMap<string, ReactNode>
   /** Renders the live turn's processing status inline, replacing the default placeholder. Receives
    *  that placeholder as a fallback, so an override (e.g. an ephemeral agent api-retry line) can take
    *  over while active and fall back to the placeholder otherwise. Called only in the message that owns
@@ -382,11 +394,12 @@ export interface MessageListState {
   translationLanguagesStatus?: 'loading' | 'error' | 'ready'
   getMessageUiState?: (messageId: string) => MessageUiState
   getMessageSiblings?: (messageId: string) => MessageSiblingInfo | null
+  isAgentToolFlowActive?: (toolCallId: string) => boolean
   messageActivityStore?: MessageActivityStore
   getMessageActivityState?: (message: MessageListItem) => MessageActivityState
   isMessageTranslating?: (messageId: string) => boolean
   getFileView?: (file: Pick<FileMetadata, 'origin_name' | 'ext' | 'created_at'>) => MessageFileView
-  isToolAutoApproved?: (tool: McpTool, allowedTools?: string[]) => boolean
+  isToolAutoApproved?: (tool: Pick<McpTool, 'id' | 'serverId' | 'name'>, allowedTools?: string[]) => boolean
   getTranslationLanguageLabel?: (
     language: TranslateLangCode | TranslateLanguage | null,
     withEmoji?: boolean
@@ -439,6 +452,7 @@ export interface MessageListActions {
   openCitationsPanel?: (data: { citations: Citation[] }) => void
   isAgentToolFlowActive?: (toolCallId: string) => boolean
   openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void
+  openDiffReview?: (target?: DiffReviewTarget) => void
   openBrowserUrl?: (url: string) => void
   openExternalUrl?: (url: string) => void | Promise<void>
   navigateToRoute?: (target: { path: string; query?: Record<string, string> }) => void | Promise<void>
@@ -456,9 +470,13 @@ export interface MessageListActions {
   notifySuccess?: (message: string) => void
   notifyWarning?: (message: string) => void
   notifyError?: (message: string) => void
-  previewFile?: (target: MessageAttachmentTarget) => void | Promise<void>
+  previewFile?: (target: MessageAttachmentTarget, opener?: HTMLElement) => void | Promise<void>
   abortTool?: (toolId: string) => boolean | Promise<boolean>
-  subscribeToolProgress?: (toolId: string, onProgress: (progress: number) => void) => void | (() => void)
+  subscribeToolProgress?: (
+    toolId: string,
+    onProgress: (progress: number) => void,
+    topicId?: string
+  ) => void | (() => void)
   respondToolApproval?: (input: MessageToolApprovalInput) => void | Promise<void>
   diagnoseMessageError?: (
     input: MessageErrorDiagnosisInput
@@ -500,6 +518,7 @@ export interface MessageListActions {
   deleteMessage?: (messageId: string, options?: DeleteMessageOptions) => void | Promise<void>
   startMessageBranch?: (messageId: string) => void | Promise<void>
   forkSession?: {
+    menu?: (message: MessageListItem) => MenuCommandBinding | undefined
     label: string
     availability: (message: MessageListItem) => ActionAvailabilityInput
     run: (messageId: string) => void | Promise<void>
