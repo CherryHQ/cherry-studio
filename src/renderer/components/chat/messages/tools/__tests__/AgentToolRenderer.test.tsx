@@ -166,12 +166,14 @@ describe('AgentExecutionTimeline', () => {
     'message.tools.activity.handle': 'Handle',
     'message.tools.activity.handling': 'Handling',
     'message.tools.activity.installing': 'Installing',
+    'message.tools.activity.modify': 'Modify',
     'message.tools.activity.projectDependencies': 'project requirements',
     'message.tools.activity.searching': 'Finding',
     'message.tools.activity.taskId': 'Task {{id}}',
     'message.tools.activity.taskList': 'task list',
     'message.tools.activity.view': 'View',
     'message.tools.activity.viewing': 'Viewing',
+    'message.tools.activity.write': 'Write',
     'message.tools.error': 'Error',
     'message.tools.sections.command': 'Command',
     'message.tools.sections.output': 'Output',
@@ -418,6 +420,56 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('completed tool rendering', () => {
+    it.each([
+      ['Read', 'View'],
+      ['Edit', 'Modify'],
+      ['Write', 'Write']
+    ])('gives the completed %s path only the space left after its label', async (name, label) => {
+      const openArtifactFile = vi.fn()
+      mockMessageListActions.mockReturnValue({ openArtifactFile })
+      const path = `/workspace/${'long-directory-name/'.repeat(8)}settings.ts`
+      const toolResponse = createToolResponse({
+        tool: { name, type: 'provider' },
+        status: 'done',
+        arguments: { file_path: path, content: 'after', old_string: 'before', new_string: 'after' },
+        response: 'Done'
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      expect(screen.getByText(label)).toHaveClass('truncate')
+      const link = screen.getByRole('link', { name: path })
+      // A content-sized flex basis lets the path shrink the action label.
+      expect(link.parentElement).toHaveClass('basis-0', 'min-w-0', 'truncate')
+      await userEvent.setup().click(link)
+      expect(openArtifactFile).toHaveBeenCalledWith(path)
+    })
+
+    it.each(['Grep', 'Glob'])('keeps the %s directory link reachable beside a long pattern', async (name) => {
+      const openPath = vi.fn()
+      mockMessageListActions.mockReturnValue({ openPath })
+      const path = '/workspace/search-directory'
+      const pattern = `${'long-pattern'.repeat(30)}*`
+      const resultPath = `${path}/match.ts`
+      const toolResponse = createToolResponse({
+        tool: { name, type: 'provider' },
+        status: 'done',
+        arguments: { path, pattern },
+        response: name === 'Grep' ? `${resultPath}:1:match` : resultPath
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      const trigger = screen.getByRole('button', { name: (label) => label.includes(pattern) })
+      const link = screen.getByRole('link', { name: 'search-directory' })
+      // The pattern's natural width can consume the entire row if the trigger uses it as a flex basis.
+      expect(trigger).toHaveClass('flex-1', 'max-w-max')
+      expect(link.parentElement).toHaveClass('grow', 'basis-0')
+      await userEvent.setup().click(link)
+      expect(openPath).toHaveBeenCalledWith(path)
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    })
+
     it.each(['Read', 'Write', 'Edit', 'MultiEdit'])('shows the Windows filename in a completed %s card', (name) => {
       const toolResponse = createToolResponse({
         tool: { id: name, name, description: 'Access a file', type: 'provider' },
