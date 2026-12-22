@@ -29,7 +29,7 @@ it('retries only revoked assignments after restart without resending installatio
     await restored.sync(client)
     expect(fetch).toHaveBeenCalledTimes(2)
     for (const [url, init] of fetch.mock.calls) {
-      expect(url).toBe('http://127.0.0.1:39843/api/experiments/events?experiment_id=cherrystudio.layout')
+      expect(url).toBe('http://127.0.0.1:39843/api/events?experiment_id=cherrystudio.layout')
       expect(JSON.parse(String(init?.body))).toEqual({ assignment_id: id, withdraw: true })
     }
     expect(new ExperimentFiles(path).getItem(key)).toBeNull()

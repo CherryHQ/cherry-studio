@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
 import { desktopRegionService } from '../DesktopRegionService'
+import type { ExperimentTransport } from '../experiments/ExperimentSession'
 import { LoginExperiment, loginBucket } from '../LoginExperiment'
 
 const ctx = vi.hoisted(() => ({
@@ -48,11 +49,17 @@ const server = vi.fn(async (url: string, init: RequestInit) => {
       configs: { theme: 'auto', experiments: { onboarding_login: { id, ...values, variants: { A: 5000, B: 5000 } } } }
     })
   }
-  if (url.endsWith('/api/experiments/config?experiment_id=cherrystudio.onboarding-login')) return Response.json(remote)
   const data = JSON.parse(String(init.body))
-  if (url.endsWith('/api/experiments/enroll?experiment_id=cherrystudio.onboarding-login'))
+  if (data.check_only && url.includes('/api/experiments/decide?')) return Response.json(remote)
+  if (url.endsWith('/api/experiments/decide?experiment_id=cherrystudio.onboarding-login'))
     return Response.json({
       attribution: ctx.attribution,
+      serve:
+        remote.state !== 'rollback' &&
+        remote.experiment === 'login-ab-v1' &&
+        loginBucket(remote.experiment, 'arm', ctx.client) >= 5000
+          ? 'B'
+          : 'A',
       experiment: remote.experiment,
       assignment_id: data.assignment_id,
       assigned_at: new Date().toISOString(),
@@ -261,7 +268,7 @@ describe('login experiment', () => {
     upgraded.syncConsent(false)
     expect(server).toHaveBeenCalledTimes(4)
     expect(server.mock.calls[3][0]).toBe(
-      'http://127.0.0.1:39843/api/experiments/events?experiment_id=cherrystudio.onboarding-login'
+      'http://127.0.0.1:39843/api/events?experiment_id=cherrystudio.onboarding-login'
     )
     expect(JSON.parse(String(server.mock.calls[3][1].body))).toEqual({
       assignment_id: JSON.parse(String(server.mock.calls[1][1].body)).assignment_id,
@@ -342,9 +349,69 @@ describe('login experiment', () => {
     ctx.consent = true
     expect(await client.decide('accept')).toBe('cherryin')
     expect(server.mock.calls[1][0]).toBe(
-      'http://127.0.0.1:39843/api/experiments/enroll?experiment_id=cherrystudio.onboarding-login'
+      'http://127.0.0.1:39843/api/experiments/decide?experiment_id=cherrystudio.onboarding-login'
     )
     expect(JSON.parse(String(server.mock.calls[1][1].body)).revision).toBe(4)
+  })
+
+  it('honors a server rollback on the first B decision without a second request', async () => {
+    remote.enrollment_bps = 10000
+    while (loginBucket(remote.experiment, 'arm', ctx.client) < 5000) ctx.client = crypto.randomUUID()
+    const client = new LoginExperiment()
+    expect(await client.decide('prepare')).toBe('preview_cherryai')
+    ctx.consent = true
+    remote.state = 'rollback'
+    expect(await client.decide('accept')).toBe('cherryin')
+    expect(server.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      '/api/configs',
+      '/api/experiments/decide',
+      '/api/events'
+    ])
+    expect(JSON.parse(String(server.mock.calls[2][1].body)).events).toMatchObject([
+      { kind: 'fallback', route: 'rollback' }
+    ])
+  })
+
+  it('batches exposure with the first action and retains it until acknowledged', async () => {
+    const client = new LoginExperiment()
+    await client.decide('prepare')
+    ctx.consent = true
+    await client.decide('accept')
+    vi.useFakeTimers()
+    server.mockResolvedValueOnce(Response.json({ success: false }))
+    client.track('exposure', 'cherryin')
+    client.track('click', 'cherryin')
+    const batch = JSON.parse(String(server.mock.calls[2][1].body))
+    expect(batch.events).toMatchObject([{ kind: 'exposure' }, { kind: 'click' }])
+    expect(batch).not.toHaveProperty('client_id')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(server.mock.calls).toHaveLength(3)
+    expect(JSON.parse(readFileSync(ctx.file, 'utf8')).events).toEqual(batch.events)
+    new LoginExperiment().syncConsent(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(server.mock.calls).toHaveLength(4)
+    expect(server.mock.calls[3][1].body).toEqual(server.mock.calls[2][1].body)
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(ctx.file, 'utf8')).events).toEqual([]))
+  })
+
+  it('sends a standalone exposure through the SDK and cancels its retries on withdrawal', async () => {
+    vi.useFakeTimers()
+    const sendBatch = vi.fn<NonNullable<ExperimentTransport['sendBatch']>>().mockResolvedValue(undefined)
+    const client = new LoginExperiment(() => ({ sendBatch }))
+    await client.decide('prepare')
+    ctx.consent = true
+    await client.decide('accept')
+    client.track('exposure', 'cherryin')
+    await vi.advanceTimersByTimeAsync(80)
+    expect(sendBatch).toHaveBeenCalledOnce()
+    const [key, id, events, current] = sendBatch.mock.calls[0]
+    expect(key).toBe('cherrystudio.onboarding-login')
+    expect(events).toMatchObject([{ kind: 'exposure', route: 'cherryin' }])
+    expect(current()).toBe(true)
+    ctx.consent = false
+    client.syncConsent(false)
+    expect(current()).toBe(false)
+    expect(JSON.parse(String(server.mock.calls.at(-1)?.[1].body))).toEqual({ assignment_id: id, withdraw: true })
   })
 
   it('persists a B assignment, follows pause and rollback, stops after revocation', async () => {
@@ -364,8 +431,10 @@ describe('login experiment', () => {
     remote.state = 'rollback'
     expect(await restored.decide('check')).toBe('cherryin')
     expect(
-      server.mock.calls.filter(([url]) =>
-        url.endsWith('/api/experiments/config?experiment_id=cherrystudio.onboarding-login')
+      server.mock.calls.filter(
+        ([url, init]) =>
+          url.endsWith('/api/experiments/decide?experiment_id=cherrystudio.onboarding-login') &&
+          init.body === JSON.stringify({ check_only: true })
       )
     ).toHaveLength(2)
     ctx.consent = false
@@ -460,4 +529,18 @@ it.each([32, 187])('minimizes local state at day %i', async (days) => {
     restored.syncConsent(false)
     expect(JSON.parse(String(server.mock.calls[2][1].body))).toEqual({ assignment_id: id, withdraw: true })
   } else expect(saved).toEqual({ status: 'outside' })
+})
+
+it('bounds the combined enrollment and recovery wait and cancels an uncertain assignment', async () => {
+  vi.useFakeTimers()
+  const client = new LoginExperiment()
+  await client.decide('prepare')
+  ctx.consent = true
+  server.mockRejectedValueOnce(new Error('lost')).mockImplementationOnce(() => new Promise<Response>(() => {}))
+  const done = vi.fn()
+  void client.decide('accept').then(done)
+  await vi.advanceTimersByTimeAsync(800)
+  expect(done).toHaveBeenCalledWith('outside')
+  const id = JSON.parse(String(server.mock.calls[1][1].body)).assignment_id
+  expect(JSON.parse(String(server.mock.calls.at(-1)?.[1].body))).toEqual({ assignment_id: id, withdraw: true })
 })

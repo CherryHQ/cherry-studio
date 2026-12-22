@@ -10,15 +10,23 @@ it('reads only the selected public configuration and sends events without creden
   const request = vi.fn(async () => Response.json({ success: true }))
   vi.stubGlobal('fetch', request)
   const { signal } = new AbortController()
-  await requestExperiment('notes.welcome', signal, 'config')
+  await requestExperiment('cherrystudio.onboarding-login', signal, 'decide', { check_only: true })
   expect(request).toHaveBeenCalledWith(
-    'https://analytics.cherry-ai.com/api/experiments/config?experiment_id=notes.welcome',
-    { method: 'GET', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: expect.anything() }
+    'https://analytics.cherry-ai.com/api/experiments/decide?experiment_id=cherrystudio.onboarding-login',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ check_only: true }),
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: expect.anything()
+    }
   )
   const batch = { assignment_id: crypto.randomUUID(), withdraw: true }
-  await requestExperiment('notes.welcome', signal, 'events', batch)
+  await requestExperiment('cherrystudio.onboarding-login', signal, 'events', batch)
   expect(request).toHaveBeenCalledWith(
-    'https://analytics.cherry-ai.com/api/experiments/events?experiment_id=notes.welcome',
+    'https://analytics.cherry-ai.com/api/events?experiment_id=cherrystudio.onboarding-login',
     {
       method: 'POST',
       credentials: 'omit',

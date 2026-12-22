@@ -13,7 +13,7 @@ import type { LoginDecision as Decision } from '@shared/ipc/schemas/app'
 import { getCommunityConfigs } from './communityConfig'
 import { desktopRegionService } from './DesktopRegionService'
 import { bucket as loginBucket } from './experiments/ExperimentAssignment'
-import { day, ExperimentSession } from './experiments/ExperimentSession'
+import { day, ExperimentSession, type ExperimentTransport } from './experiments/ExperimentSession'
 import type { Pending } from './experiments/ExperimentStorage'
 
 export { loginBucket }
@@ -39,6 +39,7 @@ const publicExperiments = z.object({
 const assignment = z.object({
   experiment,
   arm: z.enum(['A', 'B']),
+  serve: z.enum(['A', 'B']),
   attribution: z.boolean().optional(),
   assigned_at: z.iso.datetime({ offset: true }),
   assignment_id: z.uuidv4()
@@ -85,8 +86,14 @@ export class LoginExperiment extends ExperimentSession {
   private prefetched?: { expires: number; hint: Promise<LoginHint | undefined> }
   private candidate?: Candidate
   private pending?: Promise<Decision>
-  constructor() {
-    super(loginKey, () => application.getPath('app.userdata', 'login-experiment-v1.json'), authorized, enabled)
+  constructor(transport?: () => ExperimentTransport | undefined) {
+    super(
+      loginKey,
+      () => application.getPath('app.userdata', 'login-experiment-v1.json'),
+      authorized,
+      enabled,
+      transport
+    )
   }
   // Start only the anonymous read alongside window startup. Do not decide eligibility
   // or persist an attempt until the welcome page actually requests a preview.
@@ -162,7 +169,7 @@ export class LoginExperiment extends ExperimentSession {
       if (!consented() || saved.client !== prefs.get('app.user.id')) return 'outside'
       if (saved.assignment.experiment === phases.treatment && saved.assignment.arm === 'B') {
         try {
-          const remote = config.parse(await this.request('config'))
+          const remote = config.parse(await this.request('decide', { check_only: true }))
           if (remote.experiment === saved.assignment.experiment && remote.state !== 'rollback' && consented())
             return 'cherryai'
           this.track('fallback', 'rollback')
@@ -220,7 +227,10 @@ export class LoginExperiment extends ExperimentSession {
       this.track('fallback', 'timeout')
       return 'cherryin'
     }
-    return result.value.experiment === phases.treatment && arm === 'B' ? 'cherryai' : 'cherryin'
+    if (result.value.experiment !== phases.treatment || arm !== 'B') return 'cherryin'
+    if (result.value.serve === 'B') return 'cherryai'
+    this.track('fallback', 'rollback')
+    return 'cherryin'
   }
   override track(kind: EventKind, route = '') {
     if (['exposure', 'click', 'authorized', 'ready'].includes(kind) && route !== 'cherryai' && route !== 'cherryin')

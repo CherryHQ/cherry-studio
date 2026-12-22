@@ -218,32 +218,47 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
   }
 
   // Only report the route that was actually shown, after saving the choice and confirming enrollment.
-  const persistPrivacyChoice = useCallback(async (): Promise<LoginDecision | null> => {
-    // Acting before a preview was shown fixes this page to the default route.
-    const shown = decision === 'loading' ? 'outside' : decision
-    if (decision === 'loading') setDecision('outside')
-    if (!preview && privacyAccepted && policyVersion === LATEST_PRIVACY_POLICY_VERSION) return shown
-    setIsUpdatingPrivacy(true)
-    try {
-      await updateOnboardingPreferences(
-        privacyAccepted
-          ? { policyVersion: LATEST_PRIVACY_POLICY_VERSION, ...(preview && { dataCollectionEnabled: true }) }
-          : { dataCollectionEnabled: false, policyVersion: '' }
-      )
-      if (!preview) return privacyAccepted ? shown : 'outside'
-      const confirmed = await ipcApi
-        .request('app.login_experiment.decide', privacyAccepted ? 'accept' : 'decline')
-        .catch(() => 'outside' as const)
-      setDecision(confirmed)
-      if (isEnrolled(confirmed)) reportLogin('exposure', decision === 'preview_cherryai' ? 'cherryai' : 'cherryin')
-      return confirmed
-    } catch {
-      toast.error(t('onboarding.privacy.update_failed'))
-      return null
-    } finally {
-      setIsUpdatingPrivacy(false)
-    }
-  }, [decision, policyVersion, preview, privacyAccepted, t, updateOnboardingPreferences])
+  const persistPrivacyChoice = useCallback(
+    async (background?: 'skip' | 'other_provider'): Promise<LoginDecision | null> => {
+      // Acting before a preview was shown fixes this page to the default route.
+      const shown = decision === 'loading' ? 'outside' : decision
+      if (decision === 'loading') setDecision('outside')
+      if (!preview && privacyAccepted && policyVersion === LATEST_PRIVACY_POLICY_VERSION) return shown
+      setIsUpdatingPrivacy(true)
+      try {
+        await updateOnboardingPreferences(
+          privacyAccepted
+            ? { policyVersion: LATEST_PRIVACY_POLICY_VERSION, ...(preview && { dataCollectionEnabled: true }) }
+            : { dataCollectionEnabled: false, policyVersion: '' }
+        )
+        if (!preview) return privacyAccepted ? shown : 'outside'
+        const confirmation = ipcApi
+          .request('app.login_experiment.decide', privacyAccepted ? 'accept' : 'decline')
+          .catch(() => 'outside' as const)
+          .then((confirmed) => {
+            setDecision(confirmed)
+            if (isEnrolled(confirmed)) {
+              reportLogin('exposure', decision === 'preview_cherryai' ? 'cherryai' : 'cherryin')
+              if (background) reportLogin(background)
+            }
+            return confirmed
+          })
+        // Only sign-in needs a live route. The saved privacy choice is sufficient to leave the page.
+        if (background) {
+          setDecision('outside')
+          void confirmation
+          return 'outside'
+        }
+        return await confirmation
+      } catch {
+        toast.error(t('onboarding.privacy.update_failed'))
+        return null
+      } finally {
+        setIsUpdatingPrivacy(false)
+      }
+    },
+    [decision, policyVersion, preview, privacyAccepted, t, updateOnboardingPreferences]
+  )
 
   const updatePrivacyAcceptance = useCallback(
     async (accepted: boolean) => {
@@ -270,7 +285,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
     async (status: OnboardingCompletionStatus) => {
       setIsCompleting(true)
       try {
-        const confirmed = await persistPrivacyChoice()
+        const confirmed = await persistPrivacyChoice(status === 'skipped' ? 'skip' : undefined)
         if (!confirmed) return
         if (status === 'skipped' && isEnrolled(confirmed)) reportLogin('skip')
         if (status === 'completed' && defaultModel) {
@@ -351,7 +366,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
   ])
 
   const openOtherProvider = async () => {
-    const confirmed = await persistPrivacyChoice()
+    const confirmed = await persistPrivacyChoice('other_provider')
     if (!confirmed) return
     if (isEnrolled(confirmed)) reportLogin('other_provider')
     setStep('provider')
@@ -442,7 +457,10 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
       // A stale hint or rollback must not launch a different provider than the one clicked.
       if (shouldUseCherryAccountLogin && checkExperiment) {
         if (confirmed !== 'cherryai') return
-        const latest = await ipcApi.request('app.login_experiment.decide', 'check').catch(() => 'outside' as const)
+        // A preview was just confirmed by the live decision. Recheck only a previously saved choice.
+        const latest = preview
+          ? confirmed
+          : await ipcApi.request('app.login_experiment.decide', 'check').catch(() => 'outside' as const)
         if (latest !== 'cherryai') {
           setDecision(latest)
           return

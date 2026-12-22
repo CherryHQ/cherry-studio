@@ -744,6 +744,7 @@ describe('OnboardingPage', () => {
       expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe(
         LATEST_PRIVACY_POLICY_VERSION
       )
+      expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('app.login_experiment.decide', 'check')
       expect(experimentEvents().slice(0, 2)).toEqual([
         { kind: 'exposure', route },
         { kind: 'click', route }
@@ -754,6 +755,20 @@ describe('OnboardingPage', () => {
       )
     }
   )
+
+  it('finishes skip while enrollment is still in flight and sends events only after confirmation', async () => {
+    const pending = Promise.withResolvers<string>()
+    const user = userEvent.setup()
+    previewLogin('cherryai', pending.promise)
+    await screen.findByRole('button', { name: 'onboarding.welcome.login_cherry_cloud' })
+    await user.click(screen.getByRole('button', { name: 'onboarding.skip' }))
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('app.onboarding.provider_setup.status')).toBe('skipped')
+    )
+    expect(experimentEvents()).toEqual([])
+    pending.resolve('cherryai')
+    await waitFor(() => expect(experimentEvents().map((e) => e.kind)).toEqual(['exposure', 'skip']))
+  })
 
   it('records the first CherryIN authorization and model sync after enrollment', async () => {
     const user = userEvent.setup()

@@ -12,6 +12,7 @@ import { APP_NAME } from '@shared/utils/constants'
 
 import { getCommunityConfigs } from './communityConfig'
 import { ExperimentFiles } from './experiments/ExperimentFiles'
+import type { ExperimentTransport } from './experiments/ExperimentSession'
 import { LoginExperiment } from './LoginExperiment'
 
 const logger = loggerService.withContext('AnalyticsService')
@@ -39,7 +40,7 @@ function linkSignals(first: AbortSignal, second?: AbortSignal | null): AbortSign
 }
 
 // Keep 1.4 installations working until the 1.5 package is published.
-interface ExperimentModule {
+interface ExperimentModule extends ExperimentTransport {
   init(options: {
     project: string
     notice: string
@@ -48,7 +49,9 @@ interface ExperimentModule {
     attributes: { platform: string; version: string }
     hints: () => Promise<unknown>
   }): void
-  get(name: string): Promise<{ variant: 'A' | 'B' | 'outside'; payload: Record<string, unknown> }>
+  decide(name: string): Promise<{ variant: 'A' | 'B' | 'outside'; payload: Record<string, unknown> }>
+  get: ExperimentModule['decide']
+  decideMany(names: string[]): Promise<Record<string, Awaited<ReturnType<ExperimentModule['decide']>>>>
   expose(name: string): Promise<void>
   track(name: string, kind: string): Promise<void>
 }
@@ -56,7 +59,7 @@ interface ExperimentModule {
 @Injectable('AnalyticsService')
 @ServicePhase(Phase.WhenReady)
 export class AnalyticsService extends BaseService implements Activatable {
-  readonly loginExperiment = new LoginExperiment()
+  readonly loginExperiment = new LoginExperiment(() => this.experiments)
   private client: (AnalyticsClient & { experiments?: ExperimentModule }) | null = null
   private readonly files = new ExperimentFiles(() => application.getPath('app.userdata', 'experiments-v1.json'))
 
@@ -131,7 +134,8 @@ export class AnalyticsService extends BaseService implements Activatable {
       if (
         !app.isPackaged &&
         typeof input === 'string' &&
-        input.startsWith('https://analytics.cherry-ai.com/api/experiments/')
+        (input.startsWith('https://analytics.cherry-ai.com/api/experiments/') ||
+          input.startsWith('https://analytics.cherry-ai.com/api/events?experiment_id='))
       ) {
         input = input.replace('https://analytics.cherry-ai.com', 'http://127.0.0.1:39843')
       }

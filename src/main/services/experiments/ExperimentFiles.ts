@@ -58,11 +58,10 @@ export class ExperimentFiles {
     if (damaged) throw new Error('Invalid experiment storage record')
   }
   private async erase(slot: string, key: string, id: string) {
-    const result = await requestExperiment(key, new AbortController().signal, 'events', {
+    await requestExperiment(key, new AbortController().signal, 'events', {
       assignment_id: id,
       withdraw: true
     })
-    z.object({ success: z.literal(true) }).parse(result)
     const current = this.getItem(slot)
     if (current && record.parse(JSON.parse(current)).id === id) this.removeItem(slot)
   }
