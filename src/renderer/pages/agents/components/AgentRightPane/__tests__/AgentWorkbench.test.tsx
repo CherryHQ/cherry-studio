@@ -95,7 +95,8 @@ const { prefStore, terminalState, ipcRequestMock, rightPaneResizeState } = vi.ho
         }
       ] as Array<Record<string, unknown>>,
       cleanupCount: 0,
-      cleanupRecords: [] as Array<{ id: string; cwd: string }>
+      cleanupRecords: [] as Array<{ id: string; cwd: string }>,
+      failCreate: false
     },
     ipcRequestMock: vi.fn(),
     rightPaneResizeState: ((): { mainRegionSize: { width: number; height: number } | null } => ({
@@ -187,6 +188,9 @@ vi.mock('@renderer/ipc', async (importActual) => ({
         return Promise.resolve(terminalState.cleanupRecords)
       }
       if (route === 'terminal.create') {
+        if (terminalState.failCreate) {
+          return Promise.reject(new Error('Maximum running terminals reached'))
+        }
         const payload = args[0] as { sessionId?: string } | undefined
         const nextId = `term-${terminalState.resources.length + 1}`
         const created = {
@@ -558,6 +562,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     ]
     terminalState.cleanupCount = 0
     terminalState.cleanupRecords = []
+    terminalState.failCreate = false
     rightPaneResizeState.mainRegionSize = { width: 1200, height: 800 }
     ipcRequestMock.mockResolvedValue({ ok: true })
   })
@@ -2255,6 +2260,105 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('files')
 
     await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+    expect(screen.getByTestId('right-session-list')).toBeVisible()
+  })
+
+  it('keeps resources visible when clicking a pin whose tab is owned by the collapsed bottom dock', async () => {
+    const user = userEvent.setup()
+    prefStore.setPref('agent.workbench.config', {
+      ...DEFAULT_CONFIG,
+      pinnedIds: ['files']
+    })
+    function Actions() {
+      const workbench = useOptionalAgentWorkbench()
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="test-open-files-bottom"
+            onClick={() => workbench?.openTool('files', { group: 'bottom' })}
+          />
+          <button type="button" data-testid="test-close-bottom" onClick={() => workbench?.closeGroup('bottom')} />
+          <button
+            type="button"
+            data-testid="test-open-changes-right"
+            onClick={() => workbench?.openTool('changes', { group: 'right' })}
+          />
+        </>
+      )
+    }
+    render(
+      <TestWorkbenchHarness
+        sessionList={<div data-testid="right-session-list">Right sessions</div>}
+        extraChildren={
+          <>
+            <ResourcePaneCountButton label="Sessions" count={2} />
+            <Actions />
+          </>
+        }
+      />
+    )
+
+    await user.click(screen.getByTestId('test-open-files-bottom'))
+    expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('files')
+    await user.click(screen.getByTestId('test-close-bottom'))
+    await user.click(screen.getByTestId('test-open-changes-right'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+
+    // Topbar pin calls openTool('files') with default targetGroup='right', but files is owned by bottom.
+    await user.click(screen.getByTestId('workbench-pin-files'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+    expect(screen.getByTestId('right-session-list')).toBeVisible()
+    expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
+    expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('files')
+  })
+
+  it('keeps resources visible when creating a new right terminal fails with existing terminals', async () => {
+    const user = userEvent.setup()
+    terminalState.failCreate = true
+    function Actions() {
+      const workbench = useOptionalAgentWorkbench()
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="test-open-changes-right"
+            onClick={() => workbench?.openTool('changes', { group: 'right' })}
+          />
+          <button
+            type="button"
+            data-testid="test-new-terminal-right"
+            onClick={() => workbench?.openTool('terminal', { createNew: true, group: 'right' })}
+          />
+        </>
+      )
+    }
+    render(
+      <TestWorkbenchHarness
+        sessionList={<div data-testid="right-session-list">Right sessions</div>}
+        extraChildren={
+          <>
+            <ResourcePaneCountButton label="Sessions" count={2} />
+            <Actions />
+          </>
+        }
+      />
+    )
+
+    await user.click(screen.getByTestId('test-open-changes-right'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('changes')
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+
+    await user.click(screen.getByTestId('test-new-terminal-right'))
+    await act(async () => {
+      await Promise.resolve()
+    })
     expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
     expect(screen.getByTestId('right-session-list')).toBeVisible()
   })
