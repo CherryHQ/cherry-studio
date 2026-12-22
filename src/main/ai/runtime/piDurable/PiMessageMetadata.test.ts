@@ -84,6 +84,46 @@ describe('Pi message display metadata', () => {
     expect(output(PI_TOOL_CALL_TOOL_NAME, { content: rich }).output).toEqual(rich)
   })
 
+  it('keeps both metadata copies and renderer output compact for a truncated edit', () => {
+    const details = {
+      diffTruncated: true,
+      diffSummary: 'Diff omitted',
+      originalBytes: 17000000,
+      firstChangedLine: 4,
+      patch: '@@ -4 +4 @@\n-partial old line\n+partial new line'
+    }
+    const part = output(
+      'edit',
+      { content: [], details },
+      { path: 'sample.html', edits: [{ oldText: 'target', newText: 'done' }] }
+    )
+    const metadata = {
+      cherry: { canonicalTool: { kind: 'multi_edit', edits: [{ oldString: 'target', newString: 'done' }] } }
+    }
+    expect(part.callProviderMetadata).toMatchObject(metadata)
+    expect(part.resultProviderMetadata).toMatchObject(metadata)
+    expect(Buffer.byteLength(JSON.stringify(part))).toBeLessThan(2048)
+    const projected = projectMessagePartForRenderer(part, 'agent-session:test', 'message')
+    expect(projected).toMatchObject({ output: { details } })
+    expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThan(2048)
+  })
+
+  it('does not copy a legacy long line into call metadata when renderer output is deferred', () => {
+    const line = '“'.repeat(20000)
+    const patch = `@@ -4 +4 @@\n-${line}target\n+${line}done`
+    const part = output(
+      'edit',
+      { content: [], details: { patch } },
+      { path: 'sample.html', oldText: 'target', newText: 'done' }
+    )
+    const projected = projectMessagePartForRenderer(part, 'agent-session:test', 'message')
+    expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThan(2048)
+    expect(projected).toMatchObject({
+      output: { $deferredToolResult: { toolCallId: 'native-call' } },
+      callProviderMetadata: { cherry: { canonicalTool: { kind: 'edit', oldString: 'target', newString: 'done' } } }
+    })
+  })
+
   it('retains tool failures and the native error payload', () => {
     const message: CherryUIMessage = {
       id: 'native',

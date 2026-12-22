@@ -194,7 +194,23 @@ function buildPiDiffHunk(current: {
   }
 }
 
+const MAX_PARSED_PATCH_CHARS = 512 * 1024
+const MAX_PARSED_PATCH_LINE_CHARS = 16 * 1024
+
+export function hasOversizedPatchLine(text: string): boolean {
+  let start = 0
+  while (start < text.length) {
+    const newline = text.indexOf('\n', start)
+    const end = newline === -1 ? text.length : newline
+    const length = end - start - Number(text[end - 1] === '\r')
+    if (length > MAX_PARSED_PATCH_LINE_CHARS) return true
+    start = end + 1
+  }
+  return false
+}
+
 function parsePiUnifiedPatch(patchText: string): PiParsedDiffHunk[] | null {
+  if (patchText.length > MAX_PARSED_PATCH_CHARS || hasOversizedPatchLine(patchText)) return null
   if (!PI_PATCH_HEADER_RE.test(patchText)) return null
   const lines = patchText.split(/\r?\n/)
   const hunks: PiParsedDiffHunk[] = []
@@ -315,7 +331,7 @@ function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
       const isErrorOutput = isPlainRecord(output) && output.isError === true
       if (!isErrorOutput && isPlainRecord(output)) {
         const details = isPlainRecord(output.details) ? output.details : output
-        const patch = asString(details.patch)
+        const patch = details.diffTruncated === true ? undefined : asString(details.patch)
         const parsedHunks = patch ? parsePiUnifiedPatch(patch) : null
         if (parsedHunks && parsedHunks.length > 0) {
           if (Array.isArray(call.input.edits) || parsedHunks.length > 1) {

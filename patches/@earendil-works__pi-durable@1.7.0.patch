@@ -1487,3 +1487,192 @@ index dc06b0be86a2..78fd2c120ab3 100644
  export { createEditTool, type EditToolDetails, type EditToolInput } from "./edit.ts";
  export { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor, imageLimits, type PreparedImage, } from "./image-processor.ts";
  export { createReadTool, type ReadToolDetails, type ReadToolInput, type ReadToolOptions } from "./read.ts";
+diff --git a/dist/tools/edit-diff.js b/dist/tools/edit-diff.js
+index b072c1c..bcdbd3c 100644
+--- a/dist/tools/edit-diff.js
++++ b/dist/tools/edit-diff.js
+@@ -1,6 +1,7 @@
+ /**
+  * Shared diff computation utilities for the edit and similar tools.
+  */
++import { formatSize, utf8ByteLength } from "../truncate.js";
+ import * as Diff from "diff";
+ export function detectLineEnding(content) {
+     const crlfIdx = content.indexOf("\r\n");
+@@ -258,7 +259,100 @@ export function applyEditsToNormalizedContent(normalizedContent, edits, path) {
+     if (baseContent === newContent) {
+         throw getNoChangeError(path, normalizedEdits.length);
+     }
+-    return { baseContent, newContent };
++    return { baseContent, newContent, matchedEdits, replacementBaseContent };
++}
++const MAX_EDIT_DIFF_LINE_CHARS = 16 * 1024;
++const MAX_EDIT_DIFF_TOTAL_BYTES = 256 * 1024;
++
++function countBreaks(text, start, end) {
++    let count = 0;
++    for (let i = start; i < end; i++)
++        if (text.charCodeAt(i) === 10) count++;
++    return count;
++}
++
++// Match offsets can be fuzzy-normalized. Only line numbers are stable across that mapping.
++function lineWindow(text, context) {
++    let cursor = 0;
++    let line = 0;
++    return (first, last) => {
++        while (line < first && cursor < text.length) {
++            const end = text.indexOf("\n", cursor);
++            cursor = end < 0 ? text.length : end + 1;
++            line++;
++        }
++        let start = cursor;
++        for (let i = 0; i < context && start > 0; i++)
++            start = start === 1 ? 0 : text.lastIndexOf("\n", start - 2) + 1;
++        let longest = 0;
++        for (let i = Math.max(0, first - context); i <= last + context; i++) {
++            const end = text.indexOf("\n", start);
++            longest = Math.max(longest, (end < 0 ? text.length : end) - start);
++            if (end < 0) break;
++            start = end + 1;
++        }
++        return longest;
++    };
++}
++
++function firstPatchChange(patch) {
++    const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@.*\n/m.exec(patch);
++    if (!header) return undefined;
++    let line = Number(header[1]) + (header[2] === "0" ? 1 : 0);
++    let offset = header.index + header[0].length;
++    while (patch[offset] === " ") {
++        line++;
++        offset = patch.indexOf("\n", offset) + 1;
++        if (!offset) break;
++    }
++    return line;
++}
++
++export function generateBoundedEditDetails(path, applied, contextLines = 4) {
++    const { baseContent, newContent, matchedEdits, replacementBaseContent } = applied;
++    const oldWindow = lineWindow(baseContent, contextLines);
++    const newWindow = lineWindow(newContent, contextLines);
++    let offset = 0, oldLine = 0, newLine = 0, maxLineChars = 0;
++    for (const { matchIndex, matchLength, newText } of matchedEdits) {
++        const gap = countBreaks(replacementBaseContent, offset, matchIndex);
++        oldLine += gap;
++        newLine += gap;
++        offset = matchIndex + matchLength;
++        const removed = countBreaks(replacementBaseContent, matchIndex, offset);
++        const added = countBreaks(newText, 0, newText.length);
++        const endsLine = replacementBaseContent[offset - 1] === "\n";
++        const oldEnd = oldLine + removed - (endsLine ? 1 : 0);
++        const newEnd = newLine + added - (endsLine && (newText === "" || newText.endsWith("\n")) ? 1 : 0);
++        maxLineChars = Math.max(maxLineChars, oldWindow(oldLine, oldEnd), newWindow(newLine, newEnd));
++        oldLine += removed;
++        newLine += added;
++    }
++    const patch = maxLineChars > MAX_EDIT_DIFF_LINE_CHARS
++        ? undefined
++        : generateUnifiedPatch(path, baseContent, newContent, contextLines);
++    // Repeated lines can shift a hunk beyond the matched window. Ignore the diff marker.
++    if (patch !== undefined && patch.length <= MAX_EDIT_DIFF_TOTAL_BYTES)
++        maxLineChars = Math.max(maxLineChars, lineWindow(patch, 0)(0, Infinity) - 1);
++    if (patch === undefined || maxLineChars > MAX_EDIT_DIFF_LINE_CHARS) {
++        const originalBytes = utf8ByteLength(baseContent);
++        let firstChangedLine = 1;
++        for (let i = 0; i < baseContent.length && baseContent.charCodeAt(i) === newContent.charCodeAt(i); i++) {
++            if (baseContent.charCodeAt(i) === 10) firstChangedLine++;
++        }
++        return {
++            diffTruncated: true, diffTruncatedReason: "line_length", maxLineChars, originalBytes, firstChangedLine,
++            diffSummary: `[Diff omitted: line length (${maxLineChars} chars) exceeds ${MAX_EDIT_DIFF_LINE_CHARS} char limit; file size ${formatSize(originalBytes)}]`,
++        };
++    }
++    const firstChangedLine = firstPatchChange(patch);
++    const position = firstChangedLine === undefined ? {} : { firstChangedLine };
++    const originalPatchBytes = utf8ByteLength(patch);
++    if (originalPatchBytes <= MAX_EDIT_DIFF_TOTAL_BYTES) return { patch, ...position };
++    const originalBytes = utf8ByteLength(baseContent);
++    return {
++        diffTruncated: true, diffTruncatedReason: "total_size", originalPatchBytes, originalBytes, ...position,
++        diffSummary: `[Diff omitted: patch size (${formatSize(originalPatchBytes)}) exceeds ${formatSize(MAX_EDIT_DIFF_TOTAL_BYTES)} limit; file size ${formatSize(originalBytes)}]`,
++    };
+ }
+ /** Generate a standard unified patch. */
+ export function generateUnifiedPatch(path, oldContent, newContent, contextLines = 4) {
+diff --git a/dist/tools/edit-diff.d.ts b/dist/tools/edit-diff.d.ts
+index cc63eec..64fef5b 100644
+--- a/dist/tools/edit-diff.d.ts
++++ b/dist/tools/edit-diff.d.ts
+@@ -52,7 +52,10 @@ export interface Edit {
+ export interface AppliedEditsResult {
+     baseContent: string;
+     newContent: string;
++    matchedEdits: MatchedEdit[];
++    replacementBaseContent: string;
+ }
++export declare function generateBoundedEditDetails(path: string, applied: AppliedEditsResult, contextLines?: number): import("./edit.js").EditToolDetails;
+ /**
+  * Find oldText in content, trying exact match first, then fuzzy match.
+  * When fuzzy matching is used, the returned contentForReplacement is the
+diff --git a/dist/tools/edit.js b/dist/tools/edit.js
+index a5dd5a1..bc5723c 100644
+--- a/dist/tools/edit.js
++++ b/dist/tools/edit.js
+@@ -1,6 +1,6 @@
+ import { arr, obj, str } from "@earendil-works/pi-schema";
+ import { defineTool } from "../harness/define.js";
+-import { applyEditsToNormalizedContent, detectLineEnding, generateDiffString, generateUnifiedPatch, normalizeToLF, restoreLineEndings, stripBom, } from "./edit-diff.js";
++import { applyEditsToNormalizedContent, detectLineEnding, generateBoundedEditDetails, normalizeToLF, restoreLineEndings, stripBom, } from "./edit-diff.js";
+ import { requireEnv } from "./env.js";
+ import { withFileMutationQueue } from "./file-mutation-queue.js";
+ import { resolveToolPath } from "./path-utils.js";
+@@ -89,23 +89,16 @@ export function createEditTool() {
+                 const { bom, text: content } = stripBom(readResult.value);
+                 const originalEnding = detectLineEnding(content);
+                 const normalizedContent = normalizeToLF(content);
+-                const { baseContent, newContent } = applyEditsToNormalizedContent(normalizedContent, edits, path);
++                const applied = applyEditsToNormalizedContent(normalizedContent, edits, path);
+                 if (context.abortSignal?.aborted)
+                     throw new Error("Operation aborted");
+-                const finalContent = bom + restoreLineEndings(newContent, originalEnding);
++                const finalContent = bom + restoreLineEndings(applied.newContent, originalEnding);
+                 const writeResult = await env.writeFile(absolutePath, finalContent, context);
+                 if (!writeResult.ok)
+                     throw editAccessError(path, writeResult.error);
+                 if (context.abortSignal?.aborted)
+                     throw new Error("Operation aborted");
+-                const diffResult = generateDiffString(baseContent, newContent);
+-                const details = {
+-                    diff: diffResult.diff,
+-                    patch: generateUnifiedPatch(path, baseContent, newContent),
+-                    ...(diffResult.firstChangedLine === undefined
+-                        ? {}
+-                        : { firstChangedLine: diffResult.firstChangedLine }),
+-                };
++                const details = generateBoundedEditDetails(path, applied);
+                 return {
+                     output: [{ type: "text", text: `Successfully replaced ${edits.length} block(s) in ${path}.` }],
+                     details,
+diff --git a/dist/tools/edit.d.ts b/dist/tools/edit.d.ts
+index f6fa9ce..668d3e7 100644
+--- a/dist/tools/edit.d.ts
++++ b/dist/tools/edit.d.ts
+@@ -9,8 +9,14 @@ declare const editSchema: import("@earendil-works/pi-schema").Schema<{
+ }>;
+ export type EditToolInput = Static<typeof editSchema>;
+ export type EditToolDetails = {
+-    diff: string;
+-    patch: string;
++    diff?: string;
++    patch?: string;
++    diffTruncated?: boolean;
++    diffTruncatedReason?: "line_length" | "total_size";
++    diffSummary?: string;
++    originalBytes?: number;
++    originalPatchBytes?: number;
++    maxLineChars?: number;
+     firstChangedLine?: number;
+ };
+ export declare function createEditTool(): ToolRegistration<typeof editSchema, EditToolDetails>;

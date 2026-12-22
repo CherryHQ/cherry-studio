@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { projectPiToolCall } from '../src/tools'
 
@@ -42,6 +42,27 @@ describe('@cherrystudio/agent-runtime-pi-durable/tools', () => {
       targetIds: ['child-1'],
       output: 'Stopped'
     })
+  })
+
+  it.each([
+    ['marked', '@@ -1 +1 @@\n-old line\n+new line', true],
+    ['long line', '@@ -1 +1 @@\n-' + '“'.repeat(16 * 1024 + 1) + '\n+new line', false],
+    ['large patch', '@@ -1 +1 @@\n-old line\n+new line\n' + 'x'.repeat(1024).concat('\n').repeat(512), false]
+  ] as const)('falls back to local edits without splitting a %s result', (_name, patch, diffTruncated) => {
+    const input = { path: 'file', edits: [{ oldText: 'old', newText: 'new' }] }
+    const split = String.prototype.split
+    let scanned = false
+    const spy = vi.spyOn(String.prototype, 'split').mockImplementation(function (this: string, separator, limit) {
+      if (this === patch) scanned = true
+      return Reflect.apply(split, this, [separator, limit])
+    })
+    try {
+      const call = projectPiToolCall('edit', input, { details: { patch, diffTruncated } })
+      expect(scanned).toBe(false)
+      expect(call).toMatchObject({ kind: 'multi_edit', edits: [{ oldString: 'old', newString: 'new' }] })
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('extracts 1-based hunk line offsets from Pi EditToolDetails.patch and ignores error outputs', () => {
