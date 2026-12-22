@@ -5,6 +5,8 @@ import path from 'node:path'
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as FileUtils from '@main/utils/file'
+
 import {
   DOWNLOAD_IDLE_TIMEOUT_MS,
   fetchTextVerified,
@@ -12,6 +14,25 @@ import {
   withMirrorFallback,
   writeFileAtomic
 } from '../downloadEngine'
+
+let beforeCommitHook: (() => Promise<void>) | undefined
+
+vi.mock('@main/utils/file', async (importOriginal) => {
+  const actual = await importOriginal<typeof FileUtils>()
+  return {
+    ...actual,
+    createPreparedAtomicWriteStream: (
+      target: Parameters<typeof actual.createPreparedAtomicWriteStream>[0],
+      onFinish: Parameters<typeof actual.createPreparedAtomicWriteStream>[1]
+    ) =>
+      actual.createPreparedAtomicWriteStream(target, async (prepared) => {
+        if (beforeCommitHook) {
+          await beforeCommitHook()
+        }
+        await onFinish(prepared)
+      })
+  }
+})
 
 const PAYLOAD = Buffer.from('local-model-download-engine-fixture')
 // printf 'local-model-download-engine-fixture' | shasum -a 256
@@ -324,6 +345,77 @@ describe('streamToFileVerified', () => {
 
       expect(readFileSync(dest)).toEqual(PAYLOAD)
     })
+
+    it('disarms the idle watchdog before local commit while keeping caller cancellation active', async () => {
+      vi.useFakeTimers()
+      const sha256 = await payloadSha256()
+      const dest = path.join(workDir, 'slow-commit.onnx')
+      let markInCommit!: () => void
+      const inCommit = new Promise<void>((resolve) => {
+        markInCommit = resolve
+      })
+      let releaseCommit!: () => void
+      const commitGate = new Promise<void>((resolve) => {
+        releaseCommit = resolve
+      })
+      let attemptSignal: AbortSignal | null | undefined
+      beforeCommitHook = async () => {
+        markInCommit()
+        await commitGate
+      }
+      try {
+        vi.mocked(net.fetch).mockImplementation(async (_input, init) => {
+          attemptSignal = init?.signal
+          return streamResponse(PAYLOAD) as unknown as Response
+        })
+
+        const caller = new AbortController()
+        const download = streamToFileVerified('https://healthy.test/slow-commit.onnx', dest, {
+          sha256,
+          signal: caller.signal
+        })
+
+        await inCommit
+        await vi.advanceTimersByTimeAsync(DOWNLOAD_IDLE_TIMEOUT_MS * 2)
+        expect(attemptSignal?.aborted).toBe(false)
+
+        releaseCommit()
+        await download
+        expect(readFileSync(dest)).toEqual(PAYLOAD)
+
+        // Verify caller abort still propagates into the attempt signal during a slow commit.
+        let markInSecondCommit!: () => void
+        const inSecondCommit = new Promise<void>((resolve) => {
+          markInSecondCommit = resolve
+        })
+        let releaseSecondCommit!: () => void
+        const secondCommitGate = new Promise<void>((resolve) => {
+          releaseSecondCommit = resolve
+        })
+        let secondSignal: AbortSignal | null | undefined
+        beforeCommitHook = async () => {
+          markInSecondCommit()
+          await secondCommitGate
+        }
+        vi.mocked(net.fetch).mockImplementation(async (_input, init) => {
+          secondSignal = init?.signal
+          return streamResponse(PAYLOAD) as unknown as Response
+        })
+        const secondCaller = new AbortController()
+        const secondDest = path.join(workDir, 'cancelled-commit.onnx')
+        const secondDownload = streamToFileVerified('https://healthy.test/cancelled-commit.onnx', secondDest, {
+          sha256,
+          signal: secondCaller.signal
+        })
+        await inSecondCommit
+        secondCaller.abort(new Error('user cancelled'))
+        expect(secondSignal?.aborted).toBe(true)
+        releaseSecondCommit()
+        await expect(secondDownload).rejects.toThrow()
+      } finally {
+        beforeCommitHook = undefined
+      }
+    })
   })
 })
 
@@ -403,6 +495,106 @@ describe('fetchTextVerified', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('renews the idle watchdog per chunk for slow text responses', async () => {
+    vi.useFakeTimers()
+    try {
+      const sha256 = await payloadSha256()
+      const part1 = PAYLOAD.subarray(0, 10)
+      const part2 = PAYLOAD.subarray(10, 20)
+      const part3 = PAYLOAD.subarray(20)
+      const stepMs = DOWNLOAD_IDLE_TIMEOUT_MS - 10_000
+      let streamController!: ReadableStreamDefaultController<Uint8Array>
+      let pullCount = 0
+      let notifyPulled!: () => void
+      let pulled = new Promise<void>((resolve) => {
+        notifyPulled = resolve
+      })
+      const resetPullWait = () => {
+        pulled = new Promise<void>((resolve) => {
+          notifyPulled = resolve
+        })
+      }
+
+      vi.mocked(net.fetch).mockImplementation(
+        async () =>
+          ({
+            ok: true,
+            status: 200,
+            body: new ReadableStream<Uint8Array>({
+              start(controller) {
+                streamController = controller
+              },
+              pull() {
+                pullCount++
+                if (pullCount === 1) streamController.enqueue(part1)
+                notifyPulled()
+              }
+            })
+          }) as unknown as Response
+      )
+
+      const download = fetchTextVerified('https://slow.test/config.json', {
+        sha256,
+        signal: new AbortController().signal
+      })
+
+      await pulled
+      resetPullWait()
+      await vi.advanceTimersByTimeAsync(stepMs)
+      streamController.enqueue(part2)
+      await pulled
+      await vi.advanceTimersByTimeAsync(stepMs)
+      streamController.enqueue(part3)
+      streamController.close()
+
+      await expect(download).resolves.toBe(PAYLOAD.toString('utf8'))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels unread error bodies and aborts the attempt signal on HTTP errors', async () => {
+    const cancel = vi.fn(async () => {})
+    let attemptSignal: AbortSignal | null | undefined
+    vi.mocked(net.fetch).mockImplementation(async (_input, init) => {
+      attemptSignal = init?.signal
+      return {
+        ok: false,
+        status: 503,
+        body: { cancel }
+      } as unknown as Response
+    })
+
+    await expect(
+      fetchTextVerified('https://unavailable.test/config.json', {
+        sha256: PAYLOAD_SHA256,
+        signal: new AbortController().signal
+      })
+    ).rejects.toThrow('HTTP 503')
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(attemptSignal?.aborted).toBe(true)
+
+    const streamCancel = vi.fn(async () => {})
+    let streamSignal: AbortSignal | null | undefined
+    vi.mocked(net.fetch).mockImplementation(async (_input, init) => {
+      streamSignal = init?.signal
+      return {
+        ok: false,
+        status: 503,
+        body: { cancel: streamCancel }
+      } as unknown as Response
+    })
+
+    await expect(
+      streamToFileVerified('https://unavailable.test/weights.onnx', path.join(tmpdir(), 'unused-503.onnx'), {
+        sha256: PAYLOAD_SHA256,
+        signal: new AbortController().signal
+      })
+    ).rejects.toThrow('HTTP 503')
+    expect(streamCancel).toHaveBeenCalledTimes(1)
+    expect(streamSignal?.aborted).toBe(true)
   })
 })
 

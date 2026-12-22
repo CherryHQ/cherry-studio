@@ -75,6 +75,9 @@ function createAttemptWatchdog(signal: AbortSignal, timeoutMs = DOWNLOAD_IDLE_TI
     clearTimer()
     controller.abort(signal.reason)
   }
+  const disarm = () => {
+    clearTimer()
+  }
   const touch = () => {
     clearTimer()
     if (controller.signal.aborted) return
@@ -94,12 +97,16 @@ function createAttemptWatchdog(signal: AbortSignal, timeoutMs = DOWNLOAD_IDLE_TI
   return {
     signal: controller.signal,
     touch,
+    disarm,
     toError(error: unknown): unknown {
       return timedOut && !signal.aborted ? new Error('net::ERR_TIMED_OUT') : error
     },
-    dispose() {
+    dispose(abortIfActive = false) {
       clearTimer()
       signal.removeEventListener('abort', onCallerAbort)
+      if (abortIfActive && !controller.signal.aborted) {
+        controller.abort()
+      }
     }
   }
 }
@@ -150,9 +157,13 @@ export async function streamToFileVerified(
 ): Promise<void> {
   const { sha256, signal, onProgress } = options
   const watchdog = createAttemptWatchdog(signal)
+  let completed = false
   try {
     const response = await net.fetch(url, { signal: watchdog.signal })
-    if (!response.ok || !response.body) throw new HttpError(response.status)
+    if (!response.ok || !response.body) {
+      void response.body?.cancel().catch(() => {})
+      throw new HttpError(response.status)
+    }
     watchdog.touch()
 
     const total = Number(response.headers.get('content-length')) || 0
@@ -166,6 +177,11 @@ export async function streamToFileVerified(
         hash.update(chunk)
         if (total > 0) onProgress?.(received / total)
         callback(null, chunk)
+      },
+      flush(callback) {
+        // Stop the network idle timer before local fsync/rename so slow disk commits cannot trip ERR_TIMED_OUT.
+        watchdog.disarm()
+        callback()
       }
     })
 
@@ -184,10 +200,11 @@ export async function streamToFileVerified(
     const webStream = response.body as unknown as NodeWebReadableStream<Uint8Array>
     await pipeline(Readable.fromWeb(webStream), meter, writer, { signal: watchdog.signal })
     onProgress?.(1)
+    completed = true
   } catch (error) {
     throw watchdog.toError(error)
   } finally {
-    watchdog.dispose()
+    watchdog.dispose(!completed)
   }
 }
 
@@ -201,20 +218,44 @@ export async function fetchTextVerified(
   options: { sha256: string; signal: AbortSignal }
 ): Promise<string> {
   const watchdog = createAttemptWatchdog(options.signal)
+  let completed = false
   try {
     const response = await net.fetch(url, { signal: watchdog.signal })
-    if (!response.ok) throw new HttpError(response.status)
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {})
+      throw new HttpError(response.status)
+    }
     watchdog.touch()
-    const body = Buffer.from(await response.arrayBuffer())
+    let body: Buffer
+    if (response.body) {
+      const reader = response.body.getReader()
+      const chunks: Uint8Array[] = []
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          watchdog.touch()
+          chunks.push(value)
+        }
+        watchdog.disarm()
+      } finally {
+        reader.releaseLock()
+      }
+      body = Buffer.concat(chunks)
+    } else {
+      body = Buffer.from(await response.arrayBuffer())
+      watchdog.disarm()
+    }
     const digest = crypto.createHash('sha256').update(body).digest('hex')
     if (digest !== options.sha256) {
       throw new Error(`sha256 mismatch: expected ${options.sha256}, got ${digest}`)
     }
+    completed = true
     return body.toString('utf8')
   } catch (error) {
     throw watchdog.toError(error)
   } finally {
-    watchdog.dispose()
+    watchdog.dispose(!completed)
   }
 }
 
