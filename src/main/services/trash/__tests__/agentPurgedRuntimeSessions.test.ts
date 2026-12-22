@@ -17,7 +17,10 @@ import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 
-const { claimedTokens } = vi.hoisted(() => ({ claimedTokens: new Set<string>() }))
+const { claimedTokens, warmClaimedTokens } = vi.hoisted(() => ({
+  claimedTokens: new Set<string>(),
+  warmClaimedTokens: new Set<string>()
+}))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
@@ -35,6 +38,10 @@ vi.mock('@application', async () => {
       closeSession: async () => undefined,
       cancelSessionForks: async () => undefined,
       recoverSessionForks: async () => undefined
+    },
+    ClaudeCodeWarmQueryManager: {
+      listClaimedResumeTokens: () => new Set(warmClaimedTokens),
+      close: async () => undefined
     },
     AgentSessionDeliveryService: {
       pause: () => ({ dispose() {} }),
@@ -54,6 +61,7 @@ describe('permanent Agent Session transcript reclaim', () => {
   beforeEach(() => {
     BaseService.resetInstances()
     claimedTokens.clear()
+    warmClaimedTokens.clear()
     runtimeDriverRegistry.clearForTest()
     registerRuntimeDrivers()
     root = mkdtempSync(path.join(tmpdir(), 'cs-agent-purge-'))
@@ -164,6 +172,18 @@ describe('permanent Agent Session transcript reclaim', () => {
     seedSession('purged', CLAIMED_TOKEN, { archived: true })
     const files = seedTranscript(CLAIMED_TOKEN)
     claimedTokens.add(CLAIMED_TOKEN)
+
+    const result = await service.purgeSessions(['purged'])
+
+    expect(result.deletedIds).toEqual(['purged'])
+    expect(existsSync(files.transcript)).toBe(true)
+    expect(existsSync(files.subagent)).toBe(true)
+  })
+
+  it('preserves a purged session transcript while its token is claimed by a warm Claude query', async () => {
+    seedSession('purged', CLAIMED_TOKEN, { archived: true })
+    const files = seedTranscript(CLAIMED_TOKEN)
+    warmClaimedTokens.add(CLAIMED_TOKEN)
 
     const result = await service.purgeSessions(['purged'])
 

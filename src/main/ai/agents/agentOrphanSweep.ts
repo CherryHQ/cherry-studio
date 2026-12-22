@@ -4,6 +4,7 @@ import path from 'node:path'
 import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import type {
   AgentSessionContextRuntimeKind,
   AgentSessionContextRuntimeMeta
@@ -65,7 +66,18 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
   }
 
   const db = application.get('DbService').getDb()
-  const options: OrphanSessionReclaimOptions = { freshnessGateMs: FRESHNESS_GATE_MS, now: Date.now() }
+  const survivingSessionIds = new Set(
+    db
+      .select({ id: agentSessionTable.id })
+      .from(agentSessionTable)
+      .all()
+      .map((row) => row.id)
+  )
+  const options: OrphanSessionReclaimOptions = {
+    freshnessGateMs: FRESHNESS_GATE_MS,
+    now: Date.now(),
+    survivingSessionIds
+  }
   const agentsRoot = application.getPath('feature.agents.data')
   const workspacesRoot = application.getPath('feature.agents.system_workspaces')
   const reclaimWorkspace = application.get('AgentWorkspaceStorageService').createOrphanSweep(options)
@@ -148,6 +160,22 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
   return { removed, failedDrivers }
 }
 
+function collectLiveClaimedResumeTokens(): Set<string> {
+  const claimed = new Set<string>()
+  if (!application.isReady()) return claimed
+  for (const token of application.get('AgentSessionRuntimeService')?.listClaimedResumeTokens?.() ?? []) {
+    claimed.add(token)
+  }
+  try {
+    for (const token of application.get('ClaudeCodeWarmQueryManager')?.listClaimedResumeTokens?.() ?? []) {
+      claimed.add(token)
+    }
+  } catch {
+    // Warm query manager may be unregistered in isolated unit tests.
+  }
+  return claimed
+}
+
 /**
  * Hand each runtime its own reclamation, isolated: one runtime's failure must
  * not stop the others from reclaiming. The keep-set is read once, after every
@@ -160,11 +188,11 @@ async function reclaimRuntimeSessions(
 ): Promise<{ runtimeSessions: Record<string, number>; failedDrivers: string[] }> {
   const drivers = runtimeDriverRegistry.getAgentSessionDrivers().filter((driver) => driver.reclaimOrphanSessions)
   const piDurableDriver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
+  const claudeDriver = runtimeDriverRegistry.getAgentSessionDriver('claude-code')
 
-  const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
   const keptResumeTokens = new Set([
     ...agentSessionContextService.listActiveNativeThreadIds(),
-    ...(runtimeService?.listClaimedResumeTokens?.() ?? [])
+    ...collectLiveClaimedResumeTokens()
   ])
   const runtimeSessions: Record<string, number> = {}
   const failedDrivers: string[] = []
@@ -178,6 +206,26 @@ async function reclaimRuntimeSessions(
         runtimeSessions['pi-durable'] = (runtimeSessions['pi-durable'] ?? 0) + paths.length
       } catch (error) {
         logger.warn('Durable store autoGC failed — residue retried next sweep', { durableStoreId: store.id, error })
+      }
+    }
+  }
+
+  // Positive-set DB retry for explicitly reclaimable Claude transcripts whose async scoped autoGC was deferred.
+  if (claudeDriver?.reclaimTranscript) {
+    for (const ctx of agentSessionContextService.reclaimableClaudeContexts()) {
+      signal?.throwIfAborted()
+      if (!ctx.nativeThreadId) continue
+      const configDir = ctx.runtimeMeta?.configDir ?? null
+      try {
+        const paths = await claudeDriver.reclaimTranscript(ctx.id, ctx.nativeThreadId, configDir)
+        removed.push(...paths)
+        runtimeSessions['claude-code'] = (runtimeSessions['claude-code'] ?? 0) + paths.length
+      } catch (error) {
+        logger.warn('Claude transcript autoGC failed — residue retried next sweep', {
+          contextId: ctx.id,
+          nativeThreadId: ctx.nativeThreadId,
+          error
+        })
       }
     }
   }
@@ -269,12 +317,19 @@ export function enqueueScopedAutoGc(targets: readonly ScopedAutoGcTarget[]): voi
 export async function reclaimPurgedRuntimeSessions(purgedResumeTokens: ReadonlySet<string>): Promise<void> {
   if (purgedResumeTokens.size === 0) return
 
-  let claimedResumeTokens: ReadonlySet<string>
+  let claimedResumeTokens: Set<string>
   try {
-    claimedResumeTokens = application.get('AgentSessionRuntimeService').listClaimedResumeTokens()
+    claimedResumeTokens = new Set(application.get('AgentSessionRuntimeService').listClaimedResumeTokens())
   } catch (error) {
     logger.warn('Could not read active runtime claims — purged session artifacts left for sweep', { error })
     return
+  }
+  try {
+    for (const token of application.get('ClaudeCodeWarmQueryManager')?.listClaimedResumeTokens?.() ?? []) {
+      claimedResumeTokens.add(token)
+    }
+  } catch {
+    // Warm query manager may be unregistered in isolated unit tests.
   }
   const tokensToReclaim = new Set([...purgedResumeTokens].filter((token) => !claimedResumeTokens.has(token)))
   if (tokensToReclaim.size === 0) return

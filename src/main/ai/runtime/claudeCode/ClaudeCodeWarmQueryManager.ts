@@ -27,6 +27,7 @@ const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
 
 type WarmQueryEntry = {
   usageId?: string
+  resumeToken?: string
   signature: string
   promise: Promise<WarmQuery | undefined>
   closePromise?: Promise<void>
@@ -171,8 +172,32 @@ export function createClaudeCodeWarmQuerySignature(
 export class ClaudeCodeWarmQueryManager extends BaseService {
   private readonly entries = new Map<string, WarmQueryEntry>()
   private readonly preparingSessions = new Map<string, Set<Promise<void>>>()
+  private readonly preparingTokens = new Map<string, Set<string>>()
   private readonly closingQueries = new Map<string, Set<Promise<void>>>()
+  private readonly closingEntries = new Map<string, Set<WarmQueryEntry>>()
   private readonly failedClosures = new Map<string, Set<WarmQueryEntry>>()
+
+  /** Warm, preparing, closing, or failed-teardown subprocesses still own their Claude transcripts. */
+  listClaimedResumeTokens(): ReadonlySet<string> {
+    const claimed = new Set<string>()
+    for (const entry of this.entries.values()) {
+      if (entry.resumeToken) claimed.add(entry.resumeToken)
+    }
+    for (const tokens of this.preparingTokens.values()) {
+      for (const token of tokens) claimed.add(token)
+    }
+    for (const entries of this.closingEntries.values()) {
+      for (const entry of entries) {
+        if (entry.resumeToken) claimed.add(entry.resumeToken)
+      }
+    }
+    for (const entries of this.failedClosures.values()) {
+      for (const entry of entries) {
+        if (entry.resumeToken) claimed.add(entry.resumeToken)
+      }
+    }
+    return claimed
+  }
 
   async prewarmAgentSession(sessionId: string): Promise<void> {
     const preparing = this.prepareAgentSession(sessionId)
@@ -189,6 +214,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
 
   private async prepareAgentSession(sessionId: string): Promise<void> {
     let usageId: string | undefined
+    let claimedToken: string | undefined
     try {
       const session = agentSessionService.getById(sessionId)
       usageId = await application.get('AgentWorkspaceStorageService').acquireUsage({
@@ -207,14 +233,26 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
         undefined,
         true
       )
+      const identity = claudeBranchQueryIdentity(context, storedResume)
+      claimedToken = identity.resume ?? identity.sessionId
+      if (claimedToken) {
+        const tokens = this.preparingTokens.get(sessionId) ?? new Set<string>()
+        tokens.add(claimedToken)
+        this.preparingTokens.set(sessionId, tokens)
+      }
       warmRequest.options = {
         ...warmRequest.options,
-        ...claudeBranchQueryIdentity(context, storedResume)
+        ...identity
       }
       if (await this.prewarm(await this.withTraceEnv(sessionId, warmRequest), usageId)) usageId = undefined
     } catch (error) {
       logger.warn('Failed to prewarm agent session', { sessionId, error })
     } finally {
+      if (claimedToken) {
+        const tokens = this.preparingTokens.get(sessionId)
+        tokens?.delete(claimedToken)
+        if (tokens?.size === 0) this.preparingTokens.delete(sessionId)
+      }
       if (usageId) application.get('AgentWorkspaceStorageService').releaseUsage(usageId)
     }
   }
@@ -295,6 +333,7 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
 
     const entry: WarmQueryEntry = {
       usageId,
+      resumeToken: request.options.resume ?? request.options.sessionId,
       signature,
       promise,
       usageCapture: request.usageCapture,
@@ -384,6 +423,9 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
     const closures = this.closingQueries.get(key) ?? new Set<Promise<void>>()
     this.closingQueries.set(key, closures)
+    const activeClosures = this.closingEntries.get(key) ?? new Set<WarmQueryEntry>()
+    activeClosures.add(entry)
+    this.closingEntries.set(key, activeClosures)
     const closing = entry.promise
       .then(async (warmQuery) => {
         await warmQuery?.[Symbol.asyncDispose]()
@@ -404,6 +446,8 @@ export class ClaudeCodeWarmQueryManager extends BaseService {
       .finally(() => {
         closures.delete(closing)
         if (closures.size === 0) this.closingQueries.delete(key)
+        activeClosures.delete(entry)
+        if (activeClosures.size === 0) this.closingEntries.delete(key)
       })
     closures.add(closing)
     entry.closePromise = closing
