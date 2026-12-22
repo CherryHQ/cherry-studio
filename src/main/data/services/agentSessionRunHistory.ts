@@ -1,9 +1,18 @@
 import type { AgentSessionMessageRow } from '@data/db/schemas/agentSessionMessage'
 
-type HistoryRow = Pick<
+export type RunHistoryRow = Pick<
   AgentSessionMessageRow,
-  'id' | 'role' | 'replyId' | 'pos' | 'contextId' | 'inputContextId' | 'nativeInputId' | 'data' | 'parentId' | 'status'
->
+  'id' | 'role' | 'replyId' | 'pos' | 'contextId' | 'inputContextId' | 'nativeInputId' | 'parentId' | 'status'
+> & {
+  data: {
+    nativePlaced?: unknown
+    locallyHandled?: unknown
+    importedHistory?: unknown
+  }
+  delivery: unknown
+}
+
+type HistoryRow = RunHistoryRow
 
 function rowCheckpoint(row: Pick<HistoryRow, 'id'>, checkpoints?: ReadonlyMap<string, unknown>): unknown {
   return checkpoints?.get(row.id)
@@ -102,7 +111,7 @@ interface RunForkPlan {
   readonly messageIds: readonly string[]
 }
 
-function boundary(row: AgentSessionMessageRow, checkpoints?: ReadonlyMap<string, unknown>): RunHistoryBoundary {
+function boundary(row: RunHistoryRow, checkpoints?: ReadonlyMap<string, unknown>): RunHistoryBoundary {
   return {
     id: row.id,
     role: row.role,
@@ -113,14 +122,14 @@ function boundary(row: AgentSessionMessageRow, checkpoints?: ReadonlyMap<string,
 }
 
 class AgentSessionRunHistory {
-  private readonly rows: AgentSessionMessageRow[]
-  private readonly byId: Map<string, AgentSessionMessageRow>
+  private readonly rows: RunHistoryRow[]
+  private readonly byId: Map<string, RunHistoryRow>
   private readonly unplaced: Set<string>
   private readonly edits = new Map<string, RunEditResolution>()
   private readonly checkpoints?: ReadonlyMap<string, unknown>
 
   constructor(
-    rows: readonly AgentSessionMessageRow[],
+    rows: readonly RunHistoryRow[],
     checkpoints?: ReadonlyMap<string, unknown>,
     settledCheckpointIds?: ReadonlySet<string>
   ) {
@@ -129,7 +138,7 @@ class AgentSessionRunHistory {
     this.byId = new Map(rows.map((row) => [row.id, row]))
     this.unplaced = unplacedAgentRunInputs(rows, checkpoints, settledCheckpointIds)
     const firstInputs = new Set<string>()
-    let previous: AgentSessionMessageRow | undefined
+    let previous: RunHistoryRow | undefined
     for (const row of this.rows) {
       const predecessor =
         previous?.role === 'user' && previous.replyId ? (this.byId.get(previous.replyId) ?? previous) : previous
@@ -189,6 +198,16 @@ class AgentSessionRunHistory {
     }
   }
 
+  /** The newest placed row on the active branch that `accept` takes. */
+  findLatest(accept: (boundary: RunHistoryBoundary) => boolean): RunHistoryBoundary | undefined {
+    for (const row of this.rows.toReversed()) {
+      if (row.role === 'root' || this.unplaced.has(row.id)) continue
+      const candidate = boundary(row, this.checkpoints)
+      if (accept(candidate)) return candidate
+    }
+    return undefined
+  }
+
   fork(messageId: string, excludedIds: readonly string[]): RunForkPlan | undefined {
     const rows = this.rows.filter((row) => row.role !== 'root' && !this.unplaced.has(row.id))
     const selected = rows.findIndex((row) => row.id === messageId)
@@ -206,7 +225,7 @@ class AgentSessionRunHistory {
 }
 
 export function resolveAgentSessionRunHistory(
-  rows: readonly AgentSessionMessageRow[],
+  rows: readonly RunHistoryRow[],
   checkpoints?: ReadonlyMap<string, unknown>,
   settledCheckpointIds?: ReadonlySet<string>
 ) {

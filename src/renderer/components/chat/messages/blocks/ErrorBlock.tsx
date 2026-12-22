@@ -23,7 +23,9 @@ import {
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
 import { isLikelyInLanguage } from '@renderer/utils/errorLanguage'
-import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
+import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
+import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
 import { useMessageListActions } from '../MessageListProvider'
 import type { MessageListItem } from '../types'
@@ -73,8 +75,11 @@ const ErrorBlock: React.FC<Props> = ({ partId, error, message }) => {
 function getClaudeCodeExitMessage(error: Props['error'], t: TFunction): string | undefined {
   const exit = getClaudeCodeExitInfo(error)
   if (!exit) return undefined
-  const { reference, exitCode, exitSignal } = exit
-  if (exitCode !== undefined) return t('error.claude_code_exit.code', { code: exitCode, reference })
+  const { reference, exitCode, exitSignal, exitStatusName } = exit
+  if (exitCode !== undefined) {
+    const code = exitStatusName ? `${exitCode} (${exitStatusName})` : exitCode
+    return t('error.claude_code_exit.code', { code, reference })
+  }
   if (exitSignal !== undefined) return t('error.claude_code_exit.signal', { signal: exitSignal, reference })
   return t('error.claude_code_exit.start', { reference })
 }
@@ -96,18 +101,19 @@ const ProviderLinkedErrorText: React.FC<{ i18nKey: string; providerId: string }>
       i18nKey={i18nKey}
       values={{ provider: providerName }}
       components={{
-        provider: navigateToRoute ? (
-          <button
-            type="button"
-            className="cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-none"
-            onClick={(event) => {
-              event.stopPropagation()
-              void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
-            }}
-          />
-        ) : (
-          <span />
-        )
+        provider:
+          navigateToRoute && !isManagedCherryProviderId(providerId) ? (
+            <button
+              type="button"
+              className="cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
+              onClick={(event) => {
+                event.stopPropagation()
+                void navigateToRoute({ path: '/settings/provider', query: { id: providerId } })
+              }}
+            />
+          ) : (
+            <span />
+          )
       }}
     />
   )
@@ -136,7 +142,8 @@ const MessageErrorInfo: React.FC<{
 
   const errorBag = error as Record<string, unknown> | undefined
   const errorMessage = error?.message ?? undefined
-  const errorProviderId = typeof errorBag?.providerId === 'string' ? errorBag.providerId : undefined
+  const errorProviderId =
+    typeof errorBag?.providerId === 'string' && errorBag.providerId ? errorBag.providerId : undefined
   const errorI18nKey = errorBag?.i18nKey
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   const claudeCodeExitMessage = getClaudeCodeExitMessage(error, t)
@@ -144,7 +151,9 @@ const MessageErrorInfo: React.FC<{
   const claudeCodeLogin = isClaudeCodeNotLoggedIn(error)
   const isOutputTruncation =
     errorI18nKey === 'output_token_limit_reached' ||
-    (!errorI18nKey && errorMessage === 'Durable response ended: length')
+    (!errorI18nKey &&
+      (errorMessage === 'Durable response ended: length' ||
+        (isAgentSessionTopic(message.topicId) && isIncompleteMaxOutputTokensError(error))))
   const appOwnedErrorKey = isOutputTruncation
     ? 'error.output_token_limit_reached'
     : typeof errorI18nKey === 'string'
@@ -159,13 +168,15 @@ const MessageErrorInfo: React.FC<{
   const authentication = getProviderAuthenticationFailure(error)
   const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
   const failureProviderId = executionFailure?.failure?.context?.providerId
+  const attributedFailureProviderId =
+    typeof failureProviderId === 'string' && failureProviderId && !failureProviderId.startsWith('runtime:')
+      ? failureProviderId
+      : undefined
   const providerId =
     authentication?.providerId ??
-    getMessageListItemModel(message)?.provider ??
     errorProviderId ??
-    (typeof failureProviderId === 'string' && failureProviderId && !failureProviderId.startsWith('runtime:')
-      ? failureProviderId
-      : undefined)
+    getMessageListItemModel(message)?.provider ??
+    attributedFailureProviderId
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota rejection.
   const creditReservation = useMemo(() => {

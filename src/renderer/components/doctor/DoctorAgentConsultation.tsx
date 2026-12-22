@@ -12,24 +12,26 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
+  ScrollArea
 } from '@cherrystudio/ui'
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { DefaultModelSelector } from '@renderer/components/DefaultModelSelector'
 import { ErrorDetailLink } from '@renderer/components/ErrorDetailLink'
 import { ErrorNotice, type ErrorNoticeAction } from '@renderer/components/ErrorNotice'
-import { StaticMarkdown } from '@renderer/components/markdown'
+import { AppMarkdown } from '@renderer/components/markdown'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
+import { translation, StreamFollow, StreamText } from '@renderer/components/StreamText'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useDoctorAgent } from '@renderer/hooks/doctor'
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { checkDoctorAgentModel } from '@renderer/services/modelHealthCheck'
 import { providerErrorText, serializeHealthCheckError } from '@renderer/utils/error'
 import { classifyError } from '@renderer/utils/errorClassifier'
 import type { Model } from '@shared/data/types/model'
-import { normalizeSettingsPath, type SettingsPath } from '@shared/data/types/settingsPath'
+import { normalizeSettingsPath } from '@shared/data/types/settingsPath'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
 import type {
@@ -61,7 +63,7 @@ const PROPOSAL_STATUS_KEYS = {
 type ModelCheckState =
   | { status: 'idle' }
   | { status: 'checking'; key: string }
-  | { status: 'failed'; key: string; message: string; raw?: string; settingsPath: SettingsPath }
+  | { status: 'failed'; key: string; message: string; raw?: string; settingsPath: string }
 
 export interface DoctorAgentDialogProps {
   readonly subject: DoctorSubjectRef
@@ -219,10 +221,10 @@ function ModelPicker({
       const unclassified = classification.category === 'unknown'
       const message = unclassified ? t('settings.doctor.agent.model_picker.check_failed') : t(classification.i18nKey)
       const raw = unclassified ? providerErrorText(serializedError) || undefined : undefined
-      const settingsPath = normalizeSettingsPath(
+      const rawNavTarget =
         classification.navTarget ??
-          (providerId ? `/settings/provider?id=${encodeURIComponent(providerId)}` : '/settings/provider')
-      )
+        (providerId ? `/settings/provider?id=${encodeURIComponent(providerId)}` : '/settings/provider')
+      const settingsPath = rawNavTarget.startsWith('/app/') ? rawNavTarget : normalizeSettingsPath(rawNavTarget)
       setCheckState({ status: 'failed', key, message, raw, settingsPath })
     }
   }
@@ -254,7 +256,7 @@ function ModelPicker({
           action={{
             label: t('common.go_to_settings'),
             icon: <Settings2 className="size-3.5" aria-hidden />,
-            onClick: () => onSettingsNavigate(() => openSettingsTab(currentCheckState.settingsPath))
+            onClick: () => onSettingsNavigate(() => openRoute(currentCheckState.settingsPath))
           }}
         />
       ) : null}
@@ -288,61 +290,77 @@ function Consultation({
 }) {
   const { t } = useTranslation()
   const { state } = agent
+  const viewport = useRef<HTMLDivElement>(null)
   if (state.status === 'idle') return null
   const running = state.status === 'running'
 
   return (
     <>
-      <div className="max-h-[55vh] space-y-3 overflow-y-auto rounded-xl border border-border bg-background p-4 text-sm">
-        {agent.actionError ? <ErrorNotice variant="inline" title={agent.actionError} /> : null}
-        {running ? (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status" aria-live="polite">
-            <BeatLoader color="currentColor" size={4} speedMultiplier={0.8} />
-            <span>
-              {state.toolCalls.length > 0
-                ? t('settings.doctor.agent.running_tool', { tool: state.toolCalls.at(-1) })
-                : t('settings.doctor.agent.running')}
-            </span>
-          </div>
-        ) : null}
-        {state.status === 'failed' ? <RunFailureAlert state={state} /> : null}
-        {state.status === 'canceled' ? (
-          <Alert type="warning" showIcon description={t('settings.doctor.agent.canceled')} />
-        ) : null}
-        {state.text ? <StaticMarkdown id={`doctor-agent-${state.runId}`}>{state.text}</StaticMarkdown> : null}
+      <div className="relative">
+        <div
+          ref={viewport}
+          className="max-h-[55vh] space-y-3 overflow-y-auto rounded-xl border border-border bg-background p-4 text-sm">
+          {agent.actionError ? <ErrorNotice variant="inline" title={agent.actionError} /> : null}
+          {running && state.toolCalls.length > 0 ? (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status" aria-live="polite">
+              <BeatLoader color="currentColor" size={4} speedMultiplier={0.8} />
+              <span>{t('settings.doctor.agent.running_tool', { tool: state.toolCalls.at(-1) })}</span>
+            </div>
+          ) : null}
+          {state.status === 'failed' ? <RunFailureAlert state={state} /> : null}
+          {state.status === 'canceled' ? (
+            <Alert type="warning" showIcon description={t('settings.doctor.agent.canceled')} />
+          ) : null}
+          <StreamText
+            wait={!state.toolCalls.length}
+            key={state.runId}
+            live={running}
+            source={state.text}
+            settings={translation}
+            markdown>
+            {(shown, busy) =>
+              shown ? (
+                <AppMarkdown id={`doctor-agent-${state.runId}`} className="static-markdown" isStreaming={busy}>
+                  {shown}
+                </AppMarkdown>
+              ) : null
+            }
+          </StreamText>
 
-        {state.proposals.length > 0 ? (
-          <section className="space-y-2">
-            <h4 className="text-xs font-medium text-muted-foreground">{t('settings.doctor.agent.proposals')}</h4>
-            <ul className="space-y-2">
-              {state.proposals.map((proposal) => (
-                <ProposalRow
-                  key={proposal.id}
-                  proposal={proposal}
-                  disabled={running}
-                  loading={agent.busy?.kind === 'apply' && agent.busy.id === proposal.id}
-                  onApply={() => void agent.apply(proposal.id)}
-                />
-              ))}
-            </ul>
-          </section>
-        ) : null}
+          {state.proposals.length > 0 ? (
+            <section className="space-y-2">
+              <h4 className="text-xs font-medium text-muted-foreground">{t('settings.doctor.agent.proposals')}</h4>
+              <ul className="space-y-2">
+                {state.proposals.map((proposal) => (
+                  <ProposalRow
+                    key={proposal.id}
+                    proposal={proposal}
+                    disabled={running}
+                    loading={agent.busy?.kind === 'apply' && agent.busy.id === proposal.id}
+                    onApply={() => void agent.apply(proposal.id)}
+                  />
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
-        {state.changes.length > 0 ? (
-          <section className="space-y-2">
-            <h4 className="text-xs font-medium text-muted-foreground">{t('settings.doctor.agent.changes')}</h4>
-            <ul className="space-y-2">
-              {state.changes.map((change) => (
-                <ChangeRow
-                  key={change.id}
-                  change={change}
-                  loading={agent.busy?.kind === 'undo' && agent.busy.id === change.id}
-                  onUndo={() => void agent.undo(change.id)}
-                />
-              ))}
-            </ul>
-          </section>
-        ) : null}
+          {state.changes.length > 0 ? (
+            <section className="space-y-2">
+              <h4 className="text-xs font-medium text-muted-foreground">{t('settings.doctor.agent.changes')}</h4>
+              <ul className="space-y-2">
+                {state.changes.map((change) => (
+                  <ChangeRow
+                    key={change.id}
+                    change={change}
+                    loading={agent.busy?.kind === 'undo' && agent.busy.id === change.id}
+                    onUndo={() => void agent.undo(change.id)}
+                  />
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </div>
+        <StreamFollow viewport={viewport} active={running} />
       </div>
       <DialogFooter>
         {running ? (
@@ -442,9 +460,11 @@ function FailureNotice({
         detail={raw ? <ErrorDetailLink expanded={expanded} onClick={() => setExpanded((open) => !open)} /> : undefined}
       />
       {expanded && raw ? (
-        <p className="mt-1.5 max-h-48 select-text overflow-y-auto px-3 font-mono text-[11px] text-muted-foreground leading-4 [overflow-wrap:anywhere]">
-          {raw}
-        </p>
+        <ScrollArea className="mt-1.5 max-h-48">
+          <p className="select-text px-3 font-mono text-[11px] text-muted-foreground leading-4 [overflow-wrap:anywhere]">
+            {raw}
+          </p>
+        </ScrollArea>
       ) : null}
     </div>
   )

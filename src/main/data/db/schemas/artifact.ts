@@ -31,7 +31,7 @@ export const artifactTable = sqliteTable(
   (t) => [
     uniqueIndex('artifact_session_path_uq').on(t.sessionId, t.path),
     index('artifact_agent_reported_idx').on(t.agentId, t.reportedAt),
-    index('artifact_topic_idx').on(t.topicId),
+    index('artifact_topic_reported_idx').on(t.topicId, t.reportedAt),
     index('artifact_file_entry_idx').on(t.fileEntryId),
     check(
       'artifact_owner_check',

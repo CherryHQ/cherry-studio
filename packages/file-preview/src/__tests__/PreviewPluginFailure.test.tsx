@@ -72,3 +72,39 @@ describe('plugin parse failures after the source opens', () => {
     expect((reported.cause as Error).message).toBe(cause)
   })
 })
+
+describe('PPTD manifest failures', () => {
+  // Catches a malformed manifest rendering its own error without onError, Details, or with manifest text in the cause.
+  it.each([
+    ['unparsable YAML', 'pages: [SECRET-SLIDE-TEXT'],
+    ['a manifest that fails the schema', 'title: SECRET-SLIDE-TEXT\nsize: [960, 540]\n']
+  ])('reports %s through the host with Details and no manifest text', async (_case, manifest) => {
+    const bytes = new TextEncoder().encode(manifest)
+    const onError = vi.fn()
+    render(
+      <Preview
+        source={{
+          id: 'deck.pptd',
+          name: 'deck.pptd',
+          open: async () => ({
+            size: bytes.byteLength,
+            revision: 'v1',
+            readRange: async (offset: number, length: number) => bytes.slice(offset, offset + length),
+            close: vi.fn().mockResolvedValue(undefined)
+          })
+        }}
+        resources={{ readProjectFile: vi.fn() }}
+        onError={onError}
+        errorDetail={<a href="#detail">Details</a>}
+      />
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Preview failed' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Details' })).toBeInTheDocument()
+    expect(onError).toHaveBeenCalledOnce()
+    const reported = onError.mock.calls[0][0] as PreviewError
+    expect(reported.code).toBe('load_error')
+    expect(JSON.stringify({ message: reported.message, cause: String(reported.cause) })).not.toContain('SECRET')
+    expect(document.body).not.toHaveTextContent('SECRET')
+  })
+})

@@ -7,6 +7,7 @@ export interface DoctorMessageIncident {
   readonly messageId: string
   /** One attempt of this row. Callers that omit it keep the `messageId` key. */
   readonly errorId?: string
+  readonly traceAttemptId?: string
 }
 
 /**
@@ -108,6 +109,7 @@ export type DoctorAgentState =
     } & DoctorAgentRun)
 
 export type DoctorAgentStartResult =
+  | { readonly status: 'disabled' }
   | { readonly status: 'started'; readonly runId: string }
   | { readonly status: 'failed'; readonly message: string }
   | { readonly status: 'busy'; readonly runId: string }

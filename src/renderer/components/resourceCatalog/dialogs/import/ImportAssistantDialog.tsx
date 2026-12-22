@@ -40,9 +40,10 @@ type ImportTab = 'file' | 'clipboard' | 'url'
 type ImportStatus =
   | { kind: 'idle' }
   | { kind: 'success'; message: string }
-  | { kind: 'error'; message: string; cause?: unknown }
+  | { kind: 'error'; message: string; reason?: string; cause?: unknown }
 type CompletedImportStatus = Exclude<ImportStatus, { kind: 'idle' }>
-type DraftOutcome = { kind: 'ok' } | { kind: 'failed'; name: string; cause: unknown }
+// `reason` is a localized correction the user can act on, so it stays visible instead of behind Details.
+type DraftOutcome = { kind: 'ok' } | { kind: 'failed'; name: string; reason?: string; cause: unknown }
 const IMPORT_ERROR_I18N_KEYS = {
   invalid_format: 'assistants.presets.import.error.invalid_format'
 } as const
@@ -96,7 +97,7 @@ export function summarizeAssistantImportOutcomes(
   fileName?: string
 ): CompletedImportStatus {
   const successes = outcomes.filter((o) => o.kind === 'ok').length
-  const failures = outcomes.filter((o): o is { kind: 'failed'; name: string; cause: unknown } => o.kind === 'failed')
+  const failures = outcomes.filter((o): o is Extract<DraftOutcome, { kind: 'failed' }> => o.kind === 'failed')
 
   if (failures.length === 0) {
     return {
@@ -116,6 +117,7 @@ export function summarizeAssistantImportOutcomes(
         failed: failures.length,
         first_name: first.name
       }),
+      reason: first.reason,
       cause: first.cause
     }
   }
@@ -123,6 +125,7 @@ export function summarizeAssistantImportOutcomes(
   return {
     kind: 'error',
     message: t('library.import_dialog.failure'),
+    reason: first.reason,
     cause: first.cause
   }
 }
@@ -193,6 +196,15 @@ export function ImportAssistantDialog({ open, onOpenChange, onImported }: Props)
 
     const outcomes: DraftOutcome[] = []
     for (const draft of drafts) {
+      if (!draft.dto.name.trim()) {
+        outcomes.push({
+          kind: 'failed',
+          name: t('common.unnamed'),
+          reason: t('assistants.presets.import.error.name_required'),
+          cause: new Error('Assistant name is empty')
+        })
+        continue
+      }
       try {
         const groupName = draft.groupName?.trim()
         await importAssistant({ ...draft.dto, ...(groupName ? { groupName } : {}) })
@@ -458,7 +470,16 @@ function StatusBanner({ status }: { status: ImportStatus }) {
           className="mt-4">
           <ErrorNotice
             variant="inline"
-            title={status.message}
+            title={
+              status.reason ? (
+                <span className="flex flex-col">
+                  <span>{status.message}</span>
+                  <span className="font-normal text-muted-foreground">{status.reason}</span>
+                </span>
+              ) : (
+                status.message
+              )
+            }
             detail={
               status.cause ? (
                 <ErrorDetailAction

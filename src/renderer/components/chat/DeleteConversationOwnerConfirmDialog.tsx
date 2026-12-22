@@ -5,11 +5,18 @@ import { Checkbox, ConfirmDialog, ControlRow, Label } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
+import { BoundTaskDeleteOption } from '@renderer/components/ScheduledTask/BoundConversationDelete'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
+import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 
+import {
+  getReleasableWorkspaceEnvironmentId,
+  useWorkspaceEnvironmentRelease,
+  WorkspaceEnvironmentReleaseSection
+} from './WorkspaceEnvironmentReleaseSection'
 /** A failed confirm shown inside the dialog, since its focus trap keeps a toast's Details out of keyboard reach. */
 export interface DeletionFailure {
   readonly error: unknown
@@ -195,17 +202,25 @@ export interface PermanentConversationDeleteDialogProps {
   target: 'topic' | 'session'
   /** Session workspace; a system workspace folder is removed from disk with its session. */
   workspace?: Pick<AgentWorkspaceEntity, 'type' | 'path'>
+  /** Plugin-provisioned workspace environment bound to the session, if any. */
+  environment?: Pick<AgentWorkspaceEnvironmentEntity, 'id' | 'path' | 'releasedAt'> | null
+  sessionId?: string
+  /** The scheduled tasks bound to this conversation; the dialog offers to delete them too. */
+  boundTaskNames?: readonly string[]
   name: string
   open: boolean
   pending: boolean
   onOpenChange: (open: boolean) => void
-  onConfirm: () => void | Promise<void>
+  onConfirm: (deleteBoundTask: boolean) => void | Promise<void>
   failure?: DeletionFailure | null
 }
 
 export function PermanentConversationDeleteDialog({
   target,
   workspace,
+  environment,
+  sessionId,
+  boundTaskNames = [],
   name,
   open,
   pending,
@@ -214,8 +229,13 @@ export function PermanentConversationDeleteDialog({
   failure
 }: PermanentConversationDeleteDialogProps) {
   const { t } = useTranslation()
-  const { runConfirm, handleOpenChange } = useDeletionConfirmGuard(open, pending, onOpenChange)
+  const [deleteBoundTask, setDeleteBoundTask] = useState(false)
+  const { runConfirm, handleOpenChange } = useDeletionConfirmGuard(open, pending, onOpenChange, () =>
+    setDeleteBoundTask(false)
+  )
   const displayName = name.trim() || t('common.unnamed')
+  const releasableEnvironmentId = target === 'session' ? getReleasableWorkspaceEnvironmentId(environment) : null
+  const environmentRelease = useWorkspaceEnvironmentRelease(releasableEnvironmentId, sessionId, open)
 
   return (
     <ConfirmDialog
@@ -231,12 +251,23 @@ export function PermanentConversationDeleteDialog({
           {target === 'session' && workspace?.type === 'system' && (
             <p className="text-destructive">{t('conversation.delete_permanently.system_workspace')}</p>
           )}
-          {target === 'session' && workspace?.type === 'user' && (
+          {target === 'session' && workspace?.type === 'user' && !releasableEnvironmentId && (
             <p className="break-all text-muted-foreground">
               {t('conversation.delete_permanently.user_workspace', { path: workspace.path })}
             </p>
           )}
+          {target === 'session' && environment && releasableEnvironmentId && (
+            <WorkspaceEnvironmentReleaseSection path={environment.path} state={environmentRelease} disabled={pending} />
+          )}
           <p className="text-muted-foreground">{t('conversation.delete_permanently.attachments')}</p>
+          {boundTaskNames.length > 0 && (
+            <BoundTaskDeleteOption
+              taskNames={boundTaskNames}
+              checked={deleteBoundTask}
+              disabled={pending}
+              onCheckedChange={setDeleteBoundTask}
+            />
+          )}
           <DeletionFailureNotice failure={failure} />
         </div>
       }
@@ -245,9 +276,14 @@ export function PermanentConversationDeleteDialog({
       destructive
       cancelDisabled={pending}
       confirmLoading={pending}
-      confirmDisabled={pending}
+      confirmDisabled={pending || environmentRelease.loading}
       onOpenChange={handleOpenChange}
-      onConfirm={() => runConfirm(() => onConfirm())}
+      onConfirm={() =>
+        runConfirm(async () => {
+          await onConfirm(boundTaskNames.length > 0 && deleteBoundTask)
+          await environmentRelease.release()
+        })
+      }
     />
   )
 }
@@ -307,8 +343,11 @@ export type PermanentDeletePopupParams =
       kind: 'conversation'
       target: 'topic' | 'session'
       workspace?: Pick<AgentWorkspaceEntity, 'type' | 'path'>
+      environment?: PermanentConversationDeleteDialogProps['environment']
+      sessionId?: string
+      boundTaskNames?: readonly string[]
       name: string
-      action: () => void | Promise<void>
+      action: (deleteBoundTask: boolean) => void | Promise<void>
     }
   | {
       kind: 'owner'
@@ -357,12 +396,15 @@ function PermanentDeletePopupContainer(props: PermanentDeletePopupParams & Popup
       <PermanentConversationDeleteDialog
         target={props.target}
         workspace={props.workspace}
+        environment={props.environment}
+        sessionId={props.sessionId}
+        boundTaskNames={props.boundTaskNames}
         name={props.name}
         open={open}
         pending={pending}
         failure={failure}
         onOpenChange={handleOpenChange}
-        onConfirm={() => runAction(async () => props.action())}
+        onConfirm={(deleteBoundTask) => runAction(async () => props.action(deleteBoundTask))}
       />
     )
   }

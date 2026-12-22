@@ -20,8 +20,12 @@ describe('Button messages', () => {
     )
   })
 
-  it('keeps an unknown placeholder as written', () => {
-    expect(composeGenUiMessage('{city} on {date}', fields, () => 'Kyoto')).toBe('Kyoto on {date}')
+  it('cannot send when a placeholder names a missing field', () => {
+    expect(composeGenUiMessage('{city} on {date}', fields, () => 'Kyoto')).toBeUndefined()
+  })
+
+  it('preserves braces in a field value', () => {
+    expect(composeGenUiMessage('Visit {city}', fields, () => '{Kyoto}')).toBe('Visit {Kyoto}')
   })
 
   it('cannot send while a required field is empty or the message is missing', () => {
@@ -55,9 +59,13 @@ describe('Metric trend colors', () => {
 describe('tool names', () => {
   it.each([
     ['render_ui', undefined, true],
+    ['mcp__gen-ui__render_ui', undefined, true],
+    ['mcp__gen_ui__render_ui', undefined, true],
     ['mcp__cherry-tools__render_ui', undefined, true],
     ['mcp__cherry_tools__render_ui', undefined, true],
     ['mcp__other__render_ui', undefined, false],
+    ['render_ui', 'gen-ui', true],
+    ['render_ui', 'gen_ui', true],
     ['render_ui', 'cherry-tools', true],
     ['render_ui', 'someone-else', false],
     ['render_uix', undefined, false]

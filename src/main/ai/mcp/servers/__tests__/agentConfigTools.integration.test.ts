@@ -23,13 +23,16 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { prepareAgentConfigApproval, previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { WORKSPACE_HOST_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
-import { createAssistantServer } from '../assistant'
-import { type AutonomyToolsContext, registerAutonomyTools } from '../cherryAutonomyTools'
+import { registerAgentCollaboration } from '../agentCollaboration'
+import { registerAgentManagement } from '../agentManagement'
+import { registerWorkspaceHostTools } from '../assistant'
+import type { AutonomyToolsContext } from '../cherryAutonomyTools'
 import { callBuiltinTool, listBuiltinTools, toolText } from './builtinMcpClient'
 
 const DEFAULT_MODEL = 'wire::default-model'
@@ -42,7 +45,11 @@ describe('Agent create and configure tools', () => {
   const dbh = setupTestDatabase()
   let agentsDataDir: string
 
-  const assistantServer = () => createAssistantServer(DEFAULT_MODEL)
+  const assistantServer = () => {
+    const server = new McpServer({ name: 'workspace', version: '1.0.0' })
+    registerWorkspaceHostTools(server, DEFAULT_MODEL, WORKSPACE_HOST_TOOL_NAMES)
+    return server
+  }
 
   function cherryToolsServer(agentId: string, sessionId = 'session-unused') {
     const agent = agentService.getAgent(agentId)
@@ -57,8 +64,9 @@ describe('Agent create and configure tools', () => {
       selfConfigEnabled: !isProtectedBuiltinAgentRole(agent?.configuration?.builtin_role)
     }
     return () => {
-      const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-      registerAutonomyTools(server, context)
+      const server = new McpServer({ name: 'workspace', version: '1.0.0' })
+      registerAgentCollaboration(server, context)
+      registerAgentManagement(server, context)
       return server
     }
   }
@@ -147,7 +155,6 @@ describe('Agent create and configure tools', () => {
       if (key === 'feature.provider_registry.data') return path.resolve('packages/provider-registry/data', file ?? '')
       return getPath(key, file)
     })
-    MockApplicationUtils.setService('AgentJobsService', { waitForHeartbeat: vi.fn(async () => undefined) })
     MockApplicationUtils.setService('AgentSessionRuntimeService', {
       getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' })
     })
@@ -240,8 +247,7 @@ describe('Agent create and configure tools', () => {
         knowledgeBaseIds: [KNOWLEDGE_BASE],
         mcpServerIds: ['mcp-1'],
         disabledTools: ['bash'],
-        language: 'English',
-        heartbeat: { enabled: true, intervalMinutes: 45, timeoutMinutes: 5 }
+        language: 'English'
       })
 
       expect(result.isError, toolText(result)).not.toBe(true)
@@ -260,17 +266,14 @@ describe('Agent create and configure tools', () => {
       expect(agent.configuration).toMatchObject({
         avatar: '🧐',
         permission_mode: 'acceptEdits',
-        language: 'English',
-        heartbeat_enabled: true,
-        heartbeat_interval: 45,
-        heartbeat_timeout_minutes: 5
+        language: 'English'
       })
       expect(skillEnabledFor(agent.id, USER_SKILL)).toBe(true)
       expect(liveAgents().map((entry) => entry.id)).toContain(agent.id)
       expect(result.structuredContent).toMatchObject({ ok: true, name: 'Reviewer', emoji: '🧐' })
       expect(output.summary).toContain('Model: Other Model')
       expect(result.structuredContent).toMatchObject({
-        highlights: ['Other Model', 'Auto-accept Edits', 'Heartbeat check']
+        highlights: ['Other Model', 'Auto-accept Edits']
       })
     })
 
@@ -655,16 +658,6 @@ describe('Agent create and configure tools', () => {
       expect(skillEnabledFor('target', USER_SKILL)).toBe(true)
     })
 
-    it('shows a schedule-only heartbeat change while the heartbeat is off', () => {
-      seedAgent('target')
-
-      const preview = previewAgentConfigChange(
-        pendingApproval('mcp__assistant__update_agent', { agentId: 'target', heartbeat: { intervalMinutes: 60 } })
-      )
-
-      expect(preview).toMatchObject({ ok: true, summary: [expect.stringContaining('60 min')] })
-    })
-
     // The approval shows the new resource instead of its raw arguments, which carry the whole prompt.
     it('previews a create as the resource it would make, without writing', () => {
       seedAgent('caller')
@@ -784,6 +777,23 @@ describe('Agent create and configure tools', () => {
       const created = agentService.getAgent((result.structuredContent as { agentId: string }).agentId)!
       expect(created).toMatchObject({ type: 'pi-durable', name: 'Note Taker', model: OTHER_MODEL })
       expect(liveAgents().map((agent) => agent.id)).toContain(created.id)
+    })
+
+    it('publishes the configuration fields through both MCP discovery paths', async () => {
+      seedAgent('plain')
+      for (const server of [cherryToolsServer('plain'), assistantServer]) {
+        const tools = await listBuiltinTools(server)
+        const schema = (...names: string[]) => tools.find((tool) => names.includes(tool.name))?.inputSchema
+        expect(schema('agent_create', 'create_agent')?.required).toEqual(
+          expect.arrayContaining(['name', 'instructions'])
+        )
+        expect(schema('assistant_create', 'create_assistant')?.required).toEqual(
+          expect.arrayContaining(['name', 'prompt'])
+        )
+        expect(Object.keys(schema('config_update', 'update_agent')?.properties ?? {})).toEqual(
+          expect.arrayContaining(['permissionMode', 'language', 'instructions'])
+        )
+      }
     })
 
     it('lets a plain Agent create an Assistant', async () => {

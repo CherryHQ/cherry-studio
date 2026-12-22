@@ -434,7 +434,7 @@ describe('DoctorService scopes', () => {
     expect(registryMocks.modelEndpointRun).toHaveBeenCalled()
   })
 
-  it('includes system checks for a provider-only operation and skips model probes', async () => {
+  it('includes system and provider network checks for a provider-only operation and skips model probes', async () => {
     const started = await createReadyService().runContextualDiagnosis({
       kind: 'operation',
       operationId: 'paint-missing-model',
@@ -449,10 +449,14 @@ describe('DoctorService scopes', () => {
         'storage-userdata-location',
         'config-boot-config-valid',
         'logs-recent-findings',
-        'network-online'
+        'network-online',
+        'network-dns-resolution',
+        'network-tls-handshake',
+        'network-proxy-applied'
       ])
     )
     for (const id of [
+      'network-endpoint-update',
       'provider-model',
       'provider-api-key-present',
       'network-provider-endpoint',

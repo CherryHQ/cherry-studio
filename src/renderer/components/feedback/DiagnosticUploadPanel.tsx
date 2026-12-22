@@ -12,6 +12,7 @@ import type { DiagnosticUploadFailureReason } from '@shared/ipc/schemas/diagnost
 import type { OutputFor } from '@shared/ipc/types'
 import type { AppErrorContext } from '@shared/types/appError'
 import type { DiagnosticAiDiagnosis } from '@shared/types/diagnosticAi'
+import type { DoctorMessageIncident } from '@shared/types/doctorAgent'
 import {
   DIAGNOSTIC_DESCRIPTION_MAX_BYTES,
   DIAGNOSTIC_FEEDBACK_FORM_URL,
@@ -32,7 +33,7 @@ function discardRetainedUpload(bundleId: string) {
 
 interface DiagnosticUploadPanelProps {
   readonly aiDiagnosis?: DiagnosticAiDiagnosis
-  readonly chatTopicId?: string
+  readonly incident?: DoctorMessageIncident
   readonly description: string
   readonly errorContext?: AppErrorContext
   readonly onBusyChange?: (busy: boolean) => void
@@ -48,7 +49,7 @@ export interface DiagnosticUploadPanelHandle {
 export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
   ref,
   aiDiagnosis,
-  chatTopicId,
+  incident,
   description,
   errorContext,
   onBusyChange,
@@ -60,7 +61,7 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
   const [attachedDiagnosis] = useState(aiDiagnosis)
   const uploadFormId = useId()
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
-  const [includeChatRecords, setIncludeChatRecords] = useState(false)
+  const [includeIncidentContext, setIncludeIncidentContext] = useState(false)
   const [acknowledged, setAcknowledged] = useState(true)
   const [operationStatus, setOperationStatus] = useState<OperationStatus>('idle')
   const [result, setResult] = useState<UploadResult | null>(null)
@@ -95,7 +96,8 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
   const showDescriptionError = hasAttemptedSubmit && !descriptionValid
   const isBusy = operationStatus !== 'idle'
   // A failed-message analysis may quote the conversation, so it follows the chat-history opt-in.
-  const sentDiagnosis = attachedDiagnosis?.topicId === undefined || includeChatRecords ? attachedDiagnosis : undefined
+  const sentDiagnosis =
+    attachedDiagnosis?.topicId === undefined || includeIncidentContext ? attachedDiagnosis : undefined
   const canAttemptUpload = operationStatus === 'idle' && acknowledged
 
   useEffect(() => onBusyChange?.(isBusy), [isBusy, onBusyChange])
@@ -196,9 +198,19 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
     try {
       const uploadResult = await ipcApi.request('diagnostics.bundle.upload', {
         description: normalizedDescription,
-        ...(includeChatRecords && chatTopicId ? { chatTopicId } : {}),
+        ...(incident
+          ? {
+              // The upload schema is strict, so send only the fields it accepts.
+              incident: {
+                topicId: incident.topicId,
+                messageId: incident.messageId,
+                ...(incident.traceAttemptId ? { traceAttemptId: incident.traceAttemptId } : {})
+              },
+              includeIncidentContext
+            }
+          : {}),
         includeLogs: true,
-        includeTraces: true,
+        includeTraces: !incident,
         range: '24h',
         ...(errorContext ? { errorContext } : {}),
         ...(sentDiagnosis ? { aiDiagnosis: sentDiagnosis } : {})
@@ -312,19 +324,19 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
               <span>{t('settings.about.diagnostics.report.acknowledgement')}</span>
             </ControlRow>
 
-            {chatTopicId ? (
+            {incident ? (
               <ControlRow
                 className="gap-3"
-                htmlFor="diagnostic-chat-history"
+                htmlFor="diagnostic-incident-context"
                 control={
                   <Checkbox
-                    id="diagnostic-chat-history"
-                    checked={includeChatRecords}
+                    id="diagnostic-incident-context"
+                    checked={includeIncidentContext}
                     disabled={isBusy}
-                    onCheckedChange={(checked) => setIncludeChatRecords(checked === true)}
+                    onCheckedChange={(checked) => setIncludeIncidentContext(checked === true)}
                   />
                 }>
-                <span>{t('settings.about.diagnostics.report.include_chat_history')}</span>
+                <span>{t('settings.about.diagnostics.report.include_incident_context')}</span>
               </ControlRow>
             ) : null}
           </form>

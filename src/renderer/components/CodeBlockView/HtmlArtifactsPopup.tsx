@@ -46,6 +46,7 @@ import { extractHtmlTitle, getFileNameFromHtmlTitle } from '@renderer/utils/form
 import { captureScrollableIframeAsBlob, captureScrollableIframeAsDataUrl } from '@renderer/utils/image'
 import { isMac } from '@renderer/utils/platform'
 
+import { HtmlArtifactCopyButton } from './HtmlArtifactCopyButton'
 import HtmlArtifactPreviewSurface, { htmlArtifactPreviewRequiresInteractive } from './HtmlArtifactPreviewSurface'
 
 const logger = loggerService.withContext('HtmlArtifactsPopup')
@@ -128,6 +129,7 @@ interface HtmlArtifactsPopupProps {
   html: string
   onSave?: (html: string) => void
   editable?: boolean
+  initialViewMode?: ViewMode
   canCapturePreview?: boolean
   renderPreview?: (iframeRef: RefObject<HTMLIFrameElement | null>) => ReactNode
   onClose: () => void
@@ -141,13 +143,17 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
   html,
   onSave,
   editable = true,
+  initialViewMode,
   canCapturePreview = true,
   renderPreview,
   onClose
 }) => {
   const { t } = useTranslation()
   const [fontSize] = usePreference('chat.message.font_size')
-  const [viewMode, setViewMode] = useState<ViewMode>('preview')
+  const [defaultView] = usePreference('chat.code.html_artifact.default_view')
+  const [localViewMode, setViewMode] = useState<ViewMode | null>(initialViewMode ?? null)
+  const viewMode = localViewMode ?? defaultView
+  const [hasRequestedPreview, setHasRequestedPreview] = useState(false)
   const { codeBlockStyle, isCodeThemeDark } = useCodeStyle()
   const [isFullscreen, setIsFullscreen] = useState(true)
   const [saved, setSaved] = useTemporaryValue(false, 2000)
@@ -297,7 +303,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
       return (
         <>
           {renderCodePanel()}
-          <div className="hidden">{renderPreviewPanel()}</div>
+          {hasRequestedPreview && <div className="hidden">{renderPreviewPanel()}</div>}
         </>
       )
     }
@@ -368,7 +374,10 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
               <SegmentedControl<ViewMode>
                 size="sm"
                 value={viewMode}
-                onValueChange={setViewMode}
+                onValueChange={(mode) => {
+                  if (viewMode !== 'code') setHasRequestedPreview(true)
+                  setViewMode(mode)
+                }}
                 aria-label={t('html_artifacts.view_mode')}
                 options={[
                   {
@@ -405,7 +414,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
             <div
               className="flex flex-1 items-center justify-end gap-2 pr-1"
               onDoubleClick={(event) => event.stopPropagation()}>
-              {effectiveCanCapturePreview && (
+              {effectiveCanCapturePreview && viewMode !== 'code' && (
                 <DropdownMenu open={captureOpen} onOpenChange={setCaptureOpen}>
                   <Tooltip content={t('html_artifacts.capture.label')}>
                     <DropdownMenuTrigger asChild>
@@ -430,6 +439,11 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
+              <HtmlArtifactCopyButton
+                source={source}
+                getSource={() => codeEditorRef.current?.getContent?.() ?? session.stateRef.current?.sliceDoc() ?? html}
+                className="text-muted-foreground [-webkit-app-region:no-drag]"
+              />
               <Button
                 onClick={() => setIsFullscreen(!isFullscreen)}
                 variant="ghost"
