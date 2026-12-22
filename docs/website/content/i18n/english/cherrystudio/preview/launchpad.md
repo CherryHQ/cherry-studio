@@ -44,6 +44,8 @@ The Launchpad and the sidebar maintain separate app orders. Reordering apps in t
 
 ## Pin to Sidebar
 
+A new installation pins Work, Chat, Translation, and Paintings to the sidebar by default. Other apps, such as Scheduled Tasks, Knowledge Base, Extensions, and Phone Remote, open from the Launchpad. Upgrading does not change an existing sidebar.
+
 Frequently used apps can be pinned to the sidebar:
 
 1. Right-click an app in the Launchpad.
