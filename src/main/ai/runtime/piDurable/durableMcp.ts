@@ -113,8 +113,8 @@ export async function createDurableMcp(
     for (const { server, client, tasksExt, serverId, tool } of discovered) {
       const cherryBuiltin = isCherryMcpServer(serverId)
       const isGenUi = serverId === CHERRY_MCP_SERVER.GEN_UI && tool.name === GEN_UI_TOOL_NAME
-      const raw = buildPiMcpToolName(serverId, tool.name)
-      const name = buildPiMcpToolName(serverId, tool.name, (rawNameCounts.get(raw) ?? 0) > 1)
+      const raw = buildPiMcpToolName(server.name, tool.name, false, serverId)
+      const name = buildPiMcpToolName(server.name, tool.name, (rawNameCounts.get(raw) ?? 0) > 1, serverId)
       const existing = metadata.get(name)
       if (existing) {
         logger.warn('Skipping colliding MCP tool registration', {
