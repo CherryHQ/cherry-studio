@@ -106,9 +106,10 @@ export function buildCapabilityProviderOptions(
         providerId: rawProviderId === 'openai-compatible' ? actualProvider.id : providerOptionsKey,
         options: {}
       }
-  const reasoningOptions = shouldNormalizeOpenAICompatibleReasoning(rawProviderId, context.endpointType)
-    ? { ...resolvedReasoningOptions, options: normalizeOpenAICompatibleParams(resolvedReasoningOptions.options) }
-    : resolvedReasoningOptions
+  const reasoningOptions = {
+    ...resolvedReasoningOptions,
+    options: normalizeReasoningParams(resolvedReasoningOptions.options, rawProviderId, context.endpointType)
+  }
 
   let providerSpecificOptions: Record<string, any> = {}
 
@@ -198,9 +199,7 @@ export function buildResolvedReasoningProviderOptions(context: {
   reasoning: ResolvedReasoningInvocation
 }): Record<string, Record<string, unknown>> {
   const encoded = encodeReasoningOptions(context.providerOptionsKey, context.reasoning)
-  const options = shouldNormalizeOpenAICompatibleReasoning(context.aiSdkProviderId, context.endpointType)
-    ? normalizeOpenAICompatibleParams(encoded.options)
-    : encoded.options
+  const options = normalizeReasoningParams(encoded.options, context.aiSdkProviderId, context.endpointType)
   if (Object.keys(options).length === 0) return {}
 
   return {
@@ -299,6 +298,21 @@ function normalizeOpenAICompatibleParams(params: Record<string, any>): Record<st
   if (!('reasoningEffort' in normalized)) normalized.reasoningEffort = normalized.reasoning_effort
   delete normalized.reasoning_effort
   return normalized
+}
+
+function normalizeReasoningParams(
+  params: Record<string, any>,
+  providerId: AppProviderId,
+  endpointType: EndpointType | undefined
+): Record<string, any> {
+  if (shouldNormalizeOpenAICompatibleReasoning(providerId, endpointType)) {
+    return normalizeOpenAICompatibleParams(params)
+  }
+  if (providerId === 'openrouter' && 'reasoningEffort' in params) {
+    const { reasoningEffort, ...rest } = params
+    return { ...rest, reasoning: { effort: reasoningEffort, ...rest.reasoning } }
+  }
+  return params
 }
 
 function buildOpenAIProviderOptions(

@@ -9,6 +9,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
+import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -651,6 +652,63 @@ describe('buildAgentParams provider resolution', () => {
     })
 
     expect(result.options.providerOptions?.groq).toEqual({ serviceTier: 'flex', seed: 7, extra: true })
+  })
+
+  it('keeps custom reasoning fields while a gateway call overrides its effort', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openrouter', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const result = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        callOverrides: { providerOptions: { openrouter: { reasoning: { effort: 'high' } } } }
+      },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'openrouter',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            adapterFamily: 'openrouter',
+            baseUrl: 'https://openrouter.ai/api/v1/'
+          }
+        }
+      }),
+      model: makeModel({
+        id: 'openrouter::reasoner',
+        providerId: 'openrouter',
+        apiModelId: 'reasoner',
+        customParameters: [
+          {
+            name: 'openrouter',
+            type: 'json',
+            value: JSON.stringify({ reasoning: { effort: 'low', exclude: true }, customFlag: true })
+          }
+        ]
+      })
+    })
+    expect(result.options.providerOptions?.openrouter).toMatchObject({
+      reasoning: { effort: 'high', exclude: true },
+      customFlag: true
+    })
+    let captured: Record<string, unknown> | undefined
+    const sdk = createOpenRouter({
+      apiKey: 'fixture',
+      fetch: async (_url, init) => {
+        captured = JSON.parse(String(init?.body))
+        return Response.json({
+          id: 'fixture',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+        })
+      }
+    })
+    await sdk.chat('reasoner').doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+      providerOptions: result.options.providerOptions
+    })
+    expect(captured).toMatchObject({ reasoning: { effort: 'high', exclude: true }, customFlag: true })
+    expect(captured).not.toHaveProperty('reasoningEffort')
   })
 
   it('maps OpenRouter Chat tiers into the OpenRouter provider-options namespace', async () => {
