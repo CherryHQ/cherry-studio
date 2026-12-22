@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-17-onboarding-login-experiment.md
-2026-12-17-onboarding-login-experiment.md: 70a84f3c9d60bc41e259e91cc441bba975692805
-2026-12-17-onboarding-login-experiment.zh.md: 87557f8baf2ffe78e85027ba99b3c2da42fc02c5
+2026-12-17-onboarding-login-experiment.md: 41c2bf31a404fdc679d04170f1db087d1c2eca8b
+2026-12-17-onboarding-login-experiment.zh.md: f6c75f5dffd21dac1084383ada23775a51c36eec
