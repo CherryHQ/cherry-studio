@@ -2,10 +2,11 @@ import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { TOKEN_DANCE_APP_URL } from '@main/ai/provider/constants'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
-import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, endpointImpliedCapability, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { matchesPreset } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
+import { isHttpUrl } from '@shared/utils/url'
 
 const ENDPOINT_FALLBACK_ORDER: readonly EndpointType[] = [
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -14,6 +15,31 @@ const ENDPOINT_FALLBACK_ORDER: readonly EndpointType[] = [
   ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
   ENDPOINT_TYPE.OLLAMA_CHAT
 ]
+
+function getDefaultEndpoint(provider: Provider): EndpointType | undefined {
+  const { endpointConfigs: configs, defaultChatEndpoint } = provider
+  if (!configs) return undefined
+  if (defaultChatEndpoint && configs[defaultChatEndpoint]?.baseUrl) return defaultChatEndpoint
+  return (
+    ENDPOINT_FALLBACK_ORDER.find((type) => configs[type]?.baseUrl) ??
+    (Object.keys(configs) as EndpointType[]).find((type) => configs[type]?.baseUrl)
+  )
+}
+
+// Saved model preferences can outlive a change of catalog origin, including on cloned presets.
+export function getXiuaiEndpointScope(provider: Provider) {
+  if (!matchesPreset(provider, SystemProviderIds.xiuai)) return undefined
+  const endpoint = getDefaultEndpoint(provider)
+  const baseUrl = endpoint && provider.endpointConfigs?.[endpoint]?.baseUrl
+  if (!endpoint || !baseUrl || !isHttpUrl(baseUrl)) throw new Error('XiuAI requires an HTTP or HTTPS base URL')
+  const origin = new URL(baseUrl).origin
+  const accepts = (type: EndpointType) => {
+    const url = provider.endpointConfigs?.[type]?.baseUrl
+    // Only media endpoints may inherit the default host without their own adapter.
+    return url ? isHttpUrl(url) && new URL(url).origin === origin : !!endpointImpliedCapability(type)
+  }
+  return { endpoint, baseUrl, accepts }
+}
 
 /**
  * Resolve base URL from provider endpoint configs.
@@ -35,21 +61,8 @@ export function getBaseUrl(provider: Provider, preferredEndpoint?: EndpointType 
     if (imageHost) return imageHost
   }
 
-  const ep = provider.defaultChatEndpoint
-  if (ep && configs[ep]?.baseUrl) {
-    return configs[ep].baseUrl
-  }
-
-  for (const candidate of ENDPOINT_FALLBACK_ORDER) {
-    if (configs[candidate]?.baseUrl) return configs[candidate].baseUrl
-  }
-
-  // Last-resort: any remaining config with a baseUrl (audio / embeddings /
-  // rerank / image / video endpoints).
-  for (const config of Object.values(configs)) {
-    if (config?.baseUrl) return config.baseUrl
-  }
-  return ''
+  const endpoint = getDefaultEndpoint(provider)
+  return endpoint ? (configs[endpoint]?.baseUrl ?? '') : ''
 }
 
 export function getExtraHeaders(provider: Provider): Record<string, string> {

@@ -132,6 +132,16 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
     return 'https://generativelanguage.googleapis.com/v1beta/openai'
   }
 
+  // A Gemini default must not add /v1beta to XiuAI's other chat protocols.
+  if (
+    matchesPreset(provider, SystemProviderIds.xiuai) &&
+    (endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ||
+      endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+      endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES)
+  ) {
+    return formatApiHost(baseURL, appendApiVersion)
+  }
+
   // Provider-driven formatting (for providers without endpoint type info)
   if (isOllamaProvider(provider)) return formatOllamaApiHost(baseURL)
   if (isGeminiProvider(provider)) return formatApiHost(baseURL, appendApiVersion, 'v1beta')

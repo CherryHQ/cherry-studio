@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-20-xiuai-endpoint-origin.md
+2026-12-20-xiuai-endpoint-origin.md: 60ac64c9fc7c8ef949c324994b4713bd1c72c81f
+2026-12-20-xiuai-endpoint-origin.zh.md: 6c3a4ef90ab6a266f354b933afc4febc5ad7d74e
