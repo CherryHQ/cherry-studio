@@ -1,0 +1,30 @@
+# Agent Note: Host-installed Claude Code and native Pi RPC
+
+Status: proposed
+
+English | [中文](2026-12-22-runtime-cli-delivery.zh.md)
+
+## Problem
+
+A clean installation of the 0.1.0 Claude adapter brings a 314 MiB macOS arm64 executable even when the host supplies its own. The Pi ACP bridge starts Pi in RPC mode but stores MCP configuration without forwarding it. A knowledge base exposed by an HTTP MCP server is then inaccessible.
+
+## Proposal
+
+Ship the patched Claude SDK JavaScript with the adapter and preserve the upstream notice. The host supplies the executable and owns installation. Keep archive reads and model probes on the same SDK revision.
+
+Offer a separate MIT package for installed Pi CLIs. Speak Pi JSONL directly, correlate responses and distinguish prompt acceptance from settlement. Use a Pi extension for HTTP MCP tools, including server-specific headers. Keep configuration session-local and surface discovery failures. Preserve the existing ACP adapter for compatibility. Adoption by external hosts and switching existing desktop sessions are separate migrations.
+
+## Alternatives considered
+
+Removing all optional dependencies affects unrelated native packages. An SDK peer alone transfers the installation problem to consumers. Upgrading pi-acp to 0.0.36 still leaves MCP disconnected. Replacing Pi with an embedded agent would lose the host's CLI installation.
+
+## Acceptance criteria
+
+- AC1 — A clean install of the Claude tarball imports the adapter and archive code without installing a Claude platform package. A host-selected executable still runs. (verification: packaged artifact)
+- AC2 — A host starts Pi directly in RPC mode without pi-acp. Prompt acceptance, streamed events, cancellation, errors and process exit have distinct observable outcomes. (verification: unit)
+- AC3 — A Pi session discovers and calls an HTTP MCP tool with configured headers. An unavailable server reports failure and session cleanup closes resources. (verification: unit)
+- AC4 — A clean installation of the MIT Pi tarball resolves its runtime and extension without pi-acp or a workspace. Existing ACP consumers still build. (verification: packaged artifact)
+
+## Risks
+
+SDK bundling can break relative worker URLs or retain imports of development dependencies. Test tarballs outside the workspace. Pi versions differ in their terminal events. Never infer success from an acknowledgement or a closed pipe. Tool names from different servers can collide and headers must stay out of CLI arguments.
