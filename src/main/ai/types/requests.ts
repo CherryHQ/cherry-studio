@@ -72,6 +72,8 @@ export interface CallOverrides {
  */
 export interface ConversationRef {
   id: string
+  /** Latest chat clear boundary, independent of the provider selected for each attempt. */
+  clearContextMarkerId?: string
   /** The stream manager's topic key (a chat topic, or a prompt stream's own id); absent for probes. */
   topicId?: string
 }

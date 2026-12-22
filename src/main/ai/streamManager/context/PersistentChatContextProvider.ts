@@ -27,7 +27,6 @@ import { providerService } from '@main/data/services/ProviderService'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { compactionAnchorChunkId, type CompactionAnchorData, type CompactionSink } from '@shared/ai/compaction'
 import { aiStreamAdmissionReasons, applyApprovalDecisions } from '@shared/ai/transport'
-import { isCodexProviderId } from '@shared/data/presets/codex'
 import type { ContextSettingsOverride } from '@shared/data/types/contextSettings'
 import {
   type AssistantTurnOptions,
@@ -1156,11 +1155,9 @@ export class PersistentChatContextProvider implements ChatContextProvider {
   ): AiStreamRequest {
     return {
       conversation: {
-        id:
-          clearContextMarkerId && isCodexProviderId(parseUniqueModelId(uniqueModelId).providerId)
-            ? `${topicId}:${clearContextMarkerId}`
-            : topicId,
-        topicId
+        id: topicId,
+        topicId,
+        ...(clearContextMarkerId && { clearContextMarkerId })
       },
       trigger: 'submit-message',
       assistantId,

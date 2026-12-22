@@ -371,6 +371,25 @@ describe('buildAgentParams provider resolution', () => {
     })
   })
 
+  it.each([
+    ['opencode-go', 'openai-codex', 'session-id', 'topic-1:clear-1'],
+    ['openai-codex', 'opencode-go', 'x-opencode-session', 'topic-1'],
+    ['openai-codex', 'command-code', 'CommandCode-Session-Id', 'topic-1']
+  ])('derives the clear boundary for %s falling back to %s', async (primary, id, header, expected) => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai-compatible', providerSettings: {}, conversationHeader: header },
+      credentialReceipt: { attribution: 'explicit', id: 'key', masked: 'sk-****' }
+    })
+    const conversation = { id: 'topic-1', topicId: 'topic-1', clearContextMarkerId: 'clear-1' }
+    const result = await buildAgentParams({
+      request: { conversation, uniqueModelId: `${primary}::primary` },
+      signal: undefined,
+      provider: makeProvider({ id }),
+      model: makeModel({ id: `${id}::fallback`, providerId: id, apiModelId: 'fallback' })
+    })
+    expect(result.options.headers?.[header.toLowerCase()]).toBe(expected)
+  })
+
   it('fills the conversation header a provider declares from the request conversation', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: { providerId: 'openai-compatible', providerSettings: {}, conversationHeader: 'x-opencode-session' },

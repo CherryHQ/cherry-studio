@@ -90,6 +90,7 @@ export class OAuthRuntimeService extends BaseService {
   }
 
   protected onDestroy(): Promise<void> {
+    codexWebSocketPool.closeAll()
     return this.teardown()
   }
 
@@ -419,9 +420,11 @@ export class OAuthRuntimeService extends BaseService {
     doFetch: (input: RequestInfo | URL, init: RequestInit) => Promise<Response>,
     options: OAuthFetchOptions = {}
   ): Promise<Response> {
+    if (this.stopping) throw new OAuthServiceError('OAuth runtime is stopping')
     this.getDefinition(providerId)
     const { context, notSignedInMessage, onUnauthorized } = options
     const creds = await this.getValidAccessToken(providerId, context)
+    if (this.stopping) throw new OAuthServiceError('OAuth runtime is stopping')
     if (!creds?.accessToken) {
       throw new OAuthAuthenticationRequiredError(providerId, notSignedInMessage)
     }
@@ -432,6 +435,7 @@ export class OAuthRuntimeService extends BaseService {
       let refreshed: OAuthTokenCredentials | null
       try {
         refreshed = await this.getValidAccessToken(providerId, { ...context, forceRefresh: true })
+        if (this.stopping) throw new OAuthServiceError('OAuth runtime is stopping')
       } catch (error) {
         // A transient refresh failure propagates as a retry signal — but drain
         // the discarded 401 body first, or the underlying (undici) connection

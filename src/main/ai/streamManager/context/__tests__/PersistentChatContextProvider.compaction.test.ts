@@ -315,7 +315,7 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     mockFindFileEntryById.mockReturnValue({ origin: 'internal', cleanupPolicy: 'delete_when_unreferenced', ext: 'txt' })
   })
 
-  it('rotates only Codex affinity at the latest clear marker without changing the topic', async () => {
+  it('keeps the topic and latest clear marker separate for either primary provider', async () => {
     compressionOn()
     for (const marker of ['first', 'second']) {
       mockGetPathToNode.mockReturnValue([
@@ -327,8 +327,8 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
         DEFAULT_MODEL_ID
       ])
       expect(prepared.models.map((m) => m.request.conversation)).toEqual([
-        { topicId: 'topic-1', id: 'topic-1:' + marker },
-        { topicId: 'topic-1', id: 'topic-1' }
+        { topicId: 'topic-1', id: 'topic-1', clearContextMarkerId: marker },
+        { topicId: 'topic-1', id: 'topic-1', clearContextMarkerId: marker }
       ])
     }
   })

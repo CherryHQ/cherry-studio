@@ -928,9 +928,11 @@ function buildAgentOptions(
   const hasProviderOptions = Object.values(finalProviderOptions).some((ns) => Object.keys(ns ?? {}).length > 0)
 
   const { headers: callerHeaders, maxRetries } = request.requestOptions ?? {}
+  const { id, clearContextMarkerId } = request.conversation
+  const conversationId = clearContextMarkerId && isCodexProviderId(provider.id) ? `${id}:${clearContextMarkerId}` : id
   // A provider that keys on the conversation declared the header; the caller's own headers win.
   const headers = sdkConfig.conversationHeader
-    ? mergeHeaders(buildConversationHeaders(sdkConfig.conversationHeader, request.conversation.id), callerHeaders)
+    ? mergeHeaders(buildConversationHeaders(sdkConfig.conversationHeader, conversationId), callerHeaders)
     : callerHeaders
   const toolCallLimit = resolveToolCallLimit(assistant)
   const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)

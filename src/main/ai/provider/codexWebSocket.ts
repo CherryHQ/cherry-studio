@@ -3,17 +3,22 @@ import { createHash } from 'node:crypto'
 import { session } from 'electron'
 import WebSocket from 'ws'
 
-import { HTTP_TRACE_FINAL_BODY_SLOT, type HttpTraceFinalBodySlot } from '../utils/customFetch'
+import { HTTP_TRACE_FINAL_BODY_SLOT, type HttpTraceFinalBodySlot, ProviderTransportError } from '../utils/customFetch'
 import { buildCodexWebSocketHeaders } from './codex'
 
 const IDLE_MS = 5 * 60_000
 const MAX_AGE_MS = 45 * 60_000
+const HANDSHAKE_MS = 5_000
 const FIRST_EVENT_MS = 15_000
 
-async function proxyAgent(url: URL) {
-  const route = await session.defaultSession.resolveProxy(url.href)
-  const [kind, address] = route.split(';')[0].trim().split(/\s+/)
+async function resolveRoute(target: URL) {
+  return (await session.defaultSession.resolveProxy(target.href)).split(';')[0].trim()
+}
+
+async function proxyAgentFromRoute(route: string) {
+  const [kind, address] = route.split(/\s+/)
   if (kind === 'DIRECT') return undefined
+  if (!address) throw new Error('Missing Codex WebSocket proxy address')
   if (kind === 'PROXY' || kind === 'HTTPS') {
     const { HttpsProxyAgent } = await import('https-proxy-agent')
     return new HttpsProxyAgent((kind === 'HTTPS' ? 'https://' : 'http://') + address)
@@ -25,8 +30,30 @@ async function proxyAgent(url: URL) {
   throw new Error('Unsupported Codex WebSocket proxy')
 }
 
+function extractErrorHeaders(
+  event: { headers?: unknown; response?: { headers?: unknown } },
+  error: { headers?: unknown }
+) {
+  const headers = new Headers()
+  for (const source of [event.headers, event.response?.headers, error.headers]) {
+    if (!source || typeof source !== 'object' || Array.isArray(source)) continue
+    for (const [name, value] of Object.entries(source)) {
+      if (/^(content-type|content-length|transfer-encoding)$/i.test(name)) continue
+      const values = Array.isArray(value) ? value : [value]
+      if (!values.length || !values.every((v) => ['string', 'number', 'boolean'].includes(typeof v))) continue
+      try {
+        if (!headers.has(name)) headers.set(name, values.join(', '))
+      } catch {
+        // A malformed upstream field must not turn an API error into a transport replay.
+      }
+    }
+  }
+  return headers
+}
+
 interface Slot {
   socket?: WebSocket
+  proxyRoute?: string
   created: number
   credential: string
   proxyKey: string | null
@@ -34,6 +61,7 @@ interface Slot {
   cancel?: () => void
 }
 const slots = new Map<string, Slot>()
+const upgradeCooldowns = new Map<string, NodeJS.Timeout>()
 const retiring = new Set<Slot>()
 let proxyKey: string | null = null
 
@@ -43,7 +71,22 @@ function discard(key: string, slot: Slot) {
   slot.socket?.terminate()
 }
 
+function upgradeKey(target: URL, config: string | null, route = '') {
+  return JSON.stringify([target.origin + target.pathname, config, route])
+}
+
+function coolDownUpgrade(id: string) {
+  clearTimeout(upgradeCooldowns.get(id))
+  upgradeCooldowns.set(id, setTimeout(() => upgradeCooldowns.delete(id), IDLE_MS).unref())
+}
+
+function clearCooldowns() {
+  for (const timer of upgradeCooldowns.values()) clearTimeout(timer)
+  upgradeCooldowns.clear()
+}
+
 function closeAll() {
+  clearCooldowns()
   for (const slot of retiring) slot.cancel?.()
   for (const [key, slot] of slots) {
     if (slot.cancel) slot.cancel()
@@ -61,7 +104,7 @@ function park(key: string, slot: Slot) {
 function watchSocket(key: string, slot: Slot, socket: WebSocket) {
   socket.on('error', () => socket.terminate())
   socket.once('close', () => {
-    if (!slot.cancel) discard(key, slot)
+    if (slot.socket === socket && !slot.cancel) discard(key, slot)
   })
 }
 
@@ -70,6 +113,7 @@ const CONNECTION_LIMIT = 'websocket_connection_limit_reached'
 async function send(url: URL, init: RequestInit, body: Record<string, unknown>, appliedProxyKey: string | null) {
   init.signal?.throwIfAborted()
   if (proxyKey !== appliedProxyKey) {
+    clearCooldowns()
     for (const [key, slot] of slots) {
       if (slot.cancel) {
         slots.delete(key)
@@ -78,6 +122,9 @@ async function send(url: URL, init: RequestInit, body: Record<string, unknown>, 
     }
     proxyKey = appliedProxyKey
   }
+  const target = new URL(url)
+  target.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  if (upgradeCooldowns.has(upgradeKey(target, proxyKey))) return undefined
   const headers = buildCodexWebSocketHeaders(init.headers!)
   const key = JSON.stringify([headers.get('chatgpt-account-id'), headers.get('session-id'), url.href])
   const credential = createHash('sha256').update(headers.get('authorization')!).digest('hex')
@@ -97,7 +144,7 @@ async function send(url: URL, init: RequestInit, body: Record<string, unknown>, 
     slot ??= { created: Date.now(), credential, proxyKey }
     slots.set(key, slot)
     clearTimeout(slot.idle)
-    const response = await exchange(key, slot, url, headers, init, body)
+    const response = await exchange(key, slot, target, headers, init, body)
     if (response !== CONNECTION_LIMIT) return response
   }
   return undefined
@@ -106,15 +153,19 @@ async function send(url: URL, init: RequestInit, body: Record<string, unknown>, 
 function exchange(
   key: string,
   slot: Slot,
-  url: URL,
+  target: URL,
   headers: Headers,
   init: RequestInit & { [HTTP_TRACE_FINAL_BODY_SLOT]?: HttpTraceFinalBodySlot },
   body: Record<string, unknown>
 ) {
   return new Promise<Response | undefined | typeof CONNECTION_LIMIT>((resolve, reject) => {
-    const reused = Boolean(slot.socket)
+    let reused = Boolean(slot.socket)
+    let opened = false
+    let route: string | undefined
+    let socketError: NodeJS.ErrnoException | undefined
     let stream: ReadableStreamDefaultController<Uint8Array> | undefined
-    const timer = setTimeout(() => fail(new Error('Codex WebSocket timed out')), FIRST_EVENT_MS)
+    const timeout = () => fail(new Error('Codex WebSocket timed out'))
+    let timer = setTimeout(timeout, HANDSHAKE_MS)
     const abort = () => fail(init.signal?.reason ?? new DOMException('Codex session closed', 'AbortError'), true)
     slot.cancel = abort
     init.signal?.addEventListener('abort', abort, { once: true })
@@ -124,24 +175,36 @@ function exchange(
       init.signal?.removeEventListener('abort', abort)
       retiring.delete(slot)
       slot.cancel = undefined
+      slot.socket?.off('error', rememberError)
       slot.socket?.off('message', message)
       slot.socket?.off('close', closed)
       if (keep && slot.proxyKey === proxyKey && slots.get(key) === slot) park(key, slot)
       else discard(key, slot)
     }
 
+    function rememberError(error: Error) {
+      socketError = error
+    }
+
     function closed() {
-      fail(new Error('Codex WebSocket closed before completion'))
+      const cause = socketError?.code
+        ? socketError
+        : Object.assign(new Error('Codex WebSocket closed before completion'), { code: 'ECONNRESET' })
+      fail(new ProviderTransportError('stream', cause))
     }
 
     function fail(error: unknown, cancelled = false) {
       if (slot.cancel !== abort) return
-      const cooldown = !reused && slots.get(key) === slot
+      const cooldown = slots.get(key) === slot
       finish()
       if (stream) stream.error(error)
       else if (cancelled) reject(error)
       else {
-        if (cooldown) park(key, { created: Date.now(), credential: slot.credential, proxyKey })
+        if (cooldown && !opened) {
+          coolDownUpgrade(upgradeKey(target, slot.proxyKey, route))
+        } else if (cooldown && !reused) {
+          park(key, { created: Date.now(), credential: slot.credential, proxyKey })
+        }
         resolve(undefined)
       }
     }
@@ -161,7 +224,7 @@ function exchange(
           const status = event.status ?? event.status_code ?? error.status
           if (Number.isInteger(status) && status >= 400 && status <= 599) {
             finish()
-            resolve(Response.json({ error }, { status }))
+            resolve(Response.json({ error }, { status, headers: extractErrorHeaders(event, error) }))
             return
           }
         }
@@ -187,6 +250,9 @@ function exchange(
     }
 
     function write(socket: WebSocket) {
+      opened = true
+      clearTimeout(timer)
+      timer = setTimeout(timeout, FIRST_EVENT_MS)
       const trace = init[HTTP_TRACE_FINAL_BODY_SLOT]
       if (trace) trace.body = init.body
       socket.send(JSON.stringify({ ...body, type: 'response.create' }), (error) => {
@@ -195,15 +261,27 @@ function exchange(
     }
 
     async function start() {
+      route = await resolveRoute(target)
+      if (slot.cancel !== abort) return
+      if (slot.socket && (slot.proxyRoute !== route || slot.socket.readyState !== WebSocket.OPEN)) {
+        slot.socket.terminate()
+        slot.socket = undefined
+        reused = false
+      }
       if (!slot.socket) {
-        const agent = await proxyAgent(url)
+        if (upgradeCooldowns.has(upgradeKey(target, slot.proxyKey, route))) {
+          finish()
+          resolve(undefined)
+          return
+        }
+        const agent = await proxyAgentFromRoute(route)
         if (slot.cancel !== abort) return
-        const target = new URL(url)
-        target.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+        slot.proxyRoute = route
+        slot.created = Date.now()
         const socket = new WebSocket(target, {
           headers: Object.fromEntries(headers),
           agent,
-          handshakeTimeout: FIRST_EVENT_MS
+          handshakeTimeout: HANDSHAKE_MS
         })
         slot.socket = socket
         watchSocket(key, slot, socket)
@@ -235,6 +313,7 @@ function exchange(
           write(socket)
         })
       }
+      slot.socket.on('error', rememberError)
       slot.socket.once('close', closed)
       slot.socket.on('message', message)
       if (slot.socket.readyState === WebSocket.OPEN) write(slot.socket)

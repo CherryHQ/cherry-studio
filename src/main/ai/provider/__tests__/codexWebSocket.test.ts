@@ -10,6 +10,8 @@ import { WebSocketServer, type WebSocket } from 'ws'
 
 import { OAuthRuntimeService } from '@main/services/oauth/runtime/OAuthRuntimeService'
 
+import { classifyAiSdkFailure, recoverableModelTransportFailure } from '../../runtime/aiSdk/failureFacts'
+import { createRetryableWrap } from '../../runtime/aiSdk/retry/createRetryableWrap'
 import { HTTP_TRACE_FINAL_BODY_SLOT, type HttpTraceFinalBodySlot } from '../../utils/customFetch'
 import { withReasoningParamFallback } from '../../utils/reasoningParamFallback'
 import { buildCodexFetch } from '../config'
@@ -206,7 +208,9 @@ it('never replays after the first event and closes on abort', async () => {
   const controller = new AbortController()
   const response = await send('thread', controller.signal)
   controller.abort()
-  await expect(response.text()).rejects.toMatchObject({ name: 'AbortError' })
+  const error = await response.text().catch((cause) => cause)
+  expect(error).toMatchObject({ name: 'AbortError' })
+  expect(recoverableModelTransportFailure(error)).toBeUndefined()
   await vi.waitFor(() => expect(server.clients.size).toBe(0))
   expect(http).not.toHaveBeenCalled()
 })
@@ -269,8 +273,102 @@ it('does not replay a partially delivered stream on disconnect', async () => {
     s.close()
   }
   const response = await send()
-  await expect(response.text()).rejects.toThrow()
+  const error = await response.text().catch((cause) => cause)
+  expect(recoverableModelTransportFailure(error)).toBe('interrupted')
+  expect(classifyAiSdkFailure(error)).toMatchObject({ source: 'environment', kind: 'expected', reason: 'stream' })
   expect(http).not.toHaveBeenCalled()
+})
+
+it('falls back within the probe budget and skips stalled upgrades across sessions', async () => {
+  const endpoint = createServer()
+  const upgrades = vi.fn()
+  endpoint.on('upgrade', (_req, socket) => {
+    upgrades()
+    socket.on('end', () => socket.destroy())
+  })
+  endpoint.listen(0, '127.0.0.1')
+  await once(endpoint, 'listening')
+  url = 'http://127.0.0.1:' + (endpoint.address() as { port: number }).port + '/responses'
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const controller = new AbortController()
+  try {
+    setTimeout(() => controller.abort(), 15_000)
+    const started = once(endpoint, 'upgrade')
+    const pending = send('check:first', controller.signal).catch(() => undefined)
+    await started
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(http).toHaveBeenCalledTimes(1)
+    expect(await (await pending)?.text()).toBe('http')
+    const next = send('check:second', controller.signal).catch(() => undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(http).toHaveBeenCalledTimes(2)
+    expect(await (await next)?.text()).toBe('http')
+    expect(upgrades).toHaveBeenCalledTimes(1)
+  } finally {
+    controller.abort()
+    endpoint.close()
+    vi.useRealTimers()
+  }
+})
+
+it('passes WebSocket rate limit advice to the Responses adapter and retry policy', async () => {
+  reply = (s) =>
+    s.send(
+      JSON.stringify({
+        type: 'error',
+        status: 429,
+        headers: { 'Retry-After': '30', 'bad name': 'skip' },
+        response: { headers: { 'x-ratelimit-limit': [10] } },
+        error: { message: 'slow down', headers: { 'Retry-After-Ms': 1500, 'content-type': 'text/plain' } }
+      })
+    )
+  const response = await send()
+  expect(response.headers.get('retry-after')).toBe('30')
+  expect(response.headers.get('retry-after-ms')).toBe('1500')
+  expect(response.headers.get('x-ratelimit-limit')).toBe('10')
+  expect(response.headers.get('content-type')).toContain('application/json')
+  const model = createOpenAI({ baseURL: new URL(url).origin, apiKey: 'placeholder', fetch: request }).responses(
+    'gpt-6.3-astra'
+  )
+  const wrap = createRetryableWrap({
+    fallbacks: [],
+    retryPolicy: { enabled: true, maxAttempts: 1, backoffEnabled: false, fallbackModelIds: [] }
+  })!
+  const timers = vi.spyOn(globalThis, 'setTimeout')
+  try {
+    await expect(
+      wrap(model).doStream({
+        headers: { 'session-id': 'topic' },
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }]
+      })
+    ).rejects.toMatchObject({
+      lastError: { statusCode: 429, responseHeaders: { 'retry-after-ms': '1500' } }
+    })
+    expect(timers.mock.calls.map((call) => call[1])).toContain(1500)
+    expect(frames).toHaveLength(3)
+  } finally {
+    timers.mockRestore()
+  }
+})
+
+it('gives the first event a full 15 seconds after a slow proxy lookup', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    vi.mocked(session.defaultSession.resolveProxy).mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve('DIRECT'), 4_000))
+    )
+    const written = Promise.withResolvers<void>()
+    reply = () => written.resolve()
+    const pending = send()
+    await vi.advanceTimersByTimeAsync(4_000)
+    await written.promise
+    await vi.advanceTimersByTimeAsync(14_999)
+    expect(http).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await (await pending).text()).toBe('http')
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('bounds proxy resolution and retries WebSocket after cooldown', async () => {
@@ -290,7 +388,13 @@ it('bounds proxy resolution and retries WebSocket after cooldown', async () => {
   await vi.waitFor(() => expect(server.clients.size).toBe(0))
 })
 
-it('uses the resolved HTTP proxy and falls back when CONNECT is denied', async () => {
+it('resolves the WebSocket scheme for PAC', async () => {
+  await send()
+  expect(session.defaultSession.resolveProxy).toHaveBeenCalledWith(url.replace('http:', 'ws:'))
+})
+
+it('abandons a direct socket when PAC now requires a proxy', async () => {
+  await send()
   const denied = createServer()
   const connect = vi.fn()
   denied.on('connect', (req, socket) => {
@@ -305,7 +409,10 @@ it('uses the resolved HTTP proxy and falls back when CONNECT is denied', async (
     )
     expect(await (await send()).text()).toBe('http')
     expect(connect).toHaveBeenCalledWith(new URL(url).host)
-    expect(handshakes).toHaveLength(0)
+    expect(frames).toHaveLength(1)
+    vi.mocked(session.defaultSession.resolveProxy).mockResolvedValue('DIRECT')
+    expect(await (await send()).text()).toContain('response.completed')
+    expect(handshakes).toHaveLength(2)
   } finally {
     denied.close()
   }

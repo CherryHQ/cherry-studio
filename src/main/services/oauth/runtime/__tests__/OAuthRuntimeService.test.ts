@@ -283,6 +283,22 @@ describe('OAuthRuntimeService', () => {
     expect(b?.accessToken).toBe('new')
   })
 
+  it.each([false, true])('blocks dispatch after shutdown during refresh (after 401: %s)', async (retry) => {
+    seedOAuth('codex', { accessToken: 'tok', refreshToken: 'r', expiresAt: retry ? FUTURE() : PAST(), accountId: null })
+    const refresh = Promise.withResolvers<unknown>()
+    h.refreshMock.mockReturnValue(refresh.promise)
+    const cancel = vi.fn()
+    const doFetch = vi.fn().mockResolvedValue({ status: 200 })
+    if (retry) doFetch.mockResolvedValueOnce({ status: 401, body: { cancel } })
+    const pending = service.authenticatedFetch('codex', () => ({ input: 'x', init: {} }), doFetch)
+    await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledOnce())
+    await service.stopForTest()
+    refresh.resolve({ access_token: 'tok2', refresh_token: 'r2', expires_in: 3600 })
+    await expect(pending).rejects.toThrow('OAuth runtime is stopping')
+    expect(doFetch).toHaveBeenCalledTimes(retry ? 1 : 0)
+    if (retry) expect(cancel).toHaveBeenCalledOnce()
+  })
+
   // W3: a server-revoked token 401s before local expiry; authenticatedFetch
   // force-refreshes and retries once with the fresh token.
   it('authenticatedFetch retries once on 401 with a refreshed token', async () => {
