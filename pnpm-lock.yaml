@@ -1293,6 +1293,9 @@ importers:
       ignore:
         specifier: ^7.0.5
         version: 7.0.8
+      immutable:
+        specifier: ^5.2.1
+        version: 5.2.1
       ipaddr.js:
         specifier: ^2.2.0
         version: 2.5.0
@@ -13221,6 +13224,9 @@ packages:
 
   immer@11.1.3:
     resolution: {integrity: sha512-6jQTc5z0KJFtr1UgFpIL3N9XSC3saRaI9PwWtzM2pSqkNGtiNkYY2OSwkOGDK2XcTRcLb1pi/aNkKZz0nxVH4Q==}
+
+  immutable@5.2.1:
+    resolution: {integrity: sha512-CgXNM1BhKqpMjFHTyqQSk09OWqzHNJ/U4BdeBgXoBdR2DdgBdOSv131cO1/YMgzopqnka3B/i949UaMLEKUxOA==}
 
   import-fresh@3.3.1:
     resolution: {integrity: sha512-TR3KfrTZTYLPB6jUjfx6MF9WcWrHL9su5TObK4ZkYgBdWKPOFoSoQIdEuTuR82pmtxH2spWG9h6etwfr1pLBqQ==}
@@ -28579,6 +28585,8 @@ snapshots:
 
   immer@11.1.3:
     optional: true
+
+  immutable@5.2.1: {}
 
   import-fresh@3.3.1:
     dependencies:

@@ -1,9 +1,10 @@
-import { use, useMemo, useState, useEffect } from 'react'
+import { use, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
-import { projectFileEdits, loadRecordedEdits } from '@renderer/services/agentDiff'
+import { useToolChanges } from '@renderer/hooks/agent/useToolChanges'
+import { loadRecordedEdits } from '@renderer/services/agentDiff'
 import { cn } from '@renderer/utils/style'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -169,14 +170,12 @@ export function AgentToolCallCard({
   showInlineDetails = true
 }: AgentToolCallCardProps) {
   const phase = mapStatusToPhase(status, hasError)
-  const changes = useMemo(
-    () =>
-      phase === 'done' && !isStreaming && !canonicalTool?.turnEnded
-        ? projectFileEdits(canonicalTool, toolName ?? '', input).filter(
-            (change) => change.hunks.length || change.partial || change.inOutput
-          )
-        : [],
-    [canonicalTool, toolName, input, phase, isStreaming]
+  const changes = useToolChanges(
+    toolCallId,
+    phase === 'done' && !isStreaming && !canonicalTool?.turnEnded,
+    canonicalTool,
+    toolName ?? '',
+    input
   )
   const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput

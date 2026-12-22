@@ -1,4 +1,5 @@
 import { isToolUIPart } from 'ai'
+import { Map as PersistentMap, OrderedMap, Set as PersistentSet } from 'immutable'
 
 import type {
   AgentDiffSourceContext,
@@ -21,6 +22,7 @@ export const TURN_SCOPE_PREFIX = 'turn:'
 export const TOOL_CALL_SCOPE_PREFIX = 'tool-call:'
 
 export interface AgentToolDiffEntry {
+  changes: ReturnType<typeof projectFileEdits>
   toolCallId: string
   turnId: string
   filePath: string
@@ -43,7 +45,6 @@ export interface AgentTurnDiffSummary {
   totalAdditions: number
   totalDeletions: number
   toolCallIds: readonly string[]
-  fingerprint: string
 }
 
 export interface AgentFileEditStep {
@@ -59,11 +60,11 @@ export interface AgentFileEditStep {
 export interface AgentSessionTurnDiffModel {
   partial: boolean
   sessionFiles: DiffFileSummary[]
-  sessionFileHunks: ReadonlyMap<string, DiffFileHunk[]>
+  sessionFileHunks: PersistentMap<string, DiffFileHunk[]>
   turns: readonly AgentTurnDiffSummary[]
-  turnById: ReadonlyMap<string, AgentTurnDiffSummary>
-  toolDiffById: ReadonlyMap<string, AgentToolDiffEntry>
-  fileTimeline: ReadonlyMap<string, readonly AgentFileEditStep[]>
+  turnById: OrderedMap<string, AgentTurnDiffSummary>
+  toolDiffById: PersistentMap<string, AgentToolDiffEntry>
+  fileTimeline: PersistentMap<string, readonly AgentFileEditStep[]>
   totalAdditions: number
   totalDeletions: number
 }
@@ -208,12 +209,14 @@ function finalizeFileMap(map: Map<string, MutableFileAccumulator>): {
   return { partial, files, fileHunks, totalAdditions, totalDeletions }
 }
 
-// The footer only needs a single turn. Immutable row identity invalidates replaced and paged parts.
+type ProjectedStep = AgentFileEditStep & { edit: object; output: unknown }
+
+// Immutable row identity invalidates replaced and paged parts.
 const turnCache = new WeakMap<readonly CherryMessagePart[], ReturnType<typeof projectTurn>>()
 
 function projectTurn(turnId: string, parts: readonly CherryMessagePart[], workspacePath?: string | null) {
   const toolDiffById = new Map<string, AgentToolDiffEntry>()
-  const fileTimeline = new Map<string, AgentFileEditStep[]>()
+  const fileTimeline = new Map<string, ProjectedStep[]>()
   const turnMap = new Map<string, MutableFileAccumulator>()
   const toolCallIds: string[] = []
 
@@ -236,6 +239,8 @@ function projectTurn(turnId: string, parts: readonly CherryMessagePart[], worksp
       const list = fileTimeline.get(displayPath) ?? []
       const output = payload.inOutput ? getToolCallRawOutput(view) : undefined
       list.push({
+        edit: payload,
+        output,
         turnId,
         toolCallId: view.id,
         changeKind: payload.changeKind,
@@ -259,6 +264,7 @@ function projectTurn(turnId: string, parts: readonly CherryMessagePart[], worksp
 
     const primaryFile = finalizedTool.files[0]
     toolDiffById.set(view.id, {
+      changes: payloads,
       toolCallId: view.id,
       turnId,
       filePath: payloads[0].filePath,
@@ -275,15 +281,6 @@ function projectTurn(turnId: string, parts: readonly CherryMessagePart[], worksp
 
   const finalizedTurn = finalizeFileMap(turnMap)
 
-  const fingerprint = [
-    turnId,
-    finalizedTurn.partial,
-    finalizedTurn.totalAdditions,
-    finalizedTurn.totalDeletions,
-    toolCallIds.join(','),
-    finalizedTurn.files.map((f) => f.fingerprint).join('|')
-  ].join('::')
-
   const summary = {
     turnId,
     partial: finalizedTurn.partial,
@@ -291,11 +288,10 @@ function projectTurn(turnId: string, parts: readonly CherryMessagePart[], worksp
     fileHunks: finalizedTurn.fileHunks,
     totalAdditions: finalizedTurn.totalAdditions,
     totalDeletions: finalizedTurn.totalDeletions,
-    toolCallIds,
-    fingerprint
+    toolCallIds
   }
 
-  return { turnId, workspacePath, summary, toolDiffById, fileTimeline, turnMap }
+  return { turnId, parts, workspacePath, summary, toolDiffById, fileTimeline, turnMap }
 }
 
 function readTurn(turnId: string, parts: readonly CherryMessagePart[], workspacePath?: string | null) {
@@ -306,11 +302,6 @@ function readTurn(turnId: string, parts: readonly CherryMessagePart[], workspace
   return turn
 }
 
-export function getTurnDiffSummary(turnId: string, parts: readonly CherryMessagePart[], workspacePath?: string | null) {
-  const { summary } = readTurn(turnId, parts, workspacePath)
-  return summary.files.length ? summary : undefined
-}
-
 type ProjectedTurn = ReturnType<typeof projectTurn>
 
 /** One active branch. Published snapshots and previously returned timelines stay immutable. */
@@ -318,11 +309,49 @@ export class SessionChangeIndex {
   private readonly rows = new Map<string, ProjectedTurn>()
   private readonly owners = new Map<string, Set<string>>()
   private readonly partialPaths = new Set<string>()
-  private readonly files = new Map<string, DiffFileSummary>()
+  private files = OrderedMap<string, DiffFileSummary>()
   private order = new Map<string, number>()
   private messages?: readonly CherryUIMessage[]
   private parts?: MessagePartRows
   private snapshot?: AgentSessionTurnDiffModel
+  private readonly listeners = new Set<() => void>()
+  private readonly keyedListeners = new Map<string, Set<() => void>>()
+  private turnIds = PersistentSet<string>()
+  readonly getTurnIds = () => this.turnIds
+
+  readonly subscribeKey = (key: string, listener: () => void) => {
+    const listeners = this.keyedListeners.get(key) ?? new Set()
+    listeners.add(listener)
+    this.keyedListeners.set(key, listeners)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) this.keyedListeners.delete(key)
+    }
+  }
+  private readonly pending = new Set<ProjectedTurn>()
+  private hasOlder = false
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  readonly getSnapshot = () => this.snapshot
+  readonly getToolChanges = (id: string) => this.snapshot?.toolDiffById.get(id)?.changes
+
+  private resolveCounts(row: ProjectedTurn) {
+    const tasks = [...row.toolDiffById.values()].flatMap((entry) =>
+      entry.changes.flatMap((change) => (change.resolveStats ? [change.resolveStats()] : []))
+    )
+    if (!tasks.length) return
+    void Promise.all(tasks).then(() => {
+      turnCache.delete(row.parts)
+      if (this.rows.get(row.turnId) !== row || !this.messages || !this.parts) return
+      this.pending.add(row)
+      this.reconcile(this.messages, this.parts, this.hasOlder)
+    })
+  }
 
   constructor(
     private readonly workspacePath?: string | null,
@@ -330,34 +359,73 @@ export class SessionChangeIndex {
   ) {}
 
   reconcile(messages: readonly CherryUIMessage[], parts: MessagePartRows, hasOlder = false): AgentSessionTurnDiffModel {
+    this.hasOlder = hasOlder
     const previous = this.snapshot
     const dirty = new Set<string>()
-    const removed = new Set<string>()
+    const affectedTools = new Set<string>()
     const changed = new Set<string>()
+    const affectedTurns = new Set<string>()
+    let renumber = false
     const update = (id: string, next?: ProjectedTurn) => {
       const old = this.rows.get(id)
       if (old === next) return
+      if (old?.parts === next?.parts && !this.pending.size) return
+      const retained = new Set<string>()
+      if (old && next) {
+        for (const [path, steps] of next.fileTimeline) {
+          const prior = old.fileTimeline.get(path)
+          if (
+            prior?.length === steps.length &&
+            steps.every(
+              (step, i) =>
+                step.toolCallId === prior[i].toolCallId &&
+                step.edit === prior[i].edit &&
+                step.output === prior[i].output
+            )
+          )
+            retained.add(path)
+        }
+        if (retained.size) {
+          const files = new Map(old.summary.files.map((file) => [file.path, file]))
+          const reuse = (file: DiffFileSummary) => (retained.has(file.path) ? (files.get(file.path) ?? file) : file)
+          const tools = new Map(next.toolDiffById)
+          for (const [tool, entry] of tools) {
+            const before = old.toolDiffById.get(tool)
+            if (before?.changes === entry.changes && entry.files.every((file) => retained.has(file.path)))
+              tools.set(tool, before)
+          }
+          next = { ...next, toolDiffById: tools, summary: { ...next.summary, files: next.summary.files.map(reuse) } }
+        }
+      }
+      affectedTurns.add(id)
+      if (old?.summary.files.length && !next?.summary.files.length) renumber = true
       if (old) {
         for (const path of old.turnMap.keys()) {
+          if (retained.has(path)) continue
           dirty.add(path)
           const owners = this.owners.get(path)!
           owners.delete(id)
           if (!owners.size) this.owners.delete(path)
         }
-        for (const tool of old.toolDiffById.keys()) removed.add(tool)
+        for (const tool of old.toolDiffById.keys()) affectedTools.add(tool)
         this.rows.delete(id)
       }
       if (!next) return
       this.rows.set(id, next)
+      this.resolveCounts(next)
       changed.add(id)
       for (const path of next.turnMap.keys()) {
+        if (retained.has(path)) continue
         dirty.add(path)
         const owners = this.owners.get(path) ?? new Set<string>()
         owners.add(id)
         this.owners.set(path, owners)
       }
     }
-    if (
+    if (this.pending.size) {
+      for (const row of this.pending) update(row.turnId, readTurn(row.turnId, row.parts, this.workspacePath))
+      this.pending.clear()
+    } else if (
       messages === this.messages &&
       parts instanceof PartOverrides &&
       this.parts instanceof PartOverrides &&
@@ -382,6 +450,7 @@ export class SessionChangeIndex {
         const pos = this.order.get(id)
         if (pos === undefined) continue
         if (pos < last) {
+          renumber = true
           for (const path of this.owners.keys()) dirty.add(path)
           break
         }
@@ -391,30 +460,35 @@ export class SessionChangeIndex {
     }
     this.messages = messages
     this.parts = parts
-    if (previous && !dirty.size) {
-      const partial = hasOlder || this.partialPaths.size > 0
-      if (previous.partial !== partial) this.snapshot = { ...previous, partial }
-      return this.snapshot!
-    }
+    const partial = hasOlder || this.partialPaths.size > 0
+    if (previous && !dirty.size && previous.partial === partial) return previous
 
-    const toolDiffById = new Map(previous?.toolDiffById)
-    for (const id of removed) toolDiffById.delete(id)
-    for (const id of changed) for (const [tool, entry] of this.rows.get(id)!.toolDiffById) toolDiffById.set(tool, entry)
-    const turns: AgentTurnDiffSummary[] = []
-    const turnById = new Map<string, AgentTurnDiffSummary>()
-    for (const id of this.order.keys()) {
-      const { summary } = this.rows.get(id)!
-      if (!summary.files.length) continue
-      const turnNumber = turns.length + 1
+    let toolDiffById = previous?.toolDiffById ?? PersistentMap<string, AgentToolDiffEntry>()
+    for (const id of affectedTools) toolDiffById = toolDiffById.delete(id)
+    let turnById = previous?.turnById ?? OrderedMap<string, AgentTurnDiffSummary>()
+    const putTurn = (id: string, turnNumber: number) => {
+      const summary = this.rows.get(id)!.summary
       const old = previous?.turnById.get(id)
-      const turn =
+      const entry =
         !changed.has(id) && old?.turnNumber === turnNumber ? old : { ...summary, turnNumber, label: `#${turnNumber}` }
-      turns.push(turn)
-      turnById.set(id, turn)
+      if (entry !== old) affectedTurns.add(id)
+      turnById = turnById.set(id, entry)
     }
-
-    const fileTimeline = new Map(previous?.fileTimeline)
-    const sessionFileHunks = new Map(previous?.sessionFileHunks)
+    for (const id of changed) {
+      const row = this.rows.get(id)!
+      for (const [tool, entry] of row.toolDiffById) toolDiffById = toolDiffById.set(tool, entry)
+      if (!row.summary.files.length || renumber) continue
+      const old = turnById.get(id)
+      const last = turnById.last()
+      if (!old && last && this.order.get(last.turnId)! > this.order.get(id)!) renumber = true
+      else putTurn(id, old?.turnNumber ?? turnById.size + 1)
+    }
+    if (renumber) {
+      turnById = OrderedMap()
+      for (const id of this.order.keys()) if (this.rows.get(id)!.summary.files.length) putTurn(id, turnById.size + 1)
+    }
+    let fileTimeline = previous?.fileTimeline ?? PersistentMap<string, readonly AgentFileEditStep[]>()
+    let sessionFileHunks = previous?.sessionFileHunks ?? PersistentMap<string, DiffFileHunk[]>()
     let totalAdditions = previous?.totalAdditions ?? 0
     let totalDeletions = previous?.totalDeletions ?? 0
     for (const path of dirty) {
@@ -431,32 +505,49 @@ export class SessionChangeIndex {
         if (entry.partial) map.get(path)!.partial = true
         steps.push(...row.fileTimeline.get(path)!)
       }
-      if (steps.length) fileTimeline.set(path, steps)
-      else fileTimeline.delete(path)
+      if (steps.length) fileTimeline = fileTimeline.set(path, steps)
+      else fileTimeline = fileTimeline.delete(path)
       const result = finalizeFileMap(map)
       if (result.partial) this.partialPaths.add(path)
       else this.partialPaths.delete(path)
       if (result.files.length) {
-        this.files.set(path, result.files[0])
-        sessionFileHunks.set(path, result.fileHunks.get(path)!)
+        this.files = this.files.set(path, result.files[0])
+        sessionFileHunks = sessionFileHunks.set(path, result.fileHunks.get(path)!)
         totalAdditions += result.totalAdditions
         totalDeletions += result.totalDeletions
       } else {
-        this.files.delete(path)
-        sessionFileHunks.delete(path)
+        this.files = this.files.delete(path)
+        sessionFileHunks = sessionFileHunks.delete(path)
       }
     }
+    const files = this.files
+    let fileList: DiffFileSummary[] | undefined
+    let turnList: AgentTurnDiffSummary[] | undefined
     this.snapshot = {
       partial: hasOlder || this.partialPaths.size > 0,
-      sessionFiles: [...this.files.values()],
+      get sessionFiles() {
+        return (fileList ??= files.valueSeq().toArray())
+      },
       sessionFileHunks,
-      turns,
+      get turns() {
+        return (turnList ??= turnById.valueSeq().toArray())
+      },
       turnById,
       toolDiffById,
       fileTimeline,
       totalAdditions,
       totalDeletions
     }
+    for (const id of affectedTurns) {
+      this.turnIds = turnById.has(id) ? this.turnIds.add(id) : this.turnIds.delete(id)
+      for (const tool of this.rows.get(id)?.toolDiffById.keys() ?? []) affectedTools.add(tool)
+    }
+    for (const id of affectedTurns) for (const notify of this.keyedListeners.get(TURN_SCOPE_PREFIX + id) ?? []) notify()
+    for (const tool of affectedTools) {
+      if (previous?.toolDiffById.get(tool)?.changes === toolDiffById.get(tool)?.changes) continue
+      for (const notify of this.keyedListeners.get(TOOL_CALL_SCOPE_PREFIX + tool) ?? []) notify()
+    }
+    for (const notify of this.listeners) notify()
     return this.snapshot
   }
 }
@@ -591,7 +682,7 @@ function resolveScopeStepBounds(
  * backwards from the current workspace file. Returns `null` when any edit is ambiguous or diverges.
  */
 export function reconstructScopedFileContents(
-  model: AgentSessionTurnDiffModel,
+  model: Pick<AgentSessionTurnDiffModel, 'fileTimeline'>,
   scopeId: string,
   filePath: string,
   currentDiskContent: string
@@ -682,10 +773,11 @@ export function createBuiltInSessionDiffSource(
   model: AgentSessionTurnDiffModel,
   labels: BuiltInSessionDiffLabels,
   options?: BuiltInSessionDiffSourceOptions
-): AgentDiffSourceContribution {
+): AgentDiffSourceContribution & { contextVersion: (path: string) => object | undefined } {
   const readWorkspaceFile = options?.readWorkspaceFile
   return {
     id: 'host.session-turns',
+    contextVersion: (path) => model.fileTimeline.get(path),
     order: 100,
     ...(readWorkspaceFile
       ? {
@@ -699,7 +791,7 @@ export function createBuiltInSessionDiffSource(
             const diskContent = await readWorkspaceFile(file.path)
             if (diskContent === null || diskContent.includes('\0')) return null
             const contents = reconstructScopedFileContents(
-              { ...model, fileTimeline: new Map([[file.path, steps]]) },
+              { fileTimeline: PersistentMap<string, readonly AgentFileEditStep[]>([[file.path, steps]]) },
               scopeId,
               file.path,
               diskContent
@@ -709,7 +801,7 @@ export function createBuiltInSessionDiffSource(
         }
       : undefined),
     listScopes: () => {
-      if (model.sessionFiles.length === 0) return []
+      if (model.turnById.size === 0) return []
       const scopes: DiffScopeDescriptor[] = [
         {
           id: SESSION_ALL_SCOPE_ID,
@@ -734,7 +826,7 @@ export function createBuiltInSessionDiffSource(
       return scopes
     },
     listFiles: async (_ctx, scopeId) => {
-      if (scopeId === SESSION_ALL_SCOPE_ID) return [...model.sessionFiles]
+      if (scopeId === SESSION_ALL_SCOPE_ID) return model.sessionFiles
       if (scopeId.startsWith(TURN_SCOPE_PREFIX)) {
         const turnId = scopeId.slice(TURN_SCOPE_PREFIX.length)
         return [...(model.turnById.get(turnId)?.files ?? [])]

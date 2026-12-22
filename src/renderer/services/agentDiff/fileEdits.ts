@@ -1,76 +1,10 @@
 import { type CanonicalToolCall, type ToolContentBlock, ToolEditEntrySchema } from '@cherrystudio/agent-runtime/tools'
 import type { DiffFileChangeKind, DiffFileHunk } from '@cherrystudio/plugin-sdk/ui/agent'
+import { getEditLineStats } from '@renderer/utils/diffStats'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
-const MAX_LINE_COMPARISONS = 2_000_000
-
-function splitNormalizedLines(text: string): string[] {
-  if (!text) return []
-  const normalized = text.replace(/\r\n/g, '\n')
-  return normalized.endsWith('\n') ? normalized.slice(0, -1).split('\n') : normalized.split('\n')
-}
-
-function computeLcsLength(oldSlice: readonly string[], newSlice: readonly string[]): number | null {
-  const m = oldSlice.length
-  const n = newSlice.length
-  if (m === 0 || n === 0) return 0
-  // Myers frontier. Bound both the edit distance and comparisons on repetitive inputs.
-  const limit = Math.min(m + n, 2048)
-  if (Math.abs(m - n) > limit) return null
-  const offset = limit + 1
-  const frontier = new Int32Array(2 * limit + 3)
-  let remaining = MAX_LINE_COMPARISONS
-  for (let d = 0; d <= limit; d++) {
-    for (let k = -d; k <= d; k += 2) {
-      const i = offset + k
-      let x = k === -d || (k !== d && frontier[i - 1] < frontier[i + 1]) ? frontier[i + 1] : frontier[i - 1] + 1
-      let y = x - k
-      while (x < m && y < n) {
-        if (--remaining < 0) return null
-        if (oldSlice[x] !== newSlice[y]) break
-        x++
-        y++
-      }
-      frontier[i] = x
-      if (x >= m && y >= n) return (m + n - d) / 2
-    }
-  }
-  return null
-}
-
-function computeHunkLineStats(oldString: string, newString: string) {
-  if (oldString.length + newString.length > 512 * 1024) return null
-  if (oldString === newString) return { additions: 0, deletions: 0 }
-  const oldLines = splitNormalizedLines(oldString)
-  const newLines = splitNormalizedLines(newString)
-  if (oldLines.length === 0) return { additions: newLines.length, deletions: 0 }
-  if (newLines.length === 0) return { additions: 0, deletions: oldLines.length }
-
-  let prefix = 0
-  const minLen = Math.min(oldLines.length, newLines.length)
-  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {
-    prefix++
-  }
-
-  let suffix = 0
-  while (
-    suffix < oldLines.length - prefix &&
-    suffix < newLines.length - prefix &&
-    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
-  ) {
-    suffix++
-  }
-
-  const oldSlice = oldLines.slice(prefix, oldLines.length - suffix)
-  const newSlice = newLines.slice(prefix, newLines.length - suffix)
-  const lcs = computeLcsLength(oldSlice, newSlice)
-  if (lcs === null) return null
-  return {
-    additions: newSlice.length - lcs,
-    deletions: oldSlice.length - lcs
-  }
-}
+import { heavyEdits, statsLane } from './jobs'
 
 interface ExtractedEditPayload {
   filePath: string
@@ -78,19 +12,6 @@ interface ExtractedEditPayload {
   hunks: DiffFileHunk[]
   fullContent?: string
   partial?: boolean
-}
-
-function getEditLineStats(change: ExtractedEditPayload) {
-  if (!change.hunks.length || change.partial) return null
-  let additions = 0
-  let deletions = 0
-  for (const hunk of change.hunks) {
-    const delta = computeHunkLineStats(hunk.oldString ?? '', hunk.newString ?? '')
-    if (!delta) return null
-    additions += delta.additions
-    deletions += delta.deletions
-  }
-  return { additions, deletions }
 }
 
 function toDiffHunk(hunk: {
@@ -281,6 +202,7 @@ function extractEditPayloads(
 }
 
 type ProjectedEdit = ExtractedEditPayload & {
+  resolveStats?: () => Promise<void>
   stats: ReturnType<typeof getEditLineStats>
   inOutput: boolean
 }
@@ -298,11 +220,29 @@ export function projectFileEdits(
   const replaceAll = isPlainRecord(input) && input.replace_all === true
   if (cached && cached.name === name && cached.replaceAll === replaceAll) return cached.edits
   const recorded = canonical?.kind === 'edit' || canonical?.kind === 'multi_edit' ? canonical.editStats : undefined
-  const edits = extractEditPayloads(canonical, name, input).map((change) => ({
-    ...change,
-    stats: recorded ?? getEditLineStats(change),
-    inOutput: recorded?.inOutput === true
-  }))
+  const edits: ProjectedEdit[] = extractEditPayloads(canonical, name, input).map((change, index) => {
+    const deferred = !recorded && key && !change.partial && typeof Worker !== 'undefined' && heavyEdits(change.hunks)
+    const edit: ProjectedEdit = {
+      ...change,
+      stats: recorded ?? (deferred ? null : getEditLineStats(change)),
+      inOutput: recorded?.inOutput === true
+    }
+    if (deferred && key) {
+      let pending: Promise<void> | undefined
+      edit.resolveStats = () =>
+        (pending ??= statsLane
+          .run({ hunks: change.hunks })
+          .catch(() => null)
+          .then((stats) => {
+            const current = projections.get(key)
+            if (current?.edits[index] !== edit) return
+            const next = current.edits.slice()
+            next[index] = { ...edit, stats, resolveStats: undefined }
+            current.edits = next
+          }))
+    }
+    return edit
+  })
   if (key && edits.length) projections.set(key, { name, replaceAll, edits })
   return edits
 }

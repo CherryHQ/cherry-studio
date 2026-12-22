@@ -13,6 +13,7 @@ import {
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import en from '@renderer/i18n/locales/en-us.json'
+import { DiffFileCache } from '@renderer/services/agentDiff'
 import { attachPluginI18nBridge, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import DiffReviewPanel from '../DiffReviewPanel'
@@ -407,6 +408,46 @@ describe('DiffReviewPanel', () => {
     expect(items[0]).toHaveTextContent('Working tree')
     expect(items[1]).toHaveTextContent('All session changes')
     expect(items[2]).toHaveTextContent('Turn 1')
+  })
+
+  it('shares pending reads, bounds retained contents and rejects a stale version after replacement', async () => {
+    type Contents = { oldContents: string; newContents: string }
+    const cache = new DiffFileCache<Contents | null>(540)
+    const a = {},
+      b = {},
+      c = {}
+    const first = Promise.withResolvers<Contents>()
+    const read = vi.fn(() => first.promise)
+    const stale = cache.load('a', a, read)
+    expect(cache.load('a', a, read)).toBe(stale)
+    await Promise.resolve()
+    expect(read).toHaveBeenCalledTimes(1)
+    const value = { oldContents: 'ab', newContents: 'cd' }
+    await cache.load('a', b, async () => value)
+    first.resolve({ oldContents: 'ef', newContents: 'gh' })
+    await expect(stale).rejects.toThrow()
+    await cache.load('b', b, async () => value)
+    expect(cache.get('a', b)).toBe(value)
+    await cache.load('c', c, async () => value)
+    expect(cache.get('b', b)).toBeUndefined()
+    expect(cache.get('a', b)).toBe(value)
+    cache.clear()
+    expect(cache.get('a', b)).toBeUndefined()
+    await cache.load('a', a, async () => null)
+    expect(await cache.load('a', a, async () => value)).toBe(value)
+  })
+
+  it('reuses a recorded preview after A → B → A', async () => {
+    const registry = new UiPluginRegistry()
+    const source = makeTurnBuiltInSource()
+    const read = vi.spyOn(source, 'loadFileDiff')
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={source} registry={registry} />)
+    await screen.findByTestId('styled-diff-view')
+    fireEvent.click(screen.getByRole('button', { name: /deleted\.ts/ }))
+    await waitFor(() => expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-file', 'src/deleted.ts'))
+    fireEvent.click(screen.getByRole('button', { name: /a\.ts/ }))
+    await waitFor(() => expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-file', 'src/a.ts'))
+    expect(read).toHaveBeenCalledTimes(2)
   })
 
   it('delays the skeleton and keeps the current preview on refresh without reprobing unrelated sources', async () => {

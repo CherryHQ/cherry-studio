@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { projectFileEdits, getCanonicalDiffBlocks } from '@renderer/services/agentDiff'
+import { DiffLane, getCanonicalDiffBlocks } from '@renderer/services/agentDiff'
+import { getEditLineStats } from '@renderer/utils/diffStats'
 import { PartOverrides, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { withCherryCallMeta } from '@shared/data/types/uiParts'
@@ -53,7 +54,7 @@ function makeMessage(id: string, role: 'user' | 'assistant', parts: CherryMessag
 
 describe('agentTurnDiffModel helpers', () => {
   const computeHunkLineStats = (oldString: string, newString: string) =>
-    projectFileEdits({ kind: 'edit', filePath: 'test.ts', oldString, newString }, 'edit', {})[0].stats
+    getEditLineStats({ hunks: [{ oldString, newString }] })
 
   it('retracts replaced rows, merges older pages in order and drops abandoned branch contributions', () => {
     const edit = (toolCallId: string, path: string, text: string) =>
@@ -66,8 +67,18 @@ describe('agentTurnDiffModel helpers', () => {
     const base = {}
     const first = index.reconcile(messages, new PartOverrides(base, new Map()), true)
     expect(first.partial).toBe(true)
+    const unchanged = vi.fn()
+    const updated = vi.fn()
+    const offTool = index.subscribeKey('tool-call:2', unchanged)
+    const offTurn = index.subscribeKey('turn:c', updated)
+    const membership = index.getTurnIds()
     const live = new PartOverrides(base, new Map([['c', [edit('3', 'a.ts', 'changed')]]]))
     const next = index.reconcile(messages, live, true)
+    expect(index.getTurnIds()).toBe(membership)
+    expect(unchanged).not.toHaveBeenCalled()
+    expect(updated).toHaveBeenCalledTimes(1)
+    offTool()
+    offTurn()
     expect(next.fileTimeline.get('b.ts')).toBe(first.fileTimeline.get('b.ts'))
     expect(next.sessionFiles[0]).toBe(first.sessionFiles[0])
     expect(first.sessionFileHunks.get('a.ts')?.[0].newString).toBe('third')
@@ -82,6 +93,24 @@ describe('agentTurnDiffModel helpers', () => {
     expect(branch.fileTimeline.has('b.ts')).toBe(false)
     expect(branch.totalAdditions).toBe(1)
     expect(index.reconcile([], {}).sessionFiles).toEqual([])
+  })
+
+  it('retains preview and context versions for other files in the same turn', () => {
+    const edit = (path: string, text: string) =>
+      makeToolPart({
+        toolName: 'Edit',
+        toolCallId: path,
+        input: { file_path: path, old_string: 'old', new_string: text }
+      })
+    const a = edit('a', 'first')
+    const messages = [makeMessage('t', 'assistant', [a, edit('b', 'second')])]
+    const index = new SessionChangeIndex()
+    const before = index.reconcile(messages, {})
+    const after = index.reconcile(messages, { t: [a, edit('b', 'changed')] })
+    expect(after.turnById.get('t')!.files[0]).toBe(before.turnById.get('t')!.files[0])
+    expect(after.toolDiffById.get('a')).toBe(before.toolDiffById.get('a'))
+    expect(after.fileTimeline.get('a')).toBe(before.fileTimeline.get('a'))
+    expect(after.fileTimeline.get('b')).not.toBe(before.fileTimeline.get('b'))
   })
 
   it('replays a deletion from a known overwrite without reading a newer workspace', async () => {
@@ -108,6 +137,39 @@ describe('agentTurnDiffModel helpers', () => {
       newContents: 'before after'
     })
     expect(readWorkspaceFile).not.toHaveBeenCalled()
+  })
+
+  it('shares delayed counts between tool, turn and session and discards a replaced row', async () => {
+    const pending = Promise.withResolvers<{ additions: number; deletions: number }>()
+    const run = vi.spyOn(DiffLane.prototype, 'run').mockReturnValue(pending.promise)
+    const index = new SessionChangeIndex()
+    const listener = vi.fn()
+    const off = index.subscribe(listener)
+    const row = (id: string, text: string) =>
+      makeMessage(id, 'assistant', [
+        makeToolPart({
+          toolName: 'Edit',
+          toolCallId: id,
+          input: { file_path: id + '.ts', old_string: 'old', new_string: text }
+        })
+      ])
+    try {
+      const first = row('a', 'line\n'.repeat(5000))
+      const stale = row('b', 'line\n'.repeat(8000))
+      expect(index.reconcile([first, stale], {}).partial).toBe(true)
+      const replacement = row('b', 'replacement')
+      index.reconcile([first, replacement], {})
+      pending.resolve({ additions: 5000, deletions: 1 })
+      await vi.waitFor(() => expect(index.getSnapshot()?.partial).toBe(false))
+      expect(run).toHaveBeenCalledTimes(2)
+      expect(index.getToolChanges('a')?.[0].stats?.additions).toBe(5000)
+      expect(index.getSnapshot()?.turnById.get('a')?.totalAdditions).toBe(5000)
+      expect(index.getSnapshot()?.totalAdditions).toBe(5001)
+      expect(index.getToolChanges('b')?.[0].hunks[0].newString).toBe('replacement')
+    } finally {
+      off()
+      run.mockRestore()
+    }
   })
 
   it('counts a long nearly identical region with changes at both ends', () => {

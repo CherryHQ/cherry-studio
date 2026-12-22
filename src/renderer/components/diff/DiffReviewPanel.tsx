@@ -41,12 +41,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   ScrollArea,
-  Skeleton,
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { EmptyState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { DiffFileCache } from '@renderer/services/agentDiff'
 import {
   translatePluginNamespaceKey,
   uiPluginRegistry,
@@ -55,6 +55,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { DiffFileTree } from './DiffFileTree'
+import { DiffSkeleton } from './DiffSkeleton'
 import { type DiffLineComment, StyledDiffView } from './StyledDiffView'
 import { usePluginDiffSources } from './usePluginDiffSources'
 
@@ -81,33 +82,6 @@ const TOOL_CALL_SCOPE_PREFIX = 'tool-call:'
 const DIFF_SPLIT_TREE_MIN_WIDTH_PX = 540
 const DIFF_COMPACT_HEADER_WIDTH_PX = 460
 
-function DiffSkeleton({ split, path }: { split: boolean; path?: string | null }) {
-  const { t } = useTranslation()
-  const [visible, setVisible] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setVisible(true), 150)
-    return () => clearTimeout(timer)
-  }, [])
-  return (
-    <div role="status" className="flex w-full divide-x divide-border-subtle">
-      <span className="sr-only">
-        <span>{t('agent.diff.loading')}</span> {path}
-      </span>
-      {visible &&
-        (split ? ['left', 'right'] : ['unified']).map((side) => (
-          <div key={side} aria-hidden="true" className="min-w-0 flex-1 py-2" data-testid="diff-skeleton">
-            {['42%', '62%', '28%', '56%', '38%', '21%', '47%', '32%'].map((width) => (
-              <div key={width} className="flex h-6 items-center gap-5 px-3">
-                <Skeleton className="h-2.5 w-6 rounded-sm motion-reduce:animate-none" />
-                <Skeleton className="h-2.5 rounded-sm motion-reduce:animate-none" style={{ width }} />
-              </div>
-            ))}
-          </div>
-        ))}
-    </div>
-  )
-}
-
 function EmptyErrorFallback() {
   return null
 }
@@ -119,7 +93,7 @@ export interface DiffReviewTargetRequest {
 
 export interface DiffReviewPanelProps {
   scope: AgentSessionScope
-  builtInSource: AgentDiffSourceContribution
+  builtInSource: AgentDiffSourceContribution & { contextVersion?: (path: string) => object | undefined }
   targetRequest?: DiffReviewTargetRequest | null
   paneActions?: ReactNode
   onLineComment?: (filePath: string, comment: DiffLineComment) => void
@@ -218,7 +192,15 @@ function SessionDiffReviewPanel({
     })
   }, [pluginSources, builtInSource])
 
-  const recordedPreviews = useRef(new WeakMap<DiffFileSummary, DiffFileContent>())
+  const [previews] = useState(() => new DiffFileCache<DiffFileContent>())
+  const [contexts] = useState(() => new DiffFileCache<DiffFileFullContents | null>())
+  useEffect(
+    () => () => {
+      previews.clear()
+      contexts.clear()
+    },
+    [previews, contexts]
+  )
   const [refreshSeq, setRefreshSeq] = useState(0)
   const [scopeLoads] = useState(() => {
     // Requests live across updates to other sources, including while a slow plugin is pending.
@@ -300,9 +282,10 @@ function SessionDiffReviewPanel({
   const handleRefresh = useCallback(() => {
     for (const load of scopeLoads.values()) load.controller.abort()
     scopeLoads.clear()
-    recordedPreviews.current = new WeakMap()
+    previews.clear()
+    contexts.clear()
     setRefreshSeq((prev) => prev + 1)
-  }, [scopeLoads])
+  }, [scopeLoads, previews, contexts])
 
   const builtInSubscription = builtInSource.subscribe ? builtInSource : undefined
   // A new session projection must not tear down unrelated plugin subscriptions.
@@ -575,6 +558,11 @@ function SessionDiffReviewPanel({
 
   // Use the scope that supplied the file, never a new source with an old file descriptor.
   const fileOwner = loadedFiles?.owner
+  const contextVersion =
+    selectedFile && !fileOwner?.pluginId
+      ? (builtInSource.contextVersion?.(selectedFile.path) ?? selectedFile)
+      : undefined
+  const lastContext = useRef<object | undefined>(undefined)
   // Load diff content for the active file.
   useEffect(() => {
     if (!active || !fileOwner || !selectedFile) {
@@ -587,8 +575,16 @@ function SessionDiffReviewPanel({
     }
 
     const recorded = !fileOwner.pluginId && !forceFull
-    const cached = recorded && recordedPreviews.current.get(selectedFile)
-    if (cached && previewRef.current?.key === currentFileRequestKey && previewRef.current.content === cached) return
+    const cached = recorded && previews.get(currentFileRequestKey!, selectedFile)
+    const sameContext = lastContext.current === contextVersion
+    lastContext.current = contextVersion
+    if (
+      cached &&
+      sameContext &&
+      previewRef.current?.key === currentFileRequestKey &&
+      previewRef.current.content === cached
+    )
+      return
     if (cached) {
       setPreview({ key: currentFileRequestKey!, content: cached })
       setDiffLoading(false)
@@ -599,7 +595,6 @@ function SessionDiffReviewPanel({
     }
     const seq = ++diffSeqRef.current
     const controller = new AbortController()
-    const ctx = createSourceContext(fileOwner.pluginId, controller.signal)
 
     setDiffLoading(true)
     setResolvedFullContents(undefined)
@@ -607,13 +602,17 @@ function SessionDiffReviewPanel({
     setDiffError(null)
     void (async () => {
       try {
-        const content = await fileOwner.source.loadFileDiff(ctx, fileOwner.descriptor.id, selectedFile, {
-          full: forceFull
-        })
+        const read = (signal: AbortSignal) =>
+          fileOwner.source.loadFileDiff(
+            createSourceContext(fileOwner.pluginId, signal),
+            fileOwner.descriptor.id,
+            selectedFile,
+            { full: forceFull }
+          )
+        const content = await (recorded
+          ? previews.load(currentFileRequestKey!, selectedFile, read)
+          : read(controller.signal))
         if (controller.signal.aborted || seq !== diffSeqRef.current) return
-        if (recorded && content.format === 'hunks' && content.hunks.length) {
-          recordedPreviews.current = new WeakMap([[selectedFile, content]])
-        }
         setPreview({ key: currentFileRequestKey!, content })
         setDiffLoading(false)
       } catch (error) {
@@ -631,7 +630,7 @@ function SessionDiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, fileOwner, selectedFile, createSourceContext, forceFull, currentFileRequestKey])
+  }, [active, fileOwner, selectedFile, createSourceContext, forceFull, currentFileRequestKey, previews, contextVersion])
 
   // The recorded preview stays visible while optional workspace context is being reconstructed.
   useEffect(() => {
@@ -652,9 +651,12 @@ function SessionDiffReviewPanel({
       setResolvedFullContents(contents)
       if (!contents) setExpandUnchanged(false)
     }
-    void selectedScope.source
-      .loadFileContents(ctx, selectedScope.descriptor.id, selectedFile)
-      .then(finish, () => finish(null))
+    const load = selectedScope.source.loadFileContents
+    const read = (signal: AbortSignal) => load({ ...ctx, signal }, selectedScope.descriptor.id, selectedFile)
+    const request = contextVersion
+      ? contexts.load(currentFileRequestKey!, contextVersion, read)
+      : read(controller.signal)
+    void request.then(finish, () => finish(null))
     return () => controller.abort()
   }, [
     active,
@@ -664,6 +666,9 @@ function SessionDiffReviewPanel({
     selectedScope,
     selectedFile,
     resolvedFullContents,
+    contexts,
+    contextVersion,
+    currentFileRequestKey,
     createSourceContext
   ])
 
@@ -911,6 +916,7 @@ function SessionDiffReviewPanel({
             </div>
           ) : diffContent.format === 'patch' ? (
             <StyledDiffView
+              contentVersion={fileOwner?.pluginId ? undefined : diffContent}
               source={{
                 kind: 'patch',
                 filePath: diffContent.path,
@@ -931,6 +937,7 @@ function SessionDiffReviewPanel({
             <div className="py-6 text-center text-xs text-muted-foreground">{t('agent.diff.no_net_changes')}</div>
           ) : resolvedFullContents && expandUnchanged ? (
             <StyledDiffView
+              contentVersion={fileOwner?.pluginId ? undefined : resolvedFullContents}
               source={{
                 kind: 'contents',
                 filePath: diffContent.path,
@@ -947,6 +954,7 @@ function SessionDiffReviewPanel({
             />
           ) : (
             <StyledDiffView
+              contentVersion={fileOwner?.pluginId ? undefined : diffContent}
               source={{
                 kind: 'hunks',
                 filePath: diffContent.path,
