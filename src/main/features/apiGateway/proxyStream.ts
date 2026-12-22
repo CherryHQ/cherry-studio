@@ -10,13 +10,30 @@ import { StreamAdapterFactory } from './adapters'
 import { buildStreamErrorFrame, internalGatewayError } from './errors'
 import type { MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
-import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
+import {
+  emptyUpstreamResponseError,
+  isEmptyNormalFinishChunk,
+  isStartupCommitChunk,
+  readRawFinishReason,
+  requiresSemanticFrames,
+  streamInterruptedError
+} from './streamLifecycle'
 
 export type { MessageConfig } from './gatewayRequest'
 
 const logger = loggerService.withContext('ProxyStreamService')
 
 type StartupState = 'pending' | 'committed' | 'abandoned' | 'failed'
+
+function isEmptyAnthropicMessage(body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false
+  const msg = body as { content?: unknown; stop_reason?: unknown }
+  return (
+    Array.isArray(msg.content) &&
+    msg.content.length === 0 &&
+    (msg.stop_reason === null || msg.stop_reason === undefined || msg.stop_reason === 'end_turn')
+  )
+}
 
 export async function processMessage(config: MessageConfig, release?: () => void): Promise<Response> {
   let released = false
@@ -51,6 +68,8 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
     logger.info('Appended assistant-tail continuation for internal agent request', { ...logContext, streamId })
   }
   const aiStreamManager = application.get('AiStreamManager')
+  // Internal Claude Code / Anthropic Agent traffic must not receive fabricated HTTP 200 empty `end_turn` replies.
+  const rejectEmptyAnthropicResponse = internal && outputFormat === 'anthropic'
 
   if (isStreaming) {
     // Do not commit the HTTP response until the provider has produced a meaningful
@@ -120,10 +139,26 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
         }
 
         let callbackError: SerializedError | undefined
+        let observedRawFinishReason: string | undefined
         const sseListener = new SseListener(write, safeClose, () => !closed, {
           id: `gateway:${streamId}`,
           // Keep commit-before-transform for existing startup chunks such as finish(error).
           formatChunk: (chunk) => {
+            const rawFinishReason = readRawFinishReason(chunk)
+            if (rawFinishReason) observedRawFinishReason = rawFinishReason
+            if (
+              rejectEmptyAnthropicResponse &&
+              startupState === 'pending' &&
+              isEmptyNormalFinishChunk(chunk, observedRawFinishReason)
+            ) {
+              logger.warn('Gateway upstream finished with empty output before stream commitment', {
+                ...logContext,
+                streamId,
+                finishReason: chunk.type === 'finish' ? chunk.finishReason : undefined,
+                rawFinishReason: observedRawFinishReason
+              })
+              throw emptyUpstreamResponseError()
+            }
             if (startupState === 'pending' && requiresSemanticFrames(chunk)) {
               const { opening, events } = adapter.transformChunkWithOpening(chunk)
               if (events.length > 0) commit()
@@ -170,6 +205,20 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
           },
           onDone: (result) => {
             if (closed) return
+            if (rejectEmptyAnthropicResponse && startupState === 'pending') {
+              const emptyError = emptyUpstreamResponseError()
+              logger.warn('Gateway upstream completed with no output before stream commitment', {
+                ...logContext,
+                streamId
+              })
+              fail(emptyError)
+              try {
+                onError?.(emptyError)
+              } finally {
+                safeClose()
+              }
+              return
+            }
             commit()
             sseListener.onDone(result)
             logger.info('Message completed', { ...logContext, streaming: true })
@@ -321,12 +370,21 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
     // Flush the adapter's finalize step, then emit the accumulated response.
     adapter.finalizeEvents()
 
+    const responseBody = adapter.buildNonStreamingResponse()
+    if (!aborted && rejectEmptyAnthropicResponse && isEmptyAnthropicMessage(responseBody)) {
+      logger.warn('Gateway non-streaming upstream returned an empty Anthropic message', {
+        ...logContext,
+        streamId
+      })
+      throw emptyUpstreamResponseError()
+    }
+
     if (!aborted) {
       logger.info('Message completed', { ...logContext, streaming: false })
       onComplete?.()
     }
 
-    return new Response(JSON.stringify(adapter.buildNonStreamingResponse()), {
+    return new Response(JSON.stringify(responseBody), {
       headers: { 'Content-Type': 'application/json' }
     })
   } catch (error) {

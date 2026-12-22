@@ -1999,3 +1999,127 @@ describe('processMessage (release and terminal callback invariants)', () => {
     expect(release).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('processMessage (internal Anthropic empty-response guard)', () => {
+  beforeEach(() => {
+    mockIsInternalAgentRequest.mockReturnValue(true)
+    vi.mocked(StreamAdapterFactory.createAdapter).mockImplementation(
+      RealStreamAdapterFactory.createAdapter.bind(RealStreamAdapterFactory)
+    )
+    vi.mocked(StreamAdapterFactory.getFormatter).mockImplementation(
+      RealStreamAdapterFactory.getFormatter.bind(RealStreamAdapterFactory)
+    )
+  })
+
+  it.each(['done-only', 'empty-finish-stop', 'empty-finish-other'] as const)(
+    'rejects streaming internal Anthropic request with 502 on %s instead of fabricating HTTP 200 end_turn',
+    async (mode) => {
+      const onError = vi.fn()
+      const onComplete = vi.fn()
+      const release = vi.fn()
+      const pending = processMessage(
+        {
+          params: { model: 'openai:gpt-4', stream: true, messages: [] },
+          inputFormat: 'anthropic',
+          outputFormat: 'anthropic',
+          requestHeaders: new Headers({ 'x-api-key': 'internal-agent-key' }),
+          onError,
+          onComplete
+        },
+        release
+      )
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      listener.onChunk({ type: 'start' } as any)
+      if (mode === 'empty-finish-stop') listener.onChunk({ type: 'finish', finishReason: 'stop' } as any)
+      else if (mode === 'empty-finish-other') listener.onChunk({ type: 'finish', finishReason: 'other' } as any)
+      else await listener.onDone({} as any)
+
+      const err = await pending.catch((error: unknown) => error)
+      expect(err).toMatchObject({ status: 502, statusCode: 502 })
+      const mapped = gatewayErrorHandler({
+        request: new Request('http://fixture/v1/messages'),
+        code: 'UNKNOWN',
+        error: err,
+        status
+      } as Parameters<typeof gatewayErrorHandler>[0])
+      expect(mapped.code).toBe(502)
+      expect(mapped.response).toMatchObject({ type: 'error', error: { type: 'api_error' } })
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onComplete).not.toHaveBeenCalled()
+      expect(release).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each([
+    { rawFinishReason: 'pause_turn', finishReason: 'other' as const, expectedStopReason: 'pause_turn' },
+    { rawFinishReason: 'compaction', finishReason: 'other' as const, expectedStopReason: 'compaction' },
+    { rawFinishReason: undefined, finishReason: 'content-filter' as const, expectedStopReason: 'refusal' }
+  ])(
+    'allows explicit non-normal Anthropic finish reason ($expectedStopReason) without rejecting as empty',
+    async ({ rawFinishReason, finishReason, expectedStopReason }) => {
+      const pending = processMessage({
+        params: { model: 'openai:gpt-4', stream: true, messages: [] },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers({ 'x-api-key': 'internal-agent-key' })
+      })
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      if (rawFinishReason) {
+        listener.onChunk({ type: 'message-metadata', messageMetadata: { rawFinishReason } } as any)
+      }
+      listener.onChunk({ type: 'finish', finishReason } as any)
+      await listener.onDone({} as any)
+
+      const response = await pending
+      expect(response.status).toBe(200)
+      const body = await readAll(response.body)
+      expect(body).toContain(`"stop_reason":"${expectedStopReason}"`)
+      expect(body).toContain('event: message_stop')
+    }
+  )
+
+  it('rejects an empty non-streaming internal Anthropic response with 502 while allowing content', async () => {
+    const onError = vi.fn()
+    const onComplete = vi.fn()
+    const release = vi.fn()
+    const emptyPending = processMessage(
+      {
+        params: { model: 'openai:gpt-4', stream: false, messages: [] },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers({ 'x-api-key': 'internal-agent-key' }),
+        onError,
+        onComplete
+      },
+      release
+    )
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    captured.listener!.onChunk({ type: 'finish', finishReason: 'stop' } as any)
+    await captured.listener!.onDone({} as any)
+
+    await expect(emptyPending).rejects.toMatchObject({ status: 502, statusCode: 502 })
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onComplete).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledTimes(1)
+
+    captured.listener = undefined
+    const validPending = processMessage({
+      params: { model: 'openai:gpt-4', stream: false, messages: [] },
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers({ 'x-api-key': 'internal-agent-key' })
+    })
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    captured.listener!.onChunk({ type: 'text-delta', id: 't1', delta: 'ok' } as any)
+    captured.listener!.onChunk({ type: 'finish', finishReason: 'stop' } as any)
+    await captured.listener!.onDone({} as any)
+
+    const res = await validPending
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] })
+  })
+})

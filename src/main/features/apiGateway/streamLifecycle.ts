@@ -27,6 +27,55 @@ export function requiresSemanticFrames(chunk: UIMessageChunk): boolean {
   )
 }
 
+const PRESERVED_ANTHROPIC_FINISH_REASONS: ReadonlySet<string> = new Set([
+  'max_tokens',
+  'stop_sequence',
+  'tool_use',
+  'pause_turn',
+  'refusal',
+  'model_context_window_exceeded',
+  'compaction'
+])
+
+export function readRawFinishReason(chunk: UIMessageChunk): string | undefined {
+  if (
+    'messageMetadata' in chunk &&
+    chunk.messageMetadata &&
+    typeof chunk.messageMetadata === 'object' &&
+    'rawFinishReason' in chunk.messageMetadata &&
+    typeof chunk.messageMetadata.rawFinishReason === 'string'
+  ) {
+    return chunk.messageMetadata.rawFinishReason
+  }
+  return undefined
+}
+
+export function isEmptyNormalFinishChunk(chunk: UIMessageChunk, observedRawFinishReason?: string): boolean {
+  if (chunk.type !== 'finish') return false
+  if (
+    chunk.finishReason === 'error' ||
+    chunk.finishReason === 'length' ||
+    chunk.finishReason === 'tool-calls' ||
+    chunk.finishReason === 'content-filter'
+  ) {
+    return false
+  }
+  const rawFinishReason = readRawFinishReason(chunk) ?? observedRawFinishReason
+  return !rawFinishReason || !PRESERVED_ANTHROPIC_FINISH_REASONS.has(rawFinishReason)
+}
+
+export function emptyUpstreamResponseError(): Error & { status: number; statusCode: number } {
+  const error = new Error('Upstream returned an empty response') as Error & {
+    status: number
+    statusCode: number
+    cause?: string
+  }
+  error.status = 502
+  error.statusCode = 502
+  error.cause = 'UPSTREAM_EMPTY_RESPONSE'
+  return error
+}
+
 export function streamInterruptedError(): Error & { status: number } {
   const error = new Error('Upstream idle timeout exceeded') as Error & {
     status: number

@@ -57,6 +57,13 @@ const NULL_CACHE_CREATION = null
 const NULL_INFERENCE_GEO = null
 const NULL_SERVICE_TIER = null
 const NULL_CONTAINER = null
+const NATIVE_ANTHROPIC_STOP_REASONS: ReadonlySet<string> = new Set([
+  'pause_turn',
+  'compaction',
+  'model_context_window_exceeded',
+  'refusal',
+  'stop_sequence'
+])
 
 /**
  * Adapter that converts AI SDK fullStream events to Anthropic SSE events
@@ -72,6 +79,7 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
   private readonly captureReplay?: StreamAdapterOptions['captureReplay']
   /** Split cache writes from the cache-inclusive input total for Anthropic usage. */
   private cacheWriteTokens?: number
+  private rawFinishReason?: string
   private stopSequence: string | null = null
 
   constructor(options: StreamAdapterOptions) {
@@ -243,6 +251,9 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
   /** Track cumulative usage from the `message-metadata` projection. */
   private applyUsageMetadata(metadata: GatewayUsageMetadata | undefined): void {
     if (!metadata) return
+    if (typeof metadata.rawFinishReason === 'string' && NATIVE_ANTHROPIC_STOP_REASONS.has(metadata.rawFinishReason)) {
+      this.rawFinishReason = metadata.rawFinishReason
+    }
     const stopSequence = metadata.providerMetadata?.anthropic?.stopSequence
     if (metadata.rawFinishReason === 'stop_sequence' && typeof stopSequence === 'string') {
       this.stopSequence = stopSequence
@@ -505,13 +516,14 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
     // `finish` may also carry the final usage projection.
     this.applyUsageMetadata(chunk.messageMetadata as GatewayUsageMetadata | undefined)
 
-    if (chunk.finishReason === 'stop' && this.stopSequence !== null) {
+    if (chunk.finishReason === 'stop' && (this.stopSequence !== null || this.rawFinishReason === 'stop_sequence')) {
       this.state.stopReason = 'stop_sequence'
       return
     }
     switch (chunk.finishReason) {
       case 'length':
-        this.state.stopReason = 'max_tokens'
+        this.state.stopReason =
+          this.rawFinishReason === 'model_context_window_exceeded' ? 'model_context_window_exceeded' : 'max_tokens'
         break
       case 'tool-calls':
         this.state.stopReason = 'tool_use'
@@ -522,7 +534,13 @@ export class AiSdkToAnthropicSse extends BaseStreamAdapter<RawMessageStreamEvent
       case 'stop':
       case 'other':
       default:
-        this.state.stopReason = this.state.stopReason === 'tool_use' ? 'tool_use' : 'end_turn'
+        if (this.rawFinishReason && this.rawFinishReason !== 'stop_sequence') {
+          this.state.stopReason = this.rawFinishReason
+        } else if (this.rawFinishReason === 'stop_sequence' && chunk.finishReason !== 'stop') {
+          this.state.stopReason = 'stop_sequence'
+        } else {
+          this.state.stopReason = this.state.stopReason === 'tool_use' ? 'tool_use' : 'end_turn'
+        }
     }
   }
 

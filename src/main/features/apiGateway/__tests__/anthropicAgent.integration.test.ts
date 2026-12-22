@@ -689,16 +689,29 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
         []
       mocks.transport.mockImplementation(async (_url, init) => {
         sent.push(JSON.parse(String(init?.body)))
+        const message = {
+          type: 'message',
+          id: 'msg_fixture',
+          role: 'assistant',
+          status: 'completed',
+          content: [{ type: 'output_text', text: 'ok', annotations: [] }]
+        }
         const response = {
           id: 'resp_fixture',
           object: 'response',
           created_at: 1,
           model,
           status: 'completed',
-          output: [],
-          usage: { input_tokens: 10, output_tokens: 0 }
+          output: [message],
+          usage: { input_tokens: 10, output_tokens: 1 }
         }
-        return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, {
+        const events = [
+          { type: 'response.output_item.added', output_index: 0, item: { ...message, content: [] } },
+          { type: 'response.output_text.delta', item_id: message.id, output_index: 0, content_index: 0, delta: 'ok' },
+          { type: 'response.output_item.done', output_index: 0, item: message },
+          { type: 'response.completed', response }
+        ]
+        return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
           headers: { 'content-type': 'text/event-stream' }
         })
       })
@@ -781,16 +794,29 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
             { status: 400 }
           )
         }
+        const reply = {
+          type: 'message',
+          id: 'msg_retry',
+          role: 'assistant',
+          status: 'completed',
+          content: [{ type: 'output_text', text: 'ok', annotations: [] }]
+        }
         const response = {
           id: 'resp_retry',
           object: 'response',
           created_at: 1,
           model,
           status: 'completed',
-          output: [],
-          usage: { input_tokens: 10, output_tokens: 0 }
+          output: [reply],
+          usage: { input_tokens: 10, output_tokens: 1 }
         }
-        return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, {
+        const events = [
+          { type: 'response.output_item.added', output_index: 0, item: { ...reply, content: [] } },
+          { type: 'response.output_text.delta', item_id: reply.id, output_index: 0, content_index: 0, delta: 'ok' },
+          { type: 'response.output_item.done', output_index: 0, item: reply },
+          { type: 'response.completed', response }
+        ]
+        return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
           headers: { 'content-type': 'text/event-stream' }
         })
       })

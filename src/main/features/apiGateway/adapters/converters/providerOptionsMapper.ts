@@ -112,20 +112,28 @@ function canPassThroughAnthropicReasoning(
   return matchesThinkingType('off') || matchesThinkingType('auto') || matchesThinkingType('effort')
 }
 
+const ANTHROPIC_THINKING_DISPLAYS = new Set(['omitted', 'summarized', 'updates'])
+
+function readAnthropicThinkingDisplay(config: AnthropicThinkingConfig): string | undefined {
+  if (!('display' in config) || typeof config.display !== 'string') return undefined
+  return ANTHROPIC_THINKING_DISPLAYS.has(config.display) ? config.display : undefined
+}
+
 /** Keep Anthropic-native thinking envelopes byte-for-byte equivalent; effort arrives pre-projected. */
 function passThroughAnthropicReasoning(
   config: AnthropicThinkingConfig | undefined,
   effort: GatewayReasoningEffort | null | undefined
 ): ProviderOptions | undefined {
   if (!config && effort == null) return undefined
+  const display = config ? readAnthropicThinkingDisplay(config) : undefined
   return {
     anthropic: {
       ...(config
         ? {
             thinking:
               config.type === 'enabled'
-                ? { type: 'enabled', budgetTokens: config.budget_tokens }
-                : { type: config.type }
+                ? { type: 'enabled', budgetTokens: config.budget_tokens, ...(display ? { display } : {}) }
+                : { type: config.type, ...(display ? { display } : {}) }
           }
         : {}),
       ...(effort != null ? { effort } : {})

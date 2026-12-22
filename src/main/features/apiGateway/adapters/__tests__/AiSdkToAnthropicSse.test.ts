@@ -951,6 +951,34 @@ it('completes an other finish reason successfully', async () => {
   expect(events).not.toContainEqual(expect.objectContaining({ type: 'error' }))
 })
 
+it.each([
+  { rawFinishReason: 'pause_turn', finishReason: 'other' as const },
+  { rawFinishReason: 'compaction', finishReason: 'other' as const },
+  { rawFinishReason: 'model_context_window_exceeded', finishReason: 'length' as const },
+  { rawFinishReason: 'refusal', finishReason: 'other' as const }
+])(
+  'preserves native Anthropic rawFinishReason $rawFinishReason in SSE and JSON',
+  async ({ rawFinishReason, finishReason }) => {
+    const adapter = new AiSdkToAnthropicSse({ model: 'test:model' })
+    const events = await collectEvents(
+      adapter.transform(
+        createMockStream([
+          createTextDelta('partial'),
+          { type: 'message-metadata', messageMetadata: { rawFinishReason } },
+          { type: 'finish', finishReason }
+        ])
+      )
+    )
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'message_delta',
+        delta: expect.objectContaining({ stop_reason: rawFinishReason })
+      })
+    )
+    expect(adapter.buildNonStreamingResponse().stop_reason).toBe(rawFinishReason)
+  }
+)
+
 describe('terminal failure reasons', () => {
   it.each(['error'] as const)('rejects %s while reading after a tool call', async (reason) => {
     const adapter = new AiSdkToAnthropicSse({ model: 'test:model' })

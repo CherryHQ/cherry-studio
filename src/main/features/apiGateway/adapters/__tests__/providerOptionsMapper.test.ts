@@ -135,6 +135,35 @@ describe('same-dialect lossless pass-through', () => {
     })
   })
 
+  it('preserves Anthropic thinking.display in same-dialect pass-through', () => {
+    const target = provider('anthropic', ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const adaptiveWire = REASONING_FORMAT_PROFILES['anthropic'].wire
+
+    mocks.resolveReasoningProfile.mockReturnValueOnce({ format: 'anthropic', wire: adaptiveWire })
+    expect(
+      mapAnthropicThinkingToProviderOptions(target, anthropicBudgetModel, {
+        type: 'adaptive',
+        display: 'summarized'
+      })
+    ).toEqual({ anthropic: { thinking: { type: 'adaptive', display: 'summarized' } } })
+
+    mocks.resolveReasoningProfile.mockReturnValueOnce({ format: 'anthropic', wire: adaptiveWire })
+    expect(
+      mapAnthropicThinkingToProviderOptions(target, anthropicBudgetModel, {
+        type: 'adaptive',
+        display: 'updates'
+      } as unknown as Parameters<typeof mapAnthropicThinkingToProviderOptions>[2])
+    ).toEqual({ anthropic: { thinking: { type: 'adaptive', display: 'updates' } } })
+
+    expect(
+      mapAnthropicThinkingToProviderOptions(target, anthropicBudgetModel, {
+        type: 'enabled',
+        budget_tokens: 4096,
+        display: 'omitted'
+      })
+    ).toEqual({ anthropic: { thinking: { type: 'enabled', budgetTokens: 4096, display: 'omitted' } } })
+  })
+
   it('omits a native effort when the resolved wire carries no effort field (#20287)', () => {
     const target = provider('anthropic', ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
 
