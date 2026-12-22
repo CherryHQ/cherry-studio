@@ -825,9 +825,7 @@ export function Topics({
             toast.error(message)
           }
         } else if (summaryError) {
-          const title = t('message.error.fetchTopicName')
-          if (typeof summaryError === 'string') toast.error(`${title}: ${summaryError}`)
-          else toast.errorFromException(summaryError, { title })
+          toast.error(`${t('message.error.fetchTopicName')}: ${summaryError}`)
         }
       } finally {
         if (didPersistRename) {
