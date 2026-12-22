@@ -207,15 +207,6 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
   })
 
-  it('keeps phone remote as its own settings destination without developer mode', () => {
-    MockUsePreferenceUtils.setPreferenceValue('app.developer_mode.enabled', false)
-    render(<SettingsPage />)
-
-    fireEvent.click(screen.getByRole('button', { name: '手机遥控电脑' }))
-
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/device-connections' })
-  })
-
   it('exposes Voice as a searchable personal settings destination', () => {
     render(<SettingsPage />)
 
@@ -230,6 +221,7 @@ describe('SettingsPage', () => {
     expect(screen.queryByText('扩展', { exact: true })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '手机遥控电脑' })).not.toBeInTheDocument()
 
     const builtinToolsItem = screen.getByRole('button', { name: '工具' })
     fireEvent.click(builtinToolsItem)

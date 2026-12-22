@@ -33,9 +33,11 @@ Status: implemented
 
 - 面板只在用户开始扫码或点击“刷新二维码”时创建邀请。隐藏面板会结束其扫码，因此再次显示时回到空闲状态，不会创建邀请。
 - `RemoteAccessService.createInvitation()` 广播带有新邀请 id 的 `api_gateway.remote.invitation_created`。每个可见面板刷新其待确认认领；显示其他邀请的面板丢弃其二维码，显示 `deviceConnections.pairing.replaced`（“二维码已在其他标签页或窗口中重新生成”）和“刷新二维码”按钮。
-- 设置菜单项仍位于显示为“效率”（Efficiency，键 `settings.menuGroups.automation`）的分组，路由为 `/settings/device-connections`，使用 `MonitorSmartphone` 图标和新名称。
+- 设置菜单项仍位于显示为“效率”（Efficiency，键 `settings.menuGroups.automation`）的分组，路由为 `/settings/device-connections`，使用 `MonitorSmartphone` 图标和新名称。已被取代：设置菜单项已移除，该路由重定向到 `/app/phone-remote` —— 见[手机遥控电脑仅保留启动台入口](2026-12-21-phone-remote-launchpad-only.md)。
 
 ### 默认固定与升级
+
+已被取代：新安装不再默认固定手机遥控电脑，下面的升级填充器由一次性移除替代 —— 见[手机遥控电脑仅保留启动台入口](2026-12-21-phone-remote-launchpad-only.md)。
 
 - 新安装：`phone_remote` 是默认 `ui.sidebar_shortcut` 的最后一项，定义在 data-classify 源定义中并由 `pnpm data:generate` 生成。
 - 现有用户：run-on-change 填充器 `phone-remote-shortcut`（`PhoneRemoteShortcutSeeder`，手动版本 `1`）注册在 `ScheduledTasksShortcutSeeder` 之后，只向已存储的 `ui.sidebar_shortcut` 末尾追加一次该快捷方式。它不改动其他项及其顺序；已存在 `core.app` 的 `phone_remote` 快捷方式或偏好行尚不存在时（随后由默认值生效）不做任何事；填充日志阻止其再次运行，因此用户取消固定后不会被重新加入。

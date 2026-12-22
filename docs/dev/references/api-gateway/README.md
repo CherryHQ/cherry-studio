@@ -110,7 +110,7 @@ to enable it. It is disabled by default.
 | Another local app uses Cherry Studio's models | Start it and copy the client’s gateway URL. Model requests on loopback do not require a key. The gateway translates supported API protocols for the configured provider. |
 | An Agent uses a Cherry-managed model | Pi and Pi Durable call the gateway in process without a listener. Claude Code uses the internal loopback listener, started on demand independently of the public gateway setting. |
 | PDF translation | Cherry Studio starts the gateway temporarily for the translation task and releases it afterward. You do not need to enable it manually. |
-| A paired device connects to Cherry Studio | For LAN or VPN, choose **Custom → LAN / VPN connection → Allow network access** in **Phone Remote** (sidebar, Launchpad, or **Settings → Phone Remote**), then continue to the scan step and approve pairing. Allowing network access starts the gateway if needed. See [LAN exposure](#lan-exposure) for the access boundary. |
+| A paired device connects to Cherry Studio | For LAN or VPN, choose **Custom → LAN / VPN connection → Allow network access** in **Phone Remote** (opened from the Launchpad), then continue to the scan step and approve pairing. Allowing network access starts the gateway if needed. See [LAN exposure](#lan-exposure) for the access boundary. |
 
 ### Start the gateway for a client
 
@@ -201,7 +201,7 @@ src/renderer/hooks/useApiGateway.ts       ← renderer state (config + running +
 src/renderer/pages/settings/ToolSettings/ApiGatewaySettings/   ← API client settings UI
 src/renderer/components/DeviceConnectionsPanel/                ← Phone Remote panel: remote pairing approval and paired-device access UI
 src/renderer/pages/phoneRemote/                                ← Phone Remote app page (`/app/phone-remote`)
-src/renderer/routes/settings/device-connections.tsx             ← Settings entry for the same panel
+src/renderer/routes/settings/device-connections.tsx             ← legacy Settings link, redirects to `/app/phone-remote`
 ```
 
 ## HTTP surface
@@ -608,8 +608,9 @@ protocol URLs based on the listening port, model IDs from the gateway catalog, a
 advanced port and credential controls.
 
 `DeviceConnectionsPanel` owns device pairing and access revocation. The Phone Remote
-app (`/app/phone-remote`) and Settings (`/settings/device-connections`) render the same
-panel and share the `settings.device_connections.step` onboarding step. When
+app (`/app/phone-remote`) renders it, and the legacy `/settings/device-connections`
+link redirects there. Every panel instance, including detached windows, shares the
+`settings.device_connections.step` onboarding step. When
 the gateway is stopped, it links to Unified Gateway settings.
 The pairing section uses the same gateway-required guidance. If LAN intent is
 enabled but its listener is down, the page offers Retry alongside Disable LAN
