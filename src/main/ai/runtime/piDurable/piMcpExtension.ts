@@ -46,14 +46,23 @@ export function isPiToolDisabled(
   const functionCallName = buildFunctionCallToolName(tool.serverName, tool.name)
   const serverToolName = `mcp__${serverId}__${tool.name}`
   const serverNamedTool = `mcp__${tool.serverName}__${tool.name}`
+  // Stored exclusions may carry the pre-readable-name runtime form, built from the server id
+  // with Pi sanitization (UUID hyphens become underscores); keep matching it after the rename.
+  const legacyRuntimeName = buildPiMcpToolName(serverId, tool.name, false, serverId)
+  const readableRuntimeName = buildPiMcpToolName(tool.serverName, tool.name, false, serverId)
   const strippedLegacy = new Set<string>()
   for (const entry of disabledTools) {
     if (entry.startsWith(LEGACY_DSH_TOOL_PREFIX)) strippedLegacy.add(entry.slice(LEGACY_DSH_TOOL_PREFIX.length))
   }
   return (
     disabledTools.has(functionCallName) ||
+    disabledTools.has(legacyRuntimeName) ||
+    disabledTools.has(readableRuntimeName) ||
     isAgentMcpToolDisabled(serverToolName, disabledTools, serverId) ||
-    (strippedLegacy.size > 0 && isAgentMcpToolDisabled(serverToolName, strippedLegacy, serverId)) ||
+    (strippedLegacy.size > 0 &&
+      (isAgentMcpToolDisabled(serverToolName, strippedLegacy, serverId) ||
+        strippedLegacy.has(legacyRuntimeName) ||
+        strippedLegacy.has(readableRuntimeName))) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${functionCallName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverToolName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`)
