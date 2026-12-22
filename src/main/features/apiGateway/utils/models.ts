@@ -2,11 +2,12 @@ import { application } from '@application'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
+import { getClaudeCodeGatewayApiModelId, normalizeClaudeCodeModelId } from '@main/ai/utils/claudeCodeGatewayAlias'
 import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
 import { isManagedCherryAiDefaultModel, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { formatGatewayModelId, getClaudeCodeGatewayApiModelId } from '@shared/utils/apiGateway'
+import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { isGatewayRoutableModel, isPublicGatewayRoutableModel, stripClaudeContextMarker } from '@shared/utils/model'
 import { isAgentOnlyProvider, isExternalCliProvider, isLoginBasedProvider } from '@shared/utils/provider'
 
@@ -38,6 +39,7 @@ export interface ModelsFilter {
 export interface ResolvedGatewayModelAddress {
   providerId: string
   apiModelId: string
+  responseApiModelId?: string
   uniqueModelId: UniqueModelId
   provider: Provider
   model: Model
@@ -176,22 +178,33 @@ export async function resolveGatewayModelAddress(
     (normalizedApiModelId && normalizedApiModelId !== apiModelId
       ? candidates.find(({ id }) => id === normalizedApiModelId)
       : undefined)
-  const aliases =
-    internal && !exactMatch
-      ? candidates.filter(({ candidate, id }) => {
-          const alias = getClaudeCodeGatewayApiModelId(
-            candidate,
-            candidates.map(({ candidate }) => candidate)
-          )
-          return alias !== id && stripClaudeContextMarker(alias) === normalizedApiModelId
-        })
-      : []
-  const match = exactMatch ?? (aliases.length === 1 ? aliases[0] : undefined)
+  let match = exactMatch
+  if (internal && !exactMatch) {
+    const aliases = candidates.filter(({ id }) => {
+      const normalized = normalizeClaudeCodeModelId(id)
+      return normalized !== id && stripClaudeContextMarker(normalized) === normalizedApiModelId
+    })
+    if (aliases.length === 1) {
+      const [entry] = aliases
+      const alias = getClaudeCodeGatewayApiModelId(
+        entry.candidate,
+        candidates.map(({ candidate }) => candidate)
+      )
+      if (alias !== entry.id && stripClaudeContextMarker(alias) === normalizedApiModelId) match = entry
+    }
+  }
   if (!match) {
     throw gatewayModelError(`Model "${modelAddress}" is not available through the API gateway`, 400)
   }
 
-  return { providerId, apiModelId: match.id, uniqueModelId: match.candidate.id, provider, model: match.candidate }
+  return {
+    providerId,
+    apiModelId: match.id,
+    ...(!exactMatch && { responseApiModelId: normalizedApiModelId }),
+    uniqueModelId: match.candidate.id,
+    provider,
+    model: match.candidate
+  }
 }
 
 export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; name: string; model: Model }[]> {

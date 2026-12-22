@@ -1302,6 +1302,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     mocks.listModels.mockReturnValue([model as unknown as Model])
     const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
     const expected = 'copilot:claude-opus-5-5[1m]'
+    expect(request?.contextWindow).toMatchObject({ model: expected, tokens: 1_000_000 })
     expect(request?.sdkModelId).toBe(expected)
     expect(request?.options.model).toBe(expected)
     expect(request?.settings.env).toMatchObject({

@@ -198,6 +198,7 @@ describe('api gateway model listing', () => {
     for (const suffix of ['', '[1m]']) {
       await expect(resolveGatewayModelAddress(`copilot:claude-opus-5-5${suffix}`, true)).resolves.toMatchObject({
         apiModelId: 'claude-opus-5.5',
+        responseApiModelId: 'claude-opus-5-5',
         uniqueModelId: dotted.id,
         model: dotted
       })
@@ -209,12 +210,11 @@ describe('api gateway model listing', () => {
       [marked, dashed, dotted]
     ]) {
       mocks.listModels.mockReturnValue(rows)
-      await expect(resolveGatewayModelAddress('copilot:claude-opus-5-5', true)).resolves.toMatchObject({
-        model: dashed
-      })
-      await expect(resolveGatewayModelAddress('copilot:claude-opus-5.5', true)).resolves.toMatchObject({
-        model: dotted
-      })
+      for (const model of [dashed, dotted]) {
+        const exact = await resolveGatewayModelAddress(`copilot:${model.apiModelId}`, true)
+        expect(exact).toMatchObject({ model })
+        expect(exact.responseApiModelId).toBeUndefined()
+      }
       await expect(resolveGatewayModelAddress('copilot:claude-opus-5-5[1m]', true)).resolves.toMatchObject({
         model: marked
       })

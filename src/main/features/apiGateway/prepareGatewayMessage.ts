@@ -234,8 +234,13 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     ...(Object.keys(providerOptions).length > 0 ? { providerOptions } : {})
   }
 
+  // ClaudeOwner matches the live budget against the CLI address without its context marker.
+  const responseModelId =
+    isInternalAnthropicAgentRequest && outputFormat === 'anthropic' && request.responseApiModelId
+      ? request.responseApiModelId
+      : modelId
   const adapterOptions: StreamAdapterOptions = {
-    model: `${provider.id}:${modelId}`,
+    model: `${provider.id}:${responseModelId}`,
     includeUsage:
       inputFormat === 'openai' &&
       'stream_options' in params &&
