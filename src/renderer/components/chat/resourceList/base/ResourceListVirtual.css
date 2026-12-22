@@ -29,6 +29,11 @@
       animation-range: 0px 1.5rem;
     }
 
+    /* Keep inline rename text readable when editing near the viewport edge. */
+    .resource-list-top-fade:has(input:focus) {
+      mask-image: none;
+    }
+
     /* An inactive timeline can retain its last fade when the viewport loses overflow. */
     .resource-list-top-fade[data-resource-list-at-top] {
       animation-name: none;
