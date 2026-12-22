@@ -1,11 +1,12 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, LoaderCircle } from 'lucide-react'
 import type { UIEvent } from 'react'
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { use, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Checkbox, NormalTooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
+import { TabRouteActiveContext } from '@renderer/hooks/tab'
 import { KNOWLEDGE_ITEMS_PAGE_SIZE } from '@renderer/hooks/useKnowledgeItems'
 import type { KnowledgeItemSort, KnowledgeItemSortBy } from '@shared/data/api/schemas/knowledges'
 import type { KnowledgeItem } from '@shared/data/types/knowledge'
@@ -54,6 +55,7 @@ const KnowledgeItemList = ({
   onViewChunks
 }: KnowledgeItemListProps) => {
   const { t } = useTranslation()
+  const isRouteActive = use(TabRouteActiveContext)
   const pendingLoadMoreRef = useRef(false)
   const deferredItems = useDeferredValue(items)
   const [focusedRow, setFocusedRow] = useState<HTMLElement | null>(null)
@@ -182,7 +184,9 @@ const KnowledgeItemList = ({
                 role="columnheader"
                 aria-sort={active ? (sort.sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
                 className="min-w-0">
+                {/* Reset the transient portal state when the retained tab changes visibility. */}
                 <NormalTooltip
+                  key={isRouteActive ? 'active' : 'inactive'}
                   contentProps={{ className: 'knowledge-sort-tooltip' }}
                   content={
                     <>

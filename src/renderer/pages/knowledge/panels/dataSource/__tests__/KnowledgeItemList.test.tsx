@@ -2,10 +2,12 @@ import { readFileSync } from 'node:fs'
 
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState, type ReactNode, type UIEvent } from 'react'
+import { Activity, useState, type ReactNode, type UIEvent } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type * as UiModule from '@cherrystudio/ui'
+import { PortalContainerProvider } from '@cherrystudio/ui'
+import { TabRouteActiveContext } from '@renderer/hooks/tab'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import type { KnowledgeItemSort } from '@shared/data/api/schemas/knowledges'
 
@@ -246,6 +248,72 @@ describe('KnowledgeItemList', () => {
     await user.hover(screen.getByRole('button', { name: label }))
 
     expect(await screen.findByRole('tooltip')).toHaveTextContent(label)
+  })
+
+  it('shows the Updated sort tooltip on the first hover after returning to the tab', async () => {
+    vi.useFakeTimers()
+    try {
+      const items = [createNoteItem({ id: 'note-1' }), createNoteItem({ id: 'note-2' })]
+      function Tabs() {
+        const [active, setActive] = useState(true)
+        const [container, setContainer] = useState<HTMLDivElement | null>(null)
+        return (
+          <>
+            <button type="button" onClick={() => setActive(false)}>
+              Usage
+            </button>
+            <button type="button" onClick={() => setActive(true)}>
+              Knowledge Base
+            </button>
+            <Activity mode={active ? 'visible' : 'hidden'}>
+              <div
+                ref={(node) => {
+                  if (node) setContainer(node)
+                }}>
+                <TabRouteActiveContext value={active}>
+                  <PortalContainerProvider container={container}>
+                    <KnowledgeItemList items={items} isLoading={false} {...noopProps} />
+                  </PortalContainerProvider>
+                </TabRouteActiveContext>
+              </div>
+            </Activity>
+          </>
+        )
+      }
+
+      render(<Tabs />)
+      const updated = () => screen.getByRole('button', { name: 'Updated' })
+      const hoverUpdated = () => {
+        fireEvent.pointerMove(updated(), { pointerType: 'mouse' })
+        act(() => {
+          vi.advanceTimersByTime(1)
+        })
+      }
+      const hint = enUs['knowledge.data_source.table.sort_hint']
+      hoverUpdated()
+      expect(screen.getByRole('tooltip')).toHaveTextContent(hint)
+
+      const usage = screen.getByRole('button', { name: 'Usage' })
+      // Move beyond the tooltip before hiding the tab and interrupting its exit window.
+      fireEvent.pointerOut(updated(), { relatedTarget: usage })
+      fireEvent(updated(), new MouseEvent('pointerleave', { clientX: 1, clientY: 1 }))
+      fireEvent(usage, new MouseEvent('pointermove', { bubbles: true, clientX: 100, clientY: 100 }))
+      fireEvent.click(usage)
+      await act(async () => {})
+      act(() => {
+        vi.advanceTimersByTime(250)
+      })
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Knowledge Base' }))
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      hoverUpdated()
+      const tooltip = screen.getByRole('tooltip')
+      expect(tooltip).toHaveTextContent('Updated')
+      expect(tooltip).toHaveTextContent(hint)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('lets pointer input pass through the sort tooltip and keeps keyboard sorting help', async () => {
