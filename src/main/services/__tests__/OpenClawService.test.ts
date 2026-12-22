@@ -3861,6 +3861,47 @@ describe('OpenClawService gateway status state machine', () => {
       await passwordLease!.dispose()
     })
 
+    it('uses the retained private gateway auth for getDashboardUrl directly after formal sync caches a new token', async () => {
+      const formalConfigPath = path.join(configDir, 'openclaw.json')
+      const privateConfigPath = path.join(configDir, 'private-openclaw.json')
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'oldtoken' } } }),
+        'utf-8'
+      )
+      fs.writeFileSync(
+        formalConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'newtoken' } } }),
+        'utf-8'
+      )
+      const child = Object.assign(createSpawnChild(), { exitCode: null, signalCode: null })
+      ;(service as any).gatewayProcess = {
+        child,
+        port: 18790,
+        retained: true,
+        launch: {
+          configPath: privateConfigPath,
+          selection: 'openai:gpt-4o',
+          dispose: vi.fn().mockResolvedValue(undefined)
+        }
+      }
+
+      await expect(service.syncProviderConfig(legacyProvider, legacyModel)).resolves.toEqual({ success: true })
+      expect((service as any).gatewayAuthToken).toBe('newtoken')
+
+      // Direct Dashboard open (without acquireGateway) must still use the running private gateway's token.
+      expect(service.getDashboardUrl()).toBe('http://127.0.0.1:18790#token=oldtoken')
+      expect((service as any).gatewayAuthToken).toBe('newtoken')
+
+      // If the retained private gateway uses password auth, do not append the synced formal token.
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { password: 'private-password' } } }),
+        'utf-8'
+      )
+      expect(service.getDashboardUrl()).toBe('http://127.0.0.1:18790')
+    })
+
     it('redacts and limits external validation issues returned in the operation result', async () => {
       const firstSecret = 'sk-first-sensitive'
       const secondSecret = 'bearer-second-sensitive'

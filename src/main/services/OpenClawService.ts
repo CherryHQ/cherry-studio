@@ -1179,12 +1179,15 @@ export class OpenClawService extends BaseService {
       const lease = Symbol()
       this.gatewayLeases.add(lease)
       const privateConfigPath = this.getLiveOwnedGateway()?.launch?.configPath
-      const { usesConfigCredentials } = this.loadAuthTokenFromConfig(privateConfigPath ?? openclawConfigPath())
+      const authState = privateConfigPath
+        ? this.readGatewayAuthFromConfig(privateConfigPath)
+        : this.loadAuthTokenFromConfig()
+      const token = privateConfigPath && authState.found ? authState.token : this.gatewayAuthToken
       return {
         // Omit URL override when credentials live in config so ACP resolves them from OPENCLAW_CONFIG_PATH.
-        url: usesConfigCredentials ? undefined : this.gatewayUrl,
-        token: this.gatewayAuthToken,
-        ...(usesConfigCredentials && privateConfigPath ? { configPath: privateConfigPath } : {}),
+        url: authState.usesConfigCredentials ? undefined : this.gatewayUrl,
+        token,
+        ...(authState.usesConfigCredentials && privateConfigPath ? { configPath: privateConfigPath } : {}),
         dispose: async () => {
           await this.gatewayLifecycleMutex.runExclusive(async () => {
             if (!this.gatewayLeases.delete(lease) || this.gatewayLeases.size || this.gatewayProcess?.retained) return
@@ -1619,24 +1622,28 @@ export class OpenClawService extends BaseService {
    * keeping the token client-side instead of sending it in HTTP requests.
    */
   public getDashboardUrl(): string {
-    // Ensure we have the token (may have been lost after app restart)
-    if (!this.gatewayAuthToken) {
-      this.loadAuthTokenFromConfig(this.getLiveOwnedGateway()?.launch?.configPath ?? openclawConfigPath())
+    const privateConfigPath = this.getLiveOwnedGateway()?.launch?.configPath
+    let token = this.gatewayAuthToken
+    if (privateConfigPath) {
+      const privateAuth = this.readGatewayAuthFromConfig(privateConfigPath)
+      token = privateAuth.found ? privateAuth.token : token
+    } else if (!token) {
+      this.loadAuthTokenFromConfig()
+      token = this.gatewayAuthToken
     }
     let url = `http://127.0.0.1:${this.gatewayPort}`
-    if (this.gatewayAuthToken) {
+    if (token) {
       // Use query string (not URL fragment) so dashboard app state can persist correctly.
       // Fragment (#...) is often used by SPAs for transient client-side state.
-      url += `#token=${encodeURIComponent(this.gatewayAuthToken)}`
+      url += `#token=${encodeURIComponent(token)}`
     }
     return url
   }
 
-  /**
-   * Load auth token from the active gateway config file (for recovery after app restart).
-   */
-  private loadAuthTokenFromConfig(configPath: AbsoluteFilePath = openclawConfigPath()): {
+  private readGatewayAuthFromConfig(configPath: AbsoluteFilePath): {
+    token: string
     usesConfigCredentials: boolean
+    found: boolean
   } {
     try {
       if (fs.existsSync(configPath)) {
@@ -1645,24 +1652,31 @@ export class OpenClawService extends BaseService {
         const auth = asPlainObject(config.gateway?.auth)
         const authMode = resolveGatewayAuthMode(auth)
         if (authMode !== 'token') {
-          this.gatewayAuthToken = ''
-          return { usesConfigCredentials: authMode !== 'none' }
+          return { token: '', usesConfigCredentials: authMode !== 'none', found: true }
         }
         if (isSecretRefInput(auth?.token)) {
-          this.gatewayAuthToken = ''
-          return { usesConfigCredentials: true }
+          return { token: '', usesConfigCredentials: true, found: true }
         }
-        const token = extractLiteralSecret(auth?.token)
-        this.gatewayAuthToken = token
-        if (token) {
-          logger.info('Recovered auth token from config file')
-        }
-        return { usesConfigCredentials: false }
+        return { token: extractLiteralSecret(auth?.token), usesConfigCredentials: false, found: true }
       }
     } catch (error) {
       logger.warn('Failed to load auth token from config file', error as Error)
     }
-    return { usesConfigCredentials: false }
+    return { token: '', usesConfigCredentials: false, found: false }
+  }
+
+  /**
+   * Load auth token from the formal config file (for recovery after app restart).
+   */
+  private loadAuthTokenFromConfig(): { token: string; usesConfigCredentials: boolean; found: boolean } {
+    const auth = this.readGatewayAuthFromConfig(openclawConfigPath())
+    if (auth.found) {
+      this.gatewayAuthToken = auth.token
+      if (auth.token) {
+        logger.info('Recovered auth token from config file')
+      }
+    }
+    return auth
   }
 
   /**
