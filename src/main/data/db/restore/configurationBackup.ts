@@ -5,6 +5,7 @@ import * as z from 'zod'
 import { AgentConfigurationSchema, AgentTypeSchema } from '@shared/data/api/schemas/agents'
 import { DefaultPreferences, type PreferenceSchemas } from '@shared/data/preference/preferenceSchemas'
 import {
+  AGENT_SESSION_FILTERS,
   FILE_PROCESSOR_FEATURES,
   FILE_PROCESSOR_IDS,
   SelectionFilterMode,
@@ -61,9 +62,7 @@ const shortcutSchema = z.object({ binding: shortcutBindingSchema, enabled: z.boo
 // Pre-2.0 composer bindings are still read by normalizeComposerShortcut.
 const legacyComposerShortcutSchema = z.enum(['Enter', 'Shift+Enter', 'Alt+Enter', 'Command+Enter', 'Ctrl+Enter'])
 const composerShortcutSchema = z.union([shortcutBindingSchema, legacyComposerShortcutSchema])
-const sessionFiltersSchema = z.array(
-  z.enum(['ordinary', 'scheduled', 'channel', 'imported', 'active', 'needs-you', 'done', 'system', 'user'])
-)
+const sessionFiltersSchema = z.array(z.enum(AGENT_SESSION_FILTERS))
 const cliProviderConfigSchema = z.object({
   modelId: UniqueModelIdSchema.nullable(),
   config: z.record(text, z.json()).optional(),

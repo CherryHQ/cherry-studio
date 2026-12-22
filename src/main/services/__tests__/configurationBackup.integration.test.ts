@@ -262,7 +262,12 @@ describe('real configuration archives', () => {
   }
 
   it('keeps archived chats and local settings through ZIP restore and preference cache restart', async () => {
-    const portable = { 'ui.theme_mode': 'dark', 'chat.message.font_size': 19 }
+    const portable = {
+      'ui.theme_mode': 'dark',
+      'chat.message.font_size': 19,
+      'agent.session.hidden_filters': ['active', 'idle', 'done'],
+      'agent.session.panel_hidden_filters': ['idle']
+    }
     const local = {
       'data.trash.retention_days': 0,
       'feature.code_cli.configs': {

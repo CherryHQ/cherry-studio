@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { application } from '@application'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
+import { AGENT_SESSION_FILTERS } from '@shared/data/preference/preferenceTypes'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 import { agentTable } from '../../schemas/agent'
@@ -669,6 +670,23 @@ describe('configuration backup projection and merge', () => {
     )
   })
 
+  it.each([
+    { hidden: ['active', 'idle', 'done'], panel: ['idle'] },
+    { hidden: AGENT_SESSION_FILTERS, panel: AGENT_SESSION_FILTERS }
+  ])('restores session filters for both lists with hidden filters $hidden', ({ hidden, panel }) => {
+    const filters = [
+      { key: 'agent.session.hidden_filters', value: hidden },
+      { key: 'agent.session.panel_hidden_filters', value: panel }
+    ]
+    dbh.db.insert(preferenceTable).values(filters).run()
+    const payload = validateConfigurationPayload(captureConfiguration(dbh.db, 'global'))
+    dbh.db.delete(preferenceTable).run()
+    apply(payload)
+    for (const { key, value } of filters) {
+      expect(dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, key)).get()?.value).toEqual(value)
+    }
+  })
+
   it.each(['Enter', 'Shift+Enter', 'Alt+Enter', 'Command+Enter', 'Ctrl+Enter'])(
     'preserves pre-2.0 composer shortcut %s through capture and restore',
     (value) => {
@@ -709,6 +727,8 @@ describe('configuration backup projection and merge', () => {
   })
 
   it.each([
+    ['agent.session.hidden_filters', ['not-a-filter']],
+    ['agent.session.panel_hidden_filters', ['not-a-filter']],
     ['ui.custom_css', {}],
     ['feature.translate.page.bidirectional_pair', {}],
     ['ui.theme_mode', 'invalid'],
@@ -720,12 +740,12 @@ describe('configuration backup projection and merge', () => {
     ['feature.code_cli.configs', { cli: { providers: {}, current: null, directoryHistory: ['/private'] } }]
   ] as const)('rejects malformed %s without changing SQLite', (key, value) => {
     const payload = seed()
-    const before = snapshot()
+    const before = dbh.sqlite.serialize()
     Object.assign(
       payload.tables.preference.find((row) => row.key === key)!,
       { value }
     )
     expect(() => validateConfigurationPayload(payload)).toThrow('BACKUP_CONFIGURATION_INVALID')
-    expect(snapshot()).toEqual(before)
+    expect(dbh.sqlite.serialize().equals(before)).toBe(true)
   })
 })
