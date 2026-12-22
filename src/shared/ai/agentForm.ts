@@ -48,6 +48,7 @@ export interface AgentFormState {
   // configuration.* derived fields we edit in the library UI.
   avatar: string
   permissionMode: string
+  bootstrapDisabled: boolean
   /** Raw multi-line `KEY=VALUE` text; parsed at save time. */
   envVarsText: string
   /** Tri-state driver for `configuration.language`: inherit (undefined), off (null), custom (string). */
@@ -120,6 +121,7 @@ export function buildInitialAgentFormState(agent?: AgentEntity | null, skillIds:
     ),
     avatar: asString(cfg.avatar),
     permissionMode: asString(cfg.permission_mode),
+    bootstrapDisabled: cfg.bootstrap_disabled === true,
     envVarsText: envVarsToText(cfg.env_vars),
     ...initialLanguageFields(cfg.language),
     claudeCodeNativePromptEnabled: cfg.claude_code_native_prompt_enabled !== false,
@@ -232,6 +234,10 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
   }
   if (baseline.permissionMode !== next.permissionMode) {
     cfgPatch.permission_mode = normalizePermissionMode(next.permissionMode)
+    cfgDirty = true
+  }
+  if (baseline.bootstrapDisabled !== next.bootstrapDisabled) {
+    cfgPatch.bootstrap_disabled = next.bootstrapDisabled
     cfgDirty = true
   }
   if (baseline.envVarsText !== next.envVarsText) {
