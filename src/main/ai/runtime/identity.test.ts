@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { HookInput, SyncHookJSONOutput } from '@anthropic-ai/claude-agent-sdk'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -188,6 +189,32 @@ describe('Live Agent identity', () => {
     expect(result.outputs.slice(result.contexts.length)).toEqual(
       Array.from({ length: 16 - result.contexts.length }, () => ({}))
     )
+  })
+
+  it('updates overflow recovery paths when global Memory changes on a warm connection', async () => {
+    const hooks = createClaudeCodeIdentityHooks(root)
+    const factPath = path.join(root, 'memory', 'FACT.md')
+    const secret = 'SECRET_DISABLED_FACT_22945'
+    await writeFile(path.join(root, 'SOUL.md'), 'x'.repeat(170_000))
+    await writeFile(path.join(root, 'USER.md'), 'User')
+    await writeFile(factPath, secret)
+
+    mockBuiltinPlugins([], { 'builtin.workspace': { tools: { mcp: { memory: { enabled: false } } } } })
+    try {
+      const { contexts } = await runClaudeEvent(hooks)
+      const last = contexts.at(-1)!
+      expect(last).toContain('truncated="true"')
+      const notice = last.slice(last.indexOf('<identity_overflow'))
+      expect(notice).toContain(JSON.stringify(path.join(root, 'SOUL.md')))
+      expect(notice).toContain(JSON.stringify(path.join(root, 'USER.md')))
+      expect(notice).not.toContain(JSON.stringify(factPath))
+      expect(contexts.join('')).not.toContain(secret)
+    } finally {
+      mockBuiltinPlugins([])
+    }
+
+    const refreshed = await runClaudeEvent(hooks)
+    expect(refreshed.contexts.at(-1)).toContain(JSON.stringify(factPath))
   })
 
   it('reports overflow without logging identity, deduplicates warnings, and compares omitted content', async () => {

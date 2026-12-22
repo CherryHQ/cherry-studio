@@ -182,7 +182,8 @@ Line breaks and surrogate pair boundaries can reduce the nominal capacity of
 153,600 UTF-16 code units. On overflow, Claude Code delivers a prefix, marks
 every part `truncated="true"` and includes an `<identity_overflow>` notice in the
 last part with the snapshot, delivered and omitted unit counts and absolute paths
-to all three source files. The main process logs a structured warning. Omitted
+to `SOUL.md` and `USER.md`. The notice lists `memory/FACT.md` only when global
+Memory is enabled for that snapshot. The main process logs a structured warning. Omitted
 content is unknown and must never be inferred from earlier snapshots. The model
 may read the listed files if its tools and permissions allow. If the notice
 itself cannot fit, the main process withholds the entire batch and logs a warning.

@@ -16,13 +16,13 @@ Claude Code CLI 子进程对 hook 的 `additionalContext` 按每个字符串 10,
 
 保留 hook 通道和两个事件。`SessionStart` 强制重发，包含 compaction 后的重注入；`UserPromptSubmit` 按连接去重。每个事件注册一个 matcher，内含 16 个固定 callback。每片正文预算为 9,600 单元，名义容量为 153,600 单元。容量按实际切片数判定；换行和代理对边界可能使实际容量低于名义值。
 
-每片携带 `<agent_identity_part>` 元数据，包含 `batch`、`part="k/N"`、`units` 与 `truncated`，以及固定说明：片段可能乱序，按编号拼接正文且不得增删字符，整批替换此前所有身份快照，单片不是完整快照。切片是无损纯函数：`chunks.join('') === snapshot`，不拆代理对，并优先在换行处切分。
+每片携带 `<agent_identity_part>` 元数据，包含 `batch`、`part="k/N"`、`units` 与 `truncated`，以及固定说明：片段可能乱序，按编号拼接正文且不得增删字符，整批替换此前所有身份快照，单片不是完整快照。不限片数时，切片完整保留快照原文，不拆分代理对。交付时只在当前片内查找换行符，首个超出槽位的片段即可确认溢出，随即停止切片。即使输入是超长单行，切片工作量也有上限。
 
 每个事件每回合只读一次快照、只做一次是否发送的决定，全部槽位共享。快照未变时，16 个槽位均返回 `{}`。取消或失败不更新 `delivered`，旧批次也不能覆盖新批次的交付状态。
 
-超容量时交付前缀，所有片段标记 `truncated="true"`。最后一片给出 `snapshotUnits`、`deliveredUnits`、`omittedUnits`，以及 `SOUL.md`、`USER.md`、`memory/FACT.md` 的绝对路径。它声明遗漏内容未知，禁止用旧快照补齐。主进程按连接去重，发出不含快照正文的结构化 warning。若超容量说明及其包装本身也放不下，则整批不发，并发出 warning。
+超容量时交付前缀，所有片段标记 `truncated="true"`。最后一片给出 `snapshotUnits`、`deliveredUnits`、`omittedUnits`，以及 `SOUL.md` 和 `USER.md` 的绝对路径。仅当构建该快照时全局 Memory 已启用，才列出 `memory/FACT.md`，以免恢复指引让 Claude 读取已从快照撤回的文件。溢出提示声明遗漏内容未知，禁止用旧快照补齐。主进程按连接去重，发出不含快照正文的结构化 warning。若超容量说明及其包装本身也放不下，则整批不发，并发出 warning。
 
-稳定系统提示也说明：运行时可能以一条或多条 `<agent_identity_part>` 交付，片段可能乱序，必须按 `part` 拼接正文，只有整批才完整。
+启用记忆工具时，`workspace` MCP 服务器也会说明运行时可能以一条或多条 `<agent_identity_part>` 交付，片段可能乱序，必须按 `part` 拼接正文，只有整批才完整。
 
 ## 备选方案
 
@@ -44,8 +44,9 @@ Claude Code CLI 子进程对 hook 的 `additionalContext` 按每个字符串 10,
 
 ## 验证
 
-以下为本 PR 已有运行记录，并非新增此 note 时重新执行的结果。
+以下记录涵盖原始修复和溢出恢复改动。
 
+- Regression — `src/main/ai/runtime/identity.test.ts` 在 `4e65c635` 上失败，因为关闭全局 Memory 后溢出提示仍列出 `memory/FACT.md`。修复后，同一连接在关闭时省略该路径，重新启用 Memory 后恢复列出该路径。
 - Regression — `node node_modules/vitest/vitest.mjs run --project main src/main/ai/runtime/identity.sdkContract.test.ts -t 'delivers the complete oversized Claude identity without a tool read'`（RED，超长身份完整交付）：仅将新增测试复制到 base `1250b45` 的探针副本，产品文件保持旧版，结果为 `Tests 1 failed | 5 skipped`，rc=1；`expect(text).toContain('IDENTITY_FACT_TAIL_22945_7d2c86ea')` 失败，模型 messages 中只有 `<persisted-output>` 和 2,000 单元预览。
 - Regression — `node node_modules/vitest/vitest.mjs run --project main src/main/ai/runtime/identity.sdkContract.test.ts`（GREEN，原生 SDK 身份契约）：6 passed，rc=0；超长身份无需 Read 即可精确重组为 `buildMemoriesSection()` 原串，长身份覆盖首轮、改尾、不变、真实 compact 和 resume。
 - Regression — `node node_modules/vitest/vitest.mjs run --project main src/main/ai/runtime/claudeCode/__tests__/identityChunks.test.ts src/main/ai/runtime/identity.test.ts src/main/ai/agents/__tests__/prompt.test.ts`（切片、hook 状态和提示词契约）：69 passed，rc=0。

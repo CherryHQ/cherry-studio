@@ -225,8 +225,15 @@ describe('Identity delivered by the native SDKs', () => {
       expect(lastMessages()).toContain('IDENTITY_FACT_MEMORY_GATE')
       const guide = 'Use the memory tool for persistent memory'
       const requestContext = lastSystem() + lastMessages()
-      if (disabled) expect(requestContext).not.toContain(guide)
-      else expect(requestContext.split(guide)).toHaveLength(2)
+      // Claude escapes MCP instruction tags, while hook payloads carry literal tags even with the tool disabled.
+      const partMarker = '&lt;agent_identity_part'
+      if (disabled) {
+        expect(requestContext).not.toContain(guide)
+        expect(requestContext).not.toContain(partMarker)
+      } else {
+        expect(requestContext.split(guide)).toHaveLength(2)
+        expect(requestContext).toContain(partMarker)
+      }
     } finally {
       stream.close()
     }

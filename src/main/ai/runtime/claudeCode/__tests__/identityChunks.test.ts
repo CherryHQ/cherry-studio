@@ -134,6 +134,33 @@ describe('Claude identity chunks', () => {
     }
   )
 
+  it('limits overflow recovery to SOUL and USER when global Memory is disabled', () => {
+    const result = buildIdentityDelivery('x'.repeat(170_000), '/agent', 'batch', { includeFacts: false })
+    if (result.kind !== 'ready') throw new Error('Expected representable overflow')
+    const notice = unwrap(result.contexts.at(-1)!).suffix
+    expect(notice).toContain('<identity_overflow')
+    expect(notice).toContain(JSON.stringify(path.join('/agent', 'SOUL.md')))
+    expect(notice).toContain(JSON.stringify(path.join('/agent', 'USER.md')))
+    expect(notice).not.toContain('FACT.md')
+  })
+
+  it('counts the omitted tail of a two-million-unit line beyond the slice limit', () => {
+    const snapshot = 'x'.repeat(2_000_000)
+    const result = buildIdentityDelivery(snapshot, '/agent', 'batch')
+    if (result.kind !== 'ready') throw new Error('Expected representable overflow')
+    expect(result.contexts).toHaveLength(16)
+    expect(result.truncated).toBe(true)
+    expect(result.contexts.at(-1)).toContain('snapshotUnits="2000000"')
+    expect(result.deliveredUnits + result.omittedUnits).toBe(snapshot.length)
+  })
+
+  it('limits the number of slices without changing line or surrogate boundaries', () => {
+    expect(splitIdentitySnapshot('ab\ncde😀tail', 4, 2)).toEqual(['ab\n', 'cde'])
+    for (const limit of [0, -1, 1.5, Number.NaN]) {
+      expect(() => splitIdentitySnapshot('abc', 2, limit)).toThrow(RangeError)
+    }
+  })
+
   it('uses actual slice count when surrogate-safe cuts exceed nominal capacity', () => {
     const snapshot = 'a'.repeat(9_599) + '😀' + 'b'.repeat(153_600 - 9_601)
     expect(snapshot.length).toBe(153_600)

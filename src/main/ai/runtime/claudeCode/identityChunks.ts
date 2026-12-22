@@ -15,15 +15,26 @@ function safeEnd(text: string, end: number): number {
   return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff ? end - 1 : end
 }
 
-/** Lossless, surrogate-safe slicing, preferring a nearby line boundary. No wrapping or I/O. */
-export function splitIdentitySnapshot(snapshot: string, budget = CLAUDE_IDENTITY_CHUNK_UNITS): string[] {
+/** Split at line or surrogate-safe boundaries, stopping at maxChunks if supplied. */
+export function splitIdentitySnapshot(
+  snapshot: string,
+  budget = CLAUDE_IDENTITY_CHUNK_UNITS,
+  maxChunks = Number.POSITIVE_INFINITY
+): string[] {
   if (!Number.isInteger(budget) || budget < 2) throw new RangeError('Identity chunk budget must be an integer >= 2')
+  if (maxChunks !== Number.POSITIVE_INFINITY && (!Number.isInteger(maxChunks) || maxChunks < 1)) {
+    throw new RangeError('Identity chunk limit must be a positive integer or Infinity')
+  }
   const chunks: string[] = []
-  for (let start = 0; start < snapshot.length;) {
+  for (let start = 0; start < snapshot.length && chunks.length < maxChunks;) {
     let end = safeEnd(snapshot, Math.min(start + budget, snapshot.length))
     if (end < snapshot.length) {
-      const newline = snapshot.lastIndexOf('\n', end - 1) + 1
-      if (newline > start) end = newline
+      for (let i = end - 1; i >= start; i--) {
+        if (snapshot.charCodeAt(i) === 10) {
+          end = i + 1
+          break
+        }
+      }
     }
     chunks.push(snapshot.slice(start, end))
     start = end
@@ -51,23 +62,29 @@ function wrap(body: string, batchId: string, part: number, total: number, trunca
 }
 
 /** Builds capped contexts, preserving a prefix and an explicit notice if all slices do not fit. */
-export function buildIdentityDelivery(snapshot: string, agentDataPath: string, batchId: string): IdentityDelivery {
-  const slices = splitIdentitySnapshot(snapshot)
+export function buildIdentityDelivery(
+  snapshot: string,
+  agentDataPath: string,
+  batchId: string,
+  options?: { includeFacts?: boolean }
+): IdentityDelivery {
+  const slices = splitIdentitySnapshot(snapshot, CLAUDE_IDENTITY_CHUNK_UNITS, CLAUDE_IDENTITY_HOOK_SLOTS + 1)
   const truncated = slices.length > CLAUDE_IDENTITY_HOOK_SLOTS
   const bodies = slices.slice(0, CLAUDE_IDENTITY_HOOK_SLOTS)
   let notice = ''
   if (truncated) {
     const prefixUnits = bodies.slice(0, -1).reduce((sum, body) => sum + body.length, 0)
-    const remaining = snapshot.slice(prefixUnits)
-    let bodyUnits = bodies.at(-1)!.length
+    const lastBody = bodies.at(-1)!
+    const files = ['SOUL.md', 'USER.md']
+    if (options?.includeFacts !== false) files.push('memory/FACT.md')
+    const paths = files.map((file) => JSON.stringify(path.join(agentDataPath, file))).join('\n')
+    let bodyUnits = lastBody.length
     for (;;) {
       const deliveredUnits = prefixUnits + bodyUnits
       notice =
         `\n<identity_overflow snapshotUnits="${snapshot.length}" deliveredUnits="${deliveredUnits}" omittedUnits="${snapshot.length - deliveredUnits}">\n` +
         'Omitted content is unknown. Do not fill it from any earlier snapshot. Read the source files if needed:\n' +
-        ['SOUL.md', 'USER.md', 'memory/FACT.md']
-          .map((file) => JSON.stringify(path.join(agentDataPath, file)))
-          .join('\n') +
+        paths +
         '\n</identity_overflow>'
       if (
         wrap('', batchId, CLAUDE_IDENTITY_HOOK_SLOTS, CLAUDE_IDENTITY_HOOK_SLOTS, true, notice).length >
@@ -78,7 +95,7 @@ export function buildIdentityDelivery(snapshot: string, agentDataPath: string, b
       const excess = Math.max(
         bodyUnits + notice.length - CLAUDE_IDENTITY_CHUNK_UNITS,
         wrap(
-          remaining.slice(0, bodyUnits),
+          lastBody.slice(0, bodyUnits),
           batchId,
           CLAUDE_IDENTITY_HOOK_SLOTS,
           CLAUDE_IDENTITY_HOOK_SLOTS,
@@ -87,9 +104,9 @@ export function buildIdentityDelivery(snapshot: string, agentDataPath: string, b
         ).length - CLAUDE_HOOK_CONTEXT_MAX_UNITS
       )
       if (excess <= 0 || bodyUnits === 0) break
-      bodyUnits = safeEnd(remaining, Math.max(0, bodyUnits - excess))
+      bodyUnits = safeEnd(lastBody, Math.max(0, bodyUnits - excess))
     }
-    bodies[bodies.length - 1] = remaining.slice(0, bodyUnits)
+    bodies[bodies.length - 1] = lastBody.slice(0, bodyUnits)
   }
   const deliveredUnits = bodies.reduce((sum, body) => sum + body.length, 0)
   return {

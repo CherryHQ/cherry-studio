@@ -4,6 +4,7 @@ import type { HookCallback, HookEvent, HookCallbackMatcher } from '@anthropic-ai
 
 import { loggerService } from '@logger'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
+import { isPluginToolEnabled, MEMORY_TOOL_NAME, workspacePlugin } from '@main/services/plugins/builtinAgentPlugins'
 
 import {
   buildIdentityDelivery,
@@ -63,10 +64,11 @@ export function createClaudeCodeIdentityHooks(
         const current = batch
         // Claim the batch synchronously before the shared read starts, including for already-aborted slots.
         current.ready = Promise.resolve().then(async () => {
+          const includeFacts = isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME)
           current.snapshot = await builder.buildMemoriesSection(agentDataPath)
           if (current.signals.some((s) => s.aborted)) current.cancelled = true
           if (current.cancelled || (event === 'UserPromptSubmit' && current.snapshot === delivered)) return
-          current.delivery = buildIdentityDelivery(current.snapshot, agentDataPath, randomUUID())
+          current.delivery = buildIdentityDelivery(current.snapshot, agentDataPath, randomUUID(), { includeFacts })
         })
       }
       const current = batch

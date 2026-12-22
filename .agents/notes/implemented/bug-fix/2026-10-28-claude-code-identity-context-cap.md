@@ -16,13 +16,13 @@ Multiple hooks for one event are measured independently: both strings in a 2×8,
 
 Keep the hook channel and both events. `SessionStart` forces a resend, including after compaction; `UserPromptSubmit` deduplicates on the connection. Each event registers one matcher containing 16 fixed callbacks. Each part has a 9,600-unit body budget, giving a nominal capacity of 153,600 units. Capacity is decided by the actual slice count; newline and surrogate-pair boundaries can reduce it below the nominal value.
 
-Each part carries `<agent_identity_part>` metadata with `batch`, `part="k/N"`, `units`, and `truncated`, plus fixed instructions: parts may arrive out of order, concatenate bodies by part number without changing characters, the whole batch replaces every earlier identity snapshot, and one part is not a complete snapshot. Slicing is a pure, lossless function: `chunks.join('') === snapshot`, surrogate pairs stay intact, and cuts prefer newlines.
+Each part carries `<agent_identity_part>` metadata with `batch`, `part="k/N"`, `units`, and `truncated`, plus fixed instructions: parts may arrive out of order, concatenate bodies by part number without changing characters, the whole batch replaces every earlier identity snapshot, and one part is not a complete snapshot. Unbounded slicing preserves the snapshot verbatim and keeps surrogate pairs intact. Delivery searches for newlines within each slice and stops after the first extra slice proves overflow. This bounds the work even for a long single line.
 
 All slots share one snapshot read and one send decision per event occurrence. When the snapshot is unchanged, all 16 slots return `{}`. Cancellation or failure does not update `delivered`, and an older batch cannot overwrite a newer batch's delivery state.
 
-When capacity is exceeded, deliver a prefix and mark every part `truncated="true"`. The last part reports `snapshotUnits`, `deliveredUnits`, `omittedUnits`, and the absolute paths of `SOUL.md`, `USER.md`, and `memory/FACT.md`. It declares omitted contents unknown and forbids filling them from an older snapshot. Main emits a connection-scoped, deduplicated structured warning without snapshot text. If the overflow notice and wrapper cannot themselves fit, send no batch and emit a warning.
+When capacity is exceeded, deliver a prefix and mark every part `truncated="true"`. The last part reports `snapshotUnits`, `deliveredUnits`, `omittedUnits`, and the absolute paths of `SOUL.md` and `USER.md`. It lists `memory/FACT.md` only when global Memory is enabled for that snapshot. Otherwise the recovery instructions would direct Claude to a file withdrawn from the snapshot. The notice declares omitted contents unknown and forbids filling them from an older snapshot. Main emits a connection-scoped, deduplicated structured warning without snapshot text. If the overflow notice and wrapper cannot themselves fit, send no batch and emit a warning.
 
-The stable system prompt also explains that the runtime may deliver one or more `<agent_identity_part>` contexts, possibly out of order, that bodies must be joined by `part`, and that only a whole batch is complete.
+When the memory tool is enabled, the `workspace` MCP server explains that the runtime may deliver one or more `<agent_identity_part>` contexts, possibly out of order, that bodies must be joined by `part`, and that only a whole batch is complete.
 
 ## Alternatives considered
 
@@ -44,7 +44,9 @@ UI-visible warnings through i18n, IPC, and toast remain a follow-up outside this
 
 ## Verification
 
-The following are recorded runs from this PR, not reruns performed while adding this note.
+The following runs cover the original repair and the overflow recovery change.
+
+- Regression — `src/main/ai/runtime/identity.test.ts` fails on `4e65c635` because the overflow notice lists `memory/FACT.md` with global Memory disabled. With the fix, the same connection omits the path and restores it when Memory is enabled again.
 
 - Regression — `node node_modules/vitest/vitest.mjs run --project main src/main/ai/runtime/identity.sdkContract.test.ts -t 'delivers the complete oversized Claude identity without a tool read'` (RED, complete oversized identity): with only the new test copied into the probe at base `1250b45` and product files unchanged, `Tests 1 failed | 5 skipped`, rc=1; `expect(text).toContain('IDENTITY_FACT_TAIL_22945_7d2c86ea')` failed because model messages contained `<persisted-output>` and a 2,000-unit preview.
 - Regression — `node node_modules/vitest/vitest.mjs run --project main src/main/ai/runtime/identity.sdkContract.test.ts` (GREEN, native SDK identity contract): 6 passed, rc=0; the oversized identity reassembles to exactly the original `buildMemoriesSection()` string without Read, and long identity survives the first turn, a tail edit, an unchanged turn, real compact, and resume.
