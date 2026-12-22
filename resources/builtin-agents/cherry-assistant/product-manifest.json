@@ -997,8 +997,8 @@
     }
   ],
   "providers": {
-    "version": "7dc81364b9218131",
-    "count": 71,
+    "version": "8c4c0f57d104b99d",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1283,6 +1283,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "hopscotch",
+        "name": "Hopscotch"
       }
     ]
   },

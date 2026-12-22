@@ -71,6 +71,24 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Hopscotch as a keyed router on chat completions with live model discovery', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('hopscotch')
+
+    expect(provider).toMatchObject({
+      name: 'Hopscotch',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.hopscotchlabs.ai/v1',
+          modelsApiUrls: { default: 'https://api.hopscotchlabs.ai/v1/models' }
+        }
+      }
+    })
+    expect(Object.keys(provider?.endpointConfigs ?? {})).toEqual(['openai-chat-completions'])
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
