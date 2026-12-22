@@ -26,10 +26,11 @@ export function useCherryCloudPlans(enabled = true) {
   const plansFreshness = fact?.freshness ?? 'unknown'
   const isPlansReady = plansFreshness === 'fresh'
   const data = fact && fact.freshness !== 'unknown' ? fact.value : undefined
-  const error = useMemo(
-    () => (fact && fact.freshness !== 'fresh' && fact.error ? new Error(fact.error) : initial.error),
-    [fact, initial.error]
-  )
+  const error = useMemo(() => {
+    if (fact && fact.freshness !== 'fresh' && fact.error) return new Error(fact.error)
+    // Once a later refresh publishes plans, a failed initial load no longer describes them.
+    return fact && fact.freshness !== 'unknown' ? undefined : initial.error
+  }, [fact, initial.error])
   const mutate = useCallback(() => refresh('focus_refresh'), [refresh])
   const activePaid = useMemo(
     () => data?.entitlements.find((item) => item.state === 'active' && !item.plan.is_free),

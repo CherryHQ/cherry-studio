@@ -292,6 +292,14 @@ describe('SubscriptionSettings', () => {
       expect(await screen.findByText('settings.subscription.load_failed')).toBeInTheDocument()
       expect(screen.queryByText('settings.subscription.loading')).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: /common.retry/ })).toBeEnabled()
+
+      requestMock.mockImplementation((route: string) =>
+        route === 'test.fixture.plans' ? Promise.resolve(paidPlans('Cherry Plus')) : Promise.resolve()
+      )
+      await userEvent.click(screen.getByRole('button', { name: /common.retry/ }))
+
+      expect(await screen.findByText('Cherry Plus')).toBeInTheDocument()
+      expect(screen.queryByText('settings.subscription.load_failed')).not.toBeInTheDocument()
     })
 
     it('loads the plans by retrying once on its own', async () => {
