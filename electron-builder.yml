@@ -291,6 +291,7 @@ releaseInfo:
     - [Download] Local model downloads no longer stall when a backup mirror stops responding; stalled attempts time out and fall back to healthy mirrors.
     - [Telegram] Fixed bot channels repeatedly failing to connect in packaged builds. Logs now show the underlying network error without incorrectly reporting that the bot stopped.
     - [Extensions] Manage agents under My Extensions → Agents. The session menu no longer includes Manage Agents.
+    - [Agent] Prevent Pi Durable and Claude Code compaction summaries and internal meta entries from leaking into visible conversation history.
 
     💄 Improvements
     - [Sidebar] New installs pin Work, Chat, Translation, Paintings and Extensions; Scheduled Tasks, Knowledge Base and Phone Remote open from the Launchpad and can be pinned from its context menu. Existing sidebars lose the once-pinned Phone Remote and can re-pin it, and Extensions uses an unplugged-plug icon.
@@ -331,6 +332,7 @@ releaseInfo:
     - [下载] 本地模型下载在备用镜像无响应时不再一直卡住，超时的尝试会自动切换到健康镜像。
     - [Telegram] 修复了打包版中机器人渠道反复连接失败的问题。日志现在会显示底层网络错误，并避免误报机器人已停止。
     - [扩展] 智能体管理已移至「我的扩展 → 智能体」，会话菜单中的「管理智能体」入口已移除。
+    - [智能体] 修复 Pi Durable 与 Claude Code 压缩摘要及内部元消息泄漏到可见聊天记录的问题。
 
     💄 改进
     - [侧边栏] 全新安装会固定「工作」「对话」「翻译」「绘画」和「扩展」；「定时任务」「知识库」「手机遥控」从启动台打开，并可在其右键菜单中固定。已有侧边栏会移除一次已固定的「手机遥控」，可再从启动台重新固定；「扩展」改用拔插头图标。
