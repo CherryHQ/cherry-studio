@@ -100,7 +100,7 @@ Stop if authentication, installation, or the final verification fails. Do not in
 - Keep content concise and specific to the current change set.
 - PR title and body must be written in English.
 - Never use a `hotfix` title or label for an ordinary bug fix. It opts the PR into an automatic backport PR after merge when one matching draft release is active.
-- A release hotfix may use `NONE` when it has no user-facing release note. Never provide a partial, single-language, or otherwise malformed bilingual note; the backport workflow fails closed on malformed content.
+- A release hotfix may use `NONE` when it has no user-facing release note. Never provide a partial, single-language, or otherwise malformed bilingual note; the workflow warns and skips malformed notes while continuing the code backport.
 - Never default a `release/v<version>` head to `main`; a release branch is not a pull request source branch.
 - A Spec may remain unapproved and unmerged while implementation PRs stack above it. Existing PR review and merge requirements still apply.
 - Every human-authored PR fills `Agent Note`, `Spec PR`, and `Acceptance criteria`; `N/A` requires a concise reason. Automation-authored PRs (repository workflows and Dependabot) are exempt from this metadata requirement.

@@ -1,99 +1,17 @@
-import type { CanonicalToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
+import { type CanonicalToolCall, type ToolContentBlock, ToolEditEntrySchema } from '@cherrystudio/agent-runtime/tools'
 import type { DiffFileChangeKind, DiffFileHunk } from '@cherrystudio/plugin-sdk/ui/agent'
+import { getEditLineStats } from '@renderer/utils/diffStats'
+import { isDeferredToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
-const MAX_LCS_CELLS = 2_000_000
-
-function splitNormalizedLines(text: string): string[] {
-  if (!text) return []
-  const normalized = text.replace(/\r\n/g, '\n')
-  return normalized.endsWith('\n') ? normalized.slice(0, -1).split('\n') : normalized.split('\n')
-}
-
-function countMultisetOverlap(oldSlice: readonly string[], newSlice: readonly string[]): number {
-  const counts = new Map<string, number>()
-  for (const line of oldSlice) {
-    counts.set(line, (counts.get(line) ?? 0) + 1)
-  }
-  let matched = 0
-  for (const line of newSlice) {
-    const remaining = counts.get(line) ?? 0
-    if (remaining > 0) {
-      counts.set(line, remaining - 1)
-      matched++
-    }
-  }
-  return matched
-}
-
-function computeLcsLength(oldSlice: readonly string[], newSlice: readonly string[]): number {
-  const m = oldSlice.length
-  const n = newSlice.length
-  if (m === 0 || n === 0) return 0
-  if (m * n > MAX_LCS_CELLS) {
-    return countMultisetOverlap(oldSlice, newSlice)
-  }
-  const prev = new Uint32Array(n + 1)
-  const curr = new Uint32Array(n + 1)
-  for (let i = 1; i <= m; i++) {
-    const a = oldSlice[i - 1]
-    for (let j = 1; j <= n; j++) {
-      curr[j] = a === newSlice[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], curr[j - 1])
-    }
-    prev.set(curr)
-    curr.fill(0)
-  }
-  return prev[n]
-}
-
-export function computeHunkLineStats(oldString: string, newString: string): { additions: number; deletions: number } {
-  if (oldString === newString) return { additions: 0, deletions: 0 }
-  const oldLines = splitNormalizedLines(oldString)
-  const newLines = splitNormalizedLines(newString)
-  if (oldLines.length === 0) return { additions: newLines.length, deletions: 0 }
-  if (newLines.length === 0) return { additions: 0, deletions: oldLines.length }
-
-  let prefix = 0
-  const minLen = Math.min(oldLines.length, newLines.length)
-  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {
-    prefix++
-  }
-
-  let suffix = 0
-  while (
-    suffix < oldLines.length - prefix &&
-    suffix < newLines.length - prefix &&
-    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
-  ) {
-    suffix++
-  }
-
-  const oldSlice = oldLines.slice(prefix, oldLines.length - suffix)
-  const newSlice = newLines.slice(prefix, newLines.length - suffix)
-  const lcs = computeLcsLength(oldSlice, newSlice)
-  return {
-    additions: newSlice.length - lcs,
-    deletions: oldSlice.length - lcs
-  }
-}
+import { heavyEdits, statsLane } from './jobs'
 
 interface ExtractedEditPayload {
   filePath: string
   changeKind: DiffFileChangeKind
   hunks: DiffFileHunk[]
+  fullContent?: string
   partial?: boolean
-}
-
-export function getEditLineStats(change: ExtractedEditPayload) {
-  if (!change.hunks.length || change.partial) return null
-  let additions = 0
-  let deletions = 0
-  for (const hunk of change.hunks) {
-    const delta = computeHunkLineStats(hunk.oldString ?? '', hunk.newString ?? '')
-    additions += delta.additions
-    deletions += delta.deletions
-  }
-  return { additions, deletions }
 }
 
 function toDiffHunk(hunk: {
@@ -139,12 +57,16 @@ function collectLegacyEditsArray(edits: readonly unknown[], filePath: string): E
   return hunks.length ? [{ filePath, changeKind: 'modified', hunks, partial }] : []
 }
 
-export function extractEditPayloads(
+function extractEditPayloads(
   canonical: CanonicalToolCall | undefined,
   name: string,
   input: unknown
 ): ExtractedEditPayload[] {
   if (canonical) {
+    if ((canonical.kind === 'edit' || canonical.kind === 'multi_edit') && canonical.editStats?.inOutput) {
+      const filePath = canonical.filePath?.trim()
+      return filePath ? [{ filePath, changeKind: 'modified', hunks: [] }] : []
+    }
     if (canonical.kind === 'edit') {
       const filePath = canonical.filePath?.trim()
       if (!filePath) return []
@@ -169,8 +91,10 @@ export function extractEditPayloads(
           : []
       // A replacement template describes one match. Explicit hunks describe the actual edits.
       const partial =
-        !canonical.hunks?.length && (canonical.replaceAll ?? (isPlainRecord(input) && input.replace_all === true))
-      return hunks.length ? [{ filePath, changeKind: 'modified', hunks, partial }] : []
+        Boolean(canonical.partial) ||
+        (!canonical.hunks?.length &&
+          Boolean(canonical.replaceAll ?? (isPlainRecord(input) && input.replace_all === true)))
+      return hunks.length || partial ? [{ filePath, changeKind: 'modified', hunks, partial }] : []
     }
     if (canonical.kind === 'multi_edit') {
       const filePath = canonical.filePath?.trim()
@@ -183,15 +107,14 @@ export function extractEditPayloads(
           newStartLine: entry.newStartLine
         })
       )
-      return hunks.length
-        ? [{ filePath, changeKind: 'modified', hunks, partial: canonical.edits.some((entry) => entry.replaceAll) }]
-        : []
+      const partial = Boolean(canonical.partial) || canonical.edits.some((entry) => entry.replaceAll)
+      return hunks.length || partial ? [{ filePath, changeKind: 'modified', hunks, partial }] : []
     }
     if (canonical.kind === 'write') {
       const filePath = canonical.filePath?.trim()
       if (!filePath) return []
       if (!canonical.created || canonical.content === undefined)
-        return [{ filePath, changeKind: 'modified', hunks: [] }]
+        return [{ filePath, changeKind: 'modified', hunks: [], partial: true, fullContent: canonical.content }]
       return [
         {
           filePath,
@@ -240,7 +163,16 @@ export function extractEditPayloads(
         : ''
   if (!filePath) return []
 
-  if (lowerName === 'write') return [{ filePath, changeKind: 'modified', hunks: [] }]
+  if (lowerName === 'write')
+    return [
+      {
+        filePath,
+        changeKind: 'modified',
+        hunks: [],
+        partial: true,
+        fullContent: typeof input.content === 'string' ? input.content : undefined
+      }
+    ]
   if (lowerName === 'edit') {
     if (Array.isArray(input.edits)) {
       return collectLegacyEditsArray(input.edits, filePath)
@@ -267,4 +199,69 @@ export function extractEditPayloads(
     return collectLegacyEditsArray(input.edits, filePath)
   }
   return []
+}
+
+type ProjectedEdit = ExtractedEditPayload & {
+  resolveStats?: () => Promise<void>
+  stats: ReturnType<typeof getEditLineStats>
+  inOutput: boolean
+}
+
+// Cards, turn footers and the review panel share the same immutable canonical tool.
+const projections = new WeakMap<object, { name: string; replaceAll: boolean; edits: readonly ProjectedEdit[] }>()
+
+export function projectFileEdits(
+  canonical: CanonicalToolCall | undefined,
+  name: string,
+  input: unknown
+): readonly ProjectedEdit[] {
+  const key = canonical ?? (isPlainRecord(input) ? input : undefined)
+  const cached = key && projections.get(key)
+  const replaceAll = isPlainRecord(input) && input.replace_all === true
+  if (cached && cached.name === name && cached.replaceAll === replaceAll) return cached.edits
+  const recorded = canonical?.kind === 'edit' || canonical?.kind === 'multi_edit' ? canonical.editStats : undefined
+  const edits: ProjectedEdit[] = extractEditPayloads(canonical, name, input).map((change, index) => {
+    const deferred = !recorded && key && !change.partial && typeof Worker !== 'undefined' && heavyEdits(change.hunks)
+    const edit: ProjectedEdit = {
+      ...change,
+      stats: recorded ?? (deferred ? null : getEditLineStats(change)),
+      inOutput: recorded?.inOutput === true
+    }
+    if (deferred && key) {
+      let pending: Promise<void> | undefined
+      edit.resolveStats = () =>
+        (pending ??= statsLane
+          .run({ hunks: change.hunks })
+          .catch(() => null)
+          .then((stats) => {
+            const current = projections.get(key)
+            if (current?.edits[index] !== edit) return
+            const next = current.edits.slice()
+            next[index] = { ...edit, stats, resolveStats: undefined }
+            current.edits = next
+          }))
+    }
+    return edit
+  })
+  if (key && edits.length) projections.set(key, { name, replaceAll, edits })
+  return edits
+}
+
+const recordedHunks = ToolEditEntrySchema.array()
+const decoded = new WeakMap<object, DiffFileHunk[]>()
+
+export async function loadRecordedEdits(output: unknown): Promise<DiffFileHunk[]> {
+  if (isDeferredToolOutput(output)) {
+    const { toolResultService } = await import('@renderer/services/aiTransport')
+    const result = await toolResultService.read(output.$deferredToolResult, { purpose: 'full' })
+    if (result.status !== 'ready' || result.purpose !== 'full') return []
+    output = result.output
+  }
+  if (!isPlainRecord(output)) return []
+  const cached = decoded.get(output)
+  if (cached) return cached
+  const parsed = recordedHunks.safeParse(output.recordedEdits)
+  if (!parsed.success) return []
+  decoded.set(output, parsed.data)
+  return parsed.data
 }
