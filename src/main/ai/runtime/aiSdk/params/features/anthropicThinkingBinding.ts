@@ -1,8 +1,7 @@
 import type { LanguageModelMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
-import { hasAnthropicThinkingCredential, omitIncompatibleAnthropicThinking } from '@main/ai/messages/anthropicThinking'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { hasAnthropicThinkingCredential, omitCompactedAnthropicThinking } from '@main/ai/messages/anthropicThinking'
 
 import type { RequestFeature } from '../feature'
 
@@ -13,6 +12,15 @@ function createMiddleware(useBindingControls: boolean): LanguageModelMiddleware 
     specificationVersion: 'v3',
     transformParams: async ({ params }) => {
       const anthropic = params.providerOptions?.anthropic
+      if (anthropic?.sendReasoning === false) return params
+      if (!useBindingControls) {
+        // Tool steps after the latest user message share the active turn's prefix.
+        const turnStart = params.prompt.findLastIndex((message) => message.role === 'user')
+        if (turnStart <= 0) return params
+        const history = omitCompactedAnthropicThinking(params.prompt.slice(0, turnStart))
+        return { ...params, prompt: [...history, ...params.prompt.slice(turnStart)] }
+      }
+
       const thinking = anthropic?.thinking
       if (thinking !== undefined) {
         if (thinking === null || typeof thinking !== 'object' || Array.isArray(thinking)) return params
@@ -25,16 +33,8 @@ function createMiddleware(useBindingControls: boolean): LanguageModelMiddleware 
             (part) => part.type === 'reasoning' && hasAnthropicThinkingCredential(part.providerOptions)
           )
       )
-      if (!replaysThinking || anthropic?.sendReasoning === false) return params
+      if (!replaysThinking) return params
 
-      // Compatible Anthropic gateways generally do not implement Claude's
-      // conversation-bound signature beta. Replaying a signed block after an
-      // edit or compaction makes those gateways reject the whole turn, so omit
-      // only the provider-authenticated reasoning blocks and keep visible text,
-      // tool calls and results intact.
-      if (!useBindingControls) {
-        return { ...params, prompt: omitIncompatibleAnthropicThinking(params.prompt) }
-      }
       return {
         ...params,
         providerOptions: {
@@ -51,27 +51,16 @@ function createMiddleware(useBindingControls: boolean): LanguageModelMiddleware 
 
 export const anthropicThinkingBindingFeature: RequestFeature = {
   name: 'anthropic-thinking-binding',
-  applies: (scope) => {
-    const { request, sdkConfig } = scope
-    const anthropicMessagesRoute =
-      scope.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES || sdkConfig.providerId === 'anthropic'
-    if (request.contextOwner === 'caller' || !anthropicMessagesRoute || !preservedThinkingModel.test(sdkConfig.modelId))
-      return false
-    if (scope.provider.id !== 'anthropic') return true
+  applies: ({ request, sdkConfig }) =>
+    request.contextOwner !== 'caller' &&
+    sdkConfig.providerId === 'anthropic' &&
+    preservedThinkingModel.test(sdkConfig.modelId),
+  contributeModelAdapters: ({ sdkConfig }) => {
     const settings = sdkConfig.providerSettings
-    return (
-      'baseURL' in settings &&
-      typeof settings.baseURL === 'string' &&
-      URL.parse(settings.baseURL)?.origin === 'https://api.anthropic.com'
-    )
-  },
-  contributeModelAdapters: (scope) => {
-    const settings = scope.sdkConfig.providerSettings
     const baseURL = 'baseURL' in settings ? settings.baseURL : undefined
-    const useBindingControls =
-      typeof baseURL === 'string' &&
-      URL.parse(baseURL)?.origin === 'https://api.anthropic.com' &&
-      scope.provider.id === 'anthropic'
+    const url = typeof baseURL === 'string' ? URL.parse(baseURL) : null
+    if (!url) return []
+    const useBindingControls = url.origin === 'https://api.anthropic.com'
     const plugin = definePlugin({
       name: 'anthropic-thinking-binding',
       enforce: 'pre',

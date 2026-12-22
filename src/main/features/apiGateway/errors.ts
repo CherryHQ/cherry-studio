@@ -80,9 +80,18 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
   if (!(error instanceof Error) && !APICallError.isInstance(error)) return fallback
   const api = APICallError.isInstance(error) ? error : undefined
   const nonJsonProxy413 = isNonJsonProxy413Error(api)
+  let message = nonJsonProxy413 ? PROXY_413_ERROR_MESSAGE : error.message
   let body: Record<string, unknown>
   if (nonJsonProxy413) {
     body = { message: PROXY_413_ERROR_MESSAGE }
+  } else if (
+    api?.statusCode === 400 &&
+    !api.responseBody?.trim() &&
+    api.data == null &&
+    /^(?:bad request|the request is invalid\.)$/i.test(api.message.trim())
+  ) {
+    body = {}
+    message = `${api.message.trim()} The gateway returned no error details.`
   } else {
     try {
       body = record(JSON.parse(api?.responseBody ?? '')) ?? {}
@@ -107,7 +116,7 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
   return {
     ...fallback,
     ...(api?.statusCode !== undefined && { statusCode: api.statusCode }),
-    message: nonJsonProxy413 ? PROXY_413_ERROR_MESSAGE : error.message,
+    message,
     [providerDetails]: { body, error: detail, headers, ...(nonJsonProxy413 && { nonJsonProxy413 }) }
   }
 }
@@ -257,24 +266,13 @@ function safeMessage(status: number | undefined, message: string | undefined): s
   return isDev && message && message.length > 0 ? message : fallback
 }
 
-function emptyBadRequestMessage(status: number, message: string, details: ProviderDetails | undefined): string {
-  if (
-    status !== 400 ||
-    !details ||
-    Object.keys(details.body).length > 0 ||
-    !/^(?:bad request|the request is invalid\.)$/i.test(message.trim())
-  )
-    return message
-  return `${message} The gateway returned no error details.`
-}
-
 function publicContextOverflowMessage(message: string | undefined): string {
   const detail =
     getSafeProviderErrorMessage({ message: redactSecretTokens(message ?? '') }) || 'Context length exceeded'
   return `context_length_exceeded: ${detail}`
 }
 
-export function normalizeProviderError(error: unknown): {
+function normalizeProviderError(error: unknown): {
   statusCode: number
   message: string
   type?: string
@@ -288,13 +286,10 @@ export function normalizeProviderError(error: unknown): {
   if (status !== undefined)
     return {
       statusCode: status >= 200 && status < 300 ? 502 : status,
-      message: emptyBadRequestMessage(
-        status,
+      message:
         !details && status === 400 && category === 'context_length'
           ? publicContextOverflowMessage(message)
           : safeMessage(status, message),
-        details
-      ),
       type,
       category
     }

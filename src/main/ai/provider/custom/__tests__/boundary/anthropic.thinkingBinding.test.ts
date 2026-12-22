@@ -35,11 +35,13 @@ const prompt: LanguageModelV3CallOptions['prompt'] = [
 ]
 
 async function send({
+  providerId = 'anthropic',
   baseURL = directURL,
   wireModel = modelId,
   contextOwner,
   callOptions
 }: {
+  providerId?: string
   baseURL?: string
   wireModel?: string
   contextOwner?: 'caller'
@@ -47,7 +49,7 @@ async function send({
 } = {}) {
   const scope = {
     request: { contextOwner },
-    provider: { id: 'anthropic' },
+    provider: { id: providerId },
     sdkConfig: { providerId: 'anthropic', modelId: wireModel, providerSettings: { baseURL } }
   } as unknown as RequestScope
   let body: unknown
@@ -194,72 +196,72 @@ describe('Anthropic Messages thinking binding', () => {
     expect(headers.get('anthropic-beta')).toContain(beta)
   })
 
-  it('drops signed thinking before replaying history through a compatible Anthropic gateway', async () => {
-    const scope = {
-      request: {},
-      provider: { id: 'custom-anthropic' },
-      sdkConfig: {
-        // Production resolves the Anthropic SDK adapter from the model id even
-        // when the custom provider has no explicit endpoint type.
-        providerId: 'anthropic',
-        modelId,
-        providerSettings: { baseURL: 'https://gateway.example/v1' }
-      }
-    } as unknown as RequestScope
-    expect(anthropicThinkingBindingFeature.applies?.(scope)).toBe(true)
-    const context = { middlewares: [] } as unknown as AiRequestContext
-    for (const plugin of anthropicThinkingBindingFeature.contributeModelAdapters?.(scope) ?? []) {
-      await plugin.configureContext?.(context)
-    }
-    const middleware = context.middlewares?.[0]
-    const transformed = await middleware?.transformParams?.({ params: { prompt } as never } as never)
-    expect(transformed?.prompt).toEqual([
-      { ...question, content: [...question.content] },
-      { role: 'assistant', content: [{ type: 'text', text: 'Earlier answer.' }] },
-      { role: 'user', content: [{ type: 'text', text: 'Follow up.' }] }
-    ])
+  it('negotiates binding for a copied connection to the official endpoint', async () => {
+    const { body, headers } = await send({ providerId: 'copy' })
+    expect(headers.get('anthropic-beta')).toContain(beta)
+    expect(body).toMatchObject({ thinking: { block_binding: { prefix_mismatch_behavior: 'drop_block' } } })
   })
 
-  it('preserves signed reasoning for an active tool continuation', async () => {
-    const scope = {
-      request: {},
-      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
-      provider: { id: 'custom-anthropic' },
-      sdkConfig: {
-        providerId: 'anthropic',
-        modelId,
-        providerSettings: { baseURL: 'https://gateway.example/v1' }
-      }
-    } as unknown as RequestScope
-    const context = { middlewares: [] } as unknown as AiRequestContext
-    for (const plugin of anthropicThinkingBindingFeature.contributeModelAdapters?.(scope) ?? []) {
-      await plugin.configureContext?.(context)
-    }
-    const continuation = [
-      { role: 'user', content: [{ type: 'text', text: 'Earlier question.' }] },
+  it.each([
+    { providerId: 'custom', wireModel: 'claude-haiku-5-5' },
+    { providerId: 'anthropic', wireModel: modelId },
+    { providerId: 'custom', wireModel: modelId, thinking: { type: 'between_tools' } }
+  ])('omits history signatures on compatible endpoints %#', async ({ providerId, wireModel, thinking }) => {
+    const { body, headers } = await send({
+      providerId,
+      wireModel,
+      baseURL: 'https://gateway.example/v1',
+      callOptions: { providerOptions: { anthropic: { thinking } } }
+    })
+    expect(headers.get('anthropic-beta') ?? '').not.toContain(beta)
+    expect(body).toMatchObject({ messages: [{}, { content: [{ type: 'text', text: 'Earlier answer.' }] }, {}] })
+  })
+
+  it('keeps only the current tool chain signed on compatible endpoints', async () => {
+    const step = (id: string): LanguageModelV3CallOptions['prompt'] => [
       {
         role: 'assistant',
         content: [
-          { type: 'reasoning', text: '', providerOptions: { anthropic: { signature: 'signed-by-claude' } } },
-          { type: 'tool-call', toolCallId: 'tool-1', toolName: 'lookup', input: { query: 'today' } }
+          { type: 'reasoning', text: '', providerOptions: { anthropic: { signature: id } } },
+          { type: 'tool-call', toolCallId: id, toolName: 'lookup', input: {} }
         ]
       },
       {
         role: 'tool',
-        content: [
-          {
-            type: 'tool-result',
-            toolCallId: 'tool-1',
-            toolName: 'lookup',
-            output: { type: 'text', value: 'Found it.' }
-          }
-        ]
+        content: [{ type: 'tool-result', toolCallId: id, toolName: 'lookup', output: { type: 'text', value: 'Found' } }]
       }
-    ] as LanguageModelV3CallOptions['prompt']
-    const transformed = await context.middlewares?.[0]?.transformParams?.({
-      params: { prompt: continuation } as never
-    } as never)
-    expect(transformed?.prompt).toEqual(continuation)
+    ]
+    const { body } = await send({
+      providerId: 'custom',
+      baseURL: 'https://gateway.example/v1',
+      callOptions: {
+        prompt: [prompt[0], ...step('old'), prompt[1], prompt[2], ...step('first'), ...step('second')],
+        tools: [{ type: 'function', name: 'lookup', inputSchema: { type: 'object' } }]
+      }
+    })
+    expect(body).toMatchObject({
+      messages: [
+        {},
+        { content: [{ type: 'tool_use', id: 'old' }] },
+        { content: [{ type: 'tool_result', tool_use_id: 'old' }] },
+        { content: [{ type: 'text', text: 'Earlier answer.' }] },
+        {},
+        {
+          content: [
+            { type: 'thinking', signature: 'first' },
+            { type: 'tool_use', id: 'first' }
+          ]
+        },
+        {},
+        {
+          content: [
+            { type: 'thinking', signature: 'second' },
+            { type: 'tool_use', id: 'second' }
+          ]
+        },
+        {}
+      ]
+    })
   })
 
   it.each([
