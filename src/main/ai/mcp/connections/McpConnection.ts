@@ -39,6 +39,7 @@ export interface McpInteractionContext {
 }
 
 export interface McpConnectionEvents {
+  closed?(error: Error): void
   toolsChanged(error: Error | null, tools: Tool[] | null): void
   promptsChanged(error: Error | null, prompts: Prompt[] | null): void
   resourcesChanged(error: Error | null, resources: Resource[] | null): void

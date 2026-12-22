@@ -1,9 +1,14 @@
+import { createRequire } from 'node:module'
+
 import {
   InMemoryTransport,
   isJSONRPCRequest,
   ProtocolError,
+  SdkError,
+  SdkErrorCode,
   type ClientCapabilities
 } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -20,6 +25,7 @@ function createEvents(): McpConnectionEvents {
     resourcesChanged: vi.fn(),
     resourceUpdated: vi.fn(),
     taskUpdated: vi.fn(),
+    closed: vi.fn(),
     log: vi.fn()
   }
 }
@@ -893,12 +899,104 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     await expectRejectsBeforeDeadline(connection.cancelTask('task-1', opts()), 'cancelTask')
   })
 
+  it('checks TTL before polling a live server after the initial wait', async () => {
+    const { connection } = await connectModernWithTasks((server, tasks) => {
+      server.registerTool(
+        'expires',
+        { inputSchema: z.object({}) },
+        async (_args, ctx) => (await tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 100 })).result
+      )
+    })
+    const get = vi.spyOn(connection, 'getTask')
+    await expect(
+      connection.callTool('expires', {}, { signal: AbortSignal.timeout(5000), timeoutMs: 5000 })
+    ).rejects.toThrow(/exceeded TTL/)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('reports connection closure when the peer exits during an in-flight task request', async () => {
+    const { connection, peer } = await connectModernWithTasks(() => {})
+    const original = peer.onmessage
+    peer.onmessage = (message, extra) => {
+      if (isJSONRPCRequest(message) && message.method === 'tasks/get') return peer.close()
+      return original?.(message, extra)
+    }
+    const error = await expectRejectsBeforeDeadline(connection.getTask('pending'), 'in-flight tasks/get')
+    expect(error).toMatchObject({ code: SdkErrorCode.ConnectionClosed })
+  })
+
+  it.each(['callTool', 'forwardRequest'])('ends %s polling when the stdio process exits', async (method) => {
+    const require = createRequire(import.meta.url)
+    const script = `
+      const { McpServer } = require(${JSON.stringify(require.resolve('@modelcontextprotocol/server'))})
+      const { serveStdio } = require(${JSON.stringify(require.resolve('@modelcontextprotocol/server/stdio'))})
+      const { TasksExtension, InMemoryTaskStore } = require(${JSON.stringify(require.resolve('@modelcontextprotocol/server/ext/tasks'))})
+      const { createInterface } = require('node:readline')
+      createInterface({ input: process.stdin }).on('line', line => {
+        const { method } = JSON.parse(line)
+        if (method) console.error(method)
+      })
+      serveStdio(() => {
+        const tasks = new TasksExtension(new InMemoryTaskStore())
+        const server = new McpServer({ name: 'exiting', version: '1' }, { extensions: [tasks] })
+        server.registerTool('job', { inputSchema: {} }, async (_args, ctx) => {
+          const result = await tasks.create(ctx, { pollIntervalMs: 12000, ttlMs: 60000 })
+          setTimeout(() => process.exit(0), 100)
+          return result
+        })
+        return server
+      })
+    `
+    const transport = new StdioClientTransport({ command: process.execPath, args: ['-e', script], stderr: 'pipe' })
+    let requests = ''
+    transport.stderr?.on('data', (chunk) => {
+      requests += chunk
+    })
+    const events = createEvents()
+    const connection = new ClientMcpConnection(
+      { name: 'test', version: '1' },
+      {
+        capabilities: { elicitation: { form: {} }, sampling: {}, roots: {} },
+        versionNegotiation: { mode: { pin: '2026-07-28' } }
+      },
+      events
+    )
+    cleanups.push(() => connection.close())
+    await connection.connect(transport)
+    expect(connection.supportsTasks).toBe(true)
+    const received = vi.spyOn(transport, 'onmessage')
+    const get = vi.spyOn(connection, 'getTask')
+    const cancel = vi.spyOn(connection, 'cancelTask')
+    const options = { signal: new AbortController().signal, timeoutMs: 60_000, capabilities: {} }
+    const pending =
+      method === 'callTool'
+        ? connection.callTool('job', {}, options)
+        : connection.forwardRequest('tools/call', { name: 'job', arguments: {} }, options)
+    const error = await expectRejectsBeforeDeadline(pending, method)
+    expect(received).toHaveBeenCalledWith(
+      expect.objectContaining({ result: expect.objectContaining({ resultType: 'task', pollIntervalMs: 12_000 }) })
+    )
+    expect(error).toBeInstanceOf(SdkError)
+    expect(error).toMatchObject({ code: SdkErrorCode.ConnectionClosed, message: 'Connection closed' })
+    expect(transport.pid).toBeNull()
+    expect(requests).toContain('tools/call')
+    expect(requests).not.toMatch(/tasks\/(get|cancel)/)
+    expect(events.closed).toHaveBeenCalledExactlyOnceWith(error)
+    expect(get).not.toHaveBeenCalled()
+    expect(cancel).not.toHaveBeenCalled()
+    expect(events.log).not.toHaveBeenCalledWith(
+      'warning',
+      'subscriptions',
+      expect.stringContaining('could not be restored')
+    )
+  })
+
   it('aborts callTool task polling immediately on connection.close() without calling cancelTask', async () => {
     let markTaskCreated!: () => void
     const taskCreated = new Promise<void>((resolve) => {
       markTaskCreated = resolve
     })
-    const { connection } = await connectModernWithTasks((server, tasks) => {
+    const { connection, events } = await connectModernWithTasks((server, tasks) => {
       server.registerTool('slow_poll_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
         const { result } = await tasks.createTask(ctx, { pollIntervalMs: 30_000, ttlMs: 60_000 })
         markTaskCreated()
@@ -914,9 +1012,12 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     )
     await taskCreated
     await new Promise((resolve) => setTimeout(resolve, 50))
+    const started = performance.now()
     await connection.close()
 
     await expectRejectsBeforeDeadline(pending, 'callTool polling')
+    expect(performance.now() - started).toBeLessThan(500)
+    expect(events.closed).not.toHaveBeenCalled()
     expect(cancelSpy).not.toHaveBeenCalled()
   })
 
@@ -925,7 +1026,7 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     const taskCreated = new Promise<void>((resolve) => {
       markTaskCreated = resolve
     })
-    const { connection } = await connectModernWithTasks((server, tasks) => {
+    const { connection, events } = await connectModernWithTasks((server, tasks) => {
       server.registerTool('gateway_slow_poll', { inputSchema: z.object({}) }, async (_args, ctx) => {
         const { result } = await tasks.createTask(ctx, { pollIntervalMs: 30_000, ttlMs: 60_000 })
         markTaskCreated()
@@ -941,9 +1042,12 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     )
     await taskCreated
     await new Promise((resolve) => setTimeout(resolve, 50))
+    const started = performance.now()
     await connection.close()
 
     await expectRejectsBeforeDeadline(pending, 'forwardRequest polling')
+    expect(performance.now() - started).toBeLessThan(500)
+    expect(events.closed).not.toHaveBeenCalled()
     expect(cancelSpy).not.toHaveBeenCalled()
   })
 })

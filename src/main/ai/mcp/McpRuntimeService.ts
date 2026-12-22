@@ -288,6 +288,7 @@ export class McpRuntimeService extends BaseService {
   private stopping = false
   private readonly _onToolListChanged = new Emitter<McpToolListChangedEvent>()
   readonly onToolListChanged: Event<McpToolListChangedEvent> = this._onToolListChanged.event
+  private readonly pendingDisconnects = new Map<string, Error>()
   private readonly connectionGenerations = new Map<string, symbol>()
   private readonly serverCloseGenerations = new Map<string, symbol>()
   private readonly _onCatalogChanged = new Emitter<{ serverId: string; kind: 'prompts' | 'resources' | 'events' }>()
@@ -329,6 +330,7 @@ export class McpRuntimeService extends BaseService {
 
   protected async onStop(): Promise<void> {
     this.stopping = true
+    this.pendingDisconnects.clear()
     this.connectionGenerations.clear()
     this.serverCloseGenerations.clear()
     this.oauthCoordinator.close()
@@ -497,6 +499,18 @@ export class McpRuntimeService extends BaseService {
   private connectionEvents(server: McpServer, generation: symbol): McpConnectionEvents {
     const current = () => this.connectionGenerations.get(this.getServerKey(server)) === generation
     return {
+      closed: (error) => {
+        if (!current() || this.stopping || this.isStopped || this.isDestroyed || this.removedServerIds.has(server.id))
+          return
+        const key = this.getServerKey(server)
+        const existing = this.connections.get(key)
+        // The pending operation owns cleanup until it can publish or reject this connection.
+        if (!existing || this.pendingProbes.has(key)) {
+          this.pendingDisconnects.set(key, error)
+          return
+        }
+        this.handleConnectionClosed(server, key, existing, error)
+      },
       toolsChanged: (error, tools) => {
         if (!current()) return
         if (error) {
@@ -540,6 +554,22 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
+  private handleConnectionClosed(server: McpServer, serverKey: string, existing: McpConnection, error: Error): void {
+    void this.closeConnection(serverKey, existing, { clearLogs: false }).catch((closeError) =>
+      this.logFailure(server, 'mcp.close', closeError)
+    )
+    if (!mcpServerService.findByIdOrName(server.id)?.isActive) return
+    getServerLogger(server).warn('MCP server connection closed unexpectedly', { error })
+    this.emitServerLog(server, {
+      timestamp: Date.now(),
+      level: 'error',
+      message: `Server connection closed unexpectedly: ${error.message}`,
+      data: redactSensitive(error),
+      source: 'client'
+    })
+    this.setServerStatus(server.id, 'error', error)
+  }
+
   private async createConnection(
     server: McpServer,
     requestContext?: McpInteractionContext | null,
@@ -550,7 +580,10 @@ export class McpRuntimeService extends BaseService {
     const serverKey = this.getServerKey(server)
     const generation = legacyCandidateGeneration ?? Symbol()
     // Keep the current connection's events active while the candidate is being verified.
-    if (!legacyCandidateGeneration) this.connectionGenerations.set(serverKey, generation)
+    if (!legacyCandidateGeneration) {
+      this.pendingDisconnects.delete(serverKey)
+      this.connectionGenerations.set(serverKey, generation)
+    }
     const events = this.connectionEvents(server, generation)
 
     if (mcpTransportKind(server) === 'inMemory') {
@@ -734,6 +767,12 @@ export class McpRuntimeService extends BaseService {
           controller.signal.throwIfAborted()
           throw new Error('MCP runtime is stopping')
         }
+        const closed = this.pendingDisconnects.get(serverKey)
+        if (closed) {
+          this.connectionGenerations.delete(serverKey)
+          await connection.close().catch((error) => this.logFailure(server, 'mcp.close', error))
+          throw closed
+        }
         this.connections.set(serverKey, connection)
         this.setServerStatus(server.id, 'connected')
         this.emitServerLog(server, {
@@ -744,9 +783,10 @@ export class McpRuntimeService extends BaseService {
         })
         return connection
       } catch (error) {
+        const disconnected = this.pendingDisconnects.delete(serverKey)
         const cancelled = controller.signal.aborted && !UnauthorizedError.isInstance(controller.signal.reason)
         const stopping = this.stopping || this.isStopped || this.isDestroyed
-        if (!cancelled && !stopping && !this.removedServerIds.has(server.id)) {
+        if (!disconnected && !cancelled && !stopping && !this.removedServerIds.has(server.id)) {
           this.recordScopeChallenge(server, error)
           this.recordConnectionFailure(server, error, interactive)
         }
@@ -802,8 +842,16 @@ export class McpRuntimeService extends BaseService {
     const probe = (async () => {
       try {
         await existing.health()
+        const closed = this.pendingDisconnects.get(serverKey)
+        if (closed) throw closed
       } catch (error) {
         assertCurrent()
+        const closed = this.pendingDisconnects.get(serverKey)
+        if (closed) {
+          this.pendingDisconnects.delete(serverKey)
+          this.handleConnectionClosed(server, serverKey, existing, closed)
+          throw closed
+        }
         this.logFailure(server, 'mcp.health', error)
         this.recordScopeChallenge(server, error)
         this.recordConnectionFailure(server, error, false)
@@ -814,6 +862,7 @@ export class McpRuntimeService extends BaseService {
         throw error
       }
       assertCurrent()
+      this.pendingProbes.delete(serverKey)
       this.connectFailures.delete(serverKey)
       this.setServerStatus(server.id, 'connected')
       return existing
@@ -1944,7 +1993,7 @@ export class McpRuntimeService extends BaseService {
     await Promise.allSettled([...keys].map((key) => this.closeConnection(key)))
   }
 
-  private async closeConnection(serverKey: string, expected?: McpConnection): Promise<void> {
+  private async closeConnection(serverKey: string, expected?: McpConnection, { clearLogs = true } = {}): Promise<void> {
     const pending = this.pendingConnectionClosures.get(serverKey)
     if (pending && 'closing' in pending) return pending.closing
     const connection = pending?.failed ?? this.connections.get(serverKey)
@@ -1960,7 +2009,7 @@ export class McpRuntimeService extends BaseService {
         throw error
       }
       this.pendingConnectionClosures.delete(serverKey)
-      this.serverLogs.remove(serverKey)
+      if (clearLogs) this.serverLogs.remove(serverKey)
     })
     this.pendingConnectionClosures.set(serverKey, { closing })
     return closing
@@ -1969,6 +2018,9 @@ export class McpRuntimeService extends BaseService {
   private async closeConnectionsForServer(serverId: string): Promise<void> {
     this.serverCloseGenerations.set(serverId, Symbol(serverId))
     this.abortActiveToolCalls(serverId)
+    for (const key of this.pendingDisconnects.keys()) {
+      if (this.isServerKeyForId(key, serverId)) this.pendingDisconnects.delete(key)
+    }
     for (const key of this.pendingProbes.keys()) {
       if (this.isServerKeyForId(key, serverId)) this.pendingProbes.delete(key)
     }
