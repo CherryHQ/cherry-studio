@@ -150,7 +150,9 @@ export function AgentToolCallCard({
   const changes = useMemo(
     () =>
       phase === 'done' && !isStreaming && !canonicalTool?.turnEnded
-        ? extractEditPayloads(canonicalTool, toolName ?? '', input).filter((change) => change.hunks.length)
+        ? extractEditPayloads(canonicalTool, toolName ?? '', input)
+            .filter((change) => change.hunks.length)
+            .map((change) => ({ ...change, stats: getEditLineStats(change) }))
         : [],
     [canonicalTool, toolName, input, phase, isStreaming]
   )
@@ -224,7 +226,7 @@ export function AgentToolCallCard({
   const isFile = fileMutation || presentation.key === AgentToolsType.Read
   const showPanel = !!toolCallId && !!actions?.openDiffReview && changes.length > 0
   const diffAction = (change: (typeof changes)[number]) => {
-    const { additions: added, deletions: removed } = getEditLineStats(change) ?? { additions: 0, deletions: 0 }
+    const { additions: added, deletions: removed } = change.stats ?? { additions: 0, deletions: 0 }
     return (
       <button
         type="button"
