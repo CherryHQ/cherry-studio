@@ -6,6 +6,7 @@ import { afterEach, vi } from 'vitest'
 
 import {
   assertOwnedAppIsolation,
+  focusOwnedMainWindow,
   inspectOwnedNotificationHistory,
   inspectOwnedWindowsByUrl,
   isOwnedGlobalShortcutRegistered,
@@ -206,6 +207,43 @@ describe('owned application debug bridge', () => {
       )
       expect(await setOwnedMainWindowFocus(record, focused)).toEqual({ focused })
       expect(mainFocused).toBe(focused)
+    }
+  )
+
+  it.each(['macos', 'windows'] as const)(
+    'focuses the %s main window without re-showing it, which would hide a pinned Quick Assistant',
+    async (platform) => {
+      const record = ownedApp(platform)
+      mainInspector()
+      let mainFocused = false
+      const shows: string[] = []
+      const main = {
+        webContents: { getURL: () => 'http://localhost:5173/windows/main/index.html', focus: () => {} },
+        show: () => shows.push('show'),
+        focus: () => {
+          mainFocused = true
+        },
+        isFocused: () => mainFocused
+      }
+      const quickAssistant = {
+        webContents: { getURL: () => 'http://localhost:5173/windows/quickAssistant/index.html' }
+      }
+      const context = createVmContext({
+        URL,
+        process: {
+          mainModule: {
+            require: () => ({
+              app: { focus: () => {} },
+              BrowserWindow: { getAllWindows: () => [quickAssistant, main] }
+            })
+          }
+        }
+      })
+      evaluateCdpExpressionMock.mockImplementation(async (_url: string, expression: string) =>
+        runInContext(expression, context)
+      )
+      expect(await focusOwnedMainWindow(record)).toEqual({ focused: true })
+      expect(shows).toEqual([])
     }
   )
 
