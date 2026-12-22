@@ -2169,6 +2169,7 @@
   "extensions.install.dropzone_hint": "选择 mcp.json 将自动切换至 MCP JSON 导入",
   "extensions.install.dropzone_label": "拖入或选择 .zip、.dxt、.mcpb 或 mcp.json",
   "extensions.install.file_placeholder": "选择 .zip、.dxt、.mcpb 或 mcp.json 文件路径",
+  "extensions.install.repreview": "重新预览",
   "extensions.install.skill.description": "支持 Git 链接、技能链接、本地文件夹或 .zip 压缩包",
   "extensions.install.skill.dropzone_hint": "压缩包内应包含 SKILL.md 目录",
   "extensions.install.skill.dropzone_label": "拖入或选择 .zip 技能压缩包",
