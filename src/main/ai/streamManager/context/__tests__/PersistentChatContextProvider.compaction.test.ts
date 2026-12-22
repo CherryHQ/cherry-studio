@@ -7,19 +7,26 @@
  *   4. multiple markers on path → deepest wins
  */
 
+import { EventEmitter } from 'node:events'
+
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import type { UIMessageChunk } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { estimateTokenCount } from 'tokenx'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type * as AiCore from '@cherrystudio/ai-core'
 import type * as MessageServiceModule from '@data/services/MessageService'
+import type { AiService } from '@main/ai/AiService'
+import { BaseService } from '@main/core/lifecycle/BaseService'
+import { applyMessageProjectionUpdate, type MessageProjectionView } from '@shared/ai/messageProjection'
 import { DEFAULT_CONTEXT_SETTINGS } from '@shared/data/types/contextSettings'
 import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
-import { makeAssistant, makeProvider } from '../../../__tests__/fixtures'
+import { makeProvider } from '../../../__tests__/fixtures'
 import type * as RequestContextSettingsModule from '../../../contextBuild/resolveRequestContextSettings'
+import type * as Observability from '../../../observability'
 import type { RequestScope } from '../../../runtime/aiSdk/params/scope'
 import { ToolRegistry } from '../../../tools/adapters/aiSdk/registry'
 
@@ -77,6 +84,8 @@ vi.mock('@data/services/FileEntryService', () => ({
 vi.mock('@main/data/services/MessageService', async (importOriginal) => ({
   ...(await importOriginal<typeof MessageServiceModule>()),
   messageService: {
+    findPendingAssistantMessageIds: () => [],
+    finalizeAssistantMessage: vi.fn((id: string) => ({ id })),
     getPathToNode: mockGetPathToNode,
     setCompactionSummary: mockSetCompactionSummary,
     getById: vi.fn(),
@@ -91,6 +100,7 @@ vi.mock('@main/data/services/MessageService', async (importOriginal) => ({
 // Mock resolveRequestContextSettings — controls whether compression is on.
 // Path relative to this test file: __tests__ → context → streamManager → ai → contextBuild
 vi.mock('../../../contextBuild/resolveRequestContextSettings', () => ({
+  resolveGlobalContextSettings: () => DEFAULT_CONTEXT_SETTINGS,
   resolveRequestContextSettings: mockResolveRequestContextSettings
 }))
 
@@ -112,6 +122,8 @@ vi.mock('@application', async () => {
   const base = mockApplicationFactory()
   const originalGet = base.application.get
   base.application.get = vi.fn((name: string) => {
+    if (name === 'AiService') return { streamText }
+    if (name === 'TraceStorageService') return { saveSpans: async () => {} }
     if (name === 'AiStreamManager') {
       return { broadcastTopicError: vi.fn() }
     }
@@ -152,7 +164,8 @@ vi.mock('../modelResolution', () => ({
   resolvePersistentSiblingsGroupId: vi.fn(() => 1)
 }))
 
-vi.mock('../../../observability', () => ({
+vi.mock('../../../observability', async (importOriginal) => ({
+  ...(await importOriginal<typeof Observability>()),
   startAiChildTurnSpan: vi.fn(() => ({ rootSpan: { end: vi.fn(), setStatus: vi.fn() } })),
   applyTurnInputAttributes: vi.fn()
 }))
@@ -171,6 +184,7 @@ vi.mock('@main/services/TopicNamingService', () => ({
   }
 }))
 
+const streamText = vi.fn<AiService['streamText']>()
 // Import provider after all mocks are in place.
 const { PersistentChatContextProvider } = await import('../PersistentChatContextProvider')
 
@@ -299,6 +313,24 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     })
     // Owned tool-output blob entry → passes resolveOwnedBlobPath's isToolOutputBlobEntry gate.
     mockFindFileEntryById.mockReturnValue({ origin: 'internal', cleanupPolicy: 'delete_when_unreferenced', ext: 'txt' })
+  })
+
+  it('keeps the topic and latest clear marker separate for either primary provider', async () => {
+    compressionOn()
+    for (const marker of ['first', 'second']) {
+      mockGetPathToNode.mockReturnValue([
+        { id: marker, data: { parts: [{ type: 'data-clear' }] } },
+        fakeMsg('u', 'user', 'hello')
+      ])
+      const { prepared } = await makeHistory('u', [
+        createUniqueModelId('openai-codex', 'gpt-6.3-astra'),
+        DEFAULT_MODEL_ID
+      ])
+      expect(prepared.models.map((m) => m.request.conversation)).toEqual([
+        { topicId: 'topic-1', id: 'topic-1', clearContextMarkerId: marker },
+        { topicId: 'topic-1', id: 'topic-1', clearContextMarkerId: marker }
+      ])
+    }
   })
 
   it('1. under budget, no marker → full history served, no summarization', async () => {
@@ -719,41 +751,126 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     ])
   }
 
-  it.each([
-    { outcome: 'success', status: 'done', messageIds: ['compaction:a2', 'u3'] },
-    { outcome: 'empty', status: 'skipped', messageIds: ['u1', 'a1', 'u2', 'a2', 'u3'] },
-    { outcome: 'error', status: 'failed', messageIds: ['u1', 'a1', 'u2', 'a2', 'u3'] }
-  ])('keeps live progress separate from execution anchors after $outcome', async ({ outcome, status, messageIds }) => {
+  it('keeps the full history and a warning for each reply when the compressor is unavailable', async () => {
+    fiveBigTurns()
+    compressionOn(null)
+    const { messages, prepared } = await makeHistory('u3', [
+      DEFAULT_MODEL_ID,
+      createUniqueModelId('openai', 'other-model')
+    ])
+    expect(messages.map((message) => message.id)).toEqual(['u1', 'a1', 'u2', 'a2', 'u3'])
+    expect(prepared.models).toHaveLength(2)
+    for (const model of prepared.models) {
+      expect(model.compactionAnchors).toEqual([
+        {
+          id: 'compression-model:topic-1',
+          data: { status: 'failed', reason: 'model-unavailable', phase: 'turn-start' }
+        }
+      ])
+    }
+  })
+
+  it.each(['reply', 'error'])('projects and archives a failed turn-start fold on desktop %s', async (outcome) => {
+    const { AiStreamManager } = await import('../../AiStreamManager')
+    const { messageService } = await import('@main/data/services/MessageService')
+    BaseService.resetInstances()
+    const manager = new AiStreamManager()
+    await manager._doInit()
+    onTestFinished(() => manager._doDestroy())
     fiveBigTurns()
     compressionOn()
-    const summary = Promise.withResolvers<string>()
-    mockSummarizeModelMessages.mockReturnValueOnce(summary.promise)
-    const preparation = makeHistory('u3', [DEFAULT_MODEL_ID, createUniqueModelId('openai', 'other-model')])
-    const keys = ['message.context.compacting.ph0', 'message.context.compacting.ph1'] as const
-
-    try {
-      await vi.waitFor(() => {
-        for (const key of keys) expect(MockMainCacheServiceUtils.getSharedCacheValue(key)).toBe(true)
-      })
-      expect(capturedChunks).toEqual([])
-    } finally {
-      if (outcome === 'error') summary.reject(new Error('summarizer failed'))
-      else summary.resolve(outcome === 'success' ? 'SUMMARY_TEXT' : '')
-    }
-
-    const { prepared, messages } = await preparation
-
-    for (const key of keys) expect(MockMainCacheServiceUtils.getSharedCacheValue(key)).toBeUndefined()
-    expect(capturedChunks).toEqual([])
-    expect(prepared.compactionAnchors).toEqual([
-      {
-        id: expect.any(String),
-        data: expect.objectContaining({ status, phase: 'turn-start' })
+    mockSummarizeModelMessages.mockRejectedValueOnce(new Error('summary unavailable'))
+    vi.mocked(messageService.createUserMessageWithPlaceholders).mockReturnValueOnce({
+      userMessage: fakeMsg('u3', 'user', 'q'),
+      placeholders: [fakeMsg('ph0', 'assistant', '')]
+    } as ReturnType<typeof messageService.createUserMessageWithPlaceholders>)
+    let feed!: ReadableStreamDefaultController<UIMessageChunk>
+    const stream = new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        feed = controller
       }
-    ])
-    expect(messages.map((message) => message.id)).toEqual(messageIds)
-    if (outcome !== 'success') expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+    })
+    const source = Promise.withResolvers<Awaited<ReturnType<AiService['streamText']>>>()
+    streamText.mockReturnValueOnce(source.promise)
+    const topicId = 'topic-1'
+    const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false }) as unknown as Electron.WebContents
+    let view: MessageProjectionView | null = null
+    view = await manager.attachProjection(sender, topicId, 'desktop', (update) => {
+      if (view && update.type !== 'parts') view = applyMessageProjectionUpdate(view, update) ?? null
+    })
+    const warning = {
+      type: 'data-compaction-anchor',
+      data: { status: 'failed', phase: 'turn-start', reason: 'summary-failed' }
+    }
+    const reply = [
+      warning,
+      { toolCallId: 'read' },
+      { type: 'data-compaction-anchor', data: { phase: 'in-loop', status: 'failed' } },
+      { text: 'Answer' }
+    ]
+    await manager.dispatchCommand({
+      topicId,
+      trigger: 'submit-message',
+      parentAnchorId: 'a2',
+      userMessageParts: [{ type: 'text', text: 'q' }]
+    })
+    await vi.waitFor(() => expect(view?.messages[0]?.parts).toMatchObject([warning]))
+    if (outcome === 'error') source.reject(new Error('main request failed'))
+    else {
+      source.resolve({ kind: 'chunks', stream })
+      feed.enqueue({ type: 'start', messageId: 'ph0' })
+      feed.enqueue({ type: 'tool-input-available', toolCallId: 'read', toolName: 'Read', input: {} })
+      feed.enqueue({ type: 'tool-output-available', toolCallId: 'read', output: 'ok' })
+      await vi.waitFor(() => expect(view?.messages[0]?.parts.at(-1)).toMatchObject({ state: 'output-available' }))
+      const sink = streamText.mock.calls[0][0].compactionSink!
+      sink('loop', { phase: 'in-loop', status: 'compacting' })
+      sink('loop', { phase: 'in-loop', status: 'failed', reason: 'rate-limited' })
+      feed.enqueue({ type: 'text-start', id: 'reply' })
+      feed.enqueue({ type: 'text-delta', id: 'reply', delta: 'Answer' })
+      await vi.waitFor(() => expect(view?.messages[0]?.parts).toMatchObject(reply))
+      feed.enqueue({ type: 'text-end', id: 'reply' })
+      feed.enqueue({ type: 'finish' })
+      feed.close()
+    }
+    await vi.waitFor(() => expect(messageService.finalizeAssistantMessage).toHaveBeenCalledOnce())
+    const saved = vi.mocked(messageService.finalizeAssistantMessage).mock.calls[0][1]
+    expect(saved.status).toBe(outcome === 'error' ? 'error' : 'success')
+    expect(saved.data.parts).toMatchObject(outcome === 'error' ? [warning, { type: 'data-error' }] : reply)
   })
+
+  it.each(['success', 'empty', 'error'] as const)(
+    'publishes progress before summarization settles and clears it after %s',
+    async (outcome) => {
+      fiveBigTurns()
+      compressionOn()
+      const summary = Promise.withResolvers<string>()
+      mockSummarizeModelMessages.mockReturnValueOnce(summary.promise)
+      const preparation = makeHistory('u3', [DEFAULT_MODEL_ID, createUniqueModelId('openai', 'other-model')])
+      const keys = ['message.context.compacting.ph0', 'message.context.compacting.ph1'] as const
+
+      try {
+        await vi.waitFor(() => {
+          for (const key of keys) expect(MockMainCacheServiceUtils.getSharedCacheValue(key)).toBe(true)
+        })
+        expect(capturedChunks.filter((chunk) => chunk.type === 'data-compaction-anchor')).toEqual([
+          expect.objectContaining({ data: expect.objectContaining({ status: 'compacting' }) })
+        ])
+      } finally {
+        if (outcome === 'error') summary.reject(new Error('summarizer failed'))
+        else summary.resolve(outcome === 'success' ? 'SUMMARY_TEXT' : '')
+        await preparation
+      }
+
+      for (const key of keys) expect(MockMainCacheServiceUtils.getSharedCacheValue(key)).toBeUndefined()
+      const anchors = capturedChunks.filter((chunk) => chunk.type === 'data-compaction-anchor')
+      expect(anchors.map((chunk) => chunk.data.status)).toEqual([
+        'compacting',
+        outcome === 'success' ? 'done' : outcome === 'error' ? 'failed' : 'skipped'
+      ])
+      if (outcome === 'error') expect(anchors[1].data).toMatchObject({ reason: 'summary-failed' })
+      expect(new Set(anchors.map((chunk) => chunk.id)).size).toBe(1)
+    }
+  )
 
   it('2d. blobs of compacted-away tool outputs stay on the request allow-list', async () => {
     // a1 carries a persisted tool-output envelope and is folded behind a2's
@@ -1119,12 +1236,11 @@ const estimateModelMessages = (messages: Array<{ content: unknown }>) =>
 function inLoopScope(contextWindow: number): RequestScope {
   return {
     request: { conversation: { id: 'topic-1', topicId: 'topic-1' } },
-    assistant: makeAssistant(),
     model: makeModel(DEFAULT_MODEL_ID, contextWindow),
     provider: makeProvider({ id: 'openai', defaultChatEndpoint: 'openai-chat-completions', endpointConfigs: {} }),
     contextSettings: DEFAULT_CONTEXT_SETTINGS,
-    compressionModel: { languageModel: new MockLanguageModelV3({ modelId: 'compression-model' }), contextWindow },
     hasMessageAnchor: true,
+    compressionModel: { languageModel: new MockLanguageModelV3({ modelId: 'compression-model' }), contextWindow },
     signal: undefined,
     registry: new ToolRegistry(),
     mcpToolIds: new Set(),

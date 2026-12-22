@@ -33,19 +33,13 @@ export type CompactionSummaryCapability = 'available' | 'if-reported' | 'unavail
  * are keyed by id, so the second write updates the first in place and the UI can
  * move from a spinner to the settled anchor without a second element.
  *
- * The terminal states are not interchangeable:
- * - `done` — the fold actually replaced messages; carries the before/after metrics.
- * - `skipped` — the attempt changed nothing (nothing old enough to summarize or
- *   an empty summary). It carries no metrics, renders no timeline marker, and is
- *   dropped from the persisted message.
- *   Settling a no-op as `done` is what made an untouched history report "context
- *   compacted" with `preTokens === postTokens` and `foldedCount: 0` (#17837).
- *
- * - `failed` — model resolution or summarization failed. The warning remains
- *   visible while the chat continues with un-compacted history.
+ * - `done` carries metrics for a fold that replaced messages.
+ * - `skipped` clears a no-op spinner without a timeline marker.
+ * - `failed` warns that the request continues without the attempted fold.
  */
 export interface CompactionAnchorData {
   status: 'compacting' | 'done' | 'skipped' | 'failed'
+  reason?: 'rate-limited' | 'model-unavailable' | 'summary-failed'
   phase: CompactionPhase
   trigger?: CompactionTrigger
   startedAt?: string

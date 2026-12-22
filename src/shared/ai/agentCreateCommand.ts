@@ -6,7 +6,7 @@ import type { AgentType } from '@shared/data/types/agent'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { CreateAgentCommand } from '@shared/ipc/schemas/ai'
 
-/** The avatar a new Agent starts with when none (or no valid emoji) was chosen. */
+/** The avatar shown for an Agent that has none; new Agents get a random Cherry IP avatar instead. */
 export const DEFAULT_AGENT_CREATE_AVATAR = '✨'
 
 /** The values every Agent create entry point (wizard, auto create, conversation tools) collects. */

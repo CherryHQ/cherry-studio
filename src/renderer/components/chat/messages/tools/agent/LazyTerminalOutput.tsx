@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 
 import { technical, StreamText } from '@renderer/components/StreamText'
 
+import { useTerminalReading } from '../../blocks/MessagePartsContext'
 import { useIsStreaming } from '../shared/GenericTools'
 
 const LazyTerminalOutputView = lazy(async () => {
@@ -12,17 +13,21 @@ const LazyTerminalOutputView = lazy(async () => {
 export interface LazyTerminalOutputProps {
   content: string
   commandMode?: boolean
+  preserveReading?: boolean
   maxHeight?: string
   className?: string
 }
 
 /** Lazy-loaded wrapper keeping `ansi-to-react` outside the synchronous tool presenter chunk. */
-export function LazyTerminalOutput(props: LazyTerminalOutputProps) {
+export function LazyTerminalOutput({ preserveReading, ...props }: LazyTerminalOutputProps) {
   const live = useIsStreaming()
+  const reading = useTerminalReading(preserveReading)
   return (
     <Suspense fallback={null}>
-      <StreamText live={live} source={props.content} settings={technical}>
-        {(shown) => <LazyTerminalOutputView {...props} content={shown} />}
+      <StreamText initialLength={reading?.shown} live={live} source={props.content} settings={technical}>
+        {(shown, busy) => (
+          <LazyTerminalOutputView {...props} reading={reading} content={shown} streaming={busy && !props.commandMode} />
+        )}
       </StreamText>
     </Suspense>
   )

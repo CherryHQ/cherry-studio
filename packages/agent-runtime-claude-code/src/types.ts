@@ -48,7 +48,7 @@ export interface ClaudeCodeRuntimeOptions {
   readonly backendId: BackendId
   readonly configDir: string
   /** Authoritative capacity supplied for an externally routed model. */
-  readonly contextWindow?: { readonly model: string; readonly tokens: number }
+  readonly contextWindow?: { readonly model: string; readonly tokens: number; readonly outputReservation?: number }
   /** Resolve the configuration of this exact saved root, without starting execution. */
   readonly load?: (root: Thread) => Promise<ClaudeSessionOptions | undefined>
   readonly onError?: (error: unknown) => void

@@ -186,7 +186,7 @@ describe('inLoopCompactionFeature', () => {
         ? [
             {
               id: 'compression-model:topic-1',
-              data: { status: 'failed', phase: 'turn-start' }
+              data: { status: 'failed', reason: 'model-unavailable', phase: 'turn-start' }
             }
           ]
         : []
@@ -447,14 +447,23 @@ describe('inLoopCompactionFeature', () => {
       expect(events.every((e) => e.phase === 'in-loop')).toBe(true)
     })
 
-    it('settles even when the compressor fails (no stuck spinner, no false marker)', async () => {
-      compactModelMessages.mockClear()
-      compactModelMessages.mockRejectedValue(new Error('429 rate limited'))
+    it.each([
+      [429, 'Too Many Requests', 'rate-limited'],
+      [429, 'Request refused', 'rate-limited'],
+      [404, 'Not Found', 'model-unavailable'],
+      [undefined, 'Too many requests', 'rate-limited'],
+      [undefined, '429 rate limited', 'rate-limited']
+    ] as const)('settles a failed fold with a safe reason for %s %s', async (statusCode, message, reason) => {
+      const error = statusCode
+        ? new APICallError({ statusCode, message, url: 'test', requestBodyValues: {} })
+        : new Error(message)
+      compactModelMessages.mockRejectedValueOnce(error)
       const { events, prepareStep } = withSink()
-      const messages = [userMessage(90_000)]
-      await expect(prepareStep({ messages } as any)).resolves.toBeUndefined()
+      const messages = [userMessage(45000), assistantMessage(45000), userMessage(20)]
+      await prepareStep({ messages } as any)
       expect(events.map((e) => e.status)).toEqual(['compacting', 'failed'])
-      expect(events[0].id).toBe(events[1].id)
+      expect(events[1]).toMatchObject({ id: events[0].id, reason })
+      expect(JSON.stringify(events)).not.toContain(message)
     })
 
     // #17837's second half: the `done` anchor was emitted BEFORE the `compacted === candidate`

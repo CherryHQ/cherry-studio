@@ -1527,10 +1527,12 @@ describe('local protocol processes', () => {
     const models = [
       { id, name: 'K2.8 Preview', _meta: hint },
       { id: 'kimi-code/k3-256k', name: 'K3-256k' },
-      { id, name: 'Different release' }
+      { id, name: 'Different release' },
+      { id: 'kimi-code/k3.2-flash', name: 'K3.2 Flash' },
+      { id: 'kimi-code/k3.1-pro', name: 'K3.1 Pro' }
     ]
     try {
-      const [preview, restricted, unknown] = enrichLocalAgentModels(models, 'kimi')
+      const [preview, restricted, unknown, flash, pro] = enrichLocalAgentModels(models, 'kimi')
       expect(preview).toMatchObject({
         id,
         name: 'K2.8 Preview',
@@ -1542,6 +1544,19 @@ describe('local protocol processes', () => {
       })
       expect(restricted).toMatchObject({ id: 'kimi-code/k3-256k', registryModel: { id: 'kimi-k3' } })
       expect(unknown).toEqual(models[2])
+      expect(pro).toMatchObject({ id: 'kimi-code/k3.1-pro', registryModel: { id: 'kimi-k3-1-pro' } })
+      expect(flash).toMatchObject({
+        id: 'kimi-code/k3.2-flash',
+        registryModel: {
+          capabilities: expect.arrayContaining([
+            'function-call',
+            'reasoning',
+            'image-recognition',
+            'video-recognition'
+          ]),
+          inputModalities: ['text', 'image', 'video']
+        }
+      })
       const [oss, orchestrator] = enrichLocalAgentModels(
         [
           { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
@@ -3351,6 +3366,42 @@ describe('local protocol processes', () => {
     await overridden.drained
   })
 
+  it('keeps Antigravity usable when the server has no model control for a saved Agent preference', async () => {
+    const { connection, events, text, closeAndDrain } = create('acp', 'no-models', 'saved-model', 'antigravity-acp')
+    await connection.start(cwd)
+    expect(connection.localSessionInfo.modelSelection).toBe('unsupported')
+    expect(connection.localSessionInfo.activeModel).toBeUndefined()
+    await connection.send(input)
+    await connection.send(input)
+    await closeAndDrain()
+    const readings = events.flatMap((event) =>
+      event.type === 'context-usage' && event.result.status === 'confirmed' ? [event.result.value.model] : []
+    )
+    expect(readings).toEqual(['', ''])
+    expect(text()).toBe('turn 1: helloturn 2: hello')
+  })
+
+  it('rejects an explicit Antigravity model override without a model selector', async () => {
+    const { connection, closeAndDrain } = create(
+      'acp',
+      'no-models',
+      'requested-model',
+      'antigravity-acp',
+      undefined,
+      false,
+      true
+    )
+    await expect(connection.start(cwd)).rejects.toThrow('This ACP session does not support model switching')
+    await closeAndDrain()
+  })
+
+  it('still applies the saved Antigravity preference when the session offers model selection', async () => {
+    const { connection, closeAndDrain } = create('acp', 'normal', 'fixture-model', 'antigravity-acp')
+    await connection.start(cwd)
+    expect(connection.localSessionInfo.activeModel?.id).toBe('fixture-model')
+    await closeAndDrain()
+  })
+
   it('advertises writeTextFile: false and terminal: false for antigravity-acp while keeping defaults for other ACP agents', async () => {
     const anti = create('acp', 'normal', undefined, 'antigravity-acp')
     await anti.connection.start(cwd)
@@ -3928,6 +3979,9 @@ describe('local protocol processes', () => {
     const sending = connection.send(input)
 
     const writeApproval = await waitForApproval(events)
+    expect(
+      ToolApprovalPromptSchema.parse(writeApproval.request.providerMetadata?.cherry?.approval).denialDelivery
+    ).toBeUndefined()
     const writeSessionOpt = ToolApprovalPromptSchema.parse(
       writeApproval.request.providerMetadata?.cherry?.approval
     ).options.find((option) => option.decision === 'acceptForSession')
@@ -4158,6 +4212,9 @@ describe('local protocol processes', () => {
     await agyWarn.connection.start(cwd)
     const sending = agyWarn.connection.send(input)
     const approval = await waitForApproval(agyWarn.events)
+    expect(ToolApprovalPromptSchema.parse(approval.request.providerMetadata?.cherry?.approval).denialDelivery).toBe(
+      'followUp'
+    )
     const options = ToolApprovalPromptSchema.parse(approval.request.providerMetadata?.cherry?.approval).options
     expect(options).toContainEqual({
       optionId: 'always-native',
@@ -5517,6 +5574,30 @@ describe('local protocol processes', () => {
     await closeAndDrain()
   })
 
+  it('exposes an ACP child waiting for input in the background snapshot', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'subagent-needs-action',
+      `
+      function handleMessage({ id, method }) {
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-root' })
+        if (method === 'session/prompt') {
+          update('s-root', {
+            sessionUpdate: 'subagent_update', sessionId: 'child', state: { state: 'requires_action' }
+          })
+          return reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+    expect(events.filter((event) => event.type === 'background-tasks').flatMap((event) => event.tasks)).toContainEqual(
+      expect.objectContaining({ id: 'child', type: 'subagent', requiresAction: true })
+    )
+  })
+
   it('republishes background-task-event when a running subagent gains or loses cancel capability without a state update', async () => {
     const { connection, events, closeAndDrain } = await createInlineAcp(
       'subagent-capability-transition',
@@ -6266,5 +6347,49 @@ describe('local protocol processes', () => {
 
     await sending
     await closeAndDrain()
+  })
+
+  it('preserves turnEnded unknown-result metadata on built-in ACP tool calls when turn finishes mid-call', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'builtin-acp-turn-ended-unknown-result',
+      `
+      function handleMessage(msg) {
+        const { id, method } = msg
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-turn' })
+        if (method === 'session/prompt') {
+          update('s-turn', {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'kb-mid-1',
+            title: 'kb_search',
+            name: 'mcp__knowledge__kb_search',
+            kind: 'search',
+            status: 'in_progress',
+            rawInput: { query: 'canonical tools' }
+          })
+          reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+
+    const settledPart = observedParts(events).findLast(
+      (chunk) => chunk.type === 'dynamic-tool' && chunk.toolCallId === 'kb-mid-1'
+    )
+    expect(settledPart).toMatchObject({
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'custom',
+            customType: 'cherry:kb_search',
+            status: 'in_progress',
+            turnEnded: true
+          }
+        }
+      }
+    })
   })
 })

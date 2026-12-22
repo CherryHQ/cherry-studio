@@ -123,6 +123,10 @@ type MessageGroupLayerProps = ComponentProps<typeof MessageGroup> & {
   sidePaddingPx: number
   messageEndInsetPx: number
   messageHead?: ReactNode
+  messageFooter?: {
+    messageId: string
+    content: ReactNode
+  }
 }
 
 function MessageGroupLayer({
@@ -133,6 +137,7 @@ function MessageGroupLayer({
   sidePaddingPx,
   messageEndInsetPx,
   messageHead,
+  messageFooter,
   messages,
   partsByMessageId,
   ...messageGroupProps
@@ -150,7 +155,13 @@ function MessageGroupLayer({
           paddingRight: sidePaddingPx + messageEndInsetPx + railGutterPx
         }}>
         {messageHead}
-        <MessageGroup key={groupKey} {...messageGroupProps} messages={messages} partsByMessageId={partsByMessageId} />
+        <MessageGroup
+          key={groupKey}
+          {...messageGroupProps}
+          messages={messages}
+          partsByMessageId={partsByMessageId}
+          messageFooter={messageFooter}
+        />
       </NarrowLayout>
     </PartsProvider>
   )
@@ -192,7 +203,9 @@ const MessageLayer = memo(MessageGroupLayer, (previous, next) => {
     previous.directAssistantModelsByUserId === next.directAssistantModelsByUserId &&
     previous.messageTail === next.messageTail &&
     previous.messageHead === next.messageHead &&
-    previous.aiDisclaimer === next.aiDisclaimer
+    previous.aiDisclaimer === next.aiDisclaimer &&
+    previous.messageFooter?.messageId === next.messageFooter?.messageId &&
+    previous.messageFooter?.content === next.messageFooter?.content
   )
 })
 
@@ -217,7 +230,16 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
   // message column; this component both writes it (via the resize observer
   // below) and renders from it.
   const { setForceWideLayout, railGutterPx, setRailGutterPx, sidePaddingPx, messageEndInsetPx } = useChatLayoutMode()
-  const { topic, beforeList, afterMessages, messageHead, messageTail, hasOlder = false, messageNavigation } = data
+  const {
+    topic,
+    beforeList,
+    afterMessages,
+    messageHead,
+    messageTail,
+    messageFooters,
+    hasOlder = false,
+    messageNavigation
+  } = data
   const historicalProcessCache = useRef(new WeakMap<MessageListItem, MessageListItem>())
   const messages = useMemo(
     () => withHistoricalProcessGroups(data.messages, partsByMessageId, historicalProcessCache.current),
@@ -883,6 +905,16 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
                   ? messageTail
                   : undefined
               const groupMessageHead = messageHead?.messageId === groupMessages[0]?.id ? messageHead.content : undefined
+              let groupMessageFooter: MessageGroupLayerProps['messageFooter']
+              if (messageFooters?.size) {
+                for (let i = groupMessages.length - 1; i >= 0; i--) {
+                  const candidate = messageFooters.get(groupMessages[i].id)
+                  if (candidate !== undefined) {
+                    groupMessageFooter = { messageId: groupMessages[i].id, content: candidate }
+                    break
+                  }
+                }
+              }
               const props: MessageGroupLayerProps = {
                 groupKey: key,
                 isLive: index >= firstLiveGroupIndex,
@@ -896,6 +928,7 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
                 directAssistantModelsByUserId,
                 messageTail: groupMessageTail,
                 messageHead: groupMessageHead,
+                messageFooter: groupMessageFooter,
                 messages: groupMessages,
                 partsByMessageId:
                   index < firstLiveGroupIndex && streamingLayers

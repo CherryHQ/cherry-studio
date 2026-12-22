@@ -2,11 +2,19 @@ import type { FC } from 'react'
 import { memo, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
+import { useCommandView } from '@renderer/components/chat/actions/useCommandView'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
+import { commandService } from '@renderer/services/command'
 import type { MessageExportView } from '@renderer/types/messageExport'
 import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
-import { canEditAssistantMessageParts, hasTextParts, hasTranslationParts } from '@renderer/utils/message/partsHelpers'
+import {
+  getAssistantMessageEditUnavailableReason,
+  hasTextParts,
+  hasTranslationParts
+} from '@renderer/utils/message/partsHelpers'
 import { classNames } from '@renderer/utils/style'
+import { isAgentSessionTopic, extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 
 import { useMessageParts } from '../blocks/MessagePartsContext'
 import { useOptionalMessageMountLease } from '../list/MessageMountLeaseContext'
@@ -20,7 +28,8 @@ import {
 import { defaultMessageMenuConfig, type MessageListItem } from '../types'
 import { createMessageExportView } from '../utils/messageListItem'
 import {
-  executeMessageMenuBarAction,
+  messageCommandIds,
+  resolveMessageInvocation,
   hasMessageMenuBarMenuActions,
   hasMessageMenuBarTranslationItems,
   type MessageMenuBarActionContext,
@@ -80,9 +89,11 @@ const MessageMenuBar: FC<Props> = (props) => {
 
   const isTranslating = messageUi.isMessageTranslating?.(message.id) ?? false
 
+  const editUnavailableReason =
+    isAssistantMessage && !actions.canEditMessage ? getAssistantMessageEditUnavailableReason(messageParts) : undefined
   const isEditable =
     actions.canEditMessage?.(message) ??
-    (isAssistantMessage ? canEditAssistantMessageParts(messageParts) : hasTextParts(messageParts))
+    (isAssistantMessage ? editUnavailableReason === undefined : hasTextParts(messageParts))
 
   const hasTranslationBlocks = hasTranslationParts(messageParts)
   const isSelectedForContext = !!message.isActiveBranch
@@ -122,6 +133,7 @@ const MessageMenuBar: FC<Props> = (props) => {
       hasTranslationBlocks,
       isUserMessage,
       isSelectedForContext,
+      editUnavailableReason,
       isEditable,
       translateLanguages,
       translationLanguagesStatus: messageUi.translationLanguagesStatus,
@@ -135,6 +147,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     copied,
     hasTranslationBlocks,
     isAssistantMessage,
+    editUnavailableReason,
     isEditable,
     isGrouped,
     isLastMessage,
@@ -164,12 +177,28 @@ const MessageMenuBar: FC<Props> = (props) => {
   const hasTranslationItems = useMemo(() => hasMessageMenuBarTranslationItems(actionContext), [actionContext])
   const getTranslationItems = useCallback(() => resolveMessageMenuBarTranslationItems(actionContext), [actionContext])
 
-  const executeAction = useCallback(
-    async (action: MessageMenuBarResolvedAction) => {
-      await executeMessageMenuBarAction(action.id, actionContext)
-    },
-    [actionContext]
+  const fork = useMemo(() => actions.forkSession?.menu?.(message), [actions.forkSession, message])
+  const sessionId =
+    message.topicId && isAgentSessionTopic(message.topicId) ? extractAgentSessionId(message.topicId) : undefined
+  const location = actions.forkSession || sessionId ? 'agent.message.footer' : 'chat.message.context'
+  const target = useCommandView(
+    fork?.target ?? { messageId: message.sourceMessageId ?? message.id, topicId: message.topicId, sessionId },
+    messageCommandIds,
+    (id, args, origin) => {
+      if (id === fork?.command) return { run: () => fork.run(origin, args) }
+      return resolveMessageInvocation(actionContext, id, args)
+    }
   )
+  const menu = menuEntries(
+    location,
+    target,
+    fork ? () => getMenuActions().filter((item) => item.id !== 'fork-session') : getMenuActions,
+    fork,
+    { 'row.selected': selection?.selectedMessageIds?.includes(message.id) ?? false }
+  )
+  const executeAction = async (action: MessageMenuBarResolvedAction) => {
+    if (action.commandId) await commandService.execute(action.commandId, target, action.id)
+  }
 
   const toolbar = (
     <div
@@ -183,10 +212,19 @@ const MessageMenuBar: FC<Props> = (props) => {
         <MessageMenuBarToolbarAction
           key={action.id}
           action={action}
-          actionContext={actionContext}
+          actionContext={{
+            t,
+            message,
+            messageParts,
+            isTranslating,
+            actions: {
+              requestTranslationLanguages: actions.requestTranslationLanguages,
+              renderRegenerateModelPicker: actions.renderRegenerateModelPicker
+            }
+          }}
           executeAction={executeAction}
           hasMenuActions={hasMenuActions}
-          getMenuActions={getMenuActions}
+          menu={menu}
           onMenuOpenChange={onMenuOpenChange}
           softHoverBg={softHoverBg}
           hasTranslationItems={hasTranslationItems}

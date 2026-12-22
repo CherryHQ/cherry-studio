@@ -203,10 +203,7 @@ export async function dispatchStreamRequest(
 
   const result = manager.send({
     topicId: prepared.topicId,
-    models: prepared.models.map((model) => ({
-      ...model,
-      request: { ...model.request, turnStartCompactionAnchors: prepared.compactionAnchors }
-    })),
+    models: prepared.models,
     ...(req.trigger === 'continue-conversation' && { resumeApproval: true }),
     listeners: prepared.listeners,
     siblingsGroupId: prepared.siblingsGroupId,

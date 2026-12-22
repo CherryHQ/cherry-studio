@@ -30,6 +30,7 @@ import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
 import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { resolveSkillGlobalToggleDisabledReason } from '@renderer/utils/skillGlobalToggle'
 import { cn } from '@renderer/utils/style'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { skillErrorCodes } from '@shared/ipc/errors/skill'
@@ -63,14 +64,16 @@ export function SkillDetails({ skillId }: { skillId: string }) {
 
   useDataChange('/skills/:skillId', () => void refetch())
 
-  const isPluginManaged = Boolean(
-    skill &&
-    isPluginManagedSkill(
-      skill,
-      extensionsCtx ? { standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds } : undefined
-    )
-  )
-  const effectiveSkillSource = skill ? resolveEffectiveSkillSource(skill) : undefined
+  const ownershipContext = extensionsCtx
+    ? {
+        truePluginIds: extensionsCtx.truePluginIds,
+        standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds,
+        localStandaloneWrapperIds: extensionsCtx.localStandaloneSkillWrapperIds
+      }
+    : undefined
+  const isPluginManaged = Boolean(skill && isPluginManagedSkill(skill, ownershipContext))
+  const effectiveSkillSource = skill ? resolveEffectiveSkillSource(skill, ownershipContext) : undefined
+  const toggleDisabledReason = resolveSkillGlobalToggleDisabledReason(skill, extensionsCtx, t)
 
   const goBack = () => void navigate({ to: '/app/marketplace/skills', search: { scope } })
 
@@ -84,7 +87,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   }
 
   const handleToggle = async (checked: boolean) => {
-    if (!skill) return
+    if (!skill || toggleDisabledReason !== undefined) return
     try {
       await updateGlobalEnabled(checked)
     } catch (error) {
@@ -186,8 +189,9 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   if (isLoading) {
     return (
       <SettingsContentBody
+        width="wide"
         className="min-h-0 flex-1 overflow-hidden"
-        innerClassName="flex min-h-0 max-w-5xl flex-1 flex-col gap-4">
+        innerClassName="flex min-h-0 flex-1 flex-col gap-4 px-4">
         <Skeleton className="h-24 rounded-xl" />
         <Skeleton className="min-h-80 flex-1 rounded-xl" />
       </SettingsContentBody>
@@ -196,7 +200,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
 
   if (!skill || error) {
     return (
-      <SettingsContentBody className="min-h-0 flex-1">
+      <SettingsContentBody width="wide" className="min-h-0 flex-1" innerClassName="px-4">
         <EmptyState
           title={t('settings.skills.notFound')}
           description={error?.message}
@@ -212,8 +216,9 @@ export function SkillDetails({ skillId }: { skillId: string }) {
 
   return (
     <SettingsContentBody
+      width="wide"
       className="min-h-0 flex-1 overflow-hidden pt-6"
-      innerClassName="flex min-h-0 max-w-5xl flex-1 flex-col gap-4">
+      innerClassName="flex min-h-0 flex-1 flex-col gap-4 px-4">
       <div data-ui="skill-detail-header" className="shrink-0">
         <div className="flex items-start justify-between gap-4 pb-4">
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -248,12 +253,13 @@ export function SkillDetails({ skillId }: { skillId: string }) {
             </div>
           </div>
           <div data-ui="skill-detail-actions" className="flex shrink-0 items-center gap-2">
-            <Tooltip title={t('settings.skills.globalEnabled')} placement="bottom" asChild>
+            <Tooltip title={toggleDisabledReason ?? t('settings.skills.globalEnabled')} placement="bottom" asChild>
               <span>
                 <Switch
                   size="sm"
                   checked={skill.isGlobalEnabled}
-                  disabled={isUpdating}
+                  disabled={isUpdating || toggleDisabledReason !== undefined}
+                  aria-description={toggleDisabledReason}
                   aria-label={t('settings.skills.globalToggle', { name: skill.name })}
                   onCheckedChange={(checked) => void handleToggle(checked)}
                 />

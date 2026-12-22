@@ -7,7 +7,7 @@
 
 import type { Span } from '@opentelemetry/api'
 
-import type { CompactionAnchorData } from '@shared/ai/compaction'
+import type { DbOrTx } from '@data/db/types'
 import type { ExecutionId } from '@shared/ai/executionIdentity'
 import type { CherryUIMessage, MessageRuntimeTiming } from '@shared/data/types/message'
 import type { ServiceTierSelection } from '@shared/data/types/model'
@@ -15,7 +15,7 @@ import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import type { AiStreamRequest } from '../../types'
 import type { StreamLifecycle } from '../lifecycle/StreamLifecycle'
-import type { StreamListener } from '../types'
+import type { CompactionAnchor, StreamListener } from '../types'
 import type { MainDispatchRequest } from './dispatch'
 
 type PreparedLiveExecutionChange =
@@ -34,6 +34,7 @@ export interface PreparedDispatch {
   models: ReadonlyArray<{
     modelId: ExecutionId
     request: AiStreamRequest
+    compactionAnchors?: readonly CompactionAnchor[]
     runtimeTimingSeed?: MessageRuntimeTiming
     /** Renderer readers must not seed this execution from cached anchor parts. */
     seedFromEmpty?: boolean
@@ -41,8 +42,6 @@ export interface PreparedDispatch {
     abortController?: AbortController
   }>
   listeners: StreamListener[]
-  /** Settled preparation results, published only after execution identity is assigned. */
-  compactionAnchors?: Array<{ id: string; data: CompactionAnchorData }>
   /**
    * Set only by the persistent provider's live-submit (steer) branch: the id of the steer user row to
    * enqueue. Its presence is the explicit signal that this dispatch is enqueue-only — the dispatcher
@@ -75,7 +74,7 @@ export interface DispatchContext {
   /** Internal callers may require the session's agent ownership at the message-write boundary. */
   expectedAgentId?: string
   /** Assert caller admission preconditions inside the message reservation transaction. */
-  beforePersist?: () => void
+  beforePersist?: (tx?: DbOrTx) => void
 }
 
 export interface ChatContextProvider {

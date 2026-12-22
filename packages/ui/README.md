@@ -385,6 +385,13 @@ A button component with multiple variants and sizes.
 - `asChild`: render through Radix `Slot`
 - all standard React button props
 
+#### Icon sizes
+
+`Button` gives direct SVG children a default `size-4` unless their class contains `size-`.
+The `icon-navbar` variant forces direct SVG children to 18px. With `asChild`, the slotted element becomes the button root.
+Nested icons keep their own dimensions. Give a wrapped Lucide icon a `size` prop, a `size-*` class, or a size on
+the wrapper's SVG selector. A size on the wrapper alone does not resize its SVG.
+
 #### Icon colors
 
 [`Button`](./src/components/primitives/button.tsx) makes Lucide descendants without `lucide-custom` inherit the

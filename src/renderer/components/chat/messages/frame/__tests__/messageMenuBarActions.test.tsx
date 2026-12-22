@@ -1,13 +1,17 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps, MouseEvent, ReactElement, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { defaultMessageMenuConfig, type MessageListActions } from '@renderer/components/chat/messages/types'
 import { messageProjectionService } from '@renderer/services/aiTransport'
+import { commandService, menuRegistryService } from '@renderer/services/command'
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 import { exportService, getMessageTitle } from '@renderer/services/ExportService'
 import { COMPOSER_CLIPBOARD_FRAGMENT_MIME } from '@renderer/utils/message/composerClipboard'
+
+import { menuEntries, type MenuCommandBinding } from '../../../actions/bindMenu'
 
 const tooltipOpenValues = vi.hoisted(() => [] as Array<boolean | undefined>)
 const readMessageAloud = vi.hoisted(() => vi.fn())
@@ -59,17 +63,37 @@ vi.mock('@renderer/components/command', async () => {
   return {
     CommandPopupMenu: ({
       children,
-      extraItems = [],
-      getExtraItems,
+      contributions,
+      location,
+      target,
+      resolveContributions,
       onOpenChange
-    }: {
+    }: Partial<MenuCommandBinding> & {
+      location?: 'agent.message.footer' | 'chat.message.context'
       children: ReactNode
-      extraItems?: Array<{ id: string; label: ReactNode; onSelect?: () => void }>
-      getExtraItems?: () => Array<{ id: string; label: ReactNode; onSelect?: () => void }>
+      resolveContributions?: () => Array<{ id: string; label: ReactNode; run?: () => void }>
       onOpenChange?: (open: boolean) => void
     }) => {
       const [open, setOpen] = React.useState(false)
-      const resolvedItems = open ? (getExtraItems ? getExtraItems() : extraItems) : []
+      const resolvedItems = !open
+        ? []
+        : contributions && target
+          ? menuRegistryService
+              .resolve(location ?? 'agent.message.footer', target, {}, contributions)
+              .items.flatMap((item) =>
+                item.type === 'command'
+                  ? [
+                      {
+                        id: item.command,
+                        label: item.label,
+                        run: () => commandService.execute(item.command, target, item.args)
+                      }
+                    ]
+                  : []
+              )
+          : resolveContributions
+            ? resolveContributions()
+            : []
       const child = React.isValidElement<{ onClick?: (event: MouseEvent) => void }>(children) ? children : null
       const trigger = child
         ? // eslint-disable-next-line @eslint-react/no-clone-element -- Mirrors CommandPopupMenu's asChild trigger path.
@@ -102,7 +126,7 @@ vi.mock('@renderer/components/command', async () => {
                   onClick={() => {
                     setOpen(false)
                     onOpenChange?.(false)
-                    item.onSelect?.()
+                    item.run?.()
                   }}>
                   {item.label}
                 </button>
@@ -133,6 +157,7 @@ vi.mock('@renderer/utils/export', () => ({
 import type { MessageMenuBarActionContext } from '../messageMenuBarActions'
 import {
   executeMessageMenuBarAction,
+  resolveMessageInvocation,
   resolveMessageMenuBarMenuActions,
   resolveMessageMenuBarToolbarActions,
   resolveMessageMenuBarTranslationItems
@@ -198,6 +223,46 @@ function createActionContext(overrides: Partial<MessageMenuBarActionContext> = {
 }
 
 describe('messageMenuBarActions', () => {
+  it.each(['agent.message.footer', 'chat.message.context'] as const)(
+    'makes plugin-only items reachable in %s and removes the trigger on unload',
+    (location) => {
+      const context = createActionContext()
+      const action = resolveMessageMenuBarToolbarActions(context).find((item) => item.id === 'more-menu')!
+      render(
+        renderMoreMenuToolbarAction({
+          action,
+          actionContext: context,
+          hasMenuActions: false,
+          menu: menuEntries(location, { messageId: context.message.id }, () => []),
+          executeAction: vi.fn(),
+          softHoverBg: false,
+          hasTranslationItems: false,
+          getTranslationItems: () => []
+        })
+      )
+      expect(screen.queryByRole('button', { name: 'chat.message.more' })).toBeNull()
+      const execute = vi.fn()
+      const dispose = fixture.command('plugin.example.inspect', execute)
+      let remove = () => {}
+      act(() => {
+        remove = fixture.menu(location, {
+          type: 'command',
+          command: 'plugin.example.inspect',
+          label: 'Inspect'
+        })
+      })
+      try {
+        fireEvent.click(screen.getByRole('button', { name: 'chat.message.more' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Inspect' }))
+        expect(execute).toHaveBeenCalledWith({ messageId: context.message.id }, undefined)
+      } finally {
+        act(() => remove())
+        dispose()
+      }
+      expect(screen.queryByRole('button', { name: 'chat.message.more' })).toBeNull()
+    }
+  )
+
   it('uses the injected fork label and availability without owning session policy', async () => {
     const forkSession = vi.fn()
     const availability = vi.fn(() => ({ visible: true, enabled: true, reason: undefined as string | undefined }))
@@ -265,7 +330,6 @@ describe('messageMenuBarActions', () => {
         actionContext: context,
         executeAction: vi.fn(),
         hasMenuActions: false,
-        getMenuActions: () => [],
         softHoverBg: false,
         hasTranslationItems: false,
         getTranslationItems: () => []
@@ -298,6 +362,42 @@ describe('messageMenuBarActions', () => {
     )
     expect(resolveMessageMenuBarMenuActions(context).some((action) => action.id === 'edit')).toBe(mode !== 'blocked')
   })
+
+  it.each([
+    { parts: [{ type: 'reasoning', text: 'thinking' }], reason: 'no_text' },
+    {
+      parts: [
+        { type: 'file', mediaType: 'image/png', url: 'file:///image.png' },
+        { type: 'text', text: 'answer' }
+      ],
+      reason: 'misplaced_file'
+    },
+    { parts: [{ type: 'text', text: 'answer' }], reason: 'generic' }
+  ] as const)('blocks editing an unsupported reply ($reason)', async ({ parts, reason }) => {
+    const context = createActionContext({
+      actions: { editMessage: vi.fn(), startMessageBranch: vi.fn() },
+      isEditable: false,
+      messageParts: [...parts]
+    })
+    const menu = resolveMessageMenuBarMenuActions(context)
+    expect(menu.find((action) => action.id === 'edit')?.availability).toEqual({
+      visible: true,
+      enabled: false,
+      reason: `chat.message.edit.unavailable.${reason}`
+    })
+    expect(menu.find((action) => action.id === 'new-branch')?.availability.enabled).toBe(true)
+    expect(resolveMessageInvocation(context, 'message.edit', 'edit')).toBeUndefined()
+    expect(await executeMessageMenuBarAction('edit', context)).toBe(false)
+    expect(context.startEditingMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([{ canEditMessage: () => false }, {}])(
+    'hides unsupported edits without assistant edit capability (%o)',
+    (actions) => {
+      const context = createActionContext({ actions, isEditable: false })
+      expect(resolveMessageMenuBarMenuActions(context).some((action) => action.id === 'edit')).toBe(false)
+    }
+  )
 
   it('hides edit actions while an assistant reply is being translated', () => {
     const context = createActionContext({
@@ -405,7 +505,6 @@ describe('messageMenuBarActions', () => {
           actionContext: context,
           executeAction: vi.fn(),
           hasMenuActions: false,
-          getMenuActions: () => [],
           softHoverBg: false,
           hasTranslationItems: false,
           getTranslationItems: () => []
@@ -428,25 +527,25 @@ describe('messageMenuBarActions', () => {
     const context = createActionContext()
     const action = resolveMessageMenuBarToolbarActions(context).find((item) => item.id === 'more-menu')
     const executeAction = vi.fn()
-
+    const dispose = commandService.registerView('toolbar-fixture', executeAction, ['message.copy'])
     expect(action).toBeTruthy()
-
     render(
       renderMoreMenuToolbarAction({
         action: action!,
         actionContext: context,
         executeAction,
         hasMenuActions: true,
-        getMenuActions: () => [
+        menu: menuEntries('agent.message.footer', { viewId: 'toolbar-fixture', messageId: context.message.id }, () => [
           {
             id: 'copy',
+            commandId: 'message.copy',
             label: 'Copy',
             icon: null,
             danger: false,
             availability: { visible: true, enabled: true },
             children: []
           }
-        ],
+        ]),
         softHoverBg: false,
         hasTranslationItems: false,
         getTranslationItems: () => []
@@ -464,7 +563,12 @@ describe('messageMenuBarActions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
 
-    expect(executeAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'copy' }))
+    dispose()
+    expect(executeAction).toHaveBeenCalledWith(
+      'message.copy',
+      { viewId: 'toolbar-fixture', messageId: context.message.id },
+      'copy'
+    )
   })
 
   it('keeps the translate tooltip controlled while opening the language menu with one click', () => {
@@ -487,7 +591,6 @@ describe('messageMenuBarActions', () => {
         actionContext: context,
         executeAction: vi.fn(),
         hasMenuActions: false,
-        getMenuActions: () => [],
         softHoverBg: false,
         hasTranslationItems: true,
         getTranslationItems: () => [{ key: 'fr', label: 'French', onSelect }]
@@ -530,7 +633,6 @@ describe('messageMenuBarActions', () => {
         actionContext: context,
         executeAction: vi.fn(),
         hasMenuActions: false,
-        getMenuActions: () => [],
         softHoverBg: false,
         hasTranslationItems: true,
         getTranslationItems: () => translationItems
@@ -695,6 +797,63 @@ describe('messageMenuBarActions', () => {
 
     expect(copyText).toHaveBeenCalledWith('hello', { successMessage: 'message.copied' })
     expect(setCopied).toHaveBeenCalledWith(true)
+  })
+
+  it.each([false, true])('copies Inline UI metrics with optional reply text (%s)', async (withText) => {
+    const copyText = vi.fn()
+    const context = createActionContext({
+      actions: { copyText },
+      messageParts: [
+        {
+          type: 'tool-render_ui',
+          toolCallId: 'render-1',
+          state: 'output-available',
+          input: {
+            elements: [
+              { id: 'card', type: 'Card', props: { title: 'Quarterly report' }, children: ['revenue', 'progress'] },
+              { id: 'revenue', type: 'Metric', props: { label: 'Revenue', value: '$1234' } },
+              { id: 'progress', type: 'Progress', props: { label: 'Complete', value: 65 } }
+            ]
+          },
+          output: {}
+        },
+        ...(withText ? [{ type: 'text' as const, text: 'Mock complete.' }] : [])
+      ]
+    })
+
+    await executeMessageMenuBarAction('copy', context)
+
+    const dashboard = 'Quarterly report\nRevenue: $1234\nComplete: 65%'
+    expect(copyText).toHaveBeenCalledWith(withText ? dashboard + '\n\nMock complete.' : dashboard, {
+      successMessage: 'message.copied'
+    })
+  })
+
+  it.each([false, true])('does not report an empty Inline UI reply as copied (rich clipboard: %s)', async (rich) => {
+    const copyText = vi.fn()
+    const copyRichContent = vi.fn()
+    const setCopied = vi.fn()
+    const context = createActionContext({
+      actions: { copyText, ...(rich ? { copyRichContent } : {}) },
+      setCopied,
+      messageParts: [
+        {
+          type: 'tool-render_ui',
+          toolCallId: 'render-1',
+          state: 'output-available',
+          input: {
+            elements: [{ id: 'button', type: 'Button', props: { label: 'Continue', message: 'Continue the task' } }]
+          },
+          output: {}
+        }
+      ]
+    })
+
+    await executeMessageMenuBarAction('copy', context)
+
+    expect(copyText).not.toHaveBeenCalled()
+    expect(copyRichContent).not.toHaveBeenCalled()
+    expect(setCopied).not.toHaveBeenCalled()
   })
 
   it('saves the original main text through the local file action', async () => {

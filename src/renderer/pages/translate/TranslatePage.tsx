@@ -4,7 +4,7 @@ import type { ClipboardEvent, DragEvent, FC } from 'react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Avatar, AvatarFallback, Button } from '@cherrystudio/ui'
+import { Avatar, AvatarFallback, Button, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import { useCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
@@ -17,11 +17,13 @@ import TranslateSettings from '@renderer/components/translate/TranslateSettings'
 import { useTranslateReasoningEffort } from '@renderer/components/translate/useTranslateReasoningEffort'
 import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import { detectLanguageOrUnknown, useDetectLang, useTranslate, useTranslateHistory } from '@renderer/hooks/translate'
+import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudModelAvailability'
 import { useDrag } from '@renderer/hooks/useDrag'
 import { useFileProcessingTask } from '@renderer/hooks/useFileProcessingTask'
 import { useFiles } from '@renderer/hooks/useFiles'
 import { useModels } from '@renderer/hooks/useModel'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
+import { useProviders } from '@renderer/hooks/useProvider'
 import { useSmoothStream } from '@renderer/hooks/useSmoothStream'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { useTimer } from '@renderer/hooks/useTimer'
@@ -54,6 +56,7 @@ import { MB } from '@shared/utils/constants'
 import { createFilePathHandle } from '@shared/utils/file'
 import { documentExts, imageExts, textExts } from '@shared/utils/file'
 import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
+import { isAgentOnlyProvider } from '@shared/utils/provider'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import TranslateHistoryList from './components/TranslateHistory'
@@ -206,6 +209,11 @@ const TranslatePage: FC = () => {
   const { t } = useTranslation()
   const [translateModelId, setTranslateModelId] = usePreference('feature.translate.model_id')
   const { models } = useModels({ enabled: true })
+  const { providers: enabledProviders } = useProviders({ enabled: true })
+  const enabledProviderIds = useMemo(
+    () => new Set(enabledProviders.filter((provider) => !isAgentOnlyProvider(provider)).map((provider) => provider.id)),
+    [enabledProviders]
+  )
   const detectLanguage = useDetectLang()
   const { add: addHistory, update: updateHistory } = useTranslateHistory({
     update: { showErrorToast: false, rethrowError: false }
@@ -303,8 +311,15 @@ const TranslatePage: FC = () => {
   )
 
   const modelsById = useMemo(() => new Map(models.map((model) => [model.id, model])), [models])
-  const selectedModel = selectedModelId ? modelsById.get(selectedModelId) : undefined
-  const isSelectedPdfModelRoutable = !!selectedModel && isGatewayRoutableModel(selectedModel)
+  const candidateModel = selectedModelId ? modelsById.get(selectedModelId) : undefined
+  const selectedModel =
+    candidateModel && enabledProviderIds.has(candidateModel.providerId) && !isNonChatModel(candidateModel)
+      ? candidateModel
+      : undefined
+  const usesPdfGateway = isPdfMode && babelDoc.availability !== 'missing'
+  const { isModelGatewayAvailable } = useCherryCloudModelAvailability(usesPdfGateway)
+  const isSelectedPdfModelRoutable =
+    !!selectedModel && isGatewayRoutableModel(selectedModel) && isModelGatewayAvailable(selectedModel)
   const selectedModelIcon = useIcon(selectedModel ? getModelLogoRef(selectedModel) : undefined)
 
   const resetPdfMode = useCallback(() => {
@@ -452,7 +467,11 @@ const TranslatePage: FC = () => {
 
   const translateTextContent = useCallback(
     async (rawText: string, allowBidirectional: boolean, isCurrent?: () => boolean): Promise<void> => {
-      if (!rawText.trim() || !selectedModelId || isDetecting || isTranslating) return
+      if (!rawText.trim() || isDetecting || isTranslating) return
+      if (!selectedModel) {
+        toast.warning(t('translate.settings.model_placeholder'))
+        return
+      }
 
       if (allowBidirectional && !isBidirectional) {
         setDetectedLanguage(null)
@@ -502,7 +521,7 @@ const TranslatePage: FC = () => {
       isBidirectional,
       isDetecting,
       isTranslating,
-      selectedModelId,
+      selectedModel,
       setIsDetecting,
       sourceLanguage,
       t,
@@ -512,7 +531,7 @@ const TranslatePage: FC = () => {
   )
 
   const translatePdfText = useCallback(async (): Promise<void> => {
-    if (!pdfFile || !selectedModelId || isProcessing || isTranslating) return
+    if (!pdfFile || !selectedModel || isProcessing || isTranslating) return
 
     const requestId = ++pdfTextRequestIdRef.current
     pdfTextFallbackStartedRef.current = true
@@ -548,7 +567,7 @@ const TranslatePage: FC = () => {
         setIsProcessing(false)
       }
     }
-  }, [isProcessing, isTranslating, pdfFile, selectedModelId, smoothReset, t, translateTextContent])
+  }, [isProcessing, isTranslating, pdfFile, selectedModel, smoothReset, t, translateTextContent])
 
   const onTranslate = useCallback(async () => {
     if (pdfFile) {
@@ -665,8 +684,8 @@ const TranslatePage: FC = () => {
 
   const modelSelectorFilter = useCallback<ModelSelectorFilter>(
     (model) =>
-      !isNonChatModel(model) && (!isPdfMode || babelDoc.availability === 'missing' || isGatewayRoutableModel(model)),
-    [babelDoc.availability, isPdfMode]
+      !isNonChatModel(model) && (!usesPdfGateway || (isGatewayRoutableModel(model) && isModelGatewayAvailable(model))),
+    [usesPdfGateway, isModelGatewayAvailable]
   )
 
   const handleModelIdSelect = useCallback(
@@ -898,10 +917,12 @@ const TranslatePage: FC = () => {
 
   const handlePdfStatusChange = useCallback((status: PdfTranslationStatus) => setPdfStatus(status), [])
 
+  const needsModel =
+    !selectedModel || (isPdfMode && babelDoc.availability === 'available' && !isSelectedPdfModelRoutable)
   const pdfModelReady =
     babelDoc.availability === 'available'
       ? pdfHandleReady && isSelectedPdfModelRoutable
-      : babelDoc.availability === 'missing' && !!selectedModelId
+      : babelDoc.availability === 'missing' && !!selectedModel
   const couldTranslate = isPdfMode
     ? pdfModelReady &&
       !babelDoc.installing &&
@@ -909,7 +930,7 @@ const TranslatePage: FC = () => {
       !pdfStatus.running &&
       !isTranslating &&
       !isProcessing
-    : !isEmpty(translateInput) && !!selectedModelId && !isTranslating && !isDetecting && !isProcessing && !isOcrRunning
+    : !isEmpty(translateInput) && !!selectedModel && !isTranslating && !isDetecting && !isProcessing && !isOcrRunning
 
   return (
     <div
@@ -948,21 +969,28 @@ const TranslatePage: FC = () => {
               <span>{t('common.stop')}</span>
             </Button>
           ) : (
-            <Button
-              type="button"
-              variant="emphasis"
-              onClick={onTranslate}
-              disabled={!couldTranslate}
-              className="disabled:bg-muted disabled:text-foreground-disabled disabled:opacity-100 dark:disabled:bg-muted dark:disabled:text-foreground-disabled">
-              <Languages size={14} className="lucide-custom" />
-              <span>{t('translate.button.translate')}</span>
-            </Button>
+            <Tooltip
+              content={needsModel ? t('translate.settings.model_placeholder') : undefined}
+              placement="bottom"
+              asChild>
+              <span className="inline-flex">
+                <Button
+                  type="button"
+                  variant="emphasis"
+                  onClick={onTranslate}
+                  disabled={!couldTranslate}
+                  className="disabled:bg-muted disabled:text-foreground-disabled disabled:opacity-100 dark:disabled:bg-muted dark:disabled:text-foreground-disabled">
+                  <Languages size={14} className="lucide-custom" />
+                  <span>{t('translate.button.translate')}</span>
+                </Button>
+              </span>
+            </Tooltip>
           )}
           <div className="ml-auto flex items-center gap-1">
             <ModelSelector
               multiple={false}
               selectionType="id"
-              value={selectedModelId}
+              value={selectedModel?.id}
               onSelect={handleModelIdSelect}
               filter={modelSelectorFilter}
               forUtilityTask
@@ -996,7 +1024,7 @@ const TranslatePage: FC = () => {
                 </Button>
               }
             />
-            {translateReasoning.supportsReasoning && translateReasoning.model && (
+            {selectedModel && translateReasoning.supportsReasoning && translateReasoning.model && (
               <ModelSpeedControl
                 side="bottom"
                 model={translateReasoning.model}

@@ -73,6 +73,8 @@ describe('buildAgentParams compaction applicability', () => {
       compactionSink: (_id, data) => warnings.push(data)
     })
 
-    expect(warnings).toEqual(testCase.expectedWarnings ? [{ status: 'failed', phase: 'turn-start' }] : [])
+    expect(warnings).toEqual(
+      testCase.expectedWarnings ? [{ status: 'failed', reason: 'model-unavailable', phase: 'turn-start' }] : []
+    )
   })
 })

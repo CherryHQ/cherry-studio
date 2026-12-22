@@ -1,6 +1,6 @@
 /**
  * The `cherry-tools` MCP server (injected into every Claude Code session by buildMcpServers)
- * exposes `report_artifacts`. buildSystemPrompt MUST tell the model to call it, by its Claude Code
+ * exposes `report_artifacts`. MCP initialization must tell the model to call it, by its Claude Code
  * name, at task completion — otherwise it is a dangling, never-invoked tool.
  */
 
@@ -114,7 +114,11 @@ function makeAgent(overrides: Partial<AgentEntity> = {}): AgentEntity {
   return { id: 'agent-1', type: 'claude-code', mcps: [], configuration: {}, ...overrides } as unknown as AgentEntity
 }
 
-function promptText(prompt: Awaited<ReturnType<typeof buildSystemPrompt>>): string {
+function promptText({ systemPrompt, mcpInstructions }: Awaited<ReturnType<typeof buildSystemPrompt>>): string {
+  return [systemText(systemPrompt), mcpInstructions].filter(Boolean).join('\n\n')
+}
+
+function systemText(prompt: Awaited<ReturnType<typeof buildSystemPrompt>>['systemPrompt']): string {
   if (typeof prompt === 'string') return prompt
   if (Array.isArray(prompt)) return prompt.join('\n')
   if (prompt?.type === 'preset') return prompt.append ?? ''
@@ -122,7 +126,7 @@ function promptText(prompt: Awaited<ReturnType<typeof buildSystemPrompt>>): stri
 }
 
 function expectClaudeCodePreset(prompt: Awaited<ReturnType<typeof buildSystemPrompt>>): string {
-  expect(prompt).toMatchObject({ type: 'preset', preset: 'claude_code', snapshot: false })
+  expect(prompt.systemPrompt).toMatchObject({ type: 'preset', preset: 'claude_code', snapshot: false })
   return promptText(prompt)
 }
 
@@ -151,9 +155,9 @@ describe('buildSystemPrompt — current workspace', () => {
 
     const result = await buildSystemPrompt(makeAgent({ instructions: 'Agent instructions.' }), '/tmp/cwd')
 
-    expect(result).toMatchObject({ type: 'custom', snapshot: false })
+    expect(result.systemPrompt).toMatchObject({ type: 'custom', snapshot: false })
     expect(promptText(result)).toContain('CUSTOM SYSTEM PROMPT')
-    expect(promptText(result)).toContain('SOUL_PROMPT')
+    expect(promptText(result)).not.toContain('SOUL_PROMPT')
     expect(promptText(result)).toContain('Agent instructions.')
   })
 
@@ -162,16 +166,16 @@ describe('buildSystemPrompt — current workspace', () => {
 
     const result = await buildSystemPrompt(makeAgent({ instructions: 'Agent instructions.' }), '/tmp/cwd')
 
-    expect(result).toMatchObject({ type: 'custom', snapshot: false })
+    expect(result.systemPrompt).toMatchObject({ type: 'custom', snapshot: false })
 
-    expect(promptText(result)).toContain('SOUL_PROMPT')
+    expect(promptText(result)).not.toContain('SOUL_PROMPT')
     expect(promptText(result)).toContain('Agent instructions.')
   })
 })
 
 describe('buildSystemPrompt — Agent System Prompt authority', () => {
   it.each([{ instructions: undefined }, { instructions: '' }, { instructions: '   ' }])(
-    'keeps legacy persona role guidance when Agent System Prompt is blank: $instructions',
+    'leaves persona to identity snapshots when Agent System Prompt is blank: $instructions',
     async ({ instructions }) => {
       mockBuildPrompt.mockResolvedValueOnce({
         base: { kind: 'native' },
@@ -180,7 +184,8 @@ describe('buildSystemPrompt — Agent System Prompt authority', () => {
 
       const text = promptText(await buildSystemPrompt(makeAgent({ instructions }), '/tmp/cwd'))
 
-      expect(text).toContain('SOUL_ROLE: You are the friendly historian.')
+      expect(text).not.toContain('## Instruction Precedence')
+      expect(text).not.toContain('SOUL_ROLE: You are the friendly historian.')
     }
   )
 
@@ -221,7 +226,7 @@ describe('buildSystemPrompt — Agent System Prompt authority', () => {
     )
 
     expect(text).toContain('WORKSPACE_ROLE: You are the workspace reviewer.')
-    expect(text).toContain('SOUL_ROLE: You are the friendly historian.')
+    expect(text).not.toContain('SOUL_ROLE: You are the friendly historian.')
     expect(text).toContain('AGENT_ROLE: You are the release manager.')
   })
 })
@@ -231,15 +236,16 @@ describe('buildSystemPrompt — report_artifacts prompt', () => {
     mockFindBySessionId.mockReturnValue(null)
   })
 
-  it('appends the report_artifacts prompt to the Claude Code preset with user instructions', async () => {
+  it('sends report_artifacts only through MCP while retaining user instructions in the preset', async () => {
     const result = await buildSystemPrompt(makeAgent({ instructions: 'Do the task.' }), '/tmp/cwd')
     const text = expectClaudeCodePreset(result)
-    expect(text).toContain('`mcp__cherry-tools__report_artifacts`')
-    expect(text).toContain('SOUL_PROMPT')
+    expect(result.mcpInstructions).toContain('`mcp__files__report_artifacts`')
+    expect(systemText(result.systemPrompt)).not.toContain('report_artifacts')
+    expect(text).not.toContain('SOUL_PROMPT')
     expect(text).toContain('Do the task.')
   })
 
-  it.each(['mcp__cherry-tools__report_artifacts', 'mcp__cherry-tools__*', 'mcp__*'])(
+  it.each(['mcp__files__report_artifacts', 'mcp__files__*', 'mcp__*'])(
     'omits reporting instructions when %s disables the tool',
     async (disabled) => {
       const agent = makeAgent({ disabledTools: [disabled] })
@@ -249,10 +255,10 @@ describe('buildSystemPrompt — report_artifacts prompt', () => {
   )
 
   it('keeps an available configuration operation when another is disabled', async () => {
-    const agent = makeAgent({ disabledTools: ['mcp__cherry-tools__agent_create'] })
+    const agent = makeAgent({ disabledTools: ['mcp__workspace__agent_create'] })
     const text = promptText(await buildSystemPrompt(agent, '/tmp/cwd'))
-    expect(text).toContain('mcp__cherry-tools__assistant_create')
-    expect(text).not.toContain('mcp__cherry-tools__agent_create')
+    expect(text).toContain('mcp__workspace__assistant_create')
+    expect(text).not.toContain('mcp__workspace__agent_create')
     expect(text).not.toContain('cherryApprovalExecution')
   })
 
@@ -264,7 +270,7 @@ describe('buildSystemPrompt — report_artifacts prompt', () => {
 
     const text = promptText(await buildSystemPrompt(agent, '/tmp/cwd'))
 
-    expect(text).not.toContain('`mcp__cherry-tools__report_artifacts`')
+    expect(text).not.toContain('`mcp__files__report_artifacts`')
     expect(text).toContain('OVERRIDDEN')
   })
   it('disables the SDK preset while preserving Cherry instructions and the cwd', async () => {
@@ -273,7 +279,7 @@ describe('buildSystemPrompt — report_artifacts prompt', () => {
       configuration: { claude_code_native_prompt_enabled: false }
     })
     const prompt = await buildSystemPrompt(agent, '/tmp/cwd')
-    expect(prompt).toMatchObject({ type: 'custom', snapshot: false })
+    expect(prompt.systemPrompt).toMatchObject({ type: 'custom', snapshot: false })
     const text = promptText(prompt)
     expect(text).toContain('Keep this instruction.')
     expect(text).toContain('/tmp/cwd')
@@ -294,7 +300,7 @@ describe('buildSystemPrompt — builtin Cherry Assistant definition', () => {
 
     const result = promptText(await buildSystemPrompt(agent, '/tmp/cwd'))
 
-    expect(result).toContain('SOUL_PROMPT')
+    expect(result).not.toContain('SOUL_PROMPT')
     expect(result).toContain('Assistant instructions.')
   })
 
