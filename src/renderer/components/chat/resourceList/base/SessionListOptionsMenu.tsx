@@ -178,7 +178,10 @@ export function SessionListOptionsMenu({
     [setShowConfig]
   )
 
+  const language = i18n.language
   const showMenu = useMemo<ConversationListShowMenu>(() => {
+    // Hidden Activities miss language events, so refresh when their language changes.
+    void language
     void pluginI18nVersion
     const groupedHint = t('agent.session.show.grouped_hint')
     const toggleBuiltin = (field: AgentSessionShowField, checked: boolean) => {
@@ -246,7 +249,7 @@ export function SessionListOptionsMenu({
         ...(pluginOptions.length > 0 ? [{ id: 'plugins', options: pluginOptions }] : [])
       ]
     }
-  }, [badgeContributions, displayShowConfig, i18n, mode, pluginI18nVersion, t, updateShowConfig])
+  }, [badgeContributions, displayShowConfig, i18n, language, mode, pluginI18nVersion, t, updateShowConfig])
 
   return (
     <ConversationListOptionsMenu
