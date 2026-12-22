@@ -23,6 +23,7 @@ import type { RegressionApp } from '../RegressionApp'
 import { clearChatMessages } from '../scenarios/clearChatMessages'
 import { errorRecovery } from '../scenarios/errorRecovery'
 import { manualAddKeepsCatalogClassification } from '../scenarios/manualAddCatalogCapabilities'
+import { modelIconDelimiterBoundaries } from '../scenarios/modelIconDelimiterBoundaries'
 import { prepareScenario } from '../setup'
 
 test(...caseDefinition('M-02'), async ({ app, mainWindow }) => {
@@ -593,4 +594,8 @@ test(...caseDefinition('MP-17'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-186'), async ({ app, mainWindow }, testInfo) => {
   await manualAddKeepsCatalogClassification(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-184'), async ({ app, mainWindow }, testInfo) => {
+  await modelIconDelimiterBoundaries(app, mainWindow, testInfo)
 })

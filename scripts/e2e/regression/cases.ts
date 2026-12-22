@@ -910,6 +910,13 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1222', 'daily-20261222'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-184',
+    title: 'Dedicated GPT-6 model icons match only at delimiter boundaries of the model id',
+    tasks: ['settings', 'daily-1222', 'daily-20261222'],
+    phase: 'modelsAndAssistants',
+    capabilities: []
   }
 ] as const
 
