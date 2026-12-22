@@ -85,7 +85,8 @@ function addMcpToolMetadataAlias(
   metadata: McpToolDisplayMetadata
 ): void {
   if (!key) return
-  if (metadataByName[key] && metadataByName[key].serverId !== metadata.serverId) ambiguousKeys.add(key)
+  const existing = metadataByName[key]
+  if (existing && (existing.serverId !== metadata.serverId || existing.name !== metadata.name)) ambiguousKeys.add(key)
   metadataByName[key] = metadata
 }
 
@@ -111,6 +112,15 @@ function addMcpToolMetadataAliases(
   addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.id}__${tool.name}`, metadata)
   addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.id}__${toCamelCase(tool.name)}`, metadata)
   addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${claimedName}__${tool.name}`, metadata)
+  // The SDK replaces characters outside [A-Za-z0-9_-] with `_`, so a claimed name like
+  // "Docs Tools" surfaces as mcp__Docs_Tools__search; label that form too.
+  const normalizeSdkSegment = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, '_')
+  addMcpToolMetadataAlias(
+    metadataByName,
+    ambiguousKeys,
+    `mcp__${normalizeSdkSegment(claimedName)}__${normalizeSdkSegment(tool.name)}`,
+    metadata
+  )
   // Plain-name aliases only when this mount actually claimed the name; otherwise they would
   // collide with the namesake (or built-in) that did and get dropped as ambiguous.
   if (claimedName === server.name) {
