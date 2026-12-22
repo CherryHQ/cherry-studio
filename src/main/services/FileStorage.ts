@@ -404,7 +404,7 @@ class FileStorage {
   public save = async (
     event: Pick<Electron.IpcMainInvokeEvent, 'sender'>,
     fileName: string,
-    content: string,
+    content: string | NodeJS.ArrayBufferView,
     options?: SaveDialogOptions
   ): Promise<string | null> => {
     try {
