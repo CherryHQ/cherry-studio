@@ -18,7 +18,7 @@ Closing the last tab returns you to Launchpad.
 
 ## Default Apps
 
-The Launchpad currently includes 13 built-in apps:
+The Launchpad currently includes 12 built-in apps:
 
 | App | Purpose |
 | --------------------------------------- | ----------------------- |
@@ -34,7 +34,6 @@ The Launchpad currently includes 13 built-in apps:
 | [Agents](../../advanced-basic/developer-tools/code-cli.md) | Install, configure, and launch AI coding CLI tools |
 | [Notes](notes.md) | Create and organize Markdown notes |
 | [Unified Gateway](../../advanced-basic/developer-tools/api-gateway.md) | Let external tools call your configured models through Cherry Studio |
-| [Usage](../../pre-basic/settings/usage.md) | View model requests, token usage, and estimated costs |
 
 ## Reorder Apps
 

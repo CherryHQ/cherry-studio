@@ -181,7 +181,7 @@ vi.mock('react-i18next', () => ({
           'title.launchpad': 'Launchpad',
           'translate.title': 'Translate',
           'settings.data.trash.title': 'Archive',
-          'settings.usage.title': mocks.useRealSortable ? esLocale['settings.usage.title'] : 'Usage'
+          'settings.usage.title': 'Usage'
         }[key] ??
         options?.defaultValue ??
         key
@@ -273,7 +273,7 @@ describe('LaunchpadPage', () => {
       beforeEach(() => {
         installDndDomStubs()
         mocks.useRealSortable = true
-        mocks.appOrder = ['api_gateway', 'assistants', 'usage']
+        mocks.appOrder = ['api_gateway', 'assistants', 'translate']
       })
 
       afterEach(() => {
@@ -299,7 +299,7 @@ describe('LaunchpadPage', () => {
           expect(screen.getByRole('tooltip')).toHaveTextContent(gateway)
           expect(button).toHaveAttribute('aria-roledescription', 'draggable')
 
-          for (const name of ['Chat', 'Uso']) {
+          for (const name of ['Chat', 'Translate']) {
             await user.tab()
             expect(screen.getByRole('button', { name })).toHaveFocus()
             await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
@@ -472,10 +472,11 @@ describe('LaunchpadPage', () => {
     expect(mocks.setSidebarFavorites).toHaveBeenLastCalledWith(existing)
   })
 
-  it('opens the usage page from its launchpad tile', async () => {
+  it('omits usage even when a saved launchpad order still lists it', () => {
+    mocks.appOrder = ['usage', 'assistants']
     render(<LaunchpadPage />)
-    await userEvent.click(screen.getByRole('button', { name: 'Usage' }))
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/usage' })
+    expect(screen.getByRole('button', { name: 'Extensions' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Usage' })).not.toBeInTheDocument()
   })
 
   it('opens the marketplace from its launchpad tile', async () => {

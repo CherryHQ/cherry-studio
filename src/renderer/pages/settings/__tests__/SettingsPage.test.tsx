@@ -105,6 +105,7 @@ vi.mock('react-i18next', () => ({
         'settings.skills.title': '技能',
         'settings.system.title': '系统',
         'settings.tool.file_processing.features.image_to_text.title': 'OCR',
+        'settings.usage.title': '用量',
         'settings.tool.file_processing.features.document_to_markdown.title':
           zhCN['settings.tool.file_processing.features.document_to_markdown.title']
       })[key] ?? key
@@ -214,6 +215,14 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '手机遥控电脑' }))
 
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/device-connections' })
+  })
+
+  it('opens Usage from the personal settings group', () => {
+    render(<SettingsPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: '用量' }))
+
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/usage' })
   })
 
   it('exposes Voice as a searchable personal settings destination', () => {

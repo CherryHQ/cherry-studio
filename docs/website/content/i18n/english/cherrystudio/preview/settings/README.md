@@ -43,6 +43,7 @@ Open **Launchpad → [Unified Gateway](../../../advanced-basic/developer-tools/a
 | Notifications | [Notifications](../../../pre-basic/settings/notification.md) | Alerts for assistant messages, backups and finished knowledge bases |
 | Data | [Data Settings](../../../data-settings/README.md) | WebDAV / S3 backup and third-party integrations |
 | Archive | [Files → Archive](../files.md#archive) | Restore or permanently delete archived assistants, agents, topics, tasks, paintings and files; auto-cleanup interval |
+| Usage | [Usage](../../../pre-basic/settings/usage.md) | Model requests, token usage and estimated costs |
 
 ### Efficiency
 

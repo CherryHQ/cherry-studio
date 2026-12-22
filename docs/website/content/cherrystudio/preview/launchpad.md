@@ -17,7 +17,7 @@ icon: grid
 
 ## 默认应用
 
-当前启动台包含 13 个内置应用：
+当前启动台包含 12 个内置应用：
 
 | 应用 | 用途 |
 | --------------------------------------- | ----------------------- |
@@ -33,7 +33,6 @@ icon: grid
 | [智能体](../../advanced-basic/developer-tools/code-cli.md) | 安装、配置和启动 AI 编程 CLI 工具 |
 | [笔记](notes.md) | 创建和整理 Markdown 笔记 |
 | [统一网关](../../advanced-basic/developer-tools/api-gateway.md) | 让外部工具通过 Cherry Studio 调用已配置的模型 |
-| [用量](../../pre-basic/settings/usage.md) | 查看模型请求、Token 用量和预估费用 |
 
 ## 调整应用顺序
 

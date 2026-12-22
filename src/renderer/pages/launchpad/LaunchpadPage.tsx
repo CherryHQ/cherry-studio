@@ -21,7 +21,6 @@ import paintingsIcon from '@renderer/assets/images/apps/launchpad-paintings.svg'
 import phoneRemoteIcon from '@renderer/assets/images/apps/launchpad-phone-remote.svg'
 import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled-tasks.svg'
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
-import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
 import { type SidebarActivationGateway, useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
@@ -42,7 +41,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
-import type { SidebarAppId } from '@renderer/utils/sidebar'
+import type { LaunchpadAppId, SidebarAppId } from '@renderer/utils/sidebar'
 import { createSidebarShortcutTarget, getSidebarMenuPath, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
 import type { MiniApp as MiniAppType } from '@shared/data/types/miniApp'
 
@@ -58,7 +57,7 @@ const APP_ICON_FRAME_CLASS =
 const APP_ICON_CLASS = 'size-full object-contain'
 const SORTABLE_CONTENTS_STYLE = { display: 'contents' } as const
 
-const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
+const APP_ICON_SOURCES: Record<LaunchpadAppId, string> = {
   assistants: assistantsIcon,
   agents: agentsIcon,
   scheduled_tasks: scheduledTasksIcon,
@@ -72,7 +71,6 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
   notes: notesIcon,
   api_gateway: apiGatewayIcon,
   phone_remote: phoneRemoteIcon,
-  usage: usageIcon,
   archive: archiveIcon
 }
 

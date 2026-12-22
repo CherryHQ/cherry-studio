@@ -64,7 +64,7 @@ The API key can invoke the model services you have configured in Cherry Studio. 
 *   The port and key are read-only while the gateway is running; stop it before making changes.
 *   Do not display the key in public repositories, Issues, logs, or tutorial screenshots.
 *   Only store the key in programs that need to make calls.
-*   Usage and costs are incurred by the actual model provider. You can view Cherry Studio records in [Launchpad] → [Usage].
+*   Usage and costs are incurred by the actual model provider. You can view Cherry Studio records in [Settings] → [Usage].
 
 <details>
 
