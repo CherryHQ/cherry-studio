@@ -795,7 +795,9 @@ test(...caseDefinition('MP-86'), async ({ app, mainWindow }, testInfo) => {
       .toBe(2)
     await openUsage(page)
     const usageRows = page.getByRole('row').filter({ hasText: modelIds[0] })
-    await expect(usageRows.filter({ has: page.getByRole('cell', { name: '20', exact: true }) })).toHaveCount(2)
+    // The tokens cell renders the input/output split under the total (UsageEntriesTable.tsx).
+    const totalTokensCell = page.getByRole('cell').filter({ has: page.getByText('20', { exact: true }) })
+    await expect(usageRows.filter({ has: totalTokensCell })).toHaveCount(2)
     await screenshot('MP-86 LLM detection token usage')
 
     page = await app.restart('authenticated')

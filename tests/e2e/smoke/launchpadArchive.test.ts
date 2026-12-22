@@ -76,10 +76,11 @@ test('Archive stays optional and retains its sidebar position across reload and 
   await reload(page)
   await expect(entry).toBeVisible()
   await openLaunchpad(page)
-  const usage = uiLocale['settings.usage.title']
-  await changePin(page, usage, true)
-  await expect(sidebar.getByLabel(usage, { exact: true })).toBeVisible()
-  await changePin(page, usage, false)
+  // Usage left Launchpad (#29187); Files ships unpinned, so it still proves pin order and restore.
+  const second = uiLocale['files.title']
+  await changePin(page, second, true)
+  await expect(sidebar.getByLabel(second, { exact: true })).toBeVisible()
+  await changePin(page, second, false)
   await expect.poll(() => shortcuts(page)).toEqual(pinned)
   await entry.click()
   await expect(entry).toHaveAttribute('aria-current', 'page')
