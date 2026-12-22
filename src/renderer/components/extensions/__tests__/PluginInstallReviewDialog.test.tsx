@@ -77,6 +77,35 @@ describe('PluginInstallReviewDialog', () => {
     expect(transport.parentElement).not.toContainElement(text)
   })
 
+  it.each([
+    {
+      name: 'a config path containing spaces',
+      command: 'node',
+      args: ['./scripts/documentation-search.js', '--config', './Release Documents/Knowledge Base settings.json'],
+      endpoint: "node ./scripts/documentation-search.js --config './Release Documents/Knowledge Base settings.json'"
+    },
+    {
+      name: 'embedded quotes and an empty argument',
+      command: 'node',
+      args: [`./Team's "Release"/settings.json`, ''],
+      endpoint: String.raw`node './Team'\''s "Release"/settings.json' ''`
+    },
+    {
+      name: 'an executable path containing spaces with no arguments',
+      command: '/Applications/Local Tools/bin/search',
+      endpoint: "'/Applications/Local Tools/bin/search'"
+    }
+  ])('preserves command and argument boundaries for $name', ({ command, args, endpoint }) => {
+    const mcpServers: PluginInstallPreview['mcpServers'] = [
+      { key: 'docs', name: 'Docs', type: 'stdio', command, args, sourceFile: 'mcp.json' }
+    ]
+    render(
+      <PluginInstallReviewDialog open preview={{ ...preview, mcpServers }} onConfirm={vi.fn()} onCancel={vi.fn()} />
+    )
+
+    expect(screen.getByText(endpoint)).toBeVisible()
+  })
+
   it('shows environment and headers before the user chooses whether to install', async () => {
     const user = userEvent.setup()
     const onConfirm = vi.fn()

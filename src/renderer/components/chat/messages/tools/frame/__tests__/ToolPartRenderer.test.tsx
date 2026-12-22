@@ -412,7 +412,8 @@ describe('ToolPartRenderer', () => {
       })
 
       const { unmount } = render(<ToolPartRenderer view={view} />)
-      if (toolName !== 'Write') await user.click(await screen.findByRole('button'))
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      await user.click(await screen.findByRole('button', { expanded: false }))
       const alert = await screen.findByRole('alert')
       expect(within(alert).getByText(errorText)).toBeVisible()
       unmount()
@@ -863,6 +864,11 @@ describe('deferred tool disclosure via ToolPartRenderer', () => {
 })
 
 describe('plan failure feedback', () => {
+  async function checkErrorDetails(expected: string) {
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { expanded: false }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(expected)
+  }
   const failure = {
     type: 'dynamic-tool',
     toolCallId: 'plan',
@@ -872,7 +878,7 @@ describe('plan failure feedback', () => {
   }
   it.each(['todo_write', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet'])(
     'labels canonical %s errors',
-    (toolName) => {
+    async (toolName) => {
       const canonicalTool = toolName.startsWith('Task')
         ? { kind: 'task_control', action: toolName.slice(4).toLowerCase(), rawName: toolName }
         : { kind: 'todo_write', todos: [], rawName: toolName }
@@ -880,13 +886,13 @@ describe('plan failure feedback', () => {
       render(<ToolPartRenderer view={view} />)
       expect(screen.getByText(toolName)).toBeVisible()
       expect(screen.getByText('Failed')).toBeVisible()
-      expect(screen.getByRole('alert')).toHaveTextContent('Cannot save')
+      await checkErrorDetails('Cannot save')
     }
   )
-  it.each(['TodoWrite', 'TaskCreate', 'TaskUpdate'])('labels legacy %s errors', (toolName) => {
+  it.each(['TodoWrite', 'TaskCreate', 'TaskUpdate'])('labels legacy %s errors', async (toolName) => {
     render(<ToolPartRenderer view={buildView({ ...failure, toolName })} />)
     expect(screen.getByText(toolName)).toBeVisible()
-    expect(screen.getByRole('alert')).toHaveTextContent('Cannot save')
+    await checkErrorDetails('Cannot save')
   })
   it.each([
     {
@@ -910,21 +916,24 @@ describe('plan failure feedback', () => {
       output: { success: false, content: 'Task unavailable' },
       expected: 'Task unavailable'
     }
-  ])('shows $toolName result errors for $output', ({ toolName, canonicalTool, output, expected = 'Cannot save' }) => {
-    const view = buildView({
-      type: 'dynamic-tool',
-      toolName,
-      toolCallId: 'plan',
-      state: 'output-available',
-      input: {},
-      output,
-      callProviderMetadata: { cherry: { canonicalTool } }
-    })
-    render(<ToolPartRenderer view={view} />)
-    expect(screen.getByText(toolName)).toBeVisible()
-    expect(screen.getByText('Failed')).toBeVisible()
-    expect(screen.getByRole('alert')).toHaveTextContent(expected)
-  })
+  ])(
+    'shows $toolName result errors for $output',
+    async ({ toolName, canonicalTool, output, expected = 'Cannot save' }) => {
+      const view = buildView({
+        type: 'dynamic-tool',
+        toolName,
+        toolCallId: 'plan',
+        state: 'output-available',
+        input: {},
+        output,
+        callProviderMetadata: { cherry: { canonicalTool } }
+      })
+      render(<ToolPartRenderer view={view} />)
+      expect(screen.getByText(toolName)).toBeVisible()
+      expect(screen.getByText('Failed')).toBeVisible()
+      await checkErrorDetails(expected)
+    }
+  )
   it('discloses builtin todo_write errors without canonical metadata', async () => {
     const user = userEvent.setup()
     render(<ToolPartRenderer view={buildView({ ...failure, type: 'tool-todo_write' })} />)

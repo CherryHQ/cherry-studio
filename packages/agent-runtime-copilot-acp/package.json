@@ -1,8 +1,16 @@
 {
   "name": "@cherrystudio/agent-runtime-copilot-acp",
   "version": "0.0.0",
-  "private": true,
   "description": "copilot ACP integration for Cherry Studio.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/agent-runtime-copilot-acp"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -14,6 +22,9 @@
       "types": "./dist/cli.d.mts",
       "default": "./dist/cli.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown src/adapter.ts src/cli.ts --format esm --dts --clean",

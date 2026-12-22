@@ -284,11 +284,14 @@ describe('doctor doctor_fix tool', () => {
 })
 
 describe('doctor server binding', () => {
-  it('provides failure triage and bounded fix instructions without a filesystem tool', async () => {
+  it('provides failure triage and bounded fix instructions for the app server', async () => {
     const client = await connect()
     try {
       expect(client.getInstructions()).toContain('configChangedSinceError')
-      expect(client.getInstructions()).toContain('mcp__doctor__doctor_fix')
+      expect(client.getInstructions()).toContain('mcp__app__doctor_fix')
+      expect(client.getInstructions()).not.toContain('mcp__doctor__')
+      const { tools } = await client.listTools()
+      expect(tools.map((tool) => tool.name)).toContain('doctor_fix')
       expect(client.getInstructions()).toContain('InvalidToolInputError')
     } finally {
       await client.close()

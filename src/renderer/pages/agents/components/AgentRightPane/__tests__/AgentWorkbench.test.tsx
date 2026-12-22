@@ -841,10 +841,10 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     toggle.focus()
     await user.click(toggle)
 
-    // First launcher visit shows footer hint without stealing focus from toggle
+    // The launcher receives local shortcuts immediately, even with the footer hint.
     const launcherHint = screen.getByTestId('workbench-launcher-hint')
     expect(launcherHint).toHaveTextContent(enUs['agent.workbench.launcher_hint'])
-    await waitFor(() => expect(screen.getByTestId('agent-workbench-toggle')).toHaveFocus())
+    await waitFor(() => expect(screen.getByTestId('agent-workbench-launcher')).toHaveFocus())
 
     // Opening Terminal manually on right replaces launcher hint with terminal-tab-anchored dock popover without stealing focus
     const terminalTile = screen.getByTestId('workbench-tool-tile-terminal')

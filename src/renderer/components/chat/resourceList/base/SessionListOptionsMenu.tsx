@@ -48,7 +48,7 @@ const SESSION_SHOW_FIELD_LABEL_KEYS: Record<AgentSessionShowField, string> = {
 
 const FILTER_SECTIONS = [
   ['agent.session.filter.source', ['ordinary', 'scheduled', 'channel', 'imported']],
-  ['agent.session.display.status', ['needs-you', 'active', 'done']],
+  ['agent.session.display.status', ['needs-you', 'active', 'idle', 'done']],
   ['chat.profile_pane.workspace.title', ['system', 'user']]
 ] as const
 const FILTER_LABELS: Record<AgentSessionFilter, string> = {
@@ -57,6 +57,7 @@ const FILTER_LABELS: Record<AgentSessionFilter, string> = {
   channel: 'agent.session.filter.channel',
   imported: 'agent.session.filter.imported',
   active: 'agent.session.group.status.active',
+  idle: 'agent.session.group.status.idle',
   'needs-you': 'agent.session.group.status.needs_you',
   done: 'agent.session.group.status.done',
   system: 'agent.session.filter.system',
@@ -78,7 +79,13 @@ function SessionFilterMenu({ panel }: { panel: boolean }) {
         {customized && <span className="text-muted-foreground text-xs">{t('agent.session.filter.custom')}</span>}
       </DropdownMenuSubTrigger>
       <DropdownMenuPortal>
-        <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) min-w-44 overflow-x-hidden overflow-y-auto overscroll-contain">
+        <DropdownMenuSubContent
+          // Radix can flip side menus but cannot shift them horizontally when neither side fits.
+          className={
+            'max-h-(--radix-dropdown-menu-content-available-height) max-w-dvw min-w-[min(11rem,100dvw)] overflow-x-hidden overflow-y-auto overscroll-contain wrap-anywhere ' +
+            'data-[side=left]:translate-x-[max(0px,calc(100%_-_var(--radix-dropdown-menu-content-available-width)))] ' +
+            'data-[side=right]:translate-x-[min(0px,calc(var(--radix-dropdown-menu-content-available-width)_-_100%))]'
+          }>
           {FILTER_SECTIONS.map(([label, ids], index) => (
             <Fragment key={label}>
               {index > 0 && <DropdownMenuSeparator />}
@@ -178,7 +185,10 @@ export function SessionListOptionsMenu({
     [setShowConfig]
   )
 
+  const language = i18n.language
   const showMenu = useMemo<ConversationListShowMenu>(() => {
+    // Hidden Activities miss language events, so refresh when their language changes.
+    void language
     void pluginI18nVersion
     const groupedHint = t('agent.session.show.grouped_hint')
     const toggleBuiltin = (field: AgentSessionShowField, checked: boolean) => {
@@ -246,7 +256,7 @@ export function SessionListOptionsMenu({
         ...(pluginOptions.length > 0 ? [{ id: 'plugins', options: pluginOptions }] : [])
       ]
     }
-  }, [badgeContributions, displayShowConfig, i18n, mode, pluginI18nVersion, t, updateShowConfig])
+  }, [badgeContributions, displayShowConfig, i18n, language, mode, pluginI18nVersion, t, updateShowConfig])
 
   return (
     <ConversationListOptionsMenu

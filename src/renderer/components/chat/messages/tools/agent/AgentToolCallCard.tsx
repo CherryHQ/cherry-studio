@@ -292,15 +292,21 @@ export function AgentToolCallCard({
     hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, Boolean(renderBody))
       ? (propErrorText ?? extractToolErrorText(output))
       : undefined
-  const canShowInlineDetails = showInlineDetails && Boolean(renderBody)
+  const canShowInlineDetails = showInlineDetails && Boolean(renderBody || (hasError && errorText?.trim()))
   const trailing =
     presentation.key === AgentToolsType.Write && phase === 'done' && !canonicalTool?.turnEnded && !changes.length ? (
       <span className="text-xs text-muted-foreground">{t('agent.diff.baseline_missing')}</span>
     ) : (
       presentation.headerTrailing
     )
+  // Settled cards still refresh the terminal resource list when mounted.
   const shellExecutionAction = toolTaskId ? (
-    <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
+    <ShellExecutionActions
+      toolCallId={toolCallId}
+      toolTaskId={toolTaskId}
+      running={isStreaming}
+      hidden={phase !== 'running'}
+    />
   ) : null
   const hasMultipleActions = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean).length > 1
   const combinedActions =

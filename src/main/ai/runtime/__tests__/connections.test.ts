@@ -1527,10 +1527,12 @@ describe('local protocol processes', () => {
     const models = [
       { id, name: 'K2.8 Preview', _meta: hint },
       { id: 'kimi-code/k3-256k', name: 'K3-256k' },
-      { id, name: 'Different release' }
+      { id, name: 'Different release' },
+      { id: 'kimi-code/k3.2-flash', name: 'K3.2 Flash' },
+      { id: 'kimi-code/k3.1-pro', name: 'K3.1 Pro' }
     ]
     try {
-      const [preview, restricted, unknown] = enrichLocalAgentModels(models, 'kimi')
+      const [preview, restricted, unknown, flash, pro] = enrichLocalAgentModels(models, 'kimi')
       expect(preview).toMatchObject({
         id,
         name: 'K2.8 Preview',
@@ -1542,6 +1544,19 @@ describe('local protocol processes', () => {
       })
       expect(restricted).toMatchObject({ id: 'kimi-code/k3-256k', registryModel: { id: 'kimi-k3' } })
       expect(unknown).toEqual(models[2])
+      expect(pro).toMatchObject({ id: 'kimi-code/k3.1-pro', registryModel: { id: 'kimi-k3-1-pro' } })
+      expect(flash).toMatchObject({
+        id: 'kimi-code/k3.2-flash',
+        registryModel: {
+          capabilities: expect.arrayContaining([
+            'function-call',
+            'reasoning',
+            'image-recognition',
+            'video-recognition'
+          ]),
+          inputModalities: ['text', 'image', 'video']
+        }
+      })
       const [oss, orchestrator] = enrichLocalAgentModels(
         [
           { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
@@ -5551,6 +5566,30 @@ describe('local protocol processes', () => {
     expect(await connection.stopTask('child-hist')).toBe(true)
     await secondTurn
     await closeAndDrain()
+  })
+
+  it('exposes an ACP child waiting for input in the background snapshot', async () => {
+    const { connection, events, closeAndDrain } = await createInlineAcp(
+      'subagent-needs-action',
+      `
+      function handleMessage({ id, method }) {
+        if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+        if (method === 'session/new') return reply(id, { sessionId: 's-root' })
+        if (method === 'session/prompt') {
+          update('s-root', {
+            sessionUpdate: 'subagent_update', sessionId: 'child', state: { state: 'requires_action' }
+          })
+          return reply(id, { stopReason: 'end_turn' })
+        }
+      }
+      `
+    )
+    await connection.start(cwd)
+    await connection.send(input)
+    await closeAndDrain()
+    expect(events.filter((event) => event.type === 'background-tasks').flatMap((event) => event.tasks)).toContainEqual(
+      expect.objectContaining({ id: 'child', type: 'subagent', requiresAction: true })
+    )
   })
 
   it('republishes background-task-event when a running subagent gains or loses cancel capability without a state update', async () => {
