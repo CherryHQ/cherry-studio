@@ -116,6 +116,20 @@ describe('resolvePiToolCallForm', () => {
     )
   })
 
+  // Catches a hash-suffixed pre-rename exclusion (sanitized-name collision) re-enabling
+  // after the readable rename because only the unsuffixed alias was reconstructed.
+  it('keeps a hash-suffixed UUID runtime-name exclusion disabled after the readable rename', () => {
+    const serverId = 'd9f15cd1-db0b-435a-9237-ce33999e6880'
+    const tool = { serverName: 'crm', serverId, name: 'sync-write' }
+    const runtimeName = buildPiMcpToolName(tool.serverName, tool.name, true, serverId)
+    const legacyHashed = buildPiMcpToolName(serverId, 'sync-write', true, serverId)
+    const namesakeHashed = buildPiMcpToolName(serverId, 'sync_write', true, serverId)
+    expect(isPiToolDisabled(new Set([legacyHashed]), runtimeName, tool)).toBe(true)
+    expect(isPiToolDisabled(new Set([`legacy-dsh:${legacyHashed}`]), runtimeName, tool)).toBe(true)
+    // The colliding namesake's hash form must not disable this tool.
+    expect(isPiToolDisabled(new Set([namesakeHashed]), runtimeName, tool)).toBe(false)
+  })
+
   it('resolves a migrated exclusion by stable server ID after its display name changes', () => {
     const tool = { serverName: 'Renamed server', serverId: 'srv-1', name: 'run_query' }
     const runtimeName = buildPiMcpToolName(tool.serverId, tool.name)
