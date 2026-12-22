@@ -72,7 +72,7 @@ export const cherryInOAuthProvider = {
     const { apiHost } = resolveCherryInContext(context)
     const accessToken = tokenData.access_token
     const apiKeys = await fetchCherryInApiKeys(accessToken, apiHost)
-    if (import.meta.env.MAIN_VITE_LOGIN_EXPERIMENT === 'true' && apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
+    if (import.meta.env.CHERRY_ANALYTICS_LOGIN_EXPERIMENT === 'true' && apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
       void Promise.resolve()
         .then(() =>
           application.get('AnalyticsService').loginExperiment.offerAttribution('cherryin', async (ticket, signal) => {

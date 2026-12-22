@@ -255,7 +255,7 @@
     "@cherrystudio/agent-runtime-vibe-acp": "workspace:*",
     "@cherrystudio/agent-runtime-zcode-acp": "workspace:*",
     "@cherrystudio/ai-core": "workspace:*",
-    "@cherrystudio/analytics-client": "1.4.0",
+    "@cherrystudio/analytics-client": "file:vendor/cherrystudio-analytics-client-1.5.0.tgz",
     "@cherrystudio/computer-use": "0.4.1",
     "@cherrystudio/extension-table-plus": "workspace:^",
     "@cherrystudio/file-preview": "workspace:*",

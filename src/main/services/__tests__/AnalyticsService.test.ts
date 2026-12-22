@@ -12,6 +12,7 @@ import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
  */
 
 const {
+  mockTrack,
   mockTrackAppLaunch,
   mockTrackTokenUsage,
   mockTrackAppUpdate,
@@ -20,6 +21,7 @@ const {
   MockAnalyticsClient,
   captured
 } = vi.hoisted(() => {
+  const track = vi.fn()
   const trackAppLaunch = vi.fn()
   const trackTokenUsage = vi.fn()
   const trackAppUpdate = vi.fn()
@@ -27,6 +29,7 @@ const {
   const getQueueSize = vi.fn(() => 0)
   const clientOptions: { fetch?: typeof fetch } = {}
   return {
+    mockTrack: track,
     mockTrackAppLaunch: trackAppLaunch,
     mockTrackTokenUsage: trackTokenUsage,
     mockTrackAppUpdate: trackAppUpdate,
@@ -34,9 +37,14 @@ const {
     mockGetQueueSize: getQueueSize,
     MockAnalyticsClient: vi.fn(function AnalyticsClientMock(
       options: AnalyticsClientOptions
-    ): Pick<AnalyticsClient, 'trackAppLaunch' | 'trackTokenUsage' | 'trackAppUpdate' | 'destroy' | 'getQueueSize'> {
+    ): Pick<
+      AnalyticsClient,
+      'track' | 'trackAppLaunch' | 'trackTokenUsage' | 'trackAppUpdate' | 'destroy' | 'getQueueSize'
+    > & { experiments: Pick<AnalyticsClient['experiments'], 'init'> } {
       clientOptions.fetch = options?.fetch
       return {
+        experiments: { init: vi.fn() },
+        track,
         trackAppLaunch,
         trackTokenUsage,
         trackAppUpdate,
@@ -52,7 +60,8 @@ const {
   }
 })
 
-vi.mock('@cherrystudio/analytics-client', () => ({
+vi.mock('@cherrystudio/analytics-client', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   AnalyticsClient: MockAnalyticsClient
 }))
 
@@ -97,6 +106,7 @@ beforeEach(() => {
   captured.preferenceValues['app.privacy.data_collection.enabled'] = true
   captured.preferenceValues['app.privacy.policy_version'] = LATEST_PRIVACY_POLICY_VERSION
   destroyResolvers = []
+  mockTrack.mockReset()
   mockTrackAppLaunch.mockReset()
   mockTrackTokenUsage.mockReset()
   mockTrackAppUpdate.mockReset()
@@ -132,6 +142,19 @@ describe('AnalyticsService data collection preference', () => {
     await vi.waitFor(() => expect(service.isActivated).toBe(true))
     expect(MockAnalyticsClient).toHaveBeenCalledTimes(1)
     expect(mockTrackAppLaunch).toHaveBeenCalledTimes(1)
+  })
+
+  it('forwards only the shared event names while collection is active', async () => {
+    const service = new AnalyticsService()
+    await service._doInit()
+    await vi.waitFor(() => expect(service.isActivated).toBe(true))
+    service.trackExperimentEvent('activated')
+    service.trackExperimentEvent('foreground')
+    changePreference('app.privacy.data_collection.enabled', false)
+    service.trackExperimentEvent('activated')
+    expect(mockTrack.mock.calls).toEqual([['activated'], ['foreground']])
+    await vi.waitFor(() => expect(mockDestroy).toHaveBeenCalledTimes(1))
+    destroyResolvers.shift()?.()
   })
 
   it('deactivates when data collection is disabled', async () => {

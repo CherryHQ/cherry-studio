@@ -245,7 +245,7 @@ export class PersistenceListener implements StreamListener {
       finalMessageForPersistence?.parts.some((part) => part.type === 'text' && part.text.trim().length > 0)
     ) {
       try {
-        application.get('AnalyticsService').loginExperiment.track('activated')
+        application.get('AnalyticsService').trackExperimentEvent('activated')
       } catch {
         /* Optional telemetry. */
       }

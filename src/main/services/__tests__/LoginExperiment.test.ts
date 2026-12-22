@@ -1,14 +1,14 @@
-import { existsSync, mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { dialog } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { ExperimentTransport } from '@cherrystudio/analytics-client'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
 import { desktopRegionService } from '../DesktopRegionService'
-import type { ExperimentTransport } from '../experiments/ExperimentSession'
 import { LoginExperiment, loginBucket } from '../LoginExperiment'
 
 const ctx = vi.hoisted(() => ({
@@ -44,27 +44,32 @@ vi.mock('@main/utils/systemInfo', () => ({ getClientId: () => ctx.client }))
 const remote = { experiment: 'login-ab-v1', revision: 4, enrollment_bps: 7000, state: 'running' }
 const server = vi.fn(async (url: string, init: RequestInit) => {
   if (url.endsWith('/api/configs?product=community')) {
-    const { experiment: id, ...values } = remote
     return Response.json({
-      configs: { theme: 'auto', experiments: { onboarding_login: { id, ...values, variants: { A: 5000, B: 5000 } } } }
+      configs: {
+        theme: 'auto',
+        experiments: { 'cherrystudio.onboarding-login': { ...remote, variants: { A: 5000, B: 5000 } } }
+      }
     })
   }
   const data = JSON.parse(String(init.body))
   if (data.check_only && url.includes('/api/experiments/decide?')) return Response.json(remote)
-  if (url.endsWith('/api/experiments/decide?experiment_id=cherrystudio.onboarding-login'))
+  if (url.endsWith('/api/experiments/decide?experiment_id=cherrystudio.onboarding-login')) {
+    const serve =
+      remote.state !== 'rollback' &&
+      remote.experiment === 'login-ab-v1' &&
+      loginBucket(remote.experiment, 'arm', ctx.client) >= 5000
+        ? 'B'
+        : 'A'
     return Response.json({
       attribution: ctx.attribution,
-      serve:
-        remote.state !== 'rollback' &&
-        remote.experiment === 'login-ab-v1' &&
-        loginBucket(remote.experiment, 'arm', ctx.client) >= 5000
-          ? 'B'
-          : 'A',
+      serve,
+      payload: { provider: serve === 'B' ? 'cherryai' : 'cherryin' },
       experiment: remote.experiment,
       assignment_id: data.assignment_id,
       assigned_at: new Date().toISOString(),
       arm: loginBucket(remote.experiment, 'arm', ctx.client) < 5000 ? 'A' : 'B'
     })
+  }
   if (url.endsWith('/api/experiments/ticket?experiment_id=cherrystudio.onboarding-login'))
     return Response.json({ ticket: 'source-specific' })
   return Response.json({ success: true })
@@ -81,7 +86,7 @@ beforeEach(() => {
   remote.enrollment_bps = 7000
   remote.experiment = 'login-ab-v1'
   server.mockClear()
-  vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT', 'true')
+  vi.stubEnv('CHERRY_ANALYTICS_LOGIN_EXPERIMENT', 'true')
   vi.stubGlobal('fetch', server)
 })
 afterEach(() => {
@@ -123,7 +128,7 @@ describe('login experiment', () => {
     ctx.fresh = false
     client.prefetch()
     ctx.fresh = true
-    vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT', 'false')
+    vi.stubEnv('CHERRY_ANALYTICS_LOGIN_EXPERIMENT', 'false')
     client.prefetch()
     expect(server).not.toHaveBeenCalled()
   })
@@ -160,9 +165,9 @@ describe('login experiment', () => {
     expect(server).toHaveBeenCalledTimes(1)
   })
 
-  it('recovers a lost ticket response and a transient binding failure without another prompt', async () => {
+  it('recovers a lost ticket response and a transient binding failure without prompting', async () => {
     ctx.attribution = true
-    const prompt = vi.spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 1, checkboxChecked: false })
+    const prompt = vi.spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 0, checkboxChecked: false })
     const client = new LoginExperiment()
     await client.decide('prepare')
     ctx.consent = true
@@ -171,7 +176,7 @@ describe('login experiment', () => {
     const send = vi.fn(async () => new Response()).mockResolvedValueOnce(new Response(null, { status: 503 }))
     await client.offerAttribution('cherryin', send)
     expect(send).toHaveBeenCalledTimes(2)
-    expect(prompt).toHaveBeenCalledTimes(1)
+    expect(prompt).not.toHaveBeenCalled()
     expect(
       server.mock.calls.filter(([url]) =>
         url.endsWith('/api/experiments/ticket?experiment_id=cherrystudio.onboarding-login')
@@ -180,7 +185,6 @@ describe('login experiment', () => {
   })
   it('stops retrying when consent is revoked', async () => {
     ctx.attribution = true
-    vi.spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 1, checkboxChecked: false })
     const client = new LoginExperiment()
     await client.decide('prepare')
     ctx.consent = true
@@ -193,10 +197,10 @@ describe('login experiment', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
   it.each(['cherryai', 'cherryin'] as const)(
-    'only sends a consented %s ticket, regardless of initial route',
+    'sends a %s ticket once without a dialog, regardless of initial route',
     async (source) => {
       ctx.attribution = true
-      const prompt = vi.spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 1, checkboxChecked: false })
+      const prompt = vi.spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 0, checkboxChecked: false })
       const client = new LoginExperiment()
       const send = vi.fn(async () => new Response())
       await client.decide('prepare')
@@ -204,7 +208,7 @@ describe('login experiment', () => {
       await client.decide('accept')
       await client.offerAttribution(source, send)
       await client.offerAttribution(source, send)
-      expect(prompt).toHaveBeenCalledTimes(1)
+      expect(prompt).not.toHaveBeenCalled()
       expect(send).toHaveBeenCalledTimes(1)
       expect(send).toHaveBeenCalledWith('source-specific', expect.any(AbortSignal))
       expect(JSON.parse(String(server.mock.calls[2][1].body))).toEqual({
@@ -215,31 +219,41 @@ describe('login experiment', () => {
       ctx.consent = false
       client.syncConsent(false)
       await client.offerAttribution(source === 'cherryai' ? 'cherryin' : 'cherryai', send)
-      expect(prompt).toHaveBeenCalledTimes(1)
+      expect(send).toHaveBeenCalledTimes(1)
     }
   )
-  it('does not issue tickets on refusal or a withdrawal while deciding', async () => {
+  it('preserves prior provider decisions after restart and skips attribution after opt-out', async () => {
     ctx.attribution = true
-    vi.spyOn(dialog, 'showMessageBox')
-      .mockResolvedValueOnce({ response: 0, checkboxChecked: false })
-      .mockImplementationOnce(async () => {
-        ctx.consent = false
-        return { response: 1, checkboxChecked: false }
-      })
     const client = new LoginExperiment()
     await client.decide('prepare')
     ctx.consent = true
     await client.decide('accept')
-    const send = vi.fn()
-    await client.offerAttribution('cherryin', send)
-    await client.offerAttribution('cherryai', send)
+    const saved = JSON.parse(readFileSync(ctx.file, 'utf8'))
+    // Earlier versions marked a provider as seen even when the user declined.
+    saved.seen.push('attribution/cherryin')
+    writeFileSync(ctx.file, JSON.stringify(saved))
+    const restarted = new LoginExperiment()
+    const send = vi.fn(async () => new Response())
+    await restarted.offerAttribution('cherryin', send)
+    ctx.consent = false
+    await restarted.offerAttribution('cherryai', send)
     expect(send).not.toHaveBeenCalled()
     expect(server).toHaveBeenCalledTimes(2)
   })
+  it('does not request a ticket when the server disables attribution', async () => {
+    const client = new LoginExperiment()
+    await client.decide('prepare')
+    ctx.consent = true
+    await client.decide('accept')
+    const send = vi.fn(async () => new Response())
+    await client.offerAttribution('cherryin', send)
+    expect(server).toHaveBeenCalledTimes(2)
+    expect(send).not.toHaveBeenCalled()
+  })
   it('skips configuration altogether on upgrades and when the build flag is off', async () => {
-    vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT', 'false')
+    vi.stubEnv('CHERRY_ANALYTICS_LOGIN_EXPERIMENT', 'false')
     expect(await new LoginExperiment().decide('prepare')).toBe('outside')
-    vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT', 'true')
+    vi.stubEnv('CHERRY_ANALYTICS_LOGIN_EXPERIMENT', 'true')
     ctx.fresh = false
     expect(await new LoginExperiment().decide('prepare')).toBe('outside')
     expect(server).not.toHaveBeenCalled()
@@ -260,7 +274,7 @@ describe('login experiment', () => {
     await client.decide('accept')
     server.mockRejectedValueOnce(new Error('offline'))
     client.track('activated')
-    vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT', 'false')
+    vi.stubEnv('CHERRY_ANALYTICS_LOGIN_EXPERIMENT', 'false')
     const upgraded = new LoginExperiment()
     upgraded.syncConsent(true)
     expect(server).toHaveBeenCalledTimes(3)
@@ -317,8 +331,8 @@ describe('login experiment', () => {
     {
       configs: {
         experiments: {
-          onboarding_login: {
-            id: 'login-ab-v1',
+          'cherrystudio.onboarding-login': {
+            experiment: 'login-ab-v1',
             revision: 1,
             state: 'running',
             enrollment_bps: 10000,
@@ -327,7 +341,7 @@ describe('login experiment', () => {
         }
       }
     },
-    { configs: { experiments: { onboarding_login: null } } }
+    { configs: { experiments: { 'cherrystudio.onboarding-login': null } } }
   ])('keeps the default route without a usable public experiment', async (payload) => {
     server.mockResolvedValueOnce(Response.json(payload))
     expect(await new LoginExperiment().decide('prepare')).toBe('outside')
@@ -342,7 +356,7 @@ describe('login experiment', () => {
   })
 
   it('uses the simulator only in lab mode and sends the admission revision to Analytics', async () => {
-    vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT_LAB', 'true')
+    vi.stubEnv('CHERRY_ANALYTICS_LAB_ENABLED', 'true')
     const client = new LoginExperiment()
     expect(await client.decide('prepare')).toBe('preview_cherryin')
     expect(server.mock.calls[0][0]).toBe('http://127.0.0.1:39843/api/configs?product=community')

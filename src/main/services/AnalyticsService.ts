@@ -1,7 +1,7 @@
 import { app } from 'electron'
 
 import { application } from '@application'
-import type { AnalyticsClient, TokenUsageData } from '@cherrystudio/analytics-client'
+import { AnalyticsClient, type TokenUsageData } from '@cherrystudio/analytics-client'
 import { loggerService } from '@logger'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
 import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -12,7 +12,6 @@ import { APP_NAME } from '@shared/utils/constants'
 
 import { getCommunityConfigs } from './communityConfig'
 import { ExperimentFiles } from './experiments/ExperimentFiles'
-import type { ExperimentTransport } from './experiments/ExperimentSession'
 import { LoginExperiment } from './LoginExperiment'
 
 const logger = loggerService.withContext('AnalyticsService')
@@ -39,29 +38,17 @@ function linkSignals(first: AbortSignal, second?: AbortSignal | null): AbortSign
   return controller.signal
 }
 
-// Keep 1.4 installations working until the 1.5 package is published.
-interface ExperimentModule extends ExperimentTransport {
-  init(options: {
-    project: string
-    notice: string
-    consented: () => boolean
-    storage: ExperimentFiles
-    attributes: { platform: string; version: string }
-    hints: () => Promise<unknown>
-  }): void
-  decide(name: string): Promise<{ variant: 'A' | 'B' | 'outside'; payload: Record<string, unknown> }>
-  get: ExperimentModule['decide']
-  decideMany(names: string[]): Promise<Record<string, Awaited<ReturnType<ExperimentModule['decide']>>>>
-  expose(name: string): Promise<void>
-  track(name: string, kind: string): Promise<void>
-}
-
 @Injectable('AnalyticsService')
 @ServicePhase(Phase.WhenReady)
 export class AnalyticsService extends BaseService implements Activatable {
   readonly loginExperiment = new LoginExperiment(() => this.experiments)
-  private client: (AnalyticsClient & { experiments?: ExperimentModule }) | null = null
+  private client: AnalyticsClient | null = null
   private readonly files = new ExperimentFiles(() => application.getPath('app.userdata', 'experiments-v1.json'))
+
+  trackExperimentEvent(kind: 'activated' | 'foreground') {
+    this.loginExperiment.track(kind)
+    if (this.desiredEnabled && this.isActivated) this.client?.track(kind)
+  }
 
   get experiments() {
     return this.desiredEnabled && this.isActivated ? this.client?.experiments : undefined
@@ -125,7 +112,6 @@ export class AnalyticsService extends BaseService implements Activatable {
 
   async onActivate(): Promise<void> {
     const clientId = getClientId()
-    const { AnalyticsClient } = await import('@cherrystudio/analytics-client')
 
     const revokeController = new AbortController()
     this.revokeController = revokeController
@@ -165,7 +151,7 @@ export class AnalyticsService extends BaseService implements Activatable {
       }
     })
 
-    this.client.experiments?.init({
+    this.client.experiments.init({
       project: 'cherrystudio',
       notice: 'usage-v1',
       consented: () =>

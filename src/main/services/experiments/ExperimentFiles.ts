@@ -19,6 +19,9 @@ export class ExperimentFiles {
     writeFileSync(file + '.tmp', JSON.stringify(data), { mode: 0o600, flush: true })
     renameSync(file + '.tmp', file)
   }
+  keys() {
+    return Object.keys(this.read())
+  }
   getItem(key: string): string | null {
     const value = this.read()[key]
     return value === undefined ? null : z.string().parse(value)
@@ -44,7 +47,7 @@ export class ExperimentFiles {
         const { id, withdrawing } = record.parse(value)
         if (client === match[1] && !withdrawing) continue
         if (!withdrawing) {
-          data[slot] = JSON.stringify({ ...value, withdrawing: true })
+          data[slot] = JSON.stringify({ id, revision: value.revision, withdrawing: true })
           changed = true
         }
         pending.push([slot, match[2], id])

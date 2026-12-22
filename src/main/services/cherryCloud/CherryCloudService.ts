@@ -678,7 +678,10 @@ export class CherryCloudService extends BaseService {
           })
         })
       void this.syncEntitledModels().catch(() => undefined)
-      if (import.meta.env.MAIN_VITE_LOGIN_EXPERIMENT === 'true' && getAccountEdition(session.apiOrigin) === 'cn') {
+      if (
+        import.meta.env.CHERRY_ANALYTICS_LOGIN_EXPERIMENT === 'true' &&
+        getAccountEdition(session.apiOrigin) === 'cn'
+      ) {
         void Promise.resolve()
           .then(() =>
             application.get('AnalyticsService').loginExperiment.offerAttribution('cherryai', async (ticket, signal) => {

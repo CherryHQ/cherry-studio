@@ -332,6 +332,12 @@ const externalAppPlugin = (): Plugin => ({
 const allConfigs: UserConfig = {
   main: {
     define: {
+      'import.meta.env.CHERRY_ANALYTICS_LOGIN_EXPERIMENT': JSON.stringify(
+        process.env.CHERRY_ANALYTICS_LOGIN_EXPERIMENT === 'true' ? 'true' : 'false'
+      ),
+      'import.meta.env.CHERRY_ANALYTICS_LAB_ENABLED': JSON.stringify(
+        process.env.CHERRY_ANALYTICS_LAB_ENABLED === 'true' ? 'true' : 'false'
+      ),
       __APP_EDITION__: JSON.stringify(rendererEdition),
       __CLAUDE_CODE_BINARY_MANIFEST__: JSON.stringify(claudeCodeBinaryManifest(__dirname))
     },

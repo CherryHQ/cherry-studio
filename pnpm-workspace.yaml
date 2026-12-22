@@ -231,7 +231,6 @@ minimumReleaseAgeExclude:
   - "@ai-sdk/togetherai@2.0.78"
   - "@ai-sdk/xai@3.0.126"
   - "@ai-sdk/provider-utils@4.0.69"
-  - "@cherrystudio/analytics-client@1.4.0"
   - "@ai-sdk/openai@3.0.149"
   - "@ai-sdk/azure@3.0.116"
   - "@ai-sdk/anthropic@3.0.125"

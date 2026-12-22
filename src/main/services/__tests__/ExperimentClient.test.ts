@@ -20,12 +20,15 @@ it('retries only revoked assignments after restart without resending installatio
       .mockResolvedValueOnce(Response.json({ success: true }))
     vi.stubGlobal('fetch', fetch)
     const storage = new ExperimentFiles(path)
-    storage.setItem(key, JSON.stringify({ id, revision: 2 }))
+    storage.setItem(
+      key,
+      JSON.stringify({ id, revision: 2, subscriptions: { foreground: '2027-01-01' }, queued: [{ kind: 'foreground' }] })
+    )
     await storage.sync(client)
     expect(fetch).not.toHaveBeenCalled()
     await storage.sync(null)
     const restored = new ExperimentFiles(path)
-    expect(JSON.parse(restored.getItem(key) ?? 'null')).toMatchObject({ withdrawing: true })
+    expect(JSON.parse(restored.getItem(key) ?? 'null')).toEqual({ id, revision: 2, withdrawing: true })
     await restored.sync(client)
     expect(fetch).toHaveBeenCalledTimes(2)
     for (const [url, init] of fetch.mock.calls) {
@@ -52,7 +55,12 @@ it('withdraws valid assignments even when a different local record is damaged', 
       JSON.stringify({
         [prefix + 'broken']: '{',
         [prefix + 'invalid']: null,
-        [prefix + 'layout']: JSON.stringify({ id, revision: 2 })
+        [prefix + 'layout']: JSON.stringify({
+          id,
+          revision: 2,
+          subscriptions: { foreground: '2027-01-01' },
+          queued: [{ kind: 'foreground' }]
+        })
       })
     )
     await expect(storage.sync(null)).rejects.toThrow()

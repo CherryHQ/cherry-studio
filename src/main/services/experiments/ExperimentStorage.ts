@@ -38,8 +38,6 @@ const schema = z.discriminatedUnion('status', [
   })
 ])
 export type State = z.infer<typeof schema>
-export type Pending = Extract<State, { status: 'pending' }>
-export type Assigned = Extract<State, { status: 'assigned' }>
 
 // One file per experiment outside the restorable profile database.
 export class ExperimentStorage {

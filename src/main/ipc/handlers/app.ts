@@ -29,7 +29,9 @@ export const appHandlers: IpcHandlersFor<typeof appRequestSchemas> = {
       ? application.get('AnalyticsService').loginExperiment.decide(action)
       : 'outside',
   'app.login_experiment.event': async ({ kind, route }) =>
-    application.get('AnalyticsService').loginExperiment.track(kind, route),
+    kind === 'foreground'
+      ? application.get('AnalyticsService').trackExperimentEvent(kind)
+      : application.get('AnalyticsService').loginExperiment.track(kind, route),
   'app.edition.get': async () => desktopRegionService.getEdition(),
   'app.mobile.get_android_download_url': async () => getAndroidDownloadUrl(await regionService.getCountry()),
   'app.get_info': async () => ({
