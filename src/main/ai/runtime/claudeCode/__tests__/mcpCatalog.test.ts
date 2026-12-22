@@ -42,6 +42,16 @@ describe('buildMcpToolMetadata', () => {
     expect(metadata?.['mcp__docs-706f9c9b__search']).toMatchObject({ serverId: 'mcp-b' })
   })
 
+  // Catches display metadata missing the SDK-normalized registration name, leaving tool
+  // cards unlabeled for a server whose claimed name carries spaces or punctuation.
+  it('labels the SDK-normalized registration name', async () => {
+    mocks.servers.set('mcp-a', { id: 'mcp-a', name: 'Docs Tools' })
+
+    const metadata = await buildMcpToolMetadata(agentWith(['mcp-a']))
+
+    expect(metadata?.['mcp__Docs_Tools__search']).toMatchObject({ serverId: 'mcp-a', name: 'search' })
+  })
+
   it('keeps the display-name alias when the name is unique among the agent servers', async () => {
     mocks.servers.set('mcp-a', { id: 'mcp-a', name: 'docs' })
     mocks.servers.set('mcp-c', { id: 'mcp-c', name: 'wiki' })
