@@ -235,7 +235,7 @@ patchedDependencies:
   '@ai-sdk/anthropic': cc908f295d7011f21ee5a0781ace85c81fb9e11041ceb406b26152bfa495118c
   '@ai-sdk/google@3.0.146': fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501
   '@ai-sdk/mistral@3.0.30': 3710fecbbc04d615926d406e0c6beb4fc855a1491e8014d2ada2c1ee7f86a452
-  '@ai-sdk/open-responses@1.0.34': 2af62f8c79f81a7cbcfdb08ad8e254d0485adcf81ebbb1f3f4a6cd9cd8a7f970
+  '@ai-sdk/open-responses@1.0.34': 99d43dc6d2ba6127d849011d76e8e3918e54435c3c7245c0823f84e56b61bae8
   '@ai-sdk/openai-compatible@2.0.72': 25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2
   '@ai-sdk/openai@3.0.149': 2c5297f0bcc6b518a6a5a114c117e7ebf3bac0b299af7949015d49d5af10e8da
   '@ai-sdk/xai@3.0.126': 4abb1c64744b7b9133950b91a1df7a19b7eab18c1359e96de536f0680c58d4c0
@@ -480,7 +480,7 @@ importers:
         version: 3.0.30(patch_hash=3710fecbbc04d615926d406e0c6beb4fc855a1491e8014d2ada2c1ee7f86a452)(zod@4.6.6)
       '@ai-sdk/open-responses':
         specifier: 1.0.34
-        version: 1.0.34(patch_hash=2af62f8c79f81a7cbcfdb08ad8e254d0485adcf81ebbb1f3f4a6cd9cd8a7f970)(zod@4.6.6)
+        version: 1.0.34(patch_hash=99d43dc6d2ba6127d849011d76e8e3918e54435c3c7245c0823f84e56b61bae8)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.149
         version: 3.0.149(patch_hash=2c5297f0bcc6b518a6a5a114c117e7ebf3bac0b299af7949015d49d5af10e8da)(zod@4.6.6)
@@ -17635,7 +17635,7 @@ snapshots:
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
       zod: 4.6.6
 
-  '@ai-sdk/open-responses@1.0.34(patch_hash=2af62f8c79f81a7cbcfdb08ad8e254d0485adcf81ebbb1f3f4a6cd9cd8a7f970)(zod@4.6.6)':
+  '@ai-sdk/open-responses@1.0.34(patch_hash=99d43dc6d2ba6127d849011d76e8e3918e54435c3c7245c0823f84e56b61bae8)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)

@@ -4,35 +4,31 @@ import { join } from 'node:path'
 
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
-import { LLMock } from '@copilotkit/aimock'
 import { generateText, stepCountIs, tool } from 'ai'
 import { afterEach, beforeEach } from 'vitest'
 import * as z from 'zod'
 
+import { type AimockServer, startAimockServer } from '../../../../tests/helpers/ai/aimockServer'
 import { addModelFixtures } from '../modelFixtures'
 
-let mock: LLMock
+let mock: AimockServer
 let directory: string
 beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), 'cherry-model-fixtures-'))
-  mock = new LLMock({ port: 0, host: '127.0.0.1', strict: true, logLevel: 'silent' })
-  addModelFixtures(mock)
-  await mock.start()
+  mock = await startAimockServer()
+  addModelFixtures(mock.mock)
 })
 afterEach(async () => {
-  await mock.stop()
+  await mock.close()
   rmSync(directory, { recursive: true, force: true })
 })
-const openai = () => createOpenAI({ baseURL: `http://127.0.0.1:${mock.port}/v1`, apiKey: 'mock' }).chat('mock-chat')
+const openai = () => createOpenAI({ baseURL: mock.baseUrl, apiKey: 'mock' }).chat('mock-chat')
 
 // Catch fixtures that merely claim a file exists, bypass a denied tool, or use invalid protocol arguments.
 it.each(['openai', 'anthropic'] as const)('drives a real file operation through %s tool rounds', async (protocol) => {
   const path = join(directory, 'result.txt')
   const result = await generateText({
-    model:
-      protocol === 'openai'
-        ? openai()
-        : createAnthropic({ baseURL: `http://127.0.0.1:${mock.port}/v1`, apiKey: 'mock' })('mock-chat'),
+    model: protocol === 'openai' ? openai() : createAnthropic({ baseURL: mock.baseUrl, apiKey: 'mock' })('mock-chat'),
     prompt: `Create the file at the exact absolute path ${JSON.stringify(path)} containing only AGENT_FILE_TASK_PASS, with no extra text or trailing newline.`,
     tools: {
       write: tool({
