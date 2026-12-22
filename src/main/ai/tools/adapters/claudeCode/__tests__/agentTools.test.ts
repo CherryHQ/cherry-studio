@@ -256,6 +256,20 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     })
   })
 
+  // Catches a prewarm snapshot (built before discovery) denying every tool after update,
+  // because boundTool required a mounted identity that never existed.
+  it('binds tools discovered after a prewarm snapshot', async () => {
+    mocks.listMcpTools.mockReturnValue([])
+    const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
+    expect(snapshot.mcpIdentity('mcp__server__search')).toBeUndefined()
+
+    mocks.listMcpTools.mockReturnValue([{ name: 'search' }])
+    await snapshot.update(makeAgent([], ['mcp-1']))
+
+    expect(snapshot.mcpIdentity('mcp__server__search')?.serverId).toBe('mcp-1')
+    expect(snapshot.isDisabled('mcp__server__search')).toBe(false)
+  })
+
   it('resolves the runtime name Claude Code derives from the SDK server key', async () => {
     mocks.listMcpTools.mockReturnValueOnce([{ name: 'docs.search', description: 'Search docs' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
@@ -296,8 +310,8 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-a', 'mcp-b']))
 
     expect(accessFor(snapshot, 'mcp__docs__report__list')).toMatchObject({ enabled: true })
-    expect(accessFor(snapshot, 'mcp__docs__report-706f9c9b__list')).toMatchObject({ enabled: true })
+    expect(accessFor(snapshot, 'mcp__docs-report__list')).toMatchObject({ enabled: true })
     expect(snapshot.mcpIdentity('mcp__docs__report__list')?.serverId).toBe('mcp-a')
-    expect(snapshot.mcpIdentity('mcp__docs__report-706f9c9b__list')?.serverId).toBe('mcp-b')
+    expect(snapshot.mcpIdentity('mcp__docs-report__list')?.serverId).toBe('mcp-b')
   })
 })
