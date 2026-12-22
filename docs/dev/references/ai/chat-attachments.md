@@ -75,14 +75,15 @@ Decided per file part in `prepareChatMessages`
   audio but excludes video; Vercel AI Gateway Astra keeps text/image only.
   AiHubMix Astra Responses accepts native audio with the same format and size
   checks; video remains gated because its Files API cannot host these uploads.
-  Locally decoded PNG, JPEG, WebP, and GIF images with a short edge below the
-  15 px attachment compatibility target are padded with opaque white before
+  After strict decoding, native PNG, JPEG, WebP, and GIF attachments are scaled
+  down in their original format if the longest edge exceeds 2000 px.
+  Short edges below the 15 px compatibility target are padded with opaque white before
   the request bytes leave the main process; stored FileEntry and persisted message
   part bytes remain unchanged. Compliant images and inputs outside the strict
   decoder, including remote URLs and AVIF/HEIC, pass through unchanged; images
-  that cannot be padded are also sent unchanged. Each decision (valid, rejected or
-  padded) is cached by a SHA-256 digest of the data URL in a bounded 512-entry
-  LRU, so a history image repeated across model calls is decoded only once. This prevents providers such as
+  that cannot be padded retain their pre-padding bytes. Unchanged and rejected
+  decisions use a 512-entry LRU keyed by the data URL digest. Transformed
+  payloads share the byte-bounded cache described below. Padding prevents providers such as
   Volcengine Ark from rejecting the whole request and aborting the turn when an
   image edge is below their minimum. For CherryIN requests, the serving model's
   `cherryin-image-compression` request middleware
@@ -99,9 +100,8 @@ Decided per file part in `prepareChatMessages`
   strictly shorter. Placing compression on the serving
   model's middleware keeps the upstream prompt untouched so cross-provider
   fallbacks never inherit compressed bytes from CherryIN, while a CherryIN
-  fallback still compresses on its own attempt. Animated GIF/WebP inputs and
-  image generation/editing paths stay untouched; `imageValidations` remains a
-  lightweight 512-entry validation/padding cache, while compressed payloads live
+  fallback still compresses on its own attempt. The middleware skips animated GIF/WebP inputs and
+  image generation/editing paths. Compressed payloads live
   in a separate 32 MiB byte-bounded LRU (skipping single outputs above 4 MiB,
   with a separate 512-entry lightweight cache for unchanged decisions).
 - Unknown extensions undergo a conservative content sniff (binary detection +
@@ -113,6 +113,7 @@ Decided per file part in `prepareChatMessages`
   model that accepts images must have **Vision** enabled under Provider Settings
   → model input modalities; that user override takes precedence over the catalog
   and sends the native image without running OCR.
+- An oversized native image that cannot be resized raises a localized error before the provider request.
 - Any other per-file failure (missing entry, parse error, failed materialization)
   degrades to a `[could not read this file].` note rather than dropping the
   file or failing the request.
