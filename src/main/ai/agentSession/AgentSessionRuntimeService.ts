@@ -524,6 +524,7 @@ type AgentSessionRuntimeEntry = {
 }
 
 class AgentSessionRuntimeTerminalListener implements StreamListener {
+  readonly terminalPhase = 'runtime' as const
   readonly id: string
 
   constructor(
@@ -788,6 +789,19 @@ export class AgentSessionRuntimeService extends BaseService {
         entry.streamTurnId ??
         application.get('CacheService').getShared(`topic.stream.statuses.${entry.topicId}`)?.turnId
     })
+  }
+
+  private async cancelUnhandedTurn(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun): Promise<void> {
+    const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
+    if (reply && (entry.closing || this.currentTurn(entry) !== turn)) return
+    const reservation = this.unhandedTurns.get(turn)
+    if (!reservation) return
+    if (!reservation.outcome && (turn.projection || turn.localTurnUsage || turn.forkAnchor)) {
+      this.persistUnhandedRuntimeTurn(entry, turn, reply)
+      this.flushHeldSettlement(entry)
+      return
+    }
+    return this.settleUnhandedTurn(entry, turn, { status: 'paused' })
   }
 
   private async settleUnhandedTurn(
@@ -2473,8 +2487,15 @@ export class AgentSessionRuntimeService extends BaseService {
     if (interrupt && attempt) attempt.interrupt = true
     const priorClosing = this.closingSessions.get(sessionId)
     entry?.prediction?.controller.abort()
+    if (priorClosing && (!entry || priorClosing.entry === entry)) {
+      // A Stop joining the stream's close must still retry any failed placeholder writes after drain.
+      return priorClosing.promise.then(async () => {
+        const current = this.entries.get(sessionId)
+        if ((!current || current === priorClosing.entry) && this.hasUnhandedTurnReservation(sessionId))
+          await this.closeSession(sessionId)
+      })
+    }
     if (!entry) {
-      if (priorClosing) return priorClosing.promise
       return Promise.all(
         [...this.unhandedTurns]
           .filter(([, owner]) => owner.entry.sessionId === sessionId)
@@ -2485,10 +2506,10 @@ export class AgentSessionRuntimeService extends BaseService {
         }
       })
     }
-    if (priorClosing?.entry === entry) return priorClosing.promise
     const closing = this.closeEntry(entry, interrupt, reason)
       .then(() => {
         entry.usageAttribution?.close()
+        delete entry.closing
         if (this.entries.get(sessionId) === entry && !entry.pendingInputs?.size) {
           this.entries.delete(sessionId)
           this._onRuntimeIdle.fire({ sessionId })
@@ -3105,8 +3126,13 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = this.liveTurn(entry)
     if (!turn || turn.abortController.signal.aborted) return false
     turn.abortController.abort(reason)
-    if (this.unhandedTurns.has(turn))
-      void this.settleUnhandedTurn(entry, turn, { status: 'paused' }).catch(() => undefined)
+    if (this.unhandedTurns.has(turn)) {
+      const connection = this.currentConnection(entry)
+      const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
+      // Let closeEntry drain native output before persisting a turn that can still receive it.
+      if (!turn.projection && !(connection && !connection.retainOnStop && reply?.admission === 'admitted'))
+        void this.settleUnhandedTurn(entry, turn, { status: 'paused' }).catch(() => undefined)
+    }
     return true
   }
 
@@ -5811,7 +5837,7 @@ export class AgentSessionRuntimeService extends BaseService {
         turn.abortController.signal.aborted
       ) {
         rootSpan?.end()
-        return this.settleUnhandedTurn(entry, turn, { status: 'paused' })
+        return this.cancelUnhandedTurn(entry, turn)
       }
       const messages = createRuntimeSeedMessages(turn.userMessage, turn.runId)
       if (rootSpan)
@@ -5844,17 +5870,16 @@ export class AgentSessionRuntimeService extends BaseService {
           new TraceFlushListener(entry.topicId)
         ]
       })
-      if (admission?.mode === 'cancelled') return this.settleUnhandedTurn(entry, turn, { status: 'paused' })
+      if (admission?.mode === 'cancelled') return this.cancelUnhandedTurn(entry, turn)
     } catch (error) {
       rootSpan?.setStatus({ code: SpanStatusCode.ERROR, message: 'Reply preparation failed' })
       rootSpan?.end()
-      if (this.unhandedTurns.has(turn)) {
-        await this.settleUnhandedTurn(
-          entry,
-          turn,
-          turn.abortController.signal.aborted ? { status: 'paused' } : { status: 'error', error }
-        )
-      } else if (!this.retiredReservations.has(turn)) {
+      if (this.retiredReservations.has(turn)) return
+      if (entry.closing || turn.abortController.signal.aborted) return this.cancelUnhandedTurn(entry, turn)
+      const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
+      if (this.unhandedTurns.has(turn) && reply?.admission !== 'admitted') {
+        await this.settleUnhandedTurn(entry, turn, { status: 'error', error })
+      } else {
         this.applyRuntimeStateEvent(entry, { type: 'reply-delivery-failed', turn, error: serializeError(error) })
       }
     }
@@ -6331,8 +6356,55 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private async closeSecondary(entry: AgentSessionRuntimeEntry, interrupt = false): Promise<void> {
     await this.closeEntry(entry, interrupt)
+    delete entry.closing
     if (this.secondaryRoots.get(entry.secondaryContextId!) === entry)
       this.secondaryRoots.delete(entry.secondaryContextId!)
+  }
+
+  private persistUnhandedRuntimeTurn(
+    entry: AgentSessionRuntimeEntry,
+    turn: AgentSessionRun,
+    reply: ReturnType<typeof getAgentSessionRuntimeReply>
+  ): void {
+    if (reply?.delivery.kind === 'failed') this.applyRuntimeStateEvent(entry, { type: 'retry-reply', turn })
+    if (reply?.delivery.kind === 'reserved' || reply?.delivery.kind === 'failed') this.saveReply(entry, turn)
+    let status: 'success' | 'paused' | 'error' =
+      reply?.deliveryFailure || reply?.terminal?.status === 'error'
+        ? 'error'
+        : reply?.delivery.kind === 'settled'
+          ? reply.delivery.status
+          : (reply?.terminal?.status ?? 'paused')
+    const baseParts = turn.projection?.parts(turn.runId) ?? []
+    let parts = baseParts
+    if (status === 'success' && !this.isExplicitCompactTurn(turn) && !hasRenderableTurnContent(baseParts)) {
+      status = 'error'
+      parts = attachErrorPartIfMissing(baseParts, 'turn.no_content')
+    } else if (status === 'error') {
+      parts = attachErrorPartIfMissing(baseParts, reply?.deliveryFailure?.error ?? 'turn.interrupted')
+    }
+    const message: CherryUIMessage = {
+      id: turn.runId,
+      role: 'assistant',
+      parts
+    }
+    new AgentSessionMessageBackend({
+      sessionId: entry.sessionId,
+      assistantMessageId: turn.runId,
+      modelId: getProviderModelId(turn.modelId),
+      localTurnUsage: () => turn.localTurnUsage,
+      runtimeResumeToken: () => entry.lastResumeToken,
+      contextId: () => turn.projection?.contextId ?? this.currentConnection(entry)?.contextId,
+      forkAnchor: () => turn.forkAnchor,
+      projection: () => (turn.projection ? this.rootCheckpoint(entry, turn.projection, turn.runId) : undefined),
+      partBody: (messageId) => turn.projection?.partBody(messageId),
+      onPersisted: () => {
+        turn.projection?.committedReply(turn.runId)
+        ;(entry.persistedMessageIds ??= new Set()).add(turn.runId)
+        entry.usageAttribution?.flush(turn.runId)
+      }
+    }).persistAssistant({ finalMessage: turn.projection?.prepare(message, status) ?? message, status })
+    if (this.unhandedTurns.delete(turn)) this.retiredReservations.add(turn)
+    this.closeTurn(turn)
   }
 
   private async closeEntry(entry: AgentSessionRuntimeEntry, interrupt = false, reason?: 'idle'): Promise<void> {
@@ -6345,11 +6417,6 @@ export class AgentSessionRuntimeService extends BaseService {
       this.flushHeldSettlement(entry)
     }
     const turns = getAgentSessionRuntimeTurns(entry.runtimeState)
-    const settlements = Promise.allSettled(
-      [...this.unhandedTurns]
-        .filter(([, owner]) => owner.entry === entry)
-        .map(([turn]) => this.settleUnhandedTurn(entry, turn, { status: 'paused' }))
-    )
     const streamDrain = Promise.allSettled(
       turns.map((turn) => application.get('AiStreamManager').drainRuntimeReply(entry.topicId, turn.runId))
     )
@@ -6361,10 +6428,23 @@ export class AgentSessionRuntimeService extends BaseService {
     if (connectionAttempt) await connectionAttempt.catch(() => undefined)
     if (connectionLoop) await connectionLoop
     await streamDrain
-    await settlements
     for (const turn of getAgentSessionRuntimeTurns(entry.runtimeState)) {
-      if (this.retiredReservations.has(turn) || this.unhandedTurns.has(turn)) continue
+      if (this.retiredReservations.has(turn)) continue
       const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
+      const reservation = this.unhandedTurns.get(turn)
+      if (
+        reservation &&
+        (reservation.outcome ||
+          !(
+            turn.projection ||
+            reply?.terminal ||
+            reply?.deliveryFailure ||
+            turn.localTurnUsage ||
+            turn.forkAnchor ||
+            reply?.delivery.kind === 'reserved'
+          ))
+      )
+        continue
       if (reply?.delivery.kind === 'settled' && entry.persistedMessageIds?.has(turn.runId)) {
         this.closeTurn(turn)
         continue
@@ -6374,46 +6454,13 @@ export class AgentSessionRuntimeService extends BaseService {
         !['reserved', 'unopened', 'attaching', 'suspending', 'failed'].includes(reply?.delivery.kind ?? '')
       )
         continue
-      if (reply?.delivery.kind === 'failed') this.applyRuntimeStateEvent(entry, { type: 'retry-reply', turn })
-      if (reply?.delivery.kind === 'reserved' || reply?.delivery.kind === 'failed') this.saveReply(entry, turn)
-      let status: 'success' | 'paused' | 'error' =
-        reply?.deliveryFailure || reply?.terminal?.status === 'error'
-          ? 'error'
-          : reply?.delivery.kind === 'settled'
-            ? reply.delivery.status
-            : (reply?.terminal?.status ?? 'paused')
-      const baseParts = turn.projection?.parts(turn.runId) ?? []
-      let parts = baseParts
-      if (status === 'success' && !this.isExplicitCompactTurn(turn) && !hasRenderableTurnContent(baseParts)) {
-        status = 'error'
-        parts = attachErrorPartIfMissing(baseParts, 'turn.no_content')
-      } else if (status === 'error') {
-        parts = attachErrorPartIfMissing(baseParts, reply?.deliveryFailure?.error ?? 'turn.interrupted')
-      }
-      const message: CherryUIMessage = {
-        id: turn.runId,
-        role: 'assistant',
-        parts
-      }
-      new AgentSessionMessageBackend({
-        sessionId: entry.sessionId,
-        assistantMessageId: turn.runId,
-        modelId: getProviderModelId(turn.modelId),
-        localTurnUsage: () => turn.localTurnUsage,
-        runtimeResumeToken: () => entry.lastResumeToken,
-        contextId: () => turn.projection?.contextId ?? this.currentConnection(entry)?.contextId,
-        forkAnchor: () => turn.forkAnchor,
-        projection: () => (turn.projection ? this.rootCheckpoint(entry, turn.projection, turn.runId) : undefined),
-        partBody: (messageId) => turn.projection?.partBody(messageId),
-        onPersisted: () => {
-          turn.projection?.committedReply(turn.runId)
-          ;(entry.persistedMessageIds ??= new Set()).add(turn.runId)
-          entry.usageAttribution?.flush(turn.runId)
-        }
-      }).persistAssistant({ finalMessage: turn.projection?.prepare(message, status) ?? message, status })
-      this.unhandedTurns.delete(turn)
-      this.closeTurn(turn)
+      this.persistUnhandedRuntimeTurn(entry, turn, reply)
     }
+    await Promise.allSettled(
+      [...this.unhandedTurns]
+        .filter(([, owner]) => owner.entry === entry)
+        .map(([turn]) => this.settleUnhandedTurn(entry, turn, { status: 'paused' }))
+    )
     if (this.entries.get(entry.sessionId) === entry) {
       try {
         this.clearApiRetry(entry)
@@ -6437,7 +6484,6 @@ export class AgentSessionRuntimeService extends BaseService {
     this.applyRuntimeStateEvent(entry, { type: 'reset' })
     this.flushHeldSettlement(entry)
     entry.stopping?.confirmed()
-    delete entry.closing
   }
 
   private closeFailedPolicyUpdateConnection(entry: AgentSessionRuntimeEntry, connection: AgentRuntimeConnection): void {

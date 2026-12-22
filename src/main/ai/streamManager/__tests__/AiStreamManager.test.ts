@@ -3589,6 +3589,49 @@ describe('AiStreamManager', () => {
       expect(mgr.hasPendingSteer('a')).toBe(false)
     })
 
+    it('Stop during steer dispatch aborts the continuation published under the lock', async () => {
+      ;(mgr as unknown as { markReconciled(): void }).markReconciled()
+      const opts = {
+        topicId: 'a',
+        modelId: 'provider-a::model-a' as const,
+        request: req('a'),
+        listeners: [new FakeListener('wc:1:a')],
+        isPersistentConversation: true
+      }
+      startSingle(mgr, opts)
+      mgr.onChunk('a', opts.modelId, chunk('answer'))
+      const previous = sharedCacheStore.get('topic.stream.statuses.a') as { turnId: string }
+      const gate = Promise.withResolvers<void>()
+      const controller = new AbortController()
+      mockDispatchStreamRequest.mockImplementationOnce(async () => {
+        await gate.promise
+        startSingle(mgr, { ...opts, abortController: controller })
+        return { mode: 'started' }
+      })
+      mgr.enqueuePendingSteer('a', 'u2')
+      await mgr.onExecutionDone('a', opts.modelId)
+      await flushMicrotasksUntil(() => mockDispatchStreamRequest.mock.calls.length === 1)
+      expect(sharedCacheStore.get('topic.stream.statuses.a')).toMatchObject({
+        status: 'streaming',
+        turnId: previous.turnId
+      })
+      const stopping = mgr.abortAndDrain('a', 'user-requested')
+      const independent = new AbortController()
+      const admission = mgr.withDispatchLock('a', async () => {
+        expect(sharedCacheStore.get('topic.stream.statuses.a')).toMatchObject({
+          turnId: expect.not.stringMatching(previous.turnId)
+        })
+        expect(controller.signal.aborted).toBe(true)
+        expect(mgr.hasLiveStream('a')).toBe(false)
+        startSingle(mgr, { ...opts, abortController: independent })
+      })
+      const duplicate = mgr.abortAndDrain('a', 'user-requested')
+      gate.resolve()
+      await Promise.all([stopping, admission, duplicate])
+      expect(independent.signal.aborted).toBe(false)
+      expect(mgr.hasLiveStream('a')).toBe(true)
+    })
+
     it('a finished turn with a queued steer chains a continuation instead of finishing (no idle flicker)', async () => {
       const dispatchSpy = vi.spyOn(mgr, 'dispatch').mockResolvedValue({ mode: 'started' } as any)
       const listener = new FakeListener('l:a')

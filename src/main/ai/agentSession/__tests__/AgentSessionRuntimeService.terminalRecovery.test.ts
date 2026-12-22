@@ -6,14 +6,16 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { beforeEach, afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable as modelTable } from '@data/db/schemas/userModel'
 import { userProviderTable as providerTable } from '@data/db/schemas/userProvider'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 
 const wiring = vi.hoisted(() => ({
@@ -263,7 +265,10 @@ it('publishes a terminal topic after its held successor is cancelled during disp
   expect(row()).toMatchObject({ status: 'success', parts: [] })
 })
 
-async function reserveContinuation(beforeBoundary?: (entry: any) => void | Promise<void>) {
+async function reserveContinuation(
+  beforeBoundary?: (entry: any) => void | Promise<void>,
+  kind: 'placed' | 'queued' = 'placed'
+) {
   await start()
   const steer = messages.saveMessage({
     sessionId,
@@ -277,10 +282,15 @@ async function reserveContinuation(beforeBoundary?: (entry: any) => void | Promi
   })
   const entry = wiring.runtime.entries.get(sessionId)
   await beforeBoundary?.(entry)
-  wiring.runtime.applyRuntimeStateEvent(entry, {
-    type: 'run-placed',
-    turn: wiring.runtime.reservePlacedRun(entry, [{ message: steer }])
-  })
+  if (kind === 'queued') {
+    wiring.runtime.enqueueUserMessage(sessionId, steer, { followUp: true })
+    finishCurrentTurn()
+  } else {
+    wiring.runtime.applyRuntimeStateEvent(entry, {
+      type: 'run-placed',
+      turn: wiring.runtime.reservePlacedRun(entry, [{ message: steer }])
+    })
+  }
   await until(() => !!turn)
   await wiring.manager.whenTerminalDispatchSettled(topicId)
   return { entry, turn, gate, launch: wiring.runtime.inFlightTurnStarts.get(entry) }
@@ -304,7 +314,7 @@ it.each(['cancelled', 'launch-error'] as const)(
     const { gate, launch } = await reserveContinuation(async (entry) => {
       deliverText(entry, 'Saved predecessor', 'done')
       await until(() => wiring.manager.topicProjection(topicId).snapshot().messages[0]?.parts[0]?.state === 'done')
-    })
+    }, 'queued')
     const projection = wiring.manager.topicProjection(topicId)
     const detach = projection.subscribe(() => {})
     const completed = projection.snapshot()
@@ -327,7 +337,7 @@ it.each(['cancelled', 'launch-error'] as const)(
 )
 
 it('trace refresh rejection settles the reservation with the actual error', async () => {
-  const { turn, gate, launch } = await reserveContinuation()
+  const { turn, gate, launch } = await reserveContinuation(undefined, 'queued')
   gate.reject(new Error('trace refresh failed'))
   await launch
   await wiring.manager.whenTerminalDispatchSettled(topicId)
@@ -373,7 +383,7 @@ function startAutonomous(entry: any, deferCurrentTurn = false) {
   wiring.runtime.applyRuntimeStateEvent(entry, { type: 'autonomous-turn-started', turn, deferCurrentTurn })
 }
 
-async function reserveReceiveOnly(failLaunch = false) {
+async function reserveReceiveOnly(failLaunch?: 'receive-only' | 'slash-command') {
   await start()
   const entry = wiring.runtime.entries.get(sessionId)
   finishCurrentTurn()
@@ -386,10 +396,17 @@ async function reserveReceiveOnly(failLaunch = false) {
     await gate.promise
   })
   if (failLaunch)
-    vi.spyOn(wiring.manager, 'startRuntimeTurn').mockImplementation(() => {
+    vi.spyOn(wiring.manager, 'startRuntimeTurn').mockImplementationOnce(() => {
       throw new Error('receive failed')
     })
-  startAutonomous(entry)
+  if (failLaunch === 'slash-command')
+    wiring.runtime.handleRuntimeEvent(entry, {
+      type: 'autonomous-turn-state',
+      state: 'started',
+      origin: { kind: 'native-turn' },
+      interactive: true
+    })
+  else startAutonomous(entry)
   await until(() => !!turn)
   return { entry, turn, gate, launch: wiring.runtime.inFlightTurnStarts.get(entry) }
 }
@@ -403,13 +420,54 @@ it('receive-only cancellation settles before its trace latch releases', async ()
   expect(row().status).toBe('success')
 })
 
-it('receive-only launch failure terminalizes its saved placeholder', async () => {
-  const { turn, gate, launch } = await reserveReceiveOnly(true)
-  gate.resolve()
-  await launch
-  expect(messages.getSessionMessage(sessionId, turn.runId).status).toBe('error')
-  expect(row().status).toBe('success')
-})
+function projectAnswer(entry: any, turn: any) {
+  const context = prepareClaudeBranch(sessionId, '/tmp/issue-23386-probe', 'native', undefined, false, dbh.db)
+  turn.projection = wiring.runtime.rootProjection(entry, context.id)
+  turn.projection.accept(
+    {
+      contextId: context.id,
+      messages: [
+        { id: 'native-answer', role: 'assistant', parts: [{ type: 'text', text: 'Native answer', state: 'done' }] }
+      ],
+      live: ['native-answer'],
+      replaces: {},
+      removed: []
+    },
+    turn.runId
+  )
+  return context.id
+}
+
+it.each(['receive-only', 'slash-command', 'placed'] as const)(
+  'retries %s delivery with native output after launch failure',
+  async (kind) => {
+    const { entry, turn, gate, launch } =
+      kind === 'placed' ? await reserveContinuation() : await reserveReceiveOnly(kind)
+    if (kind === 'placed') gate.reject(new Error('trace unavailable'))
+    else gate.resolve()
+    await launch
+    expect(messages.getSessionMessage(sessionId, turn.runId).status).toBe('pending')
+    projectAnswer(entry, turn)
+    const chunk = { type: 'message-metadata', messageMetadata: { source: 'native' } }
+    wiring.runtime.deliverRuntimeChunk(entry, chunk)
+    expect(entry.runtimeState.execution.reply).toMatchObject({ delivery: { kind: 'failed' }, buffer: [chunk] })
+    vi.spyOn(wiring.runtime, 'refreshTurnTraceContext').mockResolvedValue(undefined)
+    finishCurrentTurn()
+    if (kind !== 'placed') wiring.runtime.applyRuntimeStateEvent(entry, { type: 'autonomous-turn-finished' })
+    await until(() => messages.getSessionMessage(sessionId, turn.runId).status !== 'pending')
+    expect(messages.getSessionMessage(sessionId, turn.runId)).toMatchObject({
+      status: 'error',
+      data: {
+        parts: [
+          { text: 'Native answer' },
+          { type: 'data-error', data: { message: kind === 'placed' ? 'trace unavailable' : 'receive failed' } }
+        ]
+      }
+    })
+    expect(wiring.runtime.hasUnhandedTurnReservation(sessionId)).toBe(false)
+    expect(row().status).toBe('success')
+  }
+)
 
 it('close cancels a deferred unopened reservation without sending it', async () => {
   const { entry, turn, gate, launch } = await reserveContinuation()
@@ -657,7 +715,7 @@ it('same-id beginTurn fences the replacement row before old entry teardown', asy
 })
 
 it('failure inside send after predecessor eviction ends the topic and settles the new reservation', async () => {
-  const { turn, gate, launch } = await reserveContinuation()
+  const { turn, gate, launch } = await reserveContinuation(undefined, 'queued')
   const events = observeTopic()
   vi.spyOn(wiring.manager, 'createAndLaunchExecution').mockImplementationOnce(() => {
     expect(wiring.manager.activeStreams.has(topicId)).toBe(false)
@@ -1047,7 +1105,7 @@ it.each([
           () => wiring.manager.activeStreams.get(topicId).executions.get(modelId).readMessage()?.parts.length > 0
         )
       }
-    })
+    }, 'queued')
     const predecessor = messages.getSessionMessage(sessionId, row().id)
     expect(events![0]).toMatchObject({ isTopicDone: false, persistence: { status: 'saved' } })
     const receipt = events![0].persistence.message
@@ -1187,6 +1245,121 @@ async function liveReceiveOnlyWithDeferredTurn() {
   await until(() => status().status === 'streaming' && !wiring.runtime.inFlightTurnStarts.has(entry))
   return { entry, deferredTurn, liveTurn }
 }
+
+it.each(['error', 'paused'] as const)('resumes the deferred turn after held wake-up %s', async (statusKind) => {
+  const { entry, deferredTurn, liveTurn } = await liveReceiveOnlyWithDeferredTurn()
+  const stream = wiring.manager.activeStreams.get(topicId)
+  if (statusKind === 'paused') {
+    wiring.runtime.applyRuntimeStateEvent(entry, { type: 'connection-started', attemptId: 'retained' })
+    wiring.runtime.applyRuntimeStateEvent(entry, {
+      type: 'connection-connected',
+      attemptId: 'retained',
+      connection: { retainOnStop: true, close: async () => {} }
+    })
+    wiring.manager.pauseRuntimeTurn(topicId, 'agent-runtime-aborted')
+  } else wiring.runtime.errorTurn(liveTurn, new Error('wake-up failed'))
+  await Promise.all([...stream.executions.values()].map((execution: any) => execution.loopPromise))
+  await wiring.manager.whenTerminalDispatchSettled(topicId)
+  expect(messages.getSessionMessage(sessionId, liveTurn.runId).status).toBe(statusKind)
+  wiring.runtime.applyRuntimeStateEvent(entry, { type: 'autonomous-turn-finished' })
+  expect(entry.runtimeState.execution.kind).toBe('turn')
+  await until(() => entry.runtimeState.execution.reply.delivery.kind === 'open')
+  expect(wiring.runtime.currentTurn(entry)).toBe(deferredTurn)
+  expect(wiring.manager.hasHeldPublication(topicId)).toBe(false)
+  finishCurrentTurn()
+  await until(() => row().status === 'success')
+})
+
+it('retries deferred delivery with native output after launch failure', async () => {
+  const { entry, liveTurn, deferredTurn } = await liveReceiveOnlyWithDeferredTurn()
+  vi.spyOn(wiring.manager, 'startRuntimeTurn').mockImplementationOnce(() => {
+    throw new Error('resume failed')
+  })
+  finishCurrentTurn()
+  wiring.runtime.applyRuntimeStateEvent(entry, { type: 'autonomous-turn-finished' })
+  await until(
+    () =>
+      messages.getSessionMessage(sessionId, liveTurn.runId).status !== 'pending' &&
+      !wiring.runtime.inFlightTurnStarts.has(entry) &&
+      entry.runtimeState.execution.kind !== 'autonomous-turn'
+  )
+  expect(row().status).toBe('pending')
+  projectAnswer(entry, deferredTurn)
+  finishCurrentTurn()
+  await until(() => row().status === 'error')
+  expect(row().parts).toMatchObject([
+    { text: 'Native answer' },
+    { type: 'data-error', data: { message: 'resume failed' } }
+  ])
+  expect(wiring.runtime.hasUnhandedTurnReservation(sessionId)).toBe(false)
+})
+
+it('retries projected reservation persistence after a failed close write', async () => {
+  const { entry, turn, gate, launch } = await reserveContinuation()
+  projectAnswer(entry, turn)
+  vi.spyOn(messages, 'saveMessage').mockImplementationOnce(() => {
+    throw new Error('projection unavailable')
+  })
+  await wiring.runtime.closeSession(sessionId)
+  expect(wiring.runtime.hasUnhandedTurnReservation(sessionId)).toBe(true)
+  expect(wiring.manager.hasHeldPublication(topicId)).toBe(true)
+  gate.resolve()
+  await launch
+  await stop()
+  expect(messages.getSessionMessage(sessionId, turn.runId)).toMatchObject({
+    status: 'paused',
+    data: { parts: [{ text: 'Native answer' }] }
+  })
+  expect(wiring.runtime.hasUnhandedTurnReservation(sessionId)).toBe(false)
+  expect(wiring.manager.hasHeldPublication(topicId)).toBe(false)
+})
+
+it.each(['stop', 'close', 'shutdown'] as const)(
+  'persists deferred native output and checkpoint on %s',
+  async (action) => {
+    const { entry, deferredTurn } = await liveReceiveOnlyWithDeferredTurn()
+    const contextId = projectAnswer(entry, deferredTurn)
+    entry.lastResumeToken = 'native'
+    deferredTurn.localTurnUsage = {
+      nativeSessionId: 'native',
+      model: 'native-model',
+      reportedAt: 100,
+      correlation: 'gateway',
+      usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 }
+    }
+    if (action === 'close') {
+      deferredTurn.forkAnchor = {
+        checkpoint: {
+          runtime: 'claude-code',
+          runtimeSessionId: 'native',
+          messageUuid: deferredTurn.runId,
+          configDir: '/tmp/issue-23386-probe'
+        }
+      }
+      wiring.runtime.applyRuntimeStateEvent(entry, {
+        type: 'runtime-terminal',
+        turn: deferredTurn,
+        outcome: { status: 'success' }
+      })
+      await wiring.runtime.closeSession(sessionId)
+    } else if (action === 'shutdown') await wiring.runtime.onStop()
+    else await stop()
+    expect(row()).toMatchObject({
+      status: action === 'close' ? 'success' : 'paused',
+      parts: [{ text: 'Native answer' }]
+    })
+    expect(rawData(deferredTurn.runId)).toMatchObject({ localTurnUsage: deferredTurn.localTurnUsage })
+    expect(
+      messages.readWorkspaceRelocationHistory('workspace-1').find((item) => item.messageId === deferredTurn.runId)
+    ).toMatchObject({ contextId, resumeToken: 'native' })
+    expect(contexts.context(contextId)).toMatchObject({
+      projectionState: { root: { sources: { 'native-answer': { messageId: deferredTurn.runId } } } }
+    })
+    if (action === 'close')
+      expect(contexts.readCheckpointTx(dbh.db, contextId, deferredTurn.runId)).toMatchObject(deferredTurn.forkAnchor)
+    expect(wiring.runtime.hasUnhandedTurnReservation(sessionId)).toBe(false)
+  }
+)
 
 it('live receive-only pause persists once and holds the topic until its deferred reservation retries', async () => {
   const { deferredTurn, liveTurn } = await liveReceiveOnlyWithDeferredTurn()
@@ -1569,7 +1742,7 @@ it.each(['close', 'settlement'] as const)(
 it.each(['error', 'paused'] as const)(
   'close retries a failed %s reservation settlement with its original outcome',
   async (outcome) => {
-    const { turn, gate, launch } = await reserveContinuation()
+    const { turn, gate, launch } = await reserveContinuation(undefined, 'queued')
     vi.spyOn(messages, 'settlePendingAssistant').mockImplementationOnce(() => {
       throw new Error('settlement write failed once')
     })
@@ -1591,3 +1764,106 @@ it.each(['error', 'paused'] as const)(
     expect(wiring.runtime.hasUnhandedTurnReservation(sessionId)).toBe(false)
   }
 )
+
+describe('resumed session', () => {
+  it('preserves the original error and private metadata on close retry', async () => {
+    const { entry, turn, gate, launch } = await reserveContinuation(undefined, 'queued')
+    entry.lastResumeToken = 'native'
+    const original = seedPrivateData(turn.runId)
+    vi.spyOn(messages, 'settlePendingAssistant').mockImplementationOnce(() => {
+      throw new Error('settlement unavailable')
+    })
+    gate.reject(new Error('original trace failure'))
+    await launch
+    expect(messages.getSessionMessage(sessionId, turn.runId).status).toBe('pending')
+    await wiring.runtime.closeSession(sessionId)
+    expect(messages.getSessionMessage(sessionId, turn.runId)).toMatchObject({
+      status: 'error',
+      data: { parts: [{ type: 'data-error', data: { message: 'original trace failure' } }] }
+    })
+    expect(rawData(turn.runId)).toMatchObject(original)
+    expect(wiring.runtime.hasUnhandedTurnReservation(sessionId)).toBe(false)
+  })
+
+  it('stops an unopened admitted turn without closing a retained connection', async () => {
+    const { entry, turn, gate, launch } = await reserveContinuation()
+    entry.lastResumeToken = 'native'
+    const connection = {
+      retainOnStop: true,
+      interrupt: vi.fn(async () => entry.stopping.confirmed()),
+      close: vi.fn(async () => {})
+    }
+    wiring.runtime.applyRuntimeStateEvent(entry, { type: 'connection-started', attemptId: 'retained' })
+    wiring.runtime.applyRuntimeStateEvent(entry, { type: 'connection-connected', attemptId: 'retained', connection })
+    try {
+      await stop()
+      expect(messages.getSessionMessage(sessionId, turn.runId).status).toBe('paused')
+      expect(wiring.runtime.hasUnhandedTurnReservation(sessionId)).toBe(false)
+      expect(connection.interrupt).toHaveBeenCalledTimes(1)
+      expect(connection.close).not.toHaveBeenCalled()
+      expect(wiring.runtime.currentConnection(entry)).toBe(connection)
+    } finally {
+      gate.resolve()
+      await launch
+    }
+  })
+
+  it('keeps the connection when a queued reply is cancelled before admission', async () => {
+    const { entry, turn, gate, launch } = await reserveContinuation(undefined, 'queued')
+    entry.lastResumeToken = 'native'
+    const connection = { close: vi.fn(async () => {}) }
+    wiring.runtime.applyRuntimeStateEvent(entry, { type: 'connection-started', attemptId: 'active' })
+    wiring.runtime.applyRuntimeStateEvent(entry, { type: 'connection-connected', attemptId: 'active', connection })
+    turn.abortController.abort('cancel-trace')
+    gate.resolve()
+    await launch
+    expect(connection.close).not.toHaveBeenCalled()
+    expect(wiring.runtime.currentConnection(entry)).toBe(connection)
+    expect(messages.getSessionMessage(sessionId, turn.runId).status).toBe('paused')
+  })
+
+  it.each([false, true])('settles the old reservation after entry replacement (projected: %s)', async (projected) => {
+    const { entry, turn, gate, launch } = await reserveContinuation(undefined, 'queued')
+    entry.lastResumeToken = 'native'
+    if (projected) projectAnswer(entry, turn)
+    const { createAgentSessionRuntimeState } = await import('../agentSessionRuntimeState')
+    const replacement = {
+      sessionId,
+      topicId,
+      agentId: 'agent-1',
+      agentType: 'claude-code',
+      modelId,
+      runtimeState: createAgentSessionRuntimeState()
+    }
+    wiring.runtime.entries.set(sessionId, replacement)
+    gate.resolve()
+    await launch
+    expect(wiring.runtime.hasUnhandedTurnReservation(sessionId)).toBe(false)
+    expect(wiring.runtime.entries.get(sessionId)).toBe(replacement)
+    expect(messages.getSessionMessage(sessionId, turn.runId)).toMatchObject({
+      status: 'paused',
+      data: { parts: projected ? [{ text: 'Native answer' }] : [] }
+    })
+  })
+
+  it('retries projected persistence when Stop joins a failing close', async () => {
+    const { entry, turn, gate, launch } = await reserveContinuation()
+    projectAnswer(entry, turn)
+    const drain = deferred()
+    vi.spyOn(wiring.manager, 'drainRuntimeReply').mockReturnValueOnce(drain.promise)
+    vi.spyOn(messages, 'saveMessage').mockImplementationOnce(() => {
+      throw new Error('projection unavailable')
+    })
+    const closing = wiring.runtime.closeSession(sessionId)
+    const stopping = wiring.runtime.stopSession(sessionId, 'user-requested')
+    drain.resolve()
+    await Promise.all([closing, stopping])
+    gate.resolve()
+    await launch
+    expect(wiring.runtime.hasUnhandedTurnReservation(sessionId)).toBe(false)
+    expect(messages.getSessionMessage(sessionId, turn.runId)).toMatchObject({
+      status: 'paused',
+      data: { parts: [{ text: 'Native answer' }] }
+    })
+  })
+})

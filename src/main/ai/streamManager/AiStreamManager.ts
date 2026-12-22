@@ -530,6 +530,7 @@ export class AiStreamManager extends BaseService {
   /** Serialises `prepareDispatch → send` per topic so concurrent `ai.stream.open` requests can't race
    *  the `hasLiveStream` snapshot and orphan a PENDING placeholder row. */
   private readonly dispatchLock = new KeyedMutex()
+  private readonly pendingStops = new Map<string, { count: number; stoppedTurnIds: Set<string> }>()
   private readonly config: AiStreamManagerConfig
   private nextStreamTurnSequence = 0
   private nextExecutionAttemptSequence = 0
@@ -1625,13 +1626,21 @@ export class AiStreamManager extends BaseService {
 
   /** Abort a user-visible topic and hold same-topic admission until its durable teardown settles. */
   async abortAndDrain(topicId: string, reason: string, beforeAbort?: () => void): Promise<void> {
-    const expectedTurnId = application.get('CacheService').getShared(`topic.stream.statuses.${topicId}`)?.turnId
-    await this.withDispatchLock(topicId, async () => {
+    const cache = application.get('CacheService')
+    const before = cache.getShared(`topic.stream.statuses.${topicId}`)
+    const stops = this.pendingStops.get(topicId) ?? { count: 0, stoppedTurnIds: new Set<string>() }
+    this.pendingStops.set(topicId, stops)
+    stops.count++
+    const stopping = this.withDispatchLock(topicId, async () => {
       beforeAbort?.()
-      if (application.get('CacheService').getShared(`topic.stream.statuses.${topicId}`)?.turnId !== expectedTurnId)
-        return
       const stream = this.activeStreams.get(topicId)
-      if (isAgentSessionTopic(topicId) && stream && stream.turnId !== expectedTurnId) return
+      const targetTurnId = stream?.turnId ?? cache.getShared(`topic.stream.statuses.${topicId}`)?.turnId
+      // Follow a continuation through dispatch, but don't repeat a previous Stop on an independent turn.
+      if (before?.turnId && isLiveStatus(before.status)) {
+        if (stops.stoppedTurnIds.has(before.turnId) && targetTurnId !== before.turnId) return
+        stops.stoppedTurnIds.add(before.turnId)
+      }
+      if (targetTurnId) stops.stoppedTurnIds.add(targetTurnId)
       const loopPromises = stream ? [...stream.executions.values()].map((execution) => execution.loopPromise) : []
       const drainedLoops = new Set(loopPromises)
 
@@ -1666,9 +1675,14 @@ export class AiStreamManager extends BaseService {
           logger.warn('Stop left unresolved agent turn reservations', { topicId })
           throw new Error('Agent turn reservation settlement failed')
         }
-        this.reconcileStoppedSession(topicId, expectedTurnId)
+        this.reconcileStoppedSession(topicId, targetTurnId)
       }
     })
+    try {
+      await stopping
+    } finally {
+      if (--stops.count === 0) this.pendingStops.delete(topicId)
+    }
   }
 
   private reconcileStoppedSession(topicId: string, expectedTurnId: string | undefined): void {
@@ -1983,7 +1997,9 @@ export class AiStreamManager extends BaseService {
       // See onExecutionDone: awaited terminal dispatch may outlive this stream's registry slot.
       if (this.activeStreams.get(topicId) !== stream) return
 
-      if (isTopicDone && !holdTopicNotification) {
+      if (holdTopicNotification && !application.get('AgentSessionRuntimeService').willContinueTopic(topicId)) {
+        this.settleHeldTopicStream({ topicId, expectedStreamTurnId: stream.turnId, outcome: { status: 'aborted' } })
+      } else if (isTopicDone && !holdTopicNotification) {
         // Aborted (stop button / idle timeout), not a clean steer-yield — drop any queued steer
         // instead of chaining. Its persisted user row stays as a dangling message the user can resend.
         this.dropPendingSteers(topicId, 'aborted')
@@ -2065,7 +2081,13 @@ export class AiStreamManager extends BaseService {
       // See onExecutionDone: awaited terminal dispatch may outlive this stream's registry slot.
       if (this.activeStreams.get(topicId) !== stream) return
 
-      if (isTopicDone && !holdTopicNotification) {
+      if (holdTopicNotification && !application.get('AgentSessionRuntimeService').willContinueTopic(topicId)) {
+        this.settleHeldTopicStream({
+          topicId,
+          expectedStreamTurnId: stream.turnId,
+          outcome: { status: 'error', error: result.error }
+        })
+      } else if (isTopicDone && !holdTopicNotification) {
         // Errored turn — drop any queued steer rather than chaining onto a failed turn.
         this.dropPendingSteers(topicId, 'error')
         this.runTerminalLifecycle(stream)
@@ -2258,6 +2280,8 @@ export class AiStreamManager extends BaseService {
     }
     for (const listener of stream.listeners.values()) {
       if (
+        listener.terminalPhase === 'persistence' ||
+        listener.terminalPhase === 'runtime' ||
         listener.id.startsWith('persistence:') ||
         listener instanceof TopicMessageProjection ||
         !this.claimTopicTerminal(stream, listener)
@@ -3034,6 +3058,7 @@ export class AiStreamManager extends BaseService {
     const listeners = [...stream.listeners]
     const orderedListeners = [
       ...listeners.filter(([, listener]) => listener.terminalPhase === 'persistence'),
+      ...listeners.filter(([, listener]) => listener.terminalPhase === 'runtime'),
       ...listeners.filter(([, listener]) => listener.terminalPhase === undefined),
       ...listeners.filter(([, listener]) => listener.terminalPhase === 'cleanup')
     ]
@@ -3046,9 +3071,12 @@ export class AiStreamManager extends BaseService {
         dead.push(id)
         continue
       }
-      if (suppressNotification && phase === undefined) continue
+      if (suppressNotification && (phase === undefined || phase === 'runtime')) continue
       const deferredNotification =
-        holdTopicNotification && phase !== 'persistence' && !(listener instanceof TopicMessageProjection)
+        holdTopicNotification &&
+        phase !== 'persistence' &&
+        phase !== 'runtime' &&
+        !(listener instanceof TopicMessageProjection)
       if (deferredNotification) continue
       if (
         result.isTopicDone &&
