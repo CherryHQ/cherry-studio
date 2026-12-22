@@ -24,14 +24,14 @@ export const GrepToolSchema = z.object({
   path: z
     .string()
     .optional()
-    .describe('The directory to search in (must be absolute path). Defaults to the base directory'),
+    .describe('The directory to search in (must be absolute path). Defaults to the first configured root'),
   include: z.string().optional().describe('File pattern to include in the search (e.g. "*.js", "*.{ts,tsx}")')
 })
 
 // Tool definition with detailed description
 export const grepToolDefinition = {
   title: 'Search file contents',
-  description: `Search file contents by regex, returning paths and line numbers, max 100. Narrow with include and path.`,
+  description: `Search file contents by regex, returning paths and line numbers, max 100. Narrow with include and path. Defaults to the first configured root.`,
   inputSchema: GrepToolSchema
 }
 
@@ -121,13 +121,16 @@ function splitIncludePatterns(include: string): string[] {
 }
 
 // Handler implementation
-export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseDir: string): Promise<CallToolResult> {
+export async function handleGrepTool(
+  data: z.infer<typeof GrepToolSchema>,
+  baseDirs: readonly string[]
+): Promise<CallToolResult> {
   if (!data.pattern) {
     throw new Error('Pattern is required for grep')
   }
 
-  const searchPath = data.path || baseDir
-  const validPath = await validatePath(searchPath, baseDir)
+  const searchPath = data.path || baseDirs[0]
+  const validPath = await validatePath(searchPath, baseDirs)
   let isDirectory: boolean
   try {
     isDirectory = (await fs.stat(validPath)).isDirectory()
@@ -183,7 +186,7 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
     timeoutMs: RIPGREP_TIMEOUT_MS,
     ...(isDirectory ? { cwd: validPath } : {})
   })
-  const matchBaseDir = isDirectory ? validPath : baseDir
+  const matchBaseDir = isDirectory ? validPath : path.dirname(validPath)
   let sawOutput = false
   for await (const line of rg.lines) {
     if (!line) continue
@@ -197,7 +200,7 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
 
     // Re-validate each result to filter out symlink escapes
     try {
-      await validatePath(absoluteFilePath, baseDir)
+      await validatePath(absoluteFilePath, baseDirs)
     } catch {
       logger.debug('Skipping grep match outside workspace root', { file: absoluteFilePath })
       continue

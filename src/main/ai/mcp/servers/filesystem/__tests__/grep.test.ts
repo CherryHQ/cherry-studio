@@ -24,7 +24,7 @@ function extractIncludeGlobs(rgArgs: string[]): string[] {
   return globs
 }
 
-async function grepTool(args: Record<string, unknown>, root: string) {
+async function grepTool(args: Record<string, unknown>, root: string | readonly string[]) {
   const result = await callBuiltinTool(() => createFileSystemServer(root), 'grep', args)
   if (result.isError) throw new Error(toolText(result))
   return result
@@ -338,7 +338,9 @@ describe('grep MCP ripgrep integration', () => {
       fs.writeFile(rootFile, 'needle')
     ])
 
-    const rootText = getTextContent(await grepTool({ pattern: 'needle', path: root, include: 'src/*.ts' }, root))
+    const rootText = getTextContent(
+      await grepTool({ pattern: 'needle', path: root, include: 'src/*.ts' }, [path.join(root, 'other'), root])
+    )
     expect(rootText).toContain(srcTop)
     expect(rootText).not.toContain(srcNested)
     expect(rootText).not.toContain(otherFile)
