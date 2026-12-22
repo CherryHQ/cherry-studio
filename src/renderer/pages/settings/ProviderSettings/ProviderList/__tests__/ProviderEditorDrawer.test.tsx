@@ -2,9 +2,9 @@ import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { bundledCatalog } from '@cherrystudio/provider-registry/data'
 import { toast } from '@renderer/services/toast'
 
+import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
 import ProviderEditorDrawer from '../ProviderEditorDrawer'
 
 const mocks = vi.hoisted(() => ({
