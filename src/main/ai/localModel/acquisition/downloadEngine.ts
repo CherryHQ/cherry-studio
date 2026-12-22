@@ -11,6 +11,9 @@ import { atomicWriteFile, createPreparedAtomicWriteStream, ensureDir } from '@ma
 import type { LocalModelDownloadFailureDetail } from '@shared/data/presets/localModel'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
+/** Maximum silence (headers or body chunks) before one mirror attempt times out. */
+export const DOWNLOAD_IDLE_TIMEOUT_MS = 30_000
+
 const logger = loggerService.withContext('localModelDownloadEngine')
 
 /**
@@ -51,6 +54,61 @@ function describeFailure(url: string, error: unknown): DownloadAttemptFailure {
   const message = error instanceof Error ? error.message : ''
   const reason = message.match(/^(?:net::ERR_[A-Z0-9_]+|sha256 mismatch|E[A-Z0-9_]+)\b/)?.[0] ?? 'ERR_FAILED'
   return { url: source, reason: reason.slice(0, 96) }
+}
+
+/**
+ * Per-attempt idle watchdog layered on the caller's signal so a stalled mirror
+ * times out only the current attempt and lets {@link withMirrorFallback} try the next.
+ */
+function createAttemptWatchdog(signal: AbortSignal, timeoutMs = DOWNLOAD_IDLE_TIMEOUT_MS) {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let timedOut = false
+
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+  }
+  const onCallerAbort = () => {
+    clearTimer()
+    controller.abort(signal.reason)
+  }
+  const disarm = () => {
+    clearTimer()
+  }
+  const touch = () => {
+    clearTimer()
+    if (controller.signal.aborted) return
+    timer = setTimeout(() => {
+      timedOut = true
+      controller.abort(new Error('net::ERR_TIMED_OUT'))
+    }, timeoutMs)
+  }
+
+  if (signal.aborted) {
+    controller.abort(signal.reason)
+  } else {
+    signal.addEventListener('abort', onCallerAbort, { once: true })
+    touch()
+  }
+
+  return {
+    signal: controller.signal,
+    touch,
+    disarm,
+    toError(error: unknown): unknown {
+      return timedOut && !signal.aborted ? new Error('net::ERR_TIMED_OUT') : error
+    },
+    dispose(abortIfActive = false) {
+      clearTimer()
+      signal.removeEventListener('abort', onCallerAbort)
+      if (abortIfActive && !controller.signal.aborted) {
+        controller.abort()
+      }
+    }
+  }
 }
 
 /**
@@ -98,37 +156,56 @@ export async function streamToFileVerified(
   options: { sha256: string; signal: AbortSignal; onProgress?: (fraction: number) => void }
 ): Promise<void> {
   const { sha256, signal, onProgress } = options
-  const response = await net.fetch(url, { signal })
-  if (!response.ok || !response.body) throw new HttpError(response.status)
-
-  const total = Number(response.headers.get('content-length')) || 0
-  const hash = crypto.createHash('sha256')
-  const target = AbsoluteFilePathSchema.parse(dest)
-  let received = 0
-  const meter = new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      received += chunk.length
-      hash.update(chunk)
-      if (total > 0) onProgress?.(received / total)
-      callback(null, chunk)
+  const watchdog = createAttemptWatchdog(signal)
+  let completed = false
+  try {
+    const response = await net.fetch(url, { signal: watchdog.signal })
+    if (!response.ok || !response.body) {
+      void response.body?.cancel().catch(() => {})
+      throw new HttpError(response.status)
     }
-  })
+    watchdog.touch()
 
-  await ensureDir(AbsoluteFilePathSchema.parse(path.dirname(dest)))
-  const writer = createPreparedAtomicWriteStream(target, async (prepared) => {
-    const digest = hash.digest('hex')
-    if (digest !== sha256) {
-      await prepared.abort()
-      throw new Error(`sha256 mismatch: expected ${sha256}, got ${digest}`)
-    }
-    await prepared.commit()
-  })
+    const total = Number(response.headers.get('content-length')) || 0
+    const hash = crypto.createHash('sha256')
+    const target = AbsoluteFilePathSchema.parse(dest)
+    let received = 0
+    const meter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        watchdog.touch()
+        received += chunk.length
+        hash.update(chunk)
+        if (total > 0) onProgress?.(received / total)
+        callback(null, chunk)
+      },
+      flush(callback) {
+        // Stop the network idle timer before local fsync/rename so slow disk commits cannot trip ERR_TIMED_OUT.
+        watchdog.disarm()
+        callback()
+      }
+    })
 
-  // net.fetch's body is the DOM ReadableStream; Readable.fromWeb wants the
-  // node:stream/web flavour — same runtime object, divergent lib types.
-  const webStream = response.body as unknown as NodeWebReadableStream<Uint8Array>
-  await pipeline(Readable.fromWeb(webStream), meter, writer, { signal })
-  onProgress?.(1)
+    await ensureDir(AbsoluteFilePathSchema.parse(path.dirname(dest)))
+    const writer = createPreparedAtomicWriteStream(target, async (prepared) => {
+      const digest = hash.digest('hex')
+      if (digest !== sha256) {
+        await prepared.abort()
+        throw new Error(`sha256 mismatch: expected ${sha256}, got ${digest}`)
+      }
+      await prepared.commit()
+    })
+
+    // net.fetch's body is the DOM ReadableStream; Readable.fromWeb wants the
+    // node:stream/web flavour — same runtime object, divergent lib types.
+    const webStream = response.body as unknown as NodeWebReadableStream<Uint8Array>
+    await pipeline(Readable.fromWeb(webStream), meter, writer, { signal: watchdog.signal })
+    onProgress?.(1)
+    completed = true
+  } catch (error) {
+    throw watchdog.toError(error)
+  } finally {
+    watchdog.dispose(!completed)
+  }
 }
 
 /**
@@ -140,14 +217,46 @@ export async function fetchTextVerified(
   url: string,
   options: { sha256: string; signal: AbortSignal }
 ): Promise<string> {
-  const response = await net.fetch(url, { signal: options.signal })
-  if (!response.ok) throw new HttpError(response.status)
-  const body = Buffer.from(await response.arrayBuffer())
-  const digest = crypto.createHash('sha256').update(body).digest('hex')
-  if (digest !== options.sha256) {
-    throw new Error(`sha256 mismatch: expected ${options.sha256}, got ${digest}`)
+  const watchdog = createAttemptWatchdog(options.signal)
+  let completed = false
+  try {
+    const response = await net.fetch(url, { signal: watchdog.signal })
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {})
+      throw new HttpError(response.status)
+    }
+    watchdog.touch()
+    let body: Buffer
+    if (response.body) {
+      const reader = response.body.getReader()
+      const chunks: Uint8Array[] = []
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          watchdog.touch()
+          chunks.push(value)
+        }
+        watchdog.disarm()
+      } finally {
+        reader.releaseLock()
+      }
+      body = Buffer.concat(chunks)
+    } else {
+      body = Buffer.from(await response.arrayBuffer())
+      watchdog.disarm()
+    }
+    const digest = crypto.createHash('sha256').update(body).digest('hex')
+    if (digest !== options.sha256) {
+      throw new Error(`sha256 mismatch: expected ${options.sha256}, got ${digest}`)
+    }
+    completed = true
+    return body.toString('utf8')
+  } catch (error) {
+    throw watchdog.toError(error)
+  } finally {
+    watchdog.dispose(!completed)
   }
-  return body.toString('utf8')
 }
 
 /** Write `text` to `dest` through a temp file, so a crash mid-write cannot leave a

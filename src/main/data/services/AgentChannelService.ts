@@ -295,6 +295,7 @@ export class AgentChannelService {
     const result = database.delete(channelsTable).where(eq(channelsTable.id, id)).returning().all()
     if (result.length > 0) {
       logger.info('Channel deleted', { channelId: id })
+      notifyDataApiDataChange([{ endpoint: '/agent-sessions', kind: 'projection' }])
       this.notifyReadModelChange(id, 'membership')
     }
     return result.length > 0

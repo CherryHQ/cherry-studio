@@ -83,52 +83,64 @@ export function getGatewayProviderSlug(provider: {
   if (!isUuidLikeProviderId(provider.id)) return provider.id
   const base = provider.name?.trim() || provider.presetProviderId?.trim() || provider.id
   const slugBase = slugifyGatewayProviderSegment(base).slice(0, 31).replace(/-+$/g, '') || 'provider'
-  const ownerSuffix = provider.id.replace(/-/g, '').toLowerCase()
+  // Preserve the id's case: ids differing only by case are distinct providers
+  // (the providers table primary key is case-sensitive), so their suffixes
+  // must stay distinct for the suffix lookup to identify exactly one owner.
+  const ownerSuffix = provider.id.replace(/-/g, '')
   return `${slugBase}${GATEWAY_PROVIDER_SLUG_SEPARATOR}${ownerSuffix}`
 }
 
 /**
  * Deterministic `providerId → slug` map for a provider list. Sorted by id so
- * every process allocates the same way. Readable (UUID) slugs are claimed
- * first and are never moved by another provider: a raw id equal to a
- * readable slug is only possible in a restored pre-validation database
- * (`~` is rejected when a provider is created), and there the raw provider
- * is suffixed instead, so an already-advertised address keeps its owner —
- * including a stale segment whose owner has since been renamed, which the
- * allocation keeps reserved by pattern (see the non-UUID pass below).
+ * every process allocates the same way. Allocation is case-sensitive and no
+ * allocated slug ever equals another provider's raw id — except a UUID
+ * provider's *stale* segment, handled below. Raw ids are senior: they were
+ * routable before readable slugs existed, so a generated slug that would
+ * collide with one is suffixed instead of stealing the raw address. That
+ * collision can only involve a raw id containing `~` in a restored
+ * pre-validation database (creation rejects `~`). The one reservation kept
+ * is the stale segment: a restored raw id that is exactly a renamed UUID
+ * provider's former readable segment (slugified prefix + that owner's exact
+ * suffix) stays suffixed, so addresses saved before the rename keep routing
+ * to their owner via the suffix fallback. Suffix candidates likewise skip
+ * every raw id, so an allocated slug can never be a later-sorting provider's
+ * exact raw address either.
  */
 export function buildGatewayProviderSlugMap(
   providers: Array<{ id: string; name?: string | null; presetProviderId?: string | null }>
 ): Map<string, string> {
   const sorted = [...providers].sort((a, b) => a.id.localeCompare(b.id))
+  const rawIds = new Set(sorted.map((provider) => provider.id))
   const used = new Set<string>()
-  const claim = (desired: string): string => {
+  const claim = (desired: string, ownId: string): string => {
     let slug = desired
     let counter = 2
-    while (used.has(slug.toLowerCase())) {
+    while (used.has(slug) || (rawIds.has(slug) && slug !== ownId)) {
       slug = `${desired}-${counter}`
       counter += 1
     }
-    used.add(slug.toLowerCase())
+    used.add(slug)
     return slug
   }
   const map = new Map<string, string>()
   const providerIds = sorted.map((provider) => provider.id)
   for (const provider of sorted) {
-    if (isUuidLikeProviderId(provider.id)) map.set(provider.id, claim(getGatewayProviderSlug(provider)))
+    if (isUuidLikeProviderId(provider.id)) map.set(provider.id, claim(getGatewayProviderSlug(provider), provider.id))
   }
   for (const provider of sorted) {
     if (!isUuidLikeProviderId(provider.id)) {
-      // A raw id that itself looks like a readable segment for another
-      // provider stays reserved even after that owner is renamed and its
-      // current slug moves on: the stale segment still identifies its owner
-      // by full-id suffix, so the raw provider is suffixed instead of
-      // claiming the freed pattern (only possible for raw ids restored from
-      // a pre-validation database, since creation rejects `~`).
-      if (findGatewayProviderIdByReadableSegmentOwner(provider.id, providerIds)) {
-        used.add(provider.id.toLowerCase())
-      }
-      map.set(provider.id, claim(provider.id))
+      // Reserve a stale readable segment for its (renamed) owner: the raw id
+      // matches that owner's slugified-prefix + exact-suffix pattern, but is
+      // not the owner's current slug (that case is raw-senior, handled by the
+      // UUID pass above suffixing the owner instead). See the map docstring.
+      const patternOwnerId = findGatewayProviderIdByReadableSegmentOwner(provider.id, providerIds)
+      const isStalePattern =
+        patternOwnerId !== undefined &&
+        getGatewayProviderSlug(
+          sorted.find((candidate) => candidate.id === patternOwnerId) ?? { id: patternOwnerId }
+        ) !== provider.id
+      if (isStalePattern) used.add(provider.id)
+      map.set(provider.id, claim(provider.id, provider.id))
     }
   }
   return map
@@ -138,17 +150,20 @@ export function buildGatewayProviderSlugMap(
  * Find the provider id encoded by a readable segment's owner suffix — the
  * part after the last {@link GATEWAY_PROVIDER_SLUG_SEPARATOR}, which
  * {@link getGatewayProviderSlug} emits as the owner's full id without
- * dashes. The name prefix before it is advisory only: after the provider is
- * renamed, a previously advertised (or in-flight session) address carries a
- * stale prefix, but the full-id suffix still identifies exactly one owner.
- * Callers combine this with the current slug-map allocation: an allocated
- * UUID-provider owner (whose slug is built from this same suffix) keeps its
- * segment, while this suffix owner wins over a missing allocation or one
- * held by a non-UUID raw id restored from a pre-validation database (since
- * creation rejects `~`, such a claimant can otherwise claim a segment
- * freed by its owner's rename). Returns `undefined` for segments without a
- * full dashless-UUID suffix, so unclaimed `~` segments never resolve by
- * guessing.
+ * dashes. The name prefix before it is advisory only in the sense that it
+ * may be stale after the owner is renamed, but it must still be in the form
+ * slug generation emits (a slugified name piece): a prefix slug generation
+ * could never produce (e.g. containing `_` or uppercase) was never an
+ * advertised readable segment, so a restored raw id with such a prefix is
+ * not stolen by suffix resemblance. The suffix match is case-exact: ids
+ * differing only by case are distinct providers, and folding case here
+ * could hand a renamed provider's saved address to its case-variant
+ * sibling. Callers combine this with the slug-map allocation: an allocated
+ * slug owner always wins first; this suffix owner applies only when no
+ * provider currently allocates the segment (a stale pre-rename spelling).
+ * Returns `undefined` rather than guessing when the segment does not carry
+ * a plausible slugified prefix plus a full dashless-UUID suffix matching
+ * exactly one stored id spelling.
  */
 export function findGatewayProviderIdByReadableSegmentOwner(
   segment: string,
@@ -156,10 +171,12 @@ export function findGatewayProviderIdByReadableSegmentOwner(
 ): string | undefined {
   const sepIdx = segment.lastIndexOf(GATEWAY_PROVIDER_SLUG_SEPARATOR)
   if (sepIdx <= 0) return undefined
-  const ownerSuffix = segment.slice(sepIdx + 1).toLowerCase()
-  if (!/^[0-9a-f]{32}$/.test(ownerSuffix)) return undefined
+  const prefix = segment.slice(0, sepIdx)
+  if (prefix !== slugifyGatewayProviderSegment(prefix).slice(0, 31).replace(/-+$/g, '')) return undefined
+  const ownerSuffix = segment.slice(sepIdx + 1)
+  if (!/^[0-9a-fA-F]{32}$/.test(ownerSuffix)) return undefined
   for (const providerId of providerIds) {
-    if (isUuidLikeProviderId(providerId) && providerId.replace(/-/g, '').toLowerCase() === ownerSuffix) {
+    if (isUuidLikeProviderId(providerId) && providerId.replace(/-/g, '') === ownerSuffix) {
       return providerId
     }
   }
@@ -182,9 +199,10 @@ export function findGatewayProviderIdByReadableSegmentOwner(
 export function getGatewayLegacyProviderSegment(providerId: string, slugMap: Map<string, string>): string {
   const suffixOwnerId = findGatewayProviderIdByReadableSegmentOwner(providerId, slugMap.keys())
   if (suffixOwnerId && suffixOwnerId !== providerId) return slugMap.get(providerId) ?? providerId
-  const loweredProviderId = providerId.toLowerCase()
+  // Case-sensitive, like the providers table key: another provider's slug
+  // equal to this raw id (exact spelling) would win resolution for it.
   for (const [ownerId, slug] of slugMap) {
-    if (slug.toLowerCase() === loweredProviderId && ownerId !== providerId) {
+    if (slug === providerId && ownerId !== providerId) {
       return slugMap.get(providerId) ?? providerId
     }
   }

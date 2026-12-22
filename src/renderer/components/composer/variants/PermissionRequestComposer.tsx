@@ -22,6 +22,7 @@ import {
 } from '@renderer/components/chat/messages/tools/agent/toolRendererRegistry'
 import { UnknownToolRenderer } from '@renderer/components/chat/messages/tools/agent/UnknownToolRenderer'
 import { getAgentConfigToolKind } from '@renderer/components/chat/messages/tools/model/agentConfigTool'
+import { toolDisplayTitle } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'
@@ -36,7 +37,7 @@ import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agent
 import { KB_MANAGE_TOOL_NAME, kbManageInputSchema } from '@shared/ai/builtinTools'
 import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
 import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/permissionRisk'
-import { CHERRY_MCP_SERVER, normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER, LEGACY_CHERRY_MCP_SERVER, matchesCherryServer } from '@shared/ai/tools/cherryToolIdentity'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { getKnowledgeItemDisplayTitle } from '@shared/data/types/knowledge'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
@@ -261,6 +262,7 @@ export function createPermissionRequestComposerOverride({
 }
 
 function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
+  const { t } = useTranslation()
   const toolName = toolCall.identity.displayName
   const input = toolCall.input as Record<string, unknown> | string | undefined
   const canonicalTool = toolCall.canonical
@@ -309,7 +311,10 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
             {hasCustomLabel ? (
               presentation.header
             ) : (
-              <PermissionPreviewHeader toolName={toolName} description={canonicalDescription} />
+              <PermissionPreviewHeader
+                toolName={toolDisplayTitle(toolCall.identity, t)}
+                description={canonicalDescription}
+              />
             )}
           </MessageDisclosure.Trigger>
           {presentation.actions ? <div className="shrink-0">{presentation.actions}</div> : null}
@@ -406,7 +411,7 @@ function McpPermissionPreview({
       ) : (
         <>
           <PermissionPreviewHeader
-            toolName={toolCall.identity.displayName}
+            toolName={toolDisplayTitle(toolCall.identity, t)}
             description={toolCall.identity.mcp?.description}
           />
           {argsPreview}
@@ -545,7 +550,7 @@ function PermissionPreview({
   const isKnowledgeTool =
     identity.displayName === KB_MANAGE_TOOL_NAME &&
     (identity.toolType === 'builtin' ||
-      normalizeCherryMcpServerId(identity.mcp?.serverId) === CHERRY_MCP_SERVER.CHERRY_TOOLS)
+      matchesCherryServer(identity.mcp?.serverId, CHERRY_MCP_SERVER.KNOWLEDGE, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS]))
   const knowledgeInput = isKnowledgeTool ? kbManageInputSchema.safeParse(input).data : undefined
   const baseId = knowledgeInput?.action === 'add' ? knowledgeInput.baseId : undefined
   const groupIds = knowledgeInput?.items?.map((item) => item.groupId ?? knowledgeInput.groupId) ?? [

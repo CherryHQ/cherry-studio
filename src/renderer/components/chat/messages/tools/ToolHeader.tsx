@@ -34,7 +34,7 @@ import {
 
 import { PlaceholderShimmerText } from '../blocks/PlaceholderShimmerText'
 import { useOptionalMessageListUiSelectors } from '../MessageListProvider'
-import { isToolCallError, type ToolCallIdentity, type ToolCallView } from './model/toolCallView'
+import { isToolCallError, toolDisplayTitle, type ToolCallIdentity, type ToolCallView } from './model/toolCallView'
 import { AgentToolsType, TO_MARKDOWN_RUNTIME_TOOL_NAME } from './shared/agentToolTypes'
 import { toolPhaseToStatus, type ToolStatus, ToolStatusIndicator, useIsStreaming } from './shared/GenericTools'
 
@@ -551,13 +551,12 @@ const LabelContainer = ({ className, ...props }: ComponentPropsWithoutRef<'div'>
 
 const ToolName = ({ className, ...props }: ComponentPropsWithoutRef<typeof Flex>) => (
   <Flex
-    className={['min-w-0 max-w-full shrink items-center overflow-hidden', className].filter(Boolean).join(' ')}
+    className={['min-w-0 max-w-full items-center overflow-hidden', className].filter(Boolean).join(' ')}
     {...props}
   />
 )
 
-const DESCRIPTION_CLASS =
-  'inline-block min-w-0 max-w-full shrink truncate font-normal text-[13px] text-muted-foreground'
+const DESCRIPTION_CLASS = 'inline-block min-w-0 max-w-full truncate font-normal text-[13px] text-muted-foreground'
 
 const Description = ({ className, ...props }: ComponentPropsWithoutRef<'span'>) => (
   <span className={[DESCRIPTION_CLASS, className].filter(Boolean).join(' ')} {...props} />
@@ -575,7 +574,7 @@ const CommandPreview = ({ fullText, text, className }: { fullText: string; text:
       data-testid="tool-command-preview"
       title={fullText}
       className={[
-        "min-w-0 max-w-[clamp(6rem,42vw,32rem)] shrink-[2] truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4",
+        "min-w-0 max-w-[clamp(6rem,42vw,32rem)] shrink truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4",
         className
       ].join(' ')}>
       {text}
@@ -660,11 +659,11 @@ const McpToolHeader: FC<McpToolHeaderProps> = memo(function McpToolHeader({
         </span>
         {shimmer ? (
           <PlaceholderShimmerText className="name min-w-0 max-w-full truncate">
-            {mcp.serverName} : {mcp.toolName}
+            {mcp.serverName} : {toolDisplayTitle(identity, t)}
           </PlaceholderShimmerText>
         ) : (
           <span className="name min-w-0 max-w-full truncate">
-            {mcp.serverName} : {mcp.toolName}
+            {mcp.serverName} : {toolDisplayTitle(identity, t)}
           </span>
         )}
         {autoApproved && (
@@ -736,7 +735,10 @@ const ToolHeader: FC<ToolHeaderProps> = ({
 
   return (
     <Container>
-      <ToolName className={getToolNameClassName(variant)}>
+      <ToolName
+        className={[getToolNameClassName(variant), commandPreview ? 'shrink-0 whitespace-nowrap' : 'shrink']
+          .filter(Boolean)
+          .join(' ')}>
         <span aria-hidden="true" className={getToolIconClassName(isIconBreathing)}>
           {propIcon || getAgentToolIcon(toolName)}
         </span>
@@ -746,7 +748,9 @@ const ToolHeader: FC<ToolHeaderProps> = ({
           <span className="name min-w-0 max-w-full truncate">{displayLabel}</span>
         )}
       </ToolName>
-      {description && <Description>{description}</Description>}
+      {description && (
+        <Description className={commandPreview ? 'shrink-0 whitespace-nowrap' : 'shrink'}>{description}</Description>
+      )}
       {commandPreview && <CommandPreview {...commandPreview} className="hidden sm:block" />}
       {stats && <Stats>{stats}</Stats>}
       {showStatus && status && (

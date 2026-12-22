@@ -8,6 +8,7 @@ import {
 import { MODEL_CAPABILITY } from '@shared/data/types/model'
 
 const mocks = vi.hoisted(() => ({
+  scope: vi.fn(),
   getProvider: vi.fn(),
   getAuthConfig: vi.fn(),
   listProviders: vi.fn(),
@@ -26,7 +27,13 @@ vi.mock('@application', async () => {
       get: (name: Parameters<typeof application.get>[0]) =>
         name === 'CherryCloudService'
           ? { syncEntitledModelsIfStale: mocks.syncEntitledModelsIfStale }
-          : application.get(name)
+          : name === 'ApiGatewayService'
+            ? {
+                isInternalRequest: (headers: Headers) => headers.has('x-api-key'),
+                getAgentSessionId: () => undefined,
+                getCredentialScope: mocks.scope
+              }
+            : application.get(name)
     }
   }
 })
@@ -52,6 +59,7 @@ vi.mock('@logger', () => ({
   }
 }))
 
+import { readGatewayRequest, resolveGatewayRequest } from '../../gatewayRequest'
 import { getGatewayModelCatalog, getModels, resolveGatewayModelAddress } from '../models'
 
 describe('api gateway model listing', () => {
@@ -317,7 +325,10 @@ describe('api gateway model listing', () => {
     }
 
     beforeEach(() => {
-      mocks.syncEntitledModelsIfStale.mockResolvedValue({ entitledModelIds: [cloudModel.id] })
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({
+        entitledModelIds: [cloudModel.id],
+        gatewayAvailableModelIds: [cloudModel.id]
+      })
       mocks.listProviders.mockReturnValue([
         { id: CHERRY_CLOUD_PROVIDER_ID, name: 'CherryAI', isEnabled: true },
         { id: 'openai', name: 'OpenAI', isEnabled: true }
@@ -348,8 +359,84 @@ describe('api gateway model listing', () => {
       ).resolves.toMatchObject({ model: cloudModel })
     })
 
+    const address = `${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`
+    const request = (internal: boolean) => ({
+      params: { model: address, messages: [] },
+      requestHeaders: new Headers(internal ? { 'x-api-key': 'internal' } : {})
+    })
+
+    it('checks the final Cloud model for public and scoped requests, including PDF and continuations', async () => {
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({
+        entitledModelIds: [cloudModel.id],
+        gatewayAvailableModelIds: []
+      })
+      expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
+      const external = request(false)
+      await expect(resolveGatewayRequest(external, readGatewayRequest(external))).rejects.toMatchObject({ status: 400 })
+
+      const internal = request(true)
+      mocks.scope.mockReturnValue({ paths: ['/v1/chat/completions'], model: address })
+      const incoming = readGatewayRequest(internal)
+      const target = await resolveGatewayModelAddress(address, true)
+      await expect(resolveGatewayRequest(internal, incoming, undefined, target)).rejects.toMatchObject({ status: 400 })
+      await expect(
+        resolveGatewayRequest(
+          internal,
+          { ...incoming, modelString: 'openai:gpt-4o' },
+          {
+            source: { modelAddress: address },
+            routeId: 'replay'
+          }
+        )
+      ).rejects.toMatchObject({ status: 400 })
+
+      mocks.scope.mockReturnValue({ paths: ['/v1/messages'], model: address, agentSessionId: 'code' })
+      await expect(resolveGatewayRequest(internal, readGatewayRequest(internal))).rejects.toMatchObject({ status: 400 })
+      mocks.scope.mockReturnValue(undefined)
+      await expect(resolveGatewayRequest(internal, readGatewayRequest(internal))).resolves.toMatchObject({
+        uniqueModelId: cloudModel.id
+      })
+    })
+
+    it('allows public and scoped generation for an opened model', async () => {
+      const external = request(false)
+      await expect(resolveGatewayRequest(external, readGatewayRequest(external))).resolves.toMatchObject({
+        uniqueModelId: cloudModel.id
+      })
+      const internal = request(true)
+      mocks.scope.mockReturnValueOnce({ paths: ['/v1/chat/completions'], model: address })
+      await expect(resolveGatewayRequest(internal, readGatewayRequest(internal))).resolves.toMatchObject({
+        uniqueModelId: cloudModel.id
+      })
+    })
+
+    it('resolves a Cloud model for token estimates without waiting on the Cloud sync', async () => {
+      mocks.syncEntitledModelsIfStale.mockReturnValue(new Promise(() => undefined))
+
+      await expect(
+        resolveGatewayModelAddress(`${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`, false)
+      ).resolves.toMatchObject({ model: cloudModel })
+      expect(mocks.syncEntitledModelsIfStale).not.toHaveBeenCalled()
+    })
+
+    it('opens no Cloud model to gateway clients while the gateway catalog is unreadable', async () => {
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({
+        entitledModelIds: [cloudModel.id],
+        gatewayAvailableModelIds: null
+      })
+      expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
+      await expect(resolveGatewayRequest(request(false), readGatewayRequest(request(false)))).rejects.toMatchObject({
+        status: 400
+      })
+
+      mocks.syncEntitledModelsIfStale.mockRejectedValue(new Error('Cloud unavailable'))
+      await expect(resolveGatewayRequest(request(false), readGatewayRequest(request(false)))).rejects.toMatchObject({
+        status: 400
+      })
+    })
+
     it('omits locally stored Cloud models after the account loses access', async () => {
-      mocks.syncEntitledModelsIfStale.mockResolvedValue({ entitledModelIds: [] })
+      mocks.syncEntitledModelsIfStale.mockResolvedValue({ entitledModelIds: [], gatewayAvailableModelIds: [] })
       expect((await getModels()).data.map((model) => model.id)).toEqual(['openai:gpt-4o'])
     })
 
@@ -361,7 +448,7 @@ describe('api gateway model listing', () => {
     it('returns other providers within one second even while the Cloud sync is pending', async () => {
       vi.useFakeTimers()
       try {
-        const sync = Promise.withResolvers<{ entitledModelIds: string[] }>()
+        const sync = Promise.withResolvers<{ entitledModelIds: string[]; gatewayAvailableModelIds: string[] }>()
         mocks.syncEntitledModelsIfStale.mockReturnValue(sync.promise)
         const response = getModels()
 
@@ -371,7 +458,7 @@ describe('api gateway model listing', () => {
           data: [expect.objectContaining({ id: 'openai:gpt-4o' })]
         })
 
-        sync.resolve({ entitledModelIds: [cloudModel.id] })
+        sync.resolve({ entitledModelIds: [cloudModel.id], gatewayAvailableModelIds: [cloudModel.id] })
         expect((await getModels()).data.map((model) => model.id)).toContain(`${CHERRY_CLOUD_PROVIDER_ID}:deepseek-free`)
       } finally {
         vi.useRealTimers()
@@ -439,10 +526,12 @@ describe('api gateway model listing', () => {
       })
     })
 
-    // Fault evidence: on the pre-fix allocation the claimant's raw id was
-    // reserved first, the advertised slug moved to `-2`, and exact lookup
-    // routed the old saved address to the claimant.
-    it('keeps an advertised readable address with its owner when a later provider claims it as a raw id', async () => {
+    // Raw ids are senior to generated slugs: a restored claimant whose raw
+    // id equals the UUID provider's would-be readable slug keeps resolving
+    // exactly as its raw address did before readable slugs existed, and the
+    // generated slug is suffixed in allocation instead of stealing it. Both
+    // providers stay routable under their catalog addresses.
+    it('keeps a restored raw-id claimant senior to a colliding readable slug', async () => {
       const readableSegment = 'mlx-serve~fae1d7524c88412092424968c74847b2'
       // Only possible in a restored pre-validation database: provider
       // creation now rejects ids containing the reserved `~` separator.
@@ -474,21 +563,20 @@ describe('api gateway model listing', () => {
       })
 
       const catalog = await getGatewayModelCatalog()
+      // The owner's generated slug would collide with the claimant's raw id,
+      // so it is suffixed; the claimant keeps its exact raw segment.
       expect(catalog.find(({ model }) => model.providerId === uuidProviderId)?.apiModel.id).toBe(
-        `${readableSegment}:Qwen3-32B`
+        `${readableSegment}-2:Qwen3-32B`
       )
-      await expect(resolveGatewayModelAddress(`${readableSegment}:Qwen3-32B`)).resolves.toMatchObject({
+      await expect(resolveGatewayModelAddress(`${readableSegment}-2:Qwen3-32B`)).resolves.toMatchObject({
         providerId: uuidProviderId,
         uniqueModelId: uuidModel.id
       })
 
-      // The claimant is suffixed in the catalog and routable under its own slug.
-      // Its legacyId must not be the raw-id address: that segment is the
-      // owner's readable slug and resolves to the owner, not the claimant.
       const claimantEntry = catalog.find(({ model }) => model.providerId === claimantId)
-      expect(claimantEntry?.apiModel.id).toBe(`${readableSegment}-2:Qwen3-32B`)
-      expect(claimantEntry?.legacyId).toBe(`${readableSegment}-2:Qwen3-32B`)
-      await expect(resolveGatewayModelAddress(`${readableSegment}-2:Qwen3-32B`)).resolves.toMatchObject({
+      expect(claimantEntry?.apiModel.id).toBe(`${readableSegment}:Qwen3-32B`)
+      expect(claimantEntry?.legacyId).toBe(`${readableSegment}:Qwen3-32B`)
+      await expect(resolveGatewayModelAddress(`${readableSegment}:Qwen3-32B`)).resolves.toMatchObject({
         providerId: claimantId,
         uniqueModelId: claimantModel.id
       })
@@ -618,6 +706,144 @@ describe('api gateway model listing', () => {
         providerId: claimantId,
         uniqueModelId: claimantModel.id
       })
+    })
+
+    // Fault evidence: a restored raw id whose suffix matches a UUID owner
+    // but whose prefix slug generation could never emit (`qa_team`, where
+    // slugification yields `qa-team`) must keep resolving to itself exactly
+    // as before readable slugs existed — not to the suffix owner solely by
+    // suffix resemblance.
+    it('keeps a restored raw id with a non-slugified prefix routed to itself', async () => {
+      const claimantId = 'qa_team~fae1d7524c88412092424968c74847b2'
+      const claimantModel = {
+        id: `${claimantId}::Qwen3-32B`,
+        providerId: claimantId,
+        apiModelId: 'Qwen3-32B',
+        name: 'Claimant Qwen',
+        ownedBy: 'Claimant',
+        capabilities: []
+      }
+      const providers = [
+        { id: uuidProviderId, name: 'QA Team', isEnabled: true },
+        { id: claimantId, name: 'Claimant', isEnabled: true }
+      ]
+      mocks.listProviders.mockImplementation((query?: { enabled?: boolean }) => {
+        if (query?.enabled === undefined) return [...providers]
+        return providers.filter((provider) => provider.isEnabled === query.enabled)
+      })
+      mocks.listIdentities.mockImplementation(() => [...providers])
+      mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) => {
+        if (providerId === uuidProviderId) return [uuidModel]
+        if (providerId === claimantId) return [claimantModel]
+        return []
+      })
+      mocks.getProvider.mockImplementation((providerId: string) => {
+        const found = providers.find((provider) => provider.id === providerId)
+        if (found) return found
+        throw new Error(`Unknown provider ${providerId}`)
+      })
+
+      const catalog = await getGatewayModelCatalog()
+      expect(catalog.find(({ model }) => model.providerId === uuidProviderId)?.apiModel.id).toBe(
+        'qa-team~fae1d7524c88412092424968c74847b2:Qwen3-32B'
+      )
+      expect(catalog.find(({ model }) => model.providerId === claimantId)?.apiModel.id).toBe(`${claimantId}:Qwen3-32B`)
+      await expect(resolveGatewayModelAddress(`${claimantId}:Qwen3-32B`)).resolves.toMatchObject({
+        providerId: claimantId,
+        uniqueModelId: claimantModel.id
+      })
+      await expect(
+        resolveGatewayModelAddress('qa-team~fae1d7524c88412092424968c74847b2:Qwen3-32B')
+      ).resolves.toMatchObject({ providerId: uuidProviderId, uniqueModelId: uuidModel.id })
+    })
+
+    // Fault evidence: providers whose ids differ only by case are distinct
+    // records. After the uppercase provider is renamed, its saved readable
+    // address must still identify it by its exact-case suffix, not transfer
+    // to the lowercase sibling sharing the case-folded suffix.
+    it('keeps a renamed case-variant UUID provider address with its exact-case owner', async () => {
+      const upperProviderId = 'FAE1D752-4C88-4120-9242-4968C74847B2'
+      const upperModel = {
+        id: `${upperProviderId}::Qwen3-32B`,
+        providerId: upperProviderId,
+        apiModelId: 'Qwen3-32B',
+        name: 'Upper Qwen',
+        ownedBy: 'Beta',
+        capabilities: []
+      }
+      const providers = [
+        { id: uuidProviderId, name: 'Alpha', isEnabled: true },
+        { id: upperProviderId, name: 'Beta', isEnabled: true }
+      ]
+      mocks.listProviders.mockImplementation((query?: { enabled?: boolean }) => {
+        if (query?.enabled === undefined) return [...providers]
+        return providers.filter((provider) => provider.isEnabled === query.enabled)
+      })
+      mocks.listIdentities.mockImplementation(() => [...providers])
+      mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) => {
+        if (providerId === uuidProviderId) return [uuidModel]
+        if (providerId === upperProviderId) return [upperModel]
+        return []
+      })
+      mocks.getProvider.mockImplementation((providerId: string) => {
+        const found = providers.find((provider) => provider.id === providerId)
+        if (found) return found
+        throw new Error(`Unknown provider ${providerId}`)
+      })
+
+      const catalog = await getGatewayModelCatalog()
+      const savedAddress = catalog.find(({ model }) => model.providerId === upperProviderId)?.apiModel.id
+      expect(savedAddress).toBe('beta~FAE1D7524C88412092424968C74847B2:Qwen3-32B')
+
+      providers[1] = { ...providers[1], name: 'Alpha' }
+      await expect(resolveGatewayModelAddress(savedAddress as string)).resolves.toMatchObject({
+        providerId: upperProviderId,
+        uniqueModelId: upperModel.id
+      })
+      await expect(
+        resolveGatewayModelAddress('alpha~fae1d7524c88412092424968c74847b2:Qwen3-32B')
+      ).resolves.toMatchObject({ providerId: uuidProviderId, uniqueModelId: uuidModel.id })
+    })
+
+    // Fault evidence: case-folded allocation claimed `Corp-2` as the slug of
+    // the `Corp` provider, which then exactly matched the `Corp-2` provider's
+    // raw id and routed to the wrong provider. Case-sensitive allocation
+    // keeps every provider on its own raw segment.
+    it('routes case-variant raw ids to their own providers', async () => {
+      const providers = [
+        { id: 'corp', name: 'corp', isEnabled: true },
+        { id: 'Corp', name: 'Corp', isEnabled: true },
+        { id: 'Corp-2', name: 'Corp-2', isEnabled: true }
+      ]
+      mocks.listProviders.mockImplementation((query?: { enabled?: boolean }) => {
+        if (query?.enabled === undefined) return [...providers]
+        return providers.filter((provider) => provider.isEnabled === query.enabled)
+      })
+      mocks.listIdentities.mockImplementation(() => [...providers])
+      mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) => [
+        {
+          id: `${providerId}::M`,
+          providerId,
+          apiModelId: 'M',
+          name: 'M',
+          ownedBy: providerId,
+          capabilities: []
+        }
+      ])
+      mocks.getProvider.mockImplementation((providerId: string) => {
+        const found = providers.find((provider) => provider.id === providerId)
+        if (found) return found
+        throw new Error(`Unknown provider ${providerId}`)
+      })
+
+      const catalog = await getGatewayModelCatalog()
+      expect(catalog.map(({ apiModel }) => apiModel.id).sort()).toEqual(['Corp-2:M', 'Corp:M', 'corp:M'])
+      for (const provider of providers) {
+        await expect(resolveGatewayModelAddress(`${provider.id}:M`)).resolves.toMatchObject({
+          providerId: provider.id,
+          uniqueModelId: `${provider.id}::M`
+        })
+      }
     })
 
     // Only the generated provider segment is guaranteed free of "@": native

@@ -83,12 +83,12 @@ export function useLocalAgentModelSelection(
     [...buildGatewayProviderSlugMap(providers)].map(([providerId, slug]) => [slug, providerId])
   )
   const gatewayProviders = getGatewayProviderIds(providers)
-  const { isModelEntitled } = useCherryCloudModelAvailability(
+  const { isModelGatewayAvailable } = useCherryCloudModelAvailability(
     supportsGateway && [...gatewayProviders].some(isManagedCherryCloudModel)
   )
   const gatewayModels =
     gatewayAtLaunch || (gateway && managedDeepSeekHarness)
-      ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelEntitled(model))
+      ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelGatewayAvailable(model))
       : []
   // A DeepSeek Harness session address carries the gateway provider segment:
   // the legacy raw provider id for current sessions (rename-invariant), the

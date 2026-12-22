@@ -699,7 +699,7 @@ export class AcpConnection extends LocalConnection {
         config: this.config,
         headless: this.headless,
         signal: this.abort.signal,
-        isReadOnly: () => this.hostPermissionMode === 'plan'
+        permissionMode: () => this.hostPermissionMode
       })
     }
     const mcpServers = this.buildBrowserMcpServers(response.agentCapabilities?.mcpCapabilities?.http === true)

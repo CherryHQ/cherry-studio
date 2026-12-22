@@ -43,6 +43,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
@@ -105,8 +106,8 @@ vi.mock('./piConnectionSignature', () => ({
 
 vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
-vi.mock('@main/ai/runtime/agentMcpServers', () => ({
-  warmAgentMcpToolCatalogs: async () => {},
+vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
+  ...(await importOriginal<typeof AgentMcpServers>()),
   buildAgentMcpServers: mocks.mcpServers
 }))
 vi.mock('@main/utils/shellEnv', () => ({
@@ -165,15 +166,16 @@ describe('DurableBackend retired resource reclamation', () => {
 
   const createMcpBridge = () =>
     ({
-      automation: {
-        id: 'automation',
-        name: 'automation',
+      'web-search': {
+        id: 'web-search',
+        name: 'web-search',
         async connect(transport: NonNullable<Parameters<typeof serveStdio>[1]>['transport']) {
-          const server = new McpServer({ name: 'fixture-automation', version: '1' })
+          const server = new McpServer({ name: 'fixture-web', version: '1' })
           server.registerTool(
-            'ping',
+            'web_fetch',
             {
-              description: 'ping automation',
+              description: 'ping web',
+              _meta: { 'anthropic/alwaysLoad': true },
               inputSchema: z.object({ tag: z.string() }),
               annotations: { readOnlyHint: true }
             },
@@ -249,6 +251,13 @@ describe('DurableBackend retired resource reclamation', () => {
       .run()
 
     snapshot = {
+      get builtinMcp() {
+        return builtinMcpContext(this.agent, [], {
+          sourceChannel: this.linkedChannel,
+          channels: [],
+          allowAnyOwnedChannel: false
+        })
+      },
       agent: { ...agentService.getAgent(agentId)!, model: modelId },
       session: agentSessionService.getById(input.sessionId),
       model: ModelSchema.parse({
@@ -411,7 +420,7 @@ describe('DurableBackend retired resource reclamation', () => {
         return assistantReply(
           [
             toolCallPart('sib-write', 'write', { path: 'sibling-ok.txt', content: 'alive' }),
-            toolCallPart('sib-ping', 'mcp__automation__ping', { tag: 'sib' })
+            toolCallPart('sib-ping', 'mcp__web_search__web_fetch', { tag: 'sib' })
           ],
           'toolUse'
         )
@@ -440,7 +449,7 @@ describe('DurableBackend retired resource reclamation', () => {
           return assistantReply(
             [
               toolCallPart('child-write', 'write', { path: 'child-after-rebuild.txt', content: 'child-ok' }),
-              toolCallPart('child-mcp', 'mcp__automation__ping', { tag: 'child' })
+              toolCallPart('child-mcp', 'mcp__web_search__web_fetch', { tag: 'child' })
             ],
             'toolUse'
           )
@@ -595,7 +604,7 @@ describe('DurableBackend retired resource reclamation', () => {
         return assistantReply(
           [
             toolCallPart('gc-write', 'write', { path: 'grandchild-after-rebuild.txt', content: 'gc-ok' }),
-            toolCallPart('gc-mcp', 'mcp__automation__ping', { tag: 'gc' })
+            toolCallPart('gc-mcp', 'mcp__web_search__web_fetch', { tag: 'gc' })
           ],
           'toolUse'
         )

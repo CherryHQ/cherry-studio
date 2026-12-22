@@ -1,8 +1,9 @@
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
-import { Activity, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { DialogPortalContainerProvider, PortalContainerProvider } from '@cherrystudio/ui'
 import { CommandFocusScope } from '@renderer/components/command'
+import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 import { RouteErrorFallback } from '@renderer/components/layout/RouteErrorFallback'
 import { TabIdProvider } from '@renderer/components/layout/TabIdProvider'
 import { routeTree } from '@renderer/routeTree.gen'
@@ -224,7 +225,7 @@ const TabRouteSlot = ({
 
   return (
     <CommandFocusScope rootRef={contentRef} active={isActive && !isResolving}>
-      <Activity mode={isActive ? 'visible' : 'hidden'}>
+      <KeepAliveActivity mode={isActive ? 'visible' : 'hidden'}>
         <TabIdProvider tabId={tabId} isActive={isActive} isRouteReady={!isResolving}>
           {/* This slot's content root is the portal target for overlays and PageSidePanel
             scoped to the slot (`relative` anchors the scoped panel's absolute layout), so a
@@ -242,7 +243,7 @@ const TabRouteSlot = ({
             </PortalContainerProvider>
           </div>
         </TabIdProvider>
-      </Activity>
+      </KeepAliveActivity>
     </CommandFocusScope>
   )
 }

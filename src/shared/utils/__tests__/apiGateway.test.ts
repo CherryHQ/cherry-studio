@@ -125,18 +125,22 @@ describe('gateway provider slugs (#27432)', () => {
     expect(isGatewayReadableProviderSegment('fae1d752-4c88-4120-9242-4968c74847b2')).toBe(false)
   })
 
-  // Fault evidence: this fails on the pre-fix allocation, which reserved every
-  // raw id first and moved the UUID provider to a `-2` suffix when a later
-  // provider claimed its advertised slug as a raw id.
-  it('never moves an advertised readable slug when a later provider claims it as a raw id', () => {
+  // Raw ids are senior to generated slugs: a restored pre-validation raw id
+  // equal to a UUID provider's would-be slug was routable as an exact raw
+  // address before readable slugs existed, so the generated slug is suffixed
+  // instead of stealing that address. (Creation rejects `~`, so this only
+  // arises when both providers coexist in a restored database.)
+  it('suffixes a generated slug that collides with a restored raw id', () => {
     const owner = { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work' }
     const advertised = 'work~fae1d7524c88412092424968c74847b2'
     expect(buildGatewayProviderSlugMap([owner]).get(owner.id)).toBe(advertised)
 
     const claimant = { id: advertised, name: 'Claimant' }
     const map = buildGatewayProviderSlugMap([owner, claimant])
-    expect(map.get(owner.id)).toBe(advertised)
-    expect(map.get(claimant.id)).toBe(`${advertised}-2`)
+    expect(map.get(owner.id)).toBe(`${advertised}-2`)
+    expect(map.get(claimant.id)).toBe(advertised)
+    expect(getGatewayLegacyProviderSegment(claimant.id, map)).toBe(advertised)
+    expect(getGatewayLegacyProviderSegment(owner.id, map)).toBe(owner.id)
   })
 
   it('never moves an existing slug when an earlier-sorting sibling is added', () => {
@@ -172,9 +176,11 @@ describe('gateway provider slugs (#27432)', () => {
     // Ordinary providers keep their raw id as the legacy segment.
     expect(getGatewayLegacyProviderSegment(owner.id, map)).toBe(owner.id)
     expect(getGatewayLegacyProviderSegment('openai', map)).toBe('openai')
-    // The claimant's raw id is the owner's allocated readable slug, so the
-    // raw segment would misroute: fall back to the claimant's allocated slug.
-    expect(getGatewayLegacyProviderSegment(claimantId, map)).toBe(`${claimantId}-2`)
+    // The claimant's raw id collides with the owner's would-be slug, so the
+    // owner's allocated slug is suffixed and the raw segment stays the
+    // claimant's own legacy segment.
+    expect(map.get(claimantId)).toBe(claimantId)
+    expect(getGatewayLegacyProviderSegment(claimantId, map)).toBe(claimantId)
   })
 
   // Fault evidence: renaming the owner frees its old slug in the allocation,
@@ -198,18 +204,74 @@ describe('gateway provider slugs (#27432)', () => {
     expect(getGatewayLegacyProviderSegment(staleSegment, map)).toBe(`${staleSegment}-2`)
   })
 
-  // Allocation claims slugs case-insensitively, so a case-variant claimant
-  // id (restored database) is suffixed in the map; its legacy segment must
-  // use that suffixed slug rather than the raw segment, which the resolver
-  // reads as the owner's readable address.
-  it('keeps a case-variant claimant on its suffixed legacy segment', () => {
+  // Provider ids are case-sensitive distinct records, so allocation and
+  // suffix matching are case-exact: a case-variant claimant id (restored
+  // database) keeps its exact raw segment and never resolves by suffix
+  // resemblance to the lowercase owner. Its uppercase prefix is also not a
+  // form slug generation emits, so the suffix fallback refuses it.
+  it('keeps a case-variant claimant on its exact raw segment', () => {
     const owner = { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work' }
     const claimantId = 'WORK~FAE1D7524C88412092424968C74847B2'
     const map = buildGatewayProviderSlugMap([owner, { id: claimantId, name: 'Claimant' }])
     expect(map.get(owner.id)).toBe('work~fae1d7524c88412092424968c74847b2')
-    expect(map.get(claimantId)).toBe(`${claimantId}-2`)
-    expect(getGatewayLegacyProviderSegment(claimantId, map)).toBe(`${claimantId}-2`)
+    expect(map.get(claimantId)).toBe(claimantId)
+    expect(findGatewayProviderIdByReadableSegmentOwner(claimantId, map.keys())).toBeUndefined()
+    expect(getGatewayLegacyProviderSegment(claimantId, map)).toBe(claimantId)
     expect(getGatewayLegacyProviderSegment(owner.id, map)).toBe(owner.id)
+  })
+
+  // A restored raw id whose suffix matches a UUID owner but whose prefix
+  // slug generation could never emit (`qa_team` — slugification produces
+  // `qa-team`) was never that owner's advertised segment. It keeps its exact
+  // raw allocation instead of being reserved for / routed to the suffix owner.
+  it('keeps a raw id with a non-slugified prefix on its exact segment', () => {
+    const owner = { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'QA Team' }
+    const claimantId = 'qa_team~fae1d7524c88412092424968c74847b2'
+    const map = buildGatewayProviderSlugMap([owner, { id: claimantId, name: 'Claimant' }])
+    expect(map.get(owner.id)).toBe('qa-team~fae1d7524c88412092424968c74847b2')
+    expect(map.get(claimantId)).toBe(claimantId)
+    expect(findGatewayProviderIdByReadableSegmentOwner(claimantId, map.keys())).toBeUndefined()
+    expect(getGatewayLegacyProviderSegment(claimantId, map)).toBe(claimantId)
+    expect(getGatewayLegacyProviderSegment(owner.id, map)).toBe(owner.id)
+  })
+
+  // Two UUID providers whose ids differ only by case are distinct records.
+  // The suffix keeps the id's case, so after the uppercase provider is
+  // renamed its saved address still suffix-identifies it — never the
+  // lowercase sibling a case-folded lookup would return first.
+  it('identifies case-variant UUID owners by exact-case suffix', () => {
+    const lower = { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Alpha' }
+    const upper = { id: 'FAE1D752-4C88-4120-9242-4968C74847B2', name: 'Beta' }
+    const before = buildGatewayProviderSlugMap([lower, upper])
+    expect(before.get(lower.id)).toBe('alpha~fae1d7524c88412092424968c74847b2')
+    expect(before.get(upper.id)).toBe('beta~FAE1D7524C88412092424968C74847B2')
+    const savedUpperAddress = before.get(upper.id) as string
+
+    const renamedUpper = { ...upper, name: 'Alpha' }
+    const after = buildGatewayProviderSlugMap([lower, renamedUpper])
+    expect(after.get(upper.id)).toBe('alpha~FAE1D7524C88412092424968C74847B2')
+    expect(findGatewayProviderIdByReadableSegmentOwner(savedUpperAddress, after.keys())).toBe(upper.id)
+    expect(findGatewayProviderIdByReadableSegmentOwner('alpha~fae1d7524c88412092424968c74847b2', after.keys())).toBe(
+      lower.id
+    )
+  })
+
+  // Allocation is case-sensitive and raw-senior in the suffix step too: no
+  // provider's allocated or legacy segment may equal another provider's raw
+  // id, even when a `-2` claim suffix would land on one.
+  it('never allocates a segment equal to another provider raw id (corp case variants)', () => {
+    const providers = [
+      { id: 'corp', name: 'corp' },
+      { id: 'Corp', name: 'Corp' },
+      { id: 'Corp-2', name: 'Corp-2' }
+    ]
+    const map = buildGatewayProviderSlugMap(providers)
+    expect(map.get('corp')).toBe('corp')
+    expect(map.get('Corp')).toBe('Corp')
+    expect(map.get('Corp-2')).toBe('Corp-2')
+    for (const provider of providers) {
+      expect(getGatewayLegacyProviderSegment(provider.id, map)).toBe(provider.id)
+    }
   })
 
   it('parses a gateway address on the first colon', () => {

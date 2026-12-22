@@ -1527,10 +1527,12 @@ describe('local protocol processes', () => {
     const models = [
       { id, name: 'K2.8 Preview', _meta: hint },
       { id: 'kimi-code/k3-256k', name: 'K3-256k' },
-      { id, name: 'Different release' }
+      { id, name: 'Different release' },
+      { id: 'kimi-code/k3.2-flash', name: 'K3.2 Flash' },
+      { id: 'kimi-code/k3.1-pro', name: 'K3.1 Pro' }
     ]
     try {
-      const [preview, restricted, unknown] = enrichLocalAgentModels(models, 'kimi')
+      const [preview, restricted, unknown, flash, pro] = enrichLocalAgentModels(models, 'kimi')
       expect(preview).toMatchObject({
         id,
         name: 'K2.8 Preview',
@@ -1542,6 +1544,19 @@ describe('local protocol processes', () => {
       })
       expect(restricted).toMatchObject({ id: 'kimi-code/k3-256k', registryModel: { id: 'kimi-k3' } })
       expect(unknown).toEqual(models[2])
+      expect(pro).toMatchObject({ id: 'kimi-code/k3.1-pro', registryModel: { id: 'kimi-k3-1-pro' } })
+      expect(flash).toMatchObject({
+        id: 'kimi-code/k3.2-flash',
+        registryModel: {
+          capabilities: expect.arrayContaining([
+            'function-call',
+            'reasoning',
+            'image-recognition',
+            'video-recognition'
+          ]),
+          inputModalities: ['text', 'image', 'video']
+        }
+      })
       const [oss, orchestrator] = enrichLocalAgentModels(
         [
           { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
@@ -6317,7 +6332,7 @@ describe('local protocol processes', () => {
             sessionUpdate: 'tool_call',
             toolCallId: 'kb-mid-1',
             title: 'kb_search',
-            name: 'mcp__cherry-tools__kb_search',
+            name: 'mcp__knowledge__kb_search',
             kind: 'search',
             status: 'in_progress',
             rawInput: { query: 'canonical tools' }

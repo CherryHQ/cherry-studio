@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
+
 import { defineRoute } from '../define'
 
 // Storage keys include the settings namespace in the 512-character limit.
@@ -77,7 +79,12 @@ export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
   manifestSource: z.string().optional(),
   display: pluginDisplayMetadataSchema,
   skills: z.array(pluginSkillSummarySchema),
-  mcpServers: z.array(pluginMcpServerSummarySchema),
+  mcpServers: z.array(
+    pluginMcpServerSummarySchema.extend({
+      type: McpServerTypeSchema,
+      tools: z.array(z.string()).optional()
+    })
+  ),
   diagnostics: z.array(pluginDiagnosticSchema).optional(),
   installedAt: z.number().optional(),
   updatedAt: z.number().optional()
@@ -200,6 +207,14 @@ export const pluginRequestSchemas = {
     input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
     output: pluginCatalogItemSchema.nullable()
   }),
+  'plugin.access.get': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128) }).strict(),
+    output: McpComponentAccessSchema
+  }),
+  'plugin.access.patch': defineRoute({
+    input: z.object({ pluginId: z.string().min(1).max(128), change: ComponentChangeSchema }).strict(),
+    output: McpComponentAccessSchema
+  }),
   'plugin.set_enabled': defineRoute({
     input: z.object({ pluginId: z.string().min(1).max(128), enabled: z.boolean() }).strict(),
     output: pluginDescriptorSummarySchema
@@ -274,6 +289,7 @@ export type PluginEventSchemas = {
     readonly payload: unknown
     readonly scope?: Readonly<Record<string, string>>
   }
+  'plugin.access_changed': { readonly pluginId?: string }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent

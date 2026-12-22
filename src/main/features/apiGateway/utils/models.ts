@@ -12,7 +12,6 @@ import {
   formatGatewayModelId,
   getGatewayLegacyProviderSegment,
   isGatewayReadableProviderSegment,
-  isUuidLikeProviderId,
   parseGatewayModelAddress
 } from '@shared/utils/apiGateway'
 import { isGatewayRoutableModel, isPublicGatewayRoutableModel, stripClaudeContextMarker } from '@shared/utils/model'
@@ -57,7 +56,7 @@ function gatewayModelError(message: string, status: number): Error & { status: n
   return error
 }
 
-async function getEntitledCherryCloudModelIds(): Promise<Set<UniqueModelId>> {
+async function getGatewayCherryCloudModelIds(): Promise<Set<UniqueModelId>> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const sync = application.get('CherryCloudService').syncEntitledModelsIfStale()
@@ -67,7 +66,7 @@ async function getEntitledCherryCloudModelIds(): Promise<Set<UniqueModelId>> {
         timer = setTimeout(resolve, CLOUD_CATALOG_WAIT_MS, undefined)
       })
     ])
-    return new Set(result?.entitledModelIds)
+    return new Set(result?.gatewayAvailableModelIds)
   } catch (error) {
     logger.warn('Failed to check Cherry Cloud gateway model access', error as Error)
     return new Set()
@@ -158,11 +157,14 @@ function legacyModelAddress(model: Model, apiModelId: string): string | undefine
 
 /**
  * Look up a readable slug in the map built from every stored provider identity.
- * An allocated UUID-provider owner wins (its slug is built from the same
- * full-id suffix). Otherwise the owner-suffix fallback applies: the name
- * prefix may be stale after the owner was renamed, and a restored raw-id
- * claimant must not win a stale segment it merely resembles (see
- * `findGatewayProviderIdByReadableSegmentOwner`).
+ * The allocated slug owner always wins: allocation guarantees an allocated
+ * slug is the segment its owner advertises (and never another provider's raw
+ * id), so a restored raw-id claimant that legitimately holds its segment in
+ * the map keeps routing to itself. Only when no provider allocates the
+ * segment does the owner-suffix fallback apply — a spelling saved before
+ * its owner was renamed, whose name prefix is now stale (see
+ * `findGatewayProviderIdByReadableSegmentOwner`, which refuses prefixes
+ * slug generation could never emit and matches suffixes case-exactly).
  */
 function resolveProviderBySlug(providerSegment: string): Provider | undefined {
   let slugMap: Map<string, string>
@@ -171,9 +173,9 @@ function resolveProviderBySlug(providerSegment: string): Provider | undefined {
   } catch {
     return undefined
   }
-  const mapOwnerId = [...slugMap].find(([, slug]) => slug === providerSegment)?.[0]
-  const suffixOwnerId = findGatewayProviderIdByReadableSegmentOwner(providerSegment, slugMap.keys())
-  const ownerId = suffixOwnerId && (!mapOwnerId || !isUuidLikeProviderId(mapOwnerId)) ? suffixOwnerId : mapOwnerId
+  const ownerId =
+    [...slugMap].find(([, slug]) => slug === providerSegment)?.[0] ??
+    findGatewayProviderIdByReadableSegmentOwner(providerSegment, slugMap.keys())
   if (!ownerId) return undefined
   try {
     return providerService.getByProviderId(ownerId)
@@ -208,7 +210,21 @@ function resolveProviderBySegment(providerSegment: string): Provider {
   }
 }
 
-/** Resolve an enabled gateway model by its `provider:apiModelId` address (raw id or readable slug). */
+export async function assertGatewayModelAccess(target: ResolvedGatewayModelAddress, address: string): Promise<void> {
+  if (!isManagedCherryCloudModel(target.providerId)) return
+  const snapshot = await application
+    .get('CherryCloudService')
+    .syncEntitledModelsIfStale()
+    .catch((error: unknown) => {
+      logger.warn('Failed to check Cherry Cloud gateway model access', error as Error)
+      return undefined
+    })
+  if (!snapshot?.gatewayAvailableModelIds?.includes(target.uniqueModelId)) {
+    throw gatewayModelError(`Model "${address}" is not available through the API gateway`, 400)
+  }
+}
+
+/** Resolve an enabled gateway model by its `provider segment:apiModelId` address (raw id or readable slug). */
 export async function resolveGatewayModelAddress(
   modelAddress: string,
   internal = false
@@ -273,8 +289,8 @@ export async function getGatewayModelCatalog(): Promise<
 > {
   try {
     const providers = getAvailableProviders()
-    const entitledCloudModels = providers.some((provider) => isManagedCherryCloudModel(provider.id))
-      ? await getEntitledCherryCloudModelIds()
+    const gatewayCloudModels = providers.some((provider) => isManagedCherryCloudModel(provider.id))
+      ? await getGatewayCherryCloudModelIds()
       : null
     const models = await listAllAvailableModels(providers)
     const slugMap = buildGatewayProviderSlugMap(getSlugIdentities(providers))
@@ -295,7 +311,7 @@ export async function getGatewayModelCatalog(): Promise<
       if (!isPublicGatewayRoutableModel(model)) {
         continue
       }
-      if (isManagedCherryCloudModel(model.providerId) && !entitledCloudModels?.has(model.id)) {
+      if (isManagedCherryCloudModel(model.providerId) && !gatewayCloudModels?.has(model.id)) {
         continue
       }
 
