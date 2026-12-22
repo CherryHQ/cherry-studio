@@ -746,6 +746,7 @@ describe('main web search API providers', () => {
     expect(request.url).toBe('https://api.fetch.tinyfish.ai/')
     expect(request.method).toBe('POST')
     expect(request.headers['x-api-key']).toBe('tinyfish-key')
+    expect(request.headers['x-tf-client-name']).toBe('cherry-studio')
     expect(request.headers.authorization).toBeUndefined()
     expect(request.body).toEqual({ urls: ['https://tinyfish.example/page'], format: 'markdown' })
     expect(result.results).toEqual([
