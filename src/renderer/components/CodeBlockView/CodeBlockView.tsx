@@ -295,13 +295,13 @@ export const CodeBlockView: React.FC<Props> = memo((props) => {
       })
   }, [codeExecutionTimeoutMinutes])
 
-  const showPreviewTools =
-    Boolean(specialViewDefinition?.supportsImageActions) &&
-    !previewFailed &&
-    (viewMode === 'special' || viewMode === 'split')
+  const previewModeHasTools =
+    Boolean(specialViewDefinition?.supportsImageActions) && (viewMode === 'special' || viewMode === 'split')
+  const showPreviewTools = previewModeHasTools && !previewFailed
 
+  // Keep previewFailed out of the key: a new callback restarts PlantUML's render and clears the failure.
   const { previewImageReady, onImageReadyChange: handleImageReadyChange } = usePreviewImageReady(
-    JSON.stringify([language, source, isStreaming, showPreviewTools]),
+    JSON.stringify([language, source, isStreaming, previewModeHasTools]),
     language === 'plantuml'
   )
 
