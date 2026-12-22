@@ -79,7 +79,13 @@ function SessionFilterMenu({ panel }: { panel: boolean }) {
         {customized && <span className="text-muted-foreground text-xs">{t('agent.session.filter.custom')}</span>}
       </DropdownMenuSubTrigger>
       <DropdownMenuPortal>
-        <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) min-w-44 overflow-x-hidden overflow-y-auto overscroll-contain">
+        <DropdownMenuSubContent
+          // Radix can flip side menus but cannot shift them horizontally when neither side fits.
+          className={
+            'max-h-(--radix-dropdown-menu-content-available-height) max-w-dvw min-w-[min(11rem,100dvw)] overflow-x-hidden overflow-y-auto overscroll-contain wrap-anywhere ' +
+            'data-[side=left]:translate-x-[max(0px,calc(100%_-_var(--radix-dropdown-menu-content-available-width)))] ' +
+            'data-[side=right]:translate-x-[min(0px,calc(var(--radix-dropdown-menu-content-available-width)_-_100%))]'
+          }>
           {FILTER_SECTIONS.map(([label, ids], index) => (
             <Fragment key={label}>
               {index > 0 && <DropdownMenuSeparator />}
