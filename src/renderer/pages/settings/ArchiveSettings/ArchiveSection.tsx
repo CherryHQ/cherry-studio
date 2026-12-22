@@ -184,9 +184,9 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
   const showOffsetControls = pagination?.kind === 'offset' && (pagination.totalPages > 1 || pagination.page > 1)
   const isBatchActionDisabled = selectedItems.length === 0 || isLoading || Boolean(error) || isSectionBusy
 
-  const batchToolbar = (
-    <SettingRow className="gap-x-3">
-      <div className="flex flex-wrap items-center gap-2">
+  const batchToolbarItems = (
+    <>
+      <div className="me-auto flex max-w-full min-w-0 flex-wrap items-center gap-2">
         <Checkbox
           checked={selectedItems.length === 0 ? false : selectedItems.length === items.length ? true : 'indeterminate'}
           disabled={items.length === 0 || isLoading || Boolean(error) || isSectionBusy}
@@ -202,18 +202,18 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
           <Button
             variant="ghost"
             size="sm"
-            className="h-8 text-muted-foreground"
+            className="min-h-8 max-w-full py-1 text-center whitespace-normal text-muted-foreground"
             disabled={isBatchActionDisabled}
             onClick={() => setSelectedIds(new Set())}>
             {t('settings.data.trash.selection.clear')}
           </Button>
         )}
       </div>
-      <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+      <div className="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2">
         <Button
           variant="outline"
           size="sm"
-          className="h-8"
+          className="min-h-8 max-w-full py-1 text-center whitespace-normal"
           disabled={isBatchActionDisabled}
           onClick={handleRestoreSelected}>
           {t('settings.data.trash.restore.selected', { count: selectedItems.length })}
@@ -221,18 +221,23 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
         <Button
           variant="outline"
           size="sm"
-          className="h-8 text-destructive"
+          className="min-h-8 max-w-full py-1 text-center whitespace-normal text-destructive"
           disabled={isBatchActionDisabled}
           onClick={() => requestPermanentDelete(selectedItems, true)}>
           {t('settings.data.trash.permanent_delete.selected', { count: selectedItems.length })}
         </Button>
       </div>
-    </SettingRow>
+    </>
   )
 
   return (
     <>
-      {isBatchMode && (batchToolbarContainer ? createPortal(batchToolbar, batchToolbarContainer) : batchToolbar)}
+      {isBatchMode &&
+        (batchToolbarContainer ? (
+          createPortal(batchToolbarItems, batchToolbarContainer)
+        ) : (
+          <SettingRow className="justify-end gap-x-3">{batchToolbarItems}</SettingRow>
+        ))}
       {isLoading ? (
         <div className="flex min-h-16 items-center justify-center">
           <Loader size={16} className="animate-spin text-muted-foreground" />

@@ -388,7 +388,9 @@ describe('ArchiveSettings permanent-delete confirmation', () => {
 
     expect(screen.queryByRole('radiogroup', { name: 'Filter by type' })).not.toBeInTheDocument()
     const region = screen.getByRole('region', { name: 'Topics' })
-    expect(region).not.toContainElement(screen.getByRole('button', { name: 'Restore 1' }))
+    for (const name of ['Clear selection', 'Restore 1', 'Delete Permanently 1', 'Done']) {
+      expect(region).not.toContainElement(screen.getByRole('button', { name }))
+    }
     await user.click(screen.getByRole('button', { name: 'Done' }))
     expect(screen.getByRole('radio', { name: 'Topics' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByRole('button', { name: 'Restore 1' })).not.toBeInTheDocument()

@@ -413,7 +413,7 @@ const ArchiveSettings: FC = () => {
         <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
       <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
-        <SettingRow className="gap-x-3">
+        <SettingRow className={cn('gap-x-3', isBatchMode && 'justify-end')}>
           {!isBatchMode && (
             <ToggleGroup
               type="single"
@@ -434,12 +434,12 @@ const ArchiveSettings: FC = () => {
               ))}
             </ToggleGroup>
           )}
-          <div ref={setBatchToolbarContainer} className={isBatchMode ? 'min-w-0 flex-1' : 'hidden'} />
+          <div ref={setBatchToolbarContainer} className={isBatchMode ? 'contents' : 'hidden'} />
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="ml-auto h-8"
+            className={cn('min-h-8 max-w-full py-1 text-center whitespace-normal', !isBatchMode && 'ml-auto')}
             disabled={!isBatchMode && !canBatchManage}
             aria-pressed={isBatchMode}
             onClick={() => setIsBatchMode((current) => !current)}>
