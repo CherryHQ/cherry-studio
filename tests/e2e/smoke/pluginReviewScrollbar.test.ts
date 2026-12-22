@@ -4,6 +4,7 @@ import JSZip from 'jszip'
 
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { expect, test } from './fixtures/electron.fixture'
+import { waitForAppReady } from './utils/waitHelpers'
 
 test('the visible plugin review scrollbar clears every line of a long MCP address', async ({
   electronApp,
@@ -36,6 +37,7 @@ test('the visible plugin review scrollbar clears every line of a long MCP addres
     })
   }, LATEST_PRIVACY_POLICY_VERSION)
   await page.reload()
+  await waitForAppReady(page)
   const browserWindow = await electronApp.browserWindow(page)
   await browserWindow.evaluate((win) => win.setContentSize(1000, 640))
   await page.evaluate(() =>
