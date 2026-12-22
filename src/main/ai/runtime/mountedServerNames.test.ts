@@ -44,19 +44,32 @@ describe('createMountedServerNameClaimer', () => {
 
   // Catches server `docs__report`/tool `list` collapsing onto server `docs`/tool
   // `report__list` in the `mcp__<server>__<tool>` runtime form.
-  it('suffixes names containing a double underscore', () => {
+  it('claims a slug for names containing a double underscore', () => {
     const claim = createMountedServerNameClaimer()
     expect(claim('docs', 'srv-1')).toBe('docs')
-    expect(claim('docs__report', 'srv-2')).toMatch(/^docs__report-[0-9a-f]{8}$/)
+    expect(claim('docs__report', 'srv-2')).toBe('docs-report')
   })
 
   // Catches server `docs_`/tool `list` collapsing onto server `docs`/tool `_list`, and the
   // sanitized form of `docs--report` collapsing onto `docs__report` in Pi names.
-  it('suffixes names whose normalized form ends in or contains a double underscore', () => {
+  it('claims slugs for names whose normalized form ends in or contains a double underscore', () => {
     const claim = createMountedServerNameClaimer()
     expect(claim('docs', 'srv-1')).toBe('docs')
-    expect(claim('docs_', 'srv-2')).toMatch(/^docs_-[0-9a-f]{8}$/)
-    expect(claim('docs--report', 'srv-3')).toMatch(/^docs--report-[0-9a-f]{8}$/)
+    expect(claim('docs_', 'srv-2')).toMatch(/^docs-[0-9a-f]{8}$/)
+    expect(claim('docs--report', 'srv-3')).toBe('docs-report')
+  })
+
+  // Catches non-ASCII/punctuated names claiming unreadable hash-suffixed underscore runs
+  // (e.g. `mcp______-<hash>__search` for a purely Chinese server name).
+  it('claims readable slugs for punctuated, scoped, long, and non-ASCII names', () => {
+    const claim = createMountedServerNameClaimer()
+    expect(claim('Tavily (MCP)', 'srv-1')).toBe('Tavily-MCP')
+    expect(claim('@cherry/browser', 'srv-2')).toBe('cherry-browser')
+    expect(claim('@modelcontextprotocol/server-filesystem', 'srv-3')).toMatch(/^modelcontext-filesystem-[0-9a-f]{8}$/)
+    const chinese = claim('高德地图', 'srv-4')
+    expect(chinese).toMatch(/^server-[0-9a-f]{8}$/)
+    expect(claim('百度地图', 'srv-5')).toMatch(/^server-[0-9a-f]{8}$/)
+    expect(claim('百度地图', 'srv-5')).not.toBe(chinese)
   })
 
   it('treats names that sanitize to the same form as colliding', () => {
