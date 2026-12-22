@@ -2169,6 +2169,7 @@
   "extensions.install.dropzone_hint": "mcp.json จะสลับไปยังการนำเข้า MCP JSON โดยอัตโนมัติ",
   "extensions.install.dropzone_label": "วางหรือเลือกไฟล์ .zip, .dxt, .mcpb หรือ mcp.json",
   "extensions.install.file_placeholder": "เลือกเส้นทางไฟล์ .zip, .dxt, .mcpb หรือ mcp.json",
+  "extensions.install.repreview": "ดูตัวอย่างอีกครั้ง",
   "extensions.install.skill.description": "ติดตั้งจาก Git URL, ลิงก์สกิล, โฟลเดอร์ในเครื่อง หรือไฟล์ .zip",
   "extensions.install.skill.dropzone_hint": "ไฟล์ .zip ควรมีไดเรกทอรี SKILL.md อยู่ภายใน",
   "extensions.install.skill.dropzone_label": "วางหรือเลือกไฟล์ .zip ของสกิล",
