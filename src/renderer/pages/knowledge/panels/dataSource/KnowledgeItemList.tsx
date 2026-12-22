@@ -75,7 +75,9 @@ const KnowledgeItemList = ({
     let width = focusedRow.getBoundingClientRect().width
     let frame = 0
     const trackVisibility = () => {
-      if (!frame) wasVisible = isVisible()
+      if (!frame && focusedRow.getBoundingClientRect().width === width) {
+        wasVisible = isVisible()
+      }
     }
 
     // Keep watching for two quiet frames: virtual row offsets can commit after the first reveal.
@@ -96,16 +98,33 @@ const KnowledgeItemList = ({
 
     const observer = new ResizeObserver(() => {
       const nextWidth = focusedRow.getBoundingClientRect().width
-      if (nextWidth === width) return
+      if (nextWidth === width) {
+        trackVisibility()
+        return
+      }
+      const shouldReveal = wasVisible || isVisible()
       width = nextWidth
-      if (wasVisible) scheduleReveal()
+      if (shouldReveal) scheduleReveal()
     })
     const positionObserver = new MutationObserver(() => {
       if (frame) scheduleReveal()
+      else trackVisibility()
     })
-    const wrapper = focusedRow.parentElement
-    if (wrapper) positionObserver.observe(wrapper, { attributeFilter: ['style'] })
+    // Native context menus can wrap the row inside the virtualizer's positioned element.
+    if (scroller?.contains(focusedRow)) {
+      for (
+        let ancestor = focusedRow.parentElement;
+        ancestor && ancestor !== scroller;
+        ancestor = ancestor.parentElement
+      ) {
+        positionObserver.observe(ancestor, { attributeFilter: ['style'] })
+      }
+    } else {
+      const wrapper = focusedRow.closest<HTMLElement>('[data-index]') ?? focusedRow.parentElement
+      if (wrapper) positionObserver.observe(wrapper, { attributeFilter: ['style'] })
+    }
     observer.observe(focusedRow)
+    if (scroller && scroller !== focusedRow) observer.observe(scroller)
     scroller?.addEventListener('scroll', trackVisibility)
     return () => {
       scroller?.removeEventListener('scroll', trackVisibility)
