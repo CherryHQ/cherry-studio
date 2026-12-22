@@ -4537,6 +4537,7 @@
   "provider.poe": "Poe",
   "provider.ppio": "PPIO",
   "provider.qiniu": "Qiniu AI",
+  "provider.qwen-token-plan": "Qwen Token Plan",
   "provider.qwencloud": "Qwen Cloud",
   "provider.qwenlm": "QwenLM",
   "provider.radeon-cloud": "AMD GPU Cloud",

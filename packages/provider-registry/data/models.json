@@ -29,6 +29,15 @@
       "ownedBy": "ai21"
     },
     {
+      "capabilities": ["video-generation"],
+      "id": "happywan",
+      "inputModalities": ["text", "image", "video", "audio"],
+      "metadata": {},
+      "name": "HappyWan",
+      "outputModalities": ["video"],
+      "ownedBy": "alibaba"
+    },
+    {
       "capabilities": ["function-call", "reasoning", "image-recognition", "structured-output", "file-input"],
       "contextWindow": 1048576,
       "family": "macaron-venti",
@@ -285,6 +294,33 @@
         ],
         "supportedEfforts": ["none", "low", "medium", "high"]
       }
+    },
+    {
+      "capabilities": ["audio-recognition", "audio-transcript"],
+      "id": "qwen-audio-3-0-asr-flash",
+      "inputModalities": ["audio"],
+      "metadata": {},
+      "name": "Qwen Audio 3.0 ASR Flash",
+      "outputModalities": ["text"],
+      "ownedBy": "alibaba"
+    },
+    {
+      "capabilities": ["audio-recognition", "audio-generation"],
+      "id": "qwen-audio-3-0-realtime-plus",
+      "inputModalities": ["audio"],
+      "metadata": {},
+      "name": "Qwen Audio 3.0 Realtime Plus",
+      "outputModalities": ["audio"],
+      "ownedBy": "alibaba"
+    },
+    {
+      "capabilities": ["audio-generation"],
+      "id": "qwen-audio-3-0-tts-plus",
+      "inputModalities": ["text"],
+      "metadata": {},
+      "name": "Qwen Audio 3.0 TTS Plus",
+      "outputModalities": ["audio"],
+      "ownedBy": "alibaba"
     },
     {
       "capabilities": ["function-call"],
@@ -3937,6 +3973,15 @@
       "metadata": {},
       "name": "wan2.7-image-pro",
       "outputModalities": ["image"],
+      "ownedBy": "alibaba"
+    },
+    {
+      "capabilities": ["video-generation"],
+      "id": "wan3-0-video",
+      "inputModalities": ["text", "image", "video", "audio"],
+      "metadata": {},
+      "name": "Wan 3.0 Video",
+      "outputModalities": ["video"],
       "ownedBy": "alibaba"
     },
     {
@@ -27051,5 +27096,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "6f23a0fb14ee7194"
+  "version": "1a2baee722f3cfad"
 }
