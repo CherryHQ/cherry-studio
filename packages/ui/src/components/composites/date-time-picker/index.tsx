@@ -1,4 +1,4 @@
-import { format as formatDate } from 'date-fns'
+import { format as formatDate, startOfHour, startOfMinute, startOfSecond, startOfToday } from 'date-fns'
 import { CalendarIcon } from 'lucide-react'
 import * as React from 'react'
 
@@ -127,7 +127,7 @@ function DateTimePicker({
         return
       }
 
-      const nextDate = mergeDatePart(date, selectedDate)
+      const nextDate = alignDateToGranularity(mergeDatePart(date, selectedDate), granularity)
       setMonth(getMonthDate(nextDate))
       commitDate(nextDate)
       if (granularity === 'day') setPickerOpen(false)
@@ -137,7 +137,7 @@ function DateTimePicker({
 
   const handleTimePartChange = React.useCallback(
     (part: 'hours' | 'minutes' | 'seconds', rawValue: string) => {
-      const nextDate = selectedDate ? new Date(selectedDate) : new Date()
+      const nextDate = selectedDate ? new Date(selectedDate) : startOfToday()
       const max = part === 'hours' ? 23 : 59
       const nextValue = clampTimeValue(rawValue, max)
 
@@ -145,9 +145,9 @@ function DateTimePicker({
       if (part === 'minutes') nextDate.setMinutes(nextValue)
       if (part === 'seconds') nextDate.setSeconds(nextValue)
 
-      commitDate(nextDate)
+      commitDate(alignDateToGranularity(nextDate, granularity))
     },
-    [commitDate, selectedDate]
+    [commitDate, granularity, selectedDate]
   )
 
   const formattedValue = selectedDate
@@ -257,6 +257,13 @@ function normalizeDate(date: Date | null | undefined) {
 
 function getMonthDate(date: Date) {
   return new Date(date.getFullYear(), date.getMonth())
+}
+
+function alignDateToGranularity(date: Date, granularity: DateTimeGranularity) {
+  if (granularity === 'hour') return startOfHour(date)
+  if (granularity === 'minute') return startOfMinute(date)
+  if (granularity === 'second') return startOfSecond(date)
+  return date
 }
 
 function mergeDatePart(date: Date, current: Date | undefined) {
