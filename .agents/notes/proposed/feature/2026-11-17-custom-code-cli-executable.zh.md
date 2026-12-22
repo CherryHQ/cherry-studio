@@ -17,9 +17,9 @@ Code CLI 运行时是封闭集合。`src/shared/types/codeCli.ts` 中的 `CodeCl
 
 校验在主进程中执行：保存 Agent 时校验一次，每次启动前再校验一次。校验内容包括路径为绝对路径、是普通文件、可执行（POSIX 上为 `X_OK`；Windows 上扩展名必须是操作系统可直接启动的 `.exe` 或 `.com`）。本版本拒绝批处理包装器（`.cmd`、`.bat`）和脚本，因为启动它们需要 `cmd.exe` 解析参数。失败时返回类型化错误码（`missing`、`not_file`、`not_executable`、`unsupported_extension`），渲染进程将其映射为已翻译、可操作的提示。
 
-启动复用 `CodeCliService` 现有的 Code CLI 启动路径：在内置预设查找之后，替换为已校验的绝对路径和已存储的参数向量。内置 `pi` 路径与托管安装行为保持不变；自定义条目从不触发 mise 安装。
+本 v1 自定义可执行文件必须兼容 Claude Code CLI，而不是任意 Code CLI 协议。它必须实现 `@anthropic-ai/claude-agent-sdk` 支持的 CLI 接口，包括无头 stream-JSON 输入/输出与恢复行为；协议兼容是前提，不能仅凭进程成功启动来推断。`AgentSessionRuntimeService` 通过 `runtimeDriverRegistry` 选择 `claude-code` 驱动；`ClaudeCodeRuntimeDriver` 使用该 SDK，其 `pathToClaudeCodeExecutable` 选项必须接收已注册的路径。SDK 的 `spawnClaudeCodeProcess` 钩子委托给 `ClaudeCodeProcessManager`，由它负责创建进程、管理 stdin/stdout/stderr、报告退出/错误及清理。对于自定义条目，驱动会将已校验的绝对路径作为可执行文件直接启动，并以 argv 数组传参（可执行文件路径与参数分开），同时设置 `shell: false`；不得经过 CodeCliService 的终端/命令字符串启动器、shell 或脱离管理的外部终端。自定义参数作为独立 argv 项逐项追加，不进行引号处理、插值或重新解析；协议所需的驱动参数也必须是独立 argv 项。启动或协议握手失败时，运行时连接应失败，且不得回退到预设。包括 `pi` 在内的内置运行时保持现有驱动、可执行文件解析及托管安装行为；自定义条目从不触发 mise 安装。
 
-Agent 创建与编辑对话框在 Code CLI 运行时选项下新增“自定义可执行文件”，提供路径选择、参数输入框，以及显示解析后绝对路径与校验状态的提示行。提示行只展示路径和校验状态，不展示环境变量。
+Agent 创建与编辑对话框在 Claude Code 运行时选项下新增“自定义可执行文件”，提供路径选择、参数输入框，以及显示解析后绝对路径与校验状态的提示行。提示行只展示路径和校验状态，不展示环境变量。
 
 ## Alternatives considered
 
