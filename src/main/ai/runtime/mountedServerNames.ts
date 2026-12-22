@@ -9,10 +9,16 @@ import { CHERRY_MCP_SERVER, LEGACY_CHERRY_MCP_SERVER } from '@shared/ai/tools/ch
  * policies no longer match. Built-in names are reserved, as are the Claude Agent SDK's
  * reserved MCP server names (`__proto__` and friends, rejected as SDK registration keys);
  * a colliding mount gets a short id-hash suffix, and re-claiming the same server id
- * returns its first claim. Names whose normalized form contains `__` or ends in `_` are
- * suffixed too: the runtime form joins server and tool with `__`, so server `docs__report`/
- * tool `list` would otherwise collapse onto server `docs`/tool `report__list`, and server
- * `docs_`/tool `list` onto server `docs`/tool `_list`.
+ * returns its first claim.
+ *
+ * A name whose sanitized form would be unreadable or ambiguous in the runtime form
+ * `mcp__<server>__<tool>` — containing `__`, starting/ending with `_`, carrying no ASCII
+ * alphanumerics at all (e.g. a purely Chinese name), or longer than 32 chars — is claimed
+ * as a slug instead: runs of non-alphanumerics collapse to one `-`, overlong slugs keep
+ * head and tail around an id hash, and a name with no slug at all falls back to
+ * `server-<hash>`. So `docs__report` claims `docs-report` (no collapse onto
+ * `docs`/`report__list`), `Tavily (MCP)` claims `Tavily-MCP`, and
+ * `@modelcontextprotocol/server-filesystem` claims a capped readable slug.
  */
 const SDK_RESERVED_SERVER_NAMES = [
   '__proto__',
@@ -21,6 +27,9 @@ const SDK_RESERVED_SERVER_NAMES = [
   '__lookupGetter__',
   '__lookupSetter__'
 ]
+
+const MAX_CLAIMED_NAME_LENGTH = 32
+
 export function createMountedServerNameClaimer(): (name: string, serverId: string) => string {
   const normalize = (value: string) => value.replace(/[^A-Za-z0-9_]/g, '_')
   const used = new Set(
@@ -32,12 +41,28 @@ export function createMountedServerNameClaimer(): (name: string, serverId: strin
   return (name, serverId) => {
     const existing = claimed.get(serverId)
     if (existing !== undefined) return existing
+    const suffix = createHash('sha256').update(serverId).digest('hex').slice(0, 8)
+    const normalized = normalize(name)
+    const unreadable =
+      normalized.includes('__') ||
+      normalized.startsWith('_') ||
+      normalized.endsWith('_') ||
+      !/[A-Za-z0-9]/.test(name) ||
+      name.length > MAX_CLAIMED_NAME_LENGTH
     let candidate = name
-    const normalized = normalize(candidate)
-    if (used.has(normalized) || normalized.includes('__') || normalized.endsWith('_')) {
-      const suffix = createHash('sha256').update(serverId).digest('hex').slice(0, 8)
-      candidate = `${name}-${suffix}`
-      for (let attempt = 2; used.has(normalize(candidate)); attempt++) candidate = `${name}-${suffix}-${attempt}`
+    if (unreadable && !SDK_RESERVED_SERVER_NAMES.includes(name)) {
+      const slug = name.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+      candidate =
+        slug.length === 0
+          ? `server-${suffix}`
+          : slug.length > MAX_CLAIMED_NAME_LENGTH
+            ? `${slug.slice(0, 12).replace(/-+$/, '')}-${slug.slice(-10).replace(/^-+/, '')}-${suffix}`
+            : slug
+    }
+    if (used.has(normalize(candidate))) {
+      const base = candidate
+      candidate = `${base}-${suffix}`
+      for (let attempt = 2; used.has(normalize(candidate)); attempt++) candidate = `${base}-${suffix}-${attempt}`
     }
     used.add(normalize(candidate))
     claimed.set(serverId, candidate)
