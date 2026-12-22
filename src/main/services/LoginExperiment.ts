@@ -10,6 +10,7 @@ import {
   type ExperimentTransport,
   type PendingExperiment
 } from '@cherrystudio/analytics-client'
+import { sessionFile } from '@cherrystudio/analytics-client/node'
 import { isDataCollectionConsented } from '@main/utils/privacyConsent'
 import { getClientId } from '@main/utils/systemInfo'
 import type { LoginDecision as Decision } from '@shared/ipc/schemas/app'
@@ -17,7 +18,7 @@ import type { LoginDecision as Decision } from '@shared/ipc/schemas/app'
 import { getCommunityConfigs } from './communityConfig'
 import { desktopRegionService } from './DesktopRegionService'
 import { experimentOrigin } from './experimentApi'
-import { ExperimentStorage } from './experiments/ExperimentStorage'
+import { sessionSchema } from './experiments/ExperimentStorage'
 function loginBucket(id: string, domain: 'admission' | 'arm', client: string) {
   const digest = createHash('sha256').update([id, domain, client.toLowerCase()].join('\n')).digest()
   return Number((digest.readBigUInt64BE() * 10000n) >> 64n)
@@ -87,7 +88,7 @@ export class LoginExperiment extends ExperimentSession {
   constructor(transport?: () => ExperimentTransport | undefined) {
     super(
       loginKey,
-      new ExperimentStorage(() => application.getPath('app.userdata', 'login-experiment-v1.json')),
+      sessionFile(() => application.getPath('app.userdata', 'login-experiment-v1.json'), sessionSchema.parse),
       experimentOrigin,
       authorized,
       enabled,

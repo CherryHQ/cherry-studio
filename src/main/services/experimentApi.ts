@@ -1,9 +1,12 @@
 import { app } from 'electron'
 
-import { requestExperiment as send, type ExperimentRequest } from '@cherrystudio/analytics-client'
+import { application } from '@application'
+import { experimentFileStorage } from '@cherrystudio/analytics-client/node'
 
 export const experimentOrigin = () => (app.isPackaged ? 'https://analytics.cherry-ai.com' : 'http://127.0.0.1:39843')
 
-export function requestExperiment(id: string, signal: AbortSignal, ...args: ExperimentRequest) {
-  return send(experimentOrigin(), id, signal, ...args)
-}
+export const createExperimentOptions = () => ({
+  project: 'cherrystudio',
+  baseUrl: experimentOrigin(),
+  storage: experimentFileStorage(() => application.getPath('app.userdata', 'experiments-v1.json'))
+})

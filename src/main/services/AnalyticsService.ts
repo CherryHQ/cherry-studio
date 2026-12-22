@@ -1,7 +1,7 @@
 import { app } from 'electron'
 
 import { application } from '@application'
-import { AnalyticsClient, type TokenUsageData } from '@cherrystudio/analytics-client'
+import { AnalyticsClient, syncExperimentConsent, type TokenUsageData } from '@cherrystudio/analytics-client'
 import { loggerService } from '@logger'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
 import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -11,7 +11,7 @@ import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
 import { APP_NAME } from '@shared/utils/constants'
 
 import { getCommunityConfigs } from './communityConfig'
-import { ExperimentFiles } from './experiments/ExperimentFiles'
+import { createExperimentOptions } from './experimentApi'
 import { LoginExperiment } from './LoginExperiment'
 
 const logger = loggerService.withContext('AnalyticsService')
@@ -43,7 +43,7 @@ function linkSignals(first: AbortSignal, second?: AbortSignal | null): AbortSign
 export class AnalyticsService extends BaseService implements Activatable {
   readonly loginExperiment = new LoginExperiment(() => this.experiments)
   private client: AnalyticsClient | null = null
-  private readonly files = new ExperimentFiles(() => application.getPath('app.userdata', 'experiments-v1.json'))
+  private readonly experimentOptions = createExperimentOptions()
 
   trackExperimentEvent(kind: 'activated' | 'foreground') {
     this.loginExperiment.track(kind)
@@ -84,9 +84,10 @@ export class AnalyticsService extends BaseService implements Activatable {
       preferenceService.get('app.privacy.policy_version')
     )
     this.loginExperiment.syncConsent(this.desiredEnabled)
-    void this.files
-      .sync(this.desiredEnabled ? preferenceService.get('app.user.id') : null)
-      .catch(() => logger.warn('Could not sync experiment consent'))
+    void syncExperimentConsent(
+      this.experimentOptions,
+      this.desiredEnabled ? preferenceService.get('app.user.id') : null
+    ).catch(() => logger.warn('Could not sync experiment consent'))
     this.reconciler.request()
   }
 
@@ -117,14 +118,6 @@ export class AnalyticsService extends BaseService implements Activatable {
     this.revokeController = revokeController
     const revokedFetch: typeof fetch = async (input, init) => {
       if (revokeController.signal.aborted) throw new ConsentRevokedError()
-      if (
-        !app.isPackaged &&
-        typeof input === 'string' &&
-        (input.startsWith('https://analytics.cherry-ai.com/api/experiments/') ||
-          input.startsWith('https://analytics.cherry-ai.com/api/events?experiment_id='))
-      ) {
-        input = input.replace('https://analytics.cherry-ai.com', 'http://127.0.0.1:39843')
-      }
       try {
         return await globalThis.fetch(input, {
           ...init,
@@ -152,13 +145,12 @@ export class AnalyticsService extends BaseService implements Activatable {
     })
 
     this.client.experiments.init({
-      project: 'cherrystudio',
+      ...this.experimentOptions,
       notice: 'usage-v1',
       consented: () =>
         this.desiredEnabled &&
         !revokeController.signal.aborted &&
         application.get('PreferenceService').get('app.user.id') === clientId,
-      storage: this.files,
       attributes: { platform: process.platform, version: app.getVersion() },
       hints: async () => (await getCommunityConfigs()).experiments
     })
