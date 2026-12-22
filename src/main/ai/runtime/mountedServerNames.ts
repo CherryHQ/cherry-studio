@@ -32,11 +32,15 @@ const MAX_CLAIMED_NAME_LENGTH = 32
 
 export function createMountedServerNameClaimer(): (name: string, serverId: string) => string {
   const normalize = (value: string) => value.replace(/[^A-Za-z0-9_]/g, '_')
-  const used = new Set(
-    [...Object.values(CHERRY_MCP_SERVER), ...Object.values(LEGACY_CHERRY_MCP_SERVER), ...SDK_RESERVED_SERVER_NAMES].map(
-      normalize
-    )
-  )
+  const used = new Set<string>()
+  for (const reserved of [
+    ...Object.values(CHERRY_MCP_SERVER),
+    ...Object.values(LEGACY_CHERRY_MCP_SERVER),
+    ...SDK_RESERVED_SERVER_NAMES
+  ]) {
+    used.add(reserved)
+    used.add(normalize(reserved))
+  }
   const claimed = new Map<string, string>()
   return (name, serverId) => {
     const existing = claimed.get(serverId)
@@ -59,11 +63,15 @@ export function createMountedServerNameClaimer(): (name: string, serverId: strin
             ? `${slug.slice(0, 12).replace(/-+$/, '')}-${slug.slice(-10).replace(/^-+/, '')}-${suffix}`
             : slug
     }
-    if (used.has(normalize(candidate))) {
-      const base = candidate
+    // A slug and its normalized form are both claimed: `docs-report` (from `docs__report`)
+    // must also block `docs--report` and `docs_report`, whose runtime forms collapse onto it.
+    if (used.has(candidate) || used.has(normalize(candidate))) {
+      const base = candidate.slice(0, MAX_CLAIMED_NAME_LENGTH - suffix.length - 1).replace(/-+$/, '')
       candidate = `${base}-${suffix}`
-      for (let attempt = 2; used.has(normalize(candidate)); attempt++) candidate = `${base}-${suffix}-${attempt}`
+      for (let attempt = 2; used.has(candidate) || used.has(normalize(candidate)); attempt++)
+        candidate = `${base}-${suffix}-${attempt}`
     }
+    used.add(candidate)
     used.add(normalize(candidate))
     claimed.set(serverId, candidate)
     return candidate
