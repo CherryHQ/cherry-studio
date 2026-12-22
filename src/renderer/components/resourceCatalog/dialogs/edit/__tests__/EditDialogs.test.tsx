@@ -709,7 +709,8 @@ beforeEach(() => {
   useMutationMock.mockImplementation((method: string, path: string) => {
     if (method === 'PATCH' && path.startsWith('/assistants/')) {
       return {
-        trigger: ({ body }: { body: unknown }) => updateAssistantMock({ body }),
+        trigger: ({ body, metadata }: { body: unknown; metadata?: { source?: string; operationId?: string } }) =>
+          updateAssistantMock({ body, ...(metadata ? { metadata } : {}) }),
         isLoading: false,
         error: undefined
       }
@@ -916,6 +917,7 @@ describe('edit dialogs', () => {
         await act(async () => firstSave.resolve({ ...resource, description: 'Temporary description' }))
         await waitFor(() =>
           expect(update).toHaveBeenLastCalledWith({
+            ...(type === 'assistant' ? { metadata: { source: 'assistant-edit.save' } } : {}),
             body: expect.objectContaining({ description: resource.description })
           })
         )
@@ -938,6 +940,7 @@ describe('edit dialogs', () => {
           await user.type(screen.getByLabelText('Description'), 'Recovered description')
           await user.click(settingsLink())
           expect(update).toHaveBeenLastCalledWith({
+            ...(type === 'assistant' ? { metadata: { source: 'assistant-edit.save' } } : {}),
             body: expect.objectContaining({ description: 'Recovered description' })
           })
         } else {
@@ -997,6 +1000,7 @@ describe('edit dialogs', () => {
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
         frames.flushAllFrames()
         expect(update).toHaveBeenLastCalledWith({
+          ...(type === 'assistant' ? { metadata: { source: 'assistant-edit.save' } } : {}),
           body: expect.objectContaining({ name: nextName || 'Corrected name', description: 'Newer description' })
         })
         expect(settingsNavigateMock).toHaveBeenCalled()
@@ -1048,7 +1052,10 @@ describe('edit dialogs', () => {
         await user.click(settingsLink())
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
         frames.flushAllFrames()
-        expect(update).toHaveBeenLastCalledWith({ body: expect.objectContaining({ name: 'Corrected edit' }) })
+        expect(update).toHaveBeenLastCalledWith({
+          ...(type === 'assistant' ? { metadata: { source: 'assistant-edit.save' } } : {}),
+          body: expect.objectContaining({ name: 'Corrected edit' })
+        })
         expect(settingsNavigateMock).toHaveBeenCalled()
       } finally {
         frames.restore()
@@ -1112,6 +1119,7 @@ describe('edit dialogs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pick model' }))
     await waitFor(() =>
       expect(updateAssistantMock).toHaveBeenCalledWith({
+        metadata: { source: 'assistant-edit.save' },
         body: expect.objectContaining({
           name: 'Updated Assistant',
           description: 'Updated assistant description',
@@ -1187,6 +1195,7 @@ describe('edit dialogs', () => {
     fireEvent.click(clearButton)
     await waitFor(() =>
       expect(updateAssistantMock).toHaveBeenCalledWith({
+        metadata: { source: 'assistant-edit.save' },
         body: expect.objectContaining({
           modelId: null
         })
@@ -1201,6 +1210,7 @@ describe('edit dialogs', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'personal' }))
     await waitFor(() =>
       expect(updateAssistantMock).toHaveBeenCalledWith({
+        metadata: { source: 'assistant-edit.save' },
         body: expect.objectContaining({
           groupId: 'group-personal'
         })
@@ -1221,6 +1231,7 @@ describe('edit dialogs', () => {
     await waitFor(() => expect(createGroupMock).toHaveBeenCalledWith('created'))
     await waitFor(() =>
       expect(updateAssistantMock).toHaveBeenCalledWith({
+        metadata: { source: 'assistant-edit.save' },
         body: expect.objectContaining({
           groupId: 'group-created'
         })
@@ -1235,6 +1246,7 @@ describe('edit dialogs', () => {
     fireEvent.click(clearButton)
     await waitFor(() =>
       expect(updateAssistantMock).toHaveBeenCalledWith({
+        metadata: { source: 'assistant-edit.save' },
         body: expect.objectContaining({
           groupId: null
         })
@@ -1470,7 +1482,10 @@ describe('edit dialogs', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Follow global' }))
 
     await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({ body: { settings: { replyLanguage: { mode: 'inherit' } } } })
+      expect(updateAssistantMock).toHaveBeenCalledWith({
+        metadata: { source: 'assistant-edit.save' },
+        body: { settings: { replyLanguage: { mode: 'inherit' } } }
+      })
     )
   })
 
@@ -1709,6 +1724,9 @@ describe('edit dialogs', () => {
         mcpServerIds: ['mcp-1'],
         settings: { enableTemperature: true, mcpMode: 'manual' }
       })
+      for (const [payload] of updateAssistantMock.mock.calls) {
+        expect(payload.metadata).toEqual({ source: 'assistant-edit.save' })
+      }
     })
   })
 
@@ -1763,14 +1781,20 @@ describe('edit dialogs', () => {
     await openSubPage(user, 'Custom context')
     await user.click(screen.getByRole('switch', { name: 'Customize context management' }))
     await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({ body: { settings: { contextSettings: null } } })
+      expect(updateAssistantMock).toHaveBeenCalledWith({
+        metadata: { source: 'assistant-edit.save' },
+        body: { settings: { contextSettings: null } }
+      })
     )
     await back(user)
     await openSubPage(user, 'Custom context')
     await user.click(screen.getByRole('switch', { name: 'Customize context management' }))
 
     await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenLastCalledWith({ body: { settings: { contextSettings } } })
+      expect(updateAssistantMock).toHaveBeenLastCalledWith({
+        metadata: { source: 'assistant-edit.save' },
+        body: { settings: { contextSettings } }
+      })
     )
   })
 
@@ -1824,6 +1848,7 @@ describe('edit dialogs', () => {
 
     await waitFor(() =>
       expect(updateAssistantMock).toHaveBeenCalledWith({
+        metadata: { source: 'assistant-edit.save' },
         body: {
           settings: {
             maxTokens: 4096,
@@ -1856,6 +1881,7 @@ describe('edit dialogs', () => {
     expect(maxTokensInput).toHaveValue(String(Number.MAX_SAFE_INTEGER))
     await advanceAutosave()
     expect(updateAssistantMock).toHaveBeenCalledWith({
+      metadata: { source: 'assistant-edit.save' },
       body: { settings: { maxTokens: Number.MAX_SAFE_INTEGER } }
     })
   })
@@ -1894,6 +1920,7 @@ describe('edit dialogs', () => {
     expect(maxToolCallsInput).toHaveValue('1000')
     await waitFor(() =>
       expect(updateAssistantMock).toHaveBeenCalledWith({
+        metadata: { source: 'assistant-edit.save' },
         body: expect.objectContaining({
           settings: expect.objectContaining({
             enableMaxToolCalls: true,
@@ -1917,7 +1944,10 @@ describe('edit dialogs', () => {
     await back(user)
     generation.resolve('Polished assistant prompt')
     await waitFor(() =>
-      expect(updateAssistantMock).toHaveBeenCalledWith({ body: { prompt: 'Polished assistant prompt' } })
+      expect(updateAssistantMock).toHaveBeenCalledWith({
+        metadata: { source: 'assistant-edit.save' },
+        body: { prompt: 'Polished assistant prompt' }
+      })
     )
     await openSubPage(user, 'System Prompt')
     expect(screen.getByLabelText('Prompt editor')).toHaveValue('Polished assistant prompt')
@@ -2649,6 +2679,7 @@ describe('edit dialogs', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Saved Assistant' } })
     await advanceAutosave()
     expect(updateAssistantMock).toHaveBeenCalledWith({
+      metadata: { source: 'assistant-edit.save' },
       body: expect.objectContaining({ name: 'Saved Assistant' })
     })
     expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -2665,6 +2696,7 @@ describe('edit dialogs', () => {
 
     await waitFor(() =>
       expect(updateAssistantMock).toHaveBeenCalledWith({
+        metadata: { source: 'assistant-edit.save' },
         body: expect.objectContaining({ name: 'Updated Assistant' })
       })
     )
@@ -2688,6 +2720,7 @@ describe('edit dialogs', () => {
     await advanceAutosave()
     expect(updateAssistantMock).toHaveBeenCalledTimes(1)
     expect(updateAssistantMock).toHaveBeenNthCalledWith(1, {
+      metadata: { source: 'assistant-edit.save' },
       body: expect.objectContaining({ name: 'First Edit' })
     })
 
@@ -2700,6 +2733,7 @@ describe('edit dialogs', () => {
     await act(async () => resolveFirstSave?.())
     expect(updateAssistantMock).toHaveBeenCalledTimes(2)
     expect(updateAssistantMock).toHaveBeenNthCalledWith(2, {
+      metadata: { source: 'assistant-edit.save' },
       body: expect.objectContaining({ name: 'Second Edit' })
     })
   })
@@ -2750,6 +2784,7 @@ describe('edit dialogs', () => {
 
     await waitFor(() => expect(updateAssistantMock.mock.calls.length).toBeGreaterThan(saveAttemptsAfterFailure))
     expect(updateAssistantMock).toHaveBeenLastCalledWith({
+      metadata: { source: 'assistant-edit.save' },
       body: expect.objectContaining({ name: 'Retry Closing Edit' })
     })
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
@@ -2783,6 +2818,7 @@ describe('edit dialogs', () => {
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
     expect(updateAssistantMock.mock.calls.length).toBeGreaterThan(saveAttemptsBeforeRetry)
     expect(updateAssistantMock).toHaveBeenLastCalledWith({
+      metadata: { source: 'assistant-edit.save' },
       body: expect.objectContaining({ name: 'Repro Edit' })
     })
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
