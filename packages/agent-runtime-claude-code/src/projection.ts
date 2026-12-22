@@ -571,19 +571,31 @@ export class ClaudeProjection {
     events: readonly ObservationPayload[],
     message?: ClaudeNativeMessage,
     controls: readonly ClaudeControl[] = [],
-    compactionSummary?: string
+    compactionSummary?: string,
+    boundaryInputUuids?: readonly string[]
   ): void {
     const invocations =
       message?.source === 'live' && message.message.type !== 'command_lifecycle'
         ? this.invocations.accept(message.message)
         : []
-    if (controls.some((control) => control.type === 'input-boundary')) this.control.beginTurn()
-    if (message?.source === 'live' && message.message.type !== 'command_lifecycle')
-      this.control.accept(message.message, compactionSummary)
-    this.feed.publish(events, message ? [message] : [], this.legacyChanged ? this.legacy : undefined, invocations, [
-      ...controls,
-      ...this.pendingControls.splice(0)
-    ])
+    if (controls.some((control) => control.type === 'input-boundary'))
+      this.control.beginTurn(boundaryInputUuids, { preserveActiveInputs: true })
+    const accepted =
+      message?.source === 'live' && message.message.type !== 'command_lifecycle'
+        ? this.control.accept(message.message, compactionSummary)
+        : true
+    // Keep activity live when control rejects a stale or coalesced result during an active turn.
+    const publishedEvents =
+      message?.source === 'live' && message.message.type === 'result' && !accepted
+        ? events.filter((event) => !(event.type === 'activity.changed' && event.activity.state === 'idle'))
+        : events
+    this.feed.publish(
+      publishedEvents,
+      message ? [message] : [],
+      this.legacyChanged ? this.legacy : undefined,
+      invocations,
+      [...controls, ...this.pendingControls.splice(0)]
+    )
     this.legacyChanged = false
   }
 }
