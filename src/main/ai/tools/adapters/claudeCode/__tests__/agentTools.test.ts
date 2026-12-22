@@ -212,7 +212,7 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
       expect(snapshot.isDisabled('mcp__docs-706f9c9b__search')).toBe(false)
       expect(snapshot.disallowedToolNames()).toContain('mcp__docs__search')
     })
-  
+
     it.each(['mcp__mcp-a', 'mcp__mcp-a__*'])(
       'translates the server-scoped legacy exclusion %s onto the claimed name only',
       async (rule) => {
