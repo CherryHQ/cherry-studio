@@ -1,0 +1,101 @@
+import { PassThrough } from 'node:stream'
+
+import { expect, it, vi } from 'vitest'
+
+import { runtimeId, type ObservationPayload } from '@cherrystudio/agent-runtime'
+
+import { startPiSession } from '../src'
+
+async function fixture() {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const send = (record: object) => stdout.write(JSON.stringify(record) + '\n')
+  const closed = Promise.withResolvers<{ kind: 'exited'; code: number; signal: null }>()
+  const closeAndJoin = vi.fn(async () => {
+    stdout.end()
+    closed.resolve({ kind: 'exited', code: 0, signal: null })
+  })
+  stdin.on('data', (chunk) => {
+    const { type, id, message } = JSON.parse(String(chunk))
+    if (message === 'disconnect') {
+      stdout.end()
+      return
+    }
+    send({
+      id,
+      type: 'response',
+      command: type,
+      success: message !== 'reject',
+      data: type === 'get_state' ? { sessionId: 'session' } : { disposition: 'started' }
+    })
+  })
+  const events: ObservationPayload[] = []
+  const handle = await startPiSession({
+    backendId: runtimeId('pi'),
+    launch: { executable: 'pi', args: [], cwd: '.', env: {} },
+    report: console.error,
+    spawn(spec) {
+      expect(spec.args).toEqual(['--mode', 'rpc'])
+      return { stdin, stdout, stderr: new PassThrough(), closed: closed.promise, closeAndJoin }
+    }
+  })
+  const observed = await handle.observe((e) => {
+    events.push(e)
+  })
+  if (observed.status !== 'confirmed') throw Error('Missing observation')
+  const submit = (text = 'prompt') => handle.input!.submit!({ inputId: runtimeId(text), text })
+  const end = (stopReason: string) =>
+    send({ type: 'message_end', message: { role: 'assistant', content: [], stopReason, errorMessage: 'failed model' } })
+  const outcome = async () => {
+    await observed.value.drain()
+    return events.filter((e) => e.type === 'input.changed').at(-1)?.input.outcome
+  }
+  return { send, submit, end, outcome, events, handle, closeAndJoin }
+}
+
+it.each([
+  ['error', false, 'failed'],
+  ['aborted', false, 'aborted'],
+  ['stop', true, 'aborted'],
+  ['stop', false, 'completed']
+] as const)('settles %s with aborted=%s as %s', async (reason, aborted, expected) => {
+  const f = await fixture()
+  expect((await f.submit()).status).toBe('acknowledged')
+  f.end(reason)
+  f.send({ type: 'agent_end' })
+  expect(await f.outcome()).toBeUndefined()
+  if (aborted) expect((await f.handle.interrupt!()).status).toBe('confirmed')
+  f.send({ type: 'agent_settled', aborted })
+  expect(await f.outcome()).toBe(expected)
+  await Promise.all([f.handle.release(), f.handle.release()])
+  expect(f.closeAndJoin).toHaveBeenCalledOnce()
+})
+
+it('keeps retries in the same turn and rejects concurrent input', async () => {
+  const f = await fixture()
+  expect((await f.submit('reject')).status).toBe('rejected')
+  await f.submit()
+  f.end('error')
+  f.send({ type: 'agent_end', willRetry: true })
+  expect((await f.submit('other')).status).toBe('rejected')
+  f.end('stop')
+  f.send({ type: 'agent_settled', aborted: false })
+  expect(await f.outcome()).toBe('completed')
+  await f.handle.release()
+})
+
+it('does not claim acceptance on loss before the prompt response', async () => {
+  const f = await fixture()
+  expect((await f.submit('disconnect')).status).toBe('unknown')
+  await vi.waitFor(() => expect(f.events.some((e) => e.type === 'closed' && e.reason === 'source-lost')).toBe(true))
+  expect(f.events.some((e) => e.type === 'input.changed' && e.input.facts.includes('accepted'))).toBe(false)
+})
+
+it('marks a previously accepted turn unanswered on transport loss', async () => {
+  const f = await fixture()
+  await f.submit()
+  await f.closeAndJoin()
+  await vi.waitFor(() =>
+    expect(f.events.some((e) => e.type === 'input.changed' && e.input.outcome === 'unanswered')).toBe(true)
+  )
+})

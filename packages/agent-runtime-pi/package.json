@@ -1,0 +1,45 @@
+{
+  "name": "@cherrystudio/agent-runtime-pi",
+  "version": "0.0.0",
+  "description": "Native Pi RPC sessions with HTTP MCP tools for a host-installed Pi CLI.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/agent-runtime-pi"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./extension": {
+      "types": "./dist/extension.d.mts",
+      "default": "./dist/extension.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown src/index.ts src/extension.ts --format esm --dts --clean",
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-pi/tsconfig.json"
+  },
+  "dependencies": {
+    "@cherrystudio/agent-runtime": "workspace:*",
+    "@modelcontextprotocol/client": "2.6.0",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@types/node": "^24.10.4",
+    "tsdown": "0.23.8",
+    "typescript": "7.1.1-rc",
+    "vitest": "^5.1.2"
+  }
+}

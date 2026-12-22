@@ -6,6 +6,15 @@ backend and one Query per native root session. Each Query has one event reader;
 root and child accesses subscribe to its independently normalized threads.
 This package contains no Electron, product database, rendering, or tool policy.
 
+## CLI installation
+
+The npm distribution bundles the patched Claude Agent SDK JavaScript and includes
+its upstream notice in `dist/LICENSE-claude-agent-sdk.md`. The host installs
+Claude Code separately and supplies its path through `localClaudeOptions` or
+`pathToClaudeCodeExecutable`. Keep the SDK chunk and `archiveWorker.mjs` beside
+the entry point. Hosts using the SDK directly for prewarming still own that
+separate dependency and its platform packages.
+
 ## Access and ownership
 
 For a local CLI, desktop chat and Settings pass the resolved installation, workspace,
