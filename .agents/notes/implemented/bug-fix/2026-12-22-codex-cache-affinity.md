@@ -12,7 +12,7 @@ In #29621, consecutive turns on OpenAI Codex often reported zero cached tokens e
 
 For Codex, the gateway derives `prompt_cache_key` from the native thread when available. A read-only fork gets a fresh identity. Usage stays with the original Agent session. Both transports send the key as `session-id` and `x-client-request-id`. Without a key, they hash the session header. Each chat attempt, including a fallback, adds the latest clear marker to the topic only for Codex. Explicit headers still take precedence.
 
-Only streaming Responses requests with an identity can reuse a WebSocket. Each turn sends the full request. A busy connection leaves concurrent calls on HTTP. Each turn resolves the WebSocket URL through Chromium. A change to the account, credential, URL, proxy configuration or selected route prevents reuse. Logout and shutdown close the pool. A refresh finishing during shutdown cannot dispatch a request.
+Only streaming Responses requests with an identity can reuse a WebSocket. Each turn sends the full request. A busy connection leaves concurrent calls on HTTP. Chromium selects the WebSocket route each turn. The global Node proxy respects that choice, including direct connections. One-off health checks use HTTP SSE with the same routing headers so a silent socket cannot consume the probe deadline. A change to the account, credential, URL, proxy configuration or selected route prevents reuse. Logout and shutdown close the pool. A refresh finishing during shutdown cannot dispatch a request.
 
 ## Alternatives considered
 
@@ -20,10 +20,11 @@ Headers alone leave connection reuse to HTTP. Incremental requests would couple 
 
 ## Consequences
 
-Proxy lookup and upgrade share five seconds. Once connected, the first event has fifteen seconds. Earlier transport failures fall back to HTTP SSE. The five-minute cooldown covers the endpoint for lookup failures, the selected route on that endpoint for failed upgrades and only the session for a newly opened socket that drops before its first event. A reused socket can reconnect next turn. After output starts, interruptions reach Pi Durable recovery without HTTP replay. Cancellation discards the connection. A 401 reaches the existing OAuth retry and error frames preserve retry headers. Affinity cannot guarantee a cache hit.
+Proxy lookup and upgrade share five seconds. Once connected, the first event has fifteen seconds. Earlier transport failures fall back to HTTP SSE. The five-minute cooldown covers the endpoint for lookup failures, the selected route on that endpoint for failed upgrades and only the session for a newly opened socket that drops before its first event. A reused socket can reconnect next turn. After output starts, interruptions reach Pi Durable recovery without HTTP replay. Cancellation discards the connection. A 401 reaches the existing OAuth retry and error frames use the first valid retry advice from the nested error, response or outer event, in that order. This priority applies across both `Retry-After` and `Retry-After-Ms`. Affinity cannot guarantee a cache hit.
 
 ## Verification
 
+- Regression — `AiService.test.ts` checks a Codex probe against a server that accepts upgrades but sends data only over HTTP SSE.
 - Regression — `codexWebSocket.test.ts` exercises socket reuse, isolation, usage delivery, PAC changes, stalled upgrades, retry timing, recovery, cancellation and OAuth retry against local servers.
 - Regression — `proxyStream.promptCacheKey.test.ts` and `PersistentChatContextProvider.compaction.test.ts` check thread and clear boundaries while preserving other providers.
 - Regression — `buildAgentParams.test.ts` checks fallback headers and the serialized chat request including top-level instructions.

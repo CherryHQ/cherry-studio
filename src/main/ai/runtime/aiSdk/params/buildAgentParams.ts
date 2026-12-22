@@ -61,6 +61,7 @@ import {
   type ProviderExchangeAttempt,
   resolveHttpTraceAttempt
 } from '../../../observability'
+import { CODEX_SKIP_WEBSOCKET } from '../../../provider/codex'
 import { buildConversationHeaders } from '../../../provider/conversationHeader'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
@@ -920,6 +921,13 @@ function buildAgentOptions(
       customBodyParams,
       chatCompletions
     )
+  }
+  if (request.conversation.singleShot && isCodexProviderId(provider.id) && sdkConfig.providerSettings.fetch) {
+    const fetch = sdkConfig.providerSettings.fetch
+    sdkConfig.providerSettings.fetch = (input, init) => {
+      const probeInit = { ...init, [CODEX_SKIP_WEBSOCKET]: true }
+      return fetch(input, probeInit)
+    }
   }
   const finalProviderOptions =
     chatCompletions && !resolveEndpointDialect(provider, endpointType).streamOptions

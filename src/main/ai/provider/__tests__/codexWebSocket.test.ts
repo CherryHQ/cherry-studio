@@ -1,6 +1,7 @@
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import type { IncomingHttpHeaders } from 'node:http'
+import type { IncomingHttpHeaders, IncomingMessage } from 'node:http'
+import type { Duplex } from 'node:stream'
 
 import { createOpenAI } from '@ai-sdk/openai'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -9,6 +10,8 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 
 import { OAuthRuntimeService } from '@main/services/oauth/runtime/OAuthRuntimeService'
+import { NodeProxyBackend } from '@main/services/proxy/NodeProxyBackend'
+import { normalizeProxyEndpoint } from '@main/services/proxy/proxyRouting'
 
 import { classifyAiSdkFailure, recoverableModelTransportFailure } from '../../runtime/aiSdk/failureFacts'
 import { createRetryableWrap } from '../../runtime/aiSdk/retry/createRetryableWrap'
@@ -311,45 +314,81 @@ it('falls back within the probe budget and skips stalled upgrades across session
   }
 })
 
-it('passes WebSocket rate limit advice to the Responses adapter and retry policy', async () => {
-  reply = (s) =>
-    s.send(
+it('keeps a response-level retry date when the nested advice is malformed', async () => {
+  const date = 'Wed, 21 Oct 2037 07:28:00 GMT'
+  reply = (socket) =>
+    socket.send(
       JSON.stringify({
         type: 'error',
         status: 429,
-        headers: { 'Retry-After': '30', 'bad name': 'skip' },
-        response: { headers: { 'x-ratelimit-limit': [10] } },
-        error: { message: 'slow down', headers: { 'Retry-After-Ms': 1500, 'content-type': 'text/plain' } }
+        headers: { 'retry-after-ms': 10, 'x-ratelimit-limit': 1 },
+        response: { headers: { 'Retry-After': date, 'X-RateLimit-Limit': 2 } },
+        error: { message: 'slow down', headers: { 'retry-after-ms': 'Infinity', 'retry-after': 'invalid' } }
       })
     )
-  const response = await send()
-  expect(response.headers.get('retry-after')).toBe('30')
-  expect(response.headers.get('retry-after-ms')).toBe('1500')
-  expect(response.headers.get('x-ratelimit-limit')).toBe('10')
-  expect(response.headers.get('content-type')).toContain('application/json')
-  const model = createOpenAI({ baseURL: new URL(url).origin, apiKey: 'placeholder', fetch: request }).responses(
-    'gpt-6.3-astra'
-  )
-  const wrap = createRetryableWrap({
-    fallbacks: [],
-    retryPolicy: { enabled: true, maxAttempts: 1, backoffEnabled: false, fallbackModelIds: [] }
-  })!
-  const timers = vi.spyOn(globalThis, 'setTimeout')
-  try {
-    await expect(
-      wrap(model).doStream({
-        headers: { 'session-id': 'topic' },
-        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }]
-      })
-    ).rejects.toMatchObject({
-      lastError: { statusCode: 429, responseHeaders: { 'retry-after-ms': '1500' } }
-    })
-    expect(timers.mock.calls.map((call) => call[1])).toContain(1500)
-    expect(frames).toHaveLength(3)
-  } finally {
-    timers.mockRestore()
-  }
+  const { headers } = await send()
+  expect(headers.get('retry-after')).toBe(date)
+  expect(headers.has('retry-after-ms')).toBe(false)
+  expect(headers.get('x-ratelimit-limit')).toBe('2')
 })
+
+it.each([
+  { outer: { 'retry-after': '1' }, inner: { 'Retry-After': '30' }, seconds: '30', ms: null, delay: 30000 },
+  { outer: { 'retry-after-ms': '1500' }, inner: { 'Retry-After': '30' }, seconds: '30', ms: null, delay: 30000 },
+  {
+    outer: { 'retry-after': '2' },
+    inner: { 'Retry-After': '-1', 'retry-after-ms': ' ' },
+    seconds: '2',
+    ms: null,
+    delay: 2000
+  },
+  { outer: {}, inner: { 'Retry-After': '30', 'Retry-After-Ms': 1500 }, seconds: '30', ms: '1500', delay: 1500 }
+])(
+  'passes the most specific WebSocket rate limit advice to the retry policy ($outer, $inner)',
+  async ({ outer, inner, seconds, ms, delay }) => {
+    reply = (s) =>
+      s.send(
+        JSON.stringify({
+          type: 'error',
+          status: 429,
+          headers: { ...outer, 'bad name': 'skip' },
+          response: { headers: { 'x-ratelimit-limit': [10] } },
+          error: { message: 'slow down', headers: { ...inner, 'content-type': 'text/plain' } }
+        })
+      )
+    const response = await send()
+    expect(response.headers.get('retry-after')).toBe(seconds)
+    expect(response.headers.get('retry-after-ms')).toBe(ms)
+    expect(response.headers.get('x-ratelimit-limit')).toBe('10')
+    expect(response.headers.get('content-type')).toContain('application/json')
+    const model = createOpenAI({ baseURL: new URL(url).origin, apiKey: 'placeholder', fetch: request }).responses(
+      'gpt-6.3-astra'
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: { enabled: true, maxAttempts: 1, backoffEnabled: false, fallbackModelIds: [] }
+    })!
+    const schedule = globalThis.setTimeout
+    const timers = vi
+      .spyOn(globalThis, 'setTimeout')
+      .mockImplementation(((fn, timeout, ...args) =>
+        schedule(fn, timeout === delay ? 0 : timeout, ...args)) as typeof setTimeout)
+    try {
+      await expect(
+        wrap(model).doStream({
+          headers: { 'session-id': 'topic' },
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }]
+        })
+      ).rejects.toMatchObject({
+        lastError: { statusCode: 429, responseHeaders: { 'retry-after': seconds } }
+      })
+      expect(timers.mock.calls.map((call) => call[1])).toContain(delay)
+      expect(frames).toHaveLength(3)
+    } finally {
+      timers.mockRestore()
+    }
+  }
+)
 
 it('gives the first event a full 15 seconds after a slow proxy lookup', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -386,6 +425,49 @@ it('bounds proxy resolution and retries WebSocket after cooldown', async () => {
     vi.useRealTimers()
   }
   await vi.waitFor(() => expect(server.clients.size).toBe(0))
+})
+
+it.each(['DIRECT', 'PROXY'])('honors Chromium %s with a different global Node proxy', async (route) => {
+  const backend = new NodeProxyBackend()
+  const globalHit = vi.fn()
+  const alternateHit = vi.fn()
+  const globalProxy = createServer()
+  const alternate = createServer()
+  for (const [listener, hit] of [
+    [globalProxy, globalHit],
+    [alternate, alternateHit]
+  ] as const) {
+    const deny = (req: IncomingMessage, socket: Duplex) => {
+      hit(req.url)
+      socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n')
+    }
+    listener.on('upgrade', deny).on('connect', deny)
+    listener.listen(0, '127.0.0.1')
+    await once(listener, 'listening')
+  }
+  const address = (listener: typeof globalProxy) => '127.0.0.1:' + (listener.address() as { port: number }).port
+  const proxyUrl = 'http://' + address(globalProxy)
+  try {
+    await backend.configure(
+      proxyUrl,
+      normalizeProxyEndpoint(proxyUrl),
+      ['<-loopback>', 'ws://' + new URL(url).host],
+      () => {}
+    )
+    if (route === 'PROXY')
+      vi.mocked(session.defaultSession.resolveProxy).mockResolvedValue('PROXY ' + address(alternate))
+    const body = await (await send()).text()
+    expect(globalHit).not.toHaveBeenCalled()
+    if (route === 'DIRECT') expect(body).toContain('response.completed')
+    else {
+      expect(alternateHit).toHaveBeenCalledWith(new URL(url).host)
+      expect(body).toBe('http')
+    }
+  } finally {
+    await backend.configure(undefined, null, [], () => {})
+    globalProxy.close()
+    alternate.close()
+  }
 })
 
 it('resolves the WebSocket scheme for PAC', async () => {

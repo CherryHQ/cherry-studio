@@ -54,7 +54,7 @@ import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
 import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
-import { buildCodexRequestHeaders, prepareCodexBody, resolveCodexSessionId } from './codex'
+import { CODEX_SKIP_WEBSOCKET, buildCodexRequestHeaders, prepareCodexBody, resolveCodexSessionId } from './codex'
 import { getCodexClientVersion } from './codexClientVersion'
 import { codexWebSocketPool } from './codexWebSocket'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
@@ -577,6 +577,7 @@ export function buildCodexFetch() {
     const url = new URL(input instanceof Request ? input.url : input)
     const streaming =
       sessionId &&
+      !Reflect.get(init ?? {}, CODEX_SKIP_WEBSOCKET) &&
       init?.method === 'POST' &&
       parsed?.stream === true &&
       url.pathname.endsWith('/responses') &&

@@ -7,6 +7,8 @@
 
 import { createHash } from 'node:crypto'
 
+export const CODEX_SKIP_WEBSOCKET = Symbol('codex.skipWebSocket')
+
 export function resolveCodexSessionId(
   headers: HeadersInit | undefined,
   body?: Record<string, unknown>

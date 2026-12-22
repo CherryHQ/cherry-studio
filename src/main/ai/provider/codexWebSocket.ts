@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import { session } from 'electron'
 import WebSocket from 'ws'
 
+import { SKIP_GLOBAL_NODE_PROXY } from '@main/services/proxy/proxyRouting'
+
 import { HTTP_TRACE_FINAL_BODY_SLOT, type HttpTraceFinalBodySlot, ProviderTransportError } from '../utils/customFetch'
 import { buildCodexWebSocketHeaders } from './codex'
 
@@ -35,14 +37,24 @@ function extractErrorHeaders(
   error: { headers?: unknown }
 ) {
   const headers = new Headers()
-  for (const source of [event.headers, event.response?.headers, error.headers]) {
+  for (const source of [error.headers, event.response?.headers, event.headers]) {
+    // ai-retry prefers milliseconds, so take both forms only from the first source with valid advice.
+    const hasRetryAdvice = headers.has('retry-after') || headers.has('retry-after-ms')
     if (!source || typeof source !== 'object' || Array.isArray(source)) continue
     for (const [name, value] of Object.entries(source)) {
       if (/^(content-type|content-length|transfer-encoding)$/i.test(name)) continue
       const values = Array.isArray(value) ? value : [value]
       if (!values.length || !values.every((v) => ['string', 'number', 'boolean'].includes(typeof v))) continue
+      const text = values.join(', ').trim()
+      if (/^retry-after(-ms)?$/i.test(name)) {
+        if (hasRetryAdvice || !text) continue
+        const delay = Number(text)
+        if (Number.isNaN(delay)) {
+          if (name.toLowerCase() !== 'retry-after' || Number.isNaN(Date.parse(text))) continue
+        } else if (!Number.isFinite(delay) || delay < 0) continue
+      }
       try {
-        if (!headers.has(name)) headers.set(name, values.join(', '))
+        if (!headers.has(name)) headers.set(name, text)
       } catch {
         // A malformed upstream field must not turn an API error into a transport replay.
       }
@@ -278,11 +290,13 @@ function exchange(
         if (slot.cancel !== abort) return
         slot.proxyRoute = route
         slot.created = Date.now()
-        const socket = new WebSocket(target, {
+        const options = {
+          [SKIP_GLOBAL_NODE_PROXY]: true,
           headers: Object.fromEntries(headers),
           agent,
           handshakeTimeout: HANDSHAKE_MS
-        })
+        }
+        const socket = new WebSocket(target, options)
         slot.socket = socket
         watchSocket(key, slot, socket)
         socket.once('unexpected-response', (_req, res) => {
