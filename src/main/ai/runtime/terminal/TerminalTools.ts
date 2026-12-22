@@ -76,6 +76,7 @@ const descriptions: Record<keyof typeof terminalToolSchemas, string> = {
 }
 interface Call {
   thread: string
+  diagnostic?: (message: string) => void
   toolCallId?: string
   toolTaskId?: string
   id: string
@@ -88,6 +89,7 @@ interface PipeOptions {
   env: Record<string, string>
   timeout?: number
   signal?: AbortSignal
+  waitSeconds?: number
   background?: boolean
   onData?: (data: Uint8Array, truncated: boolean, source: 'stdout' | 'stderr' | 'terminal') => void
 }
@@ -182,6 +184,14 @@ export class TerminalTools {
       ? program
       : await findExecutableInEnv(program, { env: options.env, signal: options.signal })
     if (!file) throw new ShellExecutableError(`Shell executable unavailable: ${program}`)
+    const start = Date.now()
+    const deadlineAt = options.timeout === undefined ? undefined : start + options.timeout * 1000
+    const promoteAt =
+      options.waitSeconds !== undefined &&
+      !options.background &&
+      (options.timeout === undefined || options.timeout > options.waitSeconds)
+        ? start + options.waitSeconds * 1000
+        : undefined
     const receipt = await this.service.start({
       lease,
       signal: options.signal,
@@ -199,7 +209,7 @@ export class TerminalTools {
         cwd: options.cwd,
         env: options.env,
         stdin,
-        ...(options.timeout !== undefined && { deadlineAt: Date.now() + options.timeout * 1000 })
+        ...(deadlineAt !== undefined && { deadlineAt })
       }
     })
     if (receipt.kind !== 'resource')
@@ -207,15 +217,28 @@ export class TerminalTools {
     const ref = { host: receipt.resource.host, id: receipt.resource.id }
     let result: Awaited<ReturnType<typeof this.service.wait>>
     try {
-      result = await this.service.wait(ref, { signal: options.signal, foreground: true })
+      result = await this.service.wait(ref, { signal: options.signal, foreground: true, promoteAt, deadlineAt })
     } catch (error) {
       await this.service.stopTurn(lease, call.id)
+      const state = this.service.list(lease.conversationId).find((item) => item.id === ref.id)
+      if (state?.retention.kind === 'turn' && state.cleanup !== 'confirmed')
+        throw new Error(`${error instanceof Error ? error.message : String(error)}. Shell cleanup unconfirmed`, {
+          cause: error
+        })
       throw error
     } finally {
       this.service.detachOutput(ref)
     }
-    if (result.status === 'running')
+    if (result.status === 'running') {
+      call.diagnostic?.(
+        options.background
+          ? 'Started in background'
+          : result.promoted
+            ? 'Foreground wait elapsed. Continuing in background'
+            : 'Moved to background'
+      )
       return { status: 'running' as const, executionId: ref.id, outputCursor: result.cursor }
+    }
     if (result.status === 'cancelled') throw new Error('aborted')
     if (result.status === 'control_transferred')
       throw new Error('Shell control transferred; execution remains available in Terminal')
@@ -433,6 +456,7 @@ export class TerminalTools {
       ...tool,
       execute: (args, api, context) => {
         const call = {
+          diagnostic: (message: string) => api.diagnostic({ severity: 'info', code: 'background_reason', message }),
           thread: String(api.conversationId),
           toolCallId: api.callId,
           toolTaskId: String(api.taskId),
@@ -462,11 +486,15 @@ export class TerminalTools {
     }
   }
 
-  durableBackground(): BackgroundBashExec {
+  takeCompletions(thread: string) {
+    return this.service.takeShellCompletions(this.conversationId, thread)
+  }
+
+  durableBackground(waitSeconds?: number): BackgroundBashExec {
     return (command, options, context) => {
       const call = this.scope.getStore()
       if (!call) throw new Error('Shell call has no native identity')
-      return this.durableExec(command, options, context, call, options.runInBackground)
+      return this.durableExec(command, options, context, call, options.runInBackground, waitSeconds)
     }
   }
 
@@ -475,7 +503,8 @@ export class TerminalTools {
     options: ShellExecOptions | undefined,
     context: Context,
     call: Call,
-    background = false
+    background = false,
+    waitSeconds?: number
   ): Promise<
     Result<ShellExecResult | { status: 'running'; executionId: string; outputCursor: number }, ExecutionError>
   > {
@@ -508,6 +537,7 @@ export class TerminalTools {
           timeout: options?.timeout,
           signal: context.abortSignal,
           background,
+          waitSeconds,
           onData: (data, truncated, source) => {
             if (truncated) throw new Error('Shell output observation was truncated')
             output.push(data, source === 'stderr' ? 'stderr' : 'stdout')

@@ -165,6 +165,7 @@ export const defaultServiceInstances = {
     markUsageUnconfirmed: vi.fn()
   },
   TerminalService: {
+    takeShellCompletions: vi.fn(() => []),
     prepareReopenConversation: vi.fn(async () => {}),
     reopenConversation: vi.fn(async () => {}),
     closeConversation: vi.fn(async () => []),

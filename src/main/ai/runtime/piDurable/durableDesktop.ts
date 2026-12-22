@@ -29,6 +29,7 @@ import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
 import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
+import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
 import { taskRunResultHooks } from './taskRunResultHooks'
 
 export async function prepareDurableDesktop(
@@ -139,11 +140,19 @@ export async function prepareDurableDesktop(
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
     const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+    const managed =
+      !sandbox &&
+      !resolveAgentCapabilities(agent).hostTools?.doctor &&
+      !['shell_task_list', 'shell_task_read', 'shell_task_stop'].some(isDisabled)
     const bash = sandbox
       ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
       : terminalTools.bindDurable(
           withDurableShellTimeout(
-            tools.createBashTool({ commandPrefix, background: terminalTools.durableBackground() })
+            tools.createBashTool({
+              commandPrefix,
+              background: terminalTools.durableBackground(managed ? PI_SHELL_TIMEOUT_SECONDS : undefined)
+            }),
+            managed
           )
         )
     registry.install(
@@ -202,6 +211,31 @@ export async function prepareDurableDesktop(
         }
       })
     )
+    if (managed) {
+      registry.install(
+        native.defineExtension({
+          name: 'cherry.shell-completions',
+          hooks: [
+            native.hook(native.GenerationTask, {
+              beforeRequest(request, api) {
+                const tasks = terminalTools.takeCompletions(String(api.conversationId))
+                if (!tasks.length) return
+                return {
+                  messages: [
+                    ...request.messages,
+                    {
+                      role: 'system' as const,
+                      content: `[Background Bash task updates] ${JSON.stringify(tasks)}`,
+                      timestamp: Date.now()
+                    }
+                  ]
+                }
+              }
+            })
+          ]
+        })
+      )
+    }
     registry.install(native.defineExtension({ name: desktopExtensionName, sections: prompt.sections }))
     registry.install(native.defineExtension({ name: childDesktopExtensionName, sections: prompt.childSections }))
     const taskResultExtensionName = 'cherry.task-result'

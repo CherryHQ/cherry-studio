@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 
+import { withDurableShellTimeout } from '../../piDurable/durableShellTimeout'
 import { TerminalTools } from '../TerminalTools'
 
 describe.skipIf(process.platform === 'win32')('native terminal tool adapters', { tags: ['native/macos'] }, () => {
@@ -33,6 +34,66 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
     await application.get('AgentWorkspaceStorageService')._doStop()
     vi.restoreAllMocks()
     rmSync(root, { recursive: true, force: true })
+  })
+  const managedBash = (wait: number, command: string, args: { timeout?: number; run_in_background?: boolean } = {}) => {
+    const bashTool = tools.bindDurable(
+      withDurableShellTimeout(createBashTool({ background: tools.durableBackground(wait) }), true)
+    )
+    const api = {
+      env: new NodeExecutionEnv({ cwd: root }),
+      conversationId: 'native-root',
+      taskId: 'managed-task',
+      callId: 'managed-call',
+      output: vi.fn(),
+      retainedOutput: () => ({ text: '', truncated: false }),
+      diagnostic: vi.fn()
+    } as unknown as ToolExecutionApi
+    return bashTool.execute({ command, ...args }, api, BACKGROUND_CONTEXT)
+  }
+
+  it('promotes one live command and reports its actual nonzero exit once to its owner', async () => {
+    const result = await managedBash(
+      0.15,
+      'echo start >> markers; printf START; sleep 0.6; echo done >> markers; printf DONE; exit 7'
+    )
+    const state = service.list(tools.conversationId)[0]
+    expect(result.structuredOutput).toMatchObject({ status: 'running', executionId: state.id })
+    expect(state.retention.kind).toBe('session')
+    expect(tools.takeCompletions('native-root')).toEqual([])
+    await vi.waitFor(() => expect(service.list(tools.conversationId)[0].cleanup).toBe('confirmed'), { timeout: 5000 })
+    expect(readFileSync(path.join(root, 'markers'), 'utf8')).toBe('start\ndone\n')
+    expect(service.readText({ host: state.host, id: state.id }, state.outputCursor).output).toContain('DONE')
+    expect(tools.takeCompletions('sibling')).toEqual([])
+    expect(tools.takeCompletions('native-root')).toMatchObject([{ executionId: state.id, process: { exitCode: 7 } }])
+    expect(tools.takeCompletions('native-root')).toEqual([])
+  })
+  it('does not install a deadline for an explicit background start', async () => {
+    const start = vi.spyOn(service, 'start')
+    const result = await managedBash(120, 'sleep 0.4; printf DONE', { run_in_background: true })
+    expect(result.structuredOutput).toMatchObject({ status: 'running' })
+    expect(start.mock.calls[0][0].launch).not.toHaveProperty('deadlineAt')
+    await vi.waitFor(() => expect(service.list(tools.conversationId)[0].cleanup).toBe('confirmed'), { timeout: 5000 })
+    expect(tools.takeCompletions('native-root')).toMatchObject([{ process: { exitCode: 0 } }])
+  })
+  it('preserves an explicit deadline after automatic promotion', async () => {
+    const result = await managedBash(0.1, 'sleep 30', { timeout: 0.6 })
+    expect(result.structuredOutput).toMatchObject({ status: 'running' })
+    await vi.waitFor(() => expect(service.list(tools.conversationId)[0].cleanup).toBe('confirmed'), { timeout: 5000 })
+    expect(tools.takeCompletions('native-root')).toMatchObject([{ stopReason: 'deadline' }])
+  })
+  it('stops at an equal execution deadline without a running receipt', async () => {
+    await expect(managedBash(0.3, 'sleep 30', { timeout: 0.3 })).rejects.toThrow(/timeout|timed out/i)
+    expect(service.list(tools.conversationId)[0].retention.kind).toBe('turn')
+  })
+  it('cleans up turn-owned work when promotion is rejected', async () => {
+    const mutate = service.mutate.bind(service)
+    vi.spyOn(service, 'mutate').mockImplementation((ref, command, key) =>
+      command.kind === 'promote'
+        ? Promise.resolve({ kind: 'rejected', reason: 'capacity_exceeded' })
+        : mutate(ref, command, key)
+    )
+    await expect(managedBash(0.1, 'sleep 30')).rejects.toThrow(/promotion rejected/)
+    await vi.waitFor(() => expect(service.list(tools.conversationId)[0].cleanup).toBe('confirmed'), { timeout: 5000 })
   })
   const bash = (id: string, command: string, signal?: AbortSignal, background = false) => {
     let output = ''
@@ -172,6 +233,9 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
     expect(
       await tools.execute('shell_task_stop', { execution_id, control_revision: task.controlRevision }, call)
     ).toMatchObject({ kind: 'resource' })
+    expect(tools.takeCompletions('durable-root')).toMatchObject([
+      { executionId: execution_id, stopReason: 'task_stop' }
+    ])
   })
 
   it('keeps a yielded persistent program alive and interrupts it without closing its shell', async () => {
