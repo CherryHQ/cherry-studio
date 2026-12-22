@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-dimcode-acp",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "DimAgent ACP integration for Cherry Studio.",
   "license": "MIT",
   "repository": {
