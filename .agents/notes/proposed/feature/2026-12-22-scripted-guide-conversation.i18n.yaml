@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-22-scripted-guide-conversation.md
+2026-12-22-scripted-guide-conversation.md: b4d0e9174c704fe6ed6a7d562fa889a55bb953e7
+2026-12-22-scripted-guide-conversation.zh.md: 46cdaeefd1d9e948c20f5f2dc03e808584e27ff3
