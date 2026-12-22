@@ -25,6 +25,7 @@ const delta = z.object({ type: z.string(), delta: z.string(), contentIndex: z.nu
 
 export function createTurn(feed: ThreadFeed, thread: Thread, inputId: InputId) {
   const tools = new Map<string, { id: string; part: number }>()
+  const streamingParts = new Map<number, number>()
   let messageId: string | undefined
   let last: z.infer<typeof assistant> | undefined
 
@@ -57,8 +58,10 @@ export function createTurn(feed: ThreadFeed, thread: Thread, inputId: InputId) {
     if (record.type === 'message_update') {
       const parsed = delta.safeParse(record.assistantMessageEvent)
       if (!parsed.success) return
-      const { type, delta: text, contentIndex: part } = parsed.data
+      const { type, delta: text, contentIndex } = parsed.data
       if (type !== 'text_delta' && type !== 'thinking_delta') return
+      const part = streamingParts.get(contentIndex) ?? streamingParts.size
+      streamingParts.set(contentIndex, part)
       if (!messageId) {
         messageId = randomUUID()
         feed.publish({
@@ -127,6 +130,7 @@ export function createTurn(feed: ThreadFeed, thread: Thread, inputId: InputId) {
           metadata: { inputId, completeness: last.stopReason === 'stop' ? 'complete' : 'partial' }
         }
       })
+      streamingParts.clear()
       messageId = undefined
     }
 
@@ -134,7 +138,8 @@ export function createTurn(feed: ThreadFeed, thread: Thread, inputId: InputId) {
     if (record.type !== 'agent_settled') return
     if (record.aborted || last?.stopReason === 'aborted') return { outcome: 'aborted' }
     if (last?.stopReason === 'error') return { outcome: 'failed', error: last.errorMessage ?? 'Pi request failed' }
-    return { outcome: last?.stopReason === 'stop' || last?.stopReason === 'length' ? 'completed' : 'unanswered' }
+    if (last?.stopReason === 'length') return { outcome: 'unanswered', error: 'output-truncated' }
+    return { outcome: last?.stopReason === 'stop' ? 'completed' : 'unanswered' }
   }
   return { inputId, accepted: false, project }
 }

@@ -1,5 +1,3 @@
-import { createInterface } from 'node:readline'
-
 import type { RpcCommand } from '@earendil-works/pi-coding-agent'
 
 import type { StdioProcess } from '@cherrystudio/agent-runtime/stdio'
@@ -13,7 +11,7 @@ export function connectRpc(
 ) {
   let sequence = 0
   const pending = new Map<string, { command: string; resolve(value: unknown): void; reject(error: Error): void }>()
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
+  const { stdout } = child
   let failure: Error | undefined
   const fail = (error: Error) => {
     if (failure) return
@@ -21,15 +19,27 @@ export function connectRpc(
     for (const request of pending.values()) request.reject(error)
     pending.clear()
     disconnected()
-    lines.close()
+    stdout.off('data', read)
   }
   child.stderr.resume()
   child.stdin.on('error', fail)
   child.stderr.on('error', fail)
-  lines.on('error', fail)
-  lines.on('close', () => fail(new Error('Pi RPC output closed')))
+  // Pi frames JSONL on LF only. Node readline also splits valid U+2028 and U+2029 payloads.
+  let partial = ''
+  function read(chunk: string) {
+    const records = chunk.split('\n')
+    records[0] = partial + records[0]
+    partial = records.pop() ?? ''
+    for (const line of records) consume(line)
+  }
+  stdout.setEncoding('utf8')
+  stdout.on('data', read)
+  stdout.on('error', fail)
+  const ended = () => fail(new Error('Pi RPC output closed'))
+  stdout.once('end', ended)
+  stdout.once('close', ended)
   void child.closed.then((exit) => fail(exit.kind === 'spawn-failed' ? exit.error : new Error('Pi process exited')))
-  lines.on('line', (line) => {
+  function consume(line: string) {
     if (failure || !line.trim()) return
     try {
       const record = JSON.parse(line)
@@ -43,12 +53,12 @@ export function connectRpc(
     } catch {
       fail(new Error('Invalid Pi RPC record'))
     }
-  })
+  }
   return (command: RpcCommand) =>
     new Promise<unknown>((resolve, reject) => {
       if (failure) return reject(failure)
       const id = String(++sequence)
-      const timeout = ['bash', 'compact', 'export_html'].includes(command.type)
+      const timeout = ['prompt', 'bash', 'compact', 'export_html'].includes(command.type)
         ? undefined
         : setTimeout(() => fail(new Error('Pi RPC timed out: ' + command.type)), 30000)
       pending.set(id, {

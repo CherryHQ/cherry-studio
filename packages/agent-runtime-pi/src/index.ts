@@ -133,7 +133,12 @@ export interface PiThreadHandle extends ThreadHandle {
 export async function startPiSession(options: PiSessionOptions): Promise<PiThreadHandle> {
   const { backendId, report } = options
   const feed = new ThreadFeed({ type: 'snapshot', messages: [], inputs: [], activity: { state: 'idle' } }, report)
+  let released = false
   let active: ReturnType<typeof createTurn> | undefined
+  function clearTurn() {
+    active = undefined
+    if (released) void close().catch(report)
+  }
   function finish(outcome: InputState['outcome'], error?: string) {
     if (!active) return
     feed.publish({
@@ -146,7 +151,7 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
       }
     })
     feed.publish({ type: 'activity.changed', activity: { state: 'idle' } })
-    active = undefined
+    clearTurn()
   }
 
   const { initial, api, close, unavailable } = await openPi(
@@ -167,12 +172,12 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
   return {
     thread,
     async observe(sink) {
-      if (unavailable()) return failure('observe', 'Pi session closed')
+      if (released || unavailable()) return failure('observe', 'Pi session closed')
       return { status: 'confirmed', value: feed.observe(sink) }
     },
     input: {
       async submit({ inputId, text, images }) {
-        if (active || unavailable())
+        if (released || active || unavailable())
           return { inputId, ...failure('prompt', new PiRejection('Pi session busy or closed')) }
         const turn = createTurn(feed, thread, inputId)
         active = turn
@@ -183,17 +188,24 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
           if (active === turn) {
             turn.accepted = !handled
             feed.publish({ type: 'input.changed', input: { inputId, facts } })
-            if (handled) active = undefined
-            else feed.publish({ type: 'activity.changed', activity: { state: 'active' } })
+            if (handled) {
+              // Extension commands can replace the session even on a single-thread connection.
+              if ((await api.get_state()).sessionId !== thread.id) {
+                released = true
+                feed.close('source-lost')
+              }
+              clearTurn()
+            } else feed.publish({ type: 'activity.changed', activity: { state: 'active' } })
           }
           return { status: 'acknowledged', inputId, facts }
         } catch (error) {
-          if (active === turn) active = undefined
+          if (active === turn) clearTurn()
           return { inputId, ...failure('prompt', error) }
         }
       }
     },
     async interrupt() {
+      if (released || unavailable()) return failure('interrupt', 'Pi session closed')
       try {
         await api.abort()
         return { status: 'confirmed', value: undefined }
@@ -202,6 +214,7 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
       }
     },
     async contextUsage() {
+      if (released || unavailable()) return failure('contextUsage', 'Pi session closed')
       try {
         const { model } = state.parse(await api.get_state())
         const { contextUsage } = stats.parse(await api.get_session_stats())
@@ -224,6 +237,7 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
       }
     },
     async compact(instructions) {
+      if (released || unavailable()) return failure('compact', 'Pi session closed')
       try {
         const { summary } = await api.compact(instructions)
         return { status: 'confirmed', value: { compacted: true, summary } }
@@ -231,6 +245,9 @@ export async function startPiSession(options: PiSessionOptions): Promise<PiThrea
         return failure('compact', error)
       }
     },
-    release: close
+    async release() {
+      released = true
+      if (!active) await close()
+    }
   }
 }

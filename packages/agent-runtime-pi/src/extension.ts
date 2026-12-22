@@ -25,9 +25,17 @@ export default function registerHttpTools(api: unknown) {
   const config = owner[configKey]
   if (!config) return
   const { servers, nonce } = config
-  const clients = new Set<Client>()
+  const clients = new Map<Client, StreamableHTTPClientTransport>()
   const close = async () => {
-    await Promise.allSettled([...clients].map((client) => client.close()))
+    await Promise.allSettled(
+      [...clients].map(async ([client, transport]) => {
+        try {
+          await transport.terminateSession()
+        } finally {
+          await client.close()
+        }
+      })
+    )
     clients.clear()
   }
   pi.on('session_shutdown', close)
@@ -36,12 +44,11 @@ export default function registerHttpTools(api: unknown) {
     try {
       for (const server of servers) {
         const client = new Client({ name: 'cherry-pi', version: '1' })
-        clients.add(client)
-        await client.connect(
-          new StreamableHTTPClientTransport(new URL(server.url), {
-            requestInit: { headers: server.headers, redirect: 'error' }
-          })
-        )
+        const transport = new StreamableHTTPClientTransport(new URL(server.url), {
+          requestInit: { headers: server.headers, redirect: 'error' }
+        })
+        clients.set(client, transport)
+        await client.connect(transport)
         let cursor: string | undefined
         do {
           const page = await client.listTools({ cursor })

@@ -26,6 +26,8 @@ it('exercises every native Pi command and keeps HTTP knowledge tools across sess
   let imageSeen = false
   let toolAvailable = false
   const calls: string[] = []
+  const sessions = new Set<string>()
+  let nextSession = 0
   let mode: 'tools' | 'hold' | 'fail' | 'retry' = 'tools'
   const held = Promise.withResolvers<void>()
   const server = createServer(async (req, res) => {
@@ -36,11 +38,21 @@ it('exercises every native Pi command and keeps HTTP knowledge tools across sess
         res.writeHead(403).end()
         return
       }
+      if (req.method === 'DELETE') {
+        sessions.delete(String(req.headers['mcp-session-id']))
+        res.writeHead(204).end()
+        return
+      }
       if (req.method !== 'POST') {
         res.writeHead(405).end()
         return
       }
       const { id, method, params } = JSON.parse(body)
+      if (method === 'initialize') {
+        const sessionId = String(++nextSession)
+        sessions.add(sessionId)
+        res.setHeader('mcp-session-id', sessionId)
+      }
       calls.push(method)
       if (id === undefined) {
         res.writeHead(202).end()
@@ -313,6 +325,7 @@ it('exercises every native Pi command and keeps HTTP knowledge tools across sess
     } finally {
       await native.close()
     }
+    expect(sessions.size).toBe(0)
     await expect(start('wrong')).rejects.toThrow('Pi HTTP MCP extension failed to initialize')
   } finally {
     server.close()

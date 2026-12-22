@@ -28,7 +28,13 @@ turns from this connection. Use `onEvent` for additional native events.
 The adapter adds `--mode rpc`. One prompt can be active at a time. Acknowledgement
 means Pi accepted the prompt. A locally handled command has no model turn.
 For a started turn, wait for the terminal `input.changed` event. Disconnects
-leave outstanding input unanswered. Interactive extension dialogs are cancelled.
+leave outstanding input unanswered. Output-limit truncation also reports
+`unanswered`. Interactive extension dialogs are cancelled.
+
+Releasing the handle prevents new input. A dispatched turn continues until
+settlement, then the adapter closes the process. Call `interrupt` before release
+to request cancellation. A handled command that replaces the native session
+retires the original handle.
 
 ## HTTP MCP
 

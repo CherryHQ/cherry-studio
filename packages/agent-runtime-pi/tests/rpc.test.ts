@@ -15,8 +15,11 @@ async function fixture() {
     stdout.end()
     closed.resolve({ kind: 'exited', code: 0, signal: null })
   })
+  let sessionId = 'session'
   stdin.on('data', (chunk) => {
     const { type, id, message } = JSON.parse(String(chunk))
+    if (message === '/switch') sessionId = 'new'
+    if (message === 'compacting') return
     if (message === 'disconnect') {
       stdout.end()
       return
@@ -26,7 +29,7 @@ async function fixture() {
       type: 'response',
       command: type,
       success: message !== 'reject',
-      data: type === 'get_state' ? { sessionId: 'session' } : { disposition: 'started' }
+      data: type === 'get_state' ? { sessionId } : { disposition: message === '/switch' ? 'handled' : 'started' }
     })
   })
   const events: ObservationPayload[] = []
@@ -54,6 +57,7 @@ async function fixture() {
 }
 
 it.each([
+  ['length', false, 'unanswered'],
   ['error', false, 'failed'],
   ['aborted', false, 'aborted'],
   ['stop', true, 'aborted'],
@@ -98,4 +102,48 @@ it('marks a previously accepted turn unanswered on transport loss', async () => 
   await vi.waitFor(() =>
     expect(f.events.some((e) => e.type === 'input.changed' && e.input.outcome === 'unanswered')).toBe(true)
   )
+})
+
+it('keeps running after release until the dispatched turn settles', async () => {
+  const f = await fixture()
+  await f.submit()
+  const released = f.handle.release()
+  expect(f.closeAndJoin).not.toHaveBeenCalled()
+  expect((await f.submit('next')).status).toBe('rejected')
+  f.end('stop')
+  f.send({ type: 'agent_settled', aborted: false })
+  await released
+  await vi.waitFor(() => expect(f.closeAndJoin).toHaveBeenCalledOnce())
+})
+
+it('retires a thread if a handled extension command replaces its session', async () => {
+  const f = await fixture()
+  await f.submit('/switch')
+  expect((await f.submit('next')).status).toBe('rejected')
+  await f.closeAndJoin()
+})
+
+it('preserves Unicode separators and streams text after a non-text block', async () => {
+  const f = await fixture()
+  await f.submit()
+  const text = 'before\u2028middle\u2029after'
+  f.send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 1, delta: text } })
+  await f.outcome()
+  expect(f.events).toContainEqual(expect.objectContaining({ type: 'message.text-append', text }))
+  await f.closeAndJoin()
+})
+
+it('allows prompt preflight to outlast the control timeout', async () => {
+  const f = await fixture()
+  vi.useFakeTimers()
+  try {
+    const pending = f.submit('compacting')
+    await vi.advanceTimersByTimeAsync(31000)
+    expect(f.closeAndJoin).not.toHaveBeenCalled()
+    f.send({ type: 'response', id: '2', command: 'prompt', success: true, data: { disposition: 'started' } })
+    expect((await pending).status).toBe('acknowledged')
+  } finally {
+    vi.useRealTimers()
+    await f.closeAndJoin()
+  }
 })
