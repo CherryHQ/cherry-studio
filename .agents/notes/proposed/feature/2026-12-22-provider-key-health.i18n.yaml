@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-22-provider-key-health.md
+2026-12-22-provider-key-health.md: 8b5efc8c1177be173468770571e7602d88765d63
+2026-12-22-provider-key-health.zh.md: 2f7a2207d422e69244e9bef1402a978813fd30ce
