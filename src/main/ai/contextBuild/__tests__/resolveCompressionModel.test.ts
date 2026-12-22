@@ -1,7 +1,7 @@
 import { generateText } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../__tests__/fixtures'
 import { resolveCompressionModel } from '../resolveCompressionModel'
@@ -78,7 +78,22 @@ describe('resolveCompressionModel', () => {
     expect((await resolveCompressionModel('opencode::small', CONVERSATION))?.contextWindow).toBe(8_000)
   })
 
-  it.each([MODEL_CAPABILITY.EMBEDDING, MODEL_CAPABILITY.RERANK])(
+  it('accepts a multimodal chat compressor that can also generate audio', async () => {
+    providerLookup.mockReturnValue(makeProvider({ id: 'qwencloud' }))
+    modelLookup.mockReturnValue(
+      makeModel({
+        id: 'qwencloud::qwen3-omni-flash',
+        providerId: 'qwencloud',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+        capabilities: [MODEL_CAPABILITY.AUDIO_GENERATION],
+        inputModalities: [MODALITY.TEXT, MODALITY.AUDIO],
+        outputModalities: [MODALITY.TEXT, MODALITY.AUDIO]
+      })
+    )
+    expect(await resolveCompressionModel('qwencloud::qwen3-omni-flash', CONVERSATION)).not.toBeNull()
+  })
+
+  it.each([MODEL_CAPABILITY.EMBEDDING, MODEL_CAPABILITY.RERANK, MODEL_CAPABILITY.AUDIO_GENERATION])(
     'rejects a saved %s model even when its provider can construct a language model',
     async (capability) => {
       modelLookup.mockReturnValue(makeModel({ capabilities: [capability] }))
