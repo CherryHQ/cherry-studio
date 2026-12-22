@@ -1,6 +1,6 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { History, Plus } from 'lucide-react'
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, type ReactNode, Suspense, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -10,6 +10,8 @@ import { ConversationNavigationPane } from '@renderer/components/chat/shell/Conv
 import ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell/ConversationSidebarToggleButton'
 import { useMarkConversationRead } from '@renderer/components/ConversationNotificationRuntime'
+import { ActivityLifecycleContext } from '@renderer/components/layout/KeepAliveActivity'
+import { dataApiService } from '@renderer/data/DataApiService'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useTaskRunAttention, useTaskRuns } from '@renderer/hooks/agent/useTaskRuns'
@@ -20,6 +22,7 @@ import { useConversationShellPaneState } from '@renderer/hooks/useConversationSh
 import type { AppRouter } from '@renderer/types/router'
 import { isEmoji } from '@renderer/utils/naming'
 import { cn } from '@renderer/utils/style'
+import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { AgentTaskRunListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
@@ -115,6 +118,74 @@ export default function ScheduledTasksPage() {
     title: string
     messageId?: string
   } | null>(null)
+  const activity = use(ActivityLifecycleContext)
+  const bindingWatcher = useRef<{
+    target: NonNullable<typeof openedConversation>
+    dispose: () => void
+    cancelSuspended?: () => void
+  } | null>(null)
+
+  useEffect(() => {
+    const target = openedConversation
+    if (target?.source !== 'bound') {
+      bindingWatcher.current?.dispose()
+      return
+    }
+
+    if (bindingWatcher.current?.target === target) {
+      bindingWatcher.current.cancelSuspended?.()
+      bindingWatcher.current.cancelSuspended = undefined
+    } else {
+      bindingWatcher.current?.dispose()
+      const dispose = () => {
+        if (bindingWatcher.current?.dispose !== dispose) return
+        bindingWatcher.current.cancelSuspended?.()
+        bindingWatcher.current = null
+        unsubscribe()
+      }
+      const invalidate = () => {
+        if (bindingWatcher.current?.dispose !== dispose) return
+        dispose()
+        setConversation((current) => (current === target ? null : current))
+      }
+      const unsubscribe = dataApiService.onDataChanged(['/agent-sessions', '/agent-tasks/:taskId'], (effects) => {
+        const taskChanged = effects.some(
+          (effect) =>
+            effect.endpoint === '/agent-tasks/:taskId' &&
+            (!effect.entityIds || effect.entityIds.includes(target.taskId))
+        )
+        if (!taskChanged) return
+
+        // AgentTaskService.notifyReadModelChange includes the session projection for link changes.
+        // A refetch alone can miss an unbind followed by a rebind to the same session.
+        const sessionLinksChanged = effects.some(
+          (effect) => effect.endpoint === '/agent-sessions' && effect.kind === 'projection' && !effect.entityIds
+        )
+        if (sessionLinksChanged) {
+          invalidate()
+        } else if (activity?.isHidden()) {
+          // Session removal can publish the task separately while useTask is suspended.
+          void dataApiService.get(`/agent-tasks/${target.taskId}`).then(
+            (latest) => {
+              if (!latest.reuseSession || latest.reuseSessionId !== target.sessionId) invalidate()
+            },
+            (error) => {
+              if (isDataApiNotFoundError(error)) invalidate()
+            }
+          )
+        }
+      })
+      bindingWatcher.current = { target, dispose }
+    }
+
+    const watcher = bindingWatcher.current
+    return () => {
+      if (bindingWatcher.current !== watcher) return
+      if (activity?.isHidden()) watcher.cancelSuspended = activity.onSuspendedCleanup(watcher.dispose)
+      else watcher.dispose()
+    }
+  }, [activity, openedConversation])
+
   const conversationTask = openedConversation ? tasksById.get(openedConversation.taskId) : undefined
   const bindingChanged =
     openedConversation?.source === 'bound' &&

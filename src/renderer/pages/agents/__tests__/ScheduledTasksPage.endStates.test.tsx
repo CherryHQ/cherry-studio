@@ -1,6 +1,6 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import type { ComponentProps } from 'react'
@@ -8,10 +8,12 @@ import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 
 import type ConversationShell from '@renderer/components/chat/shell/ConversationShell'
+import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 
 import ScheduledTasksPage from '../ScheduledTasksPage'
@@ -19,7 +21,12 @@ import ScheduledTasksPage from '../ScheduledTasksPage'
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
 vi.mock('../AgentConversation', () => ({
-  default: ({ sessionId }: { sessionId: string }) => <article>{sessionId}</article>
+  default: ({ sessionId }: { sessionId: string }) => (
+    <article>
+      {sessionId}
+      <input aria-label="Draft" />
+    </article>
+  )
 }))
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
   default: ({ pane, topBar, center }: ComponentProps<typeof ConversationShell>) => (
@@ -87,6 +94,7 @@ function run(id: string, values: Partial<AgentTaskRunListItem>): AgentTaskRunLis
 
 async function openPage({
   boundTask,
+  report,
   withHistory = true,
   tasksPerStatus = 2,
   taskReadFails = false,
@@ -94,6 +102,7 @@ async function openPage({
   unread = [],
   recentOutcomes
 }: {
+  report?: AgentTaskRunListItem
   boundTask?: ScheduledTaskDetail
   withHistory?: boolean
   tasksPerStatus?: number
@@ -110,7 +119,7 @@ async function openPage({
   if (boundTask) tasks[0] = boundTask
   // Runs whose conversations are gone keep only their stored text.
   const runs = [
-    run('recent', { result: 'recent stored result' }),
+    report ?? run('recent', { result: 'recent stored result' }),
     run('older', {
       startedAt: '2026-01-01T00:00:00Z',
       status: 'failed',
@@ -164,14 +173,17 @@ async function openPage({
   })
   await router.load()
   const { Wrapper } = createSWRTestWrapper()
-  render(
+  const page = (mode: 'visible' | 'hidden') => (
     <I18nextProvider i18n={i18n}>
       <Wrapper>
-        <RouterProvider router={router} />
+        <KeepAliveActivity mode={mode}>
+          <RouterProvider router={router} />
+        </KeepAliveActivity>
       </Wrapper>
     </I18nextProvider>
   )
-  return { router, tasks }
+  const { rerender, unmount } = render(page('visible'))
+  return { router, tasks, hide: () => rerender(page('hidden')), show: () => rerender(page('visible')), unmount }
 }
 
 it('combines paused and missed tasks into one paginated group while keeping other pages independent', async () => {
@@ -302,4 +314,146 @@ it('keeps the open session title in sync across name-only edits and reopening', 
   await user.click(screen.getByRole('button', { name: 'Back' }))
   await user.click(await screen.findByRole('button', { name: 'Open session' }))
   expect(await screen.findByRole('heading', { level: 1, name: 'Report B' })).toBeVisible()
+})
+
+const boundTask = { ...task('active'), reuseSession: true, reuseSessionId: 'bound-session' }
+
+function publishTaskChange(sessionLinksChanged: boolean, taskId = boundTask.id) {
+  MockDataApiUtils.emitDataChange([
+    ...(sessionLinksChanged ? [{ endpoint: '/agent-sessions', kind: 'projection' } as const] : []),
+    { endpoint: '/agent-tasks', kind: 'projection', entityIds: [taskId] },
+    { endpoint: '/agent-tasks/:taskId', entityIds: [taskId] }
+  ])
+}
+
+async function openBoundTab() {
+  const user = userEvent.setup()
+  const tab = await openPage({ boundTask, withHistory: false })
+  await user.click(await screen.findByRole('button', { name: /active task 0 Owner/ }))
+  await user.click(await screen.findByRole('button', { name: 'Open session' }))
+  await user.type(await screen.findByRole('textbox', { name: 'Draft' }), 'unsent')
+  expect(screen.getByRole('button', { name: 'Back' })).toBeVisible()
+  return tab
+}
+
+function expectDetails() {
+  expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument()
+  expect(screen.queryByText(en['agent.tasks.runMode.conversation.label'])).not.toBeInTheDocument()
+  expect(screen.queryByDisplayValue('unsent')).not.toBeInTheDocument()
+  expect(screen.queryByText(boundTask.reuseSessionId)).not.toBeInTheDocument()
+  expect(screen.getByText('No runs yet')).toBeVisible()
+}
+
+it.each([null, 'bound-session', 'other-session'])(
+  'exits after a hidden unbind followed by binding %s',
+  async (sessionId) => {
+    const tab = await openBoundTab()
+    tab.hide()
+    tab.show()
+    expect(await screen.findByDisplayValue('unsent')).toBeVisible()
+    tab.hide()
+    await act(async () => {
+      tab.tasks[0] = { ...boundTask, reuseSession: false, reuseSessionId: null }
+      publishTaskChange(true)
+      if (sessionId) {
+        tab.tasks[0] = { ...boundTask, reuseSessionId: sessionId }
+        publishTaskChange(true)
+      }
+    })
+    tab.show()
+    expectDetails()
+    if (sessionId) {
+      expect(await screen.findByRole('button', { name: 'Open session' })).toBeVisible()
+    } else {
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Open session' })).not.toBeInTheDocument())
+    }
+    tab.hide()
+    tab.show()
+    expectDetails()
+  }
+)
+
+it.each(['lost session', 'restored session', 'missing task'])(
+  'exits on a task-only notification while hidden (%s)',
+  async (change) => {
+    const tab = await openBoundTab()
+    tab.hide()
+    if (change === 'missing task') {
+      vi.mocked(dataApiService.get).mockRejectedValueOnce(DataApiErrorFactory.notFound('Task', boundTask.id))
+    } else {
+      tab.tasks[0] = { ...boundTask, reuseSessionId: null }
+    }
+    await act(async () => {
+      publishTaskChange(false)
+    })
+    if (change === 'restored session') {
+      tab.tasks[0] = boundTask
+      await act(async () => {
+        publishTaskChange(false)
+      })
+    }
+    tab.show()
+    expectDetails()
+  }
+)
+
+it('preserves the draft across a hidden rename and another task binding change', async () => {
+  const tab = await openBoundTab()
+  tab.hide()
+  vi.mocked(dataApiService.get).mockRejectedValueOnce(new Error('transport timeout'))
+  await act(async () => {
+    publishTaskChange(false)
+  })
+  await act(async () => {
+    tab.tasks[0] = { ...boundTask, name: 'Renamed' }
+    publishTaskChange(false)
+    publishTaskChange(true, 'paused-0')
+  })
+  tab.show()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Renamed' })).toBeVisible()
+  expect(screen.getByDisplayValue('unsent')).toBeVisible()
+})
+
+it('keeps a recent report open across hidden binding changes', async () => {
+  const user = userEvent.setup()
+  const tab = await openPage({
+    boundTask,
+    report: run('report', {
+      scheduleId: boundTask.id,
+      taskName: boundTask.name,
+      agentId: boundTask.agentId,
+      report: 'relayed',
+      reportSessionId: 'report-session',
+      reportMessageId: 'message'
+    })
+  })
+  await user.click(await screen.findByRole('button', { name: /View in session$/ }))
+  expect(await screen.findByText('report-session')).toBeVisible()
+  tab.hide()
+  await act(async () => {
+    tab.tasks[0] = { ...boundTask, reuseSession: false, reuseSessionId: null }
+    publishTaskChange(true)
+    tab.tasks[0] = boundTask
+    publishTaskChange(true)
+  })
+  tab.show()
+  expect(screen.getByText('report-session')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Back' })).toBeVisible()
+})
+
+it('stops checking task changes when a hidden tab closes', async () => {
+  const tab = await openBoundTab()
+  tab.hide()
+  const get = vi.mocked(dataApiService.get)
+  get.mockClear()
+  await act(async () => {
+    publishTaskChange(false)
+  })
+  expect(get).toHaveBeenCalledWith('/agent-tasks/active-0')
+  tab.unmount()
+  get.mockClear()
+  await act(async () => {
+    publishTaskChange(false)
+  })
+  expect(get).not.toHaveBeenCalled()
 })
