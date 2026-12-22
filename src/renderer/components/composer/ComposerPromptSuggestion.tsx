@@ -1,6 +1,7 @@
+import { LightbulbOff } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Kbd, Switch, Tooltip } from '@cherrystudio/ui'
+import { Button, Kbd, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 
 export function ComposerPromptSuggestion({
@@ -32,13 +33,17 @@ export function ComposerPromptSuggestion({
         <Kbd className="bg-muted py-0 text-muted-foreground">Tab</Kbd>
       </Button>
       <Tooltip content={label} asChild>
-        <Switch
-          size="xs"
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
           aria-label={label}
-          checked={enabled}
-          onCheckedChange={(checked) => void setEnabled(checked)}
-          className="opacity-0 group-hover/composer-editor:pointer-events-auto group-hover/composer-editor:opacity-100 focus-visible:opacity-100"
-        />
+          aria-pressed={enabled}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => void setEnabled(!enabled)}
+          className="opacity-0 group-hover/composer-editor:pointer-events-auto group-hover/composer-editor:opacity-100 focus-visible:opacity-100">
+          <LightbulbOff />
+        </Button>
       </Tooltip>
     </div>
   )

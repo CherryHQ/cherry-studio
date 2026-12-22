@@ -74,7 +74,7 @@ export function DecisionDock({
           {children}
         </div>
       </div>
-      <ComposerSurfaceFrame className="shrink-0 pt-2">
+      <ComposerSurfaceFrame className="shrink-0 bg-composer-surface pt-2">
         {input && <ComposerTextInput fontSize={14} className="max-h-32 overflow-y-auto" {...input} />}
         <div
           data-ui="part:composer-actions"

@@ -490,7 +490,7 @@ function GenericToolBlockView({
       return (
         <div className="space-y-1">
           <LazyTerminalOutput content={block.output ?? block.terminalId} maxHeight="16rem" />
-          <TerminalMetadataBadges exitCode={block.exitCode} signal={block.signal} truncated={block.truncated} />
+          <TerminalMetadataBadges signal={block.signal} truncated={block.truncated} />
         </div>
       )
     case 'subagent_link':
