@@ -844,6 +844,13 @@ export const REGRESSION_CASES = [
     tasks: ['chat-core', 'daily-20261215'],
     phase: 'chatCore',
     capabilities: []
+  },
+  {
+    id: 'MP-92',
+    title: 'Painting errors for an invalid token and an exhausted balance, then recovery',
+    tasks: ['paintings', 'daily-1216', 'daily-20261216'],
+    phase: 'images',
+    capabilities: []
   }
 ] as const
 
