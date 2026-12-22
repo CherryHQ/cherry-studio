@@ -15,7 +15,7 @@ export function openClawEnvironment(stateDirectory: string, configFile: string) 
 export async function attachOpenClawGateway(
   overrides: Record<string, string>,
   launch: { args: string[]; env: Record<string, string> },
-  acquire: () => Promise<{ url: string; token?: string; dispose(): Promise<void> }>
+  acquire: () => Promise<{ url?: string; token?: string; dispose(): Promise<void> }>
 ) {
   if (
     overrides.OPENCLAW_STATE_DIR ||
@@ -25,7 +25,7 @@ export async function attachOpenClawGateway(
   )
     return
   const lease = await acquire()
-  launch.env.OPENCLAW_GATEWAY_URL = lease.url
+  if (lease.url) launch.env.OPENCLAW_GATEWAY_URL = lease.url
   if (lease.token) launch.env.OPENCLAW_GATEWAY_TOKEN = lease.token
   return lease
 }

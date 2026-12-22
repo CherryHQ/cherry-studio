@@ -10,6 +10,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { attachOpenClawGateway } from '@cherrystudio/agent-runtime-openclaw-acp'
 import { ENDPOINT_TYPE, type Model as DataModel, MODEL_CAPABILITY, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider as DataProvider } from '@shared/data/types/provider'
 
@@ -3635,13 +3636,25 @@ describe('OpenClawService gateway status state machine', () => {
       { label: 'explicit password mode', auth: { mode: 'password', password: 'explicit-password' } },
       { label: 'explicit none mode', auth: { mode: 'none' } },
       {
-        label: 'implicit SecretRef password',
+        label: 'implicit env SecretRef password',
         auth: { password: { source: 'env', provider: 'default', id: 'OPENCLAW_GATEWAY_PASSWORD' } }
       },
       {
-        label: 'SecretRef token',
+        label: 'implicit store SecretRef password',
+        auth: { password: { source: 'store', provider: 'default', id: 'GATEWAY_PASSWORD' } }
+      },
+      {
+        label: 'env SecretRef token',
         auth: { token: { source: 'env', provider: 'default', id: 'OPENCLAW_GATEWAY_TOKEN' } }
-      }
+      },
+      {
+        label: 'store SecretRef token',
+        auth: { token: { source: 'store', provider: 'default', id: 'GATEWAY_TOKEN' } }
+      },
+      { label: 'braced env-template token', auth: { token: '${OPENCLAW_GATEWAY_TOKEN}' } },
+      { label: 'custom braced env-template token', auth: { token: '${MY_TOKEN}' } },
+      { label: 'shorthand env-template token', auth: { token: '$MY_TOKEN' } },
+      { label: 'default-value env-template token', auth: { token: '${MY_TOKEN:-fallback}' } }
     ])('preserves $label gateway auth without injecting a plaintext token', async ({ auth }) => {
       const configPath = path.join(configDir, 'openclaw.json')
       fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth } }), 'utf-8')
@@ -3655,6 +3668,67 @@ describe('OpenClawService gateway status state machine', () => {
       expect((service as any).gatewayAuthToken).toBe('')
       expect(service.getDashboardUrl()).toBe(`http://127.0.0.1:${(service as any).gatewayPort}`)
     })
+
+    it.each([
+      {
+        label: 'implicit password-only auth',
+        auth: { password: 'gateway-password' },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'store SecretRef password',
+        auth: { password: { source: 'store', provider: 'default', id: 'GATEWAY_PASSWORD' } },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'file SecretRef token',
+        auth: { token: { source: 'file', provider: 'default', id: '/gateway/token' } },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'env-template token',
+        auth: { token: '${OPENCLAW_GATEWAY_TOKEN}' },
+        expectedUrl: undefined,
+        expectedToken: undefined
+      },
+      {
+        label: 'literal token auth',
+        auth: { token: 'persisted-gateway-token' },
+        expectedUrl: 'ws://127.0.0.1:18790/ws',
+        expectedToken: 'persisted-gateway-token'
+      },
+      {
+        label: 'explicit none mode',
+        auth: { mode: 'none' },
+        expectedUrl: 'ws://127.0.0.1:18790/ws',
+        expectedToken: undefined
+      }
+    ])(
+      'configures ACP bridge launch env from acquired lease for $label',
+      async ({ auth, expectedUrl, expectedToken }) => {
+        const configPath = path.join(configDir, 'openclaw.json')
+        fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth } }), 'utf-8')
+        await expect(service.syncProviderConfig(legacyProvider, legacyModel)).resolves.toEqual({ success: true })
+
+        vi.spyOn(service, 'startGateway').mockResolvedValueOnce({ success: true })
+        vi.spyOn(service, 'stopGateway').mockResolvedValueOnce({ success: true })
+        const launch = {
+          args: [] as string[],
+          env: { OPENCLAW_STATE_DIR: configDir, OPENCLAW_CONFIG_PATH: configPath } as Record<string, string>
+        }
+
+        const lease = await attachOpenClawGateway({}, launch, () =>
+          service.acquireGateway(new AbortController().signal)
+        )
+        expect(lease).toBeDefined()
+        expect(launch.env.OPENCLAW_GATEWAY_URL).toBe(expectedUrl)
+        expect(launch.env.OPENCLAW_GATEWAY_TOKEN).toBe(expectedToken)
+        await lease!.dispose()
+      }
+    )
 
     it('redacts and limits external validation issues returned in the operation result', async () => {
       const firstSecret = 'sk-first-sensitive'
