@@ -18,6 +18,8 @@
 import { type Tool, tool } from 'ai'
 import * as z from 'zod'
 
+import { markTrustedLocalToolTerminalFailure } from '@main/ai/runtime/aiSdk'
+
 import type { ToolRegistry } from '../registry'
 import { runExec } from './exec/runtime'
 
@@ -37,12 +39,26 @@ export function createToolExecTool(registry: ToolRegistry): Tool {
     }),
     execute: async ({ code }, options) => {
       const result = await runExec(code, { registry, parentOptions: options })
-      return {
+      const output = {
         result: result.result,
         ...(result.logs && result.logs.length > 0 ? { logs: result.logs } : {}),
         ...(result.error ? { error: result.error } : {}),
-        ...(result.isError ? { isError: true } : {})
+        ...(result.isError ? { isError: true } : {}),
+        // A nested trusted terminal failure (host-captured before worker
+        // transfer stripped its brand) must still stop the loop. Re-brand
+        // the outer output in the terminal shape so tool-loop termination —
+        // which only sees this step's tool results — recognizes it.
+        ...(result.terminalFailure
+          ? {
+              error: result.terminalFailure.error,
+              terminal: true as const,
+              retryable: false as const,
+              ...(result.terminalFailure.userMessage && { userMessage: result.terminalFailure.userMessage }),
+              ...(result.terminalFailure.i18nKey && { i18nKey: result.terminalFailure.i18nKey })
+            }
+          : {})
       }
+      return result.terminalFailure ? markTrustedLocalToolTerminalFailure(output) : output
     }
   })
 }

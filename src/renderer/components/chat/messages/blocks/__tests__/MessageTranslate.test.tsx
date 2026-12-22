@@ -29,6 +29,21 @@ vi.mock('@renderer/components/chat/messages/markdown/ChatMarkdown', () => ({
 const block = { id: 't1', status: 'done' as const, content: 'translated text' }
 
 describe('MessageTranslate', () => {
+  it('keeps waiting while a translated phrase is incomplete', async () => {
+    const view = render(<MessageTranslate block={{ ...block, status: 'streaming', content: 'Not complete' }} />)
+    expect(await screen.findByRole('status')).toBeVisible()
+    expect(screen.getByTestId('mock-markdown')).toBeEmptyDOMElement()
+    view.rerender(<MessageTranslate block={{ ...block, status: 'streaming', content: 'Not complete.' }} />)
+    expect(await screen.findByText('Not complete.')).toBeVisible()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('renders completed translations even when the result matches the old loading label', () => {
+    render(<MessageTranslate block={{ ...block, content: 'translate.processing' }} />)
+    expect(screen.getByTestId('mock-markdown')).toHaveTextContent('translate.processing')
+    expect(screen.getByTestId('mock-markdown').closest('[aria-busy]')).toHaveAttribute('aria-busy', 'false')
+  })
+
   it('omits the delete button when onDelete is absent', () => {
     render(<MessageTranslate block={block} />)
     expect(screen.queryByTestId('trash-icon')).not.toBeInTheDocument()

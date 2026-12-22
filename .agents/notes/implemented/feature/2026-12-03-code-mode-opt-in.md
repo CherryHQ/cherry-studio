@@ -10,7 +10,7 @@ Issue #25379 reports that every agent turn loads full tool/MCP definitions and f
 
 ## Decision
 
-Assistants carry an opt-in `settings.enableCodeMode` (default `false`, optional in `AssistantSettingsSchema` so existing rows parse without migration). When enabled, `applyDeferExposition` forces deferral of every `auto` tool and additionally injects `tool_exec` alongside `tool_search` / `tool_inspect` / `tool_invoke`; when nothing is deferred it injects only `tool_exec`. The deferred-tools system prompt gains a `tool_exec` usage item teaching single-cell chaining (`tools.invoke`, `parallel`/`settle`, explicit `return`, intermediate results never re-enter context). Approval-gated tools stay `defer: 'never'`, remain inline, and are refused inside `tool_exec` / `tool_invoke` with a steer-to-direct-call error.
+Assistants carry an opt-in `settings.enableCodeMode` (default `false`, optional in `AssistantSettingsSchema` so existing rows parse without migration). When enabled on a non-empty tool selection, `applyDeferExposition` forces deferral of every `auto` tool except `generate_image` (whose direct part carries inline preview and export, and which nested execution refuses) and additionally injects `tool_exec` alongside `tool_search` / `tool_inspect` / `tool_invoke`; when nothing is deferred it injects only `tool_exec`. The deferred-tools system prompt gains a `tool_exec` usage item teaching single-cell chaining (`tools.invoke`, `parallel`/`settle`, explicit `return`; intermediate tool results stay in the cell, but the return value and captured logs re-enter context). Approval-gated tools stay `defer: 'never'`, remain inline, and are refused inside `tool_exec` / `tool_invoke` with a steer-to-direct-call error; `render_ui` is refused nested for the same direct-part reason.
 
 ## Alternatives considered
 
@@ -20,7 +20,7 @@ Assistants carry an opt-in `settings.enableCodeMode` (default `false`, optional 
 
 ## Consequences
 
-With Code Mode off, exposition, prompts, and privilege surface are unchanged. With Code Mode on, small tool pools that would otherwise inline now expose the search plus exec path, and the model is instructed to prefer `tool_exec` for fan-out, filtering, and conditional flows. `tool_exec` keeps its 60s timeout, abort propagation, and approval refusal; child calls execute through the request-scoped registry so `applies()` scope is preserved.
+With Code Mode off, exposition, prompts, and privilege surface are unchanged. With Code Mode on, small tool pools that would otherwise inline now expose the search plus exec path, and the model is instructed to prefer `tool_exec` for fan-out, filtering, and conditional flows. `tool_exec` keeps its 60s timeout, abort propagation, and approval refusal; child calls execute through the request-scoped registry so `applies()` scope is preserved, receive a request-context signal combining request and cell cancellation, and have trusted terminal failures captured on the host and re-branded onto the outer output so loop termination still stops.
 
 ## Verification
 

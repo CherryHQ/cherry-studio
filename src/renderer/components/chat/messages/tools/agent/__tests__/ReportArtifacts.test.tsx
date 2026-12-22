@@ -411,6 +411,57 @@ describe('MessageReportArtifacts', () => {
       expect(copyText).toHaveBeenCalledWith('/workspace/dist/report.md', { successMessage: 'Copied' })
     })
   })
+
+  it('suppresses changedPaths file_changes when openDiffReview is active while preserving explicit report_artifacts outputs', () => {
+    const openDiffReview = vi.fn()
+    const { rerender } = renderWithProvider(
+      <MessageReportArtifacts
+        toolResponses={[
+          artifactView({
+            input: { artifacts: [{ path: '/workspace/dist/summary.md' }] }
+          })
+        ]}
+        changedPaths={['/workspace/src/math.ts', '/workspace/src/version.ts']}
+      />
+    )
+
+    expect(screen.getByText('chat.profile_pane.tabs.outputs')).toBeInTheDocument()
+    expect(screen.getByText('chat.artifacts.file_changes')).toBeInTheDocument()
+    expect(screen.getByText('math.ts')).toBeInTheDocument()
+
+    rerender(
+      <MessageListProvider
+        value={{
+          state: {
+            topic: { id: 'topic-1', name: 'Topic' } as MessageListProviderValue['state']['topic'],
+            messages: [],
+            partsByMessageId: {},
+            messageNavigation: 'none',
+            estimateSize: 0,
+            overscan: 0,
+            loadOlderDelayMs: 0,
+            loadingResetDelayMs: 0,
+            renderConfig: defaultMessageRenderConfig
+          },
+          actions: { openDiffReview },
+          meta: { selectionLayer: false }
+        }}>
+        <MessageReportArtifacts
+          toolResponses={[
+            artifactView({
+              input: { artifacts: [{ path: '/workspace/dist/summary.md' }] }
+            })
+          ]}
+          changedPaths={['/workspace/src/math.ts', '/workspace/src/version.ts']}
+        />
+      </MessageListProvider>
+    )
+
+    expect(screen.getByText('chat.profile_pane.tabs.outputs')).toBeInTheDocument()
+    expect(screen.getByText('summary.md')).toBeInTheDocument()
+    expect(screen.queryByText('chat.artifacts.file_changes')).not.toBeInTheDocument()
+    expect(screen.queryByText('math.ts')).not.toBeInTheDocument()
+  })
 })
 
 it.each(['running', 'error', 'aborted'] as const)('does not declare artifacts from %s calls', (phase) => {
@@ -446,6 +497,25 @@ it('keeps foreign artifact-named calls in the generic tool stream', () => {
       })
     )
   ).toBe(false)
+})
+
+it('recognizes canonical cherry:report_artifacts calls even when wireName is generic Tool', () => {
+  const canonicalView = {
+    ...artifactView({ id: 'canon-report' }),
+    identity: { toolCallId: 'canon-report', wireName: 'Tool', displayName: 'Tool', toolType: 'builtin' as const },
+    canonical: {
+      kind: 'custom' as const,
+      customType: 'cherry:report_artifacts',
+      payload: { toolName: 'report_artifacts', input: { artifacts: [{ path: 'dist/index.html' }] } },
+      fallback: {
+        kind: 'generic' as const,
+        name: 'report_artifacts',
+        title: 'Report Artifacts',
+        category: 'file' as const
+      }
+    }
+  }
+  expect(isReportArtifactsToolResponse(canonicalView)).toBe(true)
 })
 
 describe('getLocalWrittenFilePaths', () => {

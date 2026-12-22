@@ -155,14 +155,33 @@ export const defaultServiceInstances = {
     drainInFlight: vi.fn(async () => ({ stragglerIds: [] })),
     listActiveWork: vi.fn(() => [])
   },
+  AgentWorkspaceStorageService: {
+    createOrphanSweep: vi.fn(() => async () => []),
+    restoreWorkspaces: vi.fn(async (_workspaces: unknown[], activate: () => unknown) => activate()),
+    isRelocationBlocked: vi.fn(() => false),
+    acquireUsage: vi.fn(async () => crypto.randomUUID()),
+    releaseUsage: vi.fn(),
+    observeUsageCwd: vi.fn(),
+    markUsageUnconfirmed: vi.fn()
+  },
+  TerminalService: {
+    pendingShellCompletions: vi.fn(() => []),
+    acknowledgeShellCompletions: vi.fn(),
+    prepareReopenConversation: vi.fn(async () => {}),
+    reopenConversation: vi.fn(async () => {}),
+    closeConversation: vi.fn(async () => []),
+    hasActiveResources: vi.fn(() => false)
+  },
   PowerService: {
     preventSleep: vi.fn(() => ({ dispose: vi.fn() })),
     onResume: vi.fn(() => ({ dispose: vi.fn() }))
   },
   PluginRegistryService: {
+    onDidActivate: vi.fn(() => ({ dispose: vi.fn() })),
     registerProtectedDataPathsProvider: vi.fn(() => ({ dispose: vi.fn() })),
     getProtectedDataPaths: vi.fn(() => []),
-    getHooks: vi.fn(() => ({ runCollector: vi.fn(async () => []) }))
+    observe: vi.fn(async () => {}),
+    collect: vi.fn(async () => [])
   },
   RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const

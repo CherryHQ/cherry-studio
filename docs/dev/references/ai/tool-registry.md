@@ -1,6 +1,8 @@
 ---
 description: Unified aiSdk ToolEntry registry — built-in web/kb tools, MCP sync, meta-tools, and deferred exposition
 sources:
+  - src/main/services/plugins/builtin
+  - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/tools/adapters/aiSdk
   - src/main/ai/tools/adapters/claudeCode/agentTools.ts
 ---
@@ -66,9 +68,15 @@ entries:
 | `image` | `generate_image` | Assistant opt-in plus a configured painting model |
 | `ui` | `render_ui` | The Inline UI switch is on in a conversation; never deferred |
 
-Registration happens in `builtin/registerBuiltinTools.ts` (`registerBuiltinTools`). Each
-tool's `applies` predicate gates it on the current request scope; the gate is
-not limited to assistant settings.
+At startup, `registerBuiltinTools` loads the factories declared by built-in
+plugins through `src/main/services/plugins/builtin/aiSdk.ts`. Browser and
+Computer Use share one pair of entries. The host registers attachment reads,
+output paging and MCP resources directly. Each entry's `applies` predicate
+checks request scope when the request selects tools. Disabling a plugin
+therefore does not require rebuilding the process registry. A built-in tool
+that requires approval stays visible for review instead of being deferred.
+Before execution, the adapter checks for disabled components and newly
+required approvals so an earlier selection cannot bypass a settings change.
 
 ## MCP tools
 
@@ -140,7 +148,7 @@ assistant enables Code Mode:
 | `tool_search` | when deferring | Browse the deferred pool by namespace + query, returns brief descriptions |
 | `tool_inspect` | when deferring | Emit a JSDoc stub for one tool — enough to call it correctly |
 | `tool_invoke` | when deferring | Invoke any registry tool by name with a JSON arg blob |
-| `tool_exec` | Code Mode opt-in only | Worker-thread JS exec bridged to the full registry (`meta/exec/runtime.ts` validates params + refuses approval-gated tools; `src/main/ai/tools/codeMode/worker.ts` isolation is NOT a security sandbox) — chains calls in one round, returns only the filtered result |
+| `tool_exec` | Code Mode opt-in only | Worker-thread JS exec bridged to the full registry (`meta/exec/runtime.ts` validates params + refuses approval-gated tools; `src/main/ai/tools/codeMode/worker.ts` isolation is NOT a security sandbox) — chains calls in one round; only the cell's return value and its captured logs re-enter context |
 
 The injected search/inspect/invoke tools are added to the tool set by `applyDeferExposition` when
 (and only when) the request actually defers tools. `tool_exec` is added only when the
@@ -158,22 +166,28 @@ assistant enables Code Mode (`settings.enableCodeMode`, issue #25379). See below
     meta-tools' static prompt cost. Without these gates, small tool sets
     + small-context models trigger defer and pay net-negative tokens.
   - Code Mode opt-in (`forceDeferAuto`) bypasses both gates and defers every
-    `auto` tool, so the search + exec path is available even for tiny pools
-    on small-context local models. `never` entries (approval-gated tools)
-    are still never deferred.
+    `auto` tool except `generate_image`, so the search + exec path is
+    available even for tiny pools on small-context local models. `never`
+    entries (approval-gated tools) are still never deferred, and
+    `generate_image` stays inline because its direct part carries the inline
+    preview and Markdown image export.
 
 - `applyDeferExposition(tools, registry, contextWindow, options?)` — strips the
   deferred names out of `tools`, injects `tool_search` / `tool_inspect` /
   `tool_invoke` when deferring, additionally injects `tool_exec` when
   `codeModeEnabled` is set, and returns the entries the system-prompt's
   `<DEFERRED_TOOLS>` section needs to enumerate (so the model knows what
-  namespaces exist). With Code Mode on and nothing deferred, only `tool_exec`
-  is added — search/inspect/invoke have no deferred pool to browse.
+  namespaces exist). With Code Mode on and a non-empty tool set where nothing
+  is deferred, only `tool_exec` is added — search/inspect/invoke have no
+  deferred pool to browse. An empty tool selection keeps the early return and
+  injects nothing: with no active tools there is no registry for a cell to
+  call into, so Code Mode requires a non-empty tool pool (the
+  model-capability and explicit tool-disable gates in `buildAgentParams`
+  still apply first).
 
-**Approval-gated tools are never deferred.** A force-prompt MCP tool is registered
-with `defer: 'never'` — `mcp/mcpTools.ts` reads `isMcpToolForcePromptBySource` once
-to drive both `defer` and `needsApproval` — so it stays inline and the SDK's native
-approval gate fires on it. Deferring it would drop it from the SDK tool-set, so the
+**Approval-gated tools are never deferred.** The shared MCP decision drives
+both `defer` and `needsApproval`. A tool that needs consent stays inline.
+Deferring it would drop it from the SDK tool-set, so the
 gate would never fire and it would be reachable only through `tool_invoke` with no
 approval card. As a runtime backstop the `tool_invoke` / `tool_exec` meta-tools also
 call `isApprovalGated` at execution time and refuse a gated tool (covering the
@@ -181,7 +195,8 @@ call `isApprovalGated` at execution time and refuse a gated tool (covering the
 [Tool Approval](./tool-approval.md).
 
 `tool_exec` is injected **only** when Code Mode is enabled for the assistant
-(`settings.enableCodeMode`, issue #25379). The injection site
+(`settings.enableCodeMode`, issue #25379) and the request's tool selection is
+non-empty. The injection site
 (`applyDeferExposition.ts`) keeps it behind that explicit opt-in because its
 `worker_threads` + `new Function` worker-thread isolation (NOT a security
 sandbox — see `codeMode/runtime.ts:51`) runs model-authored code with full
@@ -194,7 +209,14 @@ Nested `tools.invoke` calls validate params against the target tool's input
 schema before the approval check and dispatch — mirroring `tool_invoke` Guard B
 so the nested path compares the same input the inline path would run.
 `timeout (60s)`, abort propagation, and approval refusal (gated tools must
-be called directly) apply as documented in `meta/exec/runtime.ts`. Citable
+be called directly) apply as documented in `meta/exec/runtime.ts`. The
+direct-presentation tools `render_ui` and `generate_image` are likewise
+refused nested, since only a direct call emits their named part. A trusted
+terminal failure from a nested tool is captured on the host before worker
+transfer and re-branded onto the outer `tool_exec` output, so loop
+termination still stops independently of the cell's return value; nested
+calls also receive a request context whose abort signal combines the
+request signal with the cell (timeout/abort) signal. Citable
 web/KB lookups run inside `tool_exec` return only through the outer `tool_exec`
 result, so `citations.ts` cannot resolve their IDs — models needing citations
 should call those lookups via `tool_invoke` or directly.

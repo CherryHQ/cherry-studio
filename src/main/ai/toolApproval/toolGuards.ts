@@ -22,6 +22,7 @@ const logger = loggerService.withContext('ClaudeCodeToolGuards')
 
 export interface ToolGuardInteractionState {
   readonly autoApproveHeadlessTools?: boolean
+  readonly readonlyEventTurn?: boolean
   readonly currentTurn: 'none' | 'interactive' | 'headless'
   readonly userResponse: 'unavailable' | 'stream' | 'message'
 }
@@ -32,8 +33,6 @@ export interface ToolGuardContext {
   readonly input: Readonly<Record<string, unknown>> | undefined
   readonly permissionMode: AgentPermissionMode | undefined
   readonly builtinRole: string | undefined
-  /** Cherry-owned MCP servers mounted for this session (not role-derivable). */
-  readonly mountedServers: ReadonlySet<string>
   /** Loaded plugin directories by manifest name, for conditions that resolve plugin-owned files. */
   readonly pluginDirectories: ReadonlyMap<string, string>
   readonly cwd: string

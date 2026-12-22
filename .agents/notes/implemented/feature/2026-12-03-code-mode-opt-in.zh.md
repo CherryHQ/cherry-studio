@@ -10,7 +10,7 @@ Issue #25379 指出，每个智能体轮次都会把全部工具/MCP 定义和�
 
 ## 决策
 
-助理新增可选的 `settings.enableCodeMode`（默认为 `false`，在 `AssistantSettingsSchema` 中为可选字段，旧数据无需迁移即可解析）。开启后，`applyDeferExposition` 会强制延迟所有 `auto` 工具，并在 `tool_search` / `tool_inspect` / `tool_invoke` 之外额外注入 `tool_exec`；没有任何工具被延迟时则只注入 `tool_exec`。延迟工具系统提示新增 `tool_exec` 用法说明，指导单单元串联（`tools.invoke`、`parallel`/`settle`、必须 `return`、中间结果不再进入上下文）。需要审批的工具保持 `defer: 'never'`，继续内联，并在 `tool_exec` / `tool_invoke` 内被拒绝并引导直接调用。
+助理新增可选的 `settings.enableCodeMode`（默认为 `false`，在 `AssistantSettingsSchema` 中为可选字段，旧数据无需迁移即可解析）。在工具选择非空时开启后，`applyDeferExposition` 会强制延迟除 `generate_image` 外的所有 `auto` 工具（其直接工具部件承载内联预览与导出，且嵌套执行会拒绝该工具），并在 `tool_search` / `tool_inspect` / `tool_invoke` 之外额外注入 `tool_exec`；没有任何工具被延迟时则只注入 `tool_exec`。延迟工具系统提示新增 `tool_exec` 用法说明，指导单单元串联（`tools.invoke`、`parallel`/`settle`、必须 `return`；中间工具结果留在单元内，但返回值与捕获的日志会进入上下文）。需要审批的工具保持 `defer: 'never'`，继续内联，并在 `tool_exec` / `tool_invoke` 内被拒绝并引导直接调用；`render_ui` 出于同样的直接部件原因在嵌套时也被拒绝。
 
 ## 考虑过的替代方案
 
@@ -20,7 +20,7 @@ Issue #25379 指出，每个智能体轮次都会把全部工具/MCP 定义和�
 
 ## 后果
 
-关闭代码模式时，工具展示、提示词与特权面与原来一致。开启后，即使是很小的工具集合也会展示搜索加执行路径，并指导模型对扇出、过滤与条件流程优先使用 `tool_exec`。`tool_exec` 保持 60 秒超时、中止传播与审批拒绝；子调用经过请求级注册表，保持 `applies()` 作用域。
+关闭代码模式时，工具展示、提示词与特权面与原来一致。开启后，即使是很小的工具集合也会展示搜索加执行路径，并指导模型对扇出、过滤与条件流程优先使用 `tool_exec`。`tool_exec` 保持 60 秒超时、中止传播与审批拒绝；子调用经过请求级注册表，保持 `applies()` 作用域，接收合并了请求与单元取消的请求上下文信号，受信任的终止性失败在宿主侧捕获并重新标记到外层输出上，使循环终止仍能停下。
 
 ## 验证
 

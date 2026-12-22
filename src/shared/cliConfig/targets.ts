@@ -212,8 +212,8 @@ export const CLI_CONFIG_FILE_SPECS: Record<
   },
   'hermes-env': { label: 'Hermes .env', pathBase: 'hermes-home', path: HERMES_ENV_PATH, language: 'dotenv' },
   'minimax-config': { label: 'MiniMax Code config.yaml', path: MINIMAX_CONFIG_PATH, language: 'yaml' },
-  'codebuddy-models': { label: 'CodeBuddy models.json', path: '~/.codebuddy/models.json', language: 'json' },
-  'codebuddy-settings': { label: 'CodeBuddy settings.json', path: '~/.codebuddy/settings.json', language: 'json' }
+  'codebuddy-models': { label: 'WorkBuddy Code models.json', path: '~/.codebuddy/models.json', language: 'json' },
+  'codebuddy-settings': { label: 'WorkBuddy Code settings.json', path: '~/.codebuddy/settings.json', language: 'json' }
 }
 
 /** The file-based CLI tools, as a tuple so IPC schemas can `z.enum` it. */

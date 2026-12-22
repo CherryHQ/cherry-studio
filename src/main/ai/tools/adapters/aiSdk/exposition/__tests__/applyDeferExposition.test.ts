@@ -143,4 +143,30 @@ describe('applyDeferExposition', () => {
     expect(deferredEntries).toEqual([])
     expect(Object.keys(result!).sort()).toEqual(['web_search', TOOL_EXEC_TOOL_NAME].sort())
   })
+
+  // An empty selection has no registry for a cell to call into, so Code Mode
+  // keeps the early return: no `tool_exec` is injected into an empty pool.
+  it('codeModeEnabled does not inject tool_exec into an empty tool pool', async () => {
+    const registry = new ToolRegistry()
+    expect(await applyDeferExposition(undefined, registry, 32_000, { codeModeEnabled: true })).toEqual({
+      tools: undefined,
+      deferredEntries: []
+    })
+    expect(await applyDeferExposition({}, registry, 32_000, { codeModeEnabled: true })).toEqual({
+      tools: {},
+      deferredEntries: []
+    })
+  })
+
+  // `generate_image` as the sole auto tool: forced deferral would replace its
+  // direct image part with the outer meta-tool part, losing inline preview
+  // and Markdown export. It stays inline; only `tool_exec` is added.
+  it('codeModeEnabled keeps a sole generate_image inline and adds only tool_exec', async () => {
+    const { registry, tools } = buildRegistryWith([makeEntry('generate_image', 'auto')])
+    const { tools: result, deferredEntries } = await applyDeferExposition(tools, registry, 32_000, {
+      codeModeEnabled: true
+    })
+    expect(deferredEntries).toEqual([])
+    expect(Object.keys(result!).sort()).toEqual(['generate_image', TOOL_EXEC_TOOL_NAME].sort())
+  })
 })

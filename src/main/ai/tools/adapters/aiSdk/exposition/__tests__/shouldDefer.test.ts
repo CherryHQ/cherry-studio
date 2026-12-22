@@ -54,4 +54,13 @@ describe('shouldDefer', () => {
     const forced = await shouldDefer(entries, 32_000, { forceDeferAuto: true })
     expect(forced.deferredNames.size).toBe(0)
   })
+
+  it('forceDeferAuto does not force-defer generate_image (its direct part carries preview/export)', async () => {
+    const entries = [
+      makeEntry({ name: 'generate_image', defer: 'auto' }),
+      makeEntry({ name: 'mcp__a__t', defer: 'auto' })
+    ]
+    const forced = await shouldDefer(entries, 32_000, { forceDeferAuto: true })
+    expect([...forced.deferredNames]).toEqual(['mcp__a__t'])
+  })
 })

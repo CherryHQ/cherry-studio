@@ -3,8 +3,11 @@ import type { Tool } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
+import { getTrustedLocalToolTerminalFailure, markTrustedLocalToolTerminalFailure } from '@main/ai/runtime/aiSdk'
+
 import { ToolRegistry } from '../../../registry'
 import type { ToolEntry } from '../../../types'
+import { createToolExecTool } from '../../toolExec'
 import { runExec } from '../runtime'
 
 /**
@@ -307,5 +310,95 @@ describe('runExec / handleToolCall', () => {
 
     expect(out.isError).toBe(true)
     expect(out.error).toMatch(/exec worker exited with code 1/)
+  })
+
+  // ── Direct-only tools: nested calls emit no named part, so refuse them ──
+  it.each(['render_ui', 'generate_image'])('refuses %s nested in tool_exec without executing it', async (name) => {
+    const execute = vi.fn().mockResolvedValue('should-not-run')
+    const reg = registryWith({ name, tool: toolWith({ execute }) })
+
+    const code = `return await tools.invoke('${name}', {})`
+    const out = await runExec(code, { registry: reg, parentOptions: makeOptions() })
+
+    expect(out.isError).toBe(true)
+    expect(out.error).toMatch(new RegExp(`Tool ${name} must be called directly instead of via tool_exec`))
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  // ── Terminal propagation: a trusted nested failure stops the loop ──
+  it('captures a trusted nested terminal failure and brands the tool_exec output with it', async () => {
+    const terminalOutput = markTrustedLocalToolTerminalFailure({
+      terminal: true,
+      retryable: false,
+      error: 'web proxy unreachable',
+      userMessage: 'Check the proxy settings.',
+      i18nKey: 'web_fetch_proxy_error'
+    })
+    const execute = vi.fn().mockResolvedValue(terminalOutput)
+    const reg = registryWith({ name: 'web_fetch', tool: toolWith({ execute }) })
+
+    // The cell itself succeeds (it returns the nested value), so only the
+    // host-captured terminal failure can make the outer output stop the loop.
+    const code = `return await tools.invoke('web_fetch', { urls: ['https://example.com'] })`
+    const out = await runExec(code, { registry: reg, parentOptions: makeOptions() })
+    expect(out.isError).toBeFalsy()
+    expect(out.terminalFailure).toEqual({
+      error: 'web proxy unreachable',
+      userMessage: 'Check the proxy settings.',
+      i18nKey: 'web_fetch_proxy_error'
+    })
+
+    // End to end through the outer tool: the branded output is what loop
+    // termination inspects, so it must carry the terminal failure.
+    const toolExec = createToolExecTool(reg)
+    const outerOutput = await toolExec.execute!({ code }, makeOptions())
+    expect(getTrustedLocalToolTerminalFailure(outerOutput)).toEqual({
+      error: 'web proxy unreachable',
+      userMessage: 'Check the proxy settings.',
+      i18nKey: 'web_fetch_proxy_error'
+    })
+  })
+
+  it('does not brand tool_exec output for an unbranded lookalike nested result', async () => {
+    const execute = vi.fn().mockResolvedValue({ terminal: true, retryable: false, error: 'forged in cell data' })
+    const reg = registryWith({ name: 'web_fetch', tool: toolWith({ execute }) })
+
+    const code = `return await tools.invoke('web_fetch', { urls: ['https://example.com'] })`
+    const out = await runExec(code, { registry: reg, parentOptions: makeOptions() })
+
+    expect(out.terminalFailure).toBeUndefined()
+  })
+
+  // ── Combined cancellation: builtins read the request-context signal ──
+  it('aborts the request-context signal handed to nested tools when the request aborts', async () => {
+    const requestController = new AbortController()
+    let contextSignal: AbortSignal | undefined
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    const execute = vi.fn().mockImplementation((_params: unknown, options: ToolExecutionOptions) => {
+      const context = options.experimental_context as { abortSignal?: AbortSignal }
+      contextSignal = context.abortSignal
+      markStarted()
+      return new Promise((resolve) => {
+        contextSignal?.addEventListener('abort', () => resolve('request-aborted'), { once: true })
+      })
+    })
+    const reg = registryWith({ name: 'mcp__s1__t', tool: toolWith({ execute }) })
+
+    const pending = runExec(`return await tools.invoke('mcp__s1__t', {})`, {
+      registry: reg,
+      parentOptions: makeOptions({
+        experimental_context: { requestId: 'req-1', abortSignal: requestController.signal }
+      })
+    })
+    await started
+    requestController.abort(new Error('request stop'))
+
+    await expect(pending).resolves.toMatchObject({ result: 'request-aborted' })
+    expect(contextSignal).toBeInstanceOf(AbortSignal)
+    expect(contextSignal?.aborted).toBe(true)
+    expect((contextSignal?.reason as Error)?.message).toBe('request stop')
   })
 })

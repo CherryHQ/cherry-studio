@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { type CallToolResult, McpServer } from '@modelcontextprotocol/server'
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { app } from 'electron'
 import * as z from 'zod'
 
@@ -19,12 +19,19 @@ import {
   updateAgentFromTool
 } from '@main/ai/agents/agentConfigTool'
 import {
+  APP_HOST_TOOL_NAMES,
+  type AppHostToolName,
+  type AssistantToolName,
+  WORKSPACE_HOST_TOOL_NAMES,
+  type WorkspaceHostToolName
+} from '@main/ai/toolApproval/assistantToolNames'
+import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
+import {
   CreateAgentToolInputSchema,
   CreateAssistantToolInputSchema,
   UpdateAgentToolInputSchema
-} from '@main/ai/agents/agentConfigToolSchemas'
-import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
-import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
+} from '@main/services/plugins/builtin/workspace/agentConfigToolSchemas'
+import { isAppToolEnabled, isWorkspaceHostToolEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { readTailLines } from '@main/utils/file'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
@@ -632,35 +639,45 @@ const ASSISTANT_TOOLS: Record<AssistantToolName, (server: McpServer, defaultMode
     server.registerTool(
       'navigate',
       {
+        title: 'Navigate in Cherry Studio',
         description:
           'Create a clickable link to a Cherry Studio route from product_info. Prefer it over written UI steps.',
         inputSchema: NavigateInputSchema
       },
-      async (args) => navigate(args)
+      async (args) => {
+        return navigate(args)
+      }
     ),
   diagnose: (server) =>
     server.registerTool(
       'diagnose',
       {
+        title: 'Run diagnostics',
         description:
           'Read Cherry Studio runtime state for troubleshooting: app info, providers, connectivity, logs, MCP status.',
         inputSchema: DiagnoseInputSchema
       },
-      async (args, ctx) => diagnose(args, ctx.mcpReq.signal)
+      async (args, ctx) => {
+        return diagnose(args, ctx.mcpReq.signal)
+      }
     ),
   product_info: (server) =>
     server.registerTool(
       'product_info',
       {
+        title: 'View product information',
         description: 'Read Cherry Studio product facts from the installed manifest. Request only the section you need.',
         inputSchema: ProductInfoInputSchema
       },
-      async (args) => productInfo(args)
+      async (args) => {
+        return productInfo(args)
+      }
     ),
   apply_setting: (server) =>
     server.registerTool(
       'apply_setting',
       {
+        title: 'Apply setting',
         description: `Apply a low-risk setting from the whitelist below; destructive changes are never exposed.
 
 Supported settings:
@@ -669,57 +686,81 @@ ${Object.values(APPLY_SETTING_REGISTRY)
   .join('\n')}`,
         inputSchema: ApplySettingInputSchema
       },
-      async (args) => applySetting(args)
+      async (args) => {
+        return applySetting(args)
+      }
     ),
   create_agent: (server, defaultModel) =>
     server.registerTool(
       'create_agent',
       {
+        title: 'Create agent',
         description: CREATE_AGENT_TOOL_DESCRIPTION,
         inputSchema: CreateAgentToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
       },
-      async (args) => toolOutput(await createAgentFromTool(args, { fallbackModel: defaultModel }))
+      async (args) => {
+        return toolOutput(await createAgentFromTool(args, { fallbackModel: defaultModel }))
+      }
     ),
   create_assistant: (server, defaultModel) =>
     server.registerTool(
       'create_assistant',
       {
+        title: 'Create assistant',
         description: CREATE_ASSISTANT_TOOL_DESCRIPTION,
         inputSchema: CreateAssistantToolInputSchema,
         outputSchema: AssistantCreateToolOutputSchema
       },
-      async (args) => toolOutput(createAssistantFromTool(args, { fallbackModel: defaultModel }))
+      async (args) => {
+        return toolOutput(createAssistantFromTool(args, { fallbackModel: defaultModel }))
+      }
     ),
   update_agent: (server) =>
     server.registerTool(
       'update_agent',
       {
+        title: 'Update agent',
         description:
-          'Change the settings of a user-created Agent when the user asks to edit one. Find its ID with agent_list and pass only the fields to change; the user approves every call. Built-in Agents are refused.',
+          'Change the settings of a user-created Agent when the user asks to edit one. Find its ID with agent_list and pass only the fields to change. Built-in Agents are refused.',
         inputSchema: UpdateAgentToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
       },
-      async ({ agentId, ...settings }) => toolOutput(updateAgentFromTool(agentId, settings, { self: false }))
+      async ({ agentId, ...settings }) => {
+        return toolOutput(updateAgentFromTool(agentId, settings, { self: false }))
+      }
     ),
   prepare_diagnostic_report: (server) =>
     server.registerTool(
       'prepare_diagnostic_report',
       {
+        title: 'Prepare diagnostic report',
         description:
           'Prepare an editable diagnostic report draft for the user to review and submit; never opens UI or submits itself.',
         inputSchema: PrepareDiagnosticReportInputSchema,
         outputSchema: PrepareDiagnosticReportOutputSchema
       },
-      async (args) => prepareDiagnosticReport(args)
+      async (args) => {
+        return prepareDiagnosticReport(args)
+      }
     )
 }
 
-export function createAssistantServer(
+export function registerAppHostTools(
+  server: McpServer,
+  enabledToolNames: readonly AppHostToolName[] = APP_HOST_TOOL_NAMES
+): void {
+  for (const name of enabledToolNames) {
+    if (isAppToolEnabled(name)) ASSISTANT_TOOLS[name](server)
+  }
+}
+
+export function registerWorkspaceHostTools(
+  server: McpServer,
   defaultModel?: UniqueModelId,
-  enabledToolNames: readonly AssistantToolName[] = DEFAULT_ASSISTANT_TOOL_NAMES
-): McpServer {
-  const server = new McpServer({ name: 'assistant', version: '1.0.0' })
-  for (const name of new Set(enabledToolNames)) ASSISTANT_TOOLS[name](server, defaultModel)
-  return server
+  enabledToolNames: readonly WorkspaceHostToolName[] = WORKSPACE_HOST_TOOL_NAMES
+): void {
+  for (const name of enabledToolNames) {
+    if (isWorkspaceHostToolEnabled(name)) ASSISTANT_TOOLS[name](server, defaultModel)
+  }
 }

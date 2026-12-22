@@ -1,24 +1,13 @@
-import { type CallContext, defineCollectorHook, type PluginEntityWriteIntent } from '..'
+import type {
+  WorkspaceEnvironmentProgress,
+  WorkspaceEnvironmentReleaseRisk,
+  WorkspaceEnvironmentReleaseOption
+} from '@cherrystudio/protocol/domain/agent-session'
+
+import { type CallContext, defineCollectorHook, defineObserverHook, type PluginEntityWriteIntent } from '..'
 import { defineProvider, type StandardSchemaV1 } from '../../shared'
 
-/** Why releasing a workspace environment may lose work. Keys resolve in the plugin's i18n namespace. */
-export interface WorkspaceEnvironmentReleaseRisk {
-  readonly messageKey: string
-  readonly params?: Readonly<Record<string, string | number>>
-}
-
-/** A provisioner-specific choice shown with the release confirmation. */
-export interface WorkspaceEnvironmentReleaseOption {
-  readonly id: string
-  readonly labelKey: string
-  readonly defaultChecked: boolean
-}
-
-export interface WorkspaceEnvironmentProgress {
-  readonly stageKey: string
-  readonly completed?: number
-  readonly total?: number
-}
+export type { WorkspaceEnvironmentProgress, WorkspaceEnvironmentReleaseRisk, WorkspaceEnvironmentReleaseOption }
 
 /**
  * Provisions an isolated execution environment from a user workspace (for
@@ -43,6 +32,18 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
     input: {
       readonly parentPath: string
       readonly options: TOptions
+      /** The source session's current code baseline, independent of the history checkpoint. */
+      readonly source?: {
+        readonly kind: 'fork'
+        readonly workingDirectory: string
+        readonly environmentState?: TState
+        /**
+         * Await before provisioning any resources. The host journals rollback state, exclusively creates
+         * the requested empty directory, then records its identity. Use the returned checkpoint to record
+         * additional resource ownership. The host also compensates a failed or interrupted provision.
+         */
+        prepareDirectory(path: string, state: TState): Promise<{ checkpoint(state: TState): Promise<void> }>
+      }
       readonly onProgress: (progress: WorkspaceEnvironmentProgress) => void
     },
     ctx: CallContext
@@ -52,7 +53,16 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
     readonly state: TState
     readonly entityWrites?: readonly PluginEntityWriteIntent[]
   }>
-  rollback(input: { readonly path: string; readonly state: TState }, ctx: CallContext): Promise<void>
+  /** Idempotent: recovery may retry after a crash between rollback and journal removal. */
+  rollback(
+    input: {
+      readonly path: string
+      readonly state: TState
+      /** Only clean up other checkpointed resources. Never remove a replacement at this path. */
+      readonly directoryMissing?: boolean
+    },
+    ctx: CallContext
+  ): Promise<void>
   inspectRelease(
     input: { readonly path: string; readonly state: TState },
     ctx: CallContext
@@ -94,3 +104,35 @@ export interface AgentContextItem {
 export const agentContextProviderHook = defineCollectorHook<AgentContextInput, AgentContextItem>(
   'agent.context.provide'
 )
+/**
+ * Input passed when an Agent session turn starts executing in a workspace.
+ * User prompt text is intentionally omitted so observer hooks do not receive
+ * raw user input by default.
+ */
+export interface AgentTurnBeforeInput {
+  /** Runtime-initiated work may have edited the workspace before the host learned of the turn. */
+  timing: 'before-send' | 'already-running'
+  sessionId: string
+  workspacePath?: string
+  assistantMessageId: string
+}
+
+/**
+ * Input passed when an Agent session turn reaches a terminal boundary (`turn`).
+ */
+export interface AgentTurnAfterInput {
+  sessionId: string
+  workspacePath?: string
+  assistantMessageId: string
+  status: 'completed' | 'failed' | 'stopped'
+}
+
+/**
+ * Check `timing` before using this observation as a pre-edit baseline.
+ */
+export const agentTurnBeforeHook = defineObserverHook<AgentTurnBeforeInput>('agent.turn.before')
+
+/**
+ * Observed when an Agent turn finishes (`boundary === 'turn'`).
+ */
+export const agentTurnAfterHook = defineObserverHook<AgentTurnAfterInput>('agent.turn.after')

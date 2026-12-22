@@ -9,8 +9,9 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import {
@@ -197,7 +198,7 @@ describe('buildAgentParams provider resolution', () => {
   })
 
   it('sends only selected MCP guidance to the provider and suppresses it for tool-disabled requests', async () => {
-    const server = { id: 'docs', name: 'Documents', isActive: true, disabledTools: [], disabledAutoApproveTools: [] }
+    const server = { id: 'docs', name: 'Documents', isActive: true, toolSettings: {} }
     const toolId = 'mcp__docs__read'
     listMcpServers.mockReturnValue({ items: [server] })
     listMcpTools.mockReturnValue([
@@ -267,6 +268,109 @@ describe('buildAgentParams provider resolution', () => {
     }
   })
 
+  describe('Command Code outbound requests', () => {
+    const header = 'CommandCode-Session-Id'
+    beforeEach(() => {
+      const key = vi
+        .spyOn(providerService, 'resolveApiKey')
+        .mockReturnValue({ value: 'test-key', apiKeySelection: { attribution: 'unknown' } })
+      return () => key.mockRestore()
+    })
+    async function send(
+      id: string,
+      endpoint: EndpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      extraHeaders: Record<string, string> = {},
+      headers?: Record<string, string | undefined>,
+      providerId = 'commandcode'
+    ) {
+      const { resolveProviderAiSdkConfig } =
+        await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+      resolveProviderAiSdkConfigMock.mockImplementationOnce(resolveProviderAiSdkConfig)
+      const preset = providerRegistryService.getProviderPreset('commandcode', ['endpointConfigs'])
+      const provider = makeProvider({
+        id: providerId,
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: preset.endpointConfigs ?? undefined,
+        settings: { extraHeaders }
+      })
+      const built = await buildAgentParams({
+        provider,
+        model: makeModel({
+          id: createUniqueModelId(providerId, 'test'),
+          providerId,
+          apiModelId: 'test',
+          endpointTypes: [endpoint]
+        }),
+        signal: undefined,
+        request: { conversation: { id, topicId: id }, requestOptions: { headers } }
+      })
+      const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error('request captured'))
+      const model = await resolveLanguageModel<AppProviderSettingsMap>(
+        built.sdkConfig.providerId,
+        { ...built.sdkConfig.providerSettings, fetch },
+        built.sdkConfig.modelId,
+        built.plugins
+      )
+      await expect(
+        generateText({ model, prompt: 'Hi', headers: built.options.headers, maxRetries: 0 })
+      ).rejects.toThrow('request captured')
+      expect(fetch).toHaveBeenCalledTimes(1)
+      const [url, init] = fetch.mock.calls[0]
+      expect(init?.method).toBe('POST')
+      return { url: String(url), headers: new Headers(init?.headers) }
+    }
+
+    it.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'chat/completions'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'responses'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'messages']
+    ] as const)('uses the topic across requests to %s', async (endpoint, path) => {
+      for (const id of ['topic-1', 'topic-1', 'topic-2']) {
+        const sent = await send(id, endpoint)
+        expect(sent.url).toBe('https://api.commandcode.ai/provider/v1/' + path)
+        expect(sent.headers.get(header)).toBe(id)
+      }
+    })
+
+    it.each(['会话', 'a'.repeat(257), 'bad\nid'])(
+      'maps invalid session %s to a stable printable identifier',
+      async (id) => {
+        const value = (await send(id)).headers.get(header)
+        expect(value).toMatch(/^[!-~]{1,256}$/)
+        expect((await send(id)).headers.get(header)).toBe(value)
+        expect((await send(id + '2')).headers.get(header)).not.toBe(value)
+      }
+    )
+
+    it('uses a fresh printable session when no identifier is available', async () => {
+      const first = (await send('  ')).headers.get(header)
+      expect(first).toMatch(/^[!-~]{1,256}$/)
+      expect((await send('  ')).headers.get(header)).not.toBe(first)
+    })
+
+    it.each([
+      { extra: 'custom', caller: undefined, expected: 'custom' },
+      { extra: '', caller: 'caller', expected: 'caller' },
+      { extra: '', caller: undefined, expected: 'topic' },
+      { extra: '  ', caller: undefined, expected: 'topic' }
+    ])('preserves overrides and skips empty defaults for $expected ($extra)', async ({ extra, caller, expected }) => {
+      const sent = await send(
+        'topic',
+        undefined,
+        { [header]: extra },
+        { 'COMMANDCODE-SESSION-ID': caller, 'X-Other': 'kept' }
+      )
+      expect(sent.headers.get(header)).toBe(expected)
+      expect(sent.headers.get('X-Other')).toBe('kept')
+    })
+
+    it('leaves unrelated compatible providers alone even on the same host', async () => {
+      const sent = await send('topic', undefined, { 'X-Other': 'kept' }, undefined, 'custom')
+      expect(sent.headers.has(header)).toBe(false)
+      expect(sent.headers.get('X-Other')).toBe('kept')
+    })
+  })
+
   it('fills the conversation header a provider declares from the request conversation', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: { providerId: 'openai-compatible', providerSettings: {}, conversationHeader: 'x-opencode-session' },
@@ -296,6 +400,13 @@ describe('buildAgentParams provider resolution', () => {
   })
 
   it.each([
+    {
+      scenario: 'Command Code repair',
+      sessionHeader: 'CommandCode-Session-Id',
+      content: ['{"query":"fixed"}'],
+      attempts: 1,
+      repaired: true
+    },
     { scenario: 'valid on first response', content: ['{"query":"fixed"}'], attempts: 1, repaired: true },
     {
       scenario: 'caller session override',
@@ -332,14 +443,23 @@ describe('buildAgentParams provider resolution', () => {
     }
   ])(
     'repairs tool arguments on the same model and session when $scenario',
-    async ({ callerHeaders, content, maxRetries, finishReason = 'stop', attempts, repaired: valid }) => {
+    async ({
+      sessionHeader = 'x-opencode-session',
+      callerHeaders,
+      content,
+      maxRetries,
+      finishReason = 'stop',
+      attempts,
+      repaired: valid
+    }) => {
+      const providerId = sessionHeader === 'CommandCode-Session-Id' ? 'commandcode' : 'opencode'
       const outgoing: Headers[] = []
       resolveProviderAiSdkConfigMock.mockResolvedValue({
         config: {
           providerId: 'openai-compatible',
-          conversationHeader: 'x-opencode-session',
+          conversationHeader: sessionHeader,
           providerSettings: {
-            name: 'opencode',
+            name: providerId,
             baseURL: 'https://provider.test/v1',
             fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
               const responseContent = content[outgoing.length]
@@ -361,8 +481,8 @@ describe('buildAgentParams provider resolution', () => {
       const { options } = await buildAgentParams({
         request: { conversation: CONVERSATION, requestOptions: { headers: callerHeaders, maxRetries } },
         signal: undefined,
-        provider: makeProvider({ id: 'opencode' }),
-        model: makeModel({ id: 'opencode::glm-5', providerId: 'opencode', apiModelId: 'glm-5' })
+        provider: makeProvider({ id: providerId }),
+        model: makeModel({ id: createUniqueModelId(providerId, 'glm-5'), providerId, apiModelId: 'glm-5' })
       })
       const repaired = await options.repairToolCall!({
         system: undefined,
@@ -380,7 +500,7 @@ describe('buildAgentParams provider resolution', () => {
       else expect(repaired).toBeNull()
       expect(outgoing).toHaveLength(attempts)
       for (const headers of outgoing) {
-        expect(headers.get('x-opencode-session')).toBe(callerHeaders ? 'caller-session' : CONVERSATION.id)
+        expect(headers.get(sessionHeader)).toBe(callerHeaders ? 'caller-session' : CONVERSATION.id)
       }
     }
   )
@@ -1113,11 +1233,103 @@ describe('buildAgentParams provider resolution', () => {
     }
   )
 
+  describe('vLLM Chat without automatic tool choice support', () => {
+    const message = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+    const endpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const provider = makeProvider({ id: 'local', defaultChatEndpoint: endpointType })
+    const model = makeModel({
+      id: 'local::qwen',
+      providerId: provider.id,
+      apiModelId: 'qwen',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const tools = Object.fromEntries(
+      ['automation_repl', 'automation_repl_reset', FS_READ_TOOL_NAME, 'render_ui'].map((name) => [
+        name,
+        { inputSchema: z.object({}) }
+      ])
+    )
+
+    function createChat() {
+      const bodies: Record<string, unknown>[] = []
+      const baseURL = 'https://local.test/v1'
+      const fetch: typeof globalThis.fetch = async (_input, init) => {
+        const body = JSON.parse(String(init?.body))
+        bodies.push(body)
+        if (body.tools || body.tool_choice === 'auto') return Response.json({ error: { message } }, { status: 400 })
+        return Response.json({
+          choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+        })
+      }
+      resolveProviderAiSdkConfigMock.mockImplementation(async () => ({
+        config: { providerId: 'openai-compatible', providerSettings: { baseURL, fetch } },
+        credentialReceipt: { attribution: 'unknown' }
+      }))
+
+      async function send(selected: Model) {
+        const {
+          sdkConfig,
+          options,
+          endpointType,
+          tools: activeTools
+        } = await buildAgentParams({
+          request: { conversation: CONVERSATION, callOverrides: { tools } },
+          signal: undefined,
+          provider,
+          model: selected
+        })
+        const sdk = createOpenAICompatible({ name: provider.id, baseURL, fetch: sdkConfig.providerSettings.fetch })
+        const wrap = createRetryableWrap({
+          fallbacks: [],
+          retryPolicy: { enabled: false, maxAttempts: 3, backoffEnabled: false, fallbackModelIds: [] },
+          requestRepairRetries: 3,
+          primaryToolChoice: { endpointType, model: selected }
+        })!
+        return generateText({
+          model: wrap(sdk.chatModel(sdkConfig.modelId)),
+          prompt: 'hello',
+          tools: activeTools,
+          providerOptions: options.providerOptions,
+          toolChoice: options.toolChoice,
+          maxRetries: 0
+        })
+      }
+      return { bodies, send }
+    }
+
+    it('keeps explicit auto with tools and succeeds after disabling Tool without editing custom parameters', async () => {
+      const { bodies, send } = createChat()
+      const configured = {
+        ...model,
+        customParameters: [{ name: 'tool_choice', type: 'string' as const, value: 'auto' }]
+      }
+      await expect(send(configured)).rejects.toMatchObject({ statusCode: 400, message })
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0].tools).toHaveLength(4)
+      expect(bodies[0].tool_choice).toBe('auto')
+
+      await expect(send({ ...configured, capabilities: [] })).resolves.toMatchObject({ text: 'OK' })
+      expect(bodies).toHaveLength(2)
+      expect(bodies[1]).not.toHaveProperty('tools')
+      expect(bodies[1]).not.toHaveProperty('tool_choice')
+      expect(configured.customParameters).toEqual([{ name: 'tool_choice', type: 'string', value: 'auto' }])
+    })
+
+    it('retries once without the four ambient tools when no custom choice or tools are configured', async () => {
+      const { bodies, send } = createChat()
+      await expect(send(model)).resolves.toMatchObject({ text: 'OK' })
+      expect(bodies).toHaveLength(2)
+      expect(bodies[0].tools).toHaveLength(4)
+      expect(bodies[0]).not.toHaveProperty('tool_choice')
+      expect(bodies[1]).not.toHaveProperty('tools')
+      expect(bodies[1]).not.toHaveProperty('tool_choice')
+    })
+  })
+
   it('preserves model custom parameters while keeping one Chat output budget on the wire', async () => {
     const firstCustomParameters = [
       { name: 'max_completion_tokens', type: 'json' as const, value: '8192' },
       { name: 'reasoning_effort', type: 'json' as const, value: '"high"' },
-      { name: 'tool_choice', type: 'json' as const, value: '"auto"' },
       { name: 'enable_search', type: 'json' as const, value: 'true' },
       {
         name: 'chat_template_kwargs',
@@ -1208,9 +1420,16 @@ describe('buildAgentParams provider resolution', () => {
 })
 
 describe('buildAgentParams standard model parameters', () => {
-  async function deepSeekRequestBody(apiModelId: string, customParameters: Model['customParameters']) {
+  async function deepSeekRequestBody(
+    apiModelId: string,
+    customParameters: Model['customParameters'],
+    reasoningEffort?: AiChatRequest['reasoningEffort'],
+    providerId = 'deepseek',
+    presetProviderId?: string
+  ) {
     const requests: { url: string; body: unknown }[] = []
     const fetch: typeof globalThis.fetch = async (input, init) => {
+      expect(init?.method).toBe('POST')
       requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
       return Response.json({
         id: 'test',
@@ -1219,24 +1438,45 @@ describe('buildAgentParams standard model parameters', () => {
         choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
       })
     }
-    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
-      config: {
-        providerId: 'deepseek',
-        providerSettings: { baseURL: 'https://api.deepseek.com/v1', apiKey: 'test-key', fetch }
-      },
-      credentialReceipt: { attribution: 'auth', method: 'api-key' }
-    })
+    if (presetProviderId) {
+      const { resolveProviderAiSdkConfig: actualResolveProviderAiSdkConfig } =
+        await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+      resolveProviderAiSdkConfigMock.mockImplementationOnce(async (p, m, opts) => {
+        const apiKey = vi.spyOn(providerService, 'resolveApiKey').mockReturnValue({
+          value: 'test-key',
+          apiKeySelection: { attribution: 'unknown' }
+        })
+        try {
+          const resolved = await actualResolveProviderAiSdkConfig(p, m, opts)
+          resolved.config.providerSettings.fetch = fetch
+          return resolved
+        } finally {
+          apiKey.mockRestore()
+        }
+      })
+    } else {
+      resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+        config: {
+          providerId: 'deepseek',
+          providerSettings: { baseURL: 'https://api.deepseek.com/v1', apiKey: 'test-key', fetch }
+        },
+        credentialReceipt: { attribution: 'auth', method: 'api-key' }
+      })
+    }
     const { sdkConfig, options } = await buildAgentParams({
-      request: { conversation: CONVERSATION },
+      request: { conversation: CONVERSATION, ...(reasoningEffort !== undefined && { reasoningEffort }) },
       signal: undefined,
       provider: makeProvider({
-        id: 'deepseek',
+        id: providerId,
+        presetProviderId,
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'deepseek' } }
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'deepseek', baseUrl: 'https://api.deepseek.com/v1' }
+        }
       }),
       model: makeModel({
-        id: `deepseek::${apiModelId}`,
-        providerId: 'deepseek',
+        id: createUniqueModelId(providerId, apiModelId),
+        providerId,
         apiModelId,
         customParameters
       })
@@ -1246,11 +1486,13 @@ describe('buildAgentParams standard model parameters', () => {
       prompt: 'hello',
       providerOptions: options.providerOptions
     })
+    expect(requests).toHaveLength(1)
     expect(requests[0].url).toBe('https://api.deepseek.com/v1/chat/completions')
+    expect(requests[0].body).toHaveProperty('model', apiModelId)
     return requests[0].body
   }
 
-  it.each(['', '  ', 'high'])(
+  it.each(['', '  ', '\t\n', 'high'])(
     'serializes DeepSeek custom effort %j without sending a blank enum (#22527)',
     async (value) => {
       const body = await deepSeekRequestBody('deepseek-v4-flash', [{ name: 'reasoning_effort', type: 'string', value }])
@@ -1270,6 +1512,223 @@ describe('buildAgentParams standard model parameters', () => {
   it.each(['enabled', 'disabled'])('preserves DeepSeek custom thinking type %s', async (type) => {
     const body = await deepSeekRequestBody('deepseek-flash', [{ name: 'thinking', type: 'json', value: { type } }])
     expect(body).toHaveProperty('thinking', { type })
+  })
+
+  it.each([
+    [' high ', 'high'],
+    ['\tlow\n', 'low'],
+    ['  max\r\n ', 'max'],
+    ['\u00a0high\u3000', 'high'],
+    ['high ', 'high'],
+    [' high', 'high'],
+    [' medium ', 'medium'],
+    ['low', 'low'],
+    ['max', 'max'],
+    ['HIGH', 'HIGH'],
+    ['hi gh', 'hi gh'],
+    ['bogus', 'bogus']
+  ])('trims only outer whitespace from DeepSeek Chat effort %j', async (value, expected) => {
+    const body = await deepSeekRequestBody('deepseek-v4-flash', [{ name: 'reasoning_effort', type: 'string', value }])
+    expect(body).toHaveProperty('reasoning_effort', expected)
+  })
+
+  it('trims DeepSeek Chat effort decoded from a JSON string', async () => {
+    const body = await deepSeekRequestBody('deepseek-v4-flash', [
+      { name: 'reasoning_effort', type: 'json', value: '" high "' }
+    ])
+    expect(body).toHaveProperty('reasoning_effort', 'high')
+  })
+
+  it('preserves numeric DeepSeek Chat effort', async () => {
+    const body = await deepSeekRequestBody('deepseek-v4-flash', [
+      { name: 'reasoning_effort', type: 'number', value: 1 }
+    ])
+    expect(body).toHaveProperty('reasoning_effort', 1)
+  })
+
+  it('preserves unrelated DeepSeek Chat strings without adding effort', async () => {
+    const body = await deepSeekRequestBody('deepseek-v4-flash', [
+      { name: 'custom_tag', type: 'string', value: ' keep ' }
+    ])
+    expect(body).toHaveProperty('custom_tag', ' keep ')
+    expect(body).not.toHaveProperty('reasoning_effort')
+  })
+
+  async function flashResponsesBody(customParameters: Model['customParameters'], providerId = 'deepseek') {
+    const { resolveProviderAiSdkConfig: actualResolveProviderAiSdkConfig } =
+      await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+    const preset = providerRegistryService.getProviderPreset('deepseek', ['endpointConfigs', 'models'])
+    const apiModelId = 'deepseek-flash'
+    const flash = preset.models?.find((entry) => entry.apiModelId === apiModelId)
+    assert.isDefined(flash)
+    const isOpenAI = providerId === 'openai'
+    const provider = makeProvider({
+      id: providerId,
+      presetProviderId: providerId === 'custom-deepseek' ? 'deepseek' : undefined,
+      defaultChatEndpoint: isOpenAI ? ENDPOINT_TYPE.OPENAI_RESPONSES : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs:
+        (isOpenAI ? providerRegistryService.getProviderPreset('openai', ['endpointConfigs']) : preset)
+          .endpointConfigs ?? undefined
+    })
+    const captureFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      Response.json({
+        id: 'response',
+        created_at: 0,
+        model: apiModelId,
+        output: [],
+        usage: { input_tokens: 100, output_tokens: 10 }
+      })
+    )
+    const apiKey = vi.spyOn(providerService, 'resolveApiKey').mockReturnValue({
+      value: 'test-key',
+      apiKeySelection: { attribution: 'unknown' }
+    })
+    try {
+      resolveProviderAiSdkConfigMock.mockImplementationOnce(async (p, m, opts) => {
+        const resolved = await actualResolveProviderAiSdkConfig(p, m, opts)
+        resolved.config.providerSettings.fetch = captureFetch
+        return resolved
+      })
+      const built = await buildAgentParams({
+        request: { conversation: CONVERSATION },
+        signal: undefined,
+        provider,
+        model: { ...flash, id: createUniqueModelId(providerId, apiModelId), providerId, customParameters },
+        assistant: makeAssistant()
+      })
+      expect(built.endpointType).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+      expect(built.sdkConfig.providerId).toBe('openai')
+      const { sdkConfig, options } = built
+      await aiCoreGenerateText<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
+        model: sdkConfig.modelId,
+        prompt: 'hello',
+        providerOptions: options.providerOptions
+      })
+      const [url, init] = captureFetch.mock.calls[0]
+      expect(init?.method).toBe('POST')
+      expect(String(url)).toBe(
+        isOpenAI ? 'https://api.openai.com/v1/responses' : 'https://api.deepseek.com/v1/responses'
+      )
+      const body = JSON.parse(String(init?.body))
+      expect(body.model).toBe(apiModelId)
+      expect(body).not.toHaveProperty('reasoning_effort')
+      return body
+    } finally {
+      apiKey.mockRestore()
+    }
+  }
+
+  it.each([
+    [' high ', 'high'],
+    ['\tlow\n', 'low'],
+    ['  max\r\n ', 'max'],
+    [' none ', 'none'],
+    ['high', 'high'],
+    ['none', 'none']
+  ])('serializes DeepSeek Responses effort %j', async (value, expected) => {
+    const body = await flashResponsesBody([{ name: 'reasoning_effort', type: 'string', value }])
+    expect(body.reasoning?.effort).toBe(expected)
+  })
+
+  it.each(['', '  ', '\t\n'])('omits blank DeepSeek Responses effort %j', async (value) => {
+    const body = await flashResponsesBody([{ name: 'reasoning_effort', type: 'string', value }])
+    expect(body).not.toHaveProperty('reasoning.effort')
+  })
+
+  it('trims Responses effort for a derived DeepSeek provider', async () => {
+    const body = await flashResponsesBody(
+      [{ name: 'reasoning_effort', type: 'string', value: ' high ' }],
+      'custom-deepseek'
+    )
+    expect(body.reasoning?.effort).toBe('high')
+  })
+
+  it('preserves unrelated DeepSeek Responses strings', async () => {
+    const body = await flashResponsesBody([{ name: 'custom_tag', type: 'string', value: ' keep ' }])
+    expect(body.custom_tag).toBe(' keep ')
+  })
+
+  it('preserves effort for a DeepSeek model served by OpenAI', async () => {
+    const body = await flashResponsesBody([{ name: 'reasoning_effort', type: 'string', value: ' high ' }], 'openai')
+    expect(body.reasoning?.effort).toBe(' high ')
+  })
+
+  it.each(['', '  ', '\t\n', 'high'])(
+    'serializes DeepSeek namespace effort %j without sending blanks (#27849)',
+    async (value) => {
+      const body = await deepSeekRequestBody('deepseek-flash', [
+        { name: 'deepseek', type: 'json', value: JSON.stringify({ reasoningEffort: value }) }
+      ])
+      expect(body).not.toHaveProperty('reasoningEffort')
+      expect(body).not.toHaveProperty('deepseek')
+      if (value === 'high') expect(body).toHaveProperty('reasoning_effort', 'high')
+      else expect(body).not.toHaveProperty('reasoning_effort')
+    }
+  )
+
+  it('preserves DeepSeek namespace siblings without mutating the custom parameter', async () => {
+    const namespace = { reasoningEffort: '  ', logprobs: true }
+    const body = await deepSeekRequestBody('deepseek-flash', [{ name: 'deepseek', type: 'json', value: namespace }])
+    expect(body).toHaveProperty('logprobs', true)
+    expect(body).not.toHaveProperty('reasoning_effort')
+    expect(body).not.toHaveProperty('reasoningEffort')
+    expect(namespace).toEqual({ reasoningEffort: '  ', logprobs: true })
+  })
+
+  it('keeps the base effort when DeepSeek namespace effort is blank', async () => {
+    const body = await deepSeekRequestBody(
+      'deepseek-flash',
+      [{ name: 'deepseek', type: 'json', value: '{"reasoningEffort":"  "}' }],
+      'low'
+    )
+    expect(body).toHaveProperty('reasoning_effort', 'low')
+  })
+
+  describe('derived DeepSeek Chat namespace effort (#28139)', () => {
+    const alias = 'custom-deepseek'
+    async function requestBody(parameters: Model['customParameters'], effort?: AiChatRequest['reasoningEffort']) {
+      const body = await deepSeekRequestBody('deepseek-v4-flash', parameters, effort, alias, 'deepseek')
+      expect(body).not.toHaveProperty('reasoningEffort')
+      expect(body).not.toHaveProperty(alias)
+      expect(body).not.toHaveProperty('deepseek')
+      return body
+    }
+
+    it.each(['', '  ', '\t ', '\t\n'])('keeps Max for blank alias effort %j', async (reasoningEffort) => {
+      const body = await requestBody([{ name: alias, type: 'json', value: JSON.stringify({ reasoningEffort }) }], 'max')
+      expect(body).toHaveProperty('reasoning_effort', 'max')
+    })
+
+    it('omits blank alias effort without a selection and preserves siblings and input', async () => {
+      const namespace = { reasoningEffort: '\t ', logprobs: true }
+      const body = await requestBody([{ name: alias, type: 'json', value: namespace }])
+      expect(body).not.toHaveProperty('reasoning_effort')
+      expect(body).toHaveProperty('logprobs', true)
+      expect(namespace).toEqual({ reasoningEffort: '\t ', logprobs: true })
+    })
+
+    it.each([
+      [alias, '{"reasoningEffort":"high"}', 'high'],
+      [alias, '{}', 'max'],
+      ['deepseek', '{"reasoningEffort":"  "}', 'max']
+    ])('sends %s namespace %s with effort %s', async (name, value, expected) => {
+      const body = await requestBody([{ name, type: 'json', value }], 'max')
+      expect(body).toHaveProperty('reasoning_effort', expected)
+    })
+
+    it.each([
+      [alias, 'deepseek'],
+      ['deepseek', alias]
+    ])('keeps valid %s effort when %s is blank', async (valid, blank) => {
+      const body = await requestBody(
+        [
+          { name: valid, type: 'json', value: { reasoningEffort: 'high' } },
+          { name: blank, type: 'json', value: { reasoningEffort: ' ' } }
+        ],
+        'max'
+      )
+      expect(body).toHaveProperty('reasoning_effort', 'high')
+    })
   })
 
   it('keeps OpenAI store out of native Gemini requests while preserving custom Gemini fields', async () => {
@@ -1465,14 +1924,22 @@ describe('buildAgentParams standard model parameters', () => {
 
   describe('DashScope serialized temperatures', () => {
     it.each([
-      { apiModelId: 'qwen-long', source: 'assistant', temperature: 2, expected: 1.9 },
-      { apiModelId: 'qwen-long', source: 'assistant', temperature: 1.5, expected: 1.5 },
-      { apiModelId: 'qwen-long', source: 'gateway', temperature: 2, expected: 1.9 },
-      { apiModelId: 'qwen-long', source: 'gateway namespace', temperature: 2, expected: 1.9 },
-      { apiModelId: 'deepseek-v3', source: 'assistant', temperature: 2, expected: 2 }
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'assistant', temperature: 2, expected: 1.9 },
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'assistant', temperature: 1.5, expected: 1.5 },
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'gateway', temperature: 2, expected: 1.9 },
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'gateway namespace', temperature: 2, expected: 1.9 },
+      { apiModelId: 'deepseek-v3', providerId: 'dashscope', source: 'assistant', temperature: 2, expected: 2 },
+      {
+        apiModelId: 'qwen-long',
+        providerId: 'copied-dashscope-uuid',
+        presetProviderId: 'dashscope',
+        source: 'assistant',
+        temperature: 2,
+        expected: 1.9
+      }
     ])(
-      'sends $expected for $apiModelId with $source temperature $temperature',
-      async ({ apiModelId, source, temperature, expected }) => {
+      'sends $expected for $apiModelId via $providerId with $source temperature $temperature',
+      async ({ apiModelId, providerId, presetProviderId, source, temperature, expected }) => {
         let serializedBody: string | undefined
         const providerSettings = {
           apiKey: 'sk-test',
@@ -1496,11 +1963,12 @@ describe('buildAgentParams standard model parameters', () => {
           },
           signal: undefined,
           provider: makeProvider({
-            id: 'dashscope',
+            id: providerId,
+            ...(presetProviderId && { presetProviderId }),
             defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
             endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai-compatible' } }
           }),
-          model: makeModel({ id: `dashscope::${apiModelId}`, providerId: 'dashscope', apiModelId }),
+          model: makeModel({ id: createUniqueModelId(providerId, apiModelId), providerId, apiModelId }),
           assistant: source.startsWith('gateway')
             ? undefined
             : makeAssistant({ settings: { enableTemperature: true, temperature } })
@@ -1530,10 +1998,18 @@ describe('buildAgentParams standard model parameters', () => {
       { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: -0.5, expected: 0 },
       { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: 2, expected: 1, storedMax: 2 },
       { providerId: 'zhipu', apiModelId: 'glm-4.7', temperature: 1.5, expected: 1.5, override: true },
-      { providerId: 'openrouter', apiModelId: 'glm-5.1', temperature: 1.5, expected: 1.5, override: true }
+      { providerId: 'openrouter', apiModelId: 'glm-5.1', temperature: 1.5, expected: 1.5, override: true },
+      {
+        providerId: 'copied-zhipu-uuid',
+        presetProviderId: 'zhipu',
+        apiModelId: 'glm-5.1',
+        temperature: 1.5,
+        expected: 1,
+        override: true
+      }
     ])(
       'sends $expected for $providerId:$apiModelId with temperature $temperature',
-      async ({ providerId, apiModelId, temperature, expected, override, storedMax }) => {
+      async ({ providerId, presetProviderId, apiModelId, temperature, expected, override, storedMax }) => {
         const fetch = vi.fn<typeof globalThis.fetch>(async () =>
           Response.json({
             choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
@@ -1546,7 +2022,11 @@ describe('buildAgentParams standard model parameters', () => {
         const { sdkConfig, options } = await buildAgentParams({
           request: { conversation: CONVERSATION, ...(override && { callOverrides: { temperature } }) },
           signal: undefined,
-          provider: makeProvider({ id: providerId, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }),
+          provider: makeProvider({
+            id: providerId,
+            ...(presetProviderId && { presetProviderId }),
+            defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+          }),
           model: makeModel({
             id: createUniqueModelId(providerId, apiModelId),
             providerId,
@@ -2097,6 +2577,14 @@ describe('buildAgentParams web-tool routing', () => {
       expectedRoute: 'client'
     },
     {
+      name: 'Web Search plugin is disabled but native search is available',
+      disabled: ['builtin.web-search'],
+      modelToolsPreferred: false,
+      defaultSearchKeywordsProvider: 'exa-mcp',
+      defaultFetchUrlsProvider: 'jina',
+      expectedRoute: 'server'
+    },
+    {
       name: 'configured services are preferred but unavailable',
       modelToolsPreferred: false,
       defaultSearchKeywordsProvider: null,
@@ -2105,7 +2593,14 @@ describe('buildAgentParams web-tool routing', () => {
     }
   ])(
     'injects only $expectedRoute implementations when $name',
-    async ({ modelToolsPreferred, defaultSearchKeywordsProvider, defaultFetchUrlsProvider, expectedRoute }) => {
+    async ({
+      modelToolsPreferred,
+      defaultSearchKeywordsProvider,
+      defaultFetchUrlsProvider,
+      expectedRoute,
+      disabled
+    }) => {
+      mockBuiltinPlugins(disabled)
       const preferences = new Map<string, unknown>([
         ['app.developer_mode.enabled', false],
         ['chat.web_search.model_tools_preferred', modelToolsPreferred],
@@ -3949,7 +4444,7 @@ describe('resolveTools citation provenance', () => {
   it('reports citation capability for a selected first-party entry', async () => {
     registry.register(entry)
     const result = await resolveTools({ conversation: CONVERSATION }, undefined, makeModel(), false, [])
-    expect(result.hasCitableTools).toBe(true)
+    expect(result.citableTools).toEqual(['web_search'])
   })
 
   it('does not report citation capability when a Gateway client tool overrides the name', async () => {
@@ -3964,7 +4459,7 @@ describe('resolveTools citation provenance', () => {
     )
 
     expect(result.tools?.web_search).toBe(customTool)
-    expect(result.hasCitableTools).toBe(false)
+    expect(result.citableTools).toEqual([])
   })
 })
 
@@ -4004,7 +4499,7 @@ describe('assistant render_ui selection', () => {
 
   beforeEach(() => {
     registry.register(createGenUiToolEntry())
-    preferenceGetMock.mockImplementation((key) => key === 'chat.gen_ui.enabled')
+    preferenceGetMock.mockImplementation((key) => (key === 'chat.gen_ui.enabled' ? true : undefined))
   })
   afterEach(() => {
     registry.deregister('render_ui')
@@ -4015,7 +4510,7 @@ describe('assistant render_ui selection', () => {
   it('offers render_ui inline in conversations while the switch is on', async () => {
     expect(await offered({ conversation: CONVERSATION })).toEqual({ inline: ['render_ui'], deferred: [] })
 
-    preferenceGetMock.mockReturnValue(false)
+    preferenceGetMock.mockReturnValue(undefined)
     expect((await offered({ conversation: CONVERSATION })).inline).not.toContain('render_ui')
   })
 
@@ -4072,7 +4567,7 @@ describe('assistant render_ui selection', () => {
 describe('assistant automation tool selection', () => {
   beforeEach(() => {
     for (const entry of createAutomationReplToolEntries()) registry.register(entry)
-    preferenceGetMock.mockImplementation((key) => key === 'app.browser.agent_control.enabled')
+    preferenceGetMock.mockImplementation((key) => (key === 'app.browser.agent_control.enabled' ? true : undefined))
   })
   afterEach(() => {
     for (const entry of createAutomationReplToolEntries()) registry.deregister(entry.name)
@@ -4105,7 +4600,7 @@ describe('assistant automation tool selection', () => {
     preferenceGetMock.mockImplementation((key) => {
       if (key === 'app.browser.agent_control.enabled') return browser
       if (key === 'app.computer_use.agent_control.enabled') return computer
-      return false
+      return undefined
     })
   }
   const expectDescription = (description: string | undefined, browser: boolean, computer: boolean) => {

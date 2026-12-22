@@ -4,6 +4,7 @@ import path from 'node:path'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
+import { isSameOrInside } from '@main/utils/file'
 
 const logger = loggerService.withContext('NotesDirectory')
 
@@ -18,8 +19,8 @@ export function validateNotesDirectory(dirPath: string): boolean {
     const filesDir = path.resolve(application.getPath('feature.files.data'))
     const currentNotesDir = path.resolve(application.getPath('feature.notes.data'))
     if (
-      normalizedPath.startsWith(filesDir) ||
-      normalizedPath.startsWith(appDataPath) ||
+      isSameOrInside(normalizedPath, filesDir) ||
+      isSameOrInside(normalizedPath, appDataPath) ||
       normalizedPath === currentNotesDir
     ) {
       logger.warn(`Invalid directory selection: ${normalizedPath} (app data directory)`)

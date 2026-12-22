@@ -236,12 +236,10 @@ describe('local agent model search', () => {
     const native = screen.getByRole('option', { name: 'Native model', selected: true })
     expect(native).toHaveAttribute('aria-disabled', 'true')
     expect(native).toHaveAccessibleDescription('Default switching unavailable')
+    expect(screen.getByRole('option', { name: 'Gateway model' })).toBeVisible()
     await user.click(native)
     expect(onSelect).not.toHaveBeenCalled()
-    await user.click(screen.getByTestId('local-agent-model-selector-group-provider:Provider A'))
-    expect(screen.getByRole('option', { name: 'Gateway model' })).toBeVisible()
-    screen.getByRole('textbox').focus()
-    await user.keyboard('{Enter}')
+    await user.keyboard('{ArrowDown}{Enter}')
     expect(onSelect).toHaveBeenCalledWith('gateway')
   })
 
@@ -341,8 +339,7 @@ describe('local agent model search', () => {
     await user.click(screen.getByRole('button', { name: '清除' }))
     expect(search).toHaveFocus()
     expect(screen.getByRole('option', { name: 'Alpha', selected: true })).toBeVisible()
-    await user.click(screen.getByTestId('local-agent-model-selector-group-provider:Provider B'))
-    await user.keyboard('{Enter}')
+    await user.keyboard('{ArrowDown}{Enter}')
     expect(onSelect).toHaveBeenCalledWith('beta')
     await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
   })
@@ -402,11 +399,8 @@ describe('local agent model search', () => {
     await user.keyboard(' ')
     expect(expandedVision).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByRole('option', { name: 'DeepSeek R1' })).toBeVisible()
-    await user.click(screen.getByTestId('local-agent-model-selector-group-provider:CherryAI'))
-    expect(screen.getByRole('option', { name: 'Kimi VL' })).toBeVisible()
   })
-
-  it('filters local agent models by group in the two-column sidebar and searches across all groups without an All button', async () => {
+  it('shows native and gateway models together and searches across providers', async () => {
     const user = userEvent.setup()
     render(
       <LocalAgentModelSelector
@@ -423,25 +417,16 @@ describe('local agent model search', () => {
     )
 
     await user.click(screen.getByRole('button', { name: 'Models' }))
-    const sidebar = screen.getByTestId('local-agent-model-selector-group-sidebar')
-    expect(within(sidebar).queryByTestId('local-agent-model-selector-group-all')).not.toBeInTheDocument()
-    expect(within(sidebar).getByTestId('local-agent-model-selector-group-native')).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
     expect(screen.getByRole('option', { name: 'Native Alpha' })).toBeVisible()
-
-    await user.click(within(sidebar).getByTestId('local-agent-model-selector-group-provider:Provider B'))
+    expect(screen.getByRole('option', { name: 'Gateway A' })).toBeVisible()
     expect(screen.getByRole('option', { name: 'Gateway B' })).toBeVisible()
-    expect(screen.queryByRole('option', { name: 'Gateway A' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: 'Native Alpha' })).not.toBeInTheDocument()
 
     await user.type(screen.getByRole('textbox'), 'Alpha')
-    expect(within(sidebar).queryByTestId('model-selector-group-indicator')).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Native Alpha' })).toBeVisible()
+    expect(screen.queryByRole('option', { name: 'Gateway A' })).not.toBeInTheDocument()
   })
 
-  it('keeps the single-group list container in a min-h-0 flex wrapper so large catalogs scroll instead of overflowing', async () => {
+  it('keeps keyboard navigation in view for large catalogs', async () => {
     const user = userEvent.setup()
     render(
       <LocalAgentModelSelector
@@ -459,10 +444,6 @@ describe('local agent model search', () => {
     )
 
     await user.click(screen.getByRole('button', { name: 'Models' }))
-    expect(screen.queryByTestId('local-agent-model-selector-group-sidebar')).not.toBeInTheDocument()
-    const wrapper = screen.getByTestId('local-agent-model-selector-list-container')
-    expect(wrapper).toHaveClass('flex', 'min-h-0', 'flex-1')
-
     await user.keyboard('{PageDown}{ArrowDown}')
     const search = screen.getByRole('textbox')
     expect(search).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: 'Native model 13' }).id)

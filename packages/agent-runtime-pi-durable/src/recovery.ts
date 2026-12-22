@@ -11,14 +11,19 @@ import {
   type Tx,
   type EntryId,
   type ConversationId,
+  type ConversationDocToken,
+  type JsonObject,
   type Cursor,
   type Storage,
   type TaskId,
   type TaskState
 } from '@earendil-works/pi-durable'
 
-import { decodeEntry, needsReopen, type HistoryEntry } from '@cherrystudio/agent-behavior'
 import { runtimeId, type ThreadId } from '@cherrystudio/agent-runtime'
+
+import { needsReopen } from './behavior/core/driver/lifecycle'
+import { decodeEntry } from './behavior/core/entryCodec'
+import type { HistoryEntry } from './behavior/core/facts'
 
 const ctx = BACKGROUND_CONTEXT
 
@@ -108,6 +113,28 @@ async function needsBehaviorRecovery(storage: Storage, id: ConversationId) {
   return needsReopen(history)
 }
 
+async function hasParkedFollowups(storage: Storage, conversationId: ConversationId) {
+  async function read<T extends JsonObject>({ definition }: ConversationDocToken<T>) {
+    const address = await storage.findDocument(
+      { scope: { kind: 'conversation', conversationId }, kind: definition.kind },
+      'current',
+      ctx
+    )
+    const doc = address && (await storage.document(address.id, 'current', ctx))
+    if (!doc) return definition.initial()
+    if (doc.version === definition.version) return doc.value as T
+    if (doc.version < definition.version && definition.migrate) return definition.migrate(doc.value, doc.version)
+    throw new Error(`Unsupported ${definition.kind} document version ${doc.version}`)
+  }
+
+  const inbox = await read(InboxDoc)
+  const first = inbox.items[0]
+  if (first?.mode !== 'followUp' || inbox.items.some((item) => item.mode !== 'followUp')) return false
+  if (inbox.followUpsPaused || (inbox.followUpsDeferred && first.editHold)) return true
+  // A failed generation can leave ordinary follow-ups waiting for the next user input.
+  return !(await read(LiveDoc)).run
+}
+
 export async function readDurableWork(
   storage: Storage,
   hasProductHost: (root: ThreadId) => boolean = () => true
@@ -115,7 +142,8 @@ export async function readDurableWork(
   const archives = new Set<ConversationId>()
   const behavior = new Set<ConversationId>()
   const legacyBehavior: ThreadId[] = []
-  const ids = new Set<ConversationId>()
+  const executingIds = new Set<ConversationId>()
+  const queuedIds = new Set<ConversationId>()
   const pinnedModels: { conversation: ConversationId; model: ModelRef }[] = []
   const abandoned = new Set<TaskId>()
   for (const status of nonterminalTaskStates) {
@@ -123,7 +151,7 @@ export async function readDurableWork(
     do {
       const page = await storage.scanTasks({ status }, 128, cursor, ctx)
       for (const task of page.items) {
-        ids.add(task.conversationId)
+        executingIds.add(task.conversationId)
         if (task.kind === GenerationTask.definition.name || task.kind === CompactionTask.definition.name) {
           const checkpoint = task.state.checkpoint as GenerationCheckpoint | CompactionCheckpoint | undefined
           const model =
@@ -144,6 +172,7 @@ export async function readDurableWork(
     let cursor: Cursor | undefined
     do {
       const page = await storage.scanSubmissions({ status }, 128, cursor, ctx)
+      const ids = status === 'queued' ? queuedIds : executingIds
       for (const record of page.items) ids.add(record.conversationId)
       cursor = page.next
     } while (cursor)
@@ -195,8 +224,12 @@ export async function readDurableWork(
     roots.set(thread, root)
     return root
   }
-  for (const id of ids) await resolve(id, false)
+  for (const id of executingIds) await resolve(id, false)
   const executingRoots = new Set(roots.values())
+  for (const id of queuedIds) {
+    const root = await resolve(id, false)
+    if (root && !executingRoots.has(root) && !(await hasParkedFollowups(storage, id))) executingRoots.add(root)
+  }
   for (const id of legacyBehavior) await resolve(Number(id) as ConversationId, false)
   for (const id of behavior) {
     // A behavior hint can outlive the goal or child that recorded it until the next clean close.

@@ -14,6 +14,13 @@ export interface ExecResult {
   logs?: string[]
   error?: string
   isError?: boolean
+  /**
+   * A trusted terminal failure captured on the host from a nested tool result
+   * (see `localToolTerminalOutcome`), which worker transfer would otherwise
+   * strip of its provenance brand. Set by the AI-SDK exec adapter, never by
+   * cell code.
+   */
+  terminalFailure?: { error: string; userMessage?: string; i18nKey?: string }
 }
 
 export interface ExecCodeContext {

@@ -34,6 +34,7 @@ export interface PaintingData {
   model?: string
   prompt: string
   files: FileMetadata[]
+  requestedSize?: string
   inputFiles?: FileEntry[]
   persistedAt?: string
   generationStatus?: PaintingGenerationStatus | null

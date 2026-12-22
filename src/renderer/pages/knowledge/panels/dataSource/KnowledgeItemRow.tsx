@@ -1,11 +1,11 @@
 import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useMemo } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox, NormalTooltip } from '@cherrystudio/ui'
+import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import KnowledgeRowActionsMenu from '@renderer/pages/knowledge/components/KnowledgeRowActionsMenu'
 import { toast } from '@renderer/services/toast'
@@ -70,6 +70,50 @@ const KnowledgeDirectoryCopyStatus = ({ itemId }: { itemId: string }) => {
   return t('knowledge.data_source.status.copying', { percent: progress })
 }
 
+const TruncatedStatusLabel = ({ children }: { children: ReactNode }) => {
+  const [label, setLabel] = useState<HTMLSpanElement | null>(null)
+  const [overflowing, setOverflowing] = useState(false)
+
+  const updateOverflow = useCallback(() => {
+    if (!label) return
+    setOverflowing(label.scrollWidth > label.clientWidth)
+  }, [label])
+
+  useLayoutEffect(() => {
+    updateOverflow()
+  }, [updateOverflow, children])
+
+  useLayoutEffect(() => {
+    if (!label) return undefined
+    const cleanups: Array<() => void> = []
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const resizeObserver = new ResizeObserver(updateOverflow)
+      resizeObserver.observe(label)
+      cleanups.push(() => resizeObserver.disconnect())
+    }
+
+    // Progress subscriptions can update the text without rerendering this label.
+    if (typeof MutationObserver !== 'undefined') {
+      const mutationObserver = new MutationObserver(updateOverflow)
+      mutationObserver.observe(label, { childList: true, characterData: true, subtree: true })
+      cleanups.push(() => mutationObserver.disconnect())
+    }
+
+    return () => {
+      for (const cleanup of cleanups) cleanup()
+    }
+  }, [label, updateOverflow])
+
+  return (
+    <Tooltip content={children} placement="top" delay={300} isDisabled={!overflowing} asChild>
+      <span ref={setLabel} className="@max-2xl:truncate">
+        {children}
+      </span>
+    </Tooltip>
+  )
+}
+
 const KnowledgeItemStatusBadge = ({
   failureReason,
   status,
@@ -91,14 +135,18 @@ const KnowledgeItemStatusBadge = ({
   const content = (
     <span
       className={cn(
-        'inline-flex shrink-0 items-center gap-1 text-xs',
+        'inline-flex shrink-0 items-center gap-1 text-xs @max-2xl:max-w-full @max-2xl:[&>svg]:shrink-0',
         failureReason && 'cursor-help',
         status.textClassName
       )}
       tabIndex={failureReason ? 0 : undefined}
       aria-label={failureReason ?? undefined}>
       {icon}
-      <span>{statusText}</span>
+      {failureReason ? (
+        <span className="@max-2xl:truncate">{statusText}</span>
+      ) : (
+        <TruncatedStatusLabel>{statusText}</TruncatedStatusLabel>
+      )}
     </span>
   )
 
@@ -138,6 +186,54 @@ const DirectoryStatus = ({
   )
 }
 
+const TruncatedGridCell = ({ text, className }: { text: string; className: string }) => {
+  const [element, setElement] = useState<HTMLDivElement | null>(null)
+  const textRef = useRef<HTMLSpanElement>(null)
+  const [overflowing, setOverflowing] = useState(false)
+  const [keyboardFocused, setKeyboardFocused] = useState(false)
+  const [tooltipOpen, setTooltipOpen] = useState(false)
+
+  useLayoutEffect(() => {
+    const label = textRef.current
+    if (!element || !label) return undefined
+
+    // Compare fractional widths so a visible ellipsis cannot be lost to integer rounding.
+    const update = () => setOverflowing(label.getBoundingClientRect().width > element.getBoundingClientRect().width)
+    update()
+
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [element, text])
+
+  useLayoutEffect(() => {
+    if (keyboardFocused) setTooltipOpen(overflowing)
+  }, [keyboardFocused, overflowing])
+
+  return (
+    // Disabling an asChild tooltip replaces its trigger, so keep it mounted through keyboard focus.
+    <Tooltip
+      content={text}
+      placement="top"
+      delay={300}
+      isDisabled={!overflowing && !keyboardFocused}
+      isOpen={keyboardFocused ? overflowing && tooltipOpen : undefined}
+      onOpenChange={keyboardFocused ? setTooltipOpen : undefined}
+      asChild>
+      <div
+        role="gridcell"
+        ref={setElement}
+        className={cn('truncate', className)}
+        tabIndex={overflowing ? 0 : keyboardFocused ? -1 : undefined}
+        onFocus={(event) => setKeyboardFocused(event.currentTarget.matches(':focus-visible'))}
+        onBlur={() => setKeyboardFocused(false)}>
+        <span ref={textRef}>{text}</span>
+      </div>
+    </Tooltip>
+  )
+}
+
 const KnowledgeItemRow = ({
   item,
   selected,
@@ -169,18 +265,18 @@ const KnowledgeItemRow = ({
 
   // Row actions, surfaced via the whole-row right-click menu (replacing the old per-row more
   // button). Same shape the navigator's KnowledgeBaseRow uses, so presentation stays consistent.
-  const contextMenuItems = useMemo<CommandContextMenuExtraItem[]>(() => {
-    const items: CommandContextMenuExtraItem[] = []
+  const contextMenuItems = useMemo<MenuAction[]>(() => {
+    const items: MenuAction[] = []
 
     // Notes have no external source to preview — their original text opens via the row's primary
     // click — so the "preview original" action only applies to files, URLs, and directories.
     if (item.type !== 'note') {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'preview-source',
         label: t('knowledge.data_source.actions.preview_source'),
         icon: <BookOpen className="size-3.5" />,
-        onSelect: () => {
+        run: () => {
           void Promise.resolve(onPreviewSource()).catch((error) => {
             toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.preview.failed')))
           })
@@ -190,21 +286,21 @@ const KnowledgeItemRow = ({
 
     if (canViewChunks) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'view-chunks',
         label: t('knowledge.data_source.actions.view_chunks'),
         icon: <Eye className="size-3.5" />,
-        onSelect: onViewChunks
+        run: onViewChunks
       })
     }
 
     if (canReindex) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'reindex',
         label: t('knowledge.data_source.actions.reindex'),
         icon: <RefreshCw className="size-3.5" />,
-        onSelect: () => {
+        run: () => {
           void Promise.resolve(onReindex()).catch((error) => {
             toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.reindex_failed')))
           })
@@ -214,12 +310,12 @@ const KnowledgeItemRow = ({
 
     items.push({ type: 'separator' })
     items.push({
-      type: 'item',
+      type: 'command',
       id: 'delete',
       label: t('knowledge.data_source.actions.delete'),
       icon: <Trash2 className="size-3.5" />,
       destructive: true,
-      onSelect: () => {
+      run: () => {
         void Promise.resolve(onDelete()).catch((error) => {
           toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.delete_failed')))
         })
@@ -242,9 +338,10 @@ const KnowledgeItemRow = ({
   }
 
   return (
-    <CommandContextMenu location="webcontents.context" extraItems={contextMenuItems}>
+    <CommandContextMenu location="resource.context" target={{ resourceId: item.id }} contributions={contextMenuItems}>
       <div
         role="row"
+        data-knowledge-item-id={item.id}
         data-state={selected ? 'selected' : undefined}
         tabIndex={canActivate ? 0 : undefined}
         aria-label={canActivate ? t('knowledge.data_source.table.open_row', { title }) : undefined}
@@ -276,7 +373,9 @@ const KnowledgeItemRow = ({
             <Icon className={cn('size-3.5', icon.iconClassName)} />
           </span>
           <div className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm text-foreground" title={fullTitle}>
+            <span
+              className={cn('text-sm text-foreground', item.type === 'directory' ? 'wrap-anywhere' : 'truncate')}
+              title={fullTitle}>
               {title}
             </span>
             {item.status === 'failed' ? (
@@ -284,9 +383,7 @@ const KnowledgeItemRow = ({
             ) : null}
           </div>
         </div>
-        <div role="gridcell" className="truncate text-xs text-muted-foreground">
-          {typeLabel}
-        </div>
+        <TruncatedGridCell text={typeLabel} className="text-xs text-muted-foreground" />
         <div role="gridcell">
           <Status
             itemId={item.id}
@@ -305,11 +402,9 @@ const KnowledgeItemRow = ({
             }
           />
         </div>
-        <div role="gridcell" className="truncate text-xs text-foreground-tertiary">
-          {updatedAt}
-        </div>
+        <TruncatedGridCell text={updatedAt} className="text-xs text-foreground-tertiary" />
         <div role="gridcell" className="flex items-center justify-center" onClick={(event) => event.stopPropagation()}>
-          <KnowledgeRowActionsMenu items={contextMenuItems} />
+          <KnowledgeRowActionsMenu resourceId={item.id} items={contextMenuItems} />
         </div>
       </div>
     </CommandContextMenu>

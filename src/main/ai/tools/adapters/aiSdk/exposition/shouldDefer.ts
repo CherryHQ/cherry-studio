@@ -6,6 +6,7 @@
 
 import { countToolTokens } from '@main/ai/tokens/footprint'
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
+import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import { serializeToolSchema } from '../meta/schemaStub'
 import type { ToolEntry } from '../types'
@@ -29,7 +30,10 @@ export interface ShouldDeferOptions {
    * Opt-in Code Mode (issue #25379): defer every `auto` candidate regardless
    * of the token threshold / minimum-count gates so the search + exec path is
    * always available on small-context local models. `never` entries (notably
-   * approval-gated tools) are still never deferred.
+   * approval-gated tools) are still never deferred. `generate_image` is also
+   * exempt: its generated-image part carries the inline preview and Markdown
+   * export, and nested execution emits only the outer `tool_exec` part, so
+   * forced deferral would lose both (the exec adapter refuses it nested).
    */
   readonly forceDeferAuto?: boolean
 }
@@ -65,7 +69,9 @@ async function resolveAutoDeferred(
   // Code Mode opt-in: expose the search + exec path even for tiny pools where
   // the meta-tools round-trip would otherwise cost more than inlining. The
   // point is enabling single-cell fan-out on small-context local models.
-  if (forceDeferAuto) return autoCandidates
+  // `generate_image` stays inline (see ShouldDeferOptions): a direct part is
+  // what the renderer preview and image export consume.
+  if (forceDeferAuto) return autoCandidates.filter((e) => e.name !== GENERATE_IMAGE_TOOL_NAME)
   if (autoCandidates.length < MIN_AUTO_DEFER_COUNT) return []
   const autoCost = await estimateAutoTokens(autoCandidates)
   return autoCost > threshold && autoCost > META_TOOLS_OVERHEAD_TOKENS ? autoCandidates : []
