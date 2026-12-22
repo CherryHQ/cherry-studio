@@ -6268,6 +6268,7 @@
   "settings.mcp.resources.mimeType": "Τύπος MIME",
   "settings.mcp.resources.noResourcesAvailable": "Δεν υπάρχουν διαθέσιμοι πόροι",
   "settings.mcp.resources.refreshFailed": "Δεν ήταν δυνατή η ανανέωση της προεπισκόπησης. Εμφανίζεται το περιεχόμενο που φορτώθηκε την τελευταία φορά.",
+  "settings.mcp.resources.refreshFailedBinary": "Δεν ήταν δυνατή η ανανέωση της προεπισκόπησης. Το δυαδικό περιεχόμενο δεν μπορεί να προβληθεί σε προεπισκόπηση.",
   "settings.mcp.resources.size": "Μέγεθος",
   "settings.mcp.resources.text": "Κείμενο",
   "settings.mcp.runtimeStatus.authRequired": "Απαιτείται σύνδεση",
