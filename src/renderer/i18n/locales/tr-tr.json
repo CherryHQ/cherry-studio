@@ -6268,6 +6268,7 @@
   "settings.mcp.resources.mimeType": "MIME Türü",
   "settings.mcp.resources.noResourcesAvailable": "Kullanılabilir kaynak yok",
   "settings.mcp.resources.refreshFailed": "Önizleme yenilenemedi. Son yüklenen içerik gösteriliyor.",
+  "settings.mcp.resources.refreshFailedBinary": "Önizleme yenilenemedi. İkili içerik önizlenemez.",
   "settings.mcp.resources.size": "Boyut",
   "settings.mcp.resources.text": "Metin",
   "settings.mcp.runtimeStatus.authRequired": "Oturum açma gerekli",
