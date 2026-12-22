@@ -14,6 +14,10 @@ jobs:
           fetch-depth: 12
           persist-credentials: false
       - uses: ./.github/actions/setup-validation
+      - name: Build Linux node-pty with the runner Node headers
+        run: |
+          pnpm exec node-gyp rebuild --directory="$(realpath node_modules/node-pty)" --nodedir="$(dirname "$(dirname "$(which node)")")"
+          node -e "require('node-pty')"
       - name: Run real Linux PTY, pipe, Host and capacity tests
         run: |
           uname -a
