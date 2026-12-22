@@ -4749,7 +4749,7 @@
   "scheduledTasks.detail.count.failed": "{{count}} başarısız",
   "scheduledTasks.detail.count.missed": "{{count}} kaçırıldı",
   "scheduledTasks.detail.nextRun": "Sonraki çalıştırma",
-  "scheduledTasks.detail.openConversation": "Oturumu aç",
+  "scheduledTasks.detail.openConversation": "Bağlı oturumu aç",
   "scheduledTasks.detail.recent": "Son 7 gün: {{summary}}",
   "scheduledTasks.detail.runs": "Çalıştırmalar",
   "scheduledTasks.duration.minutes": "{{minutes}} dk {{seconds}} sn",

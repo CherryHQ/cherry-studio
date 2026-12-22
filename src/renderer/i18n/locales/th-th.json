@@ -4749,7 +4749,7 @@
   "scheduledTasks.detail.count.failed": "ล้มเหลว {{count}}",
   "scheduledTasks.detail.count.missed": "พลาด {{count}}",
   "scheduledTasks.detail.nextRun": "รันครั้งถัดไป",
-  "scheduledTasks.detail.openConversation": "เปิดเซสชัน",
+  "scheduledTasks.detail.openConversation": "เปิดเซสชันที่เชื่อมโยง",
   "scheduledTasks.detail.recent": "7 วันที่ผ่านมา: {{summary}}",
   "scheduledTasks.detail.runs": "ประวัติการรัน",
   "scheduledTasks.duration.minutes": "{{minutes}} นาที {{seconds}} วินาที",

@@ -4749,7 +4749,7 @@
   "scheduledTasks.detail.count.failed": "失敗 {{count}}",
   "scheduledTasks.detail.count.missed": "未実行 {{count}}",
   "scheduledTasks.detail.nextRun": "次回の実行",
-  "scheduledTasks.detail.openConversation": "セッションを開く",
+  "scheduledTasks.detail.openConversation": "関連付けられたセッションを開く",
   "scheduledTasks.detail.recent": "過去 7 日間：{{summary}}",
   "scheduledTasks.detail.runs": "実行記録",
   "scheduledTasks.duration.minutes": "{{minutes}} 分 {{seconds}} 秒",

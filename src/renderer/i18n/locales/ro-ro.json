@@ -4754,7 +4754,7 @@
   "scheduledTasks.detail.count.failed": "Eșuate: {{count}}",
   "scheduledTasks.detail.count.missed": "Ratate: {{count}}",
   "scheduledTasks.detail.nextRun": "Următoarea rulare",
-  "scheduledTasks.detail.openConversation": "Deschide sesiunea",
+  "scheduledTasks.detail.openConversation": "Deschide sesiunea asociată",
   "scheduledTasks.detail.recent": "Ultimele 7 zile: {{summary}}",
   "scheduledTasks.detail.runs": "Rulări",
   "scheduledTasks.duration.minutes": "{{minutes}} min {{seconds}} s",

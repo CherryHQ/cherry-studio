@@ -4749,7 +4749,7 @@
   "scheduledTasks.detail.count.failed": "실패 {{count}}",
   "scheduledTasks.detail.count.missed": "놓침 {{count}}",
   "scheduledTasks.detail.nextRun": "다음 실행",
-  "scheduledTasks.detail.openConversation": "세션 열기",
+  "scheduledTasks.detail.openConversation": "연결된 세션 열기",
   "scheduledTasks.detail.recent": "최근 7일: {{summary}}",
   "scheduledTasks.detail.runs": "실행 기록",
   "scheduledTasks.duration.minutes": "{{minutes}}분 {{seconds}}초",

@@ -4811,7 +4811,7 @@
   "scheduledTasks.detail.count.failed": "Nieudane: {{count}}",
   "scheduledTasks.detail.count.missed": "Pominięte: {{count}}",
   "scheduledTasks.detail.nextRun": "Następne uruchomienie",
-  "scheduledTasks.detail.openConversation": "Otwórz sesję",
+  "scheduledTasks.detail.openConversation": "Otwórz powiązaną sesję",
   "scheduledTasks.detail.recent": "Ostatnie 7 dni: {{summary}}",
   "scheduledTasks.detail.runs": "Uruchomienia",
   "scheduledTasks.duration.minutes": "{{minutes}} min {{seconds}} s",

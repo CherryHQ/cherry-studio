@@ -4754,7 +4754,7 @@
   "scheduledTasks.detail.count.failed": "Neúspěšná: {{count}}",
   "scheduledTasks.detail.count.missed": "Zmeškaná: {{count}}",
   "scheduledTasks.detail.nextRun": "Další spuštění",
-  "scheduledTasks.detail.openConversation": "Otevřít relaci",
+  "scheduledTasks.detail.openConversation": "Otevřít propojenou relaci",
   "scheduledTasks.detail.recent": "Posledních 7 dní: {{summary}}",
   "scheduledTasks.detail.runs": "Spuštění",
   "scheduledTasks.duration.minutes": "{{minutes}} min {{seconds}} s",

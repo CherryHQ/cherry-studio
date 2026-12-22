@@ -4749,7 +4749,7 @@
   "scheduledTasks.detail.count.failed": "{{count}} thất bại",
   "scheduledTasks.detail.count.missed": "{{count}} bị lỡ",
   "scheduledTasks.detail.nextRun": "Lần chạy tiếp theo",
-  "scheduledTasks.detail.openConversation": "Mở phiên",
+  "scheduledTasks.detail.openConversation": "Mở phiên liên kết",
   "scheduledTasks.detail.recent": "7 ngày qua: {{summary}}",
   "scheduledTasks.detail.runs": "Lịch sử chạy",
   "scheduledTasks.duration.minutes": "{{minutes}} phút {{seconds}} giây",

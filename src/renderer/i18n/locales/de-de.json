@@ -4749,7 +4749,7 @@
   "scheduledTasks.detail.count.failed": "{{count}} fehlgeschlagen",
   "scheduledTasks.detail.count.missed": "{{count}} verpasst",
   "scheduledTasks.detail.nextRun": "Nächster Lauf",
-  "scheduledTasks.detail.openConversation": "Sitzung öffnen",
+  "scheduledTasks.detail.openConversation": "Verknüpfte Sitzung öffnen",
   "scheduledTasks.detail.recent": "Letzte 7 Tage: {{summary}}",
   "scheduledTasks.detail.runs": "Läufe",
   "scheduledTasks.duration.minutes": "{{minutes}} min {{seconds}} s",

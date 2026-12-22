@@ -4749,7 +4749,7 @@
   "scheduledTasks.detail.count.failed": "{{count}} non riuscite",
   "scheduledTasks.detail.count.missed": "{{count}} saltate",
   "scheduledTasks.detail.nextRun": "Prossima esecuzione",
-  "scheduledTasks.detail.openConversation": "Apri la sessione",
+  "scheduledTasks.detail.openConversation": "Apri la sessione collegata",
   "scheduledTasks.detail.recent": "Ultimi 7 giorni: {{summary}}",
   "scheduledTasks.detail.runs": "Esecuzioni",
   "scheduledTasks.duration.minutes": "{{minutes}} min {{seconds}} s",

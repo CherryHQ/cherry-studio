@@ -4811,7 +4811,7 @@
   "scheduledTasks.detail.count.failed": "Ошибок: {{count}}",
   "scheduledTasks.detail.count.missed": "Пропущено: {{count}}",
   "scheduledTasks.detail.nextRun": "Следующий запуск",
-  "scheduledTasks.detail.openConversation": "Открыть сессию",
+  "scheduledTasks.detail.openConversation": "Открыть связанную сессию",
   "scheduledTasks.detail.recent": "За 7 дней: {{summary}}",
   "scheduledTasks.detail.runs": "Запуски",
   "scheduledTasks.duration.minutes": "{{minutes}} мин {{seconds}} с",

@@ -4749,7 +4749,7 @@
   "scheduledTasks.detail.count.failed": "Αποτυχημένες: {{count}}",
   "scheduledTasks.detail.count.missed": "Χαμένες: {{count}}",
   "scheduledTasks.detail.nextRun": "Επόμενη εκτέλεση",
-  "scheduledTasks.detail.openConversation": "Άνοιγμα συνεδρίας",
+  "scheduledTasks.detail.openConversation": "Άνοιγμα συνδεδεμένης συνεδρίας",
   "scheduledTasks.detail.recent": "Τελευταίες 7 ημέρες: {{summary}}",
   "scheduledTasks.detail.runs": "Εκτελέσεις",
   "scheduledTasks.duration.minutes": "{{minutes}} λεπ. {{seconds}} δευτ.",

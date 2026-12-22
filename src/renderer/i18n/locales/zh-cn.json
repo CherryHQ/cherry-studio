@@ -4749,7 +4749,7 @@
   "scheduledTasks.detail.count.failed": "{{count}} 失败",
   "scheduledTasks.detail.count.missed": "{{count}} 错过",
   "scheduledTasks.detail.nextRun": "下次运行",
-  "scheduledTasks.detail.openConversation": "打开会话",
+  "scheduledTasks.detail.openConversation": "打开关联会话",
   "scheduledTasks.detail.recent": "近 7 天：{{summary}}",
   "scheduledTasks.detail.runs": "运行记录",
   "scheduledTasks.duration.minutes": "{{minutes}} 分 {{seconds}} 秒",
