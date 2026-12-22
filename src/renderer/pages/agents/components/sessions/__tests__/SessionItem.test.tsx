@@ -708,4 +708,48 @@ describe('SessionItem', () => {
     expect(screen.getByTestId('agent-session-awaiting-approval-badge')).toBeInTheDocument()
     expect(screen.queryByRole('img', { name: 'agent.session.group.status.done' })).not.toBeInTheDocument()
   })
+
+  it('hides the trailing agent icon on hover only when the pin action is shown', () => {
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+    const agent = { avatarSrc: 'data:image/png;base64,AAAA', configuration: { avatar: 'cherry-ip:sprout' } }
+
+    const { rerender } = render(
+      <Provider items={[session]} selectedId={session.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={session}
+            sessionMenuActions={sessionMenuActions}
+            agent={agent}
+            agentIconType="emoji"
+            showAgentAvatar
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+            onTogglePin={vi.fn()}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    expect(screen.getByTestId('agent-session-agent-icon')).toHaveClass('group-hover:hidden')
+
+    rerender(
+      <Provider items={[session]} selectedId={session.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={session}
+            sessionMenuActions={sessionMenuActions}
+            agent={agent}
+            agentIconType="emoji"
+            showAgentAvatar
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    expect(screen.getByTestId('agent-session-agent-icon')).not.toHaveClass('group-hover:hidden')
+  })
 })

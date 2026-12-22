@@ -39,7 +39,8 @@ export const ENTRY_KINDS = {
   turnStop: 'cherry.turn-stop',
   idleDriverExit: 'cherry.idle-driver-exit',
   subagentSteer: 'cherry.subagent-steer',
-  subagentUserStop: 'cherry.subagent-user-stop'
+  subagentUserStop: 'cherry.subagent-user-stop',
+  shellTaskNotification: 'cherry.shell-task-notification'
 } as const
 export type EntryKind = (typeof ENTRY_KINDS)[keyof typeof ENTRY_KINDS]
 
@@ -182,6 +183,14 @@ export type MarkerFact =
   | { readonly type: 'subagent-notification'; readonly runs: readonly DeliveredRun[]; readonly quiet: boolean }
   | { readonly type: 'subagent-status' }
   | { readonly type: 'subagent-message' }
+  | {
+      readonly type: 'shell-task-notification'
+      readonly submissionId: string
+      readonly batchId: string
+      readonly replyId?: string
+      readonly toolCallIds: readonly string[]
+      readonly executionIds: readonly string[]
+    }
 
 /** Ordered and full-lineage: entries folded by compaction or hidden by reset are included. */
 export type HistoryEntry =

@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.11.3
+
+### Patch Changes
+
+- [#23261](https://github.com/CherryHQ/cherry-studio/pull/23261) [`de00286`](https://github.com/CherryHQ/cherry-studio/commit/de00286b96fa88895cc2f52e1afc4b22d3cb1b87) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Add the Qwen Token Plan built-in provider preset with OpenAI-, Responses- and Anthropic-compatible endpoints.
+
 ## 0.11.2
 
 ### Patch Changes

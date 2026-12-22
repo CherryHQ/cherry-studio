@@ -1,4 +1,3 @@
-import dayjs from 'dayjs'
 import { Clock3, PinIcon } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { memo, useCallback, useEffect, useMemo } from 'react'
@@ -52,11 +51,26 @@ import { TaskConversationStatus } from '../ScheduledTaskConversation'
 
 const SESSION_AGENT_ICON_SIZE = 16
 const EMPTY_SIDEBAR_BADGE_ENTRIES: readonly RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[] = []
+const HIDE_FOR_ROW_ACTIONS_CLASS =
+  'group-hover:hidden group-has-[[data-slot=hover-card-trigger][data-state=open]]:hidden group-has-[[data-resource-list-item-actions]:focus-within]:hidden group-has-[[data-resource-list-item-actions][data-active=true]]:hidden no-hover:flex!'
 
 function getWorkspacePathLabel(workspacePath: string): string {
   const trimmed = workspacePath.replace(/[\\/]+$/, '')
   const parts = trimmed.split(/[\\/]/)
   return parts[parts.length - 1] || workspacePath
+}
+
+function formatSessionTime(value: string, language: string, today?: number): string {
+  const date = new Date(value)
+  const reference = today === undefined ? undefined : new Date(today)
+  const showDate = date.toDateString() !== reference?.toDateString()
+  return date.toLocaleString(language, {
+    year: date.getFullYear() !== reference?.getFullYear() ? 'numeric' : undefined,
+    month: showDate ? 'numeric' : undefined,
+    day: showDate ? 'numeric' : undefined,
+    hour: 'numeric',
+    minute: '2-digit'
+  })
 }
 
 interface SessionItemProps {
@@ -87,6 +101,7 @@ interface SessionItemProps {
   showAgentAvatar?: boolean
   showProject?: boolean
   showTime?: boolean
+  timeGroupDay?: number
   showModel?: boolean
   modelLabel?: string | null
   timeValue?: string
@@ -127,6 +142,7 @@ const SessionItem = ({
   showAgentAvatar = true,
   showProject = false,
   showTime = false,
+  timeGroupDay,
   showModel = false,
   modelLabel = null,
   timeValue,
@@ -160,12 +176,16 @@ const SessionItem = ({
   // was last active, and the workspace it runs in (absent for system workspaces).
   const workspacePath = session.workspace?.path
   const primaryWorkdir = getPrimarySessionWorkdir(session)
+  const lastActivityLabel = useMemo(
+    () => formatSessionTime(session.lastActivityAt, i18n.language),
+    [session.lastActivityAt, i18n.language]
+  )
   const hoverCard = (
     <div className="flex max-w-72 flex-col gap-0.5 text-left">
       <span className="font-medium">{sessionName}</span>
       <span className="text-muted-foreground">
         {t('agent.session.hover.last_activity', {
-          time: dayjs(session.lastActivityAt).format('YYYY-MM-DD HH:mm')
+          time: lastActivityLabel
         })}
       </span>
       {workspacePath && (
@@ -457,7 +477,10 @@ const SessionItem = ({
             <span
               data-testid="agent-session-agent-icon"
               aria-hidden="true"
-              className="pointer-events-none inline-flex size-4 shrink-0 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!">
+              className={cn(
+                'pointer-events-none inline-flex size-4 shrink-0 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!',
+                showPinAction && HIDE_FOR_ROW_ACTIONS_CLASS
+              )}>
               {agentIcon}
             </span>
           )}
@@ -466,8 +489,7 @@ const SessionItem = ({
             <span
               className={cn(
                 'flex min-w-11 shrink-0 items-center justify-center gap-1',
-                !showBackgroundClock &&
-                  'group-hover:hidden group-has-[[data-slot=hover-card-trigger][data-state=open]]:hidden group-has-[[data-resource-list-item-actions]:focus-within]:hidden group-has-[[data-resource-list-item-actions][data-active=true]]:hidden no-hover:flex!'
+                !showBackgroundClock && HIDE_FOR_ROW_ACTIONS_CLASS
               )}>
               {showBackgroundClock && (
                 <Tooltip content={t('agent.composer.background_running', { count: backgroundTasks.length })} asChild>
@@ -526,9 +548,13 @@ const SessionItem = ({
             {showTimeChip && timeValue && (
               <span
                 data-testid="agent-session-meta-time"
-                title={dayjs(timeValue).format('YYYY-MM-DD HH:mm')}
-                className="shrink-0 tabular-nums">
-                {formatRelativeTime(timeValue, i18n.language)}
+                title={
+                  timeValue === session.lastActivityAt ? lastActivityLabel : formatSessionTime(timeValue, i18n.language)
+                }
+                className="truncate tabular-nums">
+                {timeGroupDay !== undefined
+                  ? formatSessionTime(timeValue, i18n.language, timeGroupDay)
+                  : formatRelativeTime(timeValue, i18n.language)}
               </span>
             )}
             {showModelChip && modelLabel && (

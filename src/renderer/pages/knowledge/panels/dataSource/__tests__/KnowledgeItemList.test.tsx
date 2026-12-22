@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState, type ReactNode, type UIEvent } from 'react'
+import { useState, type ReactNode, type Ref, type UIEvent } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type * as UiModule from '@cherrystudio/ui'
@@ -38,9 +38,11 @@ vi.mock('@renderer/components/VirtualList', () => ({
     list,
     children,
     keepMountedIndexes = [],
+    scrollElementRef,
     onScroll
   }: {
     list: T[]
+    scrollElementRef?: Ref<HTMLDivElement>
     keepMountedIndexes?: readonly number[]
     children: (item: T) => ReactNode
     onScroll?: (event: UIEvent<HTMLDivElement>) => void
@@ -48,6 +50,7 @@ vi.mock('@renderer/components/VirtualList', () => ({
     const [scrolled, setScrolled] = useState(false)
     return (
       <div
+        ref={scrollElementRef}
         data-testid="virtual-list"
         onScroll={(event) => {
           setScrolled(event.currentTarget.scrollTop > 0)
@@ -138,6 +141,58 @@ const setScrollGeometry = (
   }
 }
 
+function mockLayout() {
+  const observers = new Map<Element, Set<() => void>>()
+  const observer = vi.spyOn(window, 'ResizeObserver')
+  observer.mockImplementation(
+    class {
+      private callbacks = new Map<Element, () => void>()
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (this.callbacks.has(target)) return
+        const notify = () =>
+          this.callback([{ target, contentRect: target.getBoundingClientRect() } as ResizeObserverEntry], this)
+        this.callbacks.set(target, notify)
+        const listeners = observers.get(target) ?? new Set<() => void>()
+        listeners.add(notify)
+        observers.set(target, listeners)
+      }
+      unobserve(target: Element) {
+        const notify = this.callbacks.get(target)
+        if (notify) observers.get(target)?.delete(notify)
+        this.callbacks.delete(target)
+      }
+      disconnect() {
+        for (const target of this.callbacks.keys()) this.unobserve(target)
+      }
+    }
+  )
+  let frame: FrameRequestCallback | undefined
+  const requestFrame = vi.spyOn(window, 'requestAnimationFrame')
+  requestFrame.mockImplementation((callback) => {
+    frame = callback
+    return 1
+  })
+  const cancelFrame = vi.spyOn(window, 'cancelAnimationFrame')
+  cancelFrame.mockImplementation(() => {
+    frame = undefined
+  })
+
+  return {
+    resize: (target: HTMLElement) => observers.get(target)?.forEach((notify) => notify()),
+    tick: () => {
+      const callback = frame
+      frame = undefined
+      callback?.(0)
+    },
+    [Symbol.dispose]() {
+      observer.mockRestore()
+      requestFrame.mockRestore()
+      cancelFrame.mockRestore()
+    }
+  }
+}
+
 describe('KnowledgeItemList', () => {
   it('keeps the focused item mounted when the rendered range changes and releases it on focus transfer', () => {
     const items = Array.from({ length: 53 }, (_, index) => createNoteItem({ id: `note-${index}` }))
@@ -158,30 +213,7 @@ describe('KnowledgeItemList', () => {
   ])(
     'preserves manual scroll unless a layout resize needs to reveal focus ($scenario)',
     ({ width, expectedScrollTop }) => {
-      const observers = new Map<Element, () => void>()
-      using observer = vi.spyOn(window, 'ResizeObserver')
-      observer.mockImplementation(
-        class {
-          constructor(private callback: ResizeObserverCallback) {}
-          observe(target: Element) {
-            observers.set(target, () => this.callback([], this))
-          }
-          unobserve(target: Element) {
-            observers.delete(target)
-          }
-          disconnect() {}
-        }
-      )
-      let frame: FrameRequestCallback | undefined
-      using requestFrame = vi.spyOn(window, 'requestAnimationFrame')
-      requestFrame.mockImplementation((callback) => {
-        frame = callback
-        return 1
-      })
-      using cancelFrame = vi.spyOn(window, 'cancelAnimationFrame')
-      cancelFrame.mockImplementation(() => {
-        frame = undefined
-      })
+      using layout = mockLayout()
       render(<KnowledgeItemList items={[createFileItem({ id: 'file-1' })]} isLoading={false} {...noopProps} />)
       const list = screen.getByTestId('virtual-list')
       const button = screen.getByRole('button', { name: 'file-1' })
@@ -196,11 +228,98 @@ describe('KnowledgeItemList', () => {
       fireEvent.scroll(list, { target: { scrollTop: 600 } })
       bounds = new DOMRect(0, -500, width, 66)
       act(() => {
-        observers.get(row)?.()
-        frame?.(0)
+        layout.resize(row)
+        layout.tick()
       })
       expect(button).toHaveFocus()
       expect(list.scrollTop).toBe(expectedScrollTop)
+    }
+  )
+
+  it.each(['immediate', 'delayed', 'delayed with native menu', 'after manual scroll'] as const)(
+    'handles a fixed-height note moving below the viewport (%s)',
+    async (timing) => {
+      using layout = mockLayout()
+      render(<KnowledgeItemList items={[createNoteItem({ id: 'note' })]} isLoading={false} {...noopProps} />)
+      const list = screen.getByTestId('virtual-list')
+      const button = screen.getByRole('button', { name: 'note' })
+      const row = button.closest<HTMLElement>('[role="row"]')!
+      const wrapper = row.parentElement!
+      if (timing === 'delayed with native menu') {
+        const menu = document.createElement('span')
+        menu.className = 'contents'
+        wrapper.append(menu)
+        menu.append(row)
+      }
+      list.getBoundingClientRect = () => new DOMRect(0, 0, 461, 400)
+      let bounds = new DOMRect(0, 280, 461, 56)
+      row.getBoundingClientRect = () => bounds
+      row.scrollIntoView = vi.fn()
+      act(() => button.focus())
+      if (timing === 'after manual scroll') {
+        bounds = new DOMRect(0, -100, 461, 56)
+        fireEvent.scroll(list, { target: { scrollTop: 380 } })
+      }
+      bounds = new DOMRect(0, timing === 'immediate' ? 480 : bounds.top, 321, 56)
+      layout.resize(row)
+      layout.tick()
+      if (timing === 'after manual scroll') {
+        expect(row.scrollIntoView).not.toHaveBeenCalled()
+        return
+      }
+      if (timing.startsWith('delayed')) {
+        vi.mocked(row.scrollIntoView).mockClear()
+        bounds = new DOMRect(0, 480, 321, 56)
+        fireEvent.scroll(list)
+        wrapper.style.transform = 'translateY(480px)'
+        await Promise.resolve()
+        layout.tick()
+      }
+      expect(row.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+      expect(button).toHaveFocus()
+      layout.tick()
+      layout.tick()
+      vi.mocked(row.scrollIntoView).mockClear()
+      wrapper.style.transform = 'translateY(500px)'
+      await Promise.resolve()
+      layout.tick()
+      expect(row.scrollIntoView).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    { before: 400, after: 600, reveal: true },
+    { before: 600, after: 400, reveal: false }
+  ])(
+    'tracks visibility when the viewport changes from $before to $after without scrolling',
+    ({ before, after, reveal }) => {
+      using layout = mockLayout()
+      render(<KnowledgeItemList items={[createNoteItem({ id: 'note' })]} isLoading={false} {...noopProps} />)
+      const list = screen.getByTestId('virtual-list')
+      const button = screen.getByRole('button', { name: 'note' })
+      const row = button.closest<HTMLElement>('[role="row"]')!
+      let height = before
+      let bounds = new DOMRect(0, 280, 461, 56)
+      list.getBoundingClientRect = () => new DOMRect(0, 0, bounds.width, height)
+      row.getBoundingClientRect = () => bounds
+      row.scrollIntoView = vi.fn()
+      list.scrollTop = 200
+      act(() => button.focus())
+      bounds = new DOMRect(0, 480, 461, 56)
+      fireEvent.scroll(list, { target: { scrollTop: 0 } })
+      height = after
+      layout.resize(list)
+      layout.tick()
+      expect(row.scrollIntoView).not.toHaveBeenCalled()
+      bounds = new DOMRect(0, 680, 321, 56)
+      layout.resize(row)
+      layout.tick()
+      if (reveal) {
+        expect(row.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+      } else {
+        expect(row.scrollIntoView).not.toHaveBeenCalled()
+      }
+      expect(button).toHaveFocus()
     }
   )
 

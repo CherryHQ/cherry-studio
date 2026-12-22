@@ -2410,26 +2410,24 @@ function AgentFlowPanelTitle({
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
-      <Tooltip content={t('common.back')} delay={800}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-          aria-label={t('common.back')}
-          onClick={() => {
-            if (previousTab) {
-              goBack()
-              panelActions.requestOpen(getFlowTabValue(previousTab.toolCallId), { userInitiated: true })
-            } else {
-              if (group && workbench) workbench.closeGroup(group)
-              else panelActions.close()
-              details.openDetails()
-            }
-          }}>
-          <ArrowLeft size={16} />
-        </Button>
-      </Tooltip>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+        aria-label={t('common.back')}
+        onClick={() => {
+          if (previousTab) {
+            goBack()
+            panelActions.requestOpen(getFlowTabValue(previousTab.toolCallId), { userInitiated: true })
+          } else {
+            if (group && workbench) workbench.closeGroup(group)
+            else panelActions.close()
+            details.openDetails()
+          }
+        }}>
+        <ArrowLeft size={16} />
+      </Button>
       <span data-testid="shell-tab-title" className="min-w-0 flex-1 truncate px-1">
         {title}
       </span>
@@ -2593,6 +2591,9 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
   }, [desktopControls.failed, t])
   const detailsAvailable =
     present && meta.conversationState === 'ready' && !!meta.sessionId && !panel.presentationMaximized
+  const [sections] = usePreference('agent.details.sections')
+  const showProject =
+    meta.workspaceType === 'user' && !sections.some(({ id, visible }) => id === 'workspace' && !visible)
   const taskConversations = useTaskConversations(detailsAvailable)
   const scheduledTasks =
     (meta.sessionId ? taskConversations.get(meta.sessionId) : undefined) ?? EMPTY_TASK_CONVERSATIONS
@@ -2609,6 +2610,7 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
         <AgentSessionDetailsProvider
           sessionId={meta.sessionId}
           available={detailsAvailable}
+          showProjectGuide={showProject && Boolean(meta.workspaceName)}
           indicator={automationsIndicator}>
           <AgentRunTaskStopsProvider>
             <ProfileDetailsExclusivity />
