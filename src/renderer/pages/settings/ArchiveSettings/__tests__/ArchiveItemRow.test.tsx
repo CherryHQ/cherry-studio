@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -25,6 +25,41 @@ beforeEach(async () => {
 })
 
 describe('ArchiveItemRow', () => {
+  it('reveals each truncated archive name when its selection checkbox receives keyboard focus', async () => {
+    const user = userEvent.setup()
+    const names = ['Quarterly Planning 87965 – APAC', 'Quarterly Planning 87965 – EMEA']
+    render(
+      names.map((name) => (
+        <ArchiveItemRow
+          key={name}
+          item={{ id: name, name, deletedAt: NOW }}
+          retentionDays={30}
+          isRestoring={false}
+          showSelection
+          selected={false}
+          onSelectedChange={vi.fn()}
+          onRestore={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      ))
+    )
+    for (const [index, name] of names.entries()) {
+      const title = screen.getByText(name)
+      vi.spyOn(title, 'clientWidth', 'get').mockReturnValue(76)
+      vi.spyOn(title, 'scrollWidth', 'get').mockReturnValue(index === 0 ? 216 : 218)
+    }
+
+    for (const name of names) {
+      await user.tab()
+      expect(screen.getByRole('checkbox', { name: `Select ${name}` })).toHaveFocus()
+      expect(await screen.findByRole('tooltip', { name })).toHaveTextContent(name)
+
+      await user.tab()
+      await waitFor(() => expect(screen.queryByRole('tooltip', { name })).not.toBeInTheDocument())
+      await user.tab()
+    }
+  })
+
   it('disables permanent delete while restore is in flight', () => {
     const onDelete = vi.fn()
     render(

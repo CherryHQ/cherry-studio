@@ -1,5 +1,5 @@
 import { type LucideIcon, RotateCcw, Trash2 } from 'lucide-react'
-import type { FC } from 'react'
+import { type ComponentProps, type FC, type RefObject, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -11,6 +11,7 @@ import {
   ItemDescription,
   ItemMedia,
   ItemTitle,
+  NormalTooltip,
   Tooltip
 } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
@@ -32,6 +33,35 @@ interface ArchiveItemRowProps {
   onDelete: (item: ArchiveItem) => void
 }
 
+const ArchiveSelectionCheckbox = ({
+  displayName,
+  titleRef,
+  className,
+  ...props
+}: ComponentProps<typeof Checkbox> & { displayName: string; titleRef: RefObject<HTMLDivElement | null> }) => {
+  const [open, setOpen] = useState(false)
+
+  return (
+    <NormalTooltip
+      content={displayName}
+      open={open}
+      onOpenChange={(nextOpen) => {
+        const title = titleRef.current
+        setOpen(nextOpen && !!title && title.scrollWidth > title.clientWidth)
+      }}
+      contentProps={{
+        className: 'max-w-[min(20rem,var(--radix-tooltip-content-available-width))] wrap-anywhere',
+        collisionPadding: 8,
+        onClick: (event) => event.stopPropagation()
+      }}>
+      {/* A separate trigger preserves the checkbox's checked-state styling. */}
+      <div className={cn('flex shrink-0', className)}>
+        <Checkbox {...props} />
+      </div>
+    </NormalTooltip>
+  )
+}
+
 const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
   icon: Icon,
   item,
@@ -45,6 +75,7 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
   onDelete
 }) => {
   const { t } = useTranslation()
+  const titleRef = useRef<HTMLDivElement>(null)
 
   const deletedTime = formatDeletedTime(item.deletedAt)
   const displayName = item.name || t('settings.data.trash.unnamed')
@@ -78,7 +109,9 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
         }
       }}>
       {showSelection && (
-        <Checkbox
+        <ArchiveSelectionCheckbox
+          displayName={displayName}
+          titleRef={titleRef}
           className="@max-[14rem]/archive-list:col-start-1 @max-[14rem]/archive-list:row-start-1"
           checked={selected}
           disabled={isSectionBusy}
@@ -98,6 +131,7 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
       )}
       <ItemContent className="min-w-0 basis-16 @max-[14rem]/archive-list:contents">
         <ItemTitle
+          ref={titleRef}
           className="block w-full min-w-0 truncate @max-[14rem]/archive-list:col-[-3/-1] @max-[14rem]/archive-list:row-start-1"
           title={displayName}>
           {displayName}
