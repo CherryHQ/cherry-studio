@@ -47,6 +47,8 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   delegation: z.literal(true).optional(),
   /** Controls model-visible metadata. Main always rechecks the separate work record. */
   coordinated: z.literal(true).optional(),
+  /** The tool could not be offered for approval on this delivery. No user decision was made. */
+  approvalUnavailable: z.literal(true).optional(),
   checkoutIdentity: z.string().min(1).optional(),
   projectEvent: z
     .strictObject({

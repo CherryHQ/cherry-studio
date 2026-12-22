@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "Hãy đặt câu hỏi hoặc đính kèm tệp để bắt đầu một nhiệm vụ.",
   "personal_assistant.work.awaiting_answer": "Đang chờ câu trả lời của bạn.",
   "personal_assistant.work.awaiting_approval": "Đang chờ bạn phê duyệt việc dùng công cụ.",
-  "personal_assistant.work.blocker.approval": "Không có phê duyệt hoặc phê duyệt đã hết hạn.",
+  "personal_assistant.work.blocker.approval": "Một bước đã bị bỏ qua vì không thể lấy phê duyệt. Hãy kiểm tra kết quả trước khi thử lại.",
   "personal_assistant.work.blocker.execution_failed": "Không thể hoàn thành nhiệm vụ.",
   "personal_assistant.work.blocker.needs_review": "Kiểm tra kết quả trước khi tiếp tục.",
   "personal_assistant.work.blocker.unavailable": "Kiểm tra quyền truy cập vào cuộc trò chuyện hoặc không gian làm việc.",

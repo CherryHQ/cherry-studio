@@ -5092,6 +5092,25 @@ export class AgentSessionMessageService {
     return updated
   }
 
+  markApprovalUnavailableTx(tx: DbOrTx, deliveryId: string, turnRef: string): boolean {
+    const m = sessionMessagesTable
+    return (
+      tx
+        .update(m)
+        .set({ delivery: sql`json_set(${m.delivery}, '$.approvalUnavailable', json('true'))` })
+        .where(
+          and(
+            eq(m.id, deliveryId),
+            eq(m.deliveryTurnRef, turnRef),
+            eq(m.deliveryStatus, 'delivering'),
+            coordinatedDeliverySql(m.delivery),
+            sql`json_extract(${m.delivery}, '$.approvalUnavailable') IS NULL`
+          )
+        )
+        .run().changes > 0
+    )
+  }
+
   claimSessionDeliveryTx(
     tx: DbOrTx,
     sessionId: string,

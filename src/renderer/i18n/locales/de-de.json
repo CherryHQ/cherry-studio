@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "Stelle eine Frage oder hänge Dateien an, um eine Aufgabe zu starten.",
   "personal_assistant.work.awaiting_answer": "Wartet auf deine Antwort.",
   "personal_assistant.work.awaiting_approval": "Warte auf deine Freigabe für den Werkzeugeinsatz.",
-  "personal_assistant.work.blocker.approval": "Die Genehmigung war nicht verfügbar oder ist abgelaufen.",
+  "personal_assistant.work.blocker.approval": "Ein Schritt wurde übersprungen, weil keine Genehmigung eingeholt werden konnte. Prüfe vor einem erneuten Versuch das Ergebnis.",
   "personal_assistant.work.blocker.execution_failed": "Die Aufgabe konnte nicht abgeschlossen werden.",
   "personal_assistant.work.blocker.needs_review": "Prüfe das Ergebnis, bevor du weitere Schritte unternimmst.",
   "personal_assistant.work.blocker.unavailable": "Prüfe den Zugriff auf die Unterhaltung oder den Arbeitsbereich.",

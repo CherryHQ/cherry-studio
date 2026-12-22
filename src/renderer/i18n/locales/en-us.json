@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "Ask a question or attach files to start a task.",
   "personal_assistant.work.awaiting_answer": "Waiting for your answer.",
   "personal_assistant.work.awaiting_approval": "Waiting for your approval to use a tool.",
-  "personal_assistant.work.blocker.approval": "Approval was unavailable or expired.",
+  "personal_assistant.work.blocker.approval": "A step was skipped because approval was unavailable. Check the result before retrying.",
   "personal_assistant.work.blocker.execution_failed": "The task couldn’t finish.",
   "personal_assistant.work.blocker.needs_review": "Check the result before taking further action.",
   "personal_assistant.work.blocker.unavailable": "Check access to the conversation or workspace.",

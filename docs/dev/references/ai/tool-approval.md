@@ -353,6 +353,13 @@ withdraws affected requests. A second click cannot repeat the action.
 Unsupported shell previews and agent configuration changes that require a separate review cannot
 be authorized through a generic worker preview.
 
+If a required approval cannot be offered, the action does not run. Main
+records `approvalUnavailable` once on the verified work delivery and
+projects the reason onto the existing work card. The coordinator may still
+complete other steps. A live question or approval takes display priority.
+No extra approval, model turn or notification is created. A window that is
+temporarily closed can still recover a valid request from the registry.
+
 A Pi worker's root `AskUserQuestion` uses the same live route. Its answer
 resumes only that question. It grants no tool permission. Native subagents
 and unattended schedules gain no question responder. Closing a question

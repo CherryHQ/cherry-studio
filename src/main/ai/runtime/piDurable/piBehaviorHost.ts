@@ -10,7 +10,7 @@ import { assistantPublicationService } from '@data/services/AssistantPublication
 import { modelService } from '@data/services/ModelService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { providerService } from '@data/services/ProviderService'
-import { resolveWorkerApprovalRoute } from '@main/ai/agentSession/paAccess'
+import { recordUnavailableWorkerApproval, resolveWorkerApprovalRoute } from '@main/ai/agentSession/paAccess'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { WindowType } from '@main/core/window/types'
 import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
@@ -61,7 +61,7 @@ type InteractionOptions = Pick<
 >
 
 /** A worker can route tool approvals and root questions to its PA while staying headless. */
-function workerApprovalRoute(options: InteractionOptions) {
+function workerApprovalTurn(options: InteractionOptions) {
   const { input, contextId, coordinatorRoot, approval } = options
   if (!contextId || coordinatorRoot || input.managedSchedule) return
   const interaction = approval.getInteractionState()
@@ -69,14 +69,19 @@ function workerApprovalRoute(options: InteractionOptions) {
     return
   const turnRef = application.getExisting('AgentSessionRuntimeService')?.getLiveAssistantMessageId?.(input.sessionId)
   if (!turnRef) return
-  const route = resolveWorkerApprovalRoute({
+  return {
     agentId: input.agentId,
     sessionId: input.sessionId,
     contextId,
     nativeRoot: String(options.root()),
     turnRef
-  })
-  return route && { ...route, turnRef, contextId }
+  }
+}
+
+function workerApprovalRoute(options: InteractionOptions) {
+  const turn = workerApprovalTurn(options)
+  const route = turn && resolveWorkerApprovalRoute(turn)
+  return route && { ...route, turnRef: turn.turnRef, contextId: turn.contextId }
 }
 
 function approvalAttendance(options: InteractionOptions) {
@@ -456,6 +461,10 @@ export function createPiInteractionPorts(options: InteractionOptions): Pick<Host
 
   return {
     approvals: {
+      bindUnavailable() {
+        const turn = workerApprovalTurn(options)
+        return turn && (() => recordUnavailableWorkerApproval(turn))
+      },
       facts: (call, tool) =>
         readPiApprovalFacts(approval, tool.name, recordSchema.parse(tool.args), {
           fromSubagent: call.thread !== options.root()

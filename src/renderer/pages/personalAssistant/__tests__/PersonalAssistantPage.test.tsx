@@ -154,6 +154,30 @@ async function openPage({
   return { send, conversation, reads }
 }
 
+it('shows one approval blocker without a second prompt or automatic retry and clears it on a new revision', async () => {
+  const user = userEvent.setup()
+  const initial = { ...makeWork('first', 1), status: 'running' as const }
+  const { reads, conversation, send } = await openPage({ work: [initial] })
+  const draft = await screen.findByRole('textbox', { name: 'Message' })
+  await user.type(draft, 'Check the draft first')
+  const blocker = en['personal_assistant.work.blocker.approval']
+  const refresh = (work: WorkCardData) => {
+    reads['/pa/conversation'] = { ...conversation, work: [work] }
+    act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/pa/conversation' }]))
+  }
+  refresh({ ...initial, status: 'blocked', blocker: 'approval' })
+  expect(await screen.findByText(blocker)).toBeVisible()
+  refresh({ ...initial, status: 'completed', blocker: 'approval' })
+  expect(await screen.findByText(en['personal_assistant.work.status.completed'])).toBeVisible()
+  expect(screen.getAllByText(blocker)).toHaveLength(1)
+  expect(screen.queryByRole('region', { name: 'Approval required' })).not.toBeInTheDocument()
+  expect(draft).toHaveFocus()
+  expect(draft).toHaveValue('Check the draft first')
+  expect(send).not.toHaveBeenCalledWith('ai.personal_assistant.submit', expect.anything())
+  refresh({ ...initial, revision: 2 })
+  await waitFor(() => expect(screen.queryByText(blocker)).not.toBeInTheDocument())
+})
+
 it('shows the missing parts of a joint request even after this worker completed', async () => {
   await openPage({ work: [{ ...makeWork('ready', 1), missingItems: ['Migration', 'Testing'] }] })
   const card = await screen.findByRole('article', { name: 'Weekly report' })

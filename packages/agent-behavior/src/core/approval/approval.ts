@@ -13,7 +13,7 @@ export type ApprovalDecision =
       readonly args?: JsonValue
       readonly details?: JsonValue
     }
-  | { readonly kind: 'block'; readonly reason: string }
+  | { readonly kind: 'block'; readonly reason: string; readonly approvalUnavailable?: true }
 
 const REJECTED_HEADER =
   "The user doesn't want to proceed with this tool use. The tool use was rejected (it did not run)."
@@ -123,6 +123,7 @@ export function decideApproval(
       return { kind: 'allow', ...rewritten }
     return {
       kind: 'block',
+      approvalUnavailable: true,
       reason:
         host.unattendedReason ??
         (host.globalInstall && !host.nonBypassable

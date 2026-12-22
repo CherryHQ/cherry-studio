@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "Göreve başlamak için bir soru sor veya dosya ekle.",
   "personal_assistant.work.awaiting_answer": "Yanıtınız bekleniyor.",
   "personal_assistant.work.awaiting_approval": "Araç kullanımı için onayınız bekleniyor.",
-  "personal_assistant.work.blocker.approval": "Onay alınamadı veya onayın süresi doldu.",
+  "personal_assistant.work.blocker.approval": "Onay alınamadığı için bir adım atlandı. Yeniden denemeden önce sonucu kontrol edin.",
   "personal_assistant.work.blocker.execution_failed": "Görev tamamlanamadı.",
   "personal_assistant.work.blocker.needs_review": "Başka bir işlem yapmadan önce sonucu kontrol et.",
   "personal_assistant.work.blocker.unavailable": "Konuşmaya veya çalışma alanına erişimi kontrol et.",

@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "ถามคำถามหรือแนบไฟล์เพื่อเริ่มงาน",
   "personal_assistant.work.awaiting_answer": "กำลังรอคำตอบของคุณ",
   "personal_assistant.work.awaiting_approval": "กำลังรอคุณอนุมัติการใช้เครื่องมือ",
-  "personal_assistant.work.blocker.approval": "ไม่สามารถขออนุมัติได้ หรือการอนุมัติหมดอายุแล้ว",
+  "personal_assistant.work.blocker.approval": "ข้ามขั้นตอนหนึ่งเนื่องจากไม่สามารถขออนุมัติได้ โปรดตรวจสอบผลลัพธ์ก่อนลองอีกครั้ง",
   "personal_assistant.work.blocker.execution_failed": "ทำงานนี้ให้เสร็จไม่ได้",
   "personal_assistant.work.blocker.needs_review": "ตรวจสอบผลลัพธ์ก่อนดำเนินการต่อ",
   "personal_assistant.work.blocker.unavailable": "ตรวจสอบสิทธิ์เข้าถึงการสนทนาหรือพื้นที่ทำงาน",

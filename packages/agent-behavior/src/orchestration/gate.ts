@@ -1,4 +1,10 @@
-import { answerVerdict, ASK_WITHDRAWN, decideApproval, repeatBlock } from '../core/approval/approval'
+import {
+  answerVerdict,
+  type ApprovalDecision,
+  ASK_WITHDRAWN,
+  decideApproval,
+  repeatBlock
+} from '../core/approval/approval'
 import { offloadPlan } from '../core/context/offload'
 import type { ToolCallFact } from '../core/facts'
 import type { ApprovalHostFacts, CallRef } from '../core/hostFacts'
@@ -31,6 +37,11 @@ export function gateHandlers(host: HostPorts): GateHandlers {
       const tool: ToolCallFact = { callId: call.key, callKey: call.key, name: call.tool, args: call.args }
       // Hosts may hand over a mutable input object; a change after the card was shown voids the grant.
       const originalArguments = JSON.stringify(call.args)
+      const unavailable = host.approvals.bindUnavailable?.(ref)
+      const blocked = ({ reason, approvalUnavailable }: Extract<ApprovalDecision, { kind: 'block' }>) => {
+        if (approvalUnavailable && !call.signal.aborted) unavailable?.()
+        return { block: reason }
+      }
       const hostFacts = await currentFacts(host, ref, tool)
       const decision = decideApproval(
         call,
@@ -39,7 +50,7 @@ export function gateHandlers(host: HostPorts): GateHandlers {
         host.settings.attendance(call.thread),
         facts.plan
       )
-      if (decision.kind === 'block') return { block: decision.reason }
+      if (decision.kind === 'block') return blocked(decision)
       if (decision.kind === 'allow') return decision.args === undefined ? {} : { args: decision.args }
       const request = {
         call: ref,
@@ -65,7 +76,7 @@ export function gateHandlers(host: HostPorts): GateHandlers {
           host.settings.attendance(call.thread),
           facts.plan
         )
-        if (checked.kind === 'block') return { block: checked.reason }
+        if (checked.kind === 'block') return blocked(checked)
         if (checked.kind === 'allow') {
           if (JSON.stringify(call.args) !== originalArguments) {
             return { block: policy?.changedReason ?? ASK_WITHDRAWN }
@@ -74,6 +85,7 @@ export function gateHandlers(host: HostPorts): GateHandlers {
         }
         return { block: policy?.changedReason ?? ASK_WITHDRAWN }
       }
+      if (answer.kind === 'unavailable' && !call.signal.aborted) unavailable?.()
       const verdict = answerVerdict(answer, decision.args)
       if (answer.kind === 'granted' && policy !== undefined) {
         const args = answer.args ?? decision.args ?? call.args
@@ -85,7 +97,7 @@ export function gateHandlers(host: HostPorts): GateHandlers {
           host.settings.attendance(call.thread),
           facts.plan
         )
-        if (checked.kind === 'block') return { block: checked.reason }
+        if (checked.kind === 'block') return blocked(checked)
         if (
           latest.commandPolicy?.context !== policy.context ||
           JSON.stringify(call.args) !== originalArguments ||

@@ -4515,7 +4515,7 @@
   "personal_assistant.welcome_hint": "Zadaj pytanie lub dołącz pliki, aby rozpocząć zadanie.",
   "personal_assistant.work.awaiting_answer": "Oczekiwanie na Twoją odpowiedź.",
   "personal_assistant.work.awaiting_approval": "Oczekiwanie na Twoją zgodę na użycie narzędzia.",
-  "personal_assistant.work.blocker.approval": "Zatwierdzenie było niedostępne lub wygasło.",
+  "personal_assistant.work.blocker.approval": "Pominięto krok, ponieważ nie udało się uzyskać zatwierdzenia. Przed ponowną próbą sprawdź wynik.",
   "personal_assistant.work.blocker.execution_failed": "Nie udało się ukończyć zadania.",
   "personal_assistant.work.blocker.needs_review": "Sprawdź wynik przed podjęciem dalszych działań.",
   "personal_assistant.work.blocker.unavailable": "Sprawdź dostęp do rozmowy lub obszaru roboczego.",

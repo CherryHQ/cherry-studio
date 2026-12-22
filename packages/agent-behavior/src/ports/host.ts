@@ -41,6 +41,8 @@ export type ApprovalRequest = {
  * @waits `ask` waits for a person until answered or `signal` aborts.
  */
 export interface Approvals {
+  /** Capture the current turn before async policy checks. Report only calls blocked for lack of a responder. */
+  bindUnavailable?(call: CallRef): (() => void) | undefined
   /** A child's call comes with the child's thread; answer it by the agent tool policy of its root conversation. */
   facts(call: CallRef, tool: ToolCallFact): Promise<ApprovalHostFacts>
   ask(request: ApprovalRequest, signal: AbortSignal): Promise<ApprovalAnswer>

@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "Κάνε μια ερώτηση ή επισύναψε αρχεία για να ξεκινήσεις μια εργασία.",
   "personal_assistant.work.awaiting_answer": "Αναμονή για την απάντησή σας.",
   "personal_assistant.work.awaiting_approval": "Αναμονή για την έγκρισή σας για χρήση εργαλείου.",
-  "personal_assistant.work.blocker.approval": "Η έγκριση δεν ήταν διαθέσιμη ή έχει λήξει.",
+  "personal_assistant.work.blocker.approval": "Ένα βήμα παραλείφθηκε επειδή δεν ήταν δυνατή η λήψη έγκρισης. Ελέγξτε το αποτέλεσμα πριν δοκιμάσετε ξανά.",
   "personal_assistant.work.blocker.execution_failed": "Δεν ήταν δυνατή η ολοκλήρωση της εργασίας.",
   "personal_assistant.work.blocker.needs_review": "Έλεγξε το αποτέλεσμα πριν προχωρήσεις.",
   "personal_assistant.work.blocker.unavailable": "Έλεγξε την πρόσβαση στη συνομιλία ή στον χώρο εργασίας.",

@@ -106,7 +106,7 @@ describe('approval decisions (D34)', () => {
               : mode === 'bypassPermissions'
                 ? { kind: 'allow' }
                 : attendance === 'unavailable'
-                  ? { kind: 'block', reason: UNATTENDED }
+                  ? { kind: 'block', approvalUnavailable: true, reason: UNATTENDED }
                   : { kind: 'ask', presentation: attendance }
           )
         }
@@ -125,7 +125,7 @@ describe('approval decisions (D34)', () => {
               : globalInstallPermissionMode === 'bypassPermissions'
                 ? { kind: 'allow' }
                 : attendance === 'unavailable'
-                  ? { kind: 'block', reason: UNATTENDED }
+                  ? { kind: 'block', approvalUnavailable: true, reason: UNATTENDED }
                   : { kind: 'ask', presentation: attendance }
           )
           expect(facts.approvalRequired).toBe(false)
@@ -161,6 +161,7 @@ describe('approval decisions (D34)', () => {
         decideApproval(gateCall(tool), { ...facts, nonBypassable: true }, 'bypassPermissions', 'unavailable', undefined)
       ).toEqual({
         kind: 'block',
+        approvalUnavailable: true,
         reason: 'This tool always requires user approval and cannot run unattended. Retry interactively.'
       })
     })
@@ -218,6 +219,7 @@ describe('approval decisions (D34)', () => {
   it('blocks when nobody can answer and carries the rewritten arguments', () => {
     expect(decideApproval(gateCall('x'), host(), 'default', 'unavailable', undefined)).toEqual({
       kind: 'block',
+      approvalUnavailable: true,
       reason: UNATTENDED
     })
     expect(
@@ -256,7 +258,9 @@ describe('approval decisions (D34)', () => {
       const facts = host({ approvalRequired: true, ...('useDefault' in scenario ? {} : { unattendedReason }) })
       const plan = 'plan' in scenario ? scenario.plan : undefined
       expect(decideApproval(gateCall('mcp__docs__write'), facts, mode, attendance, plan)).toEqual(
-        reason ? { kind: 'block', reason } : { kind: 'allow' }
+        reason
+          ? { kind: 'block', reason, ...(reason !== PLAN_BLOCK && { approvalUnavailable: true }) }
+          : { kind: 'allow' }
       )
     }
   )

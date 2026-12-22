@@ -4448,7 +4448,7 @@
   "personal_assistant.welcome_hint": "Zahajte úkol položením otázky nebo přiložením souborů.",
   "personal_assistant.work.awaiting_answer": "Čeká se na vaši odpověď.",
   "personal_assistant.work.awaiting_approval": "Čeká se na vaše schválení použití nástroje.",
-  "personal_assistant.work.blocker.approval": "Schválení nebylo k dispozici nebo vypršelo.",
+  "personal_assistant.work.blocker.approval": "Jeden krok byl přeskočen, protože se nepodařilo získat schválení. Před dalším pokusem zkontrolujte výsledek.",
   "personal_assistant.work.blocker.execution_failed": "Úkol se nepodařilo dokončit.",
   "personal_assistant.work.blocker.needs_review": "Než budete pokračovat, zkontrolujte výsledek.",
   "personal_assistant.work.blocker.unavailable": "Zkontrolujte přístup ke konverzaci nebo pracovnímu prostoru.",

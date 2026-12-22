@@ -112,7 +112,7 @@ the worktree PR.
 
 | #   | Port          | Methods                                                                                         | Intent                                                                                    |
 | --- | ------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| P1  | `Approvals`   | `facts`, `ask`                                                                                  | Ask a person whether a call may run.                                                      |
+| P1  | `Approvals`   | `facts`, `ask`, optional `bindUnavailable`                                                      | Ask a person whether a call may run.                                                      |
 | P2  | `Questions`   | `ask`                                                                                           | Ask a person questions (AskUserQuestion).                                                 |
 | P3  | `Models`      | `find`, `current`                                                                               | Find models by the name a person said; tell what a conversation's model is now (tool support, its key, the key a child gets by default). |
 | P4  | `Verifier`    | `verify`                                                                                        | Judge whether a goal is met.                                                              |
@@ -377,6 +377,8 @@ The host must also:
   conversation: the gate asks with the thread of the conversation that made the call, a child's included, and a
   child's calls follow the root conversation's interaction state, permission mode and agent tool policy. Return
   `'unavailable'` only when nobody can respond. Calls requiring approval then block by default.
+  A host can bind a callback to the current turn with `Approvals.bindUnavailable` before asynchronous checks.
+  The gate reports a missing approval path through that callback. A user's denial does not trigger it.
   The host can set `ApprovalHostFacts.allowUnattended` for a specific call that passes the `auto` checks
   and has no non-bypassable restriction.
 - Recompute the views with the exported `subagentViews` when a child's approval state changes (an ask starts or is

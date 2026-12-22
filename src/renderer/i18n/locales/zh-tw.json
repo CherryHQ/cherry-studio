@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "可以直接提問，也可以附上檔案交給我處理。",
   "personal_assistant.work.awaiting_answer": "正在等候你回答問題。",
   "personal_assistant.work.awaiting_approval": "正在等候你核准工具操作。",
-  "personal_assistant.work.blocker.approval": "未獲核准或核准已過期。",
+  "personal_assistant.work.blocker.approval": "有個步驟因未能取得核准而略過。重試前請先確認結果。",
   "personal_assistant.work.blocker.execution_failed": "這項工作未能完成。",
   "personal_assistant.work.blocker.needs_review": "請先確認結果再決定下一步。",
   "personal_assistant.work.blocker.unavailable": "請檢查對話或工作區的存取權限。",

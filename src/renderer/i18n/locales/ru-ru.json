@@ -4515,7 +4515,7 @@
   "personal_assistant.welcome_hint": "Задайте вопрос или прикрепите файлы, чтобы начать работу.",
   "personal_assistant.work.awaiting_answer": "Ожидание вашего ответа.",
   "personal_assistant.work.awaiting_approval": "Ожидается ваше разрешение на использование инструмента.",
-  "personal_assistant.work.blocker.approval": "Одобрение было недоступно или срок его действия истёк.",
+  "personal_assistant.work.blocker.approval": "Один из шагов пропущен, поскольку не удалось получить одобрение. Проверьте результат перед повторной попыткой.",
   "personal_assistant.work.blocker.execution_failed": "Не удалось завершить задачу.",
   "personal_assistant.work.blocker.needs_review": "Проверьте результат перед дальнейшими действиями.",
   "personal_assistant.work.blocker.unavailable": "Проверьте доступ к чату или рабочей области.",

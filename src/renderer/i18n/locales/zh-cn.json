@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "可以直接提问，也可以附上文件让我处理。",
   "personal_assistant.work.awaiting_answer": "等待你回答问题。",
   "personal_assistant.work.awaiting_approval": "等待你批准工具操作。",
-  "personal_assistant.work.blocker.approval": "未获批准或批准已过期。",
+  "personal_assistant.work.blocker.approval": "有一步因未能获得审批而跳过。重试前请先核对结果。",
   "personal_assistant.work.blocker.execution_failed": "这项工作未能完成。",
   "personal_assistant.work.blocker.needs_review": "请先核对结果，再决定下一步。",
   "personal_assistant.work.blocker.unavailable": "请检查会话或工作区的访问权限。",

@@ -144,11 +144,35 @@ function resultsTx(tx: DbOrTx, work: AssistantWorkRow, receiptId: string): WorkA
   })
 }
 
+function childApprovalUnavailableTx(tx: DbOrTx, parent: AssistantWorkRow) {
+  const candidates = tx
+    .select({ child: assignments })
+    .from(assignments)
+    .innerJoin(messages, eq(messages.id, assignments.deliveryId))
+    .where(
+      and(
+        eq(assignments.parentDeliveryId, parent.deliveryId),
+        sql`json_extract(${messages.delivery}, '$.approvalUnavailable') = 1`
+      )
+    )
+    .all()
+  return candidates.some(({ child }) => {
+    try {
+      const { envelope, status } = works.verifyTx(tx, child, parent.sessionId, child.sessionId)
+      return status === 'delivering' || (status === 'consumed' && envelope.outcome === 'success')
+    } catch (error) {
+      // An archived or superseded child cannot change its parent's status.
+      if (isDataApiError(error)) return false
+      throw error
+    }
+  })
+}
+
 function workCard(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | null): WorkCardData {
   const card = currentCardTx(tx, work, projectId)
   if (card.status !== 'running') return card
   const pending = application.getExisting('AgentSessionRuntimeService')?.pendingWorkInteraction?.(work.deliveryId)
-  if (!pending) return card
+  if (!pending) return card.blocker === 'approval' ? { ...card, status: 'blocked' } : card
   return { ...card, status: 'blocked', blocker: pending === 'question' ? 'awaiting_answer' : 'awaiting_approval' }
 }
 
@@ -169,11 +193,18 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
       if (!assignment.outcome) {
         if (request.status === 'failed' && pa.assignmentChildrenStateTx(tx, work) !== 'pending')
           return { ...card, blocker: 'needs_review' }
-        return { ...card, status: request.status === 'accepted' ? 'accepted' : 'running' }
+        if (request.status === 'accepted') return { ...card, status: 'accepted' }
+        const blocked = childApprovalUnavailableTx(tx, work)
+        return { ...card, status: 'running', ...(blocked && { blocker: 'approval' as const }) }
       }
     }
     if (!assignment && request.status === 'accepted') return { ...card, status: 'accepted' }
-    if (!assignment && request.status === 'delivering') return { ...card, status: 'running' }
+    if (!assignment && request.status === 'delivering')
+      return {
+        ...card,
+        status: 'running',
+        ...(request.envelope.approvalUnavailable && { blocker: 'approval' as const })
+      }
     const code = request.envelope.error?.code
     if (code === 'EXTERNAL_OUTCOME_UNKNOWN') return { ...card, blocker: 'needs_review' }
     if (!assignment && (code === 'CANCELLED' || request.envelope.outcome === 'interrupted'))
@@ -191,6 +222,7 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
       ...card,
       status: 'completed',
       artifacts: resultsTx(tx, work, receipt.id),
+      ...(request.envelope.approvalUnavailable && { blocker: 'approval' as const }),
       ...(receipt.status === 'consumed' &&
         (!joint || (joint.ready && !joint.sent)) &&
         !answeredTx(tx, work.ownerSessionId, receipt.id, work) && { blocker: 'needs_review' as const })

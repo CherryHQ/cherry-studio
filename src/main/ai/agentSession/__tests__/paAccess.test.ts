@@ -2,10 +2,11 @@ import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
-import { callKeyOf } from '@cherrystudio/agent-behavior'
+import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
+import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
@@ -406,7 +407,7 @@ describe('PA Main access', () => {
             workspace: { type: 'system' }
           })
         : undefined
-    const { sessionId, deliveryId } = await dispatchWork(sender, {
+    const { sessionId, deliveryId, workRef } = await dispatchWork(sender, {
       message: 'Write the report',
       title: 'Weekly report',
       target_session_id: ordinary?.id
@@ -435,8 +436,125 @@ describe('PA Main access', () => {
     })
     expect(resolveWorkerApprovalRoute({ ...live, nativeRoot: 'wrong-root' })).toBeUndefined()
     expect(resolveWorkerApprovalRoute({ ...live, turnRef: 'stale-turn' })).toBeUndefined()
-    return { live, origin, workspaceId }
+    return { live, origin, workspaceId, workRef: assignment?.workRef ?? workRef }
   }
+
+  async function approvalGate(live: ReturnType<typeof seedNativeTurn>) {
+    const emit = vi.fn()
+    const interactions = createPiInteractionPorts({
+      input: { agentId: live.agentId, sessionId: live.sessionId, modelId: 'test::model' },
+      root: () => runtimeId<'thread'>(live.nativeRoot),
+      contextId: live.contextId,
+      approval: {
+        sessionId: live.sessionId,
+        workspacePath: '/tmp/reports',
+        agentDataPath: '/tmp/data',
+        additionalReadOnlyRoots: [],
+        getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }),
+        getPermissionMode: () => 'default',
+        isDisabled: (name) => name === 'disabled',
+        autoApprovedTools: new Set(['safe']),
+        approvalRequiredTools: new Set(['bash']),
+        nonBypassableApprovalTools: new Set(),
+        delegationTools: new Set()
+      },
+      toolCallIdentity: async () => ({ toolCallId: 'worker-bash' }),
+      emit
+    })
+    const host = createScriptedHost({
+      settings: {
+        goalDefaults: { maxGoalRounds: 1, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
+        autonomy: 'auto',
+        permissionMode: 'default',
+        attendance: resolveWorkerApprovalRoute(live) ? 'stream' : 'unavailable',
+        maxBackground: 4,
+        offloadThreshold: 20000
+      }
+    })
+    let gate: GateHandlers
+    const fake = createFakeHarness({
+      install: (ports) =>
+        install(
+          {
+            ...ports,
+            lifecycle: { register: () => {} },
+            toolGate: {
+              register: (handlers) => {
+                gate = handlers
+              }
+            }
+          },
+          { ...host, ...interactions }
+        )
+    })
+    const thread = await fake.createThread()
+    const attempt = (id: string, tool = 'bash') =>
+      fake.withCall(thread, (ports) =>
+        gate.before(
+          {
+            thread,
+            key: callKeyOf(id),
+            tool,
+            args: { command: 'printf private-input', run_in_background: true },
+            nested: false,
+            signal: new AbortController().signal
+          },
+          { goalRound: false, callWindow: [], plan: undefined },
+          ports
+        )
+      )
+    return { attempt, emit }
+  }
+
+  it.each(['project', 'delegated'] as const)(
+    'shows one unavailable approval on the originating %s work card',
+    async (scope) => {
+      const { live, workspaceId, workRef } = await claimWorker(scope)
+      const project = scope === 'project' ? workspaceId : undefined
+      const card = () => assistantPublicationService.work(workRef, project)
+      if (project) personalAssistantService.updateProject(project, { expectedRevision: 1, state: 'paused' })
+      const { attempt, emit } = await approvalGate(live)
+      expect(card().status).toBe('running')
+      const notify = vi.spyOn(assistantPublicationService, 'notify')
+      onTestFinished(() => notify.mockRestore())
+      expect((await attempt('safe-call', 'safe')).block).toBeUndefined()
+      expect((await attempt('disabled-call', 'disabled')).block).toBeTruthy()
+      expect(card().status).toBe('running')
+      expect((await attempt('call-1')).block).toBeTruthy()
+      expect(card()).toMatchObject({ status: 'blocked', blocker: 'approval' })
+      expect((await attempt('call-2')).block).toBeTruthy()
+      expect(emit).not.toHaveBeenCalled()
+      expect(notify).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(card())).not.toContain('private-input')
+      const runtime = application.get('AgentSessionRuntimeService')
+      MockApplicationUtils.setService('AgentSessionRuntimeService', {
+        ...runtime,
+        pendingWorkInteraction: () => 'approval'
+      })
+      expect(card().blocker).toBe('awaiting_approval')
+      MockApplicationUtils.setService('AgentSessionRuntimeService', runtime)
+      db.update(agentSessionMessageTable)
+        .set({ status: project ? 'paused' : 'success' })
+        .where(eq(agentSessionMessageTable.id, live.turnRef))
+        .run()
+      agentSessionMessageService.finalizeSessionDelivery({
+        requestSessionId: live.sessionId,
+        requestMessageId: live.sourceRef,
+        assistantMessageId: live.turnRef,
+        outcome: project ? 'interrupted' : 'success'
+      })
+      if (project) {
+        expect(card().status).toBe('cancelled')
+      } else {
+        expect(card()).toMatchObject({ status: 'blocked', blocker: 'approval' })
+        db.update(agentSessionTable)
+          .set({ deletedAt: Date.now() })
+          .where(eq(agentSessionTable.id, live.sessionId))
+          .run()
+        expect(card().status).toBe('running')
+      }
+    }
+  )
 
   it('withdraws worker approvals when the ordinary target is archived', async () => {
     const { live } = await claimWorker('ordinary')
@@ -500,6 +618,12 @@ describe('PA Main access', () => {
       .where(eq(agentSessionMessageTable.id, origin.sourceRef))
       .run()
     expect(resolveWorkerApprovalRoute(live)).toBeUndefined()
+    const { attempt, emit } = await approvalGate(live)
+    expect((await attempt('scheduled-call')).block).toBeTruthy()
+    expect(emit).not.toHaveBeenCalled()
+    expect(agentSessionMessageService.getSessionMessage(live.sessionId, live.sourceRef).delivery).not.toHaveProperty(
+      'approvalUnavailable'
+    )
   })
 
   it('binds foreground PA authority to the active native root, original input and live reply', () => {

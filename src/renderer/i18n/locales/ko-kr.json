@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "질문하거나 파일을 첨부해 작업을 시작하세요.",
   "personal_assistant.work.awaiting_answer": "답변을 기다리는 중입니다.",
   "personal_assistant.work.awaiting_approval": "도구 사용 승인을 기다리고 있습니다.",
-  "personal_assistant.work.blocker.approval": "승인을 받을 수 없었거나 승인 기한이 지났습니다.",
+  "personal_assistant.work.blocker.approval": "승인을 받을 수 없어 한 단계를 건너뛰었습니다. 다시 시도하기 전에 결과를 확인하세요.",
   "personal_assistant.work.blocker.execution_failed": "작업을 완료하지 못했습니다.",
   "personal_assistant.work.blocker.needs_review": "다음 단계로 진행하기 전에 결과를 확인하세요.",
   "personal_assistant.work.blocker.unavailable": "대화나 작업 공간에 접근할 수 있는지 확인하세요.",

@@ -23,6 +23,7 @@ const writers = `${sources('../../src/core/', 'keys.ts')}\n${orchestration}`
 
 type HostPortMethod = { [P in keyof HostPorts]: `${P}.${Extract<keyof HostPorts[P], string>}` }[keyof HostPorts]
 const HOST_PORT_METHODS = [
+  'approvals.bindUnavailable',
   'approvals.facts',
   'approvals.ask',
   'questions.ask',
@@ -40,7 +41,7 @@ const HOST_PORT_METHODS = [
 ] as const satisfies readonly HostPortMethod[]
 const called = (method: string) => {
   const [port, name] = method.split('.')
-  return new RegExp(`\\b${port}\\s*\\.\\s*${name}\\(`)
+  return new RegExp(`\\b${port}\\s*\\.\\s*${name}(?:\\?\\.)?\\(`)
 }
 
 describe('port usage (guardrail 2)', () => {

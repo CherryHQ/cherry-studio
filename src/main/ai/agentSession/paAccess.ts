@@ -1,6 +1,7 @@
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { assertProjectClaimTx } from '@data/services/assistantAssignments'
 import { readCoordinatedMaterialDeliveryTx } from '@data/services/assistantMaterials'
 import { assertProjectWorkAllowedTx } from '@data/services/assistantProjects'
@@ -256,18 +257,9 @@ export function createTrustedTurn<Permission extends object>(
   return turn
 }
 
-/** Revalidate the delivery on each lookup. Its original owner can be idle while the worker runs. */
-export function resolveWorkerApprovalRoute(
-  live: Pick<TurnIdentity<unknown>, 'agentId' | 'sessionId' | 'contextId' | 'nativeRoot' | 'turnRef'>
-):
-  | {
-      ownerSessionId: string
-      deliveryId: string
-      rootDeliveryId: string
-      source: { workTitle: string; agentName: string }
-    }
-  | undefined {
-  const tx = application.get('DbService').getDb()
+type WorkerTurn = Pick<TurnIdentity<unknown>, 'agentId' | 'sessionId' | 'contextId' | 'nativeRoot' | 'turnRef'>
+
+function readWorkerApprovalSource(live: WorkerTurn, tx: DbOrTx = application.get('DbService').getDb()) {
   const delivery = readCoordinatedMaterialDeliveryTx(tx, live.sessionId, live.turnRef)
   if (delivery?.delivery?.replyPolicy !== 'completion') return
   const work = assistantWorkService.byDeliveryTx(tx, delivery.id)
@@ -275,7 +267,6 @@ export function resolveWorkerApprovalRoute(
   try {
     // Trusted turns check the current revision, target session and checkout, including parent revisions.
     if (!createTrustedTurn({ ...live, headless: true, sourceRef: delivery.id, permission: live })) return
-    assertProjectClaimTx(tx, work, false)
     const root = work.parentDeliveryId ? assistantWorkService.byDeliveryTx(tx, work.parentDeliveryId) : work
     if (!root || !personalAssistantService.isCoordinatorUserInput(root.ownerSessionId, root.sourceId, tx)) return
     if (work.parentDeliveryId) {
@@ -284,6 +275,30 @@ export function resolveWorkerApprovalRoute(
       const source = assistantWorkService.byDeliveryTx(tx, receipt.requestId)
       if (!source || (source.parentDeliveryId ?? source.deliveryId) !== root.deliveryId) return
     }
+    return { work, root }
+  } catch (error) {
+    if (isDataApiError(error)) return
+    throw error
+  }
+}
+
+/** Losing the right to prompt (e.g. a paused project) still leaves a verified delivery to report on. */
+export function recordUnavailableWorkerApproval(live: WorkerTurn) {
+  const changed = application.get('DbService').withWriteTx((tx) => {
+    const source = readWorkerApprovalSource(live, tx)
+    return source && agentSessionMessageService.markApprovalUnavailableTx(tx, source.work.deliveryId, live.turnRef)
+  })
+  if (changed) publications.notify()
+}
+
+/** Revalidate the delivery on each lookup. Its original owner can be idle while the worker runs. */
+export function resolveWorkerApprovalRoute(live: WorkerTurn) {
+  const source = readWorkerApprovalSource(live)
+  if (!source) return
+  const { work, root } = source
+  try {
+    const tx = application.get('DbService').getDb()
+    assertProjectClaimTx(tx, work, false)
     const agentName = agentService.getNameIncludingDeletedTx(tx, live.agentId)
     if (!agentName) return
     return {

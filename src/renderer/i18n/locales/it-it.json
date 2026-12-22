@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "Fai una domanda o allega dei file per avviare un’attività.",
   "personal_assistant.work.awaiting_answer": "In attesa della tua risposta.",
   "personal_assistant.work.awaiting_approval": "In attesa della tua approvazione per usare uno strumento.",
-  "personal_assistant.work.blocker.approval": "L’approvazione non era disponibile o è scaduta.",
+  "personal_assistant.work.blocker.approval": "Un passaggio è stato saltato perché non è stato possibile ottenere l’approvazione. Controlla il risultato prima di riprovare.",
   "personal_assistant.work.blocker.execution_failed": "Impossibile completare l’attività.",
   "personal_assistant.work.blocker.needs_review": "Controlla il risultato prima di procedere.",
   "personal_assistant.work.blocker.unavailable": "Verifica l’accesso alla conversazione o all’area di lavoro.",

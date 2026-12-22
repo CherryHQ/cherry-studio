@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "Haz una pregunta o adjunta archivos para iniciar una tarea.",
   "personal_assistant.work.awaiting_answer": "Esperando tu respuesta.",
   "personal_assistant.work.awaiting_approval": "Esperando tu aprobación para usar una herramienta.",
-  "personal_assistant.work.blocker.approval": "La aprobación no estaba disponible o ha caducado.",
+  "personal_assistant.work.blocker.approval": "Se omitió un paso porque no se pudo obtener la aprobación. Comprueba el resultado antes de volver a intentarlo.",
   "personal_assistant.work.blocker.execution_failed": "No se ha podido completar la tarea.",
   "personal_assistant.work.blocker.needs_review": "Revisa el resultado antes de continuar.",
   "personal_assistant.work.blocker.unavailable": "Comprueba el acceso a la conversación o al espacio de trabajo.",

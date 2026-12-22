@@ -27,6 +27,7 @@ describe('tool gate', () => {
   // Catches the ask decision's presentation never reaching the host (Stage B Task 7 contract to-do), or a second ask for
   // a call already answered (H6: the answer is memoized under the call key).
   it('asks once per call, with the presentation the attendance chose', async () => {
+    const unavailable = vi.fn()
     const requests: ApprovalRequest[] = []
     const w = world({
       extra: register(tool('danger')),
@@ -36,6 +37,7 @@ describe('tool gate', () => {
         ...host,
         approvals: {
           ...host.approvals,
+          bindUnavailable: () => unavailable,
           ask: (request, signal) => (requests.push(request), host.approvals.ask(request, signal))
         }
       })
@@ -48,12 +50,18 @@ describe('tool gate', () => {
     const [result] = toolResults(await w.read(t))
     expect(result).toMatchObject({ text: 'ran', isError: false })
     expect(requests.map(({ presentation }) => presentation)).toEqual(['message'])
+    expect(unavailable).not.toHaveBeenCalled()
     expect(JSON.stringify(w.fake.persistentLog())).toContain(`cherry.approval:${result.callKey}`)
   })
 
   // Catches a denial that runs the call anyway or loses the person's words (D35).
   it("blocks a denied call with the person's feedback", async () => {
-    const w = world({ extra: register(tool('danger')), host: { approvalFacts: asking } })
+    const unavailable = vi.fn()
+    const w = world({
+      extra: register(tool('danger')),
+      host: { approvalFacts: asking },
+      patchHost: (host) => ({ ...host, approvals: { ...host.approvals, bindUnavailable: () => unavailable } })
+    })
     const t = await w.fake.createThread()
     w.fake.script(t, [callTool('danger', {}), reply('ok')])
     w.host.answerApproval({ kind: 'denied', feedback: 'not on main' })
@@ -61,6 +69,7 @@ describe('tool gate', () => {
     await w.fake.settle()
     const [result] = toolResults(await w.read(t))
     expect(result).toMatchObject({ isError: true, text: expect.stringContaining(deniedReason('not on main')) })
+    expect(unavailable).not.toHaveBeenCalled()
   })
 
   // Catches a pending approval the turn's stop cannot withdraw (G-C1): the stop would wait for the person's answer; or

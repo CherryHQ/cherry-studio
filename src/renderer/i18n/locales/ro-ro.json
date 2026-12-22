@@ -4448,7 +4448,7 @@
   "personal_assistant.welcome_hint": "Pune o întrebare sau atașează fișiere pentru a începe o sarcină.",
   "personal_assistant.work.awaiting_answer": "Se așteaptă răspunsul tău.",
   "personal_assistant.work.awaiting_approval": "Se așteaptă aprobarea ta pentru utilizarea unui instrument.",
-  "personal_assistant.work.blocker.approval": "Aprobarea nu a fost disponibilă sau a expirat.",
+  "personal_assistant.work.blocker.approval": "Un pas a fost omis deoarece nu s-a putut obține aprobarea. Verifică rezultatul înainte de a încerca din nou.",
   "personal_assistant.work.blocker.execution_failed": "Sarcina nu a putut fi finalizată.",
   "personal_assistant.work.blocker.needs_review": "Verifică rezultatul înainte de a continua.",
   "personal_assistant.work.blocker.unavailable": "Verifică accesul la conversație sau la spațiul de lucru.",

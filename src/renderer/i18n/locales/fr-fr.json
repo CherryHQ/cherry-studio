@@ -4443,7 +4443,7 @@
   "personal_assistant.welcome_hint": "Posez une question ou joignez des fichiers pour lancer une tâche.",
   "personal_assistant.work.awaiting_answer": "En attente de votre réponse.",
   "personal_assistant.work.awaiting_approval": "En attente de votre accord pour utiliser un outil.",
-  "personal_assistant.work.blocker.approval": "L’approbation était indisponible ou a expiré.",
+  "personal_assistant.work.blocker.approval": "Une étape a été ignorée faute d’approbation. Vérifiez le résultat avant de réessayer.",
   "personal_assistant.work.blocker.execution_failed": "La tâche n’a pas pu être menée à terme.",
   "personal_assistant.work.blocker.needs_review": "Vérifiez le résultat avant de poursuivre.",
   "personal_assistant.work.blocker.unavailable": "Vérifiez l’accès à la conversation ou à l’espace de travail.",
