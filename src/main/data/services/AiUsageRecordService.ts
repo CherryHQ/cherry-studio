@@ -599,37 +599,40 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
     model: string | null
     reportedAt: number
     payload: string
+    hasProviderLink: number
     scope: 'turn' | 'legacy-turn' | 'session-cost'
   }>(sql`
     WITH native AS (
       SELECT m.id, m.session_id AS sessionId, s.name AS sessionName,
-        COALESCE('agent:' || s.agent_id, 'agent:' || json_extract(m.message_snapshot, '$.id'), 'session:' || s.id) AS agentKey,
-        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, s.agent_id) AS agentName,
+        COALESCE('agent:' || json_extract(m.message_snapshot, '$.id'), 'agent:' || s.agent_id, 'session:' || s.id) AS agentKey,
+        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, json_extract(m.message_snapshot, '$.id'), s.agent_id) AS agentName,
         json_extract(m.data, ${path('.model')}) AS model,
         m.data ->> ${path('.reportedAt')} AS reportedAt,
         json_extract(m.data, ${path()}) AS payload,
+        CASE WHEN ${query.scope} = 'turn' AND ${hasProviderUsageForMessageSql(sql`m.id`)} THEN 1 ELSE 0 END AS hasProviderLink,
         ${query.scope} AS scope,
         row_number() OVER (
-          PARTITION BY COALESCE(s.agent_id, s.id), json_extract(m.data, ${path('.nativeSessionId')}),
+          PARTITION BY COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id, s.id), json_extract(m.data, ${path('.nativeSessionId')}),
             CASE WHEN ${query.scope} = 'turn' THEN m.id ELSE '' END
           ORDER BY m.data ->> ${path('.reportedAt')} DESC, m.id DESC
         ) AS rank
       FROM agent_session_message m
       JOIN agent_session s ON s.id = m.session_id
-      LEFT JOIN agent a ON a.id = s.agent_id
-      LEFT JOIN agent_provider_binding apb ON apb.agent_id = s.agent_id
+      LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+      LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
       LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
       WHERE m.data ->> ${path('.reportedAt')} BETWEEN ${query.from} AND ${query.to}
         AND (${query.scope} = 'session-cost' OR m.role = 'assistant')
         AND json_valid(m.data) AND json_type(m.data, ${path()}) = 'object'
     ), observations AS (
-      SELECT id, sessionId, sessionName, agentKey, agentName, model, reportedAt, payload, scope FROM native WHERE rank = 1
+      SELECT id, sessionId, sessionName, agentKey, agentName, model, reportedAt, payload, hasProviderLink, scope FROM native WHERE rank = 1
       UNION ALL
       SELECT r.id, NULL, NULL,
         COALESCE('agent:' || r.source_id, 'legacy:' || r.provider_id || ':' || COALESCE(r.source_name, r.provider_name, 'unknown')),
         COALESCE(a.name, r.source_name, r.provider_name, r.provider_id),
         r.model_name, r.created_at,
         json_object('inputTokens', r.input_tokens, 'outputTokens', r.output_tokens, 'totalTokens', r.total_tokens),
+        0,
         'legacy-turn'
       FROM ai_usage_record r
       LEFT JOIN agent a ON a.id = r.source_id
@@ -645,7 +648,7 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
       rows.length > query.limit
         ? encodeCursor(rows[query.limit - 1].reportedAt, `${rows[query.limit - 1].scope}:${rows[query.limit - 1].id}`)
         : undefined,
-    items: rows.slice(0, query.limit).map(({ payload, agentKey: _, ...row }) => {
+    items: rows.slice(0, query.limit).map(({ payload, agentKey: _, hasProviderLink, ...row }) => {
       void _
       const value: unknown = JSON.parse(payload)
       const summary = LocalAgentTurnUsageSchema.safeParse(value)
@@ -659,7 +662,13 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
           legacyTokens: typeof legacy.totalTokens === 'number' ? legacy.totalTokens : null
         }
       }
-      return { ...row, summary: summary.success ? summary.data : null, cost: cost.success ? cost.data.cost : null }
+      const normalizedSummary =
+        summary.success && hasProviderLink === 1 && summary.data.correlation !== 'gateway'
+          ? { ...summary.data, correlation: 'gateway' as const }
+          : summary.success
+            ? summary.data
+            : null
+      return { ...row, summary: normalizedSummary, cost: cost.success ? cost.data.cost : null }
     })
   }
 }
@@ -684,8 +693,8 @@ function getLocalAgentUsageSummary(query: LocalAgentUsageSummaryQuery): LocalAge
   }>(sql`
     WITH raw_turns AS (
       SELECT
-        COALESCE('agent:' || s.agent_id, 'agent:' || json_extract(m.message_snapshot, '$.id'), 'session:' || s.id) AS agentKey,
-        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, s.agent_id) AS agentName,
+        COALESCE('agent:' || json_extract(m.message_snapshot, '$.id'), 'agent:' || s.agent_id, 'session:' || s.id) AS agentKey,
+        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, json_extract(m.message_snapshot, '$.id'), s.agent_id) AS agentName,
         ap.preset_id AS presetId,
         json_extract(m.data, '$.localTurnUsage.model') AS model,
         CASE
@@ -718,8 +727,8 @@ function getLocalAgentUsageSummary(query: LocalAgentUsageSummaryQuery): LocalAge
         CAST(m.data ->> '$.localTurnUsage.reportedAt' AS INTEGER) AS reportedAt
       FROM agent_session_message m
       JOIN agent_session s ON s.id = m.session_id
-      LEFT JOIN agent a ON a.id = s.agent_id
-      LEFT JOIN agent_provider_binding apb ON apb.agent_id = s.agent_id
+      LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+      LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
       LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
       WHERE m.data ->> '$.localTurnUsage.reportedAt' BETWEEN ${query.from} AND ${query.to}
         AND m.role = 'assistant'
@@ -772,20 +781,20 @@ function getLocalAgentUsageSummary(query: LocalAgentUsageSummaryQuery): LocalAge
   }>(sql`
     WITH latest_costs AS (
       SELECT
-        COALESCE('agent:' || s.agent_id, 'agent:' || json_extract(m.message_snapshot, '$.id'), 'session:' || s.id) AS agentKey,
-        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, s.agent_id) AS agentName,
+        COALESCE('agent:' || json_extract(m.message_snapshot, '$.id'), 'agent:' || s.agent_id, 'session:' || s.id) AS agentKey,
+        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, json_extract(m.message_snapshot, '$.id'), s.agent_id) AS agentName,
         ap.preset_id AS presetId,
         json_extract(m.data, '$.localSessionCost.cost.currency') AS currency,
         CAST(json_extract(m.data, '$.localSessionCost.cost.amount') AS REAL) AS amount,
         CAST(m.data ->> '$.localSessionCost.reportedAt' AS INTEGER) AS reportedAt,
         row_number() OVER (
-          PARTITION BY COALESCE(s.agent_id, s.id), json_extract(m.data, '$.localSessionCost.nativeSessionId')
+          PARTITION BY COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id, s.id), json_extract(m.data, '$.localSessionCost.nativeSessionId')
           ORDER BY m.data ->> '$.localSessionCost.reportedAt' DESC, m.id DESC
         ) AS rank
       FROM agent_session_message m
       JOIN agent_session s ON s.id = m.session_id
-      LEFT JOIN agent a ON a.id = s.agent_id
-      LEFT JOIN agent_provider_binding apb ON apb.agent_id = s.agent_id
+      LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+      LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
       LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
       WHERE m.data ->> '$.localSessionCost.reportedAt' BETWEEN ${query.from} AND ${query.to}
         AND json_valid(m.data) AND json_type(m.data, '$.localSessionCost') = 'object'
@@ -1012,18 +1021,14 @@ function unifiedRawToRow(raw: UnifiedRawRow): AiUsageRecordReadModelRow {
 }
 
 /**
- * Unified SQLite CTE combining provider invocations and deduplicated non-gateway local agent turns.
- * Gateway-correlated native turns (`correlation = 'gateway'`) are excluded to avoid double-counting
- * requests already captured in `ai_usage_record`.
+ * Local-agent SQLite CTE combining legacy `local-agent:*` rows and deduplicated non-gateway turns.
+ * Gateway-correlated turns are excluded because provider-scope records own that traffic.
  */
-function buildUnifiedUsageCte(scope: 'all' | 'local-agent', range: { from?: number; to?: number }): SQL {
-  const usageRecordRange: SQL[] = []
-  if (scope === 'local-agent') {
-    usageRecordRange.push(sql`provider_id >= 'local-agent:' AND provider_id < 'local-agent;'`)
-  }
+function buildLocalAgentUsageCte(range: { from?: number; to?: number }): SQL {
+  const usageRecordRange: SQL[] = [sql`provider_id >= 'local-agent:' AND provider_id < 'local-agent;'`]
   if (range.from !== undefined) usageRecordRange.push(sql`created_at >= ${range.from}`)
   if (range.to !== undefined) usageRecordRange.push(sql`created_at <= ${range.to}`)
-  const usageRecordWhere = usageRecordRange.length > 0 ? sql.join(usageRecordRange, sql` AND `) : sql`1 = 1`
+  const usageRecordWhere = sql.join(usageRecordRange, sql` AND `)
 
   // Literal JSON paths preserve SQLite matching against `agent_session_message_local_turn_usage_idx`.
   const nativeRange: SQL[] = [
@@ -1042,9 +1047,9 @@ function buildUnifiedUsageCte(scope: 'all' | 'local-agent', range: { from?: numb
   return sql`WITH unified_usage AS (
     SELECT
       id, request_id,
-      CASE WHEN provider_id >= 'local-agent:' AND provider_id < 'local-agent;' THEN 'local-turn' ELSE record_kind END AS record_kind,
-      CASE WHEN provider_id >= 'local-agent:' AND provider_id < 'local-agent;' THEN 0 ELSE request_count END AS request_count,
-      CASE WHEN provider_id >= 'local-agent:' AND provider_id < 'local-agent;' THEN 1 ELSE 0 END AS turn_count,
+      'local-turn' AS record_kind,
+      0 AS request_count,
+      1 AS turn_count,
       message_kind, message_id,
       provider_id, provider_name, model_id, model_name,
       source_type, source_id, source_name, source_icon, modality,
@@ -1064,12 +1069,12 @@ function buildUnifiedUsageCte(scope: 'all' | 'local-agent', range: { from?: numb
       1 AS turn_count,
       'agent-session' AS message_kind,
       m.id AS message_id,
-      'local-agent:' || COALESCE(ap.preset_id, s.agent_id, 'unknown') AS provider_id,
+      'local-agent:' || COALESCE(ap.preset_id, json_extract(m.message_snapshot, '$.id'), s.agent_id, 'unknown') AS provider_id,
       COALESCE(ap.preset_id, json_extract(m.message_snapshot, '$.name'), a.name) AS provider_name,
       json_extract(m.data, '$.localTurnUsage.model') AS model_id,
       json_extract(m.data, '$.localTurnUsage.model') AS model_name,
       'agent' AS source_type,
-      COALESCE(s.agent_id, json_extract(m.message_snapshot, '$.id')) AS source_id,
+      COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id) AS source_id,
       COALESCE(json_extract(m.message_snapshot, '$.name'), a.name) AS source_name,
       json_extract(m.message_snapshot, '$.emoji') AS source_icon,
       'language' AS modality,
@@ -1109,8 +1114,8 @@ function buildUnifiedUsageCte(scope: 'all' | 'local-agent', range: { from?: numb
       CAST(m.data ->> '$.localTurnUsage.reportedAt' AS INTEGER) AS created_at
     FROM agent_session_message m
     JOIN agent_session s ON s.id = m.session_id
-    LEFT JOIN agent a ON a.id = s.agent_id
-    LEFT JOIN agent_provider_binding apb ON apb.agent_id = s.agent_id
+    LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
+    LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
     LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
     WHERE ${sql.join(nativeRange, sql` AND `)}
   )`
@@ -1218,15 +1223,12 @@ function unifiedTopGroupCondition(groupBy: AiUsageRecordGroupBy, buckets: AiUsag
   return conditions.length > 0 ? sql`(${sql.join(conditions, sql` OR `)})` : undefined
 }
 
-function listUnifiedAiUsageRecords(
-  query: AiUsageRecordListServiceQuery,
-  scope: 'all' | 'local-agent'
-): AiUsageRecordListResponse {
+function listLocalAgentAiUsageRecords(query: AiUsageRecordListServiceQuery): AiUsageRecordListResponse {
   const db = application.get('DbService').getDb()
   const { limit } = query
   const sortBy = query.sortBy ?? 'createdAt'
   const sortOrder = query.sortOrder ?? 'desc'
-  const cte = buildUnifiedUsageCte(scope, { from: query.from, to: query.to })
+  const cte = buildLocalAgentUsageCte({ from: query.from, to: query.to })
 
   const filterConditions: SQL[] = []
   if (query.messageKind !== undefined && query.messageId !== undefined) {
@@ -1324,12 +1326,9 @@ function listUnifiedAiUsageRecords(
   }
 }
 
-function getTopUnifiedStatsBuckets(
-  query: AiUsageRecordStatsServiceQuery,
-  scope: 'all' | 'local-agent'
-): AiUsageRecordStatsBucket[] {
+function getTopLocalAgentStatsBuckets(query: AiUsageRecordStatsServiceQuery): AiUsageRecordStatsBucket[] {
   const db = application.get('DbService').getDb()
-  const cte = buildUnifiedUsageCte(scope, query)
+  const cte = buildLocalAgentUsageCte(query)
   const groupCols = unifiedGroupColumnsSql(query.groupBy)
 
   const rows = db.all<GroupIdentityRow & MetricsRow>(sql`
@@ -1349,13 +1348,10 @@ function getTopUnifiedStatsBuckets(
   }))
 }
 
-function getUnifiedAiUsageRecordStats(
-  query: AiUsageRecordStatsServiceQuery,
-  scope: 'all' | 'local-agent'
-): AiUsageRecordStatsResponse {
+function getLocalAgentAiUsageRecordStats(query: AiUsageRecordStatsServiceQuery): AiUsageRecordStatsResponse {
   const db = application.get('DbService').getDb()
-  const cte = buildUnifiedUsageCte(scope, query)
-  const buckets = getTopUnifiedStatsBuckets(query, scope)
+  const cte = buildLocalAgentUsageCte(query)
+  const buckets = getTopLocalAgentStatsBuckets(query)
   const totalRow = db.get<MetricsRow>(sql`
     ${cte}
     SELECT ${unifiedMetricsSelectSql(query.currency)}
@@ -1370,12 +1366,9 @@ function getUnifiedAiUsageRecordStats(
   }
 }
 
-function getUnifiedAiUsageRecordTimeline(
-  query: AiUsageRecordTimelineServiceQuery,
-  scope: 'all' | 'local-agent'
-): AiUsageRecordTimelineResponse {
+function getLocalAgentAiUsageRecordTimeline(query: AiUsageRecordTimelineServiceQuery): AiUsageRecordTimelineResponse {
   const db = application.get('DbService').getDb()
-  const cte = buildUnifiedUsageCte(scope, query)
+  const cte = buildLocalAgentUsageCte(query)
   const dayBucket = sql`date(created_at / 1000, 'unixepoch', 'localtime')`
 
   const dailyByCurrencyRows = db.all<
@@ -1473,18 +1466,15 @@ function getUnifiedAiUsageRecordTimeline(
     return { buckets: ungrouped, costTotals, dailyCosts }
   }
 
-  const topBuckets = getTopUnifiedStatsBuckets(
-    {
-      groupBy: query.groupBy,
-      metric: query.metric,
-      currency: query.currency,
-      limit: query.limit,
-      from: query.from,
-      to: query.to,
-      scope
-    },
-    scope
-  )
+  const topBuckets = getTopLocalAgentStatsBuckets({
+    groupBy: query.groupBy,
+    metric: query.metric,
+    currency: query.currency,
+    limit: query.limit,
+    from: query.from,
+    to: query.to,
+    scope: 'local-agent'
+  })
   const identityWhere = unifiedTopGroupCondition(query.groupBy, topBuckets)
   if (!identityWhere) {
     return { buckets: [], costTotals, dailyCosts }
@@ -1559,7 +1549,7 @@ function getUnifiedAiUsageRecordTimeline(
 
 function listAiUsageRecords(query: AiUsageRecordListServiceQuery): AiUsageRecordListResponse {
   const scope = query.scope ?? 'provider'
-  if (scope !== 'provider') return listUnifiedAiUsageRecords(query, scope)
+  if (scope === 'local-agent') return listLocalAgentAiUsageRecords(query)
   const db = application.get('DbService').getDb()
   const { limit } = query
   const sortBy = query.sortBy ?? 'createdAt'
@@ -1705,7 +1695,7 @@ function getTopStatsBuckets(query: AiUsageRecordStatsServiceQuery): AiUsageRecor
 
 function getAiUsageRecordStats(query: AiUsageRecordStatsServiceQuery): AiUsageRecordStatsResponse {
   const scope = query.scope ?? 'provider'
-  if (scope !== 'provider') return getUnifiedAiUsageRecordStats(query, scope)
+  if (scope === 'local-agent') return getLocalAgentAiUsageRecordStats(query)
   const db = application.get('DbService').getDb()
   const where = and(...rangeConditions(query))
 
@@ -1790,7 +1780,7 @@ function toTimelineMetrics(
 
 function getAiUsageRecordTimeline(query: AiUsageRecordTimelineServiceQuery): AiUsageRecordTimelineResponse {
   const scope = query.scope ?? 'provider'
-  if (scope !== 'provider') return getUnifiedAiUsageRecordTimeline(query, scope)
+  if (scope === 'local-agent') return getLocalAgentAiUsageRecordTimeline(query)
   const db = application.get('DbService').getDb()
   const baseConditions = rangeConditions(query)
   const where = and(...baseConditions)

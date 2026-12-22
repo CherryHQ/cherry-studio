@@ -60,7 +60,7 @@ export const AiUsageRecordListSortBySchema = z.enum([
 export type AiUsageRecordListSortBy = z.infer<typeof AiUsageRecordListSortBySchema>
 export const AiUsageRecordSortOrderSchema = z.enum(['asc', 'desc'])
 export type AiUsageRecordSortOrder = z.infer<typeof AiUsageRecordSortOrderSchema>
-export const AiUsageRecordScopeSchema = z.enum(['all', 'provider', 'local-agent'])
+export const AiUsageRecordScopeSchema = z.enum(['provider', 'local-agent'])
 export type AiUsageRecordScope = z.infer<typeof AiUsageRecordScopeSchema>
 
 export const AiUsageRecordListQuerySchema = z

@@ -30,7 +30,7 @@ import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { fileRequestSchemas } from '@shared/ipc/schemas/file'
 import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
-import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 /**
  * The caller window's WebContents — the directory tree addresses its mutation
@@ -63,17 +63,14 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
     application.get('FileEditService').write(requireManagedSender(senderId).windowId, input),
   'file.edit.close': async ({ editId }, { senderId }) =>
     application.get('FileEditService').close(requireManagedSender(senderId).windowId, editId),
-  'file.save': async ({ name, content, title, filters }, { senderId }) => {
-    const sender = senderWebContents(senderId)
-    if (!sender) throw new Error('file.save requires a managed window sender')
-    const savedPath = await fileStorage.save(
-      { sender },
-      name,
-      content,
-      title || filters ? { ...(title ? { title } : {}), ...(filters ? { filters } : {}) } : undefined
-    )
-    return savedPath as AbsoluteFilePath | null
-  },
+  'file.save_stream.open': async (options, { senderId }) =>
+    application.get('FileSaveStreamService').open(requireManagedSender(senderId).windowId, options),
+  'file.save_stream.write': async ({ streamId, chunk }, { senderId }) =>
+    application.get('FileSaveStreamService').write(requireManagedSender(senderId).windowId, streamId, chunk),
+  'file.save_stream.finish': async ({ streamId }, { senderId }) =>
+    application.get('FileSaveStreamService').finish(requireManagedSender(senderId).windowId, streamId),
+  'file.save_stream.abort': async ({ streamId }, { senderId }) =>
+    application.get('FileSaveStreamService').abort(requireManagedSender(senderId).windowId, streamId),
   'file.save_text': async ({ name, content }, { senderId }) => {
     const sender = senderWebContents(senderId)
     if (!sender) throw new Error('file.save_text requires a managed window sender')

@@ -58,9 +58,9 @@ invoices remain authoritative.
 - Capture factories: `src/main/ai/utils/usageCapture.ts`
 - Capture coverage: `src/main/ai/hooks/billingHook.ts`
 - Read-only DataApi:
-  - `GET /ai-usage-records` (supports `scope`: `'provider'` default, `'local-agent'`, or `'all'`)
-  - `GET /ai-usage-records/stats` (supports `scope`: `'provider'` default, `'local-agent'`, or `'all'`)
-  - `GET /ai-usage-records/timeline` (supports `scope`: `'provider'` default, `'local-agent'`, or `'all'`)
+  - `GET /ai-usage-records` (supports `scope`: `'provider'` default or `'local-agent'`)
+  - `GET /ai-usage-records/stats` (supports `scope`: `'provider'` default or `'local-agent'`)
+  - `GET /ai-usage-records/timeline` (supports `scope`: `'provider'` default or `'local-agent'`)
   - `GET /ai-usage-records/local`
   - `GET /ai-usage-records/local/summary`
 
@@ -71,13 +71,14 @@ message JSON and legacy `local-agent:*` records. `GET /ai-usage-records/local/su
 aggregates per-agent turn counts, tokens, cache hits, models, channels, and native
 session costs for the Settings › Usage summary panel.
 
-When callers pass `scope=all` or `scope=local-agent` to `GET /ai-usage-records`,
+When callers pass `scope=local-agent` to `GET /ai-usage-records`,
 `GET /ai-usage-records/stats`, or `GET /ai-usage-records/timeline`, the service
 includes non-gateway `MessageData.localTurnUsage` entries and legacy `local-agent:*`
-rows while strictly excluding `correlation = 'gateway'` turns so gateway-backed
-traffic is never double-counted. The default DataApi `scope` remains `'provider'`;
-Settings › Usage defaults to `'all'` and provides a scope switcher (`All` /
-`Model Providers` / `Local Agents`) plus Requests Excel/CSV export.
+rows while strictly excluding `correlation = 'gateway'` and message-linked turns so
+gateway-backed traffic stays exclusively in the `provider` scope and is never
+double-counted. The two scopes are mutually exclusive (`'provider'` default, no
+overlapping cross-source grand total); Settings › Usage provides a scope switcher
+(`Model Providers` / `Local Agents`) plus Excel/CSV export.
 
 | Scope | Source and interpretation |
 | --- | --- |

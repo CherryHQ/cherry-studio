@@ -73,7 +73,8 @@ import {
   FileManager,
   FileIntakeService,
   FileEditService,
-  FileObservationService
+  FileObservationService,
+  FileSaveStreamService
 } from '@main/services/file'
 import { HermesDashboardService } from '@main/services/HermesDashboardService'
 import { LocalAgentWebUiService } from '@main/services/LocalAgentWebUiService'
@@ -176,6 +177,7 @@ export const services = {
   LocalAgentMcpBridgeService,
   FileManager,
   FileEditService,
+  FileSaveStreamService,
   AttachmentPresenceService,
   FileIntakeService,
   DirectoryTreeManager,

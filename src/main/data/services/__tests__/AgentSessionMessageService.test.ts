@@ -447,30 +447,32 @@ describe('AgentSessionMessageService', () => {
       })
     )
 
-    // All scope is the exact disjoint union of provider + local-agent (never double-counting the 999-token gateway turn)
-    const allStats = aiUsageRecordService.stats(
-      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'all', groupBy: 'model' })
+    // Provider scope stays isolated from native turns
+    const providerModelStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'provider', groupBy: 'model' })
     )
-    expect(allStats.totals).toMatchObject({
+    expect(providerModelStats.totals).toMatchObject({
       requestCount: 1,
-      turnCount: 2,
-      totalTokens: 700,
-      totalNoCacheTokens: 160,
-      totalCacheReadTokens: 170,
-      totalCacheWriteTokens: 50
+      turnCount: 0,
+      totalTokens: 100
     })
-    expect(allStats.buckets.map((bucket) => (bucket.groupBy === 'model' ? bucket.modelId : null))).toEqual([
-      'claude-sonnet-4-5',
-      'gpt-5-codex',
+    expect(providerModelStats.buckets.map((bucket) => (bucket.groupBy === 'model' ? bucket.modelId : null))).toEqual([
       'openai::gpt-4o'
     ])
 
-    // Unified timeline supports both ungrouped and grouped views
-    const allTimeline = aiUsageRecordService.timeline(
-      AiUsageRecordTimelineQuerySchema.parse({ ...range, scope: 'all', groupBy: 'provider' })
+    // Local-agent scope includes only non-gateway native turns (never the 999-token gateway turn)
+    expect(localStats.totals).toMatchObject({
+      requestCount: 0,
+      turnCount: 2,
+      totalTokens: 600
+    })
+
+    // Local-agent timeline stays disjoint from provider scope
+    const localTimeline = aiUsageRecordService.timeline(
+      AiUsageRecordTimelineQuerySchema.parse({ ...range, scope: 'local-agent', groupBy: 'provider' })
     )
-    expect(allTimeline.buckets).toHaveLength(3)
-    expect(allTimeline.buckets.reduce((sum, b) => sum + b.totalTokens, 0)).toBe(700)
+    expect(localTimeline.buckets).toHaveLength(2)
+    expect(localTimeline.buckets.reduce((sum, b) => sum + b.totalTokens, 0)).toBe(600)
 
     // Unified list supports sorting & keyset pagination
     const page1 = aiUsageRecordService.list({
@@ -606,11 +608,15 @@ describe('AgentSessionMessageService', () => {
     })
 
     const range = { from: baseTs - 1_000, to: baseTs + 10_000, currency: 'USD' as const, metric: 'tokens' as const }
-    const allStats = aiUsageRecordService.stats(
-      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'all', groupBy: 'provider' })
+    const providerStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'provider', groupBy: 'provider' })
     )
-    // Only the 150-token provider invocation and the 300-token non-gateway turn are counted
-    expect(allStats.totals).toMatchObject({ requestCount: 1, turnCount: 1, totalTokens: 450 })
+    expect(providerStats.totals).toMatchObject({ requestCount: 1, turnCount: 0, totalTokens: 150 })
+    const localStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'local-agent', groupBy: 'provider' })
+    )
+    // Only the 300-token non-gateway turn is counted in local-agent scope
+    expect(localStats.totals).toMatchObject({ requestCount: 0, turnCount: 1, totalTokens: 300 })
 
     const summary = aiUsageRecordService.localUsageSummary({ from: range.from, to: range.to })
     expect(summary.agents).toHaveLength(2)
@@ -629,6 +635,17 @@ describe('AgentSessionMessageService', () => {
       nativeTurnCount: 1
     })
 
+    // Details list agrees with summary's gateway attribution for message-linked historical turns
+    const drawerOne = aiUsageRecordService.listLocalUsage({
+      from: range.from,
+      to: range.to,
+      scope: 'turn',
+      agentKey: `agent:${reviewerOneId}`,
+      limit: 10
+    })
+    expect(drawerOne.items).toHaveLength(1)
+    expect(drawerOne.items[0]?.summary?.correlation).toBe('gateway')
+
     const drawerTwo = aiUsageRecordService.listLocalUsage({
       from: range.from,
       to: range.to,
@@ -639,6 +656,83 @@ describe('AgentSessionMessageService', () => {
     expect(drawerTwo.items).toHaveLength(1)
     expect(drawerTwo.items[0]?.id).toBe('019606a0-0000-7000-8000-000000000102')
     expect(drawerTwo.items[0]?.agentName).toBe('Reviewer')
+  })
+
+  it('keeps historical turns and session costs attributed to the immutable snapshot agent after session reassignment', async () => {
+    const agentAId = 'snapshot-agent-a'
+    const agentBId = 'snapshot-agent-b'
+    await dbh.db.insert(agentTable).values([
+      { id: agentAId, type: 'agent', name: 'Agent A', instructions: '', orderKey: 'a0' },
+      { id: agentBId, type: 'agent', name: 'Agent B', instructions: '', orderKey: 'a1' }
+    ])
+    const sharedSessionId = 'reassigned-session-1'
+    await seedSession({ id: sharedSessionId, agentId: agentAId, name: 'Shared Session', orderKey: 'a2' })
+
+    const ts = Date.UTC(2026, 6, 2, 12, 0, 0)
+    agentSessionMessageService.saveMessage({
+      sessionId: sharedSessionId,
+      localTurnUsage: {
+        nativeSessionId: 'native-reassigned-1',
+        model: 'claude-sonnet-4-5',
+        reportedAt: ts,
+        correlation: 'unknown',
+        usage: { inputTokens: 120, outputTokens: 80, totalTokens: 200 }
+      },
+      localSessionCost: {
+        nativeSessionId: 'native-reassigned-1',
+        reportedAt: ts,
+        cost: { amount: 1.5, currency: 'USD' }
+      },
+      message: {
+        id: '019606a0-0000-7000-8000-000000000201',
+        role: 'assistant',
+        data: { parts: [] },
+        messageSnapshot: { id: agentAId, name: 'Agent A' }
+      }
+    })
+
+    // Simulate reassigning the session to Agent B and deleting Agent A.
+    await dbh.db.update(agentSessionTable).set({ agentId: agentBId }).where(eq(agentSessionTable.id, sharedSessionId))
+    await dbh.db.delete(agentTable).where(eq(agentTable.id, agentAId))
+
+    const range = { from: ts - 1_000, to: ts + 10_000 }
+    const summary = aiUsageRecordService.localUsageSummary(range)
+    expect(summary.agents).toHaveLength(1)
+    expect(summary.agents[0]).toMatchObject({
+      agentKey: `agent:${agentAId}`,
+      agentName: 'Agent A',
+      turnCount: 1,
+      totalTokens: 200,
+      sessionCosts: [{ currency: 'USD', amount: 1.5, sessionCount: 1 }]
+    })
+
+    const drawerA = aiUsageRecordService.listLocalUsage({
+      ...range,
+      scope: 'turn',
+      agentKey: `agent:${agentAId}`,
+      limit: 10
+    })
+    expect(drawerA.items).toHaveLength(1)
+    expect(drawerA.items[0]?.agentName).toBe('Agent A')
+
+    const localSourceStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({
+        ...range,
+        scope: 'local-agent',
+        groupBy: 'source',
+        currency: 'USD',
+        metric: 'tokens'
+      })
+    )
+    expect(localSourceStats.buckets).toEqual([
+      expect.objectContaining({
+        groupBy: 'source',
+        sourceType: 'agent',
+        sourceId: agentAId,
+        sourceName: 'Agent A',
+        totalTokens: 200
+      })
+    ])
   })
 
   it('reads the latest native cumulative cost as a snapshot, retaining zero, unknown and currency changes', () => {

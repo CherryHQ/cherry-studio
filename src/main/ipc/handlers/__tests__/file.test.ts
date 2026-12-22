@@ -143,6 +143,13 @@ const directoryTreeManager = {
   rename: vi.fn()
 }
 
+const fileSaveStreamService = {
+  open: vi.fn(),
+  write: vi.fn(),
+  finish: vi.fn(),
+  abort: vi.fn()
+}
+
 const senderWebContents = { id: 7 }
 const windowManager = { getWindow: vi.fn() }
 
@@ -155,6 +162,7 @@ beforeEach(() => {
   appGetMock.mockImplementation((name: string) => {
     if (name === 'FileManager') return fileManager
     if (name === 'DirectoryTreeManager') return directoryTreeManager
+    if (name === 'FileSaveStreamService') return fileSaveStreamService
     if (name === 'WindowManager') return windowManager
     if (name === 'PreferenceService') return MockMainPreferenceService.getInstance()
     throw new Error(`Unexpected application.get(${name})`)
@@ -692,41 +700,61 @@ describe('fileHandlers', () => {
     expect(directoryTreeManager.dispose).not.toHaveBeenCalled()
   })
 
-  it('file.save forwards string and binary payloads with filters and handles cancellation', async () => {
-    saveFileMock.mockResolvedValueOnce('/tmp/report.csv')
+  it('file.save_stream routes forward owner windowId to FileSaveStreamService and enforce chunk limit', async () => {
+    const { FILE_IPC_MAX_SAVE_CHUNK_BYTES, fileRequestSchemas } = await import('@shared/ipc/schemas/file')
+
+    fileSaveStreamService.open.mockResolvedValueOnce({ streamId: 'stream-1' })
     await expect(
-      fileHandlers['file.save'](
+      fileHandlers['file.save_stream.open'](
         {
           name: 'report.csv',
-          content: '\uFEFFa,b',
           filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
         },
         windowCtx
       )
-    ).resolves.toBe('/tmp/report.csv')
-    expect(saveFileMock).toHaveBeenLastCalledWith({ sender: senderWebContents }, 'report.csv', '\uFEFFa,b', {
+    ).resolves.toEqual({ streamId: 'stream-1' })
+    expect(fileSaveStreamService.open).toHaveBeenLastCalledWith('win-1', {
+      name: 'report.csv',
       filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
     })
 
-    const bytes = new Uint8Array([80, 75, 3, 4])
-    saveFileMock.mockResolvedValueOnce(null)
+    const chunk = new Uint8Array([80, 75, 3, 4])
+    fileSaveStreamService.write.mockResolvedValueOnce(undefined)
     await expect(
-      fileHandlers['file.save'](
-        {
-          name: 'report.xlsx',
-          content: bytes,
-          filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }]
-        },
-        windowCtx
-      )
-    ).resolves.toBeNull()
-    expect(saveFileMock).toHaveBeenLastCalledWith({ sender: senderWebContents }, 'report.xlsx', bytes, {
-      filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }]
-    })
+      fileHandlers['file.save_stream.write']({ streamId: 'stream-1', chunk }, windowCtx)
+    ).resolves.toBeUndefined()
+    expect(fileSaveStreamService.write).toHaveBeenLastCalledWith('win-1', 'stream-1', chunk)
+
+    fileSaveStreamService.finish.mockResolvedValueOnce('/tmp/report.csv')
+    await expect(fileHandlers['file.save_stream.finish']({ streamId: 'stream-1' }, windowCtx)).resolves.toBe(
+      '/tmp/report.csv'
+    )
+    expect(fileSaveStreamService.finish).toHaveBeenLastCalledWith('win-1', 'stream-1')
+
+    fileSaveStreamService.abort.mockResolvedValueOnce(undefined)
+    await expect(fileHandlers['file.save_stream.abort']({ streamId: 'stream-1' }, windowCtx)).resolves.toBeUndefined()
+    expect(fileSaveStreamService.abort).toHaveBeenLastCalledWith('win-1', 'stream-1')
+
+    const writeSchema = fileRequestSchemas['file.save_stream.write'].input
+    expect(
+      writeSchema.safeParse({ streamId: 'stream-1', chunk: new Uint8Array(FILE_IPC_MAX_SAVE_CHUNK_BYTES) }).success
+    ).toBe(true)
+    expect(
+      writeSchema.safeParse({ streamId: 'stream-1', chunk: new Uint8Array(FILE_IPC_MAX_SAVE_CHUNK_BYTES + 1) }).success
+    ).toBe(false)
   })
 
-  it('file.save rejects requests without a managed window sender', async () => {
-    await expect(fileHandlers['file.save']({ name: 'report.csv', content: 'a,b' }, ctx)).rejects.toThrow(
+  it('file.save_stream rejects requests without a managed window sender', async () => {
+    await expect(fileHandlers['file.save_stream.open']({ name: 'report.csv' }, ctx)).rejects.toThrow(
+      'managed window sender'
+    )
+    await expect(
+      fileHandlers['file.save_stream.write']({ streamId: 'stream-1', chunk: new Uint8Array([1]) }, ctx)
+    ).rejects.toThrow('managed window sender')
+    await expect(fileHandlers['file.save_stream.finish']({ streamId: 'stream-1' }, ctx)).rejects.toThrow(
+      'managed window sender'
+    )
+    await expect(fileHandlers['file.save_stream.abort']({ streamId: 'stream-1' }, ctx)).rejects.toThrow(
       'managed window sender'
     )
   })

@@ -46,11 +46,11 @@ import {
   getMetricValue,
   getRatioChange,
   getTimelineSeries,
+  getUsageMetricLabelKey,
   getWindowRange,
   GROUP_BY_KEYS,
   GROUP_BY_LABEL_KEYS,
   METRIC_KEYS,
-  METRIC_LABEL_KEYS,
   rangeFromPeriodKey,
   ROLLUP_KEYS,
   ROLLUP_LABEL_KEYS,
@@ -221,7 +221,9 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
 function UsageSettings() {
   const { t, i18n } = useTranslation()
   const [windowKey, setWindowKey] = usePersistCache('settings.usage.window')
-  const [usageScope, setUsageScope] = usePersistCache('settings.usage.scope')
+  const [rawUsageScope, setUsageScope] = usePersistCache('settings.usage.scope')
+  const usageScope: AiUsageRecordScope = rawUsageScope === 'local-agent' ? 'local-agent' : 'provider'
+  const isLocalAgentScope = usageScope === 'local-agent'
   const [groupBy, setGroupBy] = usePersistCache('settings.usage.group_by')
   const [chartMetric, setChartMetric] = usePersistCache('settings.usage.chart_metric')
   const [selectedChartType, setSelectedChartType] = usePersistCache('settings.usage.chart_type')
@@ -283,17 +285,19 @@ function UsageSettings() {
 
   const activeDateKeys = useMemo(
     () =>
-      timelineBuckets.filter((bucket) => bucket.requestCount > 0 || bucket.turnCount > 0).map((bucket) => bucket.date),
-    [timelineBuckets]
+      timelineBuckets
+        .filter((bucket) => (isLocalAgentScope ? bucket.turnCount > 0 : bucket.requestCount > 0))
+        .map((bucket) => bucket.date),
+    [isLocalAgentScope, timelineBuckets]
   )
   const totalTokens = overviewTotals.totalTokens
   const totalRequests = overviewTotals.requestCount
   const totalTurns = overviewTotals.turnCount
-  const totalActivity = totalRequests + totalTurns
+  const totalActivity = isLocalAgentScope ? totalTurns : totalRequests
   const previousTotalTokens = previousOverviewTotals.totalTokens
   const previousTotalRequests = previousOverviewTotals.requestCount
   const previousTotalTurns = previousOverviewTotals.turnCount
-  const previousTotalActivity = previousTotalRequests + previousTotalTurns
+  const previousTotalActivity = isLocalAgentScope ? previousTotalTurns : previousTotalRequests
   const activeDays = activeDateKeys.length
   const longestStreak = useMemo(() => getLongestStreak(activeDateKeys), [activeDateKeys])
   const cacheMetrics = useMemo(() => getCacheUsageMetrics([overviewTotals]), [overviewTotals])
@@ -305,8 +309,11 @@ function UsageSettings() {
     [timelineBuckets, windowRange]
   )
   const requestTrendValues = useMemo(
-    () => getTimelineSeries(timelineBuckets, windowRange, (bucket) => bucket.requestCount + bucket.turnCount),
-    [timelineBuckets, windowRange]
+    () =>
+      getTimelineSeries(timelineBuckets, windowRange, (bucket) =>
+        isLocalAgentScope ? bucket.turnCount : bucket.requestCount
+      ),
+    [isLocalAgentScope, timelineBuckets, windowRange]
   )
   const tokenTrendValues = useMemo(
     () => getTimelineSeries(timelineBuckets, windowRange, (bucket) => bucket.totalTokens),
@@ -417,10 +424,11 @@ function UsageSettings() {
     () =>
       METRIC_KEYS.map((value) => ({
         value,
-        label: t(METRIC_LABEL_KEYS[value])
+        label: t(getUsageMetricLabelKey(value, usageScope))
       })),
-    [t]
+    [t, usageScope]
   )
+  const activeMetricLabel = t(getUsageMetricLabelKey(chartMetric, usageScope))
   const currencyOptions = useMemo(
     () => costTotals.map((item) => ({ value: item.currency, label: item.currency })),
     [costTotals]
@@ -443,9 +451,8 @@ function UsageSettings() {
   )
 
   const hasUsage =
-    totalRequests > 0 ||
-    totalTurns > 0 ||
-    timelineBuckets.some((bucket) => bucket.requestCount > 0 || bucket.turnCount > 0)
+    totalActivity > 0 ||
+    timelineBuckets.some((bucket) => (isLocalAgentScope ? bucket.turnCount > 0 : bucket.requestCount > 0))
   // Explore refetches must not blank the window-scoped cards;
   // the distribution chart renders its own skeleton.
   const isInitialLoading = timelineLoading || overviewLoading
@@ -601,6 +608,8 @@ function UsageSettings() {
     [getProviderInfo, isExportingOverview, t, usageScope, windowRange]
   )
 
+  const secondaryEntriesTitle = t(isLocalAgentScope ? 'settings.usage.local.turns' : 'settings.usage.explore.entries')
+
   if (activeView === 'requests') {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -619,7 +628,7 @@ function UsageSettings() {
             </div>
             <SettingsPageHeader
               className="mb-0 pl-0"
-              title={t('settings.usage.explore.entries')}
+              title={secondaryEntriesTitle}
               description={`${t(WINDOW_LABEL_KEYS[windowKey])} · ${t(SCOPE_LABEL_KEYS[usageScope])}`}
               action={headerActions}
             />
@@ -641,47 +650,25 @@ function UsageSettings() {
   }
 
   const overviewEntryCount = overviewTotals.recordCount || totalActivity
-  const isLocalAgentScope = usageScope === 'local-agent'
-  const showMixedActivity = !isLocalAgentScope && totalTurns > 0
   const summaryDescription = isLocalAgentScope
     ? t('settings.usage.summaryLocalAgent', {
         window: t(WINDOW_LABEL_KEYS[windowKey]),
         tokens: formatCompactNumber(totalTokens),
         turns: formatCompactNumber(totalTurns)
       })
-    : showMixedActivity
-      ? t('settings.usage.summaryWithTurns', {
-          window: t(WINDOW_LABEL_KEYS[windowKey]),
-          tokens: formatCompactNumber(totalTokens),
-          requests: formatCompactNumber(totalRequests),
-          turns: formatCompactNumber(totalTurns)
-        })
-      : t('settings.usage.summary', {
-          window: t(WINDOW_LABEL_KEYS[windowKey]),
-          tokens: formatCompactNumber(totalTokens),
-          requests: formatCompactNumber(totalRequests)
-        })
+    : t('settings.usage.summary', {
+        window: t(WINDOW_LABEL_KEYS[windowKey]),
+        tokens: formatCompactNumber(totalTokens),
+        requests: formatCompactNumber(totalRequests)
+      })
   const activityCardLabel = isLocalAgentScope
     ? t('settings.usage.local.totalTurns')
-    : showMixedActivity
-      ? t('settings.usage.cards.totalActivity')
-      : t('settings.usage.cards.totalRequests')
-  const activityCardValue = isLocalAgentScope ? totalTurns : totalActivity
-  const previousActivityCardValue = isLocalAgentScope ? previousTotalTurns : previousTotalActivity
-  const activityCardHelper = showMixedActivity
-    ? t('settings.usage.cards.activityBreakdown', {
-        requests: formatCompactNumber(totalRequests),
-        turns: formatCompactNumber(totalTurns)
-      })
-    : undefined
+    : t('settings.usage.cards.totalRequests')
+  const activityCardValue = totalActivity
+  const previousActivityCardValue = previousTotalActivity
   const dailyAverageHelper = isLocalAgentScope
     ? t('settings.usage.tooltip.turns', { count: totalTurns })
-    : showMixedActivity
-      ? t('settings.usage.cards.activityBreakdown', {
-          requests: formatCompactNumber(totalRequests),
-          turns: formatCompactNumber(totalTurns)
-        })
-      : t('settings.usage.tooltip.requests', { count: totalRequests })
+    : t('settings.usage.tooltip.requests', { count: totalRequests })
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -726,7 +713,6 @@ function UsageSettings() {
                 />
                 <MetricCell
                   label={activityCardLabel}
-                  helper={activityCardHelper}
                   trendValues={requestTrendValues}
                   delta={getRatioChange(activityCardValue, previousActivityCardValue)}
                   deltaLabel={t('settings.usage.cards.lastPeriod')}
@@ -853,7 +839,7 @@ function UsageSettings() {
                   setEntryFilter(undefined)
                   setActiveView('requests')
                 }}>
-                <span>{t('settings.usage.explore.entries')}</span>
+                <span>{secondaryEntriesTitle}</span>
                 <span className="text-foreground-tertiary tabular-nums">
                   · {t('settings.usage.explore.totalEntries', { count: overviewEntryCount })}
                 </span>
@@ -947,6 +933,7 @@ function UsageSettings() {
                 exploreStatsError={exploreStatsError}
                 rollup={rollup}
                 chartMetric={chartMetric}
+                metricLabel={activeMetricLabel}
                 chartType={chartType}
                 topCount={topCount}
                 costCurrency={costCurrency}
@@ -961,7 +948,7 @@ function UsageSettings() {
           </div>
         </UsageSection>
 
-        {usageScope !== 'provider' && <LocalAgentUsage range={windowRange} />}
+        {isLocalAgentScope && <LocalAgentUsage range={windowRange} />}
       </UsageResponsiveShell>
     </div>
   )

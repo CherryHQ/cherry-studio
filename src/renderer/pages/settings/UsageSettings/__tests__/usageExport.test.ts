@@ -6,6 +6,7 @@ import { dataApiService } from '@renderer/data/DataApiService'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
+import { FILE_IPC_MAX_SAVE_CHUNK_BYTES } from '@shared/ipc/schemas/file'
 
 import { buildUsageExportRows, exportUsageRecords, fetchAllUsageEntries, formatUsageExportCsv } from '../usageExport'
 
@@ -159,19 +160,19 @@ describe('usageExport', () => {
         total: 2
       })
 
-    const items = await fetchAllUsageEntries({ scope: 'all', sortBy: 'createdAt', sortOrder: 'desc' })
+    const items = await fetchAllUsageEntries({ scope: 'provider', sortBy: 'createdAt', sortOrder: 'desc' })
 
     expect(items).toHaveLength(2)
     expect(getSpy).toHaveBeenCalledTimes(2)
     expect(getSpy).toHaveBeenNthCalledWith(1, '/ai-usage-records', {
-      query: { scope: 'all', sortBy: 'createdAt', sortOrder: 'desc', limit: 200 }
+      query: { scope: 'provider', sortBy: 'createdAt', sortOrder: 'desc', limit: 200 }
     })
     expect(getSpy).toHaveBeenNthCalledWith(2, '/ai-usage-records', {
-      query: { scope: 'all', sortBy: 'createdAt', sortOrder: 'desc', limit: 200, cursor: 'cursor-2' }
+      query: { scope: 'provider', sortBy: 'createdAt', sortOrder: 'desc', limit: 200, cursor: 'cursor-2' }
     })
   })
 
-  it('exports a readable Excel workbook via typed file.save IPC and resolves Cherry Cloud free quota across pages', async () => {
+  it('exports a readable Excel workbook via chunked file.save_stream IPC and syncs cold Cherry Cloud catalog', async () => {
     const freeModelEntry: AiUsageRecordEntry = {
       ...baseEntry,
       id: 'entry-page-2',
@@ -187,8 +188,19 @@ describe('usageExport', () => {
       .mockResolvedValueOnce({ items: [baseEntry], total: 2, nextCursor: 'cursor-2' })
       .mockResolvedValueOnce({ items: [freeModelEntry], total: 2 })
 
-    const mockIpcRequest = async (route: string) => {
+    const writtenChunks: Uint8Array[] = []
+    let accountLookups = 0
+    const ipcRequestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route, payload) => {
       if (route === 'cherry_cloud.account.get') {
+        accountLookups += 1
+        if (accountLookups === 1) {
+          return {
+            models: {
+              freshness: 'unknown',
+              value: { freeModelIds: [], entitledModelIds: [], catalogModelIds: [] }
+            }
+          }
+        }
         return {
           models: {
             freshness: 'fresh',
@@ -200,27 +212,40 @@ describe('usageExport', () => {
           }
         }
       }
-      if (route === 'file.save') return '/tmp/cherry-usage.xlsx'
+      if (route === 'cherry_cloud.models.sync') return undefined
+      if (route === 'file.save_stream.open') return { streamId: 'stream-xlsx' }
+      if (route === 'file.save_stream.write') {
+        writtenChunks.push((payload as { chunk: Uint8Array }).chunk)
+        return undefined
+      }
+      if (route === 'file.save_stream.finish') return '/tmp/cherry-usage.xlsx'
+      if (route === 'file.save_stream.abort') return undefined
       throw new Error(`Unexpected IPC route: ${route}`)
-    }
-    const ipcRequestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(mockIpcRequest)
+    })
 
     const result = await exportUsageRecords({
       format: 'xlsx',
-      query: { scope: 'all', sortBy: 'createdAt', sortOrder: 'desc' },
+      query: { scope: 'provider', sortBy: 'createdAt', sortOrder: 'desc' },
       t: i18n.t.bind(i18n),
       getProviderInfo: (id, snapshotName) => ({ id, name: snapshotName ?? id })
     })
 
     expect(result).toEqual({ savedPath: '/tmp/cherry-usage.xlsx', count: 2 })
-    const saveCall = ipcRequestSpy.mock.calls.find(([route]) => route === 'file.save')
-    expect(saveCall).toBeDefined()
-    const payload = saveCall![1] as { name: string; content: Uint8Array; filters: unknown }
-    expect(payload.name).toMatch(/^cherry-usage-\d{4}-\d{2}-\d{2}_\d{6}\.xlsx$/)
-    expect(payload.content).toBeInstanceOf(Uint8Array)
-    expect(payload.filters).toEqual([{ name: 'Excel 工作簿', extensions: ['xlsx'] }])
+    expect(ipcRequestSpy).toHaveBeenCalledWith('cherry_cloud.models.sync')
+    expect(accountLookups).toBe(2)
 
-    const workbook = XLSX.read(payload.content, { type: 'array' })
+    const openCall = ipcRequestSpy.mock.calls.find(([route]) => route === 'file.save_stream.open')
+    expect(openCall).toBeDefined()
+    const openPayload = openCall![1] as { name: string; filters: unknown }
+    expect(openPayload.name).toMatch(/^cherry-usage-\d{4}-\d{2}-\d{2}_\d{6}\.xlsx$/)
+    expect(openPayload.filters).toEqual([{ name: 'Excel 工作簿', extensions: ['xlsx'] }])
+
+    expect(writtenChunks.length).toBeGreaterThan(0)
+    for (const chunk of writtenChunks) {
+      expect(chunk.byteLength).toBeLessThanOrEqual(FILE_IPC_MAX_SAVE_CHUNK_BYTES)
+    }
+    const merged = Buffer.concat(writtenChunks)
+    const workbook = XLSX.read(merged, { type: 'buffer' })
     expect(workbook.SheetNames).toEqual(['请求'])
     const sheetRows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets['请求'], { header: 1 })
     expect(sheetRows).toHaveLength(3)
@@ -229,24 +254,80 @@ describe('usageExport', () => {
     expect(sheetRows[1]?.[10]).toBe(0.024)
     expect(sheetRows[2]?.[10]).toBe(0)
     expect(sheetRows[2]?.[12]).toBe('免费')
+  })
 
-    // Verify CSV export and cancellation return null savedPath without throwing
-    ipcRequestSpy.mockImplementation(async (route) => {
-      if (route === 'file.save') return null
-      return mockIpcRequest(route)
+  it('cancels before fetching page 2, streams multi-page UTF-8 CSV, and aborts stream on write error', async () => {
+    const getSpy = vi.spyOn(dataApiService, 'get').mockResolvedValueOnce({
+      items: [baseEntry],
+      total: 2,
+      nextCursor: 'cursor-2'
     })
-    vi.spyOn(dataApiService, 'get').mockResolvedValueOnce({ items: [baseEntry], total: 1 })
+    const cancelIpcSpy = vi.spyOn(ipcApi, 'request').mockResolvedValueOnce(null)
     const canceled = await exportUsageRecords({
       format: 'csv',
-      query: { scope: 'all', sortBy: 'createdAt', sortOrder: 'desc' },
+      query: { scope: 'provider', sortBy: 'createdAt', sortOrder: 'desc' },
       t: i18n.t.bind(i18n),
       getProviderInfo: (id, snapshotName) => ({ id, name: snapshotName ?? id })
     })
-    expect(canceled).toEqual({ savedPath: null, count: 1 })
-    const csvCall = ipcRequestSpy.mock.calls.filter(([route]) => route === 'file.save')[1]
-    expect(csvCall).toBeDefined()
-    const csvPayload = csvCall[1] as { name: string; content: string }
-    expect(csvPayload.name).toMatch(/\.csv$/)
-    expect(String(csvPayload.content).startsWith('\uFEFF')).toBe(true)
+    expect(canceled).toEqual({ savedPath: null, count: 0 })
+    expect(getSpy).toHaveBeenCalledTimes(1)
+    expect(cancelIpcSpy).toHaveBeenCalledTimes(1)
+
+    // Multi-page CSV streaming with CJK text
+    getSpy
+      .mockResolvedValueOnce({
+        items: [{ ...baseEntry, modelName: '中文模型-1' }],
+        total: 2,
+        nextCursor: 'cursor-2'
+      })
+      .mockResolvedValueOnce({
+        items: [{ ...baseEntry, id: 'entry-2', modelName: '中文模型-2' }],
+        total: 2
+      })
+    const csvChunks: Uint8Array[] = []
+    cancelIpcSpy.mockImplementation(async (route, payload) => {
+      if (route === 'file.save_stream.open') return { streamId: 'stream-csv' }
+      if (route === 'file.save_stream.write') {
+        csvChunks.push((payload as { chunk: Uint8Array }).chunk)
+        return undefined
+      }
+      if (route === 'file.save_stream.finish') return '/tmp/cherry-usage.csv'
+      throw new Error(`Unexpected IPC route: ${route}`)
+    })
+    const csvResult = await exportUsageRecords({
+      format: 'csv',
+      query: { scope: 'provider', sortBy: 'createdAt', sortOrder: 'desc' },
+      t: i18n.t.bind(i18n),
+      getProviderInfo: (id, snapshotName) => ({ id, name: snapshotName ?? id })
+    })
+    expect(csvResult).toEqual({ savedPath: '/tmp/cherry-usage.csv', count: 2 })
+    const decoded = new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.concat(csvChunks))
+    expect(decoded.startsWith('\uFEFF')).toBe(true)
+    const lines = decoded.slice(1).split('\r\n')
+    expect(lines).toHaveLength(3)
+    expect(lines[1]).toContain('中文模型-1')
+    expect(lines[2]).toContain('中文模型-2')
+
+    // Abort on write error
+    getSpy.mockResolvedValueOnce({ items: [baseEntry], total: 1 })
+    const abortCalls: unknown[] = []
+    cancelIpcSpy.mockImplementation(async (route, payload) => {
+      if (route === 'file.save_stream.open') return { streamId: 'stream-err' }
+      if (route === 'file.save_stream.write') throw new Error('disk full')
+      if (route === 'file.save_stream.abort') {
+        abortCalls.push(payload)
+        return undefined
+      }
+      throw new Error(`Unexpected IPC route: ${route}`)
+    })
+    await expect(
+      exportUsageRecords({
+        format: 'csv',
+        query: { scope: 'provider', sortBy: 'createdAt', sortOrder: 'desc' },
+        t: i18n.t.bind(i18n),
+        getProviderInfo: (id, snapshotName) => ({ id, name: snapshotName ?? id })
+      })
+    ).rejects.toThrow('disk full')
+    expect(abortCalls).toEqual([{ streamId: 'stream-err' }])
   })
 })

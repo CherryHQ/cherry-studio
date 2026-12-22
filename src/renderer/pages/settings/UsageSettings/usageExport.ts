@@ -17,6 +17,9 @@ import { isFreeUsageRecord } from '@shared/utils/usagePricing'
 
 import { displayModelId, getGenerationTokensPerSecond } from './usageAnalytics'
 
+// Matches FILE_IPC_MAX_SAVE_CHUNK_BYTES in @shared/ipc/schemas/file without pulling zod into the renderer bundle.
+const MAX_SAVE_CHUNK_BYTES = 4 * 1024 * 1024
+
 export type UsageExportFormat = 'xlsx' | 'csv'
 export type UsageExportCell = string | number | null
 
@@ -189,6 +192,62 @@ export async function fetchAllUsageEntries(
   return entries
 }
 
+interface ExportClassifierState {
+  receiptLookedUp: boolean
+  synced: boolean
+}
+
+async function resolveExportCherryCloudClassifier(
+  entries: AiUsageRecordEntry[],
+  currentClassifier: ((uniqueModelId: UniqueModelId) => boolean | undefined) | undefined,
+  state: ExportClassifierState
+): Promise<((uniqueModelId: UniqueModelId) => boolean | undefined) | undefined> {
+  if (state.receiptLookedUp) return currentClassifier
+  const needsReceiptLookup = entries.some(
+    (entry) =>
+      entry.costSource !== 'provider' &&
+      entry.pricingSnapshot?.isFreeQuota === undefined &&
+      entry.providerId !== null &&
+      isManagedCherryCloudModel(entry.providerId) &&
+      (entry.modelId === null || currentClassifier?.(entry.modelId as UniqueModelId) === undefined)
+  )
+  if (!needsReceiptLookup) return currentClassifier
+  state.receiptLookedUp = true
+  try {
+    let receipt = await ipcApi.request('cherry_cloud.account.get')
+    if ((!receipt?.models || receipt.models.freshness === 'unknown') && !state.synced) {
+      state.synced = true
+      await ipcApi.request('cherry_cloud.models.sync')
+      receipt = await ipcApi.request('cherry_cloud.account.get')
+    }
+    const receiptClassifier = createCherryCloudModelFreeClassifier(receipt)
+    const baseClassifier = currentClassifier
+    return (uniqueModelId) => baseClassifier?.(uniqueModelId) ?? receiptClassifier(uniqueModelId)
+  } catch {
+    // Keep export usable when account receipt lookup or catalog sync is unavailable.
+    return currentClassifier
+  }
+}
+
+async function writeChunks(streamId: string, bytes: Uint8Array): Promise<void> {
+  for (let offset = 0; offset < bytes.byteLength; offset += MAX_SAVE_CHUNK_BYTES) {
+    await ipcApi.request('file.save_stream.write', {
+      streamId,
+      chunk: bytes.subarray(offset, offset + MAX_SAVE_CHUNK_BYTES)
+    })
+  }
+}
+
+async function fetchUsagePage(query: Omit<AiUsageRecordListQueryParams, 'cursor' | 'limit'>, cursor?: string) {
+  return dataApiService.get('/ai-usage-records', {
+    query: {
+      ...query,
+      limit: AI_USAGE_RECORD_MAX_LIMIT,
+      ...(cursor ? { cursor } : {})
+    }
+  })
+}
+
 export async function exportUsageRecords({
   format,
   query,
@@ -196,81 +255,103 @@ export async function exportUsageRecords({
   getProviderInfo,
   isCherryCloudModelFree
 }: ExportUsageRecordsOptions): Promise<ExportUsageRecordsResult> {
-  const entries = await fetchAllUsageEntries(query)
-  if (entries.length === 0) {
+  const firstPage = await fetchUsagePage(query)
+  if (firstPage.items.length === 0) {
     return { savedPath: null, count: 0 }
   }
 
-  const hasUnresolvedCherryCloud = entries.some(
-    (entry) =>
-      entry.costSource !== 'provider' &&
-      entry.pricingSnapshot?.isFreeQuota === undefined &&
-      entry.providerId !== null &&
-      isManagedCherryCloudModel(entry.providerId)
-  )
-  let resolvedClassifier = isCherryCloudModelFree
-  if (hasUnresolvedCherryCloud) {
-    const needsReceiptLookup =
-      !resolvedClassifier ||
-      entries.some(
-        (entry) =>
-          entry.costSource !== 'provider' &&
-          entry.pricingSnapshot?.isFreeQuota === undefined &&
-          entry.providerId !== null &&
-          isManagedCherryCloudModel(entry.providerId) &&
-          entry.modelId !== null &&
-          resolvedClassifier?.(entry.modelId as UniqueModelId) === undefined
-      )
-    if (needsReceiptLookup) {
-      try {
-        const receipt = await ipcApi.request('cherry_cloud.account.get')
-        const receiptClassifier = createCherryCloudModelFreeClassifier(receipt)
-        const baseClassifier = resolvedClassifier
-        resolvedClassifier = (uniqueModelId) => baseClassifier?.(uniqueModelId) ?? receiptClassifier(uniqueModelId)
-      } catch {
-        // Keep export usable when account receipt lookup is unavailable.
-      }
-    }
-  }
-
-  const { headers, rows } = buildUsageExportRows(entries, {
-    t,
-    getProviderInfo,
-    isCherryCloudModelFree: resolvedClassifier
-  })
   const timestamp = dayjs().format('YYYY-MM-DD_HHmmss')
-
-  if (format === 'csv') {
-    const fileName = `cherry-usage-${timestamp}.csv`
-    const csv = formatUsageExportCsv(headers, rows)
-    const savedPath = await ipcApi.request('file.save', {
-      name: fileName,
-      content: csv,
-      filters: [{ name: t('settings.usage.export.csvFilter'), extensions: ['csv'] }]
-    })
-    return { savedPath, count: entries.length }
+  const isCsv = format === 'csv'
+  const fileName = `cherry-usage-${timestamp}.${isCsv ? 'csv' : 'xlsx'}`
+  const opened = await ipcApi.request('file.save_stream.open', {
+    name: fileName,
+    filters: [
+      {
+        name: t(isCsv ? 'settings.usage.export.csvFilter' : 'settings.usage.export.excelFilter'),
+        extensions: [isCsv ? 'csv' : 'xlsx']
+      }
+    ]
+  })
+  if (!opened) {
+    return { savedPath: null, count: 0 }
   }
 
-  // Load xlsx on demand (~0.6 MB) to keep it out of the window's initial bundle.
-  const XLSX = await import('@e965/xlsx')
-  const sheetData: UsageExportCell[][] = [headers, ...rows]
-  const worksheet = XLSX.utils.aoa_to_sheet(sheetData)
-  worksheet['!cols'] = headers.map((_, colIndex) => {
-    const maxWidth = sheetData.reduce((best, row) => Math.max(best, getDisplayWidth(row[colIndex] ?? null)), 0)
-    return { wch: Math.min(Math.max(maxWidth + 2, 10), 48) }
-  })
+  const { streamId } = opened
+  const classifierState: ExportClassifierState = { receiptLookedUp: false, synced: false }
+  let resolvedClassifier = isCherryCloudModelFree
 
-  const workbook = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(workbook, worksheet, sanitizeSheetName(t('settings.usage.explore.entries')))
+  try {
+    if (isCsv) {
+      const encoder = new TextEncoder()
+      const seenCursors = new Set<string>()
+      let page = firstPage
+      let count = 0
+      let isFirstPage = true
 
-  const buffer = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' })
-  const uint8Array = new Uint8Array(buffer)
-  const fileName = `cherry-usage-${timestamp}.xlsx`
-  const savedPath = await ipcApi.request('file.save', {
-    name: fileName,
-    content: uint8Array,
-    filters: [{ name: t('settings.usage.export.excelFilter'), extensions: ['xlsx'] }]
-  })
+      while (true) {
+        resolvedClassifier = await resolveExportCherryCloudClassifier(page.items, resolvedClassifier, classifierState)
+        const { headers, rows } = buildUsageExportRows(page.items, {
+          t,
+          getProviderInfo,
+          isCherryCloudModelFree: resolvedClassifier
+        })
+        if (isFirstPage) {
+          await writeChunks(streamId, encoder.encode(formatUsageExportCsv(headers, rows)))
+          isFirstPage = false
+        } else if (rows.length > 0) {
+          const lines = rows.map((row) => row.map(escapeCsvCell).join(','))
+          await writeChunks(streamId, encoder.encode(`\r\n${lines.join('\r\n')}`))
+        }
+        count += page.items.length
 
-  return { savedPath, count: entries.length }
+        if (!page.nextCursor || seenCursors.has(page.nextCursor)) {
+          break
+        }
+        seenCursors.add(page.nextCursor)
+        page = await fetchUsagePage(query, page.nextCursor)
+      }
+
+      const savedPath = await ipcApi.request('file.save_stream.finish', { streamId })
+      return { savedPath, count }
+    }
+
+    const entries = [...firstPage.items]
+    const seenCursors = new Set<string>()
+    let cursor = firstPage.nextCursor
+    while (cursor && !seenCursors.has(cursor)) {
+      seenCursors.add(cursor)
+      const page = await fetchUsagePage(query, cursor)
+      entries.push(...page.items)
+      cursor = page.nextCursor
+    }
+
+    resolvedClassifier = await resolveExportCherryCloudClassifier(entries, resolvedClassifier, classifierState)
+    const { headers, rows } = buildUsageExportRows(entries, {
+      t,
+      getProviderInfo,
+      isCherryCloudModelFree: resolvedClassifier
+    })
+
+    // Load xlsx on demand (~0.6 MB) to keep it out of the window's initial bundle.
+    const XLSX = await import('@e965/xlsx')
+    const sheetData: UsageExportCell[][] = [headers, ...rows]
+    const worksheet = XLSX.utils.aoa_to_sheet(sheetData)
+    worksheet['!cols'] = headers.map((_, colIndex) => {
+      const maxWidth = sheetData.reduce((best, row) => Math.max(best, getDisplayWidth(row[colIndex] ?? null)), 0)
+      return { wch: Math.min(Math.max(maxWidth + 2, 10), 48) }
+    })
+
+    const workbook = XLSX.utils.book_new()
+    const sheetLabel = query.scope === 'local-agent' ? 'settings.usage.local.turns' : 'settings.usage.explore.entries'
+    XLSX.utils.book_append_sheet(workbook, worksheet, sanitizeSheetName(t(sheetLabel)))
+
+    const buffer = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' })
+    await writeChunks(streamId, new Uint8Array(buffer))
+
+    const savedPath = await ipcApi.request('file.save_stream.finish', { streamId })
+    return { savedPath, count: entries.length }
+  } catch (error) {
+    await ipcApi.request('file.save_stream.abort', { streamId }).catch(() => undefined)
+    throw error
+  }
 }

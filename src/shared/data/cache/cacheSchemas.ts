@@ -676,7 +676,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'settings.skills.enabled_only': false,
   'settings.device_connections.step': 'download',
   'settings.usage.window': '30d',
-  'settings.usage.scope': 'all',
+  'settings.usage.scope': 'provider',
   'settings.usage.group_by': 'provider',
   'settings.usage.chart_metric': 'tokens',
   'settings.usage.chart_type': 'bar',

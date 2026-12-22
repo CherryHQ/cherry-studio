@@ -299,7 +299,7 @@ it('does not retain overview totals or timeline buckets when switching scopes fa
 
   const { Wrapper } = createSWRTestWrapper()
   const { result, rerender } = renderHook(useUsageData, {
-    initialProps: { ...initialOptions, scope: 'all' },
+    initialProps: { ...initialOptions, scope: 'provider' },
     wrapper: Wrapper
   })
 

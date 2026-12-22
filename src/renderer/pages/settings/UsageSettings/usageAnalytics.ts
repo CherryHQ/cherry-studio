@@ -3,6 +3,7 @@ import type {
   AiUsageRecordDailyCost,
   AiUsageRecordGroupFilter,
   AiUsageRecordGroupIdentity,
+  AiUsageRecordScope,
   AiUsageRecordStatsMetrics,
   AiUsageRecordStatsResponse,
   AiUsageRecordTimelineBucket
@@ -13,7 +14,7 @@ import { CURRENCY } from '@shared/data/types/model'
 import { DEFAULT_COST_CURRENCY, parseDateKey, startOfLocalDay, toDateKey } from './usageDisplay'
 
 export const WINDOW_KEYS = ['30d', '90d', '365d'] as const
-export const SCOPE_KEYS = ['all', 'provider', 'local-agent'] as const
+export const SCOPE_KEYS = ['provider', 'local-agent'] as const
 export const GROUP_BY_KEYS = ['provider', 'model', 'apiKey', 'source'] as const
 export const METRIC_KEYS = ['tokens', 'requests', 'cost'] as const
 export const CHART_TYPE_KEYS = ['bar', 'line', 'pie'] as const
@@ -63,7 +64,6 @@ export const WINDOW_LABEL_KEYS: Record<WindowKey, string> = {
 }
 
 export const SCOPE_LABEL_KEYS: Record<UsageScopeKey, string> = {
-  all: 'settings.usage.scope.all',
   provider: 'settings.usage.scope.provider',
   'local-agent': 'settings.usage.scope.localAgent'
 }
@@ -79,6 +79,10 @@ export const METRIC_LABEL_KEYS: Record<UsageMetricKey, string> = {
   tokens: 'settings.usage.metric.tokens',
   requests: 'settings.usage.metric.requests',
   cost: 'settings.usage.metric.cost'
+}
+
+export function getUsageMetricLabelKey(metric: UsageMetricKey, scope: AiUsageRecordScope): string {
+  return metric === 'requests' && scope === 'local-agent' ? 'settings.usage.metric.turns' : METRIC_LABEL_KEYS[metric]
 }
 
 export const CHART_TYPE_LABEL_KEYS: Record<UsageChartType, string> = {

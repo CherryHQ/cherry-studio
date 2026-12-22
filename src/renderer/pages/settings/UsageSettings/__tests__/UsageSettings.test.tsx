@@ -531,62 +531,76 @@ describe('UsageSettings', () => {
     }
   })
 
-  it('defaults to all sources, opens the Requests secondary page, switches scopes, and clears drill-down on scope change', async () => {
+  it('defaults to model providers, opens the secondary page, switches to local agents with turns labels, and clears drill-down on scope change', async () => {
     const user = userEvent.setup()
     MockCacheUtils.setInitialState({
       persist: [
         ['settings.usage.chart_type', 'bar'],
+        ['settings.usage.chart_metric', 'requests'],
         ['settings.usage.group_by', 'provider'],
         ['settings.usage.rollup', 'total']
       ]
     })
-    const metrics = {
+    const providerMetrics = {
       ...EMPTY_STATS_METRICS,
       totalTokens: 400,
       totalNoCacheTokens: 100,
       requestCount: 1,
+      turnCount: 0,
       recordCount: 1
     }
+    const localMetrics = {
+      ...EMPTY_STATS_METRICS,
+      totalTokens: 400,
+      totalNoCacheTokens: 100,
+      requestCount: 0,
+      turnCount: 3,
+      recordCount: 3
+    }
     usageDataOverride.current = {
-      overviewTotals: metrics,
-      timelineBuckets: [{ ...metrics, date: '2026-06-10' }],
-      exploreBuckets: [
-        { ...metrics, groupBy: 'provider', providerId: 'local-agent:claude', providerName: 'Claude Code' }
-      ],
-      exploreTotals: metrics
+      overviewTotals: providerMetrics,
+      timelineBuckets: [{ ...providerMetrics, date: '2026-06-10' }],
+      exploreBuckets: [{ ...providerMetrics, groupBy: 'provider', providerId: 'openai', providerName: 'OpenAI' }],
+      exploreTotals: providerMetrics
     }
 
     render(<UsageSettings />)
 
-    expect(screen.getByRole('radio', { name: '全部' })).toHaveAttribute('aria-checked', 'true')
-    expect(vi.mocked(useUsageData)).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'all' }))
-    expect(useUsageEntriesDataMock).not.toHaveBeenCalled()
-    expect(screen.getByRole('heading', { name: '本地智能体' })).toBeVisible()
-
-    // Switching to provider scope on overview hides local agent panel
-    await user.click(screen.getByRole('radio', { name: '模型服务' }))
+    // Default scope is 'provider' (Local Agents panel hidden)
+    expect(screen.getByRole('radio', { name: '模型服务' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByRole('radio', { name: '全部' })).not.toBeInTheDocument()
     expect(vi.mocked(useUsageData)).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'provider' }))
+    expect(useUsageEntriesDataMock).not.toHaveBeenCalled()
     expect(screen.queryByRole('heading', { name: '本地智能体' })).not.toBeInTheDocument()
 
-    // Switching back to all restores local agent panel, and clicking a chart point drills into the Requests secondary page
-    await user.click(screen.getByRole('radio', { name: '全部' }))
-    expect(screen.getByRole('heading', { name: '本地智能体' })).toBeVisible()
+    // Clicking a chart point drills into the Requests secondary page
     await user.click(screen.getByRole('button', { name: 'MockChartPoint' }))
     expect(screen.getByRole('heading', { name: '请求' })).toBeVisible()
-    expect(screen.getByText('Claude Code')).toBeVisible()
-    expect(useUsageEntriesDataMock).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'all' }))
+    expect(screen.getByText('OpenAI')).toBeVisible()
+    expect(useUsageEntriesDataMock).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'provider' }))
 
-    // Switching to local-agent scope on the Requests secondary page clears drill-down and forwards scope='local-agent'
+    // Switching to local-agent scope clears drill-down, updates header to Reported turns, and forwards scope='local-agent'
+    usageDataOverride.current = {
+      overviewTotals: localMetrics,
+      timelineBuckets: [{ ...localMetrics, date: '2026-06-10' }],
+      exploreBuckets: [
+        { ...localMetrics, groupBy: 'provider', providerId: 'local-agent:claude', providerName: 'Claude Code' }
+      ],
+      exploreTotals: localMetrics
+    }
     await user.click(screen.getByRole('radio', { name: '本地智能体' }))
     expect(useUsageEntriesDataMock).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'local-agent' }))
     expect(screen.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '已报告轮次' })).toBeVisible()
 
-    // Returning to overview shows Local Agents directly below Analysis and opens Requests from the header button
+    // Returning to overview in local-agent scope shows Local Agents panel and uses '轮次' metric label
     await user.click(screen.getByRole('button', { name: '返回' }))
     expect(screen.getByRole('heading', { name: '概览' })).toBeVisible()
     expect(screen.getByRole('heading', { name: '本地智能体' })).toBeVisible()
-    await user.click(screen.getByRole('button', { name: /请求/ }))
-    expect(screen.getByRole('heading', { name: '请求' })).toBeVisible()
+    expect(screen.getByRole('combobox', { name: '指标' })).toHaveTextContent('轮次')
+    expect(screen.getByRole('status', { name: /轮次/ })).toHaveTextContent('3')
+    await user.click(screen.getByRole('button', { name: /已报告轮次/ }))
+    expect(screen.getByRole('heading', { name: '已报告轮次' })).toBeVisible()
   })
 
   it('shows an error alert with retry and hides stale KPI cards and heatmap when overview query fails', async () => {
