@@ -99,10 +99,12 @@ export interface GitignorePredicate {
  * loop rather than block startup with a sync read.
  */
 export async function loadGitignorePredicate(rootPath: string): Promise<GitignorePredicate | null> {
-  const normalizedRoot = rootPath.replace(/\\/g, '/').replace(/\/+$/, '')
+  const normalizedInput = rootPath.replace(/\\/g, '/')
+  const normalizedRoot = normalizedInput === '/' ? '/' : normalizedInput.replace(/\/+$/, '')
+  const gitignorePath = normalizedRoot === '/' ? '/.gitignore' : path.join(normalizedRoot, '.gitignore')
   let raw: string | null = null
   try {
-    raw = await readFile(path.join(normalizedRoot, '.gitignore'), 'utf8')
+    raw = await readFile(gitignorePath, 'utf8')
   } catch (err) {
     // ENOENT = no `.gitignore` at all, which is expected and benign.
     // EACCES / EIO / other = the file exists but we couldn't read it;
@@ -127,8 +129,9 @@ export async function loadGitignorePredicate(rootPath: string): Promise<Gitignor
   const predicate = (absPath: string) => {
     const normalized = absPath.replace(/\\/g, '/')
     if (normalized === normalizedRoot) return false
-    if (!normalized.startsWith(`${normalizedRoot}/`)) return false
-    const rel = normalized.slice(normalizedRoot.length + 1)
+    const prefix = normalizedRoot === '/' ? '/' : `${normalizedRoot}/`
+    if (!normalized.startsWith(prefix)) return false
+    const rel = normalized.slice(prefix.length)
     if (!rel) return false
     return ig.ignores(rel)
   }

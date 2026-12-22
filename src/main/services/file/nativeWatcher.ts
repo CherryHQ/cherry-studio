@@ -26,6 +26,9 @@ function createIgnore({ root, options }: WatcherInput): (candidate: string) => b
     }
     const relative = path.posix.relative(filter.root, normalized)
     const isDescendant = relative !== '..' && !relative.startsWith('../')
+    if (isDescendant && relative !== '' && filter.maxDepth !== undefined) {
+      if (relative.split('/').length > filter.maxDepth) return true
+    }
     if (!filter.includeHidden && isDescendant && relative.split('/').some((segment) => segment.startsWith('.'))) {
       return true
     }
@@ -59,7 +62,7 @@ export class NativeWatcher {
       depth: options.recursive === false ? 0 : options.maxDepth,
       awaitWriteFinish: stability > 0 ? { stabilityThreshold: stability, pollInterval: 100 } : false,
       usePolling,
-      followSymlinks: options.followSymlinks ?? true
+      followSymlinks: options.followSymlinks ?? false
     })
     for (const kind of ['add', 'addDir', 'change', 'unlink', 'unlinkDir'] as const) {
       watcher.on(kind, (filePath) => {
@@ -77,10 +80,14 @@ export class NativeWatcher {
     if (this.closed) return
     const message = error instanceof Error ? error.message : String(error)
     const code = error instanceof Error && 'code' in error ? error.code : undefined
+    const { options } = this.input
+    const isNarrowScope = options.recursive === false || options.filter?.kind === 'file' || options.maxDepth === 0
+    const isEmfile = code === 'EMFILE' || message.includes('EMFILE')
     const windowsLock =
       process.platform === 'win32' &&
       (code === 'EPERM' || code === 'EBUSY' || message.includes('EPERM') || message.includes('EBUSY'))
-    if (!this.usingPolling && (code === 'EMFILE' || message.includes('EMFILE') || windowsLock)) {
+    // Only fall back to polling on narrow scopes or Windows locks; polling a deep recursive tree after EMFILE thrashes disk/CPU.
+    if (!this.usingPolling && (windowsLock || (isEmfile && isNarrowScope))) {
       this.send({ kind: 'warning', message: 'Native watcher failed; falling back to polling', error: message })
       const old = this.watcher
       old.removeAllListeners()

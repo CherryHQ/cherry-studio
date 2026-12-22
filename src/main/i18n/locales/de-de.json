@@ -78,6 +78,7 @@
   "agent.session.workspace_status.not_directory": "Der Workspace-Pfad ist kein Verzeichnis: {{path}}",
   "agent.session.workspace_status.outside_root": "Der Pfad des System-Arbeitsbereichs liegt außerhalb des verwalteten Arbeitsbereich-Stammverzeichnisses: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Die Verschiebung des System-Arbeitsbereichs erfordert eine Wiederherstellung: {{path}}",
+  "agent.session.workspace_status.unsafe_root": "Der Arbeitsbereichspfad darf kein Dateisystemstamm oder Systemverzeichnis sein: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Nicht unterstützter Arbeitsbereichstyp: {{type}}",
   "agent.task.converted_heartbeat_name": "Heartbeat von {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown wird unter Windows ARM64 nicht unterstützt, da der mitgelieferte Dokumentkonverter keinen nativen Build für diese Plattform bietet. Eine Neuinstallation der Abhängigkeiten behebt diese Einschränkung nicht.",

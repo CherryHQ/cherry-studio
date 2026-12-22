@@ -78,6 +78,7 @@
   "agent.session.workspace_status.not_directory": "Đường dẫn không gian làm việc không phải là thư mục: {{path}}",
   "agent.session.workspace_status.outside_root": "Đường dẫn không gian làm việc hệ thống nằm ngoài thư mục gốc không gian làm việc được quản lý: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Việc di chuyển không gian làm việc hệ thống cần được khôi phục: {{path}}",
+  "agent.session.workspace_status.unsafe_root": "Đường dẫn không gian làm việc không thể là thư mục gốc của hệ thống tệp hoặc thư mục hệ thống: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Loại không gian làm việc không được hỗ trợ: {{type}}",
   "agent.task.converted_heartbeat_name": "Nhịp tim của {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown không được hỗ trợ trên Windows ARM64 vì trình chuyển đổi tài liệu đi kèm không có bản dựng gốc cho nền tảng này. Việc cài đặt lại các phần phụ thuộc sẽ không khắc phục được hạn chế này.",

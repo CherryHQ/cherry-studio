@@ -598,4 +598,57 @@ describe('listDirectory (error paths)', () => {
       })
     ).rejects.toBe(eaccesErr)
   })
+
+  it('clamps maxDepth=0 to a bounded --max-depth instead of scanning unbounded depth', async () => {
+    mockExistsSync.mockReturnValue(true)
+    mockSpawn.mockImplementationOnce(() => createMockRipgrepChild(0, { stdout: 'a.ts\n' }))
+
+    await listDirectory(tmp, {
+      recursive: true,
+      maxDepth: 0,
+      includeFiles: true,
+      includeDirectories: false
+    })
+
+    const spawnArgs = mockSpawn.mock.calls[0]?.[1] as string[]
+    const depthFlagIndex = spawnArgs.indexOf('--max-depth')
+    expect(depthFlagIndex).toBeGreaterThan(-1)
+    expect(Number(spawnArgs[depthFlagIndex + 1])).toBeGreaterThan(0)
+  })
+
+  it('terminates ripgrep when the scan cap is exceeded and returns complete lines', async () => {
+    mockExistsSync.mockReturnValue(true)
+    const kill = vi.fn()
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill
+    })
+    mockSpawn.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        child.stdout.emit('data', Buffer.from('first.ts\nsecond.ts\n'))
+        child.stdout.emit('data', Buffer.from('third.ts\nfourth.ts\n'))
+        child.emit('close', null, 'SIGTERM')
+      })
+      return child
+    })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      maxEntries: 2
+    })
+
+    expect(kill).toHaveBeenCalledWith('SIGTERM')
+    expect(results.map((p) => path.basename(p))).toEqual(['first.ts', 'second.ts'])
+  })
+
+  it('loads root gitignore predicate against /.gitignore without stripping root to empty string', async () => {
+    const { loadGitignorePredicate } = await import('../gitignore')
+    const predicate = await loadGitignorePredicate('/')
+    expect(predicate).not.toBeNull()
+    expect(predicate?.('/node_modules/pkg/index.js')).toBe(true)
+    expect(predicate?.('/Users/alice/project/index.ts')).toBe(false)
+  })
 })

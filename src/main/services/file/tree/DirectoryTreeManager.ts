@@ -358,7 +358,13 @@ export class DirectoryTreeManager extends BaseService {
     }
     bucket.add(treeId)
 
-    return { treeId, revision: snapshotRevision, snapshot: shared.builder.snapshot() }
+    return {
+      treeId,
+      revision: snapshotRevision,
+      snapshot: shared.builder.snapshot(),
+      truncated: shared.builder.truncated,
+      coverage: shared.builder.coverage
+    }
   }
 
   /**

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import { createFilePathHandle } from '@shared/utils/file'
+import { createFilePathHandle, isUnsafeWorkspaceRootPath } from '@shared/utils/file'
 
 const logger = loggerService.withContext('useAgentWorkspaceWarning')
 
@@ -16,6 +16,10 @@ export function useAgentWorkspaceWarning(workspacePath: string | undefined, enab
     if (!enabled) return
     if (!workspacePath) {
       setWarning(undefined)
+      return
+    }
+    if (isUnsafeWorkspaceRootPath(workspacePath)) {
+      setWarning(t('agent.session.workspace_status.unsafe_root', { path: workspacePath }))
       return
     }
 

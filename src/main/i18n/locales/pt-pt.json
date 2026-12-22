@@ -78,6 +78,7 @@
   "agent.session.workspace_status.not_directory": "O caminho do espaço de trabalho não é uma pasta: {{path}}",
   "agent.session.workspace_status.outside_root": "O caminho do espaço de trabalho do sistema está fora da raiz gerida dos espaços de trabalho: {{path}}",
   "agent.session.workspace_status.relocation_pending": "A relocalização do espaço de trabalho do sistema requer recuperação: {{path}}",
+  "agent.session.workspace_status.unsafe_root": "O caminho do workspace não pode ser a raiz do sistema de ficheiros nem um diretório do sistema: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Tipo de espaço de trabalho não suportado: {{type}}",
   "agent.task.converted_heartbeat_name": "Pulsação de {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown não é suportado no Windows ARM64 porque o conversor de documentos incluído não tem uma versão nativa para esta plataforma. Reinstalar as dependências não resolve esta limitação.",

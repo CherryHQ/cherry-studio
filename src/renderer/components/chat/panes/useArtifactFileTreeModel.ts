@@ -6,7 +6,13 @@ import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { DirectoryTreeSession } from '@renderer/services/DirectoryTreeSession'
 import { joinPath } from '@renderer/utils/path'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import type { DirectoryTreeOptions, TreeDir, TreeDirRoot, TreeNode } from '@shared/utils/file'
+import {
+  type DirectoryTreeOptions,
+  isUnsafeWorkspaceRootPath,
+  type TreeDir,
+  type TreeDirRoot,
+  type TreeNode
+} from '@shared/utils/file'
 
 import { getPathBasename, normalizeArtifactPaneFilePath, WORKSPACE_ROOT_ID } from './artifactPanePath'
 
@@ -15,6 +21,7 @@ const logger = loggerService.withContext('useArtifactFileTreeModel')
 // Level 1 is all a collapsed tree renders, so a deeper initial scan only buys prefetch; a deep
 // watcher over a real workspace exhausts file descriptors (EMFILE) and stalls the main thread.
 const ARTIFACT_TREE_INITIAL_MAX_DEPTH = 1
+const ARTIFACT_FILE_SEARCH_MAX_DEPTH = 10
 const ARTIFACT_FILE_SEARCH_DEBOUNCE_MS = 200
 const ARTIFACT_FILE_SEARCH_MAX_ENTRIES = 200
 const WORKSPACE_TREE_OPTIONS: DirectoryTreeOptions = {
@@ -231,7 +238,7 @@ function useArtifactFileSearch(workspacePath: string | undefined, searchKeyword:
     searchGenerationRef.current = generation
     const entries = await window.api.file.listDirectoryEntries(AbsoluteFilePathSchema.parse(workspacePath), {
       recursive: true,
-      maxDepth: 0,
+      maxDepth: ARTIFACT_FILE_SEARCH_MAX_DEPTH,
       includeHidden: false,
       includeFiles: true,
       includeDirectories: false,
@@ -402,8 +409,9 @@ export function useArtifactFileTreeModel({
   onExpandedIdsChange
 }: UseArtifactFileTreeModelParams): ArtifactFileTreeModel {
   const workspacePathResult = workspacePath ? AbsoluteFilePathSchema.safeParse(workspacePath) : null
-  const validWorkspacePath = workspacePathResult?.success ? workspacePathResult.data : undefined
-  const invalidWorkspacePath = Boolean(workspacePath && !workspacePathResult?.success)
+  const unsafeWorkspacePath = Boolean(workspacePath && isUnsafeWorkspaceRootPath(workspacePath))
+  const validWorkspacePath = workspacePathResult?.success && !unsafeWorkspacePath ? workspacePathResult.data : undefined
+  const invalidWorkspacePath = Boolean(workspacePath && (!workspacePathResult?.success || unsafeWorkspacePath))
 
   useEffect(() => {
     if (invalidWorkspacePath) {

@@ -3,7 +3,7 @@ import type { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NativeWatcher } from '../nativeWatcher'
-import type { WatcherMessage } from '../watcherProtocol'
+import type { WatcherMessage, WatcherOptions } from '../watcherProtocol'
 
 const mocks = vi.hoisted(() => ({
   watchers: [] as Array<EventEmitter & { close: () => Promise<void>; polling: boolean }>
@@ -27,10 +27,14 @@ const originalPlatform = process.platform
 let watcher: NativeWatcher
 let events: WatcherMessage[]
 
+function createWatcher(options: WatcherOptions = {}): NativeWatcher {
+  return new NativeWatcher({ root: '/notes', options }, (event) => events.push(event))
+}
+
 beforeEach(() => {
   mocks.watchers.length = 0
   events = []
-  watcher = new NativeWatcher({ root: '/notes', options: {} }, (event) => events.push(event))
+  watcher = createWatcher({ recursive: false })
 })
 
 afterEach(async () => {
@@ -42,17 +46,33 @@ function fail(code: string): void {
   mocks.watchers.at(-1)?.emit('error', Object.assign(new Error(`${code}: watch failed`), { code }))
 }
 
-// Catches loss of observation after recoverable native errors and false recovery after polling fails.
+// Catches loss of observation after recoverable native errors, false recovery after polling fails,
+// and runaway polling fallback on deep recursive directory watchers hitting EMFILE.
 describe('native watcher error recovery', () => {
-  it.each(['EPERM', 'EBUSY', 'EMFILE'])('restores event delivery through polling after Windows %s', (code) => {
-    Object.defineProperty(process, 'platform', { value: 'win32' })
-    fail(code)
-    const polling = mocks.watchers.find((candidate) => candidate.polling)
-    polling?.emit('ready')
-    polling?.emit('add', '/notes/restored.txt')
-    expect(events).toContainEqual({ kind: 'ready' })
-    expect(events).toContainEqual({ kind: 'add', path: '/notes/restored.txt' })
-    expect(events.some((event) => event.kind === 'error')).toBe(false)
+  it.each(['EPERM', 'EBUSY', 'EMFILE'])(
+    'restores event delivery through polling after Windows %s on a narrow scope',
+    (code) => {
+      Object.defineProperty(process, 'platform', { value: 'win32' })
+      fail(code)
+      const polling = mocks.watchers.find((candidate) => candidate.polling)
+      polling?.emit('ready')
+      polling?.emit('add', '/notes/restored.txt')
+      expect(events).toContainEqual({ kind: 'ready' })
+      expect(events).toContainEqual({ kind: 'add', path: '/notes/restored.txt' })
+      expect(events.some((event) => event.kind === 'error')).toBe(false)
+    }
+  )
+
+  it('refuses polling fallback on EMFILE for deep recursive directory watchers', async () => {
+    await watcher.close()
+    mocks.watchers.length = 0
+    events = []
+    watcher = createWatcher({ recursive: true, maxDepth: 4 })
+
+    fail('EMFILE')
+
+    expect(mocks.watchers.some((candidate) => candidate.polling)).toBe(false)
+    expect(events).toContainEqual({ kind: 'error', message: 'EMFILE: watch failed' })
   })
 
   it('reports permissions failure on non-Windows platforms', () => {

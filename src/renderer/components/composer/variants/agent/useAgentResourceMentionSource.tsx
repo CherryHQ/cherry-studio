@@ -8,7 +8,7 @@ import { isSupportedExtension } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type DirectoryEntry, FILE_TYPE } from '@shared/types/file'
-import { getFileTypeByExt } from '@shared/utils/file'
+import { getFileTypeByExt, isUnsafeWorkspaceRootPath } from '@shared/utils/file'
 
 import { serializeComposerDocument } from '../../composerDraft'
 import { createComposerFolderToken } from '../../folderToken'
@@ -158,9 +158,11 @@ export function useAgentResourceMentionSource({
             maxEntries: RESOURCE_RESULT_LIMIT,
             searchPattern: '.'
           }
+      const safeSearchPaths = searchPaths.filter((dirPath) => !isUnsafeWorkspaceRootPath(dirPath))
       const execute = async (): Promise<ResourceSearchResult> => {
+        if (safeSearchPaths.length === 0) return []
         const results = await Promise.allSettled(
-          searchPaths.map((dirPath) => window.api.file.listDirectoryEntries(dirPath, options))
+          safeSearchPaths.map((dirPath) => window.api.file.listDirectoryEntries(dirPath, options))
         )
         return requestGeneration === resourceSearchGenerationRef.current ? results : null
       }

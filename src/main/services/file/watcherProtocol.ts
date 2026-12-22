@@ -7,7 +7,8 @@ const filterSchema = z.discriminatedUnion('kind', [
     root: z.string(),
     includeHidden: z.boolean(),
     gitignoreRules: z.array(z.string()).readonly().optional(),
-    missingRoot: z.boolean()
+    missingRoot: z.boolean(),
+    maxDepth: z.number().int().min(1).optional()
   })
 ])
 

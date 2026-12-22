@@ -96,3 +96,21 @@ it('refreshes expanded children and an active search without changing the expans
   expect(result.current.nodeById.has('src/old.txt')).toBe(false)
   expect(result.current.effectiveExpandedIds.has('src')).toBe(true)
 })
+
+it('blocks unsafe filesystem root workspace paths without creating a directory tree or watcher', async () => {
+  const beforeCalls = disk.nextId
+  const { result } = renderHook(() =>
+    useArtifactFileTreeModel({
+      workspacePath: '/',
+      treeOpen: true,
+      expandedIds: new Set(),
+      searchKeyword: '',
+      enableFileSearch: true,
+      selectedFile: null,
+      onExpandedIdsChange: () => {}
+    })
+  )
+  expect(result.current.errorKind).toBe('invalid_path')
+  expect(result.current.filteredTree).toEqual([])
+  expect(disk.nextId).toBe(beforeCalls)
+})

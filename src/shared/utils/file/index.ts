@@ -26,6 +26,12 @@ export {
 } from './relativeFilePath'
 export {
   type CreateTreeIpcResult,
+  DIRECTORY_TREE_DEFAULT_MAX_DEPTH,
+  DIRECTORY_TREE_DEFAULT_MAX_ENTRIES,
+  DIRECTORY_TREE_HARD_MAX_DEPTH,
+  DIRECTORY_TREE_HARD_MAX_ENTRIES,
+  DIRECTORY_TREE_WATCH_MAX_DIRS,
+  type DirectoryTreeCoverage,
   type DirectoryTreeOptions,
   DirectoryTreeOptionsSchema,
   fromSerialized,
@@ -42,3 +48,8 @@ export {
   type TreeRootPath
 } from './tree'
 export { fileUrlToPath, isDangerExt, normalizeExt, toFileUrl, toSafeFileUrl, tryFileUrlToPath } from './url'
+export {
+  getUnsafeWorkspaceRootReason,
+  isUnsafeWorkspaceRootPath,
+  type UnsafeWorkspaceRootReason
+} from './workspacePath'

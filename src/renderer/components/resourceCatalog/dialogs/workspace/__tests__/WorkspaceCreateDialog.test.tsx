@@ -219,3 +219,26 @@ it('restores the failed GitHub task repository after switching sources while rep
   expect(panel().getByRole('option', { name: nameWithOwner })).toHaveAttribute('aria-selected', 'true')
   expect(listRepos).toHaveBeenCalledTimes(1)
 })
+
+it('rejects filesystem root selection in the local folder tab and never registers it', async () => {
+  await i18n.changeLanguage('en-US')
+  const user = userEvent.setup()
+  const registry = new UiPluginRegistry()
+  const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+    if (route === 'file.select_folder') return '/'
+    throw new Error(`Unexpected IPC route: ${route}`)
+  })
+
+  render(
+    <CherryPluginUiHostProvider registry={registry}>
+      <WorkspaceCreateDialog open onOpenChange={vi.fn()} onCreated={vi.fn()} registry={registry} />
+    </CherryPluginUiHostProvider>
+  )
+
+  await user.click(screen.getByRole('button', { name: 'Select Folder' }))
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('/')
+  expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
+  expect(request.mock.calls.some(([route]) => route === 'ai.agent.workspace.register')).toBe(false)
+})

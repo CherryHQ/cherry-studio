@@ -51,6 +51,7 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { isAgentWorkspaceAlreadyExistsError, isAgentWorkspaceGitUnavailableError } from '@shared/ipc/errors/ai'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { isUnsafeWorkspaceRootPath } from '@shared/utils/file'
 
 const HOST_LOCAL_SOURCE_KEY = 'host:local'
 const HOST_EMPTY_SOURCE_KEY = 'host:empty'
@@ -333,7 +334,12 @@ export function WorkspaceCreateDialog({
       const folderPath = await ipcApi.request('file.select_folder', { canCreateDirectory: true })
       if (!mountedRef.current) return
       if (folderPath) {
-        setLocalFolderPath(folderPath)
+        if (isUnsafeWorkspaceRootPath(folderPath)) {
+          setLocalFolderPath(null)
+          setErrorMsg(t('agent.workspace.create.error.unsafe_root', { path: folderPath }))
+        } else {
+          setLocalFolderPath(folderPath)
+        }
       }
     } catch (error) {
       if (!mountedRef.current) return
@@ -387,9 +393,11 @@ export function WorkspaceCreateDialog({
       ? joinChildPath(emptyParentDir, trimmedNameInput)
       : null
 
+  const localFolderUnsafe = Boolean(localFolderPath && isUnsafeWorkspaceRootPath(localFolderPath))
+
   const canSubmit =
     activeSourceKey === HOST_LOCAL_SOURCE_KEY
-      ? Boolean(localFolderPath)
+      ? Boolean(localFolderPath && !localFolderUnsafe)
       : activeSourceKey === HOST_EMPTY_SOURCE_KEY
         ? Boolean(emptyParentDir && trimmedNameInput && !emptyNameInvalid)
         : Boolean(activePluginEntry && activePluginDraft?.canSubmit)

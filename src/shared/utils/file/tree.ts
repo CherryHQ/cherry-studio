@@ -45,6 +45,19 @@ export interface SerializedTreeNode {
   readonly stats?: TreeNodeStats
 }
 
+/** Safe default traversal depth when a caller omits `maxDepth`. */
+export const DIRECTORY_TREE_DEFAULT_MAX_DEPTH = 1
+/** Hard ceiling on traversal depth to prevent unbounded filesystem walks. */
+export const DIRECTORY_TREE_HARD_MAX_DEPTH = 16
+/** Default cap on indexed entries per tree. */
+export const DIRECTORY_TREE_DEFAULT_MAX_ENTRIES = 10_000
+/** Hard ceiling on indexed entries per tree. */
+export const DIRECTORY_TREE_HARD_MAX_ENTRIES = 25_000
+/** Maximum discovered directories allowed before skipping recursive watcher attachment. */
+export const DIRECTORY_TREE_WATCH_MAX_DIRS = 500
+
+export type DirectoryTreeCoverage = 'live' | 'degraded' | 'static'
+
 /**
  * Schema is source-of-truth: the inferred type below stays in lockstep with
  * the runtime validation used at the `file.tree.create` IPC boundary. Both sides
@@ -72,8 +85,14 @@ export const DirectoryTreeOptionsSchema = z.strictObject({
    */
   withStats: z.boolean().optional(),
 
-  /** Max depth from root. Default unlimited. */
-  maxDepth: z.int().nonnegative().optional(),
+  /** Max depth from root. Defaults to `1` (shallow); capped at `DIRECTORY_TREE_HARD_MAX_DEPTH`. */
+  maxDepth: z.int().min(1).max(DIRECTORY_TREE_HARD_MAX_DEPTH).optional(),
+
+  /** Max entries indexed in the initial scan. Defaults to `10_000`; capped at `25_000`. */
+  maxEntries: z.int().min(1).max(DIRECTORY_TREE_HARD_MAX_ENTRIES).optional(),
+
+  /** Attach a filesystem watcher after the initial scan. Default `true`. */
+  watch: z.boolean().optional(),
 
   /**
    * Treat an absent root as an empty tree while continuing to watch for it.
@@ -128,6 +147,8 @@ export interface CreateTreeIpcResult {
   /** Last mutation included in `snapshot`; later pushes increase by one. */
   readonly revision: number
   readonly snapshot: SerializedTreeNode
+  readonly truncated?: boolean
+  readonly coverage?: DirectoryTreeCoverage
 }
 
 /** Wire shape for the main→renderer `file.tree.mutation` event. */

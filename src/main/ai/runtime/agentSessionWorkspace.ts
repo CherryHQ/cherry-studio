@@ -7,6 +7,7 @@ import { t } from '@main/i18n'
 import { getPathStatus, type PathStatus } from '@main/utils/file'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { isUnsafeWorkspaceRootPath } from '@shared/utils/file'
 
 const logger = loggerService.withContext('AgentSessionWorkspace')
 const WORKSPACE_PROBE_TIMEOUT_MS = 5_000
@@ -76,6 +77,10 @@ async function ensureSystemWorkspaceDirectory(cwd: string): Promise<void> {
 
 export async function assertAgentSessionWorkspaceDirectory(sessionId: string, cwd: string): Promise<void> {
   assertRelocationReady(cwd)
+  if (isUnsafeWorkspaceRootPath(cwd)) {
+    logger.warn(`Agent session ${sessionId} workspace is unsafe root: ${cwd}`)
+    throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.unsafe_root', { path: cwd }))
+  }
   const status = await getWorkspacePathStatus(cwd)
   if (status.ok && status.kind === 'directory') return
   logger.warn(`Agent session ${sessionId} workspace invalid: ${cwd}`)

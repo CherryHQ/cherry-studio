@@ -61,7 +61,8 @@ const NOTES_TREE_OPTIONS: DirectoryTreeOptions = {
   extensions: ['.md'],
   respectGitignore: false,
   includeHidden: false,
-  withStats: true
+  withStats: true,
+  maxDepth: 12
 }
 
 type NoteMetadataSnapshot = Pick<Note, 'path' | 'isStarred' | 'isExpanded'>

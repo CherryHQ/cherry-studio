@@ -81,11 +81,20 @@ by their owning consumers.
 
 ## 3. Building a Tree
 
-`createDirectoryTree(rootPath, options, observations)` is asynchronous. It resolves only after both the initial
-scan and watcher setup complete. After that, `root`, `snapshot()`, and `getNode(path)` are ready.
+`createDirectoryTree(rootPath, options, observations)` is asynchronous and follows a **scan-first,
+watch-gate** lifecycle:
 
-The builder awaits observation readiness, scans, and then applies buffered events before exposing
-the baseline. Changes during scan enumeration are reconciled before the initial snapshot is returned.
+1. Reject unsafe filesystem roots and top-level OS system directories (`isUnsafeWorkspaceRootPath`)
+   before scanning or allocating watcher handles.
+2. Run a bounded initial scan first:
+   - When `maxDepth === 1` (the default shallow mode), enumerate direct entries with
+     `fs.promises.readdir(..., { withFileTypes: true })` without spawning ripgrep.
+   - When `maxDepth > 1`, run bounded ripgrep/directory enumeration with hard depth, entry,
+     timeout, and stat-concurrency ceilings.
+3. Attach a native watcher only when `watch !== false`, the initial scan was not truncated, and the
+   discovered directory count is within `DIRECTORY_TREE_WATCH_MAX_DIRS` (500). If watcher readiness
+   fails or times out, the builder closes the watcher and degrades `coverage` to `'degraded'` while
+   keeping the initial snapshot usable.
 
 ### 3.1 Options
 
@@ -95,11 +104,14 @@ the baseline. Changes during scan enumeration are reconciled before the initial 
 | `respectGitignore` | `true` | Loads the root `.gitignore` for the builder's post-scan and watcher predicates |
 | `includeHidden` | `false` | Includes dotfiles/directories when enabled |
 | `withStats` | `false` | Adds `mtime` and `birthtime` to scanned/watched child nodes; file `change` then emits `updated` |
-| `maxDepth` | unlimited | Limits initial scan and watcher recursion |
+| `maxDepth` | `1` (hard cap `16`) | Limits initial scan and watcher recursion (`1` uses direct `readdir` + chokidar `depth: 0`) |
+| `maxEntries` | `10_000` (hard cap `25_000`) | Caps initial scan entries; hitting the cap marks `truncated: true` and skips recursive watching |
+| `watch` | `true` | Attaches a live watcher after the scan when within budget; set `false` for static snapshots |
 | `watchMissingRoot` | `false` | Represents an absent root as empty and watches its nearest existing ancestor for creation |
 
-Notes passes `.md`, `respectGitignore: false`, and `withStats: true`. Agent workspace consumers use
-`watchMissingRoot` where their app-owned directory may be created lazily.
+Notes passes `.md`, `respectGitignore: false`, `withStats: true`, and `maxDepth: 12`. Agent
+workspace consumers use the default shallow depth (`maxDepth: 1`) and `watchMissingRoot` where
+their app-owned directory may be created lazily.
 
 ### 3.2 Dispose Grace Window
 

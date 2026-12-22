@@ -69,7 +69,7 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — initial scan', () =>
     await writeFile(ignoredFile, 'ignored')
     await writeFile(path.join(subdir, 'inner.md'), 'inner')
 
-    const builder = await createDirectoryTree(tmp, { extensions: ['.md'] })
+    const builder = await createDirectoryTree(tmp, { extensions: ['.md'], maxDepth: 4 })
     try {
       expect(builder.root.path).toBe(tmp.replace(/\\/g, '/'))
       expect(builder.root.hasChild('root.md')).toBe(true)
@@ -415,7 +415,8 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
         extensions: ['.md'],
         respectGitignore: false,
         includeHidden: false,
-        withStats: true
+        withStats: true,
+        maxDepth: 4
       })
       const sub = builder.getNode(subAbs)
       expect(sub?.isTreeDir()).toBe(true)
@@ -491,7 +492,7 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
   it('rename() of a directory cascades descendants in the lookup map', async () => {
     await mkdir(path.join(tmp, 'old'))
     await writeFile(path.join(tmp, 'old', 'leaf.md'), 'x')
-    const builder = await createDirectoryTree(tmp, { extensions: ['.md'] })
+    const builder = await createDirectoryTree(tmp, { extensions: ['.md'], maxDepth: 4 })
     try {
       const dirNode = builder.getNode(path.join(tmp, 'old'))
       const leafNode = builder.getNode(path.join(tmp, 'old', 'leaf.md'))
@@ -548,13 +549,71 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
     await mkdir(path.join(tmp, 's'))
     await writeFile(path.join(tmp, 's', 'b.md'), '2')
 
-    const builder = await createDirectoryTree(tmp, { extensions: ['.md'] })
+    const builder = await createDirectoryTree(tmp, { extensions: ['.md'], maxDepth: 4 })
     try {
       const snap = builder.snapshot()
       expect(snap.kind).toBe('directory')
       expect(JSON.stringify(snap)).toMatch(/"a\.md"/)
       expect(JSON.stringify(snap)).not.toMatch(/parent/)
     } finally {
+      await builder.disposeAsync()
+    }
+  })
+
+  it('defaults to shallow depth=1 without scanning nested files unless maxDepth > 1 is requested', async () => {
+    await writeFile(path.join(tmp, 'top.md'), 'top')
+    await mkdir(path.join(tmp, 'sub'))
+    await writeFile(path.join(tmp, 'sub', 'nested.md'), 'nested')
+
+    const builder = await createDirectoryTree(tmp)
+    try {
+      expect(builder.root.hasChild('top.md')).toBe(true)
+      expect(builder.root.hasChild('sub')).toBe(true)
+      expect(builder.getNode(path.join(tmp, 'sub', 'nested.md'))).toBeNull()
+      expect(builder.coverage).toBe('live')
+      expect(builder.truncated).toBe(false)
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
+
+  it('refuses unsafe filesystem root paths without spawning a scan or watcher', async () => {
+    const watcherSpy = vi.spyOn(watcherModule, 'createDirectoryWatcher')
+    try {
+      await expect(createDirectoryTree('/')).rejects.toThrow(/unsafe root path/i)
+      expect(watcherSpy).not.toHaveBeenCalled()
+    } finally {
+      watcherSpy.mockRestore()
+    }
+  })
+
+  it('skips watcher attachment and marks coverage static when watch=false', async () => {
+    await writeFile(path.join(tmp, 'note.md'), 'hi')
+    const watcherSpy = vi.spyOn(watcherModule, 'createDirectoryWatcher')
+    const builder = await createDirectoryTree(tmp, { watch: false })
+    try {
+      expect(builder.root.hasChild('note.md')).toBe(true)
+      expect(builder.coverage).toBe('static')
+      expect(watcherSpy).not.toHaveBeenCalled()
+    } finally {
+      watcherSpy.mockRestore()
+      await builder.disposeAsync()
+    }
+  })
+
+  it('skips watcher attachment and marks coverage degraded when initial scan is truncated by maxEntries', async () => {
+    await writeFile(path.join(tmp, 'a.md'), 'a')
+    await writeFile(path.join(tmp, 'b.md'), 'b')
+    await writeFile(path.join(tmp, 'c.md'), 'c')
+    const watcherSpy = vi.spyOn(watcherModule, 'createDirectoryWatcher')
+    const builder = await createDirectoryTree(tmp, { maxEntries: 2 })
+    try {
+      expect(builder.truncated).toBe(true)
+      expect(builder.coverage).toBe('degraded')
+      expect(Object.keys(builder.root.children)).toHaveLength(2)
+      expect(watcherSpy).not.toHaveBeenCalled()
+    } finally {
+      watcherSpy.mockRestore()
       await builder.disposeAsync()
     }
   })

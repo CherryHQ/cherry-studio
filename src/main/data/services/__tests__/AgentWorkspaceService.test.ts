@@ -133,6 +133,12 @@ describe('AgentWorkspaceService', () => {
     })
   })
 
+  it.each(['/', '/tmp/..', '/System', '/Users'])('rejects unsafe workspace root %s', async (unsafePath) => {
+    await expect(findOrCreateWorkspace(unsafePath)).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_ERROR
+    })
+  })
+
   it('throws not found for missing workspaces', async () => {
     expect(captureError(() => agentWorkspaceService.getById('missing-workspace'))).toMatchObject({
       code: ErrorCode.NOT_FOUND

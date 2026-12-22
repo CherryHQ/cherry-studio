@@ -29,6 +29,7 @@ import {
   AgentWorkspaceTypeSchema,
   type UpdateAgentWorkspaceDto
 } from '@shared/data/api/schemas/agentWorkspaces'
+import { isUnsafeWorkspaceRootPath } from '@shared/utils/file'
 
 type AgentWorkspaceLookupOptions = { includeSystem?: boolean }
 export type FindOrCreateAgentWorkspaceResult = { workspace: AgentWorkspaceEntity; created: boolean }
@@ -112,7 +113,13 @@ export class AgentWorkspaceService {
     const root = path.parse(normalized).root
     let end = normalized.length
     while (end > root.length && /[\\/]/.test(normalized[end - 1])) end -= 1
-    return normalized.slice(0, end)
+    const result = normalized.slice(0, end)
+    if (isUnsafeWorkspaceRootPath(result)) {
+      throw DataApiErrorFactory.validation({
+        path: ['Workspace path cannot be a filesystem root or system directory']
+      })
+    }
+    return result
   }
 
   list(options: AgentWorkspaceLookupOptions = {}): AgentWorkspaceEntity[] {
