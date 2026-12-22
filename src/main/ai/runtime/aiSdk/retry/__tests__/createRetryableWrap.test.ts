@@ -1423,4 +1423,179 @@ describe('createRetryableWrap', () => {
       ])
     }
   )
+
+  it.each([
+    {
+      scenario: 'HTTP 400 enum list rejection',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          code: 'invalid_parameter_error',
+          param: null,
+          message: "developer is not one of ['system', 'assistant', 'user', 'tool', 'function']",
+          type: 'invalid_request_error'
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 422 serde unknown variant rejection',
+      status: 422,
+      body: JSON.stringify({
+        message:
+          'Failed to deserialize the JSON body into the target type: messages[0].role: unknown variant `developer`, expected one of `system`, `user`, `assistant`, `tool`, `latest_reminder` at line 1 column 60',
+        type: 'invalid_request_error',
+        param: '',
+        code: 'invalid_request_error'
+      })
+    },
+    {
+      scenario: 'HTTP 400 messages[0].role param rejection',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: "Unsupported value: 'developer'.",
+          param: 'messages[0].role',
+          type: 'invalid_request_error'
+        }
+      })
+    }
+  ])('retries Chat Completions with role=system on $scenario', async ({ status, body }) => {
+    const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = []
+    const model = createOpenAI({
+      apiKey: 'fixture',
+      baseURL: 'https://relay.test/v1',
+      fetch: async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)))
+        if (requests.length === 1) {
+          return new Response(body, { status, headers: { 'Content-Type': 'application/json' } })
+        }
+        return Response.json({
+          id: 'chatcmpl-retry',
+          created: 0,
+          model: 'o3',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'Recovered' }, finish_reason: 'stop' }]
+        })
+      }
+    }).chat('o3')
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+
+    await expect(
+      wrap(model).doGenerate({
+        prompt: [
+          { role: 'system', content: 'Be terse.' },
+          { role: 'user', content: [{ type: 'text', text: 'Hi' }] }
+        ]
+      })
+    ).resolves.toMatchObject({ content: [{ type: 'text', text: 'Recovered' }] })
+    expect(requests.map((req) => req.messages[0].role)).toEqual(['developer', 'system'])
+  })
+
+  it('bounds Chat Completions developer-role repair to one retry and ignores unrelated 400/422 errors', async () => {
+    const requests: Array<{ messages: Array<{ role: string }> }> = []
+    const makeModel = (status: number, message: string) =>
+      createOpenAI({
+        apiKey: 'fixture',
+        baseURL: 'https://relay.test/v1',
+        fetch: async (_url, init) => {
+          requests.push(JSON.parse(String(init?.body)))
+          return Response.json({ error: { message } }, { status })
+        }
+      }).chat('o3')
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const callOptions: LanguageModelV3CallOptions = {
+      prompt: [
+        { role: 'system', content: 'Be terse.' },
+        { role: 'user', content: [{ type: 'text', text: 'Hi' }] }
+      ]
+    }
+
+    await expect(
+      wrap(makeModel(400, "developer is not one of ['system', 'user', 'assistant']")).doGenerate(callOptions)
+    ).rejects.toBeDefined()
+    expect(requests.map((req) => req.messages[0].role)).toEqual(['developer', 'system'])
+
+    requests.length = 0
+    await expect(
+      wrap(makeModel(422, 'temperature must be between 0 and 2')).doGenerate(callOptions)
+    ).rejects.toBeDefined()
+    expect(requests).toHaveLength(1)
+  })
+
+  it.each([false, true])(
+    'retries Responses 422 developer rejection with instructions and Claude label=%s',
+    async (labelClaudeCodeRuntimeContext) => {
+      const requests: Array<{ instructions?: string; input: Array<{ role?: string; content?: unknown }> }> = []
+      const model = createOpenAI({
+        apiKey: 'fixture',
+        baseURL: 'https://relay.test/v1',
+        fetch: async (_url, init) => {
+          requests.push(JSON.parse(String(init?.body)))
+          if (requests.length === 1) {
+            return Response.json(
+              {
+                message:
+                  'Failed to deserialize the JSON body into the target type: input[0].role: unknown variant `developer`, expected one of `system`, `user`, `assistant`'
+              },
+              { status: 422 }
+            )
+          }
+          return Response.json({
+            id: 'resp-retry',
+            object: 'response',
+            created_at: 0,
+            model: 'o3',
+            status: 'completed',
+            output: [
+              {
+                type: 'message',
+                id: 'msg_1',
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: 'Recovered', annotations: [] }]
+              }
+            ],
+            usage: { input_tokens: 10, output_tokens: 2 }
+          })
+        }
+      }).responses('o3')
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy({ enabled: false }),
+        requestRepairRetries: 3,
+        labelClaudeCodeRuntimeContext
+      })!
+
+      await expect(
+        wrap(model).doGenerate({
+          prompt: [
+            { role: 'system', content: 'Initial instructions.' },
+            { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+            { role: 'assistant', content: [{ type: 'text', text: 'Working' }] },
+            { role: 'system', content: 'Task finished.' }
+          ]
+        })
+      ).resolves.toMatchObject({ content: [{ type: 'text', text: 'Recovered' }] })
+
+      expect(requests).toHaveLength(2)
+      expect(requests[0].input[0]).toMatchObject({ role: 'developer', content: 'Initial instructions.' })
+      expect(requests[1].instructions).toBe('Initial instructions.')
+      expect(requests[1].input.at(-1)).toMatchObject({
+        role: 'user',
+        content: [
+          {
+            type: 'input_text',
+            text: labelClaudeCodeRuntimeContext ? 'Context from Claude Code runtime:\nTask finished.' : 'Task finished.'
+          }
+        ]
+      })
+    }
+  )
 })
