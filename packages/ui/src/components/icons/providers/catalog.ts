@@ -21,6 +21,7 @@ import { AllenaiIcon } from './allenai'
 import { AmdTokenlabIcon } from './amd-tokenlab'
 import { AntAfuIcon } from './ant-afu/ant-afu'
 import { AnthropicIcon } from './anthropic'
+import { AtlaraIcon } from './atlara/atlara'
 import { ApplicationIcon } from './application'
 import { ArceeAiIcon } from './arcee-ai'
 import { AwsBedrockIcon } from './aws-bedrock'
@@ -202,6 +203,7 @@ export const PROVIDER_ICON_CATALOG = {
   'amd-tokenlab': AmdTokenlabIcon,
   'ant-afu': AntAfuIcon,
   anthropic: AnthropicIcon,
+  atlara: AtlaraIcon,
   application: ApplicationIcon,
   'arcee-ai': ArceeAiIcon,
   'aws-bedrock': AwsBedrockIcon,
