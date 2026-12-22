@@ -16,7 +16,7 @@ const logger = {
 
 switch (task.type) {
   case 'pdf-page-images':
-    void renderImageOnlyPdfPages(task.input.content).then(
+    void renderImageOnlyPdfPages(task.input.content, task.input.wasmUrl).then(
       (value) => port.postMessage({ type: 'result', value }),
       (error: unknown) =>
         port.postMessage({ type: 'error', message: error instanceof Error ? error.message : String(error) })

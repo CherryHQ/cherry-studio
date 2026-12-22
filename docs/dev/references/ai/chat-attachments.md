@@ -103,9 +103,12 @@ Decided per file part in `prepareChatMessages`
 - **Non-native** → the file part is replaced by its extracted text (see the
   cap below). For a vision model, uploaded PDFs also include page images after
   the text. Each JPEG has a maximum edge of 1800 pixels and a size limit of
-  512 KiB. The request includes a note when a page cannot be sent or when
-  additional pages exceed the image count limit. The internal `fileEntryId`
-  is never written into the prompt.
+  512 KiB. When the model's window is known, the pages and their labels are
+  priced with the dialect's media estimator and take their room before the
+  inlined text does, newest message first. The request includes a note when a
+  page cannot be sent, when an image on it cannot be decoded, when the request
+  has no room for it, or when additional pages exceed the image count limit.
+  The internal `fileEntryId` is never written into the prompt.
 
 Only `fileEntryId`-backed (first-party chat) images enter the OCR path. Gateway /
 external file parts (no `fileEntryId`) are still eagerly materialized, but
@@ -203,9 +206,12 @@ access and main retains the version cache. Queued cancellation skips worker
 creation; active cancellation terminates its worker, and the concurrency slot
 remains occupied until termination finishes. Worker errors propagate to the
 existing attachment-routing error handling. The vision PDF path extracts text
-and renders page images in one worker, with successful results cached by file
-version for 30 minutes. If that worker fails, request preparation falls back to
-ordinary text extraction and adds an image-availability note.
+and renders page images in one worker. It passes the packaged pdf.js decoder
+directory (`feature.pdfjs.wasm`) for JPEG 2000 scans. Results are cached by file
+version for 30 minutes, including pages that are too large or cannot be decoded.
+A result with a failed render is not cached, so the next request tries again.
+If that worker fails, request preparation falls back to ordinary text extraction
+and adds an image-availability note.
 
 
 ## Capability resolution

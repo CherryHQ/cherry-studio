@@ -23,10 +23,22 @@ async function loadPdfPageImages(entryId: FileEntryId, signal?: AbortSignal): Pr
   if (cached !== undefined) return cached
 
   const { content } = await fileManager.read(entryId, { encoding: 'binary' })
-  const result = await runAttachmentWorker('pdf-page-images', { content }, signal)
+  // pdf.js requires the trailing slash.
+  const wasmUrl = `${application.getPath('feature.pdfjs.wasm')}/`
+  const result = await runAttachmentWorker('pdf-page-images', { content, wasmUrl }, signal)
   signal?.throwIfAborted()
-  if (result.pages.every((page) => page.data)) cache.set(cacheKey, result, CACHE_TTL_MS)
+  if (result.pages.every((page) => page.image || page.unsendable)) cache.set(cacheKey, result, CACHE_TTL_MS)
   return result
+}
+
+/** A page image in `parts`: its label is at `index` and its file part follows. */
+export interface PdfPageImagePart {
+  index: number
+  handle: string
+  pageNumber: number
+  label: string
+  width: number
+  height: number
 }
 
 /** Prepare the usual text and model-facing page image parts for a non-native PDF. */
@@ -34,7 +46,7 @@ export async function preparePdfPageImageParts(
   entryId: FileEntryId,
   handle: string,
   signal?: AbortSignal
-): Promise<{ text: string; parts: UIMessage['parts'] }> {
+): Promise<{ text: string; parts: UIMessage['parts']; pageImages: PdfPageImagePart[] }> {
   let result: PdfPageImages
   try {
     result = await loadPdfPageImages(entryId, signal)
@@ -51,15 +63,20 @@ export async function preparePdfPageImageParts(
     }
     return {
       text,
-      parts: [{ type: 'text', text: `Page images from PDF "${handle}" could not be read.` }]
+      parts: [{ type: 'text', text: `Page images from PDF "${handle}" could not be read.` }],
+      pageImages: []
     }
   }
 
   const parts: UIMessage['parts'] = []
-  for (const { pageNumber, data } of result.pages) {
-    if (data) {
+  const pageImages: PdfPageImagePart[] = []
+  for (const { pageNumber, image } of result.pages) {
+    if (image) {
+      const { data, width, height } = image
+      const label = `[PDF "${handle}" page ${pageNumber}]`
+      pageImages.push({ index: parts.length, handle, pageNumber, label, width, height })
       parts.push(
-        { type: 'text', text: `[PDF "${handle}" page ${pageNumber}]` },
+        { type: 'text', text: label },
         { type: 'file', mediaType: 'image/jpeg', url: `data:image/jpeg;base64,${Buffer.from(data).toString('base64')}` }
       )
     } else {
@@ -72,5 +89,5 @@ export async function preparePdfPageImageParts(
       text: `PDF "${handle}" reached the page image limit. Remaining pages without extractable text: ${result.omittedPageCount}.`
     })
   }
-  return { text: result.text, parts }
+  return { text: result.text, parts, pageImages }
 }

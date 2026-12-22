@@ -1,7 +1,7 @@
 import type { PdfPageImages } from '@main/utils/pdfPageImages'
 
 export interface AttachmentWorkerTasks {
-  'pdf-page-images': { input: { content: Uint8Array }; result: PdfPageImages }
+  'pdf-page-images': { input: { content: Uint8Array; wasmUrl: string }; result: PdfPageImages }
   decode: { input: { content: Uint8Array; conservative: boolean }; result: string | null }
   allocate: { input: { bodies: readonly string[]; tokens: number }; result: number[] }
 }
