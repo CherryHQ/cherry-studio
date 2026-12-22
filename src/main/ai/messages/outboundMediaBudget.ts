@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-import type { UIMessage } from 'ai'
+import type { ModelMessage, UIMessage } from 'ai'
 
 import { application } from '@application'
 import { compactHistoricalImage, fitImageToWireBudget, reencodeImageSameDimensions } from '@main/utils/image'
@@ -770,4 +770,279 @@ export function pruneOutboundMedia<T extends UIMessage>(
   }
 
   return omittedCount > 0 ? { messages: next, omittedCount, omittedBytes } : { messages, omittedCount, omittedBytes }
+}
+
+interface ModelImageSlot {
+  key: string
+  messageIndex: number
+  partIndex: number
+  subIndex?: number
+  data: string
+  mediaType: string
+  preserveGeometry: boolean
+  isDataUrl: boolean
+  filename?: string
+}
+
+function isAutomationObservationText(text: unknown): boolean {
+  return typeof text === 'string' && text.startsWith('OBSERVATION ')
+}
+
+function extractInlineBase64Image(
+  value: unknown,
+  mediaType: string | undefined
+): { data: string; mediaType: string; isDataUrl: boolean } | null {
+  if (typeof value !== 'string') return null
+  if (value.startsWith('data:')) {
+    const parsed = parseDataUrl(value)
+    if (!parsed?.isBase64 || !parsed.mediaType?.startsWith('image/')) return null
+    return { data: parsed.data, mediaType: parsed.mediaType, isDataUrl: true }
+  }
+  if (!mediaType?.startsWith('image/')) return null
+  return { data: value, mediaType, isDataUrl: false }
+}
+
+function collectModelMessageImages(messages: readonly ModelMessage[]): {
+  slots: ModelImageSlot[]
+  nonMediaBytes: number
+} {
+  const slots: ModelImageSlot[] = []
+  let nonMediaBytes = 64
+
+  for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
+    const message = messages[messageIndex]
+    nonMediaBytes += 96
+    if (!Array.isArray(message.content)) {
+      nonMediaBytes += typeof message.content === 'string' ? Buffer.byteLength(message.content, 'utf8') + 32 : 128
+      continue
+    }
+
+    const userHasObservation =
+      message.role === 'user' &&
+      message.content.some((part) => part.type === 'text' && isAutomationObservationText(part.text))
+
+    for (let partIndex = 0; partIndex < message.content.length; partIndex++) {
+      const part = message.content[partIndex]
+      if (message.role === 'user' && part.type === 'image') {
+        const extracted = extractInlineBase64Image(part.image, part.mediaType)
+        if (extracted) {
+          slots.push({
+            key: `${messageIndex}:${partIndex}`,
+            messageIndex,
+            partIndex,
+            ...extracted,
+            preserveGeometry: userHasObservation
+          })
+          nonMediaBytes += 128
+          continue
+        }
+      } else if (message.role === 'user' && part.type === 'file' && part.mediaType?.startsWith('image/')) {
+        const extracted = extractInlineBase64Image(part.data, part.mediaType)
+        if (extracted) {
+          slots.push({
+            key: `${messageIndex}:${partIndex}`,
+            messageIndex,
+            partIndex,
+            ...extracted,
+            preserveGeometry: userHasObservation,
+            filename: part.filename
+          })
+          nonMediaBytes += 128
+          continue
+        }
+      } else if (message.role === 'tool' && part.type === 'tool-result' && part.output.type === 'content') {
+        const outputValue = part.output.value
+        const toolHasObservation = outputValue.some(
+          (item) => item.type === 'text' && isAutomationObservationText(item.text)
+        )
+        let countedPartBytes = false
+        for (let subIndex = 0; subIndex < outputValue.length; subIndex++) {
+          const item = outputValue[subIndex]
+          if (item.type === 'image-data') {
+            const extracted = extractInlineBase64Image(item.data, item.mediaType)
+            if (extracted) {
+              slots.push({
+                key: `${messageIndex}:${partIndex}:${subIndex}`,
+                messageIndex,
+                partIndex,
+                subIndex,
+                ...extracted,
+                preserveGeometry: toolHasObservation
+              })
+              nonMediaBytes += 128
+              countedPartBytes = true
+              continue
+            }
+          } else if (item.type === 'file-data' && item.mediaType?.startsWith('image/')) {
+            const extracted = extractInlineBase64Image(item.data, item.mediaType)
+            if (extracted) {
+              slots.push({
+                key: `${messageIndex}:${partIndex}:${subIndex}`,
+                messageIndex,
+                partIndex,
+                subIndex,
+                ...extracted,
+                preserveGeometry: toolHasObservation,
+                filename: item.filename
+              })
+              nonMediaBytes += 128
+              countedPartBytes = true
+              continue
+            }
+          }
+          try {
+            nonMediaBytes += Buffer.byteLength(JSON.stringify(item), 'utf8') + 16
+          } catch {
+            nonMediaBytes += 128
+          }
+        }
+        if (countedPartBytes) {
+          nonMediaBytes += 64
+          continue
+        }
+        continue
+      }
+
+      if (part.type === 'text') {
+        nonMediaBytes += Buffer.byteLength(part.text, 'utf8') + 32
+      } else {
+        try {
+          nonMediaBytes += Buffer.byteLength(JSON.stringify(part), 'utf8') + 16
+        } catch {
+          nonMediaBytes += 128
+        }
+      }
+    }
+  }
+
+  return { slots, nonMediaBytes }
+}
+
+/**
+ * Enforce a declared provider hard body limit on AI SDK `ModelMessage[]` during tool-loop steps
+ * (after `routeToolResultMedia` emits `image-data` parts).
+ */
+export async function fitModelMessagesToHardBodyLimit(
+  messages: ModelMessage[],
+  hardBodyLimit: number
+): Promise<ModelMessage[]> {
+  const hardCap = hardOutboundPayloadCapFor(hardBodyLimit)
+  const { slots, nonMediaBytes } = collectModelMessageImages(messages)
+  if (slots.length === 0) return messages
+
+  const imageWireBytes = (slot: ModelImageSlot): number =>
+    slot.isDataUrl ? slot.data.length + slot.mediaType.length + 13 : slot.data.length
+  let totalBytes = nonMediaBytes + slots.reduce((sum, slot) => sum + imageWireBytes(slot), 0)
+  if (totalBytes <= hardCap) return messages
+
+  const replacements = new Map<
+    string,
+    { kind: 'text'; text: string } | { kind: 'image'; data: string; mediaType: string }
+  >()
+  const latestImageMessageIndex = Math.max(...slots.map((slot) => slot.messageIndex))
+
+  // 1. Omit historical images (from earlier messages than the latest image-bearing message), oldest first.
+  for (const slot of slots) {
+    if (totalBytes <= hardCap) break
+    if (slot.messageIndex >= latestImageMessageIndex) continue
+    const text = formatBudgetOmittedMediaPlaceholder({
+      name: slot.filename,
+      mimeType: slot.mediaType,
+      sha256: computeShortSha256(slot.data)
+    })
+    replacements.set(slot.key, { kind: 'text', text })
+    totalBytes -= imageWireBytes(slot)
+  }
+
+  // 2. Fit remaining resizable images (never downscaling automation observation screenshots).
+  if (totalBytes > hardCap) {
+    const remaining = slots.filter((slot) => !replacements.has(slot.key))
+    const preservedBytes = remaining
+      .filter((slot) => slot.preserveGeometry || slot.mediaType === 'image/svg+xml')
+      .reduce((sum, slot) => sum + imageWireBytes(slot), 0)
+    const resizable = remaining.filter((slot) => !slot.preserveGeometry && slot.mediaType !== 'image/svg+xml')
+    if (resizable.length > 0) {
+      const availableForResizable = Math.max(0, hardCap - nonMediaBytes - preservedBytes)
+      const targets = allocateImageWireBudgets(
+        resizable.map((slot) => imageWireBytes(slot)),
+        availableForResizable
+      )
+      for (let i = 0; i < resizable.length; i++) {
+        const target = targets.get(i)
+        if (target === undefined) continue
+        const slot = resizable[i]
+        const fitted = await fitOutboundImageBase64(slot.data, slot.mediaType, Math.max(0, target - 32))
+        if (!fitted) continue
+        const oldWire = imageWireBytes(slot)
+        const newWire = slot.isDataUrl ? fitted.base64.length + fitted.mimeType.length + 13 : fitted.base64.length
+        if (newWire < oldWire) {
+          replacements.set(slot.key, { kind: 'image', data: fitted.base64, mediaType: fitted.mimeType })
+          totalBytes -= oldWire - newWire
+        }
+      }
+    }
+  }
+
+  // 3. Deterministic rejection fallback: drop excess/unfitting images oldest first (freshest screenshot survives if it fits).
+  if (totalBytes > hardCap) {
+    for (const slot of slots) {
+      if (totalBytes <= hardCap) break
+      if (replacements.get(slot.key)?.kind === 'text') continue
+      const existing = replacements.get(slot.key)
+      const currentWire =
+        existing?.kind === 'image'
+          ? slot.isDataUrl
+            ? existing.data.length + existing.mediaType.length + 13
+            : existing.data.length
+          : imageWireBytes(slot)
+      const text = formatRejectedMediaPlaceholder({
+        modality: 'image',
+        reason: 'exceeds provider payload limit',
+        name: slot.filename,
+        mimeType: slot.mediaType,
+        sha256: computeShortSha256(slot.data)
+      })
+      replacements.set(slot.key, { kind: 'text', text })
+      totalBytes -= currentWire
+    }
+  }
+
+  if (replacements.size === 0) return messages
+
+  return messages.map((message, messageIndex) => {
+    if (!Array.isArray(message.content)) return message
+    let messageChanged = false
+    const nextContent = message.content.map((part, partIndex) => {
+      if (message.role === 'user' && (part.type === 'image' || part.type === 'file')) {
+        const rep = replacements.get(`${messageIndex}:${partIndex}`)
+        if (!rep) return part
+        messageChanged = true
+        if (rep.kind === 'text') return { type: 'text' as const, text: rep.text }
+        const isUrl =
+          typeof (part.type === 'image' ? part.image : part.data) === 'string' &&
+          (part.type === 'image' ? part.image : part.data).toString().startsWith('data:')
+        const payload = isUrl ? `data:${rep.mediaType};base64,${rep.data}` : rep.data
+        return part.type === 'image'
+          ? { ...part, image: payload, mediaType: rep.mediaType }
+          : { ...part, data: payload, mediaType: rep.mediaType }
+      }
+      if (message.role === 'tool' && part.type === 'tool-result' && part.output.type === 'content') {
+        let toolChanged = false
+        const nextValue = part.output.value.map((item, subIndex) => {
+          const rep = replacements.get(`${messageIndex}:${partIndex}:${subIndex}`)
+          if (!rep) return item
+          toolChanged = true
+          if (rep.kind === 'text') return { type: 'text' as const, text: rep.text }
+          if (item.type === 'image-data') return { ...item, data: rep.data, mediaType: rep.mediaType }
+          if (item.type === 'file-data') return { ...item, data: rep.data, mediaType: rep.mediaType }
+          return item
+        })
+        if (!toolChanged) return part
+        messageChanged = true
+        return { ...part, output: { ...part.output, value: nextValue } }
+      }
+      return part
+    })
+    return messageChanged ? ({ ...message, content: nextContent } as ModelMessage) : message
+  })
 }

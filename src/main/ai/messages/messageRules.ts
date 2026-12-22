@@ -439,7 +439,7 @@ function isSupportedRefModality(ref: PersistedMediaRefBlock, caps: MediaCapabili
 async function hydratePersistedToolMediaForModel<T extends UIMessage>(
   messages: T[],
   toolResultCaps: MediaCapabilities,
-  mediaBudget?: { bodyLimit: number; budget: OutboundMediaBudget }
+  mediaBudget?: { bodyLimit: number; hardBodyLimit?: number; budget: OutboundMediaBudget }
 ): Promise<{ messages: T[]; transformedToolCallIds: Set<string> }> {
   const transformedToolCallIds = new Set<string>()
   const hasAnyRef = messages.some((message) =>
@@ -619,7 +619,7 @@ export async function toModelMessages(
   options: {
     preserveEmptyAnthropicThinking?: boolean
     preserveSignedGeminiWhitespace?: boolean
-    mediaBudget?: { bodyLimit: number; budget: OutboundMediaBudget }
+    mediaBudget?: { bodyLimit: number; hardBodyLimit?: number; budget: OutboundMediaBudget }
   } = {}
 ): Promise<ModelMessage[]> {
   const rendered = attributeUserDenialReasons(sanitizeDynamicToolNames(renderPersistedToolOutputs(messages), tools))

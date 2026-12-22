@@ -1,3 +1,4 @@
+import type { ModelMessage } from 'ai'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -8,7 +9,9 @@ import {
   compactOutboundMedia,
   currentTurnMaxImageBytesFor,
   DEFAULT_UPSTREAM_BODY_LIMIT,
+  fitModelMessagesToHardBodyLimit,
   formatUnavailableMediaPlaceholder,
+  hardOutboundPayloadCapFor,
   HISTORICAL_IMAGE_COMPACT_THRESHOLD,
   inlineMediaWireBytes,
   outboundMediaBudgetFor,
@@ -494,5 +497,115 @@ describe('pruneOutboundMedia', () => {
     expect(formatUnavailableMediaPlaceholder({ modality: 'video', mimeType: 'video/mp4' })).toBe(
       '[video attachment unavailable: the stored video file could not be read; "media" (video/mp4).]'
     )
+  })
+})
+
+describe('fitModelMessagesToHardBodyLimit', () => {
+  it('preserves geometry for automation OBSERVATION screenshots and rejects excess oldest shots', async () => {
+    const paddedShot = (seed: string) =>
+      seed.repeat(Math.ceil((2.6 * MiB) / seed.length)).slice(0, Math.floor(2.6 * MiB))
+    const shotA = paddedShot('A')
+    const shotB = paddedShot('B')
+    const messages: ModelMessage[] = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'automation_repl',
+            output: {
+              type: 'content',
+              value: [
+                { type: 'text', text: 'OBSERVATION 1000x1000' },
+                { type: 'image-data', data: shotA, mediaType: 'image/png' },
+                { type: 'image-data', data: shotB, mediaType: 'image/png' }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+
+    const result = await fitModelMessagesToHardBodyLimit(messages, RADEON_CLOUD_BODY_LIMIT)
+    const toolPart = (
+      result[0].content as Array<{ output: { value: Array<{ type: string; data?: string; text?: string }> } }>
+    )[0]
+    const items = toolPart.output.value
+    expect(items[1]).toMatchObject({ type: 'text', text: expect.stringContaining('exceeds provider payload limit') })
+    expect(items[2]).toEqual({ type: 'image-data', data: shotB, mediaType: 'image/png' })
+  })
+
+  it('fits resizable tool-result image-data under the declared Radeon hard cap', async () => {
+    const oversizedUrl = await densePngDataUrl(1400, 1400, 7)
+    const oversizedBase64 = oversizedUrl.slice(oversizedUrl.indexOf(',') + 1)
+    expect(oversizedBase64.length).toBeGreaterThan(hardOutboundPayloadCapFor(RADEON_CLOUD_BODY_LIMIT))
+
+    const messages: ModelMessage[] = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-2',
+            toolName: 'read_image',
+            output: {
+              type: 'content',
+              value: [{ type: 'image-data', data: oversizedBase64, mediaType: 'image/png' }]
+            }
+          }
+        ]
+      }
+    ]
+
+    const result = await fitModelMessagesToHardBodyLimit(messages, RADEON_CLOUD_BODY_LIMIT)
+    const toolPart = (
+      result[0].content as Array<{ output: { value: Array<{ type: string; data?: string; text?: string }> } }>
+    )[0]
+    const item = toolPart.output.value[0]
+    expect(item.type).toBe('image-data')
+    expect(item.data!.length).toBeLessThan(oversizedBase64.length)
+    expect(item.data!.length).toBeLessThanOrEqual(hardOutboundPayloadCapFor(RADEON_CLOUD_BODY_LIMIT))
+  })
+
+  it('omits historical tool-step images before touching the latest step image', async () => {
+    const historicalData = 'H'.repeat(Math.floor(3 * MiB))
+    const currentData = 'C'.repeat(Math.floor(2 * MiB))
+    const messages: ModelMessage[] = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-old',
+            toolName: 'screenshot',
+            output: {
+              type: 'content',
+              value: [{ type: 'image-data', data: historicalData, mediaType: 'image/png' }]
+            }
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-new',
+            toolName: 'screenshot',
+            output: {
+              type: 'content',
+              value: [{ type: 'image-data', data: currentData, mediaType: 'image/png' }]
+            }
+          }
+        ]
+      }
+    ]
+
+    const result = await fitModelMessagesToHardBodyLimit(messages, RADEON_CLOUD_BODY_LIMIT)
+    const oldPart = (result[0].content as Array<{ output: { value: Array<{ type: string; text?: string }> } }>)[0]
+    const newPart = (result[1].content as Array<{ output: { value: Array<{ type: string; data?: string }> } }>)[0]
+    expect(oldPart.output.value[0]).toMatchObject({ type: 'text', text: expect.stringContaining('omitted') })
+    expect(newPart.output.value[0]).toEqual({ type: 'image-data', data: currentData, mediaType: 'image/png' })
   })
 })

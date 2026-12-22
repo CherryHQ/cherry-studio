@@ -131,5 +131,5 @@ export interface AgentLoopParams<T extends AppProviderKey = AppProviderKey> {
   /** Media a tool result may carry to this wire+model; defaults to `mediaCapabilities`. */
   toolResultMediaCapabilities?: MediaCapabilities
   /** Optional outbound body limit + media budget applied when hydrating persisted tool media. */
-  mediaBudget?: { bodyLimit: number; budget: OutboundMediaBudget }
+  mediaBudget?: { bodyLimit: number; hardBodyLimit?: number; budget: OutboundMediaBudget }
 }
