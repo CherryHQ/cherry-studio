@@ -485,7 +485,7 @@
   "agent.session.show.model": "Model",
   "agent.session.show.project": "Proiect",
   "agent.session.show.time": "Ora",
-  "agent.session.show.title": "Afișare",
+  "agent.session.show.title": "Afișarea sesiunilor",
   "agent.session.unpin.title": "Anulați fixarea sarcinii",
   "agent.session.update.error.failed": "Nu s-a putut actualiza sesiunea",
   "agent.session.workdir.delete.channels_count_one": "{{count}} canal",

@@ -485,7 +485,7 @@
   "agent.session.show.model": "模型",
   "agent.session.show.project": "專案",
   "agent.session.show.time": "時間",
-  "agent.session.show.title": "顯示",
+  "agent.session.show.title": "工作階段顯示",
   "agent.session.unpin.title": "取消固定任務",
   "agent.session.update.error.failed": "無法更新工作階段",
   "agent.session.workdir.delete.channels_count_one": "{{count}} 個頻道",

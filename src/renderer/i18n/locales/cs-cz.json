@@ -485,7 +485,7 @@
   "agent.session.show.model": "Model",
   "agent.session.show.project": "Projekt",
   "agent.session.show.time": "Čas",
-  "agent.session.show.title": "Zobrazit",
+  "agent.session.show.title": "Zobrazení relací",
   "agent.session.unpin.title": "Odepnout úlohu",
   "agent.session.update.error.failed": "Nepodařilo se aktualizovat relaci",
   "agent.session.workdir.delete.channels_count_one": "{{count}} kanál",

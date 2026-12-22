@@ -485,7 +485,7 @@
   "agent.session.show.model": "โมเดล",
   "agent.session.show.project": "โปรเจกต์",
   "agent.session.show.time": "เวลา",
-  "agent.session.show.title": "แสดง",
+  "agent.session.show.title": "การแสดงเซสชัน",
   "agent.session.unpin.title": "เลิกปักหมุดงาน",
   "agent.session.update.error.failed": "ไม่สามารถอัปเดตเซสชันได้",
   "agent.session.workdir.delete.channels_count_one": "{{count}} แชนแนล",

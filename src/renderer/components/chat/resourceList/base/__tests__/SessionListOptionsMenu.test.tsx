@@ -105,6 +105,25 @@ describe('SessionListOptionsMenu', () => {
     })
   })
 
+  it('keeps grouping on the agent rail and session controls in the right panel', async () => {
+    const user = userEvent.setup()
+    testI18n.addResourceBundle('en-US', 'translation', enUS)
+    const rail = render(<SessionListOptionsMenu placement="agent-rail" mode="agent" onChange={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'List options' }))
+    expect(screen.getByRole('menuitem', { name: /^Group by/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /^(Sort by|Filters|Session display)/ })).not.toBeInTheDocument()
+    rail.unmount()
+
+    render(<SessionListOptionsMenu placement="right-panel" mode="time" hasAgentFilter />)
+    await user.click(screen.getByRole('button', { name: 'List options' }))
+    expect(screen.queryByRole('menuitem', { name: /^Group by/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /^Sort by/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /^Filters/ })).toBeInTheDocument()
+    await user.hover(screen.getByRole('menuitem', { name: /^Session display/ }))
+    expect(await screen.findByRole('menuitemcheckbox', { name: 'Time' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitemcheckbox', { name: /Agent avatar/ })).not.toBeInTheDocument()
+  })
+
   it('bounds the Filters submenu and enables scrolling so Reset can be reached on short viewports', async () => {
     const user = userEvent.setup()
     testI18n.addResourceBundle('en-US', 'translation', enUS)
@@ -218,9 +237,9 @@ describe('SessionListOptionsMenu', () => {
       </Activity>
     )
     for (const [language, options, show, labels] of [
-      ['en-US', 'List options', /^Show/, ['Agent avatar', 'Time', 'Project', 'Model', 'Worktree']],
-      ['zh-CN', '列表选项', /^显示/, ['智能体头像', '时间', '项目', '模型', '工作树']],
-      ['en-US', 'List options', /^Show/, ['Agent avatar', 'Time', 'Project', 'Model', 'Worktree']]
+      ['en-US', 'List options', /^Session display/, ['Agent avatar', 'Time', 'Project', 'Model', 'Worktree']],
+      ['zh-CN', '列表选项', /^会话显示/, ['智能体头像', '时间', '项目', '模型', '工作树']],
+      ['en-US', 'List options', /^Session display/, ['Agent avatar', 'Time', 'Project', 'Model', 'Worktree']]
     ] as const) {
       view.rerender(
         <Activity mode="hidden">
@@ -262,7 +281,7 @@ describe('SessionListOptionsMenu', () => {
 
     render(<SessionListOptionsMenu mode="workdir" onChange={vi.fn()} />)
     await user.click(screen.getByRole('button', { name: '列表选项' }))
-    await user.click(screen.getByRole('menuitem', { name: /^显示/ }))
+    await user.click(screen.getByRole('menuitem', { name: /^会话显示/ }))
     await user.keyboard('{ArrowRight}')
 
     expect(await screen.findByRole('menuitemcheckbox', { name: '工作树' })).toBeInTheDocument()

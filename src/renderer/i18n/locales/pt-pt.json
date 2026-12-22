@@ -485,7 +485,7 @@
   "agent.session.show.model": "Modelo",
   "agent.session.show.project": "Projeto",
   "agent.session.show.time": "Hora",
-  "agent.session.show.title": "Mostrar",
+  "agent.session.show.title": "Apresentação das sessões",
   "agent.session.unpin.title": "Desafixar tarefa",
   "agent.session.update.error.failed": "Falha ao atualizar a sessão",
   "agent.session.workdir.delete.channels_count_one": "{{count}} canal",

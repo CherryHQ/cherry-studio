@@ -485,7 +485,7 @@
   "agent.session.show.model": "模型",
   "agent.session.show.project": "项目",
   "agent.session.show.time": "时间",
-  "agent.session.show.title": "显示",
+  "agent.session.show.title": "会话显示",
   "agent.session.unpin.title": "取消固定任务",
   "agent.session.update.error.failed": "更新会话失败",
   "agent.session.workdir.delete.channels_count_one": "{{count}} 个",

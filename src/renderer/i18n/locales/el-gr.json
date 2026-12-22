@@ -485,7 +485,7 @@
   "agent.session.show.model": "Μοντέλο",
   "agent.session.show.project": "Έργο",
   "agent.session.show.time": "Χρόνος",
-  "agent.session.show.title": "Εμφάνιση",
+  "agent.session.show.title": "Εμφάνιση συνεδριών",
   "agent.session.unpin.title": "Κατάργηση σταθεροποίησης εργασίας",
   "agent.session.update.error.failed": "Αποτυχία ενημέρωσης της συνεδρίας",
   "agent.session.workdir.delete.channels_count_one": "{{count}} κανάλι",

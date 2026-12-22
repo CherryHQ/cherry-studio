@@ -485,7 +485,7 @@
   "agent.session.show.model": "モデル",
   "agent.session.show.project": "プロジェクト",
   "agent.session.show.time": "時間",
-  "agent.session.show.title": "表示",
+  "agent.session.show.title": "セッション表示",
   "agent.session.unpin.title": "タスクの固定を解除",
   "agent.session.update.error.failed": "セッションの更新に失敗しました",
   "agent.session.workdir.delete.channels_count_one": "{{count}}チャンネル",

@@ -485,7 +485,7 @@
   "agent.session.show.model": "Model",
   "agent.session.show.project": "Proje",
   "agent.session.show.time": "Zaman",
-  "agent.session.show.title": "Göster",
+  "agent.session.show.title": "Oturum görünümü",
   "agent.session.unpin.title": "Görevin sabitlemesini kaldır",
   "agent.session.update.error.failed": "Oturum güncellenemedi",
   "agent.session.workdir.delete.channels_count_one": "{{count}} kanal",
