@@ -967,11 +967,17 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
               <DeviceDownloadStep onContinue={() => setStep('connect')} />
             ) : (
               <div className="flex flex-col gap-4">
-                <section className="flex flex-col gap-4 px-4">
-                  <SettingTitle ref={pairingHeadingRef} role="heading" aria-level={2}>
+                <section className="flex flex-col gap-4 px-4 [@container(max-height:160px)]:gap-1">
+                  <SettingTitle
+                    ref={pairingHeadingRef}
+                    role="heading"
+                    aria-level={2}
+                    className="[@container(max-height:160px)]:leading-4.5">
                     {t('deviceConnections.pairing.title')}
                   </SettingTitle>
-                  <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
+                  <SettingDivider
+                    className={cn(settingsFlatDividerClassName, 'my-0 [@container(max-height:160px)]:hidden')}
+                  />
                   {!isShowingScan && (
                     <RemoteRelaySettings
                       directSettings={directSettings}
