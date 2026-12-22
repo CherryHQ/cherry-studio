@@ -216,7 +216,6 @@ const sidebarIconKeyMap = {
   notes: 'notes.title',
   api_gateway: 'code.api_gateway.title',
   phone_remote: 'deviceConnections.title',
-  usage: 'settings.usage.title',
   archive: 'settings.data.trash.title'
 } as const
 
