@@ -8,7 +8,7 @@ import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudM
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
-import { getGatewayProviderIds, isCliGatewayModel } from '@renderer/services/codeCliConfig'
+import { getGatewayProviderIds, isCliGatewayModel } from '@renderer/services/cliConfig'
 import { getModelDisplayCapabilityTags, getModelDisplayTags, type ModelDisplayTag } from '@renderer/utils/model'
 import { getProviderDisplayName, getProviderDisplayNameById } from '@renderer/utils/naming'
 import type { LocalAgentConfiguration, LocalAgentModelCatalog } from '@shared/ai/localAgent'
@@ -76,12 +76,12 @@ export function useLocalAgentModelSelection(
   })
   const providerById = new Map(providers.map((provider) => [provider.id, provider]))
   const gatewayProviders = getGatewayProviderIds(providers)
-  const { isModelEntitled } = useCherryCloudModelAvailability(
+  const { isModelGatewayAvailable } = useCherryCloudModelAvailability(
     supportsGateway && [...gatewayProviders].some(isManagedCherryCloudModel)
   )
   const gatewayModels =
     gatewayAtLaunch || (gateway && managedDeepSeekHarness)
-      ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelEntitled(model))
+      ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelGatewayAvailable(model))
       : []
   const gatewayModelId = isDeepSeekHarness
     ? dshSessionAddress

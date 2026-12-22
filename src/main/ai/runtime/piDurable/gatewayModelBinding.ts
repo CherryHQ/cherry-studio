@@ -13,8 +13,9 @@ import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/d
 import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
+import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
-import { resolveEndpointDialect } from '@shared/utils/provider'
+import { isExternalCliProvider, matchesPreset, resolveEndpointDialect } from '@shared/utils/provider'
 
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
 import { resolveReplayRouteId } from '../../provider/sdkConfig'
@@ -30,6 +31,20 @@ import {
 } from './replayHistory'
 
 const OBJECT_TRANSPORT_API_KEY = 'cherry-object-transport'
+
+/**
+ * Size that `read` fits file images to before they enter the transcript. Every later turn replays them, so
+ * pi's 4.5 MiB default fills a 32 MiB gateway body in about seven reads. Tightened to 1 MiB raw (~1.33 MiB
+ * base64; expressed in `pi-durable`'s `base64Length` units) so native transcript storage stays bounded while
+ * preserving 2000px geometry. Only `read` applies it: MCP and computer-use screenshots keep their geometry,
+ * because their click coordinates are in captured pixels.
+ */
+const PI_TOOL_IMAGE_MAX_RAW_BYTES = 1024 * 1024
+export const PI_TOOL_IMAGE_RESIZE = {
+  maxWidth: 2000,
+  maxHeight: 2000,
+  maxBytes: Math.ceil(PI_TOOL_IMAGE_MAX_RAW_BYTES / 3) * 4
+} as const
 
 /** Native Pi protocols target Cherry's internal gateway; Cherry retains provider credentials and billing. */
 export async function createPiGatewayModelBinding(
@@ -49,7 +64,11 @@ export async function createPiGatewayModelBinding(
   onRetry?: typeof onRetry
 }> {
   if (!isPiCompatibleModel(provider, model)) {
-    throw new Error(`Provider "${provider.id}" cannot be routed through the internal gateway for pi agents`)
+    const target =
+      isExternalCliProvider(provider) || provider.id.includes(':')
+        ? `Provider "${provider.id}"`
+        : `Model "${getRawModelId(model)}" on provider "${provider.id}"`
+    throw createLocalError(`${target} cannot be routed through the internal gateway for pi agents`)
   }
   const preferredEndpoint =
     model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
@@ -73,7 +92,7 @@ export async function createPiGatewayModelBinding(
     await Promise.all([loadPiAi(), loadPiSdk(), loadPiApiStreamSimple(api)])
   const compat: Record<string, unknown> = {
     // CherryIN can omit the signature delta on thinking blocks that must be replayed.
-    ...(provider.id === 'cherryin' && api === 'anthropic-messages' ? { allowEmptySignature: true } : {}),
+    ...(matchesPreset(provider, 'cherryin') && api === 'anthropic-messages' ? { allowEmptySignature: true } : {}),
     // Cherry's endpoint capability overrides pi's always-true stream usage inference
     // (pi-ai `supportsUsageInStreaming !== false` sends `stream_options.include_usage`).
     // `stream_options` is chat-completions-only; Responses never carries it.
@@ -107,6 +126,7 @@ export async function createPiGatewayModelBinding(
         contextWindow: resolveAgentContextWindow(model),
         // Durable treats zero as an unknown ceiling when budgeting summaries.
         maxTokens: model.maxOutputTokens ?? 0,
+        inputLimits: { images: { resize: { ...PI_TOOL_IMAGE_RESIZE } } },
         ...(Object.keys(compat).length > 0 ? { compat } : {})
       }
     ],

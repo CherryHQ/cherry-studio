@@ -1,5 +1,5 @@
 import { ImageUp, Link, LoaderCircle, UploadCloud } from 'lucide-react'
-import React, { useState } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -51,6 +51,15 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({ onImageSelect, vis
   const { t } = useTranslation()
   const [urlInput, setUrlInput] = useState('')
   const [loading, setLoading] = useState(false)
+  const activeRead = useRef<Promise<string> | null>(null)
+
+  // The toolbar keeps the uploader mounted between dialogs. Retire pending reads on close or unmount.
+  useLayoutEffect(() => {
+    if (!visible) setLoading(false)
+    return () => {
+      activeRead.current = null
+    }
+  }, [visible])
 
   const validateFile = (file: File) => {
     const isImage = file.type.startsWith('image/')
@@ -73,19 +82,24 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({ onImageSelect, vis
       return
     }
 
+    setLoading(true)
+    const read = convertFileToBase64(file)
+    activeRead.current = read
     try {
-      setLoading(true)
-
-      // Convert to base64 and call callback
-      const base64Url = await convertFileToBase64(file)
+      const base64Url = await read
+      if (activeRead.current !== read) return
       onImageSelect(base64Url)
       toast.success(t('richEditor.imageUploader.uploadSuccess'))
       onClose()
     } catch (error) {
+      if (activeRead.current !== read) return
       logger.error('Image upload failed:', error as Error)
       toast.error(t('richEditor.imageUploader.uploadError'))
     } finally {
-      setLoading(false)
+      if (activeRead.current === read) {
+        activeRead.current = null
+        setLoading(false)
+      }
     }
   }
 

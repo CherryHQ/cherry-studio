@@ -1,8 +1,16 @@
 {
   "name": "@cherrystudio/agent-runtime-dimcode-acp",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "DimAgent ACP integration for Cherry Studio.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/agent-runtime-dimcode-acp"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -10,6 +18,9 @@
       "types": "./dist/cli.d.mts",
       "default": "./dist/cli.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown src/cli.ts --format esm --dts --clean",

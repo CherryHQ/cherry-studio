@@ -12,7 +12,6 @@ import {
   DialogHeader,
   DialogTitle
 } from '@cherrystudio/ui'
-import { cn } from '@cherrystudio/ui/lib/utils'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
@@ -86,28 +85,23 @@ const PopupContainer: React.FC<Props> = ({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
+        size="compact"
         showCloseButton={false}
         closeOnOverlayClick={!loading}
-        className={cn('confirm-popup gap-5 sm:max-w-lg')}
+        className="confirm-popup"
         onInteractOutside={(event) => {
           if (loading) {
             event.preventDefault()
           }
         }}>
-        <DialogHeader className="gap-3">
+        <DialogHeader>
           <div className="flex items-start gap-3">
             {leadingIcon}
-            <div className="min-w-0 flex-1">
-              {title ? <DialogTitle className="text-base leading-6">{title}</DialogTitle> : null}
+            <div className="min-w-0 flex-1 space-y-1.5">
+              {title ? <DialogTitle>{title}</DialogTitle> : null}
               {content ? (
                 <DialogDescription asChild>
-                  <div
-                    className={cn(
-                      'mt-2 max-w-full min-w-0 text-sm leading-5 wrap-anywhere text-muted-foreground',
-                      title ? '' : 'mt-0'
-                    )}>
-                    {content}
-                  </div>
+                  <div>{content}</div>
                 </DialogDescription>
               ) : null}
             </div>
@@ -118,7 +112,7 @@ const PopupContainer: React.FC<Props> = ({
           <Button variant="outline" onClick={handleCancel} disabled={loading}>
             {cancelText ?? t('common.cancel')}
           </Button>
-          <Button variant={danger ? 'destructive' : 'default'} onClick={handleConfirm} loading={loading}>
+          <Button variant={danger ? 'destructive' : 'emphasis'} onClick={handleConfirm} loading={loading}>
             {okLabel}
           </Button>
         </DialogFooter>

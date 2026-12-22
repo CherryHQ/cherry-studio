@@ -16,6 +16,7 @@ import { IpcChannel } from '@shared/IpcChannel'
 import type { BackupResult, LocalBackupConfig, S3Config, WebDavConfig } from '@shared/types/backup'
 import type { DirectoryEntry, DirectoryListOptions } from '@shared/types/file'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
+import type { MarkdownNoteFallbackEncodingMap } from '@shared/utils/markdownNotes'
 
 import { ipcApi } from './ipc'
 
@@ -82,8 +83,11 @@ const api = {
     // `getDirectoryStructure` were removed alongside the Notes migration
     // to `DirectoryTreeBuilder` (see docs/dev/references/file/directory-tree.md).
     // mutations via `window.api.tree.onMutation` instead.
-    batchUploadMarkdown: (filePaths: string[], targetPath: string) =>
-      ipcRenderer.invoke(IpcChannel.File_BatchUploadMarkdown, filePaths, targetPath)
+    batchUploadMarkdown: (
+      filePaths: string[],
+      targetPath: string,
+      fallbackEncodings?: MarkdownNoteFallbackEncodingMap
+    ) => ipcRenderer.invoke(IpcChannel.File_BatchUploadMarkdown, filePaths, targetPath, fallbackEncodings)
   },
   shell: {
     openExternal: async (url: string, options?: Electron.OpenExternalOptions): Promise<void> => {

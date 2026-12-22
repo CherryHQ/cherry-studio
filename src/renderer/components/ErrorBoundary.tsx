@@ -3,7 +3,7 @@ import type { ComponentType, ErrorInfo, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { FallbackProps } from '@cherrystudio/ui'
-import { Button, ErrorBoundary } from '@cherrystudio/ui'
+import { Button, ErrorBoundary, ScrollArea } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { useErrorDetailOpener } from '@renderer/hooks/useErrorDetailOpener'
@@ -22,7 +22,7 @@ const DefaultFallback: ComponentType<FallbackProps> = (props: FallbackProps): Re
     await ipcApi.request('window.main.reload')
   }
   return (
-    <div className="flex min-w-0 w-full justify-center overflow-auto p-3">
+    <ScrollArea className="w-full min-w-0" contentProps={{ className: 'flex justify-center p-3' }}>
       <ErrorNotice
         className="max-w-xl"
         title={t('error.boundary.default.title')}
@@ -49,7 +49,7 @@ const DefaultFallback: ComponentType<FallbackProps> = (props: FallbackProps): Re
         }
         onOpenDetail={openDetail}
       />
-    </div>
+    </ScrollArea>
   )
 }
 

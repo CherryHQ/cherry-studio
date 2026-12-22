@@ -45,30 +45,38 @@ export function registerCliTools(server: McpServer): void {
   server.registerTool(
     CLI_LIST_TOOL_NAME,
     {
+      title: 'List CLI tools',
       description: 'List bundled, managed and system-installed Code CLIs with their runnable availability.',
       inputSchema: z.strictObject({})
     },
-    async (_args, ctx) =>
-      modelOutputToMcpResult({
+    async (_args, ctx) => {
+      return modelOutputToMcpResult({
         type: 'json',
         value: { tools: await listCliInventory(ctx.mcpReq.signal) }
       })
+    }
   )
 
   server.registerTool(
     CLI_SEARCH_TOOL_NAME,
     {
+      title: 'Search CLI tools',
       description:
         'Search the mise registry for a CLI. Returns name and tool fields for cli_install; never guess the executable.',
       inputSchema: cliSearchInputSchema
     },
-    async ({ query }) =>
-      modelOutputToMcpResult({ type: 'json', value: await application.get('BinaryManager').searchRegistry(query) })
+    async ({ query }) => {
+      return modelOutputToMcpResult({
+        type: 'json',
+        value: await application.get('BinaryManager').searchRegistry(query)
+      })
+    }
   )
 
   server.registerTool(
     CLI_INSTALL_TOOL_NAME,
     {
+      title: 'Install CLI tool',
       description:
         "Install a CLI using its supported installation method. Code CLI presets install globally; other tools use Cherry's mise environment. Requires user approval.",
       inputSchema: cliInstallInputSchema

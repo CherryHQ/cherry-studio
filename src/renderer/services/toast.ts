@@ -12,7 +12,7 @@ import {
 } from '@renderer/utils/errorToast'
 import type { Provider } from '@shared/data/types/provider'
 
-import { openSettingsTab } from './mainWindowNavigation'
+import { openRoute, openSettingsTab } from './mainWindowNavigation'
 import { openExternalWebsite } from './website'
 
 /**
@@ -56,16 +56,23 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const provider = context.provider
   const cloudPresentation = getCherryCloudErrorPresentation(serialized, provider?.id, category)
   const planQuota = cloudPresentation.quota
-  const presentation: ErrorToastPresentation = planQuota ? { type: 'warning' } : errorToastPresentations[category]
+  const outputLimit = serialized.i18nKey === 'output_token_limit_reached'
+  const presentation: ErrorToastPresentation =
+    planQuota || outputLimit ? { type: 'warning' } : errorToastPresentations[category]
+  const opensAccountSettings = classification.navTarget === '/settings/profile'
+  const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
   const configure = provider
-    ? () => openSettingsTab(`/settings/provider?id=${encodeURIComponent(provider.id)}`)
+    ? () =>
+        openSettingsTab(
+          opensAccountSettings ? '/settings/profile' : `/settings/provider?id=${encodeURIComponent(provider.id)}`
+        )
     : undefined
   const billing = provider?.websites?.billing
   const actions = {
     configure,
     billing: billing ? () => openExternalWebsite(billing) : configure,
     mcp: context.mcpServer
-      ? () => openSettingsTab(`/settings/mcp/settings/${encodeURIComponent(context.mcpServer!.id)}`)
+      ? () => openRoute(`/app/marketplace/mcp/${encodeURIComponent(context.mcpServer!.id)}`)
       : undefined,
     ...context.actions
   }
@@ -74,14 +81,15 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     context.category && context.category !== classification.category
       ? `error.diagnosis.${context.category}`
       : classification.i18nKey
-  const actionLabelKey = `toast.error.${actionKind}`
   const run = actionKind ? actions[actionKind] : undefined
   // Raw error text never titles a toast; it stays reachable through the detail (cause).
-  const title = planQuota
-    ? i18n.t('models.detail.quota_insufficient_for_request')
-    : category === 'unknown'
-      ? (context.title ?? i18n.t('toast.error.unexpected'))
-      : i18n.t(diagnosisKey)
+  const title = outputLimit
+    ? i18n.t('error.output_token_limit_reached')
+    : planQuota
+      ? i18n.t('models.detail.quota_insufficient_for_request')
+      : category === 'unknown'
+        ? (context.title ?? i18n.t('toast.error.unexpected'))
+        : i18n.t(diagnosisKey)
   let running = false
   const config = {
     key: context.key,
@@ -95,7 +103,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
           category === 'rate_limit' && context.retryAfterSeconds !== undefined
             ? i18n.t('toast.error.retry_after', { seconds: context.retryAfterSeconds })
             : undefined,
-          category === 'unknown' && !context.title ? i18n.t('toast.error.interrupted') : undefined
+          category === 'unknown' && !context.title && !outputLimit ? i18n.t('toast.error.interrupted') : undefined
         ]
           .filter(Boolean)
           .join(' · ') || undefined,
@@ -110,10 +118,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     action:
       run && actionKind
         ? {
-            label:
-              actionKind === 'billing' && !billing && !context.actions?.billing
-                ? i18n.t('toast.error.configure')
-                : i18n.t(actionLabelKey),
+            label: i18n.t(run === configure ? configureLabelKey : `toast.error.${actionKind}`),
             onClick: async () => {
               if (running || context.isCurrent?.() === false) return
               running = true

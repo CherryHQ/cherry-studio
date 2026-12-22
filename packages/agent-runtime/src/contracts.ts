@@ -123,6 +123,7 @@ export interface ThreadContextUsage {
   readonly contextWindow?: number
   readonly used?: ContextTokenCount
   readonly basis: 'current-context' | 'last-request'
+  readonly outputReservation?: ContextTokenCount
   readonly reserved?: ContextTokenCount
   readonly free?: ContextTokenCount
   readonly breakdown?: { readonly coverage: 'partial' | 'complete'; readonly categories: readonly ContextCategory[] }

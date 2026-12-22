@@ -1,29 +1,31 @@
-import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import * as z from 'zod'
 
-import type { BaseTool, McpTool } from '@renderer/types/tool'
+import { getAutomationReplToolKind } from '@shared/ai/tools/cherryToolIdentity'
 
-export function getAutomationReplKind(tool: BaseTool | McpTool): 'execute' | 'reset' | undefined {
-  if (tool.name === 'automation_repl' || tool.name === 'mcp__automation__js') return 'execute'
-  if (tool.name === 'automation_repl_reset' || tool.name === 'mcp__automation__reset') return 'reset'
-  if (tool.type === 'mcp' && 'serverId' in tool && tool.serverId === 'automation') {
-    if (tool.name === 'js') return 'execute'
-    if (tool.name === 'reset') return 'reset'
-  }
-  return undefined
+import { parseCallToolResult } from '../model/normalizeToolOutput'
+import type { ToolCallIdentity } from '../model/toolCallView'
+
+export function getAutomationReplKind(
+  identity: Pick<ToolCallIdentity, 'wireName' | 'displayName' | 'toolType' | 'mcp'>
+): 'execute' | 'reset' | undefined {
+  return getAutomationReplToolKind(
+    identity.wireName,
+    identity.toolType === 'mcp' ? identity.mcp?.serverId : undefined,
+    identity.mcp?.toolName ?? identity.displayName
+  )
 }
 
 export function parseAutomationReplOutput(response: unknown): { text: string; isError: boolean } {
-  const parsed = CallToolResultSchema.safeParse(Array.isArray(response) ? { content: response } : response)
-  if (!parsed.success) return { text: typeof response === 'string' ? response : '', isError: false }
-  const [only] = parsed.data.content
+  const parsed = parseCallToolResult(response, { allowUnwrappedArray: true })
+  if (!parsed) return { text: typeof response === 'string' ? response : '', isError: false }
+  const [only] = parsed.content
   // Failed results arrive as one text block holding the serialized tool result.
-  if (parsed.data.isError && parsed.data.content.length === 1 && only.type === 'text') {
+  if (parsed.isError && parsed.content.length === 1 && only.type === 'text') {
     const inner = parseAutomationReplOutput(parseJson(only.text))
     if (inner.text) return { text: inner.text, isError: true }
   }
   return {
-    text: parsed.data.content
+    text: parsed.content
       .flatMap((part) =>
         part.type === 'text' &&
         !(part.annotations?.audience?.includes('assistant') && !part.annotations.audience.includes('user'))
@@ -31,7 +33,7 @@ export function parseAutomationReplOutput(response: unknown): { text: string; is
           : []
       )
       .join('\n'),
-    isError: parsed.data.isError === true
+    isError: parsed.isError === true
   }
 }
 
@@ -80,15 +82,15 @@ export function getAutomationCell(response: unknown): string | undefined {
     const context = cellContextSchema.safeParse(parseJson(footer.slice('REPL_CONTEXT '.length)))
     return context.success ? context.data.cell : undefined
   }
-  const parsed = CallToolResultSchema.safeParse(Array.isArray(response) ? { content: response } : response)
-  if (!parsed.success) return undefined
-  const structured = z.object({ replContext: cellContextSchema }).safeParse(parsed.data.structuredContent)
+  const parsed = parseCallToolResult(response, { allowUnwrappedArray: true })
+  if (!parsed) return undefined
+  const structured = z.object({ replContext: cellContextSchema }).safeParse(parsed.structuredContent)
   if (structured.success) return structured.data.replContext.cell
-  const [only] = parsed.data.content
-  if (parsed.data.isError && parsed.data.content.length === 1 && only.type === 'text') {
+  const [only] = parsed.content
+  if (parsed.isError && parsed.content.length === 1 && only.type === 'text') {
     const cell = getAutomationCell(parseJson(only.text))
     if (cell) return cell
   }
-  const last = parsed.data.content.at(-1)
+  const last = parsed.content.at(-1)
   return last?.type === 'text' ? getAutomationCell(last.text) : undefined
 }
