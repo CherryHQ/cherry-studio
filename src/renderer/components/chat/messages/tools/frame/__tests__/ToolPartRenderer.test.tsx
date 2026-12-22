@@ -305,7 +305,8 @@ describe('ToolPartRenderer', () => {
     expect(document.body).not.toHaveTextContent('private draft')
   })
 
-  it('keeps the full denied command available even when its preview is truncated', () => {
+  it('keeps the full denied command available even when its preview is truncated', async () => {
+    const user = userEvent.setup()
     const command =
       "printf '%s' 'test' > '/workspace/" + 'long-directory/'.repeat(10) + "sentinel'; npm install -g --help"
     const view = buildView({
@@ -321,7 +322,11 @@ describe('ToolPartRenderer', () => {
     })
 
     render(<ToolPartRenderer view={view} />)
-    expect(screen.getByTestId('tool-command-preview')).toHaveAttribute('title', command)
+    const preview = screen.getByTestId('tool-command-preview')
+    expect(preview).toHaveAttribute('title', command)
+    await user.click(preview)
+    expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
+    expect(screen.getByText(command)).toBeVisible()
     expect(screen.getByTestId('tool-status-badge-denied')).toHaveTextContent('Denied')
   })
 
@@ -725,6 +730,25 @@ describe('deferred tool disclosure via ToolPartRenderer', () => {
   afterEach(() => {
     releaseTopic()
     mockState.topicId = undefined
+  })
+
+  it('keeps the shell input visible alongside a deferred result', async () => {
+    const user = userEvent.setup()
+    const command = 'ls -la src'
+    const view = buildView({
+      type: 'dynamic-tool',
+      toolName: 'bash',
+      toolCallId: ref.toolCallId,
+      state: 'output-available',
+      input: { command },
+      output: { $deferredToolResult: ref },
+      callProviderMetadata: { cherry: { transport: 'pi-agent', canonicalTool: { kind: 'shell', command } } }
+    })
+    render(<ToolPartRenderer view={view} />)
+    await user.click(await screen.findByTestId('tool-command-preview'))
+    const details = within(screen.getByTestId('collapse-content-Bash'))
+    expect(details.getByText(command)).toBeVisible()
+    expect(await details.findByText('Bounded result page')).toBeVisible()
   })
 
   it('reads no collapsed result, loads a bounded range on expansion and releases details on close', async () => {

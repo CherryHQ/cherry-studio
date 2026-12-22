@@ -292,7 +292,16 @@ export function AgentToolCallCard({
     hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, Boolean(renderBody))
       ? (propErrorText ?? extractToolErrorText(output))
       : undefined
-  const canShowInlineDetails = showInlineDetails && Boolean(renderBody || (hasError && errorText?.trim()))
+  const { bodyInput } = presentation
+  const renderDetails = bodyInput
+    ? () => (
+        <div className="flex flex-col gap-2">
+          {bodyInput}
+          {renderBody?.()}
+        </div>
+      )
+    : renderBody
+  const canShowInlineDetails = showInlineDetails && Boolean(renderDetails || (hasError && errorText?.trim()))
   const trailing =
     presentation.key === AgentToolsType.Write && phase === 'done' && !canonicalTool?.turnEnded && !changes.length ? (
       <span className="text-xs text-muted-foreground">{t('agent.diff.baseline_missing')}</span>
@@ -375,7 +384,7 @@ export function AgentToolCallCard({
           </div>
         </div>
       }
-      renderBody={canShowInlineDetails ? renderBody : undefined}
+      renderBody={canShowInlineDetails ? renderDetails : undefined}
     />
   )
 }
