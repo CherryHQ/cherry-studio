@@ -1985,10 +1985,15 @@ export class OpenClawService extends BaseService {
     config.gateway = config.gateway || {}
     config.gateway.mode = 'local'
     config.gateway.port = this.gatewayPort
-    // Auto-generate auth token if not already set. Publish it in memory only after
-    // the candidate is valid and the formal config write succeeds.
-    const token = this.gatewayAuthToken || this.generateAuthToken()
-    config.gateway.auth = { token }
+    const existingAuth =
+      config.gateway.auth && typeof config.gateway.auth === 'object' && !Array.isArray(config.gateway.auth)
+        ? config.gateway.auth
+        : undefined
+    const existingToken = typeof existingAuth?.token === 'string' && existingAuth.token.trim() ? existingAuth.token : ''
+    // Preserve an existing formal token or cached token before generating a new one.
+    // Publish it in memory only after the candidate is valid and the formal config write succeeds.
+    const token = existingToken || this.gatewayAuthToken || this.generateAuthToken()
+    config.gateway.auth = { ...existingAuth, token }
 
     // Silence OpenClaw's update banner. Its "Update now" button swaps the binary
     // BinaryManager installed and version-tracks; the hint has no env kill switch

@@ -3569,6 +3569,53 @@ describe('OpenClawService gateway status state machine', () => {
       expect((service as any).gatewayAuthToken).toBe(candidateToken)
     })
 
+    it('preserves an existing formal gateway auth token and sibling auth fields when in-memory token is empty', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({ gateway: { auth: { mode: 'token', token: 'persisted-gateway-token' } } }),
+        'utf-8'
+      )
+      ;(service as any).gatewayAuthToken = ''
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual({ mode: 'token', token: 'persisted-gateway-token' })
+      expect((service as any).gatewayAuthToken).toBe('persisted-gateway-token')
+    })
+
+    it('preserves the updated formal gateway auth token after writeConfigFiles clears the cached token', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      await service.syncProviderConfig(legacyProvider, legacyModel)
+
+      await service.writeConfigFiles(async () => {
+        fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { token: 'user-edited-token' } } }), 'utf-8')
+      })
+      expect((service as any).gatewayAuthToken).toBe('')
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth.token).toBe('user-edited-token')
+      expect((service as any).gatewayAuthToken).toBe('user-edited-token')
+    })
+
+    it('generates a fresh auth token when the formal config token is whitespace-only', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { token: '   ' } } }), 'utf-8')
+      ;(service as any).gatewayAuthToken = ''
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth.token.trim().length).toBeGreaterThan(10)
+      expect((service as any).gatewayAuthToken).toBe(written.gateway.auth.token)
+    })
+
     it('redacts and limits external validation issues returned in the operation result', async () => {
       const firstSecret = 'sk-first-sensitive'
       const secondSecret = 'bearer-second-sensitive'
