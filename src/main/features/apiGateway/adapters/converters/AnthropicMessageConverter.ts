@@ -242,7 +242,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
    * UIMessages. Mapping them by position to `assistant` (every other non-user role)
    * would attribute the Agent SDK's harness context to the model, and hoisting them
    * would rewrite the prompt prefix on every turn one arrives, costing the prefix
-   * cache. `hoistSystemMessages` folds them only for targets that reject them.
+   * cache. `positionInlineSystemMessages` handles them for targets that reject inline system messages.
    */
   toUIMessages(params: MessageCreateParams): CherryUIMessage[] {
     this.prepareToolNames(params.tools)
