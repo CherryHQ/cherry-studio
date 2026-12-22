@@ -1,6 +1,6 @@
 import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
@@ -71,21 +71,43 @@ const KnowledgeDirectoryCopyStatus = ({ itemId }: { itemId: string }) => {
 }
 
 const TruncatedStatusLabel = ({ children }: { children: ReactNode }) => {
-  const labelRef = useRef<HTMLSpanElement>(null)
-  const [open, setOpen] = useState(false)
+  const [label, setLabel] = useState<HTMLSpanElement | null>(null)
+  const [overflowing, setOverflowing] = useState(false)
+
+  const updateOverflow = useCallback(() => {
+    if (!label) return
+    setOverflowing(label.scrollWidth > label.clientWidth)
+  }, [label])
+
+  useLayoutEffect(() => {
+    updateOverflow()
+  }, [updateOverflow, children])
+
+  useLayoutEffect(() => {
+    if (!label) return undefined
+    const cleanups: Array<() => void> = []
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const resizeObserver = new ResizeObserver(updateOverflow)
+      resizeObserver.observe(label)
+      cleanups.push(() => resizeObserver.disconnect())
+    }
+
+    // Progress subscriptions can update the text without rerendering this label.
+    if (typeof MutationObserver !== 'undefined') {
+      const mutationObserver = new MutationObserver(updateOverflow)
+      mutationObserver.observe(label, { childList: true, characterData: true, subtree: true })
+      cleanups.push(() => mutationObserver.disconnect())
+    }
+
+    return () => {
+      for (const cleanup of cleanups) cleanup()
+    }
+  }, [label, updateOverflow])
 
   return (
-    <Tooltip
-      content={children}
-      placement="top"
-      delay={300}
-      isOpen={open}
-      onOpenChange={(nextOpen) => {
-        const label = labelRef.current
-        setOpen(nextOpen && !!label && label.scrollWidth > label.clientWidth)
-      }}
-      asChild>
-      <span ref={labelRef} className="@max-2xl:truncate">
+    <Tooltip content={children} placement="top" delay={300} isDisabled={!overflowing} asChild>
+      <span ref={setLabel} className="@max-2xl:truncate">
         {children}
       </span>
     </Tooltip>
