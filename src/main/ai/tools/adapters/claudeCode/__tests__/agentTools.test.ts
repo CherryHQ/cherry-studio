@@ -239,6 +239,21 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
       expect(snapshot.isDisabled('mcp__docs__search')).toBe(true)
       expect(snapshot.isDisabled('mcp__docs-706f9c9b__search')).toBe(false)
     })
+
+    // Catches a mid-turn refresh renaming the surviving namesake from its hash-suffixed
+    // registration to the bare name, invalidating the identity already running.
+    it('keeps the surviving namesake bound when the first mount is removed', async () => {
+      const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-a', 'mcp-b']))
+      expect(snapshot.mcpIdentity('mcp__docs-706f9c9b__search')?.serverId).toBe('mcp-b')
+
+      await snapshot.update(makeAgent([], ['mcp-b']))
+
+      expect(snapshot.mcpIdentity('mcp__docs-706f9c9b__search')?.serverId).toBe('mcp-b')
+      expect(snapshot.isDisabled('mcp__docs-706f9c9b__search')).toBe(false)
+
+      await snapshot.update(makeAgent(['mcp__docs__search'], ['mcp-b']))
+      expect(snapshot.isDisabled('mcp__docs-706f9c9b__search')).toBe(true)
+    })
   })
 
   it('resolves the runtime name Claude Code derives from the SDK server key', async () => {
