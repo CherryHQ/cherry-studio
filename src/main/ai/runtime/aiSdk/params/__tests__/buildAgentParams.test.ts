@@ -9,6 +9,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -197,7 +198,7 @@ describe('buildAgentParams provider resolution', () => {
   })
 
   it('sends only selected MCP guidance to the provider and suppresses it for tool-disabled requests', async () => {
-    const server = { id: 'docs', name: 'Documents', isActive: true, disabledTools: [], disabledAutoApproveTools: [] }
+    const server = { id: 'docs', name: 'Documents', isActive: true, toolSettings: {} }
     const toolId = 'mcp__docs__read'
     listMcpServers.mockReturnValue({ items: [server] })
     listMcpTools.mockReturnValue([
@@ -1923,14 +1924,22 @@ describe('buildAgentParams standard model parameters', () => {
 
   describe('DashScope serialized temperatures', () => {
     it.each([
-      { apiModelId: 'qwen-long', source: 'assistant', temperature: 2, expected: 1.9 },
-      { apiModelId: 'qwen-long', source: 'assistant', temperature: 1.5, expected: 1.5 },
-      { apiModelId: 'qwen-long', source: 'gateway', temperature: 2, expected: 1.9 },
-      { apiModelId: 'qwen-long', source: 'gateway namespace', temperature: 2, expected: 1.9 },
-      { apiModelId: 'deepseek-v3', source: 'assistant', temperature: 2, expected: 2 }
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'assistant', temperature: 2, expected: 1.9 },
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'assistant', temperature: 1.5, expected: 1.5 },
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'gateway', temperature: 2, expected: 1.9 },
+      { apiModelId: 'qwen-long', providerId: 'dashscope', source: 'gateway namespace', temperature: 2, expected: 1.9 },
+      { apiModelId: 'deepseek-v3', providerId: 'dashscope', source: 'assistant', temperature: 2, expected: 2 },
+      {
+        apiModelId: 'qwen-long',
+        providerId: 'copied-dashscope-uuid',
+        presetProviderId: 'dashscope',
+        source: 'assistant',
+        temperature: 2,
+        expected: 1.9
+      }
     ])(
-      'sends $expected for $apiModelId with $source temperature $temperature',
-      async ({ apiModelId, source, temperature, expected }) => {
+      'sends $expected for $apiModelId via $providerId with $source temperature $temperature',
+      async ({ apiModelId, providerId, presetProviderId, source, temperature, expected }) => {
         let serializedBody: string | undefined
         const providerSettings = {
           apiKey: 'sk-test',
@@ -1954,11 +1963,12 @@ describe('buildAgentParams standard model parameters', () => {
           },
           signal: undefined,
           provider: makeProvider({
-            id: 'dashscope',
+            id: providerId,
+            ...(presetProviderId && { presetProviderId }),
             defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
             endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai-compatible' } }
           }),
-          model: makeModel({ id: `dashscope::${apiModelId}`, providerId: 'dashscope', apiModelId }),
+          model: makeModel({ id: createUniqueModelId(providerId, apiModelId), providerId, apiModelId }),
           assistant: source.startsWith('gateway')
             ? undefined
             : makeAssistant({ settings: { enableTemperature: true, temperature } })
@@ -1988,10 +1998,18 @@ describe('buildAgentParams standard model parameters', () => {
       { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: -0.5, expected: 0 },
       { providerId: 'zhipu', apiModelId: 'glm-5.1', temperature: 2, expected: 1, storedMax: 2 },
       { providerId: 'zhipu', apiModelId: 'glm-4.7', temperature: 1.5, expected: 1.5, override: true },
-      { providerId: 'openrouter', apiModelId: 'glm-5.1', temperature: 1.5, expected: 1.5, override: true }
+      { providerId: 'openrouter', apiModelId: 'glm-5.1', temperature: 1.5, expected: 1.5, override: true },
+      {
+        providerId: 'copied-zhipu-uuid',
+        presetProviderId: 'zhipu',
+        apiModelId: 'glm-5.1',
+        temperature: 1.5,
+        expected: 1,
+        override: true
+      }
     ])(
       'sends $expected for $providerId:$apiModelId with temperature $temperature',
-      async ({ providerId, apiModelId, temperature, expected, override, storedMax }) => {
+      async ({ providerId, presetProviderId, apiModelId, temperature, expected, override, storedMax }) => {
         const fetch = vi.fn<typeof globalThis.fetch>(async () =>
           Response.json({
             choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
@@ -2004,7 +2022,11 @@ describe('buildAgentParams standard model parameters', () => {
         const { sdkConfig, options } = await buildAgentParams({
           request: { conversation: CONVERSATION, ...(override && { callOverrides: { temperature } }) },
           signal: undefined,
-          provider: makeProvider({ id: providerId, defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }),
+          provider: makeProvider({
+            id: providerId,
+            ...(presetProviderId && { presetProviderId }),
+            defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+          }),
           model: makeModel({
             id: createUniqueModelId(providerId, apiModelId),
             providerId,
@@ -2555,6 +2577,14 @@ describe('buildAgentParams web-tool routing', () => {
       expectedRoute: 'client'
     },
     {
+      name: 'Web Search plugin is disabled but native search is available',
+      disabled: ['builtin.web-search'],
+      modelToolsPreferred: false,
+      defaultSearchKeywordsProvider: 'exa-mcp',
+      defaultFetchUrlsProvider: 'jina',
+      expectedRoute: 'server'
+    },
+    {
       name: 'configured services are preferred but unavailable',
       modelToolsPreferred: false,
       defaultSearchKeywordsProvider: null,
@@ -2563,7 +2593,14 @@ describe('buildAgentParams web-tool routing', () => {
     }
   ])(
     'injects only $expectedRoute implementations when $name',
-    async ({ modelToolsPreferred, defaultSearchKeywordsProvider, defaultFetchUrlsProvider, expectedRoute }) => {
+    async ({
+      modelToolsPreferred,
+      defaultSearchKeywordsProvider,
+      defaultFetchUrlsProvider,
+      expectedRoute,
+      disabled
+    }) => {
+      mockBuiltinPlugins(disabled)
       const preferences = new Map<string, unknown>([
         ['app.developer_mode.enabled', false],
         ['chat.web_search.model_tools_preferred', modelToolsPreferred],
@@ -4407,7 +4444,7 @@ describe('resolveTools citation provenance', () => {
   it('reports citation capability for a selected first-party entry', async () => {
     registry.register(entry)
     const result = await resolveTools({ conversation: CONVERSATION }, undefined, makeModel(), false, [])
-    expect(result.hasCitableTools).toBe(true)
+    expect(result.citableTools).toEqual(['web_search'])
   })
 
   it('does not report citation capability when a Gateway client tool overrides the name', async () => {
@@ -4422,7 +4459,7 @@ describe('resolveTools citation provenance', () => {
     )
 
     expect(result.tools?.web_search).toBe(customTool)
-    expect(result.hasCitableTools).toBe(false)
+    expect(result.citableTools).toEqual([])
   })
 })
 
@@ -4462,7 +4499,7 @@ describe('assistant render_ui selection', () => {
 
   beforeEach(() => {
     registry.register(createGenUiToolEntry())
-    preferenceGetMock.mockImplementation((key) => key === 'chat.gen_ui.enabled')
+    preferenceGetMock.mockImplementation((key) => (key === 'chat.gen_ui.enabled' ? true : undefined))
   })
   afterEach(() => {
     registry.deregister('render_ui')
@@ -4473,7 +4510,7 @@ describe('assistant render_ui selection', () => {
   it('offers render_ui inline in conversations while the switch is on', async () => {
     expect(await offered({ conversation: CONVERSATION })).toEqual({ inline: ['render_ui'], deferred: [] })
 
-    preferenceGetMock.mockReturnValue(false)
+    preferenceGetMock.mockReturnValue(undefined)
     expect((await offered({ conversation: CONVERSATION })).inline).not.toContain('render_ui')
   })
 
@@ -4530,7 +4567,7 @@ describe('assistant render_ui selection', () => {
 describe('assistant automation tool selection', () => {
   beforeEach(() => {
     for (const entry of createAutomationReplToolEntries()) registry.register(entry)
-    preferenceGetMock.mockImplementation((key) => key === 'app.browser.agent_control.enabled')
+    preferenceGetMock.mockImplementation((key) => (key === 'app.browser.agent_control.enabled' ? true : undefined))
   })
   afterEach(() => {
     for (const entry of createAutomationReplToolEntries()) registry.deregister(entry.name)
@@ -4563,7 +4600,7 @@ describe('assistant automation tool selection', () => {
     preferenceGetMock.mockImplementation((key) => {
       if (key === 'app.browser.agent_control.enabled') return browser
       if (key === 'app.computer_use.agent_control.enabled') return computer
-      return false
+      return undefined
     })
   }
   const expectDescription = (description: string | undefined, browser: boolean, computer: boolean) => {

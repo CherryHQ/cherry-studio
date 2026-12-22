@@ -92,11 +92,12 @@ vi.mock('@modelcontextprotocol/server/stdio', () => ({
 }))
 
 vi.mock('@main/ai/mcp/servers/assistant', () => ({
-  createAssistantServer: vi.fn()
+  registerAppHostTools: vi.fn(),
+  registerWorkspaceHostTools: vi.fn()
 }))
 
 vi.mock('@main/ai/mcp/servers/AssistantFileToolsServer', () => ({
-  createAssistantFileToolsServer: vi.fn()
+  registerAssistantFileTools: vi.fn()
 }))
 
 vi.mock('@data/services/AgentChannelService', () => ({
@@ -116,7 +117,6 @@ vi.mock('@main/ai/tools/knowledgeLookup', async (importOriginal) => ({
 
 const {
   AgentSessionWorkspaceError,
-  adjustAllowedToolsForMcp,
   assertClaudeCodeWorkspaceDirectory,
   buildMcpServers,
   prepareClaudeCodeWorkspaceDirectory
@@ -156,70 +156,94 @@ function makeSession(path: string, type: 'user' | 'system' = 'user'): AgentSessi
   } as unknown as AgentSessionEntity
 }
 
-const WITHOUT_HOST_TOOLS: ReadonlySet<string> = new Set(['cherry-tools', 'agent-memory', 'skills', 'mcp-manager'])
-const WITH_HOST_TOOLS: ReadonlySet<string> = new Set([...WITHOUT_HOST_TOOLS, 'assistant', 'assistant-files'])
+const WITHOUT_HOST_TOOLS: ReadonlySet<string> = new Set([
+  'workspace',
+  'knowledge',
+  'schedules',
+  'extensions',
+  'files',
+  'web-search',
+  'image-generation',
+  'gen-ui'
+])
+const WITH_HOST_TOOLS: ReadonlySet<string> = new Set([...WITHOUT_HOST_TOOLS, 'app'])
 
 describe('resolveMountedMcpServers', () => {
   it('withdraws Cherry Assistant host servers once the session is channel-linked', () => {
     const agentRef = { type: 'claude-code', configuration: { builtin_role: 'assistant' } } as never
-    expect(resolveMountedMcpServers(agentRef, { channelLinked: false }).has('assistant')).toBe(true)
-    expect(resolveMountedMcpServers(agentRef, { channelLinked: true }).has('assistant')).toBe(false)
+    expect(resolveMountedMcpServers(agentRef, { channelLinked: false }).has('app')).toBe(true)
+    expect(resolveMountedMcpServers(agentRef, { channelLinked: true }).has('app')).toBe(false)
   })
 })
 
-describe('adjustAllowedToolsForMcp', () => {
-  it('lists auto-approved cherry-tools + agent-memory for every agent, excluding the mutating kb_manage', () => {
-    const allowed = adjustAllowedToolsForMcp(WITHOUT_HOST_TOOLS, [])
+const { builtinMcpContext } = await import('@main/ai/agents/builtin/builtinMcpContext')
+const { automaticMcpNames } = await import('@main/ai/toolApproval/claudeGate')
 
-    // The mutating kb_manage tool must NOT be pre-approved by the SDK allowlist — it requires
-    // per-call approval via canUseTool. A bare wildcard would silently re-include it.
-    expect(allowed).not.toContain('mcp__cherry-tools__kb_manage')
-    expect(allowed).not.toContain('mcp__cherry-tools__*')
-    // read-only skill search is auto-approved; the mutating install_skill stays on per-call approval.
+describe('Claude MCP approval defaults', () => {
+  function allowedFor(disabledTools: string[], host = false) {
+    const context = builtinMcpContext(
+      { ...agent, type: 'claude-code', configuration: host ? { builtin_role: 'assistant' } : {}, disabledTools },
+      ['selected'],
+      {
+        sourceChannel: null,
+        channels: [],
+        allowAnyOwnedChannel: false
+      }
+    )
+    return automaticMcpNames(context.visible, disabledTools)
+  }
+  it('lists only explicitly enabled auto-approvals by default', () => {
+    const allowed = allowedFor([])
 
-    expect(allowed).not.toContain('mcp__skills__install_skill')
-    // install_mcp_server can launch an arbitrary local command — never pre-approved.
-    expect(allowed).not.toContain('mcp__mcp-manager__install_mcp_server')
+    expect(allowed).toContain('mcp__knowledge__kb_list')
+    expect(allowed).not.toContain('mcp__knowledge__kb_manage')
+    expect(allowed).not.toContain('mcp__knowledge__*')
+
+    expect(allowed).not.toContain('mcp__extensions__install_skill')
+    expect(allowed).not.toContain('mcp__extensions__install_mcp_server')
   })
 
-  it('auto-approves only read-only Assistant tools', () => {
-    const allowed = adjustAllowedToolsForMcp(WITH_HOST_TOOLS, [])
+  it('uses the Assistant tool defaults without granting a server wildcard', () => {
+    const allowed = allowedFor([], true)
+    expect(allowed).toContain('mcp__app__product_info')
 
-    expect(allowed).not.toContain('mcp__cherry-tools__kb_manage')
-    expect(allowed).not.toContain('mcp__cherry-tools__*')
-    expect(allowed).not.toContain('mcp__assistant__apply_setting')
-    expect(allowed).not.toContain('mcp__assistant__create_agent')
-    // diagnose reads local logs/source/config — it must go through per-call approval, so neither
-    // the tool itself nor an assistant namespace wildcard may appear in the SDK pre-approval list.
-    expect(allowed).not.toContain('mcp__assistant__diagnose')
-    expect(allowed).not.toContain('mcp__assistant__*')
+    expect(allowed).toContain('mcp__knowledge__kb_list')
+    expect(allowed).not.toContain('mcp__knowledge__kb_manage')
+    expect(allowed).not.toContain('mcp__knowledge__*')
+    expect(allowed).not.toContain('mcp__app__apply_setting')
+    expect(allowed).not.toContain('mcp__workspace__create_agent')
+    expect(allowed).not.toContain('mcp__app__diagnose')
+    expect(allowed).not.toContain('mcp__app__*')
 
-    expect(allowed).not.toContain('mcp__assistant-files__save_attachment')
-    expect(allowed).not.toContain('mcp__assistant-files__*')
+    expect(allowed).not.toContain('mcp__files__save_attachment')
+    expect(allowed).not.toContain('mcp__files__*')
   })
 
   it('removes an exact disabled tool without affecting sibling auto-approvals', () => {
-    const allowed = adjustAllowedToolsForMcp(WITHOUT_HOST_TOOLS, ['mcp__cherry-tools__web_fetch'])
+    const allowed = allowedFor(['mcp__web-search__web_fetch'])
 
-    expect(allowed).not.toContain('mcp__cherry-tools__web_fetch')
-    expect(allowed).toContain('mcp__cherry-tools__web_search')
+    expect(allowed).not.toContain('mcp__web-search__web_fetch')
+    expect(allowed).toContain('mcp__web-search__web_search')
   })
 
-  it.each(['mcp__cherry-tools', 'mcp__cherry-tools__*'])('removes server-wide disabled tools for %s', (rule) => {
-    const allowed = adjustAllowedToolsForMcp(WITHOUT_HOST_TOOLS, [rule])
+  it.each(['mcp__web-search', 'mcp__web-search__*', 'mcp__web_search__*'])(
+    'removes server-wide disabled tools for %s',
+    (rule) => {
+      const allowed = allowedFor([rule])
 
-    expect(allowed.some((toolName) => toolName.startsWith('mcp__cherry-tools__'))).toBe(false)
-    expect(allowed).toContain('mcp__agent-memory__memory')
-  })
+      expect(allowed.some((toolName) => toolName.startsWith('mcp__web-search__'))).toBe(false)
+      expect(allowed).toContain('mcp__workspace__memory')
+    }
+  )
 
   it('removes every MCP auto-approval for the global disabled rule', () => {
-    expect(adjustAllowedToolsForMcp(WITH_HOST_TOOLS, ['mcp__*'])).toEqual([])
+    expect(allowedFor(['mcp__*'], true)).toEqual([])
   })
 
   it('does not let the memory auto-approval override an exact disabled tool', () => {
-    const allowed = adjustAllowedToolsForMcp(WITHOUT_HOST_TOOLS, ['mcp__agent-memory__memory'])
+    const allowed = allowedFor(['mcp__workspace__memory'])
 
-    expect(allowed).not.toContain('mcp__agent-memory__memory')
+    expect(allowed).not.toContain('mcp__workspace__memory')
   })
 })
 
@@ -228,43 +252,86 @@ describe('buildMcpServers', () => {
     mockGetAgent.mockReset()
   })
 
+  it.each(['Only remember explicit requests.', ''])(
+    'uses the saved memory override on the workspace server (%j)',
+    async (memories) => {
+      const result = buildMcpServers(
+        session,
+        { ...agent, configuration: { prompt_overrides: { memories } } },
+        WITHOUT_HOST_TOOLS
+      )
+      const { instance } = result!['workspace'] as McpSdkServerConfigWithInstance
+      const client = await connectMcpTestClient(instance)
+      try {
+        if (memories) expect(client.getInstructions() ?? '').toContain(memories)
+        else expect(client.getInstructions() ?? '').not.toContain('FACT.md')
+      } finally {
+        await client.close()
+      }
+    }
+  )
+
   it('serves memory tools and instructions when mounted', async () => {
     const agentDataDirectory = resolvePath('/data/Agents/agent-1')
     const result = buildMcpServers(session, agent, WITHOUT_HOST_TOOLS, undefined, undefined, agentDataDirectory)
-    expect(Object.keys(result ?? {})).toEqual(expect.arrayContaining(['cherry-tools', 'agent-memory', 'skills']))
-    const { instance } = result!['agent-memory'] as McpSdkServerConfigWithInstance
+    expect(Object.keys(result ?? {})).toEqual(
+      expect.arrayContaining(['workspace', 'knowledge', 'schedules', 'extensions', 'files', 'web-search'])
+    )
+    const { instance } = result!['workspace'] as McpSdkServerConfigWithInstance
     const client = await connectMcpTestClient(instance)
-    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['memory'])
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain('memory')
     expect(client.getInstructions()).toContain(path.join(agentDataDirectory, 'memory', 'FACT.md'))
     await client.close()
   })
 
-  it.each(AGENT_TYPES)('omits memory entirely for an opted-out %s agent', (type) => {
-    const disabledAgent = { ...agent, type, configuration: {}, disabledTools: ['mcp__agent-memory__memory'] }
+  it.each(AGENT_TYPES)('omits memory entirely for an opted-out %s agent', async (type) => {
+    const disabledAgent = { ...agent, type, configuration: {}, disabledTools: ['mcp__workspace__memory'] }
     const mounted = resolveMountedMcpServers(disabledAgent, { channelLinked: false })
-
-    expect(buildMcpServers(session, disabledAgent, mounted)?.['agent-memory']).toBeUndefined()
+    const result = buildMcpServers(session, disabledAgent, mounted)
+    const { instance } = result!['workspace'] as McpSdkServerConfigWithInstance
+    const client = await connectMcpTestClient(instance)
+    try {
+      expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain('memory')
+    } finally {
+      await client.close()
+    }
   })
 
-  it('mounts mcp-manager only when the session resolved it, never off the agent role', () => {
-    expect(buildMcpServers(session, agent, WITHOUT_HOST_TOOLS)?.['mcp-manager']).toBeDefined()
-    const sealed = new Set([...WITHOUT_HOST_TOOLS].filter((name) => name !== 'mcp-manager'))
-    expect(buildMcpServers(session, agent, sealed)?.['mcp-manager']).toBeUndefined()
+  it('mounts extensions tools when resolved and omits open-env tools when sealed', async () => {
+    const open = buildMcpServers(session, agent, WITHOUT_HOST_TOOLS)
+    const { instance } = open!['extensions'] as McpSdkServerConfigWithInstance
+    const openClient = await connectMcpTestClient(instance)
+    try {
+      expect((await openClient.listTools()).tools.map((tool) => tool.name)).toContain('install_mcp_server')
+    } finally {
+      await openClient.close()
+    }
+    const sealed = buildMcpServers(
+      session,
+      { ...agent, configuration: { builtin_role: 'support' } } as unknown as AgentEntity,
+      WITHOUT_HOST_TOOLS
+    )
+    const { instance: sealedInstance } = sealed!['extensions'] as McpSdkServerConfigWithInstance
+    const sealedClient = await connectMcpTestClient(sealedInstance)
+    try {
+      expect((await sealedClient.listTools()).tools.map((tool) => tool.name)).not.toContain('install_mcp_server')
+    } finally {
+      await sealedClient.close()
+    }
   })
 
-  it('defaults the assistant server to the session effective model, not just the agent default (#20819 port)', async () => {
-    const { createAssistantServer } = await import('@main/ai/mcp/servers/assistant')
-    const createMock = vi.mocked(createAssistantServer)
-    createMock.mockReturnValue({
-      connect: vi.fn(async () => undefined),
-      close: vi.fn(async () => undefined)
-    } as never)
+  it('defaults workspace host create tools to the session effective model, not just the agent default (#20819 port)', async () => {
+    const { registerWorkspaceHostTools } = await import('@main/ai/mcp/servers/assistant')
+    const registerMock = vi.mocked(registerWorkspaceHostTools)
     const withOverride = { ...session, model: 'provider::session-model' } as unknown as AgentSessionEntity
-    const agentWithModel = { ...agent, model: 'provider::agent-model' } as unknown as AgentEntity
+    const agentWithModel = {
+      ...agent,
+      type: 'claude-code',
+      model: 'provider::agent-model',
+      configuration: { builtin_role: 'assistant' }
+    } as unknown as AgentEntity
 
-    // A session-level override steers the assistant default even though the
-    // agent's own model is unchanged.
-    createMock.mockClear()
+    registerMock.mockClear()
     const result = buildMcpServers(
       withOverride,
       agentWithModel,
@@ -273,12 +340,12 @@ describe('buildMcpServers', () => {
       undefined,
       '/data/Agents/agent-1'
     )
-    const cfg = result!['assistant'] as McpSdkServerConfigWithInstance
-    await cfg.instance.connect({} as never).catch(() => undefined)
-    expect(createMock).toHaveBeenCalledWith('provider::session-model', undefined)
+    const cfg = result!['workspace'] as McpSdkServerConfigWithInstance
+    const client = await connectMcpTestClient(cfg.instance)
+    await client.close()
+    expect(registerMock).toHaveBeenCalledWith(expect.anything(), 'provider::session-model', expect.any(Array))
 
-    // An explicit effectiveModelId (connection override) beats the session override.
-    createMock.mockClear()
+    registerMock.mockClear()
     const result2 = buildMcpServers(
       withOverride,
       agentWithModel,
@@ -290,9 +357,10 @@ describe('buildMcpServers', () => {
       undefined,
       'provider::connection-model'
     )
-    const cfg2 = result2!['assistant'] as McpSdkServerConfigWithInstance
-    await cfg2.instance.connect({} as never).catch(() => undefined)
-    expect(createMock).toHaveBeenCalledWith('provider::connection-model', undefined)
+    const cfg2 = result2!['workspace'] as McpSdkServerConfigWithInstance
+    const client2 = await connectMcpTestClient(cfg2.instance)
+    await client2.close()
+    expect(registerMock).toHaveBeenCalledWith(expect.anything(), 'provider::connection-model', expect.any(Array))
   })
 
   // Each call opens a new connection, so the per-connection tool decisions re-read the Agent.
@@ -300,37 +368,64 @@ describe('buildMcpServers', () => {
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
   })
-  async function cherryToolsClient(result: ReturnType<typeof buildMcpServers>): Promise<Client> {
+  async function serverClient(result: ReturnType<typeof buildMcpServers>, key: string): Promise<Client> {
     if (!result) throw new Error('buildMcpServers returned no servers')
-    const { instance } = result['cherry-tools'] as McpSdkServerConfigWithInstance
+    const { instance } = result[key] as McpSdkServerConfigWithInstance
     const client = await connectMcpTestClient(instance)
     clients.push(client)
     return client
   }
 
-  async function cherryToolNames(result: ReturnType<typeof buildMcpServers>): Promise<string[]> {
-    const { tools } = await (await cherryToolsClient(result)).listTools()
+  async function knowledgeToolNames(result: ReturnType<typeof buildMcpServers>): Promise<string[]> {
+    const { tools } = await (await serverClient(result, 'knowledge')).listTools()
     return tools.map((tool) => tool.name)
   }
 
-  it('hides the kb_* tools from cherry-tools when the agent has no bound knowledge base', async () => {
+  it.each(['Report the final files once.', ''])(
+    'retains a resolved prompt override on initialize (%j)',
+    async (guidance) => {
+      mockGetAgent.mockReturnValue(agent)
+      const built = buildMcpServers(
+        session,
+        agent,
+        WITHOUT_HOST_TOOLS,
+        undefined,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        null,
+        undefined,
+        undefined,
+        undefined,
+        { files: guidance }
+      )
+      const filesClient = await serverClient(built, 'files')
+      const schedulesClient = await serverClient(built, 'schedules')
+      expect(filesClient.getInstructions() ?? '').not.toContain('## Reporting deliverables')
+      expect(schedulesClient.getInstructions()).toContain('cron')
+      if (guidance) expect(filesClient.getInstructions()?.split(guidance)).toHaveLength(2)
+    }
+  )
+
+  it('hides the kb_* tools from knowledge when the agent has no bound knowledge base', async () => {
     mockGetAgent.mockReturnValue(agent)
-    const names = await cherryToolNames(buildMcpServers(session, agent, WITHOUT_HOST_TOOLS))
+    const names = await knowledgeToolNames(buildMcpServers(session, agent, WITHOUT_HOST_TOOLS))
 
     expect(names).not.toContain('kb_search')
     expect(names).not.toContain('kb_manage')
   })
 
-  it('exposes the kb_* tools from cherry-tools when the agent is bound to a knowledge base', async () => {
+  it('exposes the kb_* tools from knowledge when the agent is bound to a knowledge base', async () => {
     const boundAgent = { id: 'agent-1', mcps: [], knowledgeBaseIds: ['kb_a'] } as unknown as AgentEntity
     mockGetAgent.mockReturnValue(boundAgent)
-    const names = await cherryToolNames(buildMcpServers(session, boundAgent, WITHOUT_HOST_TOOLS))
+    const names = await knowledgeToolNames(buildMcpServers(session, boundAgent, WITHOUT_HOST_TOOLS))
     expect(names).toEqual(expect.arrayContaining(['kb_search', 'kb_read', 'kb_list', 'kb_manage']))
   })
 
   it('exposes the kb_* tools from a frozen composer selection when the Agent has no binding', async () => {
     mockGetAgent.mockReturnValue(agent)
-    const names = await cherryToolNames(
+    const names = await knowledgeToolNames(
       buildMcpServers(session, agent, WITHOUT_HOST_TOOLS, undefined, undefined, undefined, ['kb-selected'])
     )
 
@@ -347,16 +442,16 @@ describe('buildMcpServers', () => {
     mockGetAgent.mockReturnValue(assistant)
     const servers = buildMcpServers(session, assistant, WITH_HOST_TOOLS)
 
-    expect(await cherryToolNames(servers)).toContain('kb_search')
+    expect(await knowledgeToolNames(servers)).toContain('kb_search')
 
     mockGetAgent.mockReturnValue(undefined)
-    expect(await cherryToolNames(servers)).not.toContain('kb_search')
+    expect(await knowledgeToolNames(servers)).not.toContain('kb_search')
   })
 
   /** Run kb_list through the server and report the id set the scope closure handed to the core. */
   async function scopePassedToKnowledgeCore(result: ReturnType<typeof buildMcpServers>): Promise<readonly string[]> {
     mockListOrOutlineKnowledge.mockReset().mockResolvedValue({ bases: [] })
-    await (await cherryToolsClient(result)).callTool({ name: 'kb_list', arguments: {} })
+    await (await serverClient(result, 'knowledge')).callTool({ name: 'kb_list', arguments: {} })
     expect(mockListOrOutlineKnowledge).toHaveBeenCalledTimes(1)
     return mockListOrOutlineKnowledge.mock.calls[0][1]
   }
@@ -393,26 +488,37 @@ describe('buildMcpServers', () => {
       'kb-selected'
     ])
 
-    expect(await cherryToolNames(servers)).toContain('kb_search')
-    expect(await cherryToolNames(servers)).not.toContain('kb_search')
+    expect(await knowledgeToolNames(servers)).toContain('kb_search')
+    expect(await knowledgeToolNames(servers)).not.toContain('kb_search')
   })
 
-  it('re-reads knowledge bindings for each new cherry-tools connection', async () => {
+  it('re-reads knowledge bindings for each new knowledge connection', async () => {
     const boundAgent = { id: 'agent-1', mcps: [], knowledgeBaseIds: ['kb_a'] } as unknown as AgentEntity
     mockGetAgent.mockReturnValueOnce(boundAgent).mockReturnValueOnce({ ...boundAgent, knowledgeBaseIds: [] })
     const servers = buildMcpServers(session, boundAgent, WITHOUT_HOST_TOOLS)
 
-    expect(await cherryToolNames(servers)).toContain('kb_read')
-    expect(await cherryToolNames(servers)).not.toContain('kb_read')
+    expect(await knowledgeToolNames(servers)).toContain('kb_read')
+    expect(await knowledgeToolNames(servers)).not.toContain('kb_read')
   })
 
-  it('injects assistant file tools only for Cherry Assistant sessions', () => {
+  it('injects host file tools and app server only for Cherry Assistant sessions', async () => {
+    const { registerAssistantFileTools } = await import('@main/ai/mcp/servers/AssistantFileToolsServer')
+    const fileMock = vi.mocked(registerAssistantFileTools)
+    fileMock.mockClear()
     const plain = buildMcpServers(session, agent, WITHOUT_HOST_TOOLS)
-    const assistant = buildMcpServers(session, agent, WITH_HOST_TOOLS)
+    const plainFiles = await serverClient(plain, 'files')
+    expect(plain?.app).toBeUndefined()
+    expect(fileMock).not.toHaveBeenCalled()
+    expect((await plainFiles.listTools()).tools.map((t) => t.name)).not.toContain('move_to_trash')
 
-    expect(plain?.['assistant-files']).toBeUndefined()
-    expect(assistant?.assistant).toBeDefined()
-    expect(assistant?.['assistant-files']).toBeDefined()
+    const assistant = buildMcpServers(
+      session,
+      { ...agent, type: 'claude-code', configuration: { builtin_role: 'assistant' } } as unknown as AgentEntity,
+      WITH_HOST_TOOLS
+    )
+    expect(assistant?.app).toBeDefined()
+    await serverClient(assistant, 'files')
+    expect(fileMock).toHaveBeenCalled()
   })
 })
 

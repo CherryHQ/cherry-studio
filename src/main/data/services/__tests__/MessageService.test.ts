@@ -4321,6 +4321,36 @@ describe('MessageService', () => {
       expect(path[path.length - 1].id).toBe('m-deep')
     })
 
+    it('keeps a shared ancestor on the selected older branch across persisted navigation', async () => {
+      await seedPathTree()
+      topicService.setActiveNode('topic-1', 'm-b1')
+      const before = dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()
+      const path = messageService.getPathThrough('topic-1', 'm-q1')
+      expect(path.map((message) => message.id)).toEqual(['m-root', 'm-a1', 'm-q1', 'm-b1'])
+      expect(dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-1')).get()).toEqual(before)
+      topicService.setActiveNode('topic-1', path.at(-1)!.id)
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-b1')
+      expect(messageService.getBranchMessages('topic-1').items.map((item) => item.message.id)).toContain('m-b1')
+      expect(messageService.getById('m-deep').data).toEqual(mainText('deep'))
+    })
+
+    it('still locates an exclusive message on another branch and preserves explicit switching', async () => {
+      await seedPathTree()
+      topicService.setActiveNode('topic-1', 'm-b1')
+      const path = messageService.getPathThrough('topic-1', 'm-b2')
+      expect(path.at(-1)?.id).toBe('m-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-b1')
+      topicService.setActiveNode('topic-1', 'm-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBe('m-deep')
+    })
+
+    it('uses the newest live path when no branch is selected', async () => {
+      await seedPathTree()
+      dbh.db.update(topicTable).set({ activeNodeId: null }).where(eq(topicTable.id, 'topic-1')).run()
+      expect(messageService.getPathThrough('topic-1', 'm-root').at(-1)?.id).toBe('m-deep')
+      expect(messageService.getBranchMessages('topic-1').activeNodeId).toBeNull()
+    })
+
     it('throws NOT_FOUND for unknown nodeId', async () => {
       await seedPathTree()
       expect(() => messageService.getPathThrough('topic-1', 'm-nope')).toThrow(DataApiError)

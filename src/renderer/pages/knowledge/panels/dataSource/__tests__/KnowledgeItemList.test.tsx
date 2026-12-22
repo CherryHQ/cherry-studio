@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs'
+
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ReactNode, type UIEvent } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type * as UiModule from '@cherrystudio/ui'
+import enUs from '@renderer/i18n/locales/en-us.json'
 import type { KnowledgeItemSort } from '@shared/data/api/schemas/knowledges'
 
 import { nextKnowledgeItemSort } from '../../../utils/itemSort'
@@ -88,7 +91,7 @@ vi.mock('../KnowledgeItemRow', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) =>
+    t: (key: keyof typeof enUs) =>
       (
         ({
           'knowledge.data_source.table.select_all': '全选',
@@ -96,7 +99,9 @@ vi.mock('react-i18next', () => ({
           'knowledge.data_source.list.loading_more': '加载更多…',
           'knowledge.data_source.list.end_reached': '没有更多了'
         }) as Record<string, string>
-      )[key] ?? key
+      )[key] ??
+      enUs[key] ??
+      key
   })
 }))
 
@@ -145,20 +150,63 @@ describe('KnowledgeItemList', () => {
       )
     }
     render(<Harness />)
-    const name = screen.getByRole('columnheader', { name: 'knowledge.data_source.table.columns.name' })
-    const updated = screen.getByRole('columnheader', { name: 'knowledge.data_source.table.columns.updated_at' })
-    const nameButton = screen.getByRole('button', { name: 'knowledge.data_source.table.columns.name' })
+    const name = screen.getByRole('columnheader', { name: 'Name' })
+    const updated = screen.getByRole('columnheader', { name: 'Updated' })
+    const nameButton = screen.getByRole('button', { name: 'Name' })
     await user.click(nameButton)
     expect(name).toHaveAttribute('aria-sort', 'ascending')
     await user.keyboard('{Enter}')
     expect(name).toHaveAttribute('aria-sort', 'descending')
     await user.keyboard(' ')
     expect(name).toHaveAttribute('aria-sort', 'none')
-    await user.click(screen.getByRole('button', { name: 'knowledge.data_source.table.columns.updated_at' }))
+    await user.click(screen.getByRole('button', { name: 'Updated' }))
     expect(updated).toHaveAttribute('aria-sort', 'descending')
     await user.click(nameButton)
     expect(name).toHaveAttribute('aria-sort', 'ascending')
     expect(updated).toHaveAttribute('aria-sort', 'none')
+  })
+
+  it.each(['Type', 'Updated'])('reveals the full %s column name on hover', async (label) => {
+    const user = userEvent.setup()
+    render(<KnowledgeItemList items={[createNoteItem({ id: 'note-1' })]} isLoading={false} {...noopProps} />)
+
+    await user.hover(screen.getByRole('button', { name: label }))
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(label)
+  })
+
+  it('lets pointer input pass through the sort tooltip and keeps keyboard sorting help', async () => {
+    const user = userEvent.setup()
+    const sortHint = enUs['knowledge.data_source.table.sort_hint']
+    const sortTooltipStyles = readFileSync(
+      'src/renderer/pages/knowledge/panels/dataSource/KnowledgeItemList.css',
+      'utf8'
+    )
+    const { container } = render(
+      <>
+        <style>{sortTooltipStyles}</style>
+        <KnowledgeItemList items={[createNoteItem({ id: 'note-1' })]} isLoading={false} {...noopProps} />
+      </>
+    )
+    const updated = screen.getByRole('button', { name: 'Updated' })
+    await user.hover(updated)
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip).toHaveTextContent('Updated')
+    expect(tooltip).toHaveTextContent(sortHint)
+    const content = tooltip.closest('[data-slot="tooltip-content"]')
+
+    // jsdom parses layers but omits their rules from computed styles.
+    const layer = container.querySelector('style')?.sheet?.cssRules[0] as CSSLayerBlockRule
+    const rule = layer.cssRules[0] as CSSStyleRule
+    expect(content?.parentElement?.matches(rule.selectorText)).toBe(true)
+    expect(rule.style.getPropertyValue('pointer-events')).toBe('none')
+
+    await user.unhover(updated)
+    await user.tab()
+    await user.tab()
+    const name = screen.getByRole('button', { name: 'Name' })
+    expect(name).toHaveFocus()
+    expect(name).toHaveAccessibleDescription(`Name ${sortHint}`)
   })
 
   it('does not request more items when there are no further pages', async () => {

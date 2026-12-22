@@ -6317,7 +6317,7 @@ describe('local protocol processes', () => {
             sessionUpdate: 'tool_call',
             toolCallId: 'kb-mid-1',
             title: 'kb_search',
-            name: 'mcp__cherry-tools__kb_search',
+            name: 'mcp__knowledge__kb_search',
             kind: 'search',
             status: 'in_progress',
             rawInput: { query: 'canonical tools' }

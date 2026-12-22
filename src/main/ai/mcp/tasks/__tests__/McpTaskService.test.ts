@@ -32,7 +32,7 @@ import {
   TasksClientExtension,
   TasksServerExtension
 } from '../../extensions/tasks'
-import { getCherryBuiltinTaskStore } from '../../servers/cherryBuiltinTools'
+import { getCherryBuiltinTaskStore } from '../../servers/builtinTaskStore'
 import { McpTaskService } from '../McpTaskService'
 import { extractMcpTaskJobMetadata } from '../taskFormatting'
 

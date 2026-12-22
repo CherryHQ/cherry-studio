@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,14 +20,25 @@ vi.mock('@main/ai/agents/agentDataDirectory', () => ({
   assertAgentDataDirectory: (...args: unknown[]) => mockAssertAgentDataDirectory(...args)
 }))
 
-const { createAgentMemoryServer } = await import('../agentMemory')
+const { McpServer } = await import('@modelcontextprotocol/server')
+const { withComponentPreferences } = await import('@main/services/plugins/builtin/mcpPreferences')
+const { CHERRY_MCP_SERVER } = await import('@shared/ai/tools/cherryToolIdentity')
+const { memoryInstructions } = await import('@main/services/plugins/builtin/workspace/plugin')
+const { registerAgentMemory } = await import('../agentMemory')
 
 type Result = { isError?: boolean; content: Array<{ type: string; text?: string }> }
 const clients: Client[] = []
 
 async function createServer(): Promise<Client> {
   const ctx = { agentId, agentDataPath }
-  const client = await connectMcpTestClient(() => createAgentMemoryServer(ctx))
+  const client = await connectMcpTestClient(() => {
+    const server = new McpServer(
+      { name: CHERRY_MCP_SERVER.WORKSPACE, version: '1.0.0' },
+      { instructions: memoryInstructions(ctx.agentDataPath) }
+    )
+    registerAgentMemory(server, ctx)
+    return withComponentPreferences(server, CHERRY_MCP_SERVER.WORKSPACE)
+  })
   clients.push(client)
   return client
 }
@@ -60,6 +72,22 @@ describe('agent-memory MCP server', () => {
     await rm(agentsDataRoot, { recursive: true, force: true })
   })
 
+  it('blocks stale writes and preserves the existing journal across reactivation', async () => {
+    const client = await createServer()
+    await callTool(client, { action: 'append', text: 'first event' })
+    const journal = path.join(memoryPath, 'JOURNAL.jsonl')
+    const before = await readFile(journal, 'utf8')
+    mockBuiltinPlugins(['builtin.workspace'])
+    try {
+      const stale = await callTool(client, { action: 'append', text: 'should not persist' })
+      expect(stale.isError).toBe(true)
+      expect(stale.content[0].text).toContain('disabled')
+    } finally {
+      mockBuiltinPlugins([])
+    }
+    expect(await readFile(journal, 'utf8')).toBe(before)
+    expect((await callTool(await createServer(), { action: 'append', text: 'next event' })).isError).toBeFalsy()
+  })
   it('delivers agent-specific memory instructions during MCP initialization', async () => {
     const client = await createServer()
 

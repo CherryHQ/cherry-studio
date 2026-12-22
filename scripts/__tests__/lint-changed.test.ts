@@ -1,17 +1,31 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { collectLintTargets, reportsNothingToLint, splitBatches } from '../lint-changed.mjs'
+import { collectLintTargets, lintChangedMain, resolveTools, runLintChanged, splitBatches } from '../lint-changed.mjs'
 
 const script = path.resolve(import.meta.dirname, '../lint-changed.mjs')
+const NOTICE = 'No files found to lint. Please check your paths and ignore patterns.'
+
+type Fake = { calls: Array<{ args: string[]; cwd: string }>; status: number }
+
 let root: string
-let bins: string
-let oxlintLog: string
-let pnpmLog: string
+let oxlint: Fake
+let caseCollisions: Fake
+
+const tools = () => ({
+  oxlint: (args: string[], cwd: string) => {
+    oxlint.calls.push({ args, cwd })
+    return { status: oxlint.status }
+  },
+  caseCollisions: (cwd: string) => {
+    caseCollisions.calls.push({ args: [], cwd })
+    return { status: caseCollisions.status }
+  }
+})
 
 function write(file: string, content = 'export {}\n') {
   const target = path.join(root, file)
@@ -29,61 +43,6 @@ function commit() {
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--no-gpg-sign', '-qm', 'fixture')
 }
 
-function fakeBin(name: string, log: string, exitVariable: string, noticeVariable = '') {
-  const notice = noticeVariable
-    ? `if [ -n "\${${noticeVariable}:-}" ]; then echo 'No files found to lint. Please check your paths and ignore patterns.'\nexit 1\nfi\n`
-    : ''
-  // A real oxlint diagnostic echoes the offending source line, which may itself contain the notice text.
-  const diagnostic =
-    `if [ -n "\${FAKE_OXLINT_DIAG:-}" ]; then\n` +
-    `echo "  x scripts/__tests__/lint-changed.test.ts:140:5"\n` +
-    `echo "    > expect(result.stdout).toContain('No files found to lint')"\n` +
-    `echo "Found 1 error and 0 warnings."\nexit 1\nfi\n`
-  writeFileSync(
-    path.join(bins, name),
-    `#!/bin/sh\npwd > '${log}.cwd'\nprintf '%s\\n' "$@" > '${log}'\n` +
-      notice +
-      diagnostic +
-      `exit "\${${exitVariable}:-0}"\n`
-  )
-  chmodSync(path.join(bins, name), 0o755)
-}
-
-function recordedCwd(log: string) {
-  return realpathSync(readFileSync(`${log}.cwd`, 'utf8').trim())
-}
-
-function lintChanged(...args: string[]) {
-  return spawnSync(process.execPath, [script, ...args], {
-    cwd: root,
-    env: { ...process.env, PATH: `${bins}${path.delimiter}${process.env.PATH}` },
-    encoding: 'utf8'
-  })
-}
-
-function recordedArgs(log: string) {
-  return readFileSync(log, 'utf8').trim().split('\n')
-}
-
-beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), 'lint-changed-'))
-  bins = mkdtempSync(path.join(tmpdir(), 'lint-changed-bins-'))
-  oxlintLog = path.join(bins, 'oxlint.log')
-  pnpmLog = path.join(bins, 'pnpm.log')
-  fakeBin('oxlint', oxlintLog, 'FAKE_OXLINT_EXIT', 'FAKE_OXLINT_NOTICE')
-  fakeBin('pnpm', pnpmLog, 'FAKE_PNPM_EXIT')
-  git('init', '-q', '-b', 'main')
-  write('keep.ts')
-  write('deleted.ts')
-  write('doc.md', '# doc\n')
-  commit()
-})
-
-afterEach(() => {
-  rmSync(root, { recursive: true, force: true })
-  rmSync(bins, { recursive: true, force: true })
-})
-
 function changeEverySet() {
   write('a.ts')
   write('dup.ts')
@@ -97,36 +56,43 @@ function changeEverySet() {
   write('img.png', 'png')
 }
 
-describe('collectLintTargets', () => {
-  it('matches extensions case-insensitively and preserves the original paths', () => {
-    const files = ['src/Widget.TS', 'src/App.TSX', 'src/mod.Mjs', 'src/types.D.TS', 'src/main.JS']
-    const staged = [...files, 'README.MD', 'IMG.PNG']
-    for (const file of staged) write(file)
-    const paths = { committed: [], staged, unstaged: [], untracked: [] }
-    expect(collectLintTargets({ repositoryRoot: root, paths })).toEqual(files.sort())
-  })
+// The real oxlint and case-collision check of this repository, run against the temporary repository.
+function realLintChanged() {
+  return lintChangedMain(['--base', 'HEAD~1'], root, resolveTools())
+}
 
-  it('keeps existing JS/TS files only, once each', () => {
-    write('src/x.ts')
-    write('y.md')
-    const scope = {
-      repositoryRoot: root,
-      paths: { committed: ['src/x.ts', 'gone.ts'], staged: ['y.md'], unstaged: ['src/x.ts'], untracked: ['img.png'] }
-    }
-    expect(collectLintTargets(scope)).toEqual(['src/x.ts'])
-  })
+// Git reports the repository root with forward slashes on Windows; both forms name the same directory.
+const repoRoot = () => path.resolve(realpathSync(root))
+
+beforeEach(() => {
+  root = mkdtempSync(path.join(tmpdir(), 'lint-changed-'))
+  oxlint = { calls: [], status: 0 }
+  caseCollisions = { calls: [], status: 0 }
+  git('init', '-q', '-b', 'main')
+  write('keep.ts')
+  write('deleted.ts')
+  write('doc.md', '# doc\n')
+  commit()
 })
 
-describe('reportsNothingToLint', () => {
-  it('matches only the exact notice as the first non-empty line', () => {
-    const notice = 'No files found to lint. Please check your paths and ignore patterns.'
-    expect(reportsNothingToLint(`${notice}\nFinished in 395ms on 0 files with 226 rules using 10 threads.\n`)).toBe(
-      true
-    )
-    expect(reportsNothingToLint(`\n${notice}\n`)).toBe(true)
-    expect(reportsNothingToLint(`  x file.ts:1:1\n    > x('${notice}')\nFound 1 error.\n`)).toBe(false)
-    expect(reportsNothingToLint('No files found to lint\n')).toBe(false)
-    expect(reportsNothingToLint('')).toBe(false)
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true })
+})
+
+describe('collectLintTargets', () => {
+  it('keeps existing lintable files only, once each', () => {
+    write('src/x.ts')
+    write('y.vue')
+    const scope = {
+      repositoryRoot: root,
+      paths: {
+        committed: ['src/x.ts', 'gone.ts'],
+        staged: ['y.md'],
+        unstaged: ['src/x.ts', 'y.vue'],
+        untracked: ['img.png']
+      }
+    }
+    expect(collectLintTargets(scope)).toEqual(['src/x.ts', 'y.vue'])
   })
 })
 
@@ -136,131 +102,162 @@ describe('splitBatches', () => {
     expect(splitBatches(files, 50)).toEqual([files.slice(0, 4), files.slice(4, 8), files.slice(8)])
   })
 
-  it('keeps a single oversized path in its own batch', () => {
+  it('keeps a single oversized path in its own batch and returns nothing for no files', () => {
     expect(splitBatches(['short.ts', 'x'.repeat(80)], 50)).toEqual([['short.ts'], ['x'.repeat(80)]])
+    expect(splitBatches([])).toEqual([])
   })
 })
 
-// The fake oxlint and pnpm on PATH are POSIX shell scripts.
-// oxlint-disable-next-line native-platform/explicit-tags -- The fake oxlint and pnpm shims are POSIX shell scripts.
-describe.skipIf(process.platform === 'win32')('pnpm lint:changed', () => {
-  it('lints the existing JS/TS files from every change set, then checks case collisions', () => {
+describe('runLintChanged', () => {
+  it('lints the existing files from every change set after `--`, then checks case collisions', () => {
     changeEverySet()
-    const result = lintChanged('--base', 'HEAD~1')
-    expect(result.stderr).toBe('')
-    expect(result.status).toBe(0)
-    expect(recordedArgs(oxlintLog)).toEqual(['--deny-warnings', 'a.ts', 'b.ts', 'd.mjs', 'dup.ts', 'keep.ts'])
-    expect(recordedArgs(pnpmLog)).toEqual(['run', 'check:case-collisions'])
-    expect(result.stdout).toBe('lint:changed: 5 file(s) against HEAD~1 in 1 oxlint batch(es)\n')
+    const result = runLintChanged(['--base', 'HEAD~1'], root, tools())
+    expect(result.oxlint).toBe(0)
+    expect(result.summary).toBe('lint:changed: 5 file(s) against HEAD~1 in 1 oxlint batch(es)')
+    expect(oxlint.calls).toEqual([
+      {
+        args: [
+          '--deny-warnings',
+          '--no-error-on-unmatched-pattern',
+          '--',
+          'a.ts',
+          'b.ts',
+          'd.mjs',
+          'dup.ts',
+          'keep.ts'
+        ],
+        cwd: repoRoot()
+      }
+    ])
+    expect(caseCollisions.calls).toEqual([{ args: [], cwd: repoRoot() }])
   })
 
-  it('runs oxlint and pnpm from the repository root when invoked from a subdirectory', () => {
+  it('matches extensions case-insensitively and keeps the original paths', () => {
+    const files = ['src/Widget.TS', 'src/App.TSX', 'src/mod.Mjs', 'src/types.D.TS', 'src/main.JS', 'src/View.VUE']
+    for (const file of [...files, 'README.MD', 'IMG.PNG']) write(file)
+    commit()
+    const result = runLintChanged(['--base', 'HEAD~1'], root, tools())
+    expect(result.targets).toEqual([...files].sort())
+    expect(result.oxlint).toBe(0)
+  })
+
+  it('keeps a path that starts with a dash behind `--` instead of letting oxlint read it as an option', () => {
+    write('--config=evil.ts')
+    write('-Afoo.ts')
+    commit()
+    runLintChanged(['--base', 'HEAD~1'], root, tools())
+    expect(oxlint.calls[0].args).toEqual([
+      '--deny-warnings',
+      '--no-error-on-unmatched-pattern',
+      '--',
+      '--config=evil.ts',
+      '-Afoo.ts'
+    ])
+  })
+
+  it('runs both tools from the repository root when invoked from a subdirectory', () => {
     changeEverySet()
     mkdirSync(path.join(root, 'src'))
-    const result = spawnSync(process.execPath, [script, '--base', 'HEAD~1'], {
-      cwd: path.join(root, 'src'),
-      env: { ...process.env, PATH: `${bins}${path.delimiter}${process.env.PATH}` },
-      encoding: 'utf8'
-    })
-    expect(result.status).toBe(0)
-    expect(recordedCwd(oxlintLog)).toBe(realpathSync(root))
-    expect(recordedCwd(pnpmLog)).toBe(realpathSync(root))
-    expect(recordedArgs(oxlintLog)).toEqual(['--deny-warnings', 'a.ts', 'b.ts', 'd.mjs', 'dup.ts', 'keep.ts'])
+    const result = runLintChanged(['--base', 'HEAD~1'], path.join(root, 'src'), tools())
+    expect(result.oxlint).toBe(0)
+    expect(oxlint.calls[0].cwd).toBe(repoRoot())
+    expect(caseCollisions.calls[0].cwd).toBe(repoRoot())
   })
 
-  it.each([
-    ['src/Widget.TS', false],
-    ['src/Widget.TS', true],
-    ['src/Widget.ts', false]
-  ] as const)('reports a staged collision for %s (ignored by oxlint: %s)', (file, ignored) => {
-    write('src/widget.tsx')
-    commit()
-    write(file)
-    git('add', file)
-
-    const checker = path.resolve(import.meta.dirname, '../check-case-sensitive-collisions.ts')
-    writeFileSync(path.join(bins, 'pnpm'), `#!/bin/sh\nprintf '%s\\n' "$@" > "$PNPM_LOG"\nexec node "$CHECKER"\n`)
-    const result = spawnSync(process.execPath, [script, '--base', 'HEAD'], {
-      cwd: root,
-      env: {
-        ...process.env,
-        PATH: `${bins}${path.delimiter}${process.env.PATH}`,
-        PNPM_LOG: pnpmLog,
-        CHECKER: checker,
-        FAKE_OXLINT_NOTICE: ignored ? '1' : ''
-      },
-      encoding: 'utf8'
-    })
-
-    expect(result.stdout).not.toContain('no lintable files changed')
-    expect(result.status).toBe(1)
-    expect(recordedArgs(oxlintLog)).toEqual(['--deny-warnings', file])
-    expect(recordedArgs(pnpmLog)).toEqual(['run', 'check:case-collisions'])
-    if (ignored) expect(result.stdout).toContain('1 skipped as ignored')
-    expect(result.stderr).toContain(`- ${file}`)
-    expect(result.stderr).toContain('- src/widget.tsx')
-  })
-
-  it('treats a batch whose files oxlint all ignores as nothing to lint, not a failure', () => {
-    write('a.ts')
-    commit()
-    const result = spawnSync(process.execPath, [script, '--base', 'HEAD~1'], {
-      cwd: root,
-      env: { ...process.env, FAKE_OXLINT_NOTICE: '1', PATH: `${bins}${path.delimiter}${process.env.PATH}` },
-      encoding: 'utf8'
-    })
-    expect(result.status).toBe(0)
-    expect(result.stdout).toContain('1 oxlint batch(es), 1 skipped as ignored')
-    expect(recordedArgs(pnpmLog)).toEqual(['run', 'check:case-collisions'])
-  })
-
-  it('passes an oxlint diagnostic that merely echoes the notice text through as a failure', () => {
-    write('a.ts')
-    commit()
-    const result = spawnSync(process.execPath, [script, '--base', 'HEAD~1'], {
-      cwd: root,
-      env: { ...process.env, FAKE_OXLINT_DIAG: '1', PATH: `${bins}${path.delimiter}${process.env.PATH}` },
-      encoding: 'utf8'
-    })
-    expect(result.status).toBe(1)
-    expect(result.stdout).toContain("toContain('No files found to lint')")
-    expect(result.stdout).not.toContain('skipped as ignored')
-    expect(spawnSync('test', ['-e', pnpmLog]).status).toBe(1)
-  })
-
-  it('exits 0 without calling oxlint or pnpm when no lintable file changed', () => {
+  it('exits 0 without calling oxlint when no lintable file changed', () => {
     write('notes.md', '# notes\n')
-    write('README.MD')
-    write('IMG.PNG')
     commit()
-    const result = lintChanged('--base', 'HEAD~1')
-    expect(result.status).toBe(0)
-    expect(result.stdout).toBe('lint:changed: no lintable files changed against HEAD~1\n')
-    expect(spawnSync('test', ['-e', oxlintLog]).status).toBe(1)
-    expect(spawnSync('test', ['-e', pnpmLog]).status).toBe(1)
+    const result = runLintChanged(['--base', 'HEAD~1'], root, tools())
+    expect(result.summary).toBe('lint:changed: no lintable files changed against HEAD~1')
+    expect(oxlint.calls).toEqual([])
+    expect(caseCollisions.calls).toEqual([])
   })
 
   it('passes the oxlint exit code through and skips the case-collision check', () => {
+    oxlint.status = 2
     write('a.ts')
     commit()
-    const failing = spawnSync(process.execPath, [script, '--base', 'HEAD~1'], {
-      cwd: root,
-      env: { ...process.env, FAKE_OXLINT_EXIT: '2', PATH: `${bins}${path.delimiter}${process.env.PATH}` },
-      encoding: 'utf8'
-    })
-    expect(failing.status).toBe(2)
-    expect(failing.stdout).toBe('lint:changed: 1 file(s) against HEAD~1 in 1 oxlint batch(es)\n')
-    expect(spawnSync('test', ['-e', pnpmLog]).status).toBe(1)
+    const result = runLintChanged(['--base', 'HEAD~1'], root, tools())
+    expect(result.oxlint).toBe(2)
+    expect(caseCollisions.calls).toEqual([])
+  })
+
+  it('reports the case-collision exit code as the final status', () => {
+    caseCollisions.status = 3
+    write('a.ts')
+    commit()
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    try {
+      expect(lintChangedMain(['--base', 'HEAD~1'], root, tools())).toBe(3)
+      expect(stdout.mock.calls.map(([chunk]) => String(chunk))).toContain(
+        'lint:changed: 1 file(s) against HEAD~1 in 1 oxlint batch(es)\n'
+      )
+    } finally {
+      stdout.mockRestore()
+    }
   })
 
   it('rejects a missing --base and unknown arguments', () => {
-    const missing = lintChanged()
+    expect(() => runLintChanged([], root, tools())).toThrow('missing required --base <ref>')
+    expect(() => runLintChanged(['--base', 'HEAD~1', '--bogus'], root, tools())).toThrow('--bogus')
+    expect(oxlint.calls).toEqual([])
+  })
+
+  it('reports argument errors with exit code 1 from the command line', () => {
+    const missing = spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8' })
     expect(missing.status).toBe(1)
     expect(missing.stderr).toContain('lint:changed: missing required --base <ref>')
+  })
+})
 
-    const unknown = lintChanged('--base', 'HEAD~1', '--bogus')
-    expect(unknown.status).toBe(1)
-    expect(unknown.stderr).toContain('--bogus')
-    expect(spawnSync('test', ['-e', oxlintLog]).status).toBe(1)
+describe('lint:changed against the real oxlint', () => {
+  it('exits 0 for a change set that the repository ignore patterns exclude entirely', () => {
+    write('.oxlintrc.json', JSON.stringify({ ignorePatterns: ['ignored/**'] }))
+    commit()
+    write('ignored/x.ts')
+    commit()
+    expect(realLintChanged()).toBe(0)
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- Windows forbids control characters in file names, so this POSIX-only fixture cannot exist there.
+  it.skipIf(process.platform === 'win32')(
+    'reports a violation even when a file name starts with the no-files notice',
+    () => {
+      write(`${NOTICE}\nfoo.ts`, 'debugger\n')
+      commit()
+      expect(realLintChanged()).toBe(1)
+    }
+  )
+
+  it('reports a staged case collision through the real checker and exits 1', () => {
+    write('src/widget.tsx')
+    commit()
+    write('src/Widget.TS')
+    git('add', 'src/Widget.TS')
+    const result = spawnSync(process.execPath, [script, '--base', 'HEAD'], { cwd: root, encoding: 'utf8' })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('- src/Widget.TS')
+    expect(result.stderr).toContain('- src/widget.tsx')
+  })
+
+  it('still reports the collision when oxlint ignores the changed file', () => {
+    write('.oxlintrc.json', JSON.stringify({ ignorePatterns: ['src/**'] }))
+    commit()
+    write('src/widget.tsx')
+    commit()
+    write('src/Widget.TS')
+    git('add', 'src/Widget.TS')
+    const result = spawnSync(process.execPath, [script, '--base', 'HEAD'], { cwd: root, encoding: 'utf8' })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('- src/Widget.TS')
+  })
+
+  it('does not let a leading-dash path become an oxlint option', () => {
+    // A hijacked `--config=x.ts` would load this config, which silences the violation below: exit 0, no diagnostic.
+    write('x.ts', 'export default { rules: { "no-debugger": "off" } }\n')
+    write('--config=x.ts', 'export default { rules: {} }\n')
+    write('evil.ts', 'debugger\n')
+    commit()
+    expect(realLintChanged()).toBe(1)
   })
 })

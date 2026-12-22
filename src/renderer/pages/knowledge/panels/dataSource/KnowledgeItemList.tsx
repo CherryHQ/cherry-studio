@@ -3,7 +3,7 @@ import type { UIEvent } from 'react'
 import { useCallback, useDeferredValue, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Checkbox } from '@cherrystudio/ui'
+import { Button, Checkbox, NormalTooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { KNOWLEDGE_ITEMS_PAGE_SIZE } from '@renderer/hooks/useKnowledgeItems'
@@ -12,6 +12,8 @@ import type { KnowledgeItem } from '@shared/data/types/knowledge'
 
 import KnowledgeItemRow from './KnowledgeItemRow'
 import { KNOWLEDGE_ITEM_ROW_GRID, knowledgeDataSourceCheckboxClassName } from './styles'
+
+import './KnowledgeItemList.css'
 
 export interface KnowledgeItemListProps {
   sort?: KnowledgeItemSort | null
@@ -148,16 +150,25 @@ const KnowledgeItemList = ({
                 role="columnheader"
                 aria-sort={active ? (sort.sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
                 className="min-w-0">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onSortChange?.(column)}
-                  className="h-8 min-h-0 max-w-full gap-1 px-0 text-xs font-medium text-foreground-tertiary hover:bg-transparent hover:text-foreground"
-                  title={t('knowledge.data_source.table.sort_hint')}>
-                  <span className="truncate">{label}</span>
-                  <Icon aria-hidden="true" className="size-3 shrink-0" />
-                </Button>
+                <NormalTooltip
+                  contentProps={{ className: 'knowledge-sort-tooltip' }}
+                  content={
+                    <>
+                      {label}
+                      <br />
+                      {t('knowledge.data_source.table.sort_hint')}
+                    </>
+                  }>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onSortChange?.(column)}
+                    className="h-8 min-h-0 max-w-full gap-1 px-0 text-xs font-medium text-foreground-tertiary hover:bg-transparent hover:text-foreground">
+                    <span className="truncate">{label}</span>
+                    <Icon aria-hidden="true" className="size-3 shrink-0" />
+                  </Button>
+                </NormalTooltip>
               </div>
             )
           })}

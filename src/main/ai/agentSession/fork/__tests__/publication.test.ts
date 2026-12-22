@@ -20,6 +20,7 @@ import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessio
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { appStateTable } from '@data/db/schemas/appState'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginEntityStateTable } from '@data/db/schemas/pluginStorage'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -172,13 +173,19 @@ describe('Agent fork publication', () => {
     let provider: AgentWorkspaceProvisioner<{ label: string }, { source: string }>
     let childPath: string
     let workspaceId: string
-    const register = () =>
-      registry.registerPlugin(
+    const register = () => {
+      dbh.db
+        .insert(pluginTable)
+        .values({ id: target.pluginId, source: 'local', enabled: true })
+        .onConflictDoNothing()
+        .run()
+      return registry.registerPlugin(
         defineServerPlugin({
           id: target.pluginId,
           setup: (ctx) => void ctx.registerProvider(agentWorkspaceProvisionerToken, provider)
         })
       )
+    }
     const attachSource = async () => {
       const sourcePath = path.join(directory, 'source')
       await mkdir(sourcePath)

@@ -68,10 +68,20 @@ describe('generated plugin schemas', () => {
       { ...plugin, name: 'builtin.sample' },
       { ...plugin, name: 'cherry.sample--typo' },
       { ...plugin, extensions: {} },
+      { ...plugin, extensions: { [key]: { ...extension, contracts: { 'vcs.git': '^1.0.0' } } } },
       { ...plugin, extensions: { ...plugin.extensions, 'invalid/key': {} } },
       { ...plugin, extensions: { [key]: { ...extension, $schema: 'https://example.org/unknown' } } },
       { ...plugin, extensions: { [key]: { ...extension, hostAccess: ['grant.all'] } } },
-      { ...plugin, extensions: { [key]: { ...extension, native: { ui: extension.native.ui } } } }
+      {
+        ...plugin,
+        extensions: {
+          [key]: {
+            ...extension,
+            native: { ui: extension.native.ui },
+            contributes: { mcpServers: { review: { kind: 'hosted' } } }
+          }
+        }
+      }
     ]) {
       expect(validatePlugin(invalid)).toBe(false)
       expect(() => parseOfficialManifest(JSON.stringify(invalid))).toThrow()
@@ -87,23 +97,22 @@ describe('generated plugin schemas', () => {
       platform: 'universal',
       engines: { sdk: '^1', cherry: '^2' },
       capabilityDigest: 'd'.repeat(64),
-      assetUrl:
-        'https://github.com/CherryHQ/cherry-studio-plugins/releases/download/cherry.sample-v1.0.0/cherry.sample-1.0.0.cherry',
-      length: 1024,
-      sha256: 'a'.repeat(64)
+      assetUrl: 'https://registry.npmjs.org/@cherrystudio/official-sample/-/official-sample-1.0.0.tgz',
+      integrity: 'sha512-' + Buffer.alloc(64).toString('base64'),
+      tarballLength: 900
     }
     const catalog = {
       sequence: 1,
       expiresAt: 1900000000,
       releases: [release],
       minimumSafeVersions: { 'cherry.sample': '1.0.0' },
-      revocations: [{ pluginId: 'cherry.sample', sha256: 'b'.repeat(64) }]
+      revocations: [{ pluginId: 'cherry.sample', integrity: release.integrity }]
     }
     expect(validateCatalog(catalog)).toBe(true)
     for (const change of [
-      { sha256: 'invalid' },
-      { length: 0 },
-      { assetUrl: 'https://example.org/pkg.cherry' },
+      { integrity: 'invalid' },
+      { tarballLength: 0 },
+      { assetUrl: 'https://example.org/pkg.tgz' },
       { pluginId: 'builtin.sample' }
     ]) {
       expect(validateCatalog({ ...catalog, releases: [{ ...release, ...change }] })).toBe(false)

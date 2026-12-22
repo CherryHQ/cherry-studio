@@ -88,7 +88,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     }
     this.connectionConfig = request.connectionConfig
     this.approvalEmitter = request.settings.approvalEmitter
-    this.assistantFileToolsEnabled = Boolean(request.settings.mcpServers?.['assistant-files'])
+    this.assistantFileToolsEnabled = Boolean(request.settings.assistantFileToolsEnabled)
     this.sandboxed = request.options.sandbox !== undefined
     this.context = this.prepareContext(
       request.options.env,
