@@ -110,6 +110,7 @@ export const SystemProviderIds = {
   gpustack: 'gpustack',
   grok: 'grok',
   groq: 'groq',
+  hopscotch: 'hopscotch',
   huggingface: 'huggingface',
   jina: 'jina',
   lanyun: 'lanyun',

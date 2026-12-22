@@ -57,6 +57,31 @@ export const PoeModelsResponseSchema = z
     return { ...response, data, skippedModelCount: response.data.length - data.length }
   })
 
+// === Hopscotch (OpenAI-compatible with a per-model `uniblock` descriptor) ===
+
+const HopscotchModelSchema = OpenAIModelSchema.extend({
+  uniblock: z
+    .looseObject({
+      endpoint_families: z.array(z.string()).optional()
+    })
+    .nullish()
+})
+
+export const HopscotchModelsResponseSchema = z
+  .looseObject({
+    data: z.array(
+      z.unknown().transform((model) => {
+        const parsed = HopscotchModelSchema.safeParse(model)
+        return parsed.success ? parsed.data : undefined
+      })
+    ),
+    object: z.string().optional()
+  })
+  .transform((response) => {
+    const data = response.data.filter((model): model is z.output<typeof HopscotchModelSchema> => model !== undefined)
+    return { ...response, data, skippedModelCount: response.data.length - data.length }
+  })
+
 // === OpenAI Codex (/models?client_version=) ===
 export const CodexModelsResponseSchema = z.object({
   models: z.array(
