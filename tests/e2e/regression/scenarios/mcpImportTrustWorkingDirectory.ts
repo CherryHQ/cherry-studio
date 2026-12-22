@@ -69,7 +69,7 @@ export async function mcpImportTrustWorkingDirectory(
     await writeFile(path, await captureMaskedScreenshot(page, getSensitiveConfigValues()))
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
-  const importDialog = page.getByRole('dialog', { name: 'Import from JSON', exact: true })
+  const importDialog = page.getByTestId('add-custom-mcp-dialog')
   const trust = page.getByRole('dialog', { name: TRUST_TITLE, exact: true })
   // The multi-server preview renders each server name directly inside its own bordered block.
   const block = (name: string): Locator => trust.getByText(name, { exact: true }).locator('..')
@@ -85,7 +85,7 @@ export async function mcpImportTrustWorkingDirectory(
 
     await test.step('2) Import two stdio servers with the same command and different working directories', async () => {
       await importDialog.locator('[contenteditable="true"]').fill(config)
-      await importDialog.getByRole('button', { name: 'Confirm', exact: true }).click()
+      await importDialog.getByRole('button', { name: 'Add', exact: true }).click()
       await expect(importDialog).toBeHidden()
       await expect(trust).toBeVisible()
     })

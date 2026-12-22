@@ -147,7 +147,6 @@ export async function agentWorkbenchLauncherFocus(app: RegressionApp, page: Page
     const launcher = pane.getByTestId('agent-workbench-launcher')
     const group = pane.getByTestId('agent-workbench-right-group')
     const newTab = header.getByRole('tab', { name: en['agent.workbench.new_tab'], exact: true })
-    const filesTab = header.getByRole('tab', { name: en['agent.right_pane.tabs.files'], exact: true })
     const plus = header.getByTestId('agent-resources-plus')
 
     await test.step('4) New tab (+) moves keyboard focus into the launcher without another click', async () => {
@@ -158,7 +157,6 @@ export async function agentWorkbenchLauncherFocus(app: RegressionApp, page: Page
       await plus.click()
       await expect(launcher).toBeVisible()
       await expect(newTab).toHaveAttribute('aria-selected', 'true')
-      await expect(filesTab).toHaveAttribute('aria-selected', 'false')
       // Before the fix a closed dialog in the DOM swallowed this request and focus stayed on the + button.
       await expect.poll(focusOwner, 'focus must land in the launcher on its own').toBe('launcher')
       await expect(launcher).toBeFocused()
@@ -175,13 +173,18 @@ export async function agentWorkbenchLauncherFocus(app: RegressionApp, page: Page
         'data-workbench-tab-active',
         'true'
       )
-      await expect(header.locator('[data-workbench-tab-key="files"]')).toHaveAttribute(
-        'data-workbench-tab-active',
-        'false'
-      )
       await expect(newTab).toHaveCount(0)
       await expect(launcher).toHaveCount(0)
       await expect(group.getByRole('combobox', { name: en['webview.navigation.address'], exact: true })).toBeVisible()
+      // Files stays open: either as an inactive tab in the strip or, when the strip only fits the active tab, in overflow.
+      const filesRow = header.locator('[data-workbench-tab-key="files"]')
+      if (await filesRow.count()) {
+        await expect(filesRow).toHaveAttribute('data-workbench-tab-active', 'false')
+      } else {
+        await header.getByRole('button', { name: 'All tabs', exact: true }).click()
+        await expect(page.getByRole('menuitem', { name: en['agent.right_pane.tabs.files'], exact: true })).toBeVisible()
+        await page.keyboard.press('Escape')
+      }
       await screenshot('MP-185 Browser opened from the launcher quick key')
     })
 
