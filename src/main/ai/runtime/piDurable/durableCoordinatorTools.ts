@@ -98,7 +98,7 @@ export function createDurableCoordinatorTools(
       (!binding || binding.workspaceId !== undefined || approval.getInteractionState().currentTurn !== 'interactive')
     )
       return false
-    if (name === 'session_search' || name === 'session_read')
+    if (name === 'session_search' || name === 'session_read' || name === 'cancel_work')
       return (
         !!binding &&
         !origin.scheduledRun &&

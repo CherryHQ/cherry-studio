@@ -406,7 +406,15 @@ export async function prepareDurableDesktop(
             return name === 'list_work' || name === 'dispatch_work'
           }
           return projectRoot
-            ? ['list_work', 'dispatch_work', 'reply', 'send_to_user', 'session_search', 'session_read'].includes(name)
+            ? [
+                'list_work',
+                'dispatch_work',
+                'reply',
+                'send_to_user',
+                'cancel_work',
+                'session_search',
+                'session_read'
+              ].includes(name)
             : name !== 'reply'
         })
         registry.install(createDurableCoordinatorTools(native, durableRoot, approval, available, workApprovals))

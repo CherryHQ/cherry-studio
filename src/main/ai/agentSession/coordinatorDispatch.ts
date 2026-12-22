@@ -89,7 +89,8 @@ function conflict(): never {
 }
 
 function assertAvailable(origin: TrustedTurn) {
-  const project = pa.getCoordinatorBinding(origin.sessionId)?.workspaceId
+  const binding = pa.getCoordinatorBinding(origin.sessionId)
+  const project = binding?.workspaceId
   assertCoordinatorTurn(origin, { interactiveOnly: !project && !origin.scheduledRun })
   if (project) assertProjectWorkAllowedTx(application.get('DbService').getDb(), project)
   if (
@@ -97,6 +98,7 @@ function assertAvailable(origin: TrustedTurn) {
     application.get('AiStreamManager').isWriteQuiesced
   )
     throw DataApiErrorFactory.resourceLocked('Coordinator', origin.sessionId, 'paused delivery')
+  return binding
 }
 
 export function assertSelectedWork(tx: DbOrTx, origin: TrustedTurn, ref?: string, revision?: number) {
@@ -524,12 +526,15 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
   const { sessionId } = work
   let stopChildren = false
   await application.get('AiStreamManager').withDispatchLock(buildAgentSessionTopicId(sessionId), async () => {
-    assertAvailable(origin)
+    const binding = assertAvailable(origin)
     const scope = selectedProjectTx(db, origin)
     if (
       (scope && work.workspaceId !== scope) ||
-      work.parentDeliveryId !== (projectHandoffTx(db, origin)?.deliveryId ?? null) ||
-      (!work.parentDeliveryId && !works.isPublicTx(db, work))
+      work.parentDeliveryId !== null ||
+      !works.isPublicTx(db, work) ||
+      (binding?.workspaceId &&
+        (!pa.isProjectUserInputTx(db, binding, origin.sourceRef) ||
+          !pa.isProjectUserInputTx(db, binding, work.sourceId)))
     )
       conflict()
     assertSelectedWork(db, origin, work.workRef, work.revision)

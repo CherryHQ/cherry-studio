@@ -6,7 +6,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { publishToUser } from '@test-helpers/db/coordinatorPublication'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -421,16 +421,77 @@ describe('scoped project replies', () => {
     expect((await list.execute(turn, {}, signal)).output).not.toContain(result.name)
   })
 
-  it("denies cancellation of another assignment's queued child even with the raw delivery id", async () => {
+  it('cancels only the current delivery of direct project work and checks the live worker turn', async () => {
+    const global = await dispatchWork(begin(), { message: text, workspace_id: project })
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const next = (id: string) =>
+      owner.next(id, text, (session, source) => publications.recordInputTx(dbh.db, session, source))
+    const first = await dispatchWork(next('initial'), { message: text })
+    const cancel = findTool('cancel_work')
+    const request = (turn: TrustedTurn, delivery_id: string) =>
+      cancel.execute(turn, { delivery_id }, new AbortController().signal)
+    const stop = next('stop')
+    expect(await request(stop, global.deliveryId)).toMatchObject({ isError: true })
+    pa.assertWorkDeliveryTx(dbh.db, global.sessionId, global.deliveryId)
+    expect(JSON.parse((await request(stop, first.deliveryId)).output)).toEqual({
+      requested: true,
+      delivery_id: first.deliveryId
+    })
+    const revised = await dispatchWork(next('reopen'), {
+      message: text,
+      workRef: first.workRef,
+      expectedRevision: first.revision
+    })
+    const current = next('stop-again')
+    expect(await request(current, first.deliveryId)).toMatchObject({ isError: true })
+    const { sessionId, deliveryId } = revised
+    dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, deliveryId, 'worker-turn'))
+    owner.setWorkerTurn('independent-turn')
+    expect(await request(current, deliveryId)).toMatchObject({ isError: true })
+    expect(owner.abort).not.toHaveBeenCalled()
+    owner.setWorkerTurn('worker-turn')
+    expect(JSON.parse((await request(current, deliveryId)).output)).toEqual({
+      requested: true,
+      delivery_id: deliveryId
+    })
+    expect(owner.abort.mock.calls).toEqual([[sessionId, 'worker-turn']])
+  })
+
+  it('rejects a background receipt and a missing project source when cancelling direct work', async () => {
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const next = (id: string) =>
+      owner.next(id, text, (session, source) => publications.recordInputTx(dbh.db, session, source))
+    const initial = next('initial')
+    const first = await dispatchWork(initial, { message: text })
+    const second = await dispatchWork(initial, { message: text, item: 2 })
+    await cancelWork(initial, first.deliveryId)
+    const [receipt] = messages.listAcceptedSessionDeliveries(owner.sessionId)
+    const completion = owner.receive(receipt.id)
+    await expect(cancelWork(completion, second.deliveryId)).rejects.toThrow()
+    settle(completion)
+    const current = next('stop')
+    dbh.db
+      .update(inputs)
+      .set({ data: sql`json_remove(${inputs.data}, '$.paInput')` })
+      .where(eq(inputs.id, initial.sourceRef))
+      .run()
+    await expect(cancelWork(current, second.deliveryId)).rejects.toThrow()
+    expect(messages.getSessionMessage(second.sessionId, second.deliveryId).delivery?.status).toBe('accepted')
+  })
+
+  it('reserves cancellation of delegated children for the global owner even with the raw delivery id', async () => {
     const origin = begin()
     const a = await coordinateProject(origin, reserve())
     const b = await coordinateProject(origin, reserve(2))
     const owner = seedCoordinatorTurn(dbh.db, project)
     const start = owner.receive(a.deliveryId)
     const child = await dispatchWork(start, { message: text })
+    await expect(cancelWork(start, child.deliveryId)).rejects.toThrow()
     settle(start)
     const turn = owner.receive(b.deliveryId)
     await expect(cancelWork(turn, child.deliveryId)).rejects.toThrow()
+    const direct = owner.next('direct', text, (session, source) => publications.recordInputTx(dbh.db, session, source))
+    await expect(cancelWork(direct, child.deliveryId)).rejects.toThrow()
     pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)
   })
 

@@ -17,6 +17,7 @@ import {
   openAssistant,
   privateText,
   profileRows,
+  receiptRows,
   revisions,
   send,
   surface,
@@ -658,6 +659,61 @@ async function ordinarySessions(page: Page, ids: string[]) {
   expect(response.status).toBe(200)
   return z.object({ items: z.array(z.object({ id: z.string() })) }).parse(response.data).items
 }
+
+test('cancels running work from the project conversation that assigned it', async ({ desktop }) => {
+  const {
+    first: { page },
+    model
+  } = desktop
+  await openAssistant(page)
+  await setupProjectsShortcut(page)
+  const project = await createProject(page, 'Editorial')
+  await openProject(page, project)
+  const view = projectsView(page)
+  const worker = await dispatchWork(view, model, 'Prepare the weekly report for this project.')
+  const card = timeline(view).getByRole('article', { name: title })
+  await expect(card.getByText('In progress', { exact: true })).toBeVisible()
+  const prompt = 'Cancel this weekly report.'
+  await sendFrom(view, prompt)
+  const turn = await model.user('receive a cancellation while the worker is still running', prompt)
+  const input_id = modelInputId(inspectRequest(turn).currentUserText)
+  const listed = await callTool(model, turn, 'identify the active delivery', paTools.list, { input_id })
+  const { work } = toolJson(listed.request, listed.call, workListShape)
+  expect(work).toHaveLength(1)
+  const { delivery_id } = work[0]
+  const cancel = 'mcp__cherry_tools__cancel_work'
+  expect(listed.request.body.tools).toEqual(
+    expect.arrayContaining([expect.objectContaining({ function: expect.objectContaining({ name: cancel }) })])
+  )
+  const result = await callTool(model, listed.request, 'cancel the original project work', cancel, {
+    input_id,
+    delivery_id
+  })
+  expect(
+    toolJson(result.request, result.call, z.object({ requested: z.literal(true), delivery_id: z.string() }))
+  ).toEqual({ requested: true, delivery_id })
+  await worker.closed
+  await expect(card.getByText('Cancelled', { exact: true })).toBeVisible()
+  const ack = await callTool(model, result.request, 'acknowledge the request', paTools.publish, {
+    input_id,
+    message: 'I requested cancellation.'
+  })
+  model.answer(ack.request, 'end the cancellation turn', privateText)
+  const receipt = await model.next(
+    'receive the cancellation receipt',
+    ({ latestRole, latestText }) =>
+      latestRole === 'user' && latestText.includes(delivery_id) && latestText.includes('status="cancelled"')
+  )
+  const confirmation = 'The weekly report has been cancelled.'
+  const sent = await callTool(model, receipt, 'confirm the observed cancellation', paTools.publish, {
+    message: confirmation
+  })
+  model.answer(sent.request, 'settle the cancellation receipt', privateText)
+  await expect.poll(() => receiptRows(delivery_id).map((row) => row.status)).toEqual(['consumed'])
+  await expect(timeline(view).getByText(confirmation, { exact: true })).toBeVisible()
+  await expect(view.getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
+  expect((await conversation(page)).work).toHaveLength(0)
+})
 
 test('keeps same-name project and global work on their original authorized paths', async ({ desktop }) => {
   const { first, model, evidence } = desktop

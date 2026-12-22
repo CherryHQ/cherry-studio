@@ -3027,6 +3027,55 @@ console.log(JSON.stringify({ visible, denied }));`
       expect(onDelivery).toHaveBeenCalledTimes(1)
     })
 
+    it.each(['global', 'project'] as const)(
+      'requests cancellation of queued direct work through the native %s coordinator',
+      async (scope) => {
+        const workspaceId = snapshot.session.workspaceId
+        await selectCoordinator()
+        if (scope === 'project') {
+          personalAssistantService.enableProject({ workspaceId })
+          const project = personalAssistantService.ensureProjectCoordinator(workspaceId)
+          input = { ...input, sessionId: project.mainSessionId, agentId: project.agentId }
+          snapshot = {
+            ...snapshot,
+            session: agentSessionService.getById(project.mainSessionId),
+            agent: { ...agentService.getAgent(project.agentId)!, model: modelId }
+          }
+        }
+        await useActualProjectTools()
+        addDefaultAssistant()
+        const user = message('Queue the report, then cancel it.')
+        recordCoordinatorInput(user.id)
+        const cancel = 'mcp__cherry_tools__cancel_work'
+        script = respondingModel((_request, index) => {
+          if (index === 1)
+            return assistantReply(
+              [toolCallPart('queue', dispatch, { item: 1, title: 'Report', message: 'Prepare the report.' })],
+              'toolUse'
+            )
+          if (index === 2) {
+            const { delivery_id } = JSON.parse(messageText(findToolOutput('queue')!))
+            return assistantReply([toolCallPart('cancel', cancel, { delivery_id })], 'toolUse')
+          }
+          return assistantReply('Cancellation requested.')
+        })
+
+        const { settled } = await mainTurn(user, 'auto')
+        expect((await settled).threw).toBeUndefined()
+        expect(script.calls[0].tools.map(({ name }) => name)).toContain(cancel)
+        const [work] = dbh.db.select().from(assistantWorkTable).all()
+        expect(JSON.parse(messageText(findToolOutput('cancel')!))).toEqual({
+          requested: true,
+          delivery_id: work.deliveryId
+        })
+        expect(messages.getSessionMessage(work.sessionId, work.deliveryId).delivery).toMatchObject({
+          status: 'failed',
+          error: { code: 'CANCELLED' }
+        })
+        expect(toolApprovalRegistry.listForSession(input.sessionId)).toEqual([])
+      }
+    )
+
     it('runs default project work and returns one terminal reply from the authorized headless native project root', async () => {
       const workerAgentId = input.agentId
       const workspaceId = snapshot.session.workspaceId

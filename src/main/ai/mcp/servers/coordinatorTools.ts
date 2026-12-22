@@ -471,7 +471,7 @@ export function createCoordinatorTools(): CoordinatorTool[] {
     ),
     tool(
       'cancel_work',
-      'Cancel the current request for one selected work item. Check the outcome before reporting success.',
+      'Request cancellation by delivery_id for work you assigned directly for a user. Check the outcome before reporting that work stopped.',
       z.strictObject({ delivery_id: id, input_id }),
       async (origin, args) => {
         await cancelWork(origin, args.delivery_id)
