@@ -8,16 +8,17 @@ import enUS from '@renderer/i18n/locales/en-us.json'
 import esES from '@renderer/i18n/locales/es-es.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import i18n from '@renderer/i18n/resolver'
+import { NON_VISION_IMAGE_GUIDANCE } from '@shared/ai/nonVisionImageGuidance'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 vi.mock('@renderer/services/toast', (importOriginal) => importOriginal())
 vi.mock('@cherrystudio/ui', async () => import('@cherrystudio/ui/components/primitives/toast'))
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openRoute: vi.fn(), openSettingsTab: vi.fn() }))
 
 vi.mock('@renderer/i18n/resolver', async () => ({ default: (await import('i18next')).createInstance() }))
 
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute, openSettingsTab } from '@renderer/services/mainWindowNavigation'
 
 import { toast } from '../toast'
 
@@ -195,5 +196,70 @@ describe('provider sign-in toasts', () => {
     expect(shown.action?.label).toBe(enUS['toast.error.configure'])
     await shown.action!.onClick()
     expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
+  })
+})
+
+describe('non-vision image guidance toasts', () => {
+  describe.each([
+    ['English', 'en', enUS],
+    ['Chinese', 'zh', zhCN]
+  ] as const)('%s', (_label, language, catalog) => {
+    it.each([
+      ['structured', { providerErrorCategory: 'ocr', i18nKey: 'image_unreadable_for_non_vision_model' }],
+      ['legacy', {}]
+    ])('uses attachment guidance for a %s failure and keeps raw diagnostics', async (_shape, fields) => {
+      await i18n.changeLanguage(language)
+      const key = toast.errorFromException(
+        { name: 'NonVisionImageOcrError', message: NON_VISION_IMAGE_GUIDANCE, ...fields },
+        { provider: { id: 'deepseek', name: 'DeepSeek' }, modelName: 'DeepSeek V4 Flash' }
+      )
+      expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
+        title: catalog['error.image_unreadable_for_non_vision_model'],
+        type: 'warning',
+        details: NON_VISION_IMAGE_GUIDANCE,
+        description: 'DeepSeek · DeepSeek V4 Flash',
+        action: undefined
+      })
+    })
+  })
+
+  it('keeps the generic OCR title for an engine initialization failure', () => {
+    const key = toast.errorFromException(new Error('OCR engine not initialized'))
+    expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
+      title: enUS['error.diagnosis.ocr'],
+      type: 'warning',
+      details: 'OCR engine not initialized'
+    })
+  })
+
+  it('keeps an unknown error as a raw safe title without separate details', () => {
+    const key = toast.errorFromException({
+      name: 'Error',
+      message: 'Opaque local failure',
+      i18nKey: 'tool_call_limit_reached'
+    })
+    expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
+      title: 'Opaque local failure',
+      type: 'error',
+      details: undefined
+    })
+  })
+
+  it('retains an explicit MCP category title and server description', async () => {
+    vi.mocked(openRoute).mockClear()
+    const key = toast.errorFromException(new Error('OCR engine not initialized'), {
+      category: 'mcp',
+      mcpServer: { id: 'server/one', name: 'Image tools' }
+    })
+    const notification = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(notification).toMatchObject({
+      title: enUS['error.diagnosis.mcp'],
+      type: 'warning',
+      description: 'Image tools',
+      details: 'OCR engine not initialized',
+      action: { label: enUS['toast.error.mcp'], onClick: expect.any(Function) }
+    })
+    await notification.action!.onClick()
+    expect(openRoute).toHaveBeenCalledWith('/app/marketplace/mcp/server%2Fone')
   })
 })

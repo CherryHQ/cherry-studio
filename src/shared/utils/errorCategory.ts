@@ -1,5 +1,4 @@
 import { isContextOverflowMessage } from '@cherrystudio/ai-core/contextOverflow'
-
 // Single source of error-text recognition. Main classifies subprocess stderr, the renderer
 // classifies provider responses; both must agree on precedence (region before 403, quota
 // before 429, feature timeouts before generic network).

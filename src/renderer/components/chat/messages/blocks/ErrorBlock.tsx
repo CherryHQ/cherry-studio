@@ -68,7 +68,8 @@ const ErrorMessage: React.FC<{
   category: ErrorCategory
   providerId?: string
   headingUsesAppOwnedKey?: boolean
-}> = ({ error, category, providerId, headingUsesAppOwnedKey }) => {
+  headline?: string
+}> = ({ error, category, providerId, headingUsesAppOwnedKey, headline }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
 
@@ -96,7 +97,9 @@ const ErrorMessage: React.FC<{
     // When the heading already displays `t(i18nKey)`, avoid repeating it in the body;
     // only render the supplementary detail line if present.
     if (headingUsesAppOwnedKey) {
-      return hasDetailKey ? t(detailFullKey, detailValues) : null
+      if (hasDetailKey) return t(detailFullKey, detailValues)
+      const rawText = providerErrorText(error)
+      return rawText && rawText !== headline ? rawText : null
     }
 
     if (providerId && (error?.providerId || t(i18nKey).includes('<provider>'))) {
@@ -122,16 +125,21 @@ const ErrorMessage: React.FC<{
         />
       )
     }
+    const guidance = t(i18nKey)
+    const duplicatesHeadline = guidance === headline
     // An app-owned detail key carries the localized "why" (e.g. which OCR path failed);
     // its values may embed a verbatim provider diagnostic.
     if (hasDetailKey) {
+      if (duplicatesHeadline) return t(detailFullKey, detailValues)
       return (
         <span>
-          {t(i18nKey)} {t(detailFullKey, detailValues)}
+          {guidance} {t(detailFullKey, detailValues)}
         </span>
       )
     }
-    return t(i18nKey)
+    if (!duplicatesHeadline) return guidance
+    const rawText = providerErrorText(error)
+    return rawText && rawText !== headline ? rawText : null
   }
 
   if (i18n.exists(errorKey)) {
@@ -156,7 +164,8 @@ const ErrorMessage: React.FC<{
     )
   }
 
-  return providerErrorText(error)
+  const rawText = providerErrorText(error)
+  return rawText && rawText !== headline ? rawText : null
 }
 
 const MessageErrorInfo: React.FC<{
@@ -381,6 +390,7 @@ const MessageErrorInfo: React.FC<{
               providerId={providerId}
               category={classification.category}
               headingUsesAppOwnedKey={useAppOwnedHeading}
+              headline={aiSummary || localizedErrorMessage}
             />
           )}
         </div>
