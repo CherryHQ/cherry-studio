@@ -213,17 +213,17 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
       expect(snapshot.disallowedToolNames()).toContain('mcp__docs__search')
     })
   
-  it.each(['mcp__mcp-a', 'mcp__mcp-a__*'])(
-    'translates the server-scoped legacy exclusion %s onto the claimed name only',
-    async (rule) => {
-      const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([rule], ['mcp-a', 'mcp-b']))
+    it.each(['mcp__mcp-a', 'mcp__mcp-a__*'])(
+      'translates the server-scoped legacy exclusion %s onto the claimed name only',
+      async (rule) => {
+        const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([rule], ['mcp-a', 'mcp-b']))
 
-      expect(snapshot.isDisabled('mcp__docs__search')).toBe(true)
-      expect(snapshot.isDisabled('mcp__docs-706f9c9b__search')).toBe(false)
-      expect(snapshot.disallowedToolNames()).toContain('mcp__docs__search')
-      expect(snapshot.disallowedToolNames()).not.toContain('mcp__docs-706f9c9b__search')
-    }
-  )
+        expect(snapshot.isDisabled('mcp__docs__search')).toBe(true)
+        expect(snapshot.isDisabled('mcp__docs-706f9c9b__search')).toBe(false)
+        expect(snapshot.disallowedToolNames()).toContain('mcp__docs__search')
+        expect(snapshot.disallowedToolNames()).not.toContain('mcp__docs-706f9c9b__search')
+      }
+    )
 })
 
 it('resolves the runtime name Claude Code derives from the SDK server key', async () => {
