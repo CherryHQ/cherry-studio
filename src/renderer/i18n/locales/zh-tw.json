@@ -366,6 +366,7 @@
   "agent.right_pane.info.desktop_control.stopping": "正在停止",
   "agent.right_pane.info.desktop_control.title": "桌面控制",
   "agent.right_pane.info.desktop_control.unconfirmed": "尚未確認清理完成",
+  "agent.right_pane.info.finished_tasks": "已結束任務",
   "agent.right_pane.info.mcp_servers": "MCP 連接器",
   "agent.right_pane.info.other_tasks": "其他任務",
   "agent.right_pane.info.plan": "計畫",
