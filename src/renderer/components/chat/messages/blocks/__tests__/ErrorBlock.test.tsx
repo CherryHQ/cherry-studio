@@ -23,6 +23,7 @@ import {
 } from '../../../../../../main/ai/runtime/claudeCode/processExitDiagnostics'
 // Exercise the desktop serializer before rendering the Work error card.
 import { serializeError } from '../../../../../../main/ai/utils/serializeError'
+import { createTerminalSentinelError } from '../../../../../../main/data/services/utils/terminalSentinel'
 import { OAuthAuthenticationRequiredError } from '../../../../../../main/services/oauth/errors'
 import { useMessageErrorActions } from '../../hooks/useMessageErrorActions'
 import type { MessageListActions, MessageListItem } from '../../types'
@@ -181,6 +182,7 @@ describe('ErrorBlock', () => {
     const guidanceElements = screen.getAllByText(guidance, { exact: true })
     expect(guidanceElements).toHaveLength(1)
     expect(guidanceElements[0]).toBeVisible()
+    expect(screen.queryByText(NON_VISION_IMAGE_GUIDANCE)).not.toBeInTheDocument()
     expect(screen.queryByText(zhCN['error.diagnosis.unknown'], { exact: true })).not.toBeInTheDocument()
     expect(screen.queryByText(zhCN['error.diagnosis.ocr'], { exact: true })).not.toBeInTheDocument()
     await user.click(screen.getByText(zhCN['common.detail'], { exact: true }))
@@ -243,32 +245,6 @@ describe('ErrorBlock', () => {
       }
     )
   })
-
-  it.each([undefined, 'missing_ocr_detail'])(
-    'keeps a differing raw diagnostic without valid localized detail (%s)',
-    (detailI18nKey) => {
-      mocks.translations = new Map(Object.entries(enUS))
-      mocks.i18nKeys = new Set(Object.keys(enUS))
-      const { container } = render(
-        <ErrorBlock
-          partId="message-1-part-0"
-          error={{
-            name: 'NonVisionImageOcrError',
-            message: 'OCR processor returned no usable output',
-            stack: null,
-            providerErrorCategory: 'ocr',
-            i18nKey: 'image_unreadable_for_non_vision_model',
-            ...(detailI18nKey ? { detailI18nKey } : {})
-          }}
-          message={message}
-        />
-      )
-
-      expect(screen.getByText(enUS['error.image_unreadable_for_non_vision_model'], { exact: true })).toBeVisible()
-      expect(screen.getByText('OCR processor returned no usable output', { exact: true })).toBeVisible()
-      expect(container.textContent?.split(enUS['error.image_unreadable_for_non_vision_model'])).toHaveLength(2)
-    }
-  )
 
   it.each(['[SQLITE_BUSY] database is locked', 'operation timed out'])(
     'shows the serialized local initialization cause without network guidance (%s)',
@@ -873,7 +849,7 @@ required service tier.`
     expect(diagnoseMessageError).not.toHaveBeenCalled()
   })
 
-  it('keeps a differing app-owned body and its localized detail under a category headline', () => {
+  it('renders an app-owned heading alongside its localized detail', () => {
     mocks.translations = new Map(Object.entries(enUS))
     mocks.i18nKeys = new Set(Object.keys(enUS))
     render(
@@ -899,58 +875,99 @@ required service tier.`
     ).toBeVisible()
   })
 
-  it.each([enUS, zhCN])('explains invalid request headers without blaming a specific credential', (catalog) => {
+  it.each([enUS, zhCN])('explains invalid request headers without blaming a specific credential', async (catalog) => {
+    const user = userEvent.setup()
+    const openErrorDetail = vi.fn()
+    mocks.actions = { openErrorDetail }
     const key = 'error.provider_request_headers_invalid'
     mocks.translations = new Map(Object.entries(catalog))
     mocks.i18nKeys.add(key)
+    const error = {
+      name: 'ProviderRequestHeadersError',
+      message:
+        'Cannot convert argument to a ByteString because the character at index 7 has a value of 38169 which is greater than 255.',
+      stack: null,
+      i18nKey: 'provider_request_headers_invalid'
+    }
 
-    render(
-      <ErrorBlock
-        partId="message-1-part-0"
-        error={{
-          name: 'ProviderRequestHeadersError',
-          message:
-            'Cannot convert argument to a ByteString because the character at index 7 has a value of 38169 which is greater than 255.',
-          stack: null,
-          i18nKey: 'provider_request_headers_invalid'
-        }}
-        message={message}
-      />
-    )
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
 
     expect(screen.getByText(catalog[key])).toBeVisible()
+    expect(screen.queryByText(/ByteString/)).not.toBeInTheDocument()
     expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
     expect(screen.queryByText(catalog['error.diagnosis.auth'])).not.toBeInTheDocument()
+    await user.click(screen.getByText(catalog['common.detail'], { exact: true }))
+    expect(openErrorDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ error, message, localizedErrorMessage: catalog[key] })
+    )
   })
 
   it.each([enUS, zhCN])(
     'renders durable_storage_failed as the heading on a model-attributed message without unknown fallback',
-    (catalog) => {
+    async (catalog) => {
+      const user = userEvent.setup()
       const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
-      mocks.actions = { diagnoseMessageError }
+      const openErrorDetail = vi.fn()
+      mocks.actions = { diagnoseMessageError, openErrorDetail }
       mocks.translations = new Map(Object.entries(catalog))
       mocks.i18nKeys.add('error.durable_storage_failed')
+      const error = {
+        name: 'Error',
+        message: 'Could not open the work session database at "/tmp/store.sqlite"',
+        cause: 'Error: unable to open database file',
+        stack: null,
+        i18nKey: 'durable_storage_failed'
+      }
 
-      render(
-        <ErrorBlock
-          partId="message-1-part-0"
-          error={{
-            name: 'Error',
-            message: 'Could not open the work session database at "/tmp/store.sqlite"',
-            cause: 'Error: unable to open database file',
-            stack: null,
-            i18nKey: 'durable_storage_failed'
-          }}
-          message={message}
-        />
-      )
+      render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
 
       expect(screen.getAllByText(catalog['error.durable_storage_failed'])).toHaveLength(1)
+      expect(screen.queryByText(/\/tmp\/store\.sqlite/)).not.toBeInTheDocument()
       expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
       expect(screen.queryByText(GO_TO_SETTINGS_LABEL)).not.toBeInTheDocument()
       expect(diagnoseMessageError).not.toHaveBeenCalled()
+      await user.click(screen.getByText(catalog['common.detail'], { exact: true }))
+      expect(openErrorDetail).toHaveBeenCalledWith(
+        expect.objectContaining({ error, message, localizedErrorMessage: catalog['error.durable_storage_failed'] })
+      )
     }
   )
+
+  it.each([
+    createTerminalSentinelError('turn.interrupted'),
+    createTerminalSentinelError('turn.no_content'),
+    createTerminalSentinelError('turn.orphaned_by_restart'),
+    {
+      name: 'ToolLoopTerminalError',
+      message: 'Tool call limit reached before producing a final answer.',
+      stack: null,
+      i18nKey: 'tool_call_limit_reached'
+    },
+    {
+      name: 'ContentFilteredError',
+      message: 'Response was blocked by the provider content filter.',
+      stack: null,
+      i18nKey: 'content_filtered'
+    },
+    {
+      name: 'WebSearchError',
+      message: 'Web search API key is missing.',
+      stack: null,
+      i18nKey: 'web_search_api_key_missing'
+    }
+  ] as const)('hides raw English message under localized zh-CN heading for app-owned error $i18nKey', (error) => {
+    mocks.language = 'zh-CN'
+    mocks.translations = new Map(Object.entries(zhCN))
+    mocks.i18nKeys = new Set(Object.keys(zhCN))
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={message} />)
+
+    const key = `error.${error.i18nKey}` as keyof typeof zhCN
+    const rawMessage = error.message ?? ''
+    expect(rawMessage).not.toBe('')
+    expect(screen.getAllByText(zhCN[key], { exact: true })).toHaveLength(1)
+    expect(screen.queryByText(rawMessage)).not.toBeInTheDocument()
+  })
 
   it.each([
     [enUS, 'durable_database_failed', 'no such table: durable_metadata'],

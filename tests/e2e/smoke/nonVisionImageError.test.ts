@@ -32,15 +32,16 @@ test('normal Chat shows attachment guidance for an image sent to a non-vision mo
         'app.language': 'en-US',
         'app.privacy.policy_version': policyVersion,
         'app.onboarding.provider_setup.status': 'skipped',
+        'feature.file_processing.default_image_to_text': 'paddleocr',
         'menu.presentation_mode': 'cherry',
         'topic.naming.enabled': false
       })
     }, LATEST_PRIVACY_POLICY_VERSION)
     await page.reload()
     await selectSidebarApp(page, 'Chat')
-    expect(
-      await page.evaluate(() => window.api.preference.get('feature.file_processing.default_image_to_text'))
-    ).toBeNull()
+    expect(await page.evaluate(() => window.api.preference.get('feature.file_processing.default_image_to_text'))).toBe(
+      'paddleocr'
+    )
 
     const provider = await page.evaluate(
       ({ providerId, providerDisplayName, baseUrl }) =>
@@ -147,6 +148,8 @@ test('normal Chat shows attachment guidance for an image sent to a non-vision mo
     const errorBlock = chatView.locator('[data-ui~="chat.message-error-info"]').filter({ hasText: guidance })
     await expect(errorBlock).toHaveCount(1)
     await expect.poll(async () => (await errorBlock.innerText()).split(guidance).length - 1).toBe(1)
+    const expectedDetail = en['error.ocr_detail_failed'].replace('{{reason}}', 'API key is required')
+    await expect(errorBlock).toContainText(expectedDetail)
     await expect(composer.getByText(fixtureFileName, { exact: true })).toHaveCount(0)
     const headline = chatView.getByText(en['error.image_unreadable_for_non_vision_model'], { exact: true })
     await expect(headline).toBeVisible({ timeout: 60_000 })

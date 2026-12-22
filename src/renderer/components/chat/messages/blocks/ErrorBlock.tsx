@@ -22,6 +22,7 @@ import {
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { isNonVisionImageGuidance } from '@shared/ai/nonVisionImageGuidance'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { isIncompleteMaxOutputTokensError, parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
@@ -97,9 +98,7 @@ const ErrorMessage: React.FC<{
     // When the heading already displays `t(i18nKey)`, avoid repeating it in the body;
     // only render the supplementary detail line if present.
     if (headingUsesAppOwnedKey) {
-      if (hasDetailKey) return t(detailFullKey, detailValues)
-      const rawText = providerErrorText(error)
-      return rawText && rawText !== headline ? rawText : null
+      return hasDetailKey ? t(detailFullKey, detailValues) : null
     }
 
     if (providerId && (error?.providerId || t(i18nKey).includes('<provider>'))) {
@@ -125,21 +124,14 @@ const ErrorMessage: React.FC<{
         />
       )
     }
-    const guidance = t(i18nKey)
-    const duplicatesHeadline = guidance === headline
-    // An app-owned detail key carries the localized "why" (e.g. which OCR path failed);
-    // its values may embed a verbatim provider diagnostic.
     if (hasDetailKey) {
-      if (duplicatesHeadline) return t(detailFullKey, detailValues)
       return (
         <span>
-          {guidance} {t(detailFullKey, detailValues)}
+          {t(i18nKey)} {t(detailFullKey, detailValues)}
         </span>
       )
     }
-    if (!duplicatesHeadline) return guidance
-    const rawText = providerErrorText(error)
-    return rawText && rawText !== headline ? rawText : null
+    return t(i18nKey)
   }
 
   if (i18n.exists(errorKey)) {
@@ -165,7 +157,14 @@ const ErrorMessage: React.FC<{
   }
 
   const rawText = providerErrorText(error)
-  return rawText && rawText !== headline ? rawText : null
+  if (
+    !rawText ||
+    rawText === headline ||
+    (isNonVisionImageGuidance(rawText) && headline === t('error.image_unreadable_for_non_vision_model'))
+  ) {
+    return null
+  }
+  return rawText
 }
 
 const MessageErrorInfo: React.FC<{
