@@ -23,12 +23,6 @@ import { appendInternalAgentContinuation } from './utils/agentContinuation'
 import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
 import {
-  AUTO_MODE_CLASSIFIER_IDLE_TIMEOUT_MS,
-  AUTO_MODE_CLASSIFIER_MAX_RETRIES,
-  type ClaudeAutoModeClassifierInfo,
-  detectClaudeAutoModeClassifier
-} from './utils/autoModeClassifier'
-import {
   compactOutboundMedia,
   outboundMediaBudgetFor,
   pruneOutboundMedia,
@@ -193,22 +187,8 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     : budgetedMessages
   const tools = converter.toAiSdkTools?.(effectiveParams, endpoint.endpointType)
   const streamOptions = converter.extractStreamOptions(effectiveParams)
-  const detectedClassifier =
-    inputFormat === 'anthropic' && outputFormat === 'anthropic'
-      ? detectClaudeAutoModeClassifier(effectiveParams as MessageCreateParams, {
-          isInternalAnthropicAgentRequest,
-          isStreaming: request.isStreaming
-        })
-      : undefined
-  let autoModeClassifier: ClaudeAutoModeClassifierInfo | undefined = detectedClassifier
   if (endpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && streamOptions.stopSequences?.length) {
-    if (autoModeClassifier) {
-      // OpenAI Responses rejects `stop_sequences`; strip it here and emulate locally in proxyStream.
-      autoModeClassifier = { ...autoModeClassifier, strippedStopSequences: [...streamOptions.stopSequences] }
-      delete streamOptions.stopSequences
-    } else {
-      throw new UnsupportedFunctionalityError({ functionality: 'Stop sequences on a Responses upstream' })
-    }
+    throw new UnsupportedFunctionalityError({ functionality: 'Stop sequences on a Responses upstream' })
   }
   if (
     streamOptions.output?.name === 'json' &&
@@ -283,7 +263,9 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     callOverrides,
     adapterOptions,
     internal,
-    autoModeClassifier,
+    idleTimeoutMs: config.idleTimeoutMs,
+    maxRetries: config.maxRetries,
+    allowCallerFallbacks: config.allowCallerFallbacks,
     continuationAppended: messages !== budgetedMessages,
     modelString: request.modelString
   }
@@ -292,9 +274,8 @@ export async function prepareGatewayMessage(config: MessageConfig) {
 export function gatewayPromptOptions(
   request: Awaited<ReturnType<typeof prepareGatewayMessage>>,
   usageContext: InProcessUsageContext | undefined,
-  idleTimeoutMs?: number
+  idleTimeoutMs = request.idleTimeoutMs ?? GATEWAY_STREAM_IDLE_TIMEOUT_MS
 ) {
-  const isClassifier = request.autoModeClassifier !== undefined
   return {
     ...request.turnOptions,
     uniqueModelId: request.uniqueModelId,
@@ -304,11 +285,10 @@ export function gatewayPromptOptions(
     contextOwner: 'caller' as const,
     ...(request.adapterOptions.captureReplay && { replayProviderState: true }),
     ...(request.internal && request.agentSessionId && { repairRejectedRequest: true }),
-    ...(isClassifier && { allowCallerFallbacks: true }),
+    ...(request.allowCallerFallbacks && { allowCallerFallbacks: true }),
     ...(usageContext ? { usageContext } : {}),
     ...(request.agentSessionId ? { conversationId: request.conversationId, tokenUsageSource: 'agent' as const } : {}),
-    idleTimeoutMs:
-      idleTimeoutMs ?? (isClassifier ? AUTO_MODE_CLASSIFIER_IDLE_TIMEOUT_MS : GATEWAY_STREAM_IDLE_TIMEOUT_MS),
-    maxRetries: isClassifier ? AUTO_MODE_CLASSIFIER_MAX_RETRIES : (0 as const)
+    idleTimeoutMs,
+    maxRetries: request.maxRetries ?? (0 as const)
   }
 }

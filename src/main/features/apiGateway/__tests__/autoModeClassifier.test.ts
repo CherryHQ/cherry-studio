@@ -2,6 +2,7 @@ import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { Message, MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CHERRY_REASONING_EFFORT_HEADER } from '@main/ai/constants'
 import type { StreamListener } from '@main/ai/streamManager/types'
 import { BaseService } from '@main/core/lifecycle'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
@@ -79,6 +80,7 @@ vi.mock('../adapters', async (importOriginal) => {
   }
 })
 
+import { processClaudeAutoModeClassifierRequest } from '../claudeAutoModeClassifier'
 import { processMessage } from '../proxyStream'
 import {
   AUTO_MODE_CLASSIFIER_IDLE_TIMEOUT_MS,
@@ -274,20 +276,50 @@ describe('autoModeClassifier detection and verdict utilities', () => {
   })
 })
 
-describe('autoModeClassifier gateway integration', () => {
-  it('strips stop_sequences for OPENAI_RESPONSES classifier calls and emulates </block> truncation', async () => {
+describe('claudeAutoModeClassifier route interceptor', () => {
+  it('returns undefined for non-classifier requests and preserves OPENAI_RESPONSES stop_sequences validation', async () => {
+    registerModels([{ providerId: 'openai', modelId: 'gpt-5-mini', endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES }])
+    const config = {
+      params: {
+        model: 'openai:gpt-5-mini',
+        max_tokens: 128,
+        stop_sequences: ['END'],
+        messages: [{ role: 'user', content: 'Say hello' }]
+      },
+      inputFormat: 'anthropic' as const,
+      outputFormat: 'anthropic' as const,
+      requestHeaders: new Headers({ 'x-cherry-agent-session-id': 'session-auto-1' })
+    }
+
+    expect(processClaudeAutoModeClassifierRequest(config)).toBeUndefined()
+    await expect(processMessage(config)).rejects.toBeInstanceOf(UnsupportedFunctionalityError)
+  })
+
+  it('disables thinking, strips stop_sequences for OPENAI_RESPONSES, and emulates </block> truncation', async () => {
     registerModels([{ providerId: 'openai', modelId: 'gpt-5-mini', endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES }])
     mockAdapterResponses.push(buildAnthropicMessage('<block>no</block>\nExtra rationale after stop tag.'))
+    const release = vi.fn()
 
-    const response = await processMessage({
-      params: buildClassifierParams(),
-      inputFormat: 'anthropic',
-      outputFormat: 'anthropic',
-      requestHeaders: new Headers({ 'x-cherry-agent-session-id': 'session-auto-1' })
-    })
+    const intercepted = processClaudeAutoModeClassifierRequest(
+      {
+        params: buildClassifierParams(),
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers({
+          'x-cherry-agent-session-id': 'session-auto-1',
+          // Session carries high reasoning effort; the classifier interceptor must override it to 'none'.
+          [CHERRY_REASONING_EFFORT_HEADER]: 'high'
+        })
+      },
+      release
+    )
+    expect(intercepted).toBeDefined()
+    const response = await intercepted!
 
+    expect(release).toHaveBeenCalledTimes(1)
     expect(mockStreamPrompt).toHaveBeenCalledTimes(1)
     const promptCall = mockStreamPrompt.mock.calls[0][0]
+    expect(promptCall.reasoningEffort).toBe('none')
     expect(promptCall.callOverrides.stopSequences).toBeUndefined()
     expect(promptCall.idleTimeoutMs).toBe(AUTO_MODE_CLASSIFIER_IDLE_TIMEOUT_MS)
     expect(promptCall.maxRetries).toBe(AUTO_MODE_CLASSIFIER_MAX_RETRIES)
@@ -297,24 +329,6 @@ describe('autoModeClassifier gateway integration', () => {
     expect(body.stop_reason).toBe('stop_sequence')
     expect(body.stop_sequence).toBe('</block>')
     expect(body.content).toEqual([{ type: 'text', text: '<block>no', citations: null }])
-  })
-
-  it('still rejects stop_sequences on OPENAI_RESPONSES for non-classifier requests', async () => {
-    registerModels([{ providerId: 'openai', modelId: 'gpt-5-mini', endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES }])
-
-    await expect(
-      processMessage({
-        params: {
-          model: 'openai:gpt-5-mini',
-          max_tokens: 128,
-          stop_sequences: ['END'],
-          messages: [{ role: 'user', content: 'Say hello' }]
-        },
-        inputFormat: 'anthropic',
-        outputFormat: 'anthropic',
-        requestHeaders: new Headers({ 'x-cherry-agent-session-id': 'session-auto-1' })
-      })
-    ).rejects.toBeInstanceOf(UnsupportedFunctionalityError)
   })
 
   it('retries once on a configured fallback model when the classifier returns an empty response', async () => {
@@ -329,27 +343,38 @@ describe('autoModeClassifier gateway integration', () => {
       buildAnthropicMessage(null, { id: 'msg_empty' }),
       buildAnthropicMessage('<block>no</block>', { id: 'msg_fallback_ok' })
     )
+    const release = vi.fn()
 
-    const response = await processMessage({
-      params: buildClassifierParams({ model: 'nvidia:deepseek-v4' }),
-      inputFormat: 'anthropic',
-      outputFormat: 'anthropic',
-      requestHeaders: new Headers({ 'x-cherry-agent-session-id': 'session-auto-1' })
-    })
+    const response = await processClaudeAutoModeClassifierRequest(
+      {
+        params: buildClassifierParams({ model: 'nvidia:deepseek-v4' }),
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers({
+          'x-cherry-agent-session-id': 'session-auto-1',
+          [CHERRY_REASONING_EFFORT_HEADER]: 'high'
+        })
+      },
+      release
+    )!
 
-    expect(mockLogger.debug.mock.calls).toEqual([])
+    expect(release).toHaveBeenCalledTimes(1)
     expect(mockLogger.warn).toHaveBeenCalledWith(
       'Auto-mode classifier returned empty or malformed verdict; retrying',
       expect.objectContaining({
         requestKind: 'auto-mode-classifier',
         classifierStage: 1,
+        reasoningDisabled: true,
         verdictStatus: 'empty',
         retryModelAddress: 'anthropic:claude-sonnet-4-6'
       })
     )
     expect(mockStreamPrompt).toHaveBeenCalledTimes(2)
     expect(mockStreamPrompt.mock.calls[0][0].uniqueModelId).toBe(createUniqueModelId('nvidia', 'deepseek-v4'))
+    expect(mockStreamPrompt.mock.calls[0][0].reasoningEffort).toBe('none')
     expect(mockStreamPrompt.mock.calls[1][0].uniqueModelId).toBe(createUniqueModelId('anthropic', 'claude-sonnet-4-6'))
+    expect(mockStreamPrompt.mock.calls[1][0].reasoningEffort).toBe('none')
+    expect(mockStreamPrompt.mock.calls[1][0].maxRetries).toBe(0)
     const body = (await response.json()) as Message
     expect(body.id).toBe('msg_fallback_ok')
     expect(body.content).toEqual([{ type: 'text', text: '<block>no</block>', citations: null }])
