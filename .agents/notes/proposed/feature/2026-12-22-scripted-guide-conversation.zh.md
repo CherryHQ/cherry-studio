@@ -8,19 +8,29 @@ Status: proposed
 
 有两个时刻决定用户能不能看到 Cherry Studio 能做什么，目前两者都以一条通知收尾，而不是让用户动手。
 
-- 用户在外部浏览器订阅 Cherry Cloud 套餐后回到应用，看到「{{plan}} 已生效」toast；如果自动采用了目录默认模型（[云端默认模型 note](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md)），还会再弹一条「默认模型已切换为 {{model}}」toast。国内版通知中心在线时，第一条 toast 由通知中心弹窗代替。这些提示都不能让用户试用套餐模型。PR #24424 中尚未合并的提案（实现草稿 #24425）增加一个不提套餐名的弹窗，再加上一个指向输入框模型按钮的聚光引导，但仍然只停留在告诉用户某个控件在哪里。
+- 用户在外部浏览器订阅 Cherry Cloud 套餐后回到应用，看到「{{plan}} 已生效」toast；如果自动采用了目录默认模型（[云端默认模型 note](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md)），还会再弹一条「默认模型已切换为 {{model}}」toast。国内版通知中心在线时，第一条 toast 由通知中心弹窗代替。这些提示都不能让用户试用套餐模型。另有一个未合并的提案 PR #24424（实现草稿 #24425）采用不同的方式：开通弹窗，加上一个指向输入框模型按钮的聚光引导。
 - 新用户离开引导页后，看到的是一个空的「工作」页，唯一的提示是「今天想做点什么？」。没有任何地方说明 Cherry Assistant 能动手做事：查资料、写文件、做网页、定时运行。
 
 两个时刻需要的是同一件事：Cherry Assistant 打开一个会话，用按钮给出几个具体的首个任务，然后真正执行用户选中的任务。只有在用户准备好时才调用模型，这样引导本身不消耗 token，在还没有可用模型时也能运行。
 
 ## 提案
 
+### 范围：只做加法
+
+引导只在产品中新增内容。已有的一切保持现有行为，不因这项工作改变：
+
+- 「{{plan}} 已生效」toast、#26737 的「默认模型已切换为 {{model}}」toast 和国内版通知中心弹窗都完全保持原样。引导是在它们之外额外出现的，不抑制任何提示。
+- #26737 的自动采用默认模型逻辑和 Cherry Assistant 自己的模型设置都不变。引导只给它新建的会话设置模型。
+- product-guide skill 及其规则不变，脚本按现有规则编写。特别是，文案从不提套餐名，也不自己宣布订阅变化，因为 toast 和通知中心已经宣布过。
+- PR #24424 和 #24425 不做任何修改。本 Spec 是另一种方案，两者是否继续由用户决定。
+- 已有用户永远不会看到首次启动脚本。
+
 ### 一套机制，两份脚本
 
 **脚本化引导**是一段由客户端写定的 Cherry Assistant 消息序列，消息下方带快捷回复按钮。它被写入「工作」页上一个专门的 Agent 会话，不发起任何模型请求。脚本定义、状态和所有写入都由 Main 负责。同一机制服务两份脚本：
 
 1. `subscription`：付费套餐生效时发出。这份脚本先上线。
-2. `first-run`：新安装离开引导页时发出。它在之后的层中上线，基于新用户引导探索中的方案 D 原型。
+2. `first-run`：全新安装离开引导页时发出。它在之后的层中上线，基于新用户引导探索中的方案 D 原型。
 
 每一步包含一条消息、最多四个回复和一个可选的低调退出项。一个回复做以下四种事之一：
 
@@ -40,7 +50,7 @@ Status: proposed
 ### 模型上下文与 token 消耗
 
 - 脚本行永远不会进入模型上下文。`readSessionHistory` 会跳过带 `scriptedGuide` 的行，就像跳过本地处理的输入一样。
-- 在引导会话中第一次向模型提交时，Main 用一段固定的英文摘要代替这些行，长度不超过 600 个字符。摘要说明此前有一段脚本化引导、本会话使用哪个套餐和模型，以及曾提供哪些选项。这样模型能理解「第二个」之类的指代，而不用逐字重放脚本。
+- 在引导会话中第一次向模型提交时，Main 用一段固定的英文摘要代替这些行，长度不超过 600 个字符。摘要说明此前有一段脚本化引导、本会话使用哪个模型，以及曾提供哪些选项。这样模型能理解「第二个」之类的指代，而不用逐字重放脚本。
 - 交接 prompt 本身完整独立，因此任务不依赖这段摘要。
 - 发出脚本步骤、点击 `next`、`action` 和 `end` 回复以及显示引导浮层，都不会发起运行时提交，也不会记录用量。
 
@@ -59,15 +69,15 @@ Status: proposed
 
 ### 脚本 1：`subscription`（先上线）
 
-所有套餐名和模型名都来自已登录账号的实时数据：有效权益的套餐 `display_name`、其中可用于「工作」的 `plan.models`（`availableModelIds.agent`）以及模型能力。代码和文案目录中不出现任何套餐名或模型名。国内版套餐目前是 Cherry Plus，海外版是 Cherry Flash，但文案只会提到用户自己当前有效的套餐。**X** 是主推模型：`defaultModelId` 给出的目录默认模型如果是可用于「工作」的套餐模型，就用它；否则用第一个这样的模型。会话模型设为 X。
+模型名和能力来自已登录账号的实时数据：有效权益中可用于「工作」的 `plan.models`（`availableModelIds.agent`）。代码和文案目录中不出现任何套餐名或模型名。按照 product-guide 的文案规则，任何消息都不提套餐名或档位，会话使用固定的本地化标题「试试新模型」/ "Try your new models"。S1 只确认默认模型，不宣布订阅本身，因此不会与 toast 或通知中心重复。**X** 是主推模型：`defaultModelId` 给出的目录默认模型如果是可用于「工作」的套餐模型，就用它；否则用第一个这样的模型。会话模型设为 X。
 
 | ID | zh-CN | en-US | 回复 → 下一步 |
 |---|---|---|---|
-| S1a（已采用默认模型） | 「{{plan}} 已开通。默认模型已切换为 {{model}}，这个会话也用它。我可以马上用它替你做点事，选一个试试：」 | "{{plan}} is active. Your default model is now {{model}}, and this session uses it too. I can put it to work right away. Pick one:" | 查资料，写一页简报 / Research and write a brief → S2a；做一个小网页 / Build a small web page → S2b；看看其他模型 / See other models → S3；以后怎么换模型？ / How do I switch models later? → S4 |
-| S1b（默认模型未变） | 「{{plan}} 已开通。套餐里的 {{models}} 现在都能用了，你的默认模型保持不变。这个会话先用 {{model}}，选一个试试：」 | "{{plan}} is active. {{models}} are now available, and your default model stays as it was. This session starts with {{model}}. Pick one:" | 同 S1a |
+| S1a（已采用默认模型） | 「默认模型现在是 {{model}}，这个会话也用它。想先用它做点什么？选一个，我马上开始：」 | "Your default model is now {{model}}, and this session uses it too. Want to put it to work? Pick one and I'll start right away:" | 查资料，写一页简报 / Research and write a brief → S2a；做一个小网页 / Build a small web page → S2b；看看其他模型 / See other models → S3；以后怎么换模型？ / How do I switch models later? → S4 |
+| S1b（默认模型未变） | 「这个会话用的是你订阅里的 {{model}}，默认模型没有变。想先用它做点什么？选一个，我马上开始：」 | "This session uses {{model}} from your subscription; your default model hasn't changed. Want to put it to work? Pick one and I'll start right away:" | 同 S1a |
 | S2a | 「好，我用 {{model}} 来做：联网搜索最近一周的 AI 行业新闻，挑 5 条最重要的写成一页简报，保存为 Markdown 文件。文件放在这个会话的工作目录里，做完可以在右侧文件面板打开。」 | "OK, I'll use {{model}}: search the web for this week's AI news, pick the 5 most important stories, and save a one-page brief as a Markdown file in this session's workspace. You can open it from the file pane when it's done." | 开始吧 / Start（primary）→ 交接；换个模型来做 / Use another model → S3；换一个任务 / Pick another task → S1 的回复 |
 | S2b | 「好，我用 {{model}} 来做一个番茄钟网页：25 分钟专注、5 分钟休息，有开始和重置按钮。文件放在这个会话的工作目录里，做好后可以直接在 Cherry 里预览。」 | "OK, I'll use {{model}} to build a Pomodoro timer page: 25 minutes of focus, 5 minutes of rest, with Start and Reset buttons. The file goes in this session's workspace, and you can preview it right in Cherry." | 同 S2a |
-| S3 | 「{{plan}} 包含这些模型，点一个，这个会话就改用它：」后接每个套餐模型一行：名称和能力标签，并标出当前模型 | "{{plan}} includes these models. Pick one and this session switches to it:" followed by the same list | 用 {{name}} / Use {{name}}（每个其他模型一个，最多 3 个）→ action：切换 → S3b；先不换 / Keep {{model}} → 上一步的回复 |
+| S3 | 「你的订阅包含这些模型，点一个，这个会话就改用它：」后接每个套餐模型一行：名称和能力标签，并标出当前模型 | "Your subscription includes these models. Pick one and this session switches to it:" followed by the same list | 用 {{name}} / Use {{name}}（每个其他模型一个，最多 3 个）→ action：切换 → S3b；先不换 / Keep {{model}} → 上一步的回复 |
 | S3b | 「已切换为 {{model}}，输入框右下角的模型按钮也显示它了。」 | "Switched to {{model}}. The model button at the bottom right of the composer shows it too." | 有待执行的任务时：开始吧 / Start → 交接；换一个任务 / Pick another task。否则：S1 的任务回复 |
 | S4 | 「点输入框右下角的模型按钮（现在显示 {{model}}）就能换模型。想让以后的新对话默认用别的模型，去「{{settingsPath}}」。」 | "Use the model button at the bottom right of the composer (it shows {{model}}) to switch models. To change the default for new conversations, go to {{settingsPath}}." | 指给我看 / Show me → action：引导浮层；打开默认模型设置 / Open default model settings → action：跳转；回到任务 / Back to tasks → S1 的任务回复 |
 | S5（交接轮次成功结束，且用户未发送其他消息） | 「这次用的是 {{model}}。想看看别的模型做得怎么样？换一个再做一次就行。」 | "That was {{model}}. Curious how another model does it? Run it again with a different one." | 用 {{other}} 再做一次 / Run again with {{other}} → action：切换 + 用同一 prompt 交接；不用了 / No thanks → 结束 |
@@ -108,56 +118,60 @@ Status: proposed
 
 ### 触发、状态与会话生命周期
 
-- **状态。** Main 为每份脚本保存一条 `app_state` 记录，key 为 `scripted-guide:<scriptId>`，值为 `{ phase: 'started' | 'ended', sessionId, startedAt }`。记录归 Agent 会话领域中的一个 Main 生命周期服务所有。它是内部状态，必须跨重启保留，丢失会让已完成的一次性流程重复，所以适合 `app_state`。不用渲染进程持久缓存，因为它可能丢失，且 Main 读不到它来做通知判断。不用 Preference，因为这不是用户设置。记录存在的脚本在该安装上永远不会再次开始。删除会话、重启应用或登录其他账号之后也是如此。
-- **`subscription` 触发。** 现有的主窗口提醒逻辑观察到「新变为有效的付费套餐」。基线规则保持不变：登录时就已是付费账号，或重启后才发现的套餐，都不会触发引导。提醒逻辑等待 `cherry_cloud.default_model.adopt` 完成，然后调用 `ai.agent.guide.start({ scriptId: 'subscription' })`。Main 从 `CherryCloudService` 读取套餐和模型数据，而不是使用渲染进程传来的字符串。只有在写入时 `chat.default_model_id` 等于 X，才选用 S1a。
-- **`first-run` 触发。** 引导页在本窗口中把 `app.onboarding.provider_setup.status` 从 `pending` 改为 `completed` 或 `skipped`。本版本首次运行时状态已经是 `completed` 或 `skipped` 的安装，永远不会看到这份脚本。
-- **会话。** `subscription` 总是在系统工作目录中新建一个 Cherry Assistant 会话，会话模型设为 X，标题为本地化的固定标题。`first-run` 在种子 Cherry Assistant 会话还没有消息时复用它，否则新建。Main 在一个写事务中创建会话、写入记录并发出第一步。随后渲染进程在所有强制门禁关闭后，把该会话打开到一个「工作」标签页中。用户已删除的 Cherry Assistant 不会为引导而恢复，脚本不会开始。
+- **状态。** Main 为每份脚本保存一条 `app_state` 记录，key 为 `scripted-guide:<scriptId>`，值为 `{ phase: 'started' | 'ended', sessionId, startedAt }`。记录归 Agent 会话领域中一个新的 Main 生命周期服务所有。它是内部状态，必须跨重启保留，丢失会让已完成的一次性流程重复，所以适合 `app_state`。不用渲染进程持久缓存，因为它可能丢失。不用 Preference，因为这不是用户设置。记录存在的脚本在该安装上永远不会再次开始。删除会话、重启应用或登录其他账号之后也是如此。
+- **`subscription` 触发。** 现有的主窗口提醒逻辑观察到「新变为有效的付费套餐」。它的基线规则保持不变：登录时就已是付费账号，或重启后才发现的套餐，都不会触发引导。它的 toast 完全照常显示。此外，在 `cherry_cloud.default_model.adopt` 完成后，它会调用 `ai.agent.guide.start({ scriptId: 'subscription' })`。Main 从 `CherryCloudService` 读取模型数据，而不是使用渲染进程传来的字符串。只有在写入时 `chat.default_model_id` 等于 X，才选用 S1a。这份脚本适用于所有用户，无论新老。
+- **`first-run` 触发。** 引导页在本窗口中把 `app.onboarding.provider_setup.status` 从 `pending` 改为 `completed` 或 `skipped`。Main 只在全新安装上开始这份脚本：现有的迁移状态（`readMigrationV2Status`）没有记录 `migratedFromV1: true`，且没有任何助手话题或 Agent 会话包含消息。从 v1 升级的安装、状态已经是 `completed` 或 `skipped` 的安装，以及已有数据的安装，永远不会看到它。
+- **会话。** `subscription` 总是在系统工作目录中新建一个 Cherry Assistant 会话，会话模型设为 X，使用固定标题。`first-run` 在种子 Cherry Assistant 会话还没有消息时复用它，否则新建。Main 在一个写事务中创建会话、写入记录并发出第一步。用户已删除的 Cherry Assistant 不会为引导而恢复，脚本不会开始。
+- **打开。** 渲染进程等到没有强制门禁打开。随后 `first-run` 把会话打开到一个「工作」标签页中。`subscription` 只在以下两个条件都满足时才切换到一个新的「工作」标签页。否则只创建会话，会话出现在 Cherry Assistant 的会话列表中，用户当前的视图不变。
+  - 用户刚从付款浏览器返回：本次运行中通过 `cherry_cloud.subscription.start` 打开过订阅页面，且这次开通是由之后的第一次主窗口聚焦刷新观察到的。引导服务在内存中记录订阅页面曾被打开，不改变该处理函数的行为。
+  - 没有任何已打开的标签页有正在进行的模型轮次。
+- **未读标记。** 现有的未读标记都不适用于后台创建的引导会话。会话行的未读圆点来自已完成的运行时流，而脚本消息不会产生这种流。本 Spec 不新增任何标记。
 - **结束。** 交接、用户打字或 `end` 回复会把记录设为 `phase: 'ended'`。S5 和 N3 是仅有的在模型轮次之后发出的步骤。只有当该轮次成功结束且没有更新的用户消息时，Main 才会发出它们。用户不理会引导时，记录保持 `started`，同样阻止再次开始。
-- **不符合条件或启动失败。** 当记录已存在、Cherry Assistant 不存在或没有可用于「工作」的套餐模型时，Main 返回 `{ started: false }`。此时现有行为完全保持不变，包括两条 toast 和按版本的抑制规则。
+- **不符合条件或启动失败。** 当记录已存在、Cherry Assistant 不存在或没有可用于「工作」的套餐模型时，Main 返回 `{ started: false }`。不会发生其他事情；现有的 toast 和通知已经照常出现。
 
 ### 与 #26737 和通知中心的关系
 
-- `subscription` 引导开始时，渲染进程既不显示「{{plan}} 已生效」toast，也不显示「默认模型已切换为 {{model}}」toast。S1a 会同时说明这两件事。自动采用默认模型的逻辑本身不变。
-- 自动采用仍然只覆盖对话、翻译和快捷助手的默认模型。引导会话通过会话级模型运行在 X 上，因此不依赖 Cherry Assistant 自己的模型。
-- 两个版本中，引导都是唯一的宣布。只要订阅引导认领了这次开通，`CherryCloudNotificationService` 仍会把实时的 `subscription.activated` 通知记为未读，但不弹窗。满足以下任一条件即视为认领：Main 的同步检查发现记录不存在且启动会成功；或记录的 `startedAt` 不到 10 分钟。这覆盖了两种到达顺序。其他通知以及之后的每一次开通都保持现状。
+- 「{{plan}} 已生效」toast、「默认模型已切换为 {{model}}」toast 和国内版通知中心弹窗都与现在完全相同。引导只是新增一段对话，不抑制其中任何一个。
+- S1a 确认 toast 已经报告过的默认模型。没有任何消息宣布订阅本身，因此引导不会与 toast 竞争，也不会与通知中心竞争；product-guide skill 规定，通知中心在线时由它单独宣布订阅变化。
+- 自动采用逻辑不变，仍然只覆盖对话、翻译和快捷助手的默认模型。Cherry Assistant 自己的模型永远不会被修改。引导会话通过它自己的会话级模型运行在 X 上。
 
-### 取代关系
+### 与 #24424 的关系
 
-本 note 取代 PR #24424 中未合并的提案（`2026-11-12-subscription-activation-guide`，从未进入 `main`）及其实现草稿 #24425。它保留了该提案的几条规则：通过输入框自己的处理函数切换模型、不提及其他套餐、国内版通知中心仍作为记录。它改变了该提案对套餐名保持沉默的做法：引导只提到用户自己当前有效的套餐。product-guide skill 目前把 #24425 作为参考实现，本 note 上线时一并更新。
+PR #24424（`2026-11-12-subscription-activation-guide`，从未进入 `main`）及其实现草稿 #24425 提出开通弹窗加输入框聚光引导。本 Spec 是另一种方案，不修改这两个 PR。两者是否继续由用户决定。与该提案一样，本 Spec 通过输入框自己的处理函数切换模型。
 
 ## 备选方案
 
-- **开通弹窗加输入框聚光引导（#24424 和 #24425）。** 它告诉用户模型按钮在哪里，却从不让用户用套餐做任何事。它保留了说明默认模型变化的第二条 toast。它隐藏了用户刚刚付费购买的套餐名，并且在国内版通知中心在线时被抑制，漏掉了大部分订阅用户。
+- **开通弹窗加输入框聚光引导（#24424 和 #24425）。** 这是一个独立的提案。它把用户引向模型按钮，而本 Spec 让用户直接用套餐模型运行一个任务。采用哪种方案由用户决定。
 - **让 Cherry Assistant 按 prompt 生成引导。** 每次问候都消耗 token，每次结果不同，而且在有可用模型之前无法运行，所以未登录的首次启动路径会失败。它也无法保证文案，例如文件会怎样处理。
 - **对话上方的临时 UI。** 刷新后消失，交接轮次缺少可见上下文，也无法在历史中找到。
 - **Gen UI（`render_ui`）part。** Gen UI 按钮总是发送一条聊天消息，因此会运行模型。这些 part 还会是伪造的工具调用，而且 Gen UI 可以被关闭，或按渠道受限。
 - **由渲染进程写入脚本消息。** 渲染进程可以伪造脚本标记。标记必须由 Main 拥有，就像 `locallyHandled` 一样。
 - **存储 i18n key、在显示时解析。** 搜索、导出、移动端、远程和分叉等每个阅读端都需要脚本目录，还要处理已删除 key 的回退。
 - **把脚本轮次原样发给模型。** 首次提交时消耗 token，还会诱导模型模仿脚本。完全排除又不给摘要，则「第二个」这样的指代无法理解。固定摘要只在一次提交中花费约 150 个 token。
-- **保留通知中心弹窗，再加上引导。** 这样开通会被宣布两次。
+- **引导运行时替换 toast，或让通知中心不弹窗。** 这会改变现有行为，而引导不能这样做。
 - **复用已有历史的 Cherry Assistant 会话。** 这会把引导混进用户自己的工作中。
 
 ## 验收标准
 
-- AC1 — 在没有 `subscription` 引导记录的安装上，新变为有效的付费套餐会创建一个 Cherry Assistant 会话，发出使用实时账号数据中套餐名和主推模型的 S1，并在「工作」标签页中打开；开通 toast 和默认模型 toast 都不出现。(verification: renderer)
+- AC1 — 在没有 `subscription` 引导记录的安装上，新变为有效的付费套餐会创建一个 Cherry Assistant 会话，并发出使用实时账号数据中主推模型、且不含套餐名的 S1。(verification: renderer)
 - AC2 — 脚本消息以及 `next`、`action`、`end` 回复不产生运行时提交，也不产生用量或费用记录；它们在刷新后保留，署名为 Cherry Assistant，不显示模型名，也没有重新生成、编辑或分叉操作。(verification: unit)
 - AC3 — 点击回复会在一次写入中追加其文字作为用户消息，以及下一条脚本消息；只有最新且未回复的一组可交互，过期或重复的点击不产生变化；回复位于带标签的按钮组中，可以通过 Tab、Enter 和 Space 到达和操作，新消息会被屏幕阅读器播报。(verification: renderer)
 - AC4 — 交接回复或用户打字会在会话模型上开始一个真实的模型轮次，其上下文排除所有脚本行，并包含一段不超过 600 个字符的固定摘要；未回复的按钮组随之失效。(verification: unit)
 - AC5 — 只有写入时对话默认模型等于主推模型才出现 S1a，否则出现 S1b；不满足能力或插件要求的任务不会出现；选择另一个套餐模型会通过 Agent 输入框的模型选择处理函数切换会话，使输入框模型按钮显示该模型。(verification: renderer)
-- AC6 — `app_state` 记录已存在的脚本永远不会再次开始，包括其会话被删除、应用重启或其他账号登录之后；不符合条件或启动失败时，现有 toast 和按版本的抑制规则保持不变。(verification: unit)
-- AC7 — 订阅引导认领某次开通期间，实时的 `subscription.activated` 通知被记为未读且不弹窗；其他通知和之后的开通行为保持不变。(verification: unit)
+- AC6 — `app_state` 记录已存在的脚本永远不会再次开始，包括其会话被删除、应用重启或其他账号登录之后。(verification: unit)
+- AC7 — 只有当这次开通由本次运行打开订阅页面后的第一次聚焦刷新观察到，且没有标签页有正在进行的模型轮次时，订阅引导会话才会在一个新激活的「工作」标签页中打开；否则只创建会话，不改变当前活动的标签页。(verification: renderer)
 - AC8 — 只有交接轮次成功结束且没有更新的用户消息时才发出 S5；「再做一次」通过输入框处理函数切换模型，并以新轮次重新发送同一 prompt。(verification: renderer)
-- AC9 — 全新安装离开引导页后，在种子 Cherry Assistant 会话为空时于其中发出带四个回复的 N1；引导页设置已完成或已跳过的安装永远不会看到它。(verification: renderer)
+- AC9 — 只有在没有 v1 迁移、也没有已有消息的全新安装上，离开引导页才会发出带四个回复的 N1，并在种子 Cherry Assistant 会话为空时写入其中；v1 升级用户以及引导页设置已完成或已跳过的安装永远不会看到它。(verification: renderer)
 - AC10 — 没有可用模型时，选择任务会显示登录分支；登录完成且免费模型可用时，发出点名该模型的 N2-ready；取消登录则回复保持可用。(verification: Electron)
 - AC11 — 查资料任务交接成功后，只有在定时任务插件开启时 N3a 才提供每日运行；接受后创建一个每天 09:00 运行、使用同一 prompt 的 Cherry Assistant 定时任务，不调用模型，并可在「定时任务」中看到。(verification: Electron)
 - AC12 — 所有脚本消息、回复文字、交接 prompt 和摘要都来自 i18next key，且在所有主进程和渲染进程语言中存在；脚本代码和文案目录中不出现任何套餐名或模型名。(verification: docs gate)
+- AC13 — 现有行为不变：开通 toast、默认模型 toast、国内版通知中心弹窗、默认模型自动采用以及 Cherry Assistant 自己的模型，在引导开始前后表现一致，且它们的现有测试无需修改即可通过。(verification: unit)
 
 ## 风险
 
-- 开通后立即打开「工作」标签页会改变用户当前的视图。这可以接受，因为用户刚完成购买并回到应用，但可能打断另一个标签页中正在运行的任务。
-- 如果通知检查认领了某次开通，而引导随后启动失败（例如数据库错误），用户只会看到通知中心的一条未读记录。
+- 用户付款回来后立即切换到引导标签页，会改变用户当前的视图。这只在没有轮次运行时发生。
+- 在后台创建的引导会话没有未读标记，用户只能在 Cherry Assistant 的会话列表中找到它。
+- 用户会先看到现有的 toast 或通知，再看到引导对话。这是有意为之，因为引导只做加法。
 - 固定摘要仍可能让模型误解用户指的是哪个选项。
 - 以某种语言写入的文字在应用语言改变后仍保持原语言。
-- 删除了 Cherry Assistant 的用户，或套餐中没有可用于「工作」的模型的用户，会得到 toast 回退而不是引导。
-- 10 分钟认领窗口是经验值。晚于此送达的 `subscription.activated` 通知会照旧宣布。
-- product-guide skill 中「不要提套餐名」的规则与 S1 冲突。本 note 把该规则收窄为：只允许提到来自实时数据的、用户自己当前有效的套餐。
+- 删除了 Cherry Assistant 的用户，或套餐中没有可用于「工作」的模型的用户，只会看到现有的 toast。
