@@ -3,6 +3,7 @@ import type { RefObject } from 'react'
 
 export interface AgentSessionDetailsState {
   available: boolean
+  showProjectGuide?: boolean
   popupOpen: boolean
   indicator?: 'warning' | 'active' | null
   triggerRef: RefObject<HTMLButtonElement | null>

@@ -3617,6 +3617,7 @@ describe('AgentRightPane', () => {
         workspacePath="/workspace"
         messages={[]}
         partsByMessageId={{}}>
+        <AgentRightPane.Shortcuts />
         <AgentRightPane.Viewport />
       </TestAgentRightPane>
     )

@@ -22,16 +22,18 @@ function BackToDetails() {
 
 function Fixture({
   session = 'a',
+  showProjectGuide,
   available = true,
   width = 1200
 }: {
   session?: string
+  showProjectGuide?: boolean
   available?: boolean
   width?: number
 }) {
   return (
     <TooltipProvider>
-      <AgentSessionDetailsProvider sessionId={session} available={available}>
+      <AgentSessionDetailsProvider sessionId={session} available={available} showProjectGuide={showProjectGuide}>
         <div style={{ width }}>
           <BackToDetails />
           <AgentSessionDetailsToggle>
@@ -76,7 +78,7 @@ describe('session details presentation', () => {
     })
 
     try {
-      render(<Fixture />)
+      render(<Fixture showProjectGuide />)
       fireEvent.pointerMove(toggle(), { pointerType: 'mouse' })
       await act(() => vi.advanceTimersByTimeAsync(799))
       expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
@@ -88,6 +90,13 @@ describe('session details presentation', () => {
       vi.useRealTimers()
       vi.restoreAllMocks()
     }
+  })
+
+  it('targets the overview button only while the project guide applies', () => {
+    const view = render(<Fixture showProjectGuide />)
+    expect(toggle()).toHaveAttribute('data-onboarding-target', 'agent-project-overview')
+    view.rerender(<Fixture />)
+    expect(toggle()).not.toHaveAttribute('data-onboarding-target')
   })
 
   it('opens floating details when returning from the task panel', () => {
