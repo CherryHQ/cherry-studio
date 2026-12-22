@@ -57067,6 +57067,50 @@
       "providerId": "stepfun"
     },
     {
+      "apiModelId": "gpt-oss-20b",
+      "limits": {
+        "contextWindow": 131072
+      },
+      "modelId": "gpt-oss-20b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.008
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.017
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.085
+        }
+      },
+      "providerId": "synap402"
+    },
+    {
+      "apiModelId": "qwen3-coder-30b",
+      "limits": {
+        "contextWindow": 131072
+      },
+      "modelId": "qwen3-coder-30b-a3b-instruct",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.03375
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.0675
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.27
+        }
+      },
+      "providerId": "synap402"
+    },
+    {
       "apiModelId": "deepseek-ai/DeepSeek-V4-Pro",
       "modelId": "deepseek-v4-pro",
       "providerId": "together",
@@ -59661,5 +59705,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "1cb92befc7ce5393"
+  "version": "c988c8dc43d7c8de"
 }
