@@ -12,6 +12,8 @@ The OpenAI Responses API treats a function tool without `strict` as strict when 
 
 `toolSchemaCompatibility` gives every function tool whose `strict` is undefined an explicit `strict: false` when the resolved endpoint is `openai-responses`. Tools that set `strict` explicitly keep their value. Other endpoints receive no `strict` key they did not request. Input schemas and their `required` lists are unchanged. The API gateway already sends `strict: false` for OpenAI Responses targets (#23382).
 
+For JSON Schema output on OpenAI Responses and Chat Completions, the gateway preserves an explicit OpenAI `strict` value. Otherwise it keeps the SDK default for compatible schemas and sets `strictJsonSchema: false` for open objects, optional properties and other incompatible structures (#28966). This avoids a schema rejection without closing dictionaries or making optional fields mandatory. The schema still guides generation, but strict decoding no longer guarantees a match when disabled.
+
 ## Alternatives considered
 
 - Restoring `strict: true` on built-in tools repeats the failures that #18179 removed: Anthropic compiles all strict schemas into one grammar and rejects requests over its limit, and optional fields need placeholder values. It also leaves MCP tools uncovered.
@@ -26,3 +28,4 @@ Responses models see optional tool arguments as optional again. Tool calls on Re
 ## Verification
 
 - Regression — `src/main/ai/runtime/aiSdk/params/features/__tests__/toolSchemaCompatibility.test.ts`: an Azure Responses request sends `strict: false` with the original `required` list for a tool without `strict` and keeps an explicit `strict: true`; Chat Completions and Anthropic Messages requests carry no `strict` key for a non-strict tool.
+- Regression — `src/main/features/apiGateway/__tests__/proxyStream.stream.test.ts` checks that OpenAI and CherryIN Responses preserve open and closed output schemas with `strict: false` and `strict: true` respectively, for both streaming and non-streaming Anthropic requests.

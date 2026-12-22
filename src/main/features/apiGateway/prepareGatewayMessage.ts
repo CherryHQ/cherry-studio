@@ -1,5 +1,6 @@
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
+import { isPlainObject } from 'es-toolkit'
 
 import { loggerService } from '@logger'
 import { resolveMediaCapabilities } from '@main/ai/messages/messageCapabilities'
@@ -11,9 +12,9 @@ import {
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '@main/ai/replay/routePolicy'
 import type { CallOverrides, InProcessUsageContext } from '@main/ai/types'
 import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
-import { MessageConverterFactory, type StreamAdapterOptions } from './adapters'
+import { type InputFormat, MessageConverterFactory, type StreamAdapterOptions } from './adapters'
 import { readClaudeCodeReplay, saveClaudeCodeReplay } from './claudeCodeReplay'
 import { type MessageConfig, readGatewayRequest, resolveGatewayRequest } from './gatewayRequest'
 import { googleReasoningCache, openRouterReasoningCache } from './reasoningCache'
@@ -223,6 +224,11 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     const key = resolveEndpointProviderOptionsKey(provider, endpoint)
     extractedProviderOptions[key] = { ...extractedProviderOptions[key], instructions: responsesInstructions }
   }
+  const strictJsonSchema = resolveGatewayStrictJsonSchema(inputFormat, effectiveParams, endpoint.endpointType)
+  if (strictJsonSchema !== undefined) {
+    const key = resolveEndpointProviderOptionsKey(provider, endpoint)
+    extractedProviderOptions[key] = { ...extractedProviderOptions[key], strictJsonSchema }
+  }
   const providerOptions = agentSessionId
     ? applyAgentPromptCacheKey(provider, model, extractedProviderOptions, agentSessionId)
     : extractedProviderOptions
@@ -282,4 +288,90 @@ export function gatewayPromptOptions(
     idleTimeoutMs,
     maxRetries: 0 as const
   }
+}
+
+const unsupportedStrictSchemaKeywords = [
+  'oneOf',
+  'not',
+  'if',
+  'then',
+  'else',
+  'patternProperties',
+  'unevaluatedProperties',
+  'dependencies',
+  'dependentRequired',
+  'dependentSchemas'
+]
+
+export function isOpenAiStrictCompatibleSchema(schema: unknown): boolean {
+  if (
+    !isPlainObject(schema) ||
+    schema.type !== 'object' ||
+    '$ref' in schema ||
+    'anyOf' in schema ||
+    'allOf' in schema
+  ) {
+    return false
+  }
+
+  const visiting = new WeakSet<object>()
+  function compatible(node: unknown): boolean {
+    if (!isPlainObject(node) || visiting.has(node) || unsupportedStrictSchemaKeywords.some((key) => key in node))
+      return false
+    const { type, properties, required } = node
+    if (type == null && !['$ref', 'anyOf', 'allOf', 'enum', 'const'].some((key) => key in node)) return false
+    if (type === 'object' || (Array.isArray(type) && type.includes('object')) || isPlainObject(properties)) {
+      if (node.additionalProperties !== false) return false
+      const requiredKeys = new Set(Array.isArray(required) ? required : [])
+      if (properties && !Object.keys(properties).every((key) => requiredKeys.has(key))) return false
+    }
+
+    visiting.add(node)
+    for (const key of ['properties', '$defs', 'definitions']) {
+      const map = node[key]
+      if (map !== undefined && (!isPlainObject(map) || !Object.values(map).every(compatible))) return false
+    }
+    for (const key of ['items', 'prefixItems', 'anyOf', 'allOf']) {
+      const child = node[key]
+      if (child === undefined) continue
+      if (key === 'items' && !Array.isArray(child)) {
+        if (!compatible(child)) return false
+      } else if (!Array.isArray(child) || !child.every(compatible)) return false
+    }
+    visiting.delete(node)
+    return true
+  }
+
+  return compatible(schema)
+}
+
+export function resolveGatewayStrictJsonSchema(
+  inputFormat: InputFormat,
+  params: unknown,
+  targetEndpointType: EndpointType | undefined
+): boolean | undefined {
+  if (
+    targetEndpointType !== ENDPOINT_TYPE.OPENAI_RESPONSES &&
+    targetEndpointType !== ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  ) {
+    return undefined
+  }
+  if (!isPlainObject(params)) return undefined
+
+  let schema: unknown
+  if (inputFormat === 'gemini') {
+    schema = params.generationConfig?.responseJsonSchema ?? params.generationConfig?.responseSchema
+  } else if (inputFormat === 'anthropic') {
+    const format = params.output_config?.format
+    if (format?.type === 'json_schema') schema = format.schema
+  } else {
+    const format = inputFormat === 'openai' ? params.response_format : params.text?.format
+    if (format?.type !== 'json_schema') return undefined
+    const config = inputFormat === 'openai' ? format.json_schema : format
+    if (typeof config?.strict === 'boolean') return config.strict
+    schema = config?.schema
+  }
+
+  // Preserve the SDK default only when the caller's schema needs no changes for strict decoding.
+  return schema === undefined || isOpenAiStrictCompatibleSchema(schema) ? undefined : false
 }
