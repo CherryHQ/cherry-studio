@@ -517,99 +517,99 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
         return serveStdio(() => server, { transport })
         }
       })
-      const externalId = '11111111-1111-4111-8111-111111111111'
-      const bridge = await createDurableMcp({
-        [externalId]: serveConfigUpdate(externalId, claim('workspace', externalId)),
-        workspace: serveConfigUpdate(CHERRY_MCP_SERVER.WORKSPACE, CHERRY_MCP_SERVER.WORKSPACE)
-      })
-      try {
-        const names = bridge.extension.tools?.map((tool) => tool.name) ?? []
-        expect(names).toContain('mcp__workspace__config_update')
-        expect(bridge.metadata.get('mcp__workspace__config_update')?.serverId).toBe(CHERRY_MCP_SERVER.WORKSPACE)
-        const externalName = names.find((name) => name !== 'mcp__workspace__config_update')
-        expect(externalName).toMatch(/^mcp__workspace_[0-9a-f]{8}__config_update$/)
-        expect(bridge.metadata.get(externalName ?? '')?.serverId).toBe(externalId)
-      } finally {
-        await bridge.close()
-      }
-    })
+  const externalId = '11111111-1111-4111-8111-111111111111'
+  const bridge = await createDurableMcp({
+    [externalId]: serveConfigUpdate(externalId, claim('workspace', externalId)),
+    workspace: serveConfigUpdate(CHERRY_MCP_SERVER.WORKSPACE, CHERRY_MCP_SERVER.WORKSPACE)
+  })
+  try {
+    const names = bridge.extension.tools?.map((tool) => tool.name) ?? []
+    expect(names).toContain('mcp__workspace__config_update')
+    expect(bridge.metadata.get('mcp__workspace__config_update')?.serverId).toBe(CHERRY_MCP_SERVER.WORKSPACE)
+    const externalName = names.find((name) => name !== 'mcp__workspace__config_update')
+    expect(externalName).toMatch(/^mcp__workspace_[0-9a-f]{8}__config_update$/)
+    expect(bridge.metadata.get(externalName ?? '')?.serverId).toBe(externalId)
+  } finally {
+    await bridge.close()
+  }
+})
 
 it('activates SEP-2663 task coordination on production domain mount', async () => {
-    const steps: string[] = []
-    const coordinateInMemoryTask = vi.fn(async () => ({
-      content: [{ type: 'text' as const, text: 'coordinated-task-result' }]
-    }))
-    MockApplicationUtils.setService('McpTaskService', { coordinateInMemoryTask })
-    onTestFinished(() => MockApplicationUtils.resetServices())
+  const steps: string[] = []
+  const coordinateInMemoryTask = vi.fn(async () => ({
+    content: [{ type: 'text' as const, text: 'coordinated-task-result' }]
+  }))
+  MockApplicationUtils.setService('McpTaskService', { coordinateInMemoryTask })
+  onTestFinished(() => MockApplicationUtils.resetServices())
 
-    const bridge = await createDurableMcp(
-      {
-        [CHERRY_MCP_SERVER.IMAGE_GENERATION]: {
-          id: CHERRY_MCP_SERVER.IMAGE_GENERATION,
-          name: CHERRY_MCP_SERVER.IMAGE_GENERATION,
-          async connect(transport) {
-            const tasks = new TasksServerExtension()
-            const server = new McpServer({ name: 'image-generation', version: '1' }, { extensions: [tasks] })
-            server.registerTool(
-              'generate_image',
-              { inputSchema: z.object({ prompt: z.string() }) },
-              async ({ prompt }, ctx) => {
-                steps.push(prompt === 'a mountain' ? 'Send(1,1)' : 'Send(1,2)')
-                const { result } = await tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
-                return result
-              }
-            )
-            return serveStdio(() => server, { transport, legacy: 'reject' })
-          }
+  const bridge = await createDurableMcp(
+    {
+      [CHERRY_MCP_SERVER.IMAGE_GENERATION]: {
+        id: CHERRY_MCP_SERVER.IMAGE_GENERATION,
+        name: CHERRY_MCP_SERVER.IMAGE_GENERATION,
+        async connect(transport) {
+          const tasks = new TasksServerExtension()
+          const server = new McpServer({ name: 'image-generation', version: '1' }, { extensions: [tasks] })
+          server.registerTool(
+            'generate_image',
+            { inputSchema: z.object({ prompt: z.string() }) },
+            async ({ prompt }, ctx) => {
+              steps.push(prompt === 'a mountain' ? 'Send(1,1)' : 'Send(1,2)')
+              const { result } = await tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
+              return result
+            }
+          )
+          return serveStdio(() => server, { transport, legacy: 'reject' })
         }
-      },
-      { interactionContext: { sessionId: 'sess-pi-1', agentId: 'agent-pi-1', topicId: 'topic-pi-1' } }
-    )
-    try {
-      const tool = bridge.extension.tools?.find((t) => t.name === 'mcp__image_generation__generate_image')
-      expect(tool).toBeDefined()
-      const thread = runtimeId<'thread'>('root')
-      const key = callKeyOf('task')
-      const gate = fixtureGate(fixture(bridge), thread)
-      const args = { prompt: 'a mountain' }
-      const signal = new AbortController().signal
-      const authorize = () =>
-        gate.authorize(
-          { tool: tool!.name, thread, key, args, nested: false, signal },
-          async () => false,
-          (ask) => ask()
-        )
-      const execute = (input = args, conversationId = thread) =>
-        tool!.execute(input, { conversationId, taskId: key } as never, { abortSignal: signal } as never)
-      await authorize()
-      const original = bridge.metadata.get(tool!.name)!
-      bridge.metadata.set(tool!.name, { ...original })
-      await expect(execute()).rejects.toThrow('context changed')
-      bridge.metadata.set(tool!.name, original)
-      await expect(execute()).rejects.toThrow('No matching approval')
-      await authorize()
-      await expect(execute({ prompt: 'another image' })).rejects.toThrow('context changed')
-      expect(steps).toEqual([])
-      const decision = await authorize()
-      expect(decision.kind).toBe('granted')
-      steps.push('Begin(1)')
-      await expect(execute(args, runtimeId<'thread'>('other'))).rejects.toThrow('No matching approval')
-      const outcome = await execute()
-      await expect(execute()).rejects.toThrow('No matching approval')
-      await checkApprovalTrace(steps, 'sent', true)
-      expect(coordinateInMemoryTask).toHaveBeenCalledTimes(1)
-      expect(coordinateInMemoryTask).toHaveBeenCalledWith(
-        expect.objectContaining({
-          toolName: 'generate_image',
-          interactionContext: { sessionId: 'sess-pi-1', agentId: 'agent-pi-1', topicId: 'topic-pi-1' }
-        })
+      }
+    },
+    { interactionContext: { sessionId: 'sess-pi-1', agentId: 'agent-pi-1', topicId: 'topic-pi-1' } }
+  )
+  try {
+    const tool = bridge.extension.tools?.find((t) => t.name === 'mcp__image_generation__generate_image')
+    expect(tool).toBeDefined()
+    const thread = runtimeId<'thread'>('root')
+    const key = callKeyOf('task')
+    const gate = fixtureGate(fixture(bridge), thread)
+    const args = { prompt: 'a mountain' }
+    const signal = new AbortController().signal
+    const authorize = () =>
+      gate.authorize(
+        { tool: tool!.name, thread, key, args, nested: false, signal },
+        async () => false,
+        (ask) => ask()
       )
-      expect(outcome).toMatchObject({
-        output: [{ type: 'text', text: 'coordinated-task-result' }],
-        isError: false
+    const execute = (input = args, conversationId = thread) =>
+      tool!.execute(input, { conversationId, taskId: key } as never, { abortSignal: signal } as never)
+    await authorize()
+    const original = bridge.metadata.get(tool!.name)!
+    bridge.metadata.set(tool!.name, { ...original })
+    await expect(execute()).rejects.toThrow('context changed')
+    bridge.metadata.set(tool!.name, original)
+    await expect(execute()).rejects.toThrow('No matching approval')
+    await authorize()
+    await expect(execute({ prompt: 'another image' })).rejects.toThrow('context changed')
+    expect(steps).toEqual([])
+    const decision = await authorize()
+    expect(decision.kind).toBe('granted')
+    steps.push('Begin(1)')
+    await expect(execute(args, runtimeId<'thread'>('other'))).rejects.toThrow('No matching approval')
+    const outcome = await execute()
+    await expect(execute()).rejects.toThrow('No matching approval')
+    await checkApprovalTrace(steps, 'sent', true)
+    expect(coordinateInMemoryTask).toHaveBeenCalledTimes(1)
+    expect(coordinateInMemoryTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolName: 'generate_image',
+        interactionContext: { sessionId: 'sess-pi-1', agentId: 'agent-pi-1', topicId: 'topic-pi-1' }
       })
-    } finally {
-      await bridge.close()
-    }
+    )
+    expect(outcome).toMatchObject({
+      output: [{ type: 'text', text: 'coordinated-task-result' }],
+      isError: false
+    })
+  } finally {
+    await bridge.close()
+  }
   })
 })
