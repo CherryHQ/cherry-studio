@@ -3,6 +3,7 @@ import { getFilePreviewExtension } from '@renderer/utils/filePreview'
 import { normalizeExt } from '@shared/utils/file'
 
 import { epubFilePreviewPlugin } from './plugins/epub/epubFilePreviewPlugin'
+import { heifFilePreviewPlugin } from './plugins/heif/heifFilePreviewPlugin'
 import { htmlFilePreviewPlugin } from './plugins/html/htmlFilePreviewPlugin'
 import { markdownFilePreviewPlugin } from './plugins/markdown/markdownFilePreviewPlugin'
 import { mermaidFilePreviewPlugin } from './plugins/mermaid/mermaidFilePreviewPlugin'
@@ -45,6 +46,7 @@ export const filePreviewRegistry = createFilePreviewRegistry({
   extensionPlugins: [
     ...previewFormats.map((format) => ({ ...format, load: () => import('./ElectronFilePreview') })),
     epubFilePreviewPlugin,
+    heifFilePreviewPlugin,
     htmlFilePreviewPlugin,
     markdownFilePreviewPlugin,
     mermaidFilePreviewPlugin,
