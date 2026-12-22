@@ -190,6 +190,8 @@ const TruncatedGridCell = ({ text, className }: { text: string; className: strin
   const [element, setElement] = useState<HTMLDivElement | null>(null)
   const textRef = useRef<HTMLSpanElement>(null)
   const [overflowing, setOverflowing] = useState(false)
+  const [keyboardFocused, setKeyboardFocused] = useState(false)
+  const [tooltipOpen, setTooltipOpen] = useState(false)
 
   useLayoutEffect(() => {
     const label = textRef.current
@@ -205,13 +207,27 @@ const TruncatedGridCell = ({ text, className }: { text: string; className: strin
     return () => observer.disconnect()
   }, [element, text])
 
+  useLayoutEffect(() => {
+    if (keyboardFocused) setTooltipOpen(overflowing)
+  }, [keyboardFocused, overflowing])
+
   return (
-    <Tooltip content={text} placement="top" delay={300} isDisabled={!overflowing} asChild>
+    // Disabling an asChild tooltip replaces its trigger, so keep it mounted through keyboard focus.
+    <Tooltip
+      content={text}
+      placement="top"
+      delay={300}
+      isDisabled={!overflowing && !keyboardFocused}
+      isOpen={keyboardFocused ? overflowing && tooltipOpen : undefined}
+      onOpenChange={keyboardFocused ? setTooltipOpen : undefined}
+      asChild>
       <div
         role="gridcell"
         ref={setElement}
         className={cn('truncate', className)}
-        tabIndex={overflowing ? 0 : undefined}>
+        tabIndex={overflowing ? 0 : keyboardFocused ? -1 : undefined}
+        onFocus={(event) => setKeyboardFocused(event.currentTarget.matches(':focus-visible'))}
+        onBlur={() => setKeyboardFocused(false)}>
         <span ref={textRef}>{text}</span>
       </div>
     </Tooltip>

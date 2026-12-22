@@ -370,6 +370,57 @@ describe('KnowledgeItemRow', () => {
     await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
   })
 
+  it('keeps keyboard focus and restores the updated time tooltip across a resize round trip', async () => {
+    const time = '6 minutes ago'
+    vi.mocked(formatRelativeTime).mockReturnValue(time)
+    const resize = new Map<Element, () => void>()
+    using observer = vi.spyOn(window, 'ResizeObserver')
+    observer.mockImplementation(
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          resize.set(target, () => this.callback([], this))
+        }
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    let cellWidth = 68.72
+    using rect = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+    rect.mockImplementation(function (this: Element) {
+      const width = this.getAttribute('role') === 'gridcell' && this.textContent === time ? cellWidth : 76.48
+      return new DOMRect(0, 0, width, 16)
+    })
+    const user = userEvent.setup()
+    render(<KnowledgeItemRow {...defaultHandlers} item={createNoteItem({ id: 'note' })} />)
+
+    const cell = screen.getByRole('gridcell', { name: time })
+    const resizeCell = resize.get(cell)
+    if (!resizeCell) throw new Error('The updated time cell is not observed for resizes')
+    await user.tab()
+    await user.tab()
+    await user.tab()
+    expect(cell).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(time)
+
+    cellWidth = 79.97
+    act(resizeCell)
+    expect(screen.getByRole('gridcell', { name: time })).toHaveFocus()
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+    cellWidth = 68.82
+    act(resizeCell)
+    expect(screen.getByRole('gridcell', { name: time })).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(time)
+    await user.tab()
+    expect(screen.getByRole('button', { name: '更多' })).toHaveFocus()
+
+    cellWidth = 79.97
+    act(resizeCell)
+    await user.tab({ shift: true })
+    expect(screen.getByRole('checkbox', { name: '选择行' })).toHaveFocus()
+  })
+
   it('renders the file title from the knowledge item path', () => {
     render(<KnowledgeItemRow item={createFileItem({ id: 'file-1', originName: 'old-name.md' })} {...defaultHandlers} />)
 
