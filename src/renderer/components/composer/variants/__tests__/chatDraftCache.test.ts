@@ -113,6 +113,19 @@ describe('chatDraftCache', () => {
     expect(readChatDraftPresence('topic-b')).toBe(false)
   })
 
+  it('keeps a remounted composer registered when an earlier cleanup runs again', () => {
+    const releasePrevious = registerChatDraftPresence('topic-a', () => false)
+    releasePrevious()
+    const releaseCurrent = registerChatDraftPresence('topic-a', () => true)
+    try {
+      releasePrevious()
+      expect(readChatDraftPresence('topic-a')).toBe(true)
+    } finally {
+      releaseCurrent()
+    }
+    expect(readChatDraftPresence('topic-a')).toBe(false)
+  })
+
   it('detects editor tools and explicit model selection as draft content', () => {
     const emptyDraft: ChatComposerDraftCache = {
       text: '',
