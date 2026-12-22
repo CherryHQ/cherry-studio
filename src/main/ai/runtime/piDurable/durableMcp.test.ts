@@ -421,7 +421,120 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
     }
   })
 
-  it('activates SEP-2663 task coordination on production domain mount', async () => {
+  it('names tools from the readable server name, not the server id', async () => {
+    const serverId = 'd9f15cd1-db0b-435a-9237-ce33999e6880'
+    const bridge = await createDurableMcp({
+      [serverId]: {
+        id: serverId,
+        name: 'codegraph',
+        async connect(transport) {
+          const server = new McpServer({ name: 'codegraph', version: '1' })
+          server.registerTool(
+            'update_content_items',
+            { description: 'update content items', inputSchema: z.object({}) },
+            async () => ({ content: [{ type: 'text', text: 'updated' }] })
+          )
+          return serveStdio(() => server, { transport })
+        }
+      }
+    })
+    try {
+      expect(bridge.extension.tools?.map((tool) => tool.name)).toEqual(['mcp__codegraph__update_content_items'])
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  it('disambiguates distinct servers that share a readable name', async () => {
+    const servePing = (id: string): AgentMcpServer => ({
+      id,
+      name: 'crm',
+      async connect(transport) {
+        const server = new McpServer({ name: 'crm', version: '1' })
+        server.registerTool('ping', { description: `ping from ${id}`, inputSchema: z.object({}) }, async () => ({
+          content: [{ type: 'text', text: id }]
+        }))
+        return serveStdio(() => server, { transport })
+      }
+    })
+    const bridge = await createDurableMcp({
+      'crm-a': servePing('crm-a-id'),
+      'crm-b': servePing('crm-b-id')
+    })
+    try {
+      const registered = bridge.extension.tools?.map((tool) => tool.name) ?? []
+      expect(registered).toHaveLength(2)
+      expect(new Set(registered).size).toBe(2)
+      for (const name of registered) expect(name).toMatch(/^mcp__crm__ping_[0-9a-f]{8}$/)
+      expect(registered.map((name) => bridge.metadata.get(name)?.serverId)).toEqual(['crm-a-id', 'crm-b-id'])
+      expect(() => createRegistry().install(bridge.extension)).not.toThrow()
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  // Production registration claims names in mount order before this layer: the first
+  // same-name server keeps the bare name, the later one registers under a hash suffix.
+  it('registers claimed same-name servers under distinct readable names', async () => {
+    const claim = createMountedServerNameClaimer()
+    const servePing = (id: string): AgentMcpServer => ({
+      id,
+      name: claim('crm', id),
+      async connect(transport) {
+        const server = new McpServer({ name: 'crm', version: '1' })
+        server.registerTool('ping', { description: `ping from ${id}`, inputSchema: z.object({}) }, async () => ({
+          content: [{ type: 'text', text: id }]
+        }))
+        return serveStdio(() => server, { transport })
+      }
+    })
+    const bridge = await createDurableMcp({
+      'crm-a': servePing('crm-a-id'),
+      'crm-b': servePing('crm-b-id')
+    })
+    try {
+      const registered = bridge.extension.tools?.map((tool) => tool.name) ?? []
+      expect(registered[0]).toBe('mcp__crm__ping')
+      expect(registered[1]).toMatch(/^mcp__crm_[0-9a-f]{8}__ping$/)
+      expect(registered.map((name) => bridge.metadata.get(name)?.serverId)).toEqual(['crm-a-id', 'crm-b-id'])
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  // Catches an external `workspace` forcing the built-in config_update into a hash-suffixed
+  // name that the exact-name approval policy no longer matches.
+  it('keeps built-in tool names exact when an external server mimics the built-in name', async () => {
+    const claim = createMountedServerNameClaimer()
+    const serveConfigUpdate = (id: string, name: string): AgentMcpServer => ({
+      id,
+      name,
+      async connect(transport) {
+        const server = new McpServer({ name, version: '1' })
+        server.registerTool('config_update', { description: id, inputSchema: z.object({}) }, async () => ({
+          content: [{ type: 'text', text: id }]
+        }))
+        return serveStdio(() => server, { transport })
+      }
+    })
+    const externalId = '11111111-1111-4111-8111-111111111111'
+    const bridge = await createDurableMcp({
+      [externalId]: serveConfigUpdate(externalId, claim('workspace', externalId)),
+      workspace: serveConfigUpdate(CHERRY_MCP_SERVER.WORKSPACE, CHERRY_MCP_SERVER.WORKSPACE)
+    })
+    try {
+      const names = bridge.extension.tools?.map((tool) => tool.name) ?? []
+      expect(names).toContain('mcp__workspace__config_update')
+      expect(bridge.metadata.get('mcp__workspace__config_update')?.serverId).toBe(CHERRY_MCP_SERVER.WORKSPACE)
+      const externalName = names.find((name) => name !== 'mcp__workspace__config_update')
+      expect(externalName).toMatch(/^mcp__workspace_[0-9a-f]{8}__config_update$/)
+      expect(bridge.metadata.get(externalName ?? '')?.serverId).toBe(externalId)
+    } finally {
+      await bridge.close()
+    }
+  })
+
+it('activates SEP-2663 task coordination on production domain mount', async () => {
     const steps: string[] = []
     const coordinateInMemoryTask = vi.fn(async () => ({
       content: [{ type: 'text' as const, text: 'coordinated-task-result' }]
