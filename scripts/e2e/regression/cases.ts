@@ -712,6 +712,13 @@ export const REGRESSION_CASES = [
     capabilities: ['desktopAutomation']
   },
   {
+    id: 'MP-124',
+    title: 'Open chat message links in built-in browser and return to conversation',
+    tasks: ['daily-20261214', 'browser'],
+    phase: 'browser',
+    capabilities: []
+  },
+  {
     id: 'MP-122',
     title: 'Open and navigate web pages in the built-in browser',
     tasks: ['browser'],
@@ -760,6 +767,69 @@ export const REGRESSION_CASES = [
     tasks: ['knowledge', 'daily-20261211'],
     phase: 'knowledge',
     capabilities: ['desktopAutomation']
+  },
+  {
+    id: 'MP-174',
+    title: 'Keyboard navigation and jumping on conversation anchor rail',
+    tasks: ['chat-core', 'daily-20261212'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-175',
+    title: 'Built-in browser start page modes (blank, last opened, custom URL)',
+    tasks: ['browser', 'daily-20261212'],
+    phase: 'browser',
+    capabilities: []
+  },
+  {
+    id: 'MP-88',
+    title: 'Painting generation parameters (seed, negative prompt, steps, count, size preset, custom size validation)',
+    tasks: ['paintings', 'daily-20261212'],
+    phase: 'images',
+    capabilities: []
+  },
+  {
+    id: 'MP-180',
+    title: 'MCP top-level settings page (server list, filtering, add menu, narrow dark layout)',
+    tasks: ['mcp-skills', 'daily-20261212'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-24',
+    title: 'Assistant group management (create, assign, collapse, delete, persist)',
+    tasks: ['assistants', 'daily-20261212'],
+    phase: 'modelsAndAssistants',
+    capabilities: []
+  },
+  {
+    id: 'MP-157',
+    title: 'Agent creates knowledge base and batch adds sources via kb_manage',
+    tasks: ['agents', 'daily-20261213'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-177',
+    title: 'Copy translation result as image in Markdown, plain text, streaming, and dark theme',
+    tasks: ['translation', 'daily-20261213'],
+    phase: 'translation',
+    capabilities: []
+  },
+  {
+    id: 'MP-135',
+    title: 'Call MCP tools in chat',
+    tasks: ['mcp-skills', 'daily-20261213'],
+    phase: 'integrations',
+    capabilities: []
+  },
+  {
+    id: 'MP-89',
+    title: 'Painting image edit with reference images and Grok Imagine aspect ratios',
+    tasks: ['paintings', 'daily-20261213'],
+    phase: 'images',
+    capabilities: []
   }
 ] as const
 

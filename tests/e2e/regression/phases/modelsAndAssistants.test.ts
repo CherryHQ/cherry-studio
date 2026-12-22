@@ -20,6 +20,7 @@ import { CUSTOM_CHAT_PROVIDER, ensureCustomChatProvider } from '../helpers/model
 import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings, openSettingsSection } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
+import { assistantGroupManagement } from '../scenarios/assistantGroupManagement'
 import { clearChatMessages } from '../scenarios/clearChatMessages'
 import { errorRecovery } from '../scenarios/errorRecovery'
 import { prepareScenario } from '../setup'
@@ -588,4 +589,8 @@ test(...caseDefinition('MP-42'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-17'), async ({ app, mainWindow }, testInfo) => {
   await errorRecovery(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-24'), async ({ app, mainWindow }, testInfo) => {
+  await assistantGroupManagement(app, mainWindow, testInfo)
 })

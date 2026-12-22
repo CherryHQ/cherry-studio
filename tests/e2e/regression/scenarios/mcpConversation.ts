@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 
-import { expect, type Page, type TestInfo } from '@playwright/test'
+import { expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 
 import { AssistantSchema } from '@shared/data/types/assistant'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
@@ -15,6 +15,26 @@ import { startMcpConversationServer } from '../fixtures/mcpConversationServer'
 import { sendChatMarker } from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
 import type { RegressionApp } from '../RegressionApp'
+
+function inspectToolTriggers(triggers: Locator) {
+  return triggers.evaluateAll((elements) =>
+    elements.map((element) => {
+      const box = element.getBoundingClientRect()
+      const point = { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+      const hit = document.elementFromPoint(point.x, point.y)
+      const controls = element.getAttribute('aria-controls')
+      return {
+        box: box.toJSON(),
+        point,
+        hit: hit && { tag: hit.tagName.toLowerCase(), id: hit.id, ui: hit.getAttribute('data-ui') },
+        ownsClickPoint: box.width > 0 && box.height > 0 && element.contains(hit),
+        controls,
+        expanded: element.getAttribute('aria-expanded'),
+        disclosureInnerText: controls ? (document.getElementById(controls)?.innerText ?? null) : null
+      }
+    })
+  )
+}
 
 export async function mcpConversation(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
   const screenshot = async (name: string) => {
@@ -220,17 +240,63 @@ export async function mcpConversation(app: RegressionApp, page: Page, testInfo: 
         )
       ).toBe(true)
       const messageView = page.locator(`[data-ui~="chat.message"][data-message-id="${messageId}"]`)
-      const card = messageView
-        .getByRole('button')
-        .filter({ hasText: index === 0 ? 'View web page' : 'Extension failed' })
-      await messageView.getByTestId('completed-process-trigger').click()
-      await card.click()
-      await messageView
-        .getByRole('button')
+      const cardText = index === 0 ? 'View web page' : 'Extension failed'
+      const process = messageView.getByTestId('completed-process-trigger').filter({ hasText: cardText })
+      const history = messageView.getByTestId('tool-history-content')
+      const openHistory = history.and(messageView.locator('[data-state="open"]'))
+      const toolTriggers = messageView
+        .getByRole('button', { includeHidden: true })
         .filter({ hasText: `${name} : fetch` })
-        .last()
-        .click()
-      await expect(messageView).toContainText(url)
+      let disclosure: Locator | undefined
+      try {
+        await expect(process).toBeVisible()
+        if ((await process.getAttribute('aria-expanded')) === 'false') await process.click()
+        await expect(process).toHaveAttribute('aria-expanded', 'true')
+        await expect(openHistory).toBeVisible()
+
+        const toolCard = openHistory.getByRole('button').filter({ hasText: `${name} : fetch` })
+        await expect(toolCard).toBeVisible()
+        await toolCard.scrollIntoViewIfNeeded()
+        await expect
+          .poll(
+            async () => {
+              const matches = await inspectToolTriggers(toolCard)
+              return matches.length === 1 && matches[0].ownsClickPoint ? 'ready' : { count: matches.length, matches }
+            },
+            { timeout: 15_000 }
+          )
+          .toBe('ready')
+
+        const disclosureId = await toolCard.getAttribute('aria-controls')
+        expect(disclosureId).toBeTruthy()
+        // Bind the click to the same trigger whose disclosure the assertions read.
+        const trigger = toolCard.and(page.locator(`[aria-controls=${JSON.stringify(disclosureId)}]`))
+        disclosure = openHistory.locator(`[id=${JSON.stringify(disclosureId)}]`)
+        if ((await trigger.getAttribute('aria-expanded')) === 'false') await trigger.click()
+        await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+        await expect(disclosure).toBeVisible()
+        await expect(disclosure.getByRole('cell', { name: url, exact: true })).toBeVisible()
+        await expect(disclosure).toContainText(marker, { useInnerText: true })
+      } catch (error) {
+        const diagnostics = await Promise.all([
+          inspectToolTriggers(toolTriggers),
+          history.evaluateAll((elements) => elements.map((element) => element.getAttribute('data-state'))),
+          disclosure?.allInnerTexts() ?? []
+        ])
+          .then(([matches, historyStates, disclosureInnerTexts]) => ({
+            count: matches.length,
+            matches,
+            historyStates,
+            disclosureInnerTexts
+          }))
+          .catch(String)
+        throw new Error(`${String(error)}\nMP-135 tool disclosure: ${JSON.stringify(diagnostics)}`, { cause: error })
+      }
+      if (index === 0) {
+        await expect(messageView).toContainText('Example Domain')
+      } else {
+        await expect(messageView.getByRole('button').filter({ hasText: 'Extension failed' }).first()).toBeVisible()
+      }
       await screenshot(`MP-135 ${index === 0 ? 'tool result in answer' : '404 error returned'}`)
     }
   } finally {

@@ -249,6 +249,9 @@ test('persists an uploaded assistant avatar and freezes past message avatars aft
   avatarRuntime,
   server
 }, testInfo) => {
+  const removeImage = { name: 'Remove image', exact: true }
+  const avatarMenu = (editor: Locator) =>
+    editor.locator('[data-slot="popover-content"]').filter({ hasText: 'Choose avatar' })
   let page = mainWindow
   await openChat(page)
   const assistant = await createAssistant(page, 'Avatar Probe', '🦊')
@@ -259,7 +262,7 @@ test('persists an uploaded assistant avatar and freezes past message avatars aft
   await expect(picker).toBeVisible()
   await screenshot(page, testInfo, 'avatar-editor')
   await picker.click()
-  await expect(page.getByRole('button', { name: 'Upload image', exact: true })).toBeVisible()
+  await expect(avatarMenu(dialog).getByRole('button', { name: 'Upload image', exact: true })).toBeVisible()
   const fixture = testInfo.outputPath('avatar.png')
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
     <rect width="128" height="128" fill="#ff2d9b" />
@@ -279,7 +282,8 @@ test('persists an uploaded assistant avatar and freezes past message avatars aft
     .getByRole('button', { name: 'Confirm', exact: true })
     .click()
   await expectDecodedImage(picker.locator('img'))
-  await expect(page.getByRole('button', { name: 'Remove image', exact: true })).toBeHidden()
+  await expect(picker).toHaveAttribute('aria-expanded', 'false')
+  await expect(avatarMenu(dialog).getByRole('button', removeImage)).toBeHidden()
   const uploaded = await readAssistant(page, assistant.name)
   expect(uploaded.avatarFileId).toMatch(/^[0-9a-z]{8}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{12}$/i)
   expect(uploaded.avatarSrc).toMatch(/^file:\/\/\/.+/)
@@ -315,10 +319,17 @@ test('persists an uploaded assistant avatar and freezes past message avatars aft
   await screenshot(page, testInfo, 'avatar-after-restart')
 
   const resetDialog = await openEditor(page, assistant.name)
-  await resetDialog.getByRole('button', { name: 'Choose avatar', exact: true }).first().click()
-  await page.getByRole('button', { name: 'Remove image', exact: true }).click()
+  const resetPicker = resetDialog.getByRole('button', { name: 'Choose avatar', exact: true }).first()
+  const resetMenu = avatarMenu(resetDialog)
+  await resetPicker.click()
+  await resetMenu.getByRole('button', removeImage).click()
   await expect.poll(async () => (await readAssistant(page, assistant.name)).avatarFileId).toBeUndefined()
-  await expect(page.getByRole('button', { name: 'Remove image', exact: true })).toBeHidden()
+  await expect(resetPicker).toHaveAttribute('aria-expanded', 'false')
+  await resetPicker.click()
+  await expect(resetMenu.getByRole('button', { name: 'Upload image', exact: true })).toBeVisible()
+  await expect(resetMenu.getByRole('button', removeImage)).toBeHidden()
+  await expect(resetPicker.locator('..').getByRole('button', removeImage)).toBeHidden()
+  await resetPicker.click()
   expect((await readAssistant(page, assistant.name)).emoji).toBe('🦊')
   await resetDialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(resetDialog).toBeHidden()
