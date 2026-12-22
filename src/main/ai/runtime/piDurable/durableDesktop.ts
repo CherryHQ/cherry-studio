@@ -1,13 +1,11 @@
-import type { AgentChange } from '@earendil-works/pi-durable'
+import type { AgentChange, HookApi } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
-import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
-import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
-import { readMcpAccess } from '@main/ai/toolApproval/mcpAccess'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
@@ -18,7 +16,7 @@ import { isUniqueModelId } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
 
-import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
+import { buildAgentMcpServers } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { TerminalTools, terminalToolSchemas } from '../terminal/TerminalTools'
 import type { AgentRuntimeConnectInput } from '../types'
@@ -28,9 +26,10 @@ import { buildDurablePrompt } from './durablePrompt'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
-import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
+import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
 import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
+import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
 import { taskRunResultHooks } from './taskRunResultHooks'
 
 export async function prepareDurableDesktop(
@@ -39,18 +38,12 @@ export async function prepareDurableDesktop(
 ) {
   const namespace = root?.namespace
   if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
-  const discovery = await capturePiConnectionSnapshot(
-    input.sessionId,
-    input.agentId,
-    input.modelId,
-    input.knowledgeBaseIds
-  )
-  await warmAgentMcpToolCatalogs(discovery.agent.mcps ?? [])
   const snapshot = await capturePiConnectionSnapshot(
     input.sessionId,
     input.agentId,
     input.modelId,
-    input.knowledgeBaseIds
+    input.knowledgeBaseIds,
+    true
   )
   const { session, agent } = snapshot
   const cwd = getSessionWorkingDirectory(session)
@@ -64,18 +57,8 @@ export async function prepareDurableDesktop(
   }
   let disabled = new Set(disabledNames(agent).map(normalizePiDisabledToolId))
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
-  const mountedServers = resolveMountedMcpServers(agent, {
-    browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-    computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
-    channelLinked: snapshot.linkedChannel !== null
-  })
-  const mountedPolicies = listBuiltinToolPolicies({ mountedServers })
-  const policies = (approval: string, enforce = false) =>
-    new Set(
-      mountedPolicies
-        .filter((policy) => policy.approval === approval && (!enforce || policy.bypassApproval === 'enforce'))
-        .map((policy) => buildPiMcpToolName(policy.serverName, policy.toolName))
-    )
+  const builtin = snapshot.builtinMcp
+  const mountedServers = builtin.mounted
   const [
     native,
     tools,
@@ -107,7 +90,8 @@ export async function prepareDurableDesktop(
     effectiveLanguage: snapshot.effectiveLanguage,
     modelName: snapshot.model.name ?? snapshot.model.id,
     channelLinked: snapshot.linkedChannel !== null,
-    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
+    builtin,
+    genUiEnabled: builtin.exposure.genUiEnabled,
     disabledTools: disabled,
     knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
     skillPaths: snapshot.additionalSkillPaths,
@@ -122,9 +106,13 @@ export async function prepareDurableDesktop(
       snapshot.linkedChannel,
       agentDataPath,
       input.knowledgeBaseIds,
-      undefined,
+      builtin.notification,
       input.modelId,
-      root?.contextId
+      root?.contextId,
+      prompt.mcpGuidance,
+      builtin,
+      undefined,
+      prompt.mcpGuidanceByServer
     ),
     {
       interactionContext: {
@@ -147,25 +135,24 @@ export async function prepareDurableDesktop(
       shellEnv
     })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
-    const getExternalMcpAccess = (toolName: string) => {
-      const meta = mcp.metadata.get(toolName)
-      if (!meta) return undefined
-      // Snapshots are keyed by the mount reference (id or name) while metadata carries the
-      // readable server name, so match the snapshot by server id.
-      const snapshotServer = [...snapshot.mcpServerSnapshots.values()].find((server) => server?.id === meta.serverId)
-      if (!snapshotServer) return undefined
-      return readMcpAccess(meta.serverId, meta.name)
-    }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
     const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+    const canManage = () =>
+      !sandbox &&
+      !resolveAgentCapabilities(agent).hostTools?.doctor &&
+      !['shell_task_list', 'shell_task_read', 'shell_task_stop'].some(isDisabled)
     const bash = sandbox
       ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
       : terminalTools.bindDurable(
           withDurableShellTimeout(
-            tools.createBashTool({ commandPrefix, background: terminalTools.durableBackground() })
+            tools.createBashTool({
+              commandPrefix,
+              background: terminalTools.durableBackground(() => (canManage() ? PI_SHELL_TIMEOUT_SECONDS : undefined))
+            }),
+            canManage
           )
         )
     registry.install(
@@ -224,6 +211,39 @@ export async function prepareDurableDesktop(
         }
       })
     )
+    // A replacement desktop still owes notifications for work retained by the previous connection.
+    const deliveries = new WeakMap<HookApi, () => void>()
+    registry.install(
+      native.defineExtension({
+        name: 'cherry.shell-completions',
+        hooks: [
+          native.hook(native.GenerationTask, {
+            beforeRequest(request, api) {
+              const thread = String(api.conversationId)
+              const tasks = terminalTools.pendingCompletions(thread)
+              if (!tasks.length) return
+              deliveries.set(api, () => terminalTools.acknowledgeCompletions(thread, tasks))
+              return {
+                messages: [
+                  ...request.messages,
+                  {
+                    role: 'system' as const,
+                    content: `[Background Bash task updates] ${JSON.stringify(tasks)}`,
+                    timestamp: Date.now()
+                  }
+                ]
+              }
+            },
+            afterResponse(message, api) {
+              const acknowledge = deliveries.get(api)
+              deliveries.delete(api)
+              if (message.stopReason === 'stop' || message.stopReason === 'length' || message.stopReason === 'toolUse')
+                acknowledge?.()
+            }
+          })
+        ]
+      })
+    )
     registry.install(native.defineExtension({ name: desktopExtensionName, sections: prompt.sections }))
     registry.install(native.defineExtension({ name: childDesktopExtensionName, sections: prompt.childSections }))
     const taskResultExtensionName = 'cherry.task-result'
@@ -271,7 +291,7 @@ export async function prepareDurableDesktop(
       return tool !== undefined && isGenUiToolName(tool.name, tool.serverId)
     }
     // An isolated child task's parent reads only its final text and never sees a drawn UI. A child that inherits
-    // the parent's config keeps the tool, and piApprovalFacts denies its call instead.
+    // the parent's config keeps the tool, and Main denies its call instead.
     const childAgentConfig: AgentChange = {
       extensions: installed.filter(
         (extension) => extension.name !== rootDesktopName && extension.name !== taskResultName
@@ -302,12 +322,10 @@ export async function prepareDurableDesktop(
         builtinRole: agent.configuration?.builtin_role,
         sandboxed: sandbox !== undefined,
         isDisabled,
-        getExternalMcpAccess,
-        additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
-        autoApprovedTools: policies('auto'),
-        approvalRequiredTools: policies('required'),
-        nonBypassableApprovalTools: policies('required', true),
-        delegationTools: policies('delegation')
+        mcp: mcp.metadata,
+        servers: snapshot.mcpServerSnapshots,
+        mountedServers,
+        additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')]
       },
       async reconcile(next: AgentRuntimeConnectInput, active: boolean) {
         if (!isUniqueModelId(next.modelId)) throw new Error('Provider model required')

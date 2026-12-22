@@ -4,6 +4,7 @@ import { assertValidPluginId, PLUGIN_ID_PATTERN } from '@cherrystudio/plugin-sdk
 import { defineServerPlugin, type ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 import { createVcsServerPlugin } from '@cherrystudio/plugin-vcs/server'
 import type { PathKey } from '@main/core/paths/pathRegistry'
+import { builtinAgentPlugins } from '@main/services/plugins/builtinAgentPlugins'
 import { createPluginManifestSchema } from '@shared/utils/pluginManifest'
 
 const pluginManifestSchema = createPluginManifestSchema(PLUGIN_ID_PATTERN)
@@ -29,6 +30,7 @@ function withAssetDirectory(plugin: ServerPluginModule, pathKey: BuiltinUserAsse
   })
 }
 const builtins = [
+  ...builtinAgentPlugins.map(({ id }) => defineServerPlugin({ id })),
   withAssetDirectory(
     createVcsServerPlugin({ getReposDir: () => application.getPath('feature.plugins.user_assets.repos') }),
     'feature.plugins.user_assets.worktrees'

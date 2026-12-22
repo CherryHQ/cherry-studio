@@ -34,7 +34,7 @@ import {
 
 import { PlaceholderShimmerText } from '../blocks/PlaceholderShimmerText'
 import { useOptionalMessageListUiSelectors } from '../MessageListProvider'
-import { isToolCallError, type ToolCallIdentity, type ToolCallView } from './model/toolCallView'
+import { isToolCallError, toolDisplayTitle, type ToolCallIdentity, type ToolCallView } from './model/toolCallView'
 import { AgentToolsType, TO_MARKDOWN_RUNTIME_TOOL_NAME } from './shared/agentToolTypes'
 import { toolPhaseToStatus, type ToolStatus, ToolStatusIndicator, useIsStreaming } from './shared/GenericTools'
 
@@ -659,11 +659,11 @@ const McpToolHeader: FC<McpToolHeaderProps> = memo(function McpToolHeader({
         </span>
         {shimmer ? (
           <PlaceholderShimmerText className="name min-w-0 max-w-full truncate">
-            {mcp.serverName} : {mcp.toolName}
+            {mcp.serverName} : {toolDisplayTitle(identity, t)}
           </PlaceholderShimmerText>
         ) : (
           <span className="name min-w-0 max-w-full truncate">
-            {mcp.serverName} : {mcp.toolName}
+            {mcp.serverName} : {toolDisplayTitle(identity, t)}
           </span>
         )}
         {autoApproved && (

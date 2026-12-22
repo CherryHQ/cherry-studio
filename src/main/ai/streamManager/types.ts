@@ -155,6 +155,11 @@ export interface StreamListener {
 
 // ── StreamExecution ─────────────────────────────────────────────────
 
+export interface CompactionAnchor {
+  id: string
+  data: CompactionAnchorData
+}
+
 /**
  * One model's execution within an ActiveStream. Single-model topics have
  * one entry; multi-model selections have N entries
@@ -196,7 +201,7 @@ export interface StreamExecution {
    * reaches `finalMessage`, and the marker vanishes on reload. Collected here
    * and merged into the accumulated snapshot before persistence.
    */
-  compactionAnchors?: Array<{ id: string; data: CompactionAnchorData }>
+  compactionAnchors?: Array<CompactionAnchor & { insertIndex: number }>
   /** Tool outputs too large to send, by toolCallId. Serves `ai.tool.get_result` until persisted. */
   deferredOutputs?: Map<string, unknown>
   acceptedToolResults?: AcceptedToolResults

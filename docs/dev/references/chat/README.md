@@ -203,6 +203,12 @@ resolved. The kept-recent fraction is `0.375` in `src/main/ai/constants.ts`.
 establish a compaction budget. Crossing the trigger does not guarantee that the
 request fits: if no earlier prefix can be folded, history is served as-is.
 
+The assistant editor warns when a selected compression model is missing from the local
+catalog or cannot chat. This check does not query the provider. If summarization throws at
+turn start or during a tool loop, the same progress marker settles as `failed` and warns
+that the request continues without that fold. Only a fixed error category reaches the
+marker. Empty summaries and unchanged histories settle as `skipped` without a warning.
+
 Compaction can fail open. If the compression model cannot be resolved, the produced summary is
 empty, or summarization throws, the turn-start durable-compaction stage serves the marker-applied
 history unchanged. In the unresolved-model case, with context building and compression enabled and

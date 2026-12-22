@@ -14,6 +14,7 @@ export const DeleteToolSchema = z.object({
 
 // Tool definition with detailed description
 export const deleteToolDefinition = {
+  title: 'Delete file',
   description: `Delete a file or directory. Cannot be undone; verify the path, and set recursive for non-empty directories.`,
   inputSchema: DeleteToolSchema
 }

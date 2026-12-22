@@ -241,7 +241,7 @@ function HeaderActionButton({
       size={size}
       variant={variant}
       className={cn(
-        'text-muted-foreground! leading-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-4!',
+        'text-muted-foreground! leading-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&>svg]:size-4!',
         className
       )}
       {...props}

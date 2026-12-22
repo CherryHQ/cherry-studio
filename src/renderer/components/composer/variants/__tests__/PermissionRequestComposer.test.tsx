@@ -867,12 +867,14 @@ describe('PermissionRequestComposer', () => {
     }
 
     it.each([
+      ['update_agent', 'workspace', 'update_agent'],
       ['update_agent', 'assistant', 'update_agent'],
+      ['config_update', 'workspace', 'config_update'],
       ['config_update', 'cherry_tools', 'config_update']
     ])(
       "shows %s as each changed field's current and new value, read for that approval",
       async (_tool, serverId, name) => {
-        const approvalId = `approval-${name}`
+        const approvalId = `approval-${serverId}-${name}`
         vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({
           ok: true,
           data: { ok: true, summary: ['Model: Default Model → Other Model'] }
@@ -907,7 +909,7 @@ describe('PermissionRequestComposer', () => {
       })
       render(
         <PermissionRequestComposer
-          request={agentConfigRequest('approval-create', 'cherry_tools', 'agent_create', {
+          request={agentConfigRequest('approval-create', 'workspace', 'agent_create', {
             name: 'Reviewer',
             instructions: 'LONG_SYSTEM_PROMPT'
           })}

@@ -17,8 +17,18 @@ sources:
   - src/main/ai/runtime/claudeCode/hooks.ts
   - src/main/ai/toolApproval/ToolApprovalRegistry.ts
   - src/main/ai/toolApproval/toolDecision.ts
+  - src/main/ai/toolApproval/nativeDecision.ts
+  - src/main/ai/toolApproval/nativeInspection.ts
+  - src/main/ai/toolApproval/pathContainment.ts
   - src/main/ai/toolApproval/mcpAccess.ts
-  - src/main/ai/toolApproval/builtinToolPolicyRegistry.ts
+  - src/main/ai/toolApproval/mcpApproval.ts
+  - src/main/ai/toolApproval/claudeGate.ts
+  - src/main/ai/toolApproval/chatGate.ts
+  - src/main/services/plugins/builtinPluginCatalog.ts
+  - src/main/data/services/PluginService.ts
+  - src/main/services/plugins/builtinPluginAccess.ts
+  - src/main/services/plugins/builtinPluginState.ts
+  - src/main/data/services/McpToolService.ts
   - src/main/ai/toolApproval/commandPolicy/index.ts
   - src/main/ai/toolApproval/commandPolicy/checkCommand.ts
   - src/main/ai/toolApproval/commandPolicy/policyEvaluator.ts
@@ -28,9 +38,11 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/policySchema.ts
   - src/main/ai/toolApproval/commandPolicy/command-policy.json
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
-  - src/main/ai/runtime/piDurable/piApprovalFacts.ts
+  - src/main/ai/toolApproval/piToolGate.ts
+  - src/main/ai/runtime/piDurable/durableMcp.ts
+  - packages/agent-runtime-pi-durable/src/behavior/harness.ts
   - packages/agent-runtime-pi-durable/src/behavior/orchestration/gate.ts
-  - src/main/ai/toolApproval/builtinToolPolicy.ts
+  - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/toolApproval/toolGuards.ts
   - src/main/ai/toolApproval/dependencyGuard.ts
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
@@ -310,9 +322,9 @@ the session environment that `isSandboxSafeEnvKey` allows (no tokens), the trust
 directory; output streams as it arrives, past the tool's retention limit it also spills to a host
 temporary file the result names, and the tool timeout and abort stop the instance. The tool description states the limits,
 and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandbox-escape` asks.
-`readPiApprovalFacts` passes the sandboxed state to the guard table and marks a contained call
-`sandboxed`, which `decideApproval` allows outside plan mode unless a rule or the command policy
-requires approval.
+Main checks containment against the connection's sandbox and runs the tool guards.
+Outside Plan mode, a contained command runs automatically unless a guard or command policy
+requires consent.
 
 ## Live tool access
 
@@ -323,34 +335,103 @@ Chat maps the decision to AI SDK approval and checks access at execution.
 A missing or inactive server invalidates a bound handle. A remote Skill uses
 its server ID and Skill URI, independently of the wrapper tool's default.
 
-For ordinary external MCP tools, Auto Approve leaves the decision to the
-session. Interactive Default and Accept Edits still ask. Pi Auto can run
-these calls directly. Chat and remote Skills use their source settings.
-Manual tools ask in Default, Accept Edits and Auto. Full Access lifts ordinary
-manual approval. Disabled tools, explicit SDK asks and read-only restrictions
-still apply. Plan blocks external MCP calls whose read-only status is unknown.
+Built-in and external MCP tools follow the same [approval contract](#mcp-approval-contract).
+In ordinary interactive calls, Auto Approve skips the Cherry approval card
+in Chat, Default, Accept Edits and Auto. Claude can still require a prompt
+through an explicit SDK rule. Plan blocks external tools whose read-only
+status is unknown.
 
-Claude Channel turns can run ordinary calls with Auto Approve without a Pi
-headless grant. A background child can still request consent by standalone
+Pi checks the scope of a headless task before resolving an external tool.
+In Default and Accept Edits the task needs a headless grant, even with Auto
+Approve on. Claude Channel turns retain their own admission checks. A background child can still request consent by standalone
 message after the foreground stream ends. With no turn and no responder,
 a stale grant cannot authorize a call.
 
-In Pi Durable Auto, native `read` can access files outside the working roots, and the
-built-in `generate_image` tool can use the configured image model without a prompt.
-This includes unattended turns. Generation can incur provider charges. Write boundaries,
-disabled tools, plan restrictions and protected SQLite checks still apply.
+### Pi Durable call lifecycle
 
-A pending Pi approval keeps its original call key and thread. Main reads the
-current plan and restrictions on mode changes and after consent. A decision
-that still needs consent keeps the same card. The native answer memo survives
-replay. It cannot override a current block.
+1. The Harness passes the thread, task key, parent call ID, input, abort signal,
+   plan reader and answer memo to Main. `piBehaviorHost.ts` installs the interaction
+   ports. `durableDesktop.ts` supplies the session and the discovered MCP identities.
+2. `toolApproval/piToolGate.ts` resolves the mounted target and reads live access.
+   Native calls use file roots, terminal control, sandbox containment, command
+   policy and resource guards. These checks can block a call even in Full Access.
+3. Main reuses the decision while its inputs match. It reads current restrictions
+   on mode review, after consent and at the MCP handoff. A review that still asks
+   keeps the same card. `ToolApprovalRegistry` correlates and settles responses.
+   Disabling the source while the card is open invalidates that call even if the
+   user enables it again before replying.
+4. The answer memo binds consent to the session, context, thread, task, parent,
+   target, mode, command context and input. Replay through the gate checks the
+   binding and current restrictions. An old grant without a binding requires a new call.
+5. Durable commits intent after the hook. Before either MCP transport sends,
+   `durableMcp.ts` consumes the matching one-use check and forwards the checked input.
+   A different registration, changed arguments, cancellation or missing check stops
+   dispatch. If Durable resumes an interrupted read directly at execution after a
+   restart, the in-memory check is gone and the caller must retry through the gate.
+   The SDK owns execution of native tools after the hook.
+
+### Module boundaries
+
+Only Main's approval modules import the access resolver and decision function.
+`toolExposure` projects the same decision under default interactive conditions
+for Claude SDK discovery and Chat registration. A tool list grants no permission
+to dispatch. The live decision uses the actual mode and interaction state.
+
+The repository's Oxlint rules restrict the named imports of each gate, including
+the Chat continuation binder, and reject direct policy re-exports. Runtime
+adapters can read connected metadata and coordinate existing tasks. The permission
+check at the last host-controlled handoff still matters for SDK callbacks,
+changed settings and resumed calls. TypeScript and lint alone cannot establish
+that an external client dispatched the exact arguments or executed only once.
+
+### Claude Code, Chat and local browser calls
+
+| Entry | Who decides and waits | Final check |
+|---|---|---|
+| Claude Code | `claudeGate.ts` connects the SDK hook and permission callback to the same source resolution and decision. Concurrent callbacks with the same ID, caller, input and ask rule share one pending reply. | `mcpApproval.ts` checks the live source, mode, input and cancellation after consent. Each mounted MCP server checks and consumes the matching per-call grant through `request.params._meta['claudecode/toolUseId']` (server, tool, arguments and live policy recheck) before any `tools/call` handler runs. |
+| AI SDK Chat | `chatGate.ts` projects the tool settings into SDK registration and binds built-in tool execution directly. Main binds the final assistant message's answered calls to the continuation context, skipping spent approval IDs. | A manual call must match the approved SDK request and response, including the approval ID, call ID, tool and input. Execution consumes the answer once and records the approval ID in an in-process spent set (bounded to the 10,000 most recent IDs) so re-binding an unfinalized message cannot re-execute it within the same process; across restarts, normal terminal persistence transitions the tool part from approval-responded to output-available or output-error (a mid-execution crash before terminal persistence is outside this single-use bound). Unlike agent-session approvals (which latch mid-wait revocations through `watchMcpRevocation`), Chat approvals resume through stateless persisted continuations and check live server/tool availability at continuation execution time—disabling and re-enabling a source before the user answers does not permanently revoke the pending card. Script calls cannot manufacture a response. |
+| Local browser lease | ACP, Local Claude, Codex and Cursor supply the live mode to the same leased HTTP endpoint. Its `js` and `reset` calls use the shared decision and the same pending-reply checks as Claude. | The browser controller checks the lease, live turn, Agent, browser switch and read-only constraints. Ending the turn aborts a pending request. |
+
+`ToolApprovalRegistry` correlates pending answers and cancellation. The session
+runtime presents stream requests and persists separate message requests. Chat
+resumes through its own persisted AI SDK messages. Application consent, protocol
+permissions and interactive questions retain their own lifetimes.
+
+`McpRuntimeService` rechecks active server identity, enabled state and a change
+from automatic to manual before direct, task and forwarded tool dispatch.
+Chat resource reads check scope after catalog lookup and again at connection
+handoff. Remote Skill reads retain the server and Skill URI across manifest
+and file requests. User previews and app launches keep their own authorization.
+
+API Gateway's HTTP bridge uses its own external authorization instead of the
+Claude session gate. The Claude per-call grant binds and consumes a single
+`tools/call` invocation matching the approved `claudecode/toolUseId`, server,
+tool and arguments; client-side MCP retries (for example header mismatch or
+`input_required` continuations) still run inside that single approved call.
 
 ## Pi Durable headless tool approval
 
+Unattended interaction state carries four orthogonal facts:
+
+- `currentTurn` (`'interactive' | 'headless' | 'none'`) — whether an active turn exists and whether a non-desktop trigger started it;
+- `userResponse` (`'stream' | 'message' | 'unavailable'`) — whether a live responder can answer an approval card;
+- `autoApproveHeadlessTools` — scoped write/schedule/external-MCP grant held only by active scheduled tasks (including Heartbeat) and validated cross-session deliveries (never expands reads outside working roots);
+- `readonlyEventTurn` — strict read-only inspection and notification allowlist for `readonly_notify` MCP event turns (blocks `delegation_cancel` and task cancellations).
+
+In Pi Durable Auto, native `read` can access files outside the working roots (including
+unattended turns), while write boundaries, Plan mode, explicit holds, disabled tools,
+and protected SQLite checks still apply. Built-in `generate_image` defaults to
+auto-approve in `builtin.image-generation` uniformly across runtimes (overridable to
+manual approval in plugin or MCP settings) and can incur provider charges without
+confirmation. Active headless turns can call `agent_list`, `session_deliveries`, and
+(outside `readonlyEventTurn`) `delegation_cancel`, while cross-session discovery,
+reads, renames, and new delegations stay marked `interactiveOnlyTools`.
+
 Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
 `autoApproveHeadlessTools` for their active headless turn. Pi can run native file
-tools within their allowed roots without a card. The same applies to mounted
-external MCP tools with Auto Approve enabled. Tools in `disabledAutoApproveTools`
+edits within their allowed roots without a card (outside reads still require Auto or
+interactive approval). MCP tools use the same
+consent decision on authorized turns regardless of source. Tools with `autoApprove: false`
 require manual approval (`prompt`). Unattended turns block these calls both
 directly and through `codemode`, except in Full Access (`bypassPermissions`).
 An external `filesystem` server can write or delete within its own `baseDir` as
@@ -372,10 +453,64 @@ even when the channel uses Full Access.
 
 ## Persistent decisions
 
-MCP tool auto-approve opt-outs (`disabledAutoApproveTools`) apply **only for MCP tools**.
-Users toggle them in MCP Settings
-(`src/renderer/pages/extensions/mcp/McpSettings.tsx`), which persists the server's
-`disabledAutoApproveTools` list, while chat message leaves read that setting through
+Plugins update individual components and tools through `plugin.access.patch`
+(IpcApi), and MCP Settings updates external server tools through
+`PATCH /mcp-servers/:id/tool-access` (DataApi). For built-in plugins, Main merges the
+endpoint’s `promptTools` with SQLite overrides before selecting tools.
+For each switch the explicit user choice wins, followed by the current preset.
+Both switches default to on when neither supplies a value. Preset installation
+and general server edits leave the tool choices untouched.
+
+An explicit boolean survives a preset change even when it matched the old
+default. Import and export preserve that distinction. Reset sends `null` for
+one field and displays its effective value. Disabling the tool preserves its
+Auto Approve choice. The row disappears when both fields are empty.
+Agent data scope and unattended authorization are checked separately.
+
+`McpToolService` resolves the defaults and user choices in `mcp_tool` by
+server ID and tool name. For external tools, discovery, direct calls and
+forwarded calls honor the
+same saved IDs, legacy aliases and server wildcards. Bundled tools recheck plugin,
+server and tool availability before execution. Browser control applies to the
+automation surface. An external tool named `mcp__browser__click` follows its own
+server settings.
+
+### MCP approval contract
+
+The host resolves the mounted tool by its original identity in
+`toolApproval/mcpAccess.ts`. Main passes the resulting facts to `authorizeTool` in
+`toolApproval/toolDecision.ts`. The decision has no tool name or source input.
+Once the session permits the call, an enabled tool follows this table.
+
+| Effective choice | Default, Accept Edits and Smart Approval | Full Access |
+|---|---|---|
+| Automatic | Allow | Allow |
+| Manual | Ask, or deny without a responder | Allow |
+
+Explicit SDK ask rules remain binding. A disabled tool, a missing grant or an
+interactive-only operation on a headless turn cannot be authorized by changing
+modes. In Plan a tool also needs a trusted read-only declaration. Knowledge
+Base list, search and read and Web Search lookups declare this capability.
+An unknown operation, a mixed read/write tool or an external server's own
+annotation cannot establish read-only access. A recorded Pi plan remains
+binding even in Full Access.
+
+Claude computes the SDK allowlist from visible names. Its snapshot retains
+external identities so the hook and callback can resolve current settings.
+Pi uses the original identity even for shortened and deferred names. Both
+recheck after a pending grant. A changed input requires a new request.
+Chat uses the default interactive decision for SDK registration and rejects
+a stale automatic handle if consent becomes necessary. Remote skill reads
+also check the active source and requested URI.
+
+Agent restrictions apply to guidance, runtime tool selection and live calls.
+A global rule (`mcp__*`) covers all MCP servers. A server rule accepts
+`mcp__<server>` or `mcp__<server>__*`. Claude and Pi recognize the raw,
+underscore and function-call names of bundled tools. The Agent's Knowledge
+Search switch covers search, list and read. Individual plugin switches remain
+independent.
+
+Chat reads the resulting `toolSettings` through
 `useMessageLeafCapabilities`
 (`src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`) so
 subsequent calls skip the approval card when auto-approved (and in Agent sessions when
@@ -421,11 +556,9 @@ has no argument editor: approve sends `{ match, approved: true }`; deny sends
 The IPC route schema still permits `updatedInput`
 (`src/shared/ipc/schemas/ai.ts:332`).
 
-Main stores `originalInput: input` and resolves the decision against that input
-(`src/main/ai/runtime/claudeCode/settingsBuilder.ts:611`). Because this dialog
-does not set `updatedInput`, the decision adapter returns `originalInput`
-unchanged as the SDK's execution input
-(`src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts:16`).
+Main records the input in `toolApproval/mcpApproval.ts`. A changed input or
+a different `updatedInput` invalidates the answer. The Claude adapter returns
+the checked input to the SDK.
 
 Pi file-tool cards preserve native `path`, `oldText` and `newText` fields or
 map them cleanly through canonical/fallback projection in
@@ -440,7 +573,7 @@ carries only IDs, the card uses earlier streamed tool input, and a configured
 (`src/main/ai/agentSession/AgentSessionRuntimeService.ts:2582`,
 `src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts`,
 `src/renderer/components/chat/messages/tools/model/projectToolCall.ts`,
-`src/main/ai/runtime/claudeCode/settingsBuilder.ts:335`). The pinned
+`buildToolPermissions` in `src/main/ai/runtime/claudeCode/settingsBuilder.ts`). The pinned
 `@anthropic-ai/claude-agent-sdk` permits this through
 `PreToolUseHookSpecificOutput.updatedInput`. The renderer also
 cannot distinguish every JSON value type: the string `"false"` and boolean
@@ -496,45 +629,65 @@ The connection retry gate records `retryAt` and limits subsequent connection
 attempts; it does not itself reconnect or re-execute the failed call
 (`src/main/ai/mcp/McpRuntimeService.ts:457`, `src/main/ai/mcp/McpRuntimeService.ts:517`).
 
-Each new model tool call that reaches the per-call decision branch of
-`canUseTool` gets a fresh `approvalId`
-(`src/main/ai/runtime/claudeCode/settingsBuilder.ts:513`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:599`).
-Dispatch consumes that approval entry once, without memoising by tool name or
-arguments (`src/main/ai/toolApproval/ToolApprovalRegistry.ts:88`). Pi Durable
+Each new manual call receives a fresh `approvalId` in `mcpApproval.ts`.
+Concurrent callbacks for the same waiting call share its result. Dispatch
+consumes the registry entry once. Pi Durable
 likewise gives every approval registration a fresh ID
-(`src/main/ai/runtime/piDurable/piBehaviorHost.ts`), because a native call reference
+(`src/main/ai/toolApproval/piToolGate.ts`), because a native call reference
 repeats across Durable stores, including a new store in the same session. SDK permission
 suggestions (`permission_suggestions` / `permissionSuggestions`) are unused.
-The MCP portion of the pre-approved tool list contains built-in tool policies
-only; user-defined MCP tools are excluded (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:507`,
-`src/main/ai/runtime/claudeCode/settingsBuilder.ts:715`, `src/main/ai/toolApproval/builtinToolPolicy.ts:40`).
+Claude derives explicit MCP names from mounted plugin settings and host tools.
+Pi uses the server identity and original tool name from discovery. A manual setting
+requires approval in Smart Approval too. Full Access lifts that prompt. Interactive
+turn requirements, disabled tools and resource scope still apply. Remote skill reads
+use the source server and requested URI. External servers supply their own descriptors.
 The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 `TaskUpdate`, and `TaskList`, filtered by `disallowedTools`
-(`src/main/ai/runtime/claudeCode/settingsBuilder.ts:288`,
-`src/main/ai/runtime/claudeCode/settingsBuilder.ts:356`).
+(`buildClaudeCodeSettings` and `buildToolPermissions` in `src/main/ai/runtime/claudeCode/settingsBuilder.ts`).
 
 ### Boundaries
 
 | Condition | Current behavior |
 |---|---|
-| `disabledAutoApproveTools` | The catalog records a manual preference. A managed call that still requires consent after mode evaluation must reach a responder, including calls from background children. |
-| `bypassPermissions` (Full Access) | The pre-use hook checks live access even when the SDK skips the permission callback. Ordinary manual approval is lifted. Disabled tools remain blocked. |
-| `acceptEdits` | Auto-approves the built-in edit-tool set. External MCP tools follow their own configuration (`src/shared/ai/claudecode/toolRules.ts:26`, `src/shared/ai/claudecode/toolRules.ts:80`). The SDK approves edits inside its working directories before the callback, so an edit callback that arrives in `acceptEdits` is an SDK escalation (outside those directories, or a sensitive file such as `.git/config`) and stays on the approval path; an out-of-workspace edit also holds through the `workspace-escape` guard (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:607`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:807`). Bash stays on `prompt`: the SDK auto-approves its own path-checked filesystem commands before the callback, so a Bash call that reaches `canUseTool` is one the SDK escalated. |
-| No interactive responder | A call requiring a user response is denied when no responder is available; a missing approval emitter also denies. Ordinary background requests can auto-allow before these guards (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:577`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:585`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:602`). |
-| `disabledTools` | Tools are omitted from exposure, and runtime calls are rejected; this is not an approval decision (`src/main/ai/tools/adapters/claudeCode/agentTools.ts:77`, `src/main/ai/mcp/McpRuntimeService.ts:728`). |
-| Explicit `updatedInput` from another caller | For a managed MCP call, the grant must match the original arguments and source. A changed call needs fresh consent. |
+| Manual MCP tool | Uses the shared [MCP approval contract](#mcp-approval-contract). |
+| Full Access | Skips ordinary prompts. PreToolUse still enforces disabled tools and interaction requirements when the SDK skips the callback. |
+| Accept Edits | Native edits escalated by the SDK require a response. MCP tools retain their saved choice. |
+| No interactive responder | Manual calls that require a response are denied even for background agents. |
+| `disabledTools` | Applies to discovery and warm calls, including aliases and wildcards. |
+| Explicit `updatedInput` | A changed MCP argument invalidates the grant. Other tool types have their own validation. |
 | OAuth authentication challenge | The URL transport can resend a request rejected before acceptance after credentials are reloaded or authorization completes, within the same approval (`src/main/ai/mcp/connections/ExternalMcpConnection.ts:260`). |
 
 ## Shared built-in tool guards
 
-Claude Code and Pi Durable share the implementations for dependency-install checks
-and protection against writes to user SQLite data. Each runtime supplies its own
-invocation context to these checks; the rules run in-process, not as user shell hooks.
+Claude Code and Pi Durable share the implementations for workspace path containment,
+shell inspection, native tool authorization, dependency-install checks, and protection
+against writes to user SQLite data. Each runtime supplies its own invocation context
+and facts; the pure decision function (`nativeDecision.ts`) carries no runtime imports
+so it is model-checked directly by `tla-ts`, and `claudeGate.ts` / `piToolGate.ts`
+consume it for native calls. In Plan mode, both runtimes allow provably read-only
+shell invocations (`isReadOnlyCommand`) while blocking mutating commands, global
+installs, edits, and role-level asks (Support's `support-bash` still blocks in Plan mode).
 
 | Check | Shared implementation | Claude Code adapter | Pi Durable adapter |
 |---|---|---|---|
-| Shared or global dependency installs and managed dependency changes | `toolApproval/dependencyGuard.ts` | `runtime/claudeCode/guardRules.ts` | `runtime/piDurable/piApprovalFacts.ts` |
-| User SQLite writes | `toolApproval/userDataSqliteGuard.ts` | `runtime/claudeCode/guardRules.ts` | `runtime/piDurable/piApprovalFacts.ts` |
+| Native tool authorization | `toolApproval/nativeDecision.ts` | `toolApproval/claudeGate.ts` | `toolApproval/piToolGate.ts` |
+| Shell fact extraction | `toolApproval/nativeInspection.ts` | `toolApproval/claudeGate.ts` | `toolApproval/piToolGate.ts` |
+| Workspace path containment | `toolApproval/pathContainment.ts` | `runtime/claudeCode/guardRules.ts` | `toolApproval/piToolGate.ts` |
+| Shared or global dependency installs and managed dependency changes | `toolApproval/dependencyGuard.ts` | `runtime/claudeCode/guardRules.ts` | `toolApproval/piToolGate.ts` |
+| User SQLite writes | `toolApproval/userDataSqliteGuard.ts` | `runtime/claudeCode/guardRules.ts` | `toolApproval/piToolGate.ts` |
+
+### External autonomous CLI boundary
+
+External CLI runtimes execute native tools inside third-party processes rather than inside
+Cherry Studio. Cherry Studio does not intercept their internal tool dispatch; it shares
+path containment and permission-prompt relay where the protocol exposes them.
+
+| Runtime | Boundary |
+|---|---|
+| Local Claude Code | Relays permission prompts and denial reasons; tool execution stays inside the user's Claude CLI. |
+| Codex | Relays permission prompts; tool execution stays inside the Codex process. |
+| Cursor | Relays permission prompts; tool execution stays inside the Cursor CLI. |
+| ACP | Applies host-managed permission modes and client FS/terminal path checks via `toolApproval/pathContainment.ts` (`isPathWithinRootSync`); injected `automation` MCP calls stay behind the shared leased browser bridge. |
 
 ## Why this design
 

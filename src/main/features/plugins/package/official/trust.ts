@@ -6,25 +6,20 @@ import { flattenedVerify } from 'jose'
 import semver from 'semver'
 import * as z from 'zod'
 
-import { inspectOfficialArchive, maxArchiveBytes } from './archive'
+import { readOfficialArchive, maxTarballBytes, npmPackage } from './archive'
 import { type Catalog, catalogSchema, type Release } from './contracts'
 import { isReleaseVersion, type PluginTarget, readOfficialJson } from './manifest'
 
 export const maxCatalogBytes = 2 * 1024 * 1024
-export const maxTarballBytes = maxArchiveBytes + 128 * 1024
 export const distributionRepo = 'CherryHQ/cherry-studio-plugins'
 export const catalogUrl = `https://raw.githubusercontent.com/${distributionRepo}/catalog/catalog.json`
 const validate = new Ajv2020({ ownProperties: true }).compile<Catalog>(catalogSchema)
 export const catalogHeader = { alg: 'Ed25519', typ: 'cherry-catalog-v1' } as const
 const encoded = z.string().regex(/^[A-Za-z0-9_-]+$/)
 const envelope = z.strictObject({ protected: encoded, signature: encoded, payload: encoded })
-type Archive = ReturnType<typeof inspectOfficialArchive>
+type Archive = Pick<ReturnType<typeof readOfficialArchive>, 'manifest'>
 
 type Target = Pick<Release, 'pluginId' | 'version'>
-
-export function npmPackage({ pluginId }: Pick<Release, 'pluginId'>) {
-  return `@cherrystudio/official-${pluginId.slice('cherry.'.length)}`
-}
 
 export function assetUrl(target: Target) {
   const name = npmPackage(target)
@@ -62,7 +57,6 @@ function checkCatalog(value: unknown) {
       seen.has(tag) ||
       release.assetUrl !== tag ||
       release.tarballLength > maxTarballBytes ||
-      release.length > maxArchiveBytes ||
       !isReleaseVersion(version) ||
       !(pluginId in value.minimumSafeVersions) ||
       !semver.validRange(engines.cherry) ||
@@ -79,7 +73,7 @@ function checkCatalog(value: unknown) {
 }
 
 function revoked(catalog: Catalog, item: Catalog['revocations'][number]) {
-  return catalog.revocations.some((r) => r.pluginId === item.pluginId && r.sha256 === item.sha256)
+  return catalog.revocations.some((r) => r.pluginId === item.pluginId && r.integrity === item.integrity)
 }
 
 // A cached, expired catalog still constrains the next update. Never use it for admission.
@@ -142,8 +136,8 @@ export async function verifyOfficialRelease(input: {
   ) {
     throw new Error('Release unavailable')
   }
-  if (bytes.byteLength !== release.length) throw new Error('Release length mismatch')
-  const archive = inspectOfficialArchive(bytes, { sha256: release.sha256, target: request })
+  if (bytes.byteLength !== release.tarballLength) throw new Error('Release length mismatch')
+  const archive = readOfficialArchive(bytes, { integrity: release.integrity, target: request })
   const { manifest } = archive
   if (
     manifest.pluginId !== release.pluginId ||

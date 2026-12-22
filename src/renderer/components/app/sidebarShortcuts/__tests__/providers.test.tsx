@@ -42,6 +42,7 @@ describe('core sidebar shortcut providers', () => {
     ['core.app', 'files', 'workspace', '/app/files'],
     ['core.app', 'api_gateway', 'workspace', '/app/api-gateway'],
     ['core.app', 'phone_remote', 'workspace', '/app/phone-remote'],
+    ['core.app', 'archive', 'workspace', '/app/archive'],
     ['core.app', 'usage', 'workspace', '/app/usage'],
     ['core.app', 'code_tools', 'workspace', '/app/local-agents'],
     ['core.mini-app', 'mini app/one', 'workspace', '/app/mini-app/mini%20app%2Fone'],
@@ -96,6 +97,22 @@ describe('core sidebar shortcut providers', () => {
     const resolved = await app.resolveMany([target])
     expect([...resolved.values()][0]?.label).toBe('code.api_gateway.title')
     expect(app.isActive?.(target, { url: '/app/api-gateway' })).toBe(true)
+  })
+
+  it('highlights Archive only on its app route and uses the settings label', async () => {
+    const app = provider('core.app')
+    const target = createSidebarShortcutTarget('core.app', 'archive')
+    const resolved = await app.resolveMany([target])
+    expect([...resolved.values()][0]?.label).toBe('settings.data.trash.title')
+    expect(app.isActive?.(target, { url: '/app/archive' })).toBe(true)
+    expect(app.isActive?.(target, { url: '/settings/archive' })).toBe(false)
+  })
+
+  it('uses a filled Archive glyph with transparent cutouts when active', () => {
+    const { container } = render(<SidebarIcon icon="archive" active size={16} />)
+    const icon = container.querySelector('svg')
+    expect(icon).toHaveAttribute('stroke', 'none')
+    expect(icon).toHaveAttribute('fill-rule', 'evenodd')
   })
 
   it('resolves the usage shortcut label and active route', async () => {
