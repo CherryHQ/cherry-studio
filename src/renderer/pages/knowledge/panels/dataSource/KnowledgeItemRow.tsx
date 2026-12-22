@@ -204,6 +204,7 @@ const TruncatedGridCell = ({ text, className }: { text: string; className: strin
     if (typeof ResizeObserver === 'undefined') return undefined
     const observer = new ResizeObserver(update)
     observer.observe(element)
+    observer.observe(label)
     return () => observer.disconnect()
   }, [element, text])
 
@@ -224,11 +225,18 @@ const TruncatedGridCell = ({ text, className }: { text: string; className: strin
       <div
         role="gridcell"
         ref={setElement}
-        className={cn('truncate', className)}
+        className={cn('relative truncate', className)}
         tabIndex={overflowing ? 0 : keyboardFocused ? -1 : undefined}
         onFocus={(event) => setKeyboardFocused(event.currentTarget.matches(':focus-visible'))}
         onBlur={() => setKeyboardFocused(false)}>
-        <span ref={textRef}>{text}</span>
+        {text}
+        {/* Observe the natural width separately so the visible text keeps its native ellipsis. */}
+        <span
+          ref={textRef}
+          aria-hidden="true"
+          data-text={text}
+          className="invisible absolute start-0 top-0 w-max before:content-[attr(data-text)]"
+        />
       </div>
     </Tooltip>
   )
