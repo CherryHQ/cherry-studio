@@ -31,7 +31,9 @@ const MessageVideo: FC<Props> = ({ url, filePath, videoPath, startTime }) => {
   const renderLocalVideo = () => {
     if (!filePath) {
       logger.warn('Local video was requested but filePath is missing.')
-      return <div>{t('message.video.error.local_file_missing')}</div>
+      return (
+        <div>{t('message.video.error.local_file_missing', { defaultValue: 'The local video file is missing.' })}</div>
+      )
     }
 
     const videoSrc = `file://${videoPath ?? filePath}`
@@ -76,7 +78,7 @@ const MessageVideo: FC<Props> = ({ url, filePath, videoPath, startTime }) => {
     }
 
     logger.warn(`Unsupported video or missing necessary data.`)
-    return <div>{t('message.video.error.unsupported_type')}</div>
+    return <div>{t('message.video.error.unsupported_type', { defaultValue: 'This video cannot be played.' })}</div>
   }
 
   return <div className="aspect-video h-auto w-full max-w-140 bg-black">{renderVideo()}</div>
