@@ -141,7 +141,7 @@
     "website-docs:sync": "node scripts/websiteDocs/sync.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.350",
+    "@anthropic-ai/claude-agent-sdk": "0.3.355",
     "@anthropic-ai/sdk": "0.129.0",
     "@cherrystudio/agent-runtime-claude-code": "workspace:*",
     "@cherrystudio/agent-runtime-pi-durable": "workspace:*",
