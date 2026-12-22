@@ -1128,6 +1128,8 @@
   "chat.input.mcp_resources.reader_unavailable": "현재 모델은 이 리소스를 첨부한 후 다시 읽을 수 없습니다",
   "chat.input.mcp_resources.title": "MCP 리소스",
   "chat.input.new.context": "컨텍스트 지우기",
+  "chat.input.non_chat_model": "현재 모델은 채팅에 사용할 수 없습니다. 다른 모델을 선택하세요.",
+  "chat.input.non_chat_model_locked": "편집 중인 메시지에 채팅에 사용할 수 없는 모델이 있습니다. 편집을 종료하고 다른 모델을 선택하거나 새 메시지를 보내세요.",
   "chat.input.note_reference.description": "노트에서 메모 첨부",
   "chat.input.note_reference.empty": "노트를 찾을 수 없습니다",
   "chat.input.note_reference.load_failed": "노트를 불러오지 못했습니다",

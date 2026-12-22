@@ -1129,6 +1129,8 @@
   "chat.input.mcp_resources.reader_unavailable": "Aktuální model nedokáže zdroj po připojení znovu načíst",
   "chat.input.mcp_resources.title": "Zdroje MCP",
   "chat.input.new.context": "Vymazat kontext",
+  "chat.input.non_chat_model": "Aktuální model nelze použít pro chat. Vyberte jiný model.",
+  "chat.input.non_chat_model_locked": "Jeden z modelů v upravované zprávě nelze použít pro chat. Ukončete úpravy a vyberte jiný model nebo odešlete novou zprávu.",
   "chat.input.note_reference.description": "Připojit poznámku z Poznámek",
   "chat.input.note_reference.empty": "Nebyly nalezeny žádné poznámky",
   "chat.input.note_reference.load_failed": "Načtení poznámek se nezdařilo",
