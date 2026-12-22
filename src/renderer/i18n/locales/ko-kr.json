@@ -4503,6 +4503,7 @@
   "provider.lmstudio": "LM Studio",
   "provider.local-embedding": "로컬 모델",
   "provider.longcat": "LongCat AI",
+  "provider.malibu": "Malibu",
   "provider.mimo": "Xiaomi MiMo",
   "provider.mineru": "MinerU",
   "provider.minimax": "MiniMax CN",

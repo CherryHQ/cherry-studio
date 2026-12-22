@@ -4,7 +4,7 @@
  * Do not edit manually
  *
  * Generated at: 2026-12-11T08:45:21.090Z
- * Total icons: 178
+ * Total icons: 179
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -100,6 +100,7 @@ export { LmstudioIcon as Lmstudio } from './lmstudio'
 export { LongcatIcon as Longcat } from './longcat'
 export { LovableIcon as Lovable } from './lovable/lovable'
 export { MacosIcon as Macos } from './macos'
+export { MalibuIcon as Malibu } from './malibu'
 export { McpIcon as Mcp } from './mcp'
 export { McpsoIcon as Mcpso } from './mcpso'
 export { MetaIcon as Meta } from './meta'

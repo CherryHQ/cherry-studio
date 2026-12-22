@@ -3026,7 +3026,39 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Malibu - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.malibu.tech"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.malibu.tech/v1",
+          "modelsApiUrls": {
+            "default": "https://api.malibu.tech/v1/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://api.malibu.tech/v1"
+        }
+      },
+      "id": "malibu",
+      "metadata": {
+        "website": {
+          "apiKey": "https://malibu.tech/console/keys",
+          "docs": "https://malibu.tech/docs",
+          "models": "https://malibu.tech/models",
+          "official": "https://malibu.tech"
+        }
+      },
+      "name": "Malibu"
     }
   ],
-  "version": "4a5c189a267b8c77"
+  "version": "e79f05b74ddd9bf2"
 }

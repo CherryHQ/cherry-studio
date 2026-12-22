@@ -98,6 +98,33 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Malibu as a keyed router with chat, responses and Anthropic endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('malibu')
+
+    expect(provider).toMatchObject({
+      name: 'Malibu',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.malibu.tech/v1',
+          modelsApiUrls: { default: 'https://api.malibu.tech/v1/models' }
+        },
+        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://api.malibu.tech/v1' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://api.malibu.tech' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://malibu.tech/console/keys',
+          docs: 'https://malibu.tech/docs',
+          models: 'https://malibu.tech/models',
+          official: 'https://malibu.tech'
+        }
+      }
+    })
+  })
+
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
     const provider = createRegistry(bundledCatalog).findProvider('rapid-mlx')
 

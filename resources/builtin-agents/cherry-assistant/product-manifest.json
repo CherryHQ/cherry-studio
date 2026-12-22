@@ -1000,8 +1000,8 @@
     }
   ],
   "providers": {
-    "version": "4a5c189a267b8c77",
-    "count": 70,
+    "version": "e79f05b74ddd9bf2",
+    "count": 71,
     "entries": [
       {
         "id": "cherryin",
@@ -1282,6 +1282,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "malibu",
+        "name": "Malibu"
       }
     ]
   },
