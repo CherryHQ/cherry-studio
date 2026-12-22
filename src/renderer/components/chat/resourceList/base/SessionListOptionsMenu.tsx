@@ -48,7 +48,7 @@ const SESSION_SHOW_FIELD_LABEL_KEYS: Record<AgentSessionShowField, string> = {
 
 const FILTER_SECTIONS = [
   ['agent.session.filter.source', ['ordinary', 'scheduled', 'channel', 'imported']],
-  ['agent.session.display.status', ['needs-you', 'active', 'done']],
+  ['agent.session.display.status', ['needs-you', 'active', 'idle', 'done']],
   ['chat.profile_pane.workspace.title', ['system', 'user']]
 ] as const
 const FILTER_LABELS: Record<AgentSessionFilter, string> = {
@@ -57,6 +57,7 @@ const FILTER_LABELS: Record<AgentSessionFilter, string> = {
   channel: 'agent.session.filter.channel',
   imported: 'agent.session.filter.imported',
   active: 'agent.session.group.status.active',
+  idle: 'agent.session.group.status.idle',
   'needs-you': 'agent.session.group.status.needs_you',
   done: 'agent.session.group.status.done',
   system: 'agent.session.filter.system',

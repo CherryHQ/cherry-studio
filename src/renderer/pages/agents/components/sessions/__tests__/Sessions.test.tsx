@@ -700,6 +700,7 @@ vi.mock('react-i18next', () => ({
         'agent.session.group.no_workdir': 'No work directory',
         'agent.session.group.show_more': 'Expand display',
         'agent.session.group.status.active': 'Active',
+        'agent.session.group.status.idle': 'Idle',
         'agent.session.group.status.done': 'Done',
         'agent.session.group.status.needs_you': 'Needs you',
         'agent.session.group.tasks': 'Tasks',
@@ -5916,7 +5917,7 @@ describe('Sessions', () => {
 
     try {
       const view = render(<SessionsForTest />)
-      for (const label of ['Needs you', 'Active', 'Done']) {
+      for (const label of ['Needs you', 'Idle', 'Done']) {
         const headerButton = screen.getByRole('button', { name: label })
         expect(headerButton.parentElement).toHaveClass('text-muted-foreground')
         const groupContainer = headerButton.closest('[class*="group/resource-list-group"]') as HTMLElement
