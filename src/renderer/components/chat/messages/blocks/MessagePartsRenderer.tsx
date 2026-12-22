@@ -1761,8 +1761,17 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
 
   const partEntries = useMemo(() => {
     const shownErrors = new Set<string>()
+    const turnStartFailures = new Set<CompactionAnchorData['reason']>()
     return messageParts.flatMap((part, index) => {
       if (hasPartParentToolCallId(part)) return []
+      if (part.type === 'data-compaction-anchor' && part.data) {
+        const { status, phase, reason, trigger } = part.data
+        if (status === 'done') turnStartFailures.clear()
+        if (status === 'failed' && trigger !== 'manual' && reason) {
+          if (phase === 'turn-start') turnStartFailures.add(reason)
+          if (phase === 'in-loop' && turnStartFailures.has(reason)) return []
+        }
+      }
       if (part.type === 'data-error') {
         // Older builds could persist one failure twice; each distinct error gets one card.
         const errorKey = JSON.stringify(part.data)
