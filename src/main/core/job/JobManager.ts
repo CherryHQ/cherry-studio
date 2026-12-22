@@ -54,6 +54,7 @@ const MAX_CANCEL_REASON_CHARS = 500
 
 const DEFAULT_GLOBAL_MAX_CONCURRENCY = 50
 const DEFAULT_CANCEL_TIMEOUT_MS = 30_000
+const SCHEDULE_ARM_RETRY_MS = 60_000
 const GC_INTERVAL_MS = 60 * 60 * 1000 // 1h
 const GC_TERMINAL_TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 const GC_KEEP_PER_SCHEDULE = 100
@@ -186,6 +187,7 @@ export class JobManager extends BaseService {
    */
   private leftoverJobIds: ReadonlySet<string> = new Set()
   private readonly scheduleDisposables = new Map<string, Disposable>()
+  private readonly scheduleArmRetries = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly globalMaxConcurrency = DEFAULT_GLOBAL_MAX_CONCURRENCY
   /**
    * Set when a dispatch is blocked solely by the global concurrency cap. On the
@@ -223,7 +225,7 @@ export class JobManager extends BaseService {
    */
   private readonly pauseHolds = new Set<symbol>()
   /**
-   * `once` schedule ids whose fire callback was suppressed by the pause gate.
+   * Schedule ids whose one-shot fire or arm retry was suppressed by the pause gate.
    * scheduleOnce self-cleans its timer before invoking the callback, so a
    * suppressed one-shot has NO timer left — release re-arms exactly these ids
    * (after re-checking the row is still enabled). Never rebuild from a
@@ -573,11 +575,8 @@ export class JobManager extends BaseService {
     if (startIndex <= RECOVERY_STEPS.indexOf('arm')) {
       for (const schedule of schedules) {
         if (interruptedAt({ step: 'arm', schedules })) return
-        try {
-          this.armSchedule(schedule)
-        } catch (err) {
-          logger.error('armSchedule failed', err as Error, { scheduleId: schedule.id })
-        }
+        // Catch-up may have awaited a handler or a backup. Its old snapshot must not replace a newer timer.
+        this.syncJobScheduleTimerById(schedule.id)
       }
     }
 
@@ -595,6 +594,8 @@ export class JobManager extends BaseService {
 
   protected override async onStop(): Promise<void> {
     this._isShuttingDown = true
+    for (const timer of this.scheduleArmRetries.values()) clearTimeout(timer)
+    this.scheduleArmRetries.clear()
 
     // Join the deferred startup recovery flow if it had already started before
     // shutdown. The flag flip above also short-circuits any mid-flight IO step
@@ -920,14 +921,7 @@ export class JobManager extends BaseService {
     //    the recorded set. A blanket "enabled ∧ missing scheduler entry"
     //    rebuild would replay historical completed one-shots (markFired does
     //    not flip `enabled`; fired state lives in lastRun only).
-    for (const id of this.suppressedOnceScheduleIds) {
-      try {
-        const snapshot = jobScheduleService.getById(id)
-        if (snapshot?.enabled) this.armSchedule(snapshot)
-      } catch (err) {
-        logger.error('Pause release: suppressed once re-arm failed', err as Error, { scheduleId: id })
-      }
-    }
+    for (const id of this.suppressedOnceScheduleIds) this.syncJobScheduleTimerById(id)
     this.suppressedOnceScheduleIds.clear()
 
     // 3. Resume croner-level pauses, skipping ids whose entry was removed
@@ -1352,7 +1346,7 @@ export class JobManager extends BaseService {
       metadata: input.metadata,
       enabled: input.enabled
     })
-    this.armSchedule(snapshot)
+    this.replaceScheduleTimer(snapshot.id, snapshot)
     logger.info('Schedule registered', { id: snapshot.id, type: input.type, name: snapshot.name })
     return { id: snapshot.id }
   }
@@ -1425,39 +1419,57 @@ export class JobManager extends BaseService {
   /**
    * Explicit timer sync for a schedule row — the public extraction of
    * `updateJobSchedule`'s re-arm branch, not a new semantic. Reads the current
-   * row: enabled → (re-)arm via `armSchedule` (which disposes any prior
-   * registration first); disabled or missing → dispose. Call after a `*Tx`
-   * schedule mutation commits, NEVER inside the transaction. An arm failure
-   * here is not rolled back (the row is already committed) — it logs and
-   * leaves re-arming to startup recovery, the same crash-window semantics as
-   * `enqueueTx`.
+   * row: enabled → replace the timer, disabled or missing → dispose. Call after a `*Tx`
+   * schedule mutation commits, NEVER inside the transaction. If the row or
+   * timer is temporarily unavailable, retry only this id against current state.
    *
    * @param id - Schedule row id
    */
   syncJobScheduleTimerById(id: string): void {
-    const snapshot = jobScheduleService.getById(id)
-    if (snapshot?.enabled) {
-      try {
-        this.armSchedule(snapshot)
-      } catch (err) {
-        logger.error('syncJobScheduleTimerById: arm failed — row stays committed, startup recovery re-arms', {
-          id,
-          err
-        })
-      }
-    } else {
-      const disp = this.scheduleDisposables.get(id)
-      if (disp) {
-        disp.dispose()
-        this.scheduleDisposables.delete(id)
-      }
+    try {
+      this.replaceScheduleTimer(id)
+    } catch (err) {
+      logger.error('Failed to sync committed schedule timer', err as Error, { scheduleId: id })
     }
+  }
+
+  private replaceScheduleTimer(id: string, snapshot?: JobScheduleSnapshot): void {
+    this.disposeScheduleTimer(id)
+    try {
+      const current = snapshot ?? jobScheduleService.getById(id)
+      if (current?.enabled) this.armSchedule(current)
+    } catch (err) {
+      this.retryScheduleArm(id)
+      throw err
+    }
+  }
+
+  private disposeScheduleTimer(id: string): void {
+    this.scheduleDisposables.get(id)?.dispose()
+    this.scheduleDisposables.delete(id)
+    clearTimeout(this.scheduleArmRetries.get(id))
+    this.scheduleArmRetries.delete(id)
+    this.suppressedOnceScheduleIds.delete(id)
+  }
+
+  private retryScheduleArm(id: string): void {
+    if (this._isShuttingDown || this.scheduleArmRetries.has(id)) return
+    this.disposeScheduleTimer(id)
+    // Scheduler registration itself may be broken. Never expose this timeout as a live schedule.
+    const timer = setTimeout(() => {
+      this.scheduleArmRetries.delete(id)
+      if (this._isShuttingDown) return
+      if (this.isAutonomySuspended) this.suppressedOnceScheduleIds.add(id)
+      else this.syncJobScheduleTimerById(id)
+    }, SCHEDULE_ARM_RETRY_MS)
+    timer.unref?.()
+    this.scheduleArmRetries.set(id, timer)
   }
 
   /**
    * Translate SchedulerService's raw trigger parse errors into the job
    * domain's typed error. Runs BEFORE any schedule write so an invalid cron
-   * expression / timezone can never commit — `armSchedule` disposes the old
+   * expression / timezone can never commit — replacement disposes the old
    * timer before re-registering, so a post-commit arm failure would strand
    * "config committed, no timer".
    */
@@ -1488,12 +1500,9 @@ export class JobManager extends BaseService {
    * @returns `true` if the row existed and was updated; `false` if not found
    */
   async pauseJobScheduleById(id: string): Promise<boolean> {
-    const disp = this.scheduleDisposables.get(id)
-    if (disp) {
-      disp.dispose()
-      this.scheduleDisposables.delete(id)
-    }
-    return jobScheduleService.setEnabled(id, false)
+    const updated = jobScheduleService.setEnabled(id, false)
+    this.disposeScheduleTimer(id)
+    return updated
   }
 
   /**
@@ -1505,10 +1514,7 @@ export class JobManager extends BaseService {
    */
   resumeJobScheduleById(id: string): boolean {
     const updated = jobScheduleService.setEnabled(id, true)
-    if (updated) {
-      const snapshot = jobScheduleService.getById(id)
-      if (snapshot) this.armSchedule(snapshot)
-    }
+    if (updated) this.replaceScheduleTimer(id)
     return updated
   }
 
@@ -1576,12 +1582,9 @@ export class JobManager extends BaseService {
    * @returns `true` if the row existed and was deleted; `false` if not found
    */
   async unregisterJobScheduleById(id: string): Promise<boolean> {
-    const disp = this.scheduleDisposables.get(id)
-    if (disp) {
-      disp.dispose()
-      this.scheduleDisposables.delete(id)
-    }
-    return jobScheduleService.delete(id)
+    const deleted = jobScheduleService.delete(id)
+    this.disposeScheduleTimer(id)
+    return deleted
   }
 
   /**
@@ -2245,15 +2248,7 @@ export class JobManager extends BaseService {
    * re-armed — see the guard below.
    */
   private armSchedule(schedule: JobScheduleSnapshot): void {
-    if (!schedule.enabled || schedule.trigger.kind === 'external') return
-    // Dispose any prior registration BEFORE the spent-once guard below: an
-    // update that turns an armed one-shot spent (e.g. rescheduling it onto a
-    // moment already covered by a manual fire) must cancel the pending timer,
-    // or it would later fire with its stale closure snapshot.
-    if (this.scheduleDisposables.has(schedule.id)) {
-      this.scheduleDisposables.get(schedule.id)?.dispose()
-      this.scheduleDisposables.delete(schedule.id)
-    }
+    if (schedule.trigger.kind === 'external') return
     // A once trigger whose natural fire already happened is spent — re-arming
     // it (startup recovery, re-enable, no-op update) would replay the job on
     // every restart, since scheduleOnce fires a past `at` immediately. Compare

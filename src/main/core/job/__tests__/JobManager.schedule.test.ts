@@ -657,18 +657,125 @@ describe('JobManager schedule control APIs', () => {
       expect(getScheduleDisposables().has(snap.id)).toBe(false)
     })
 
-    it('syncJobScheduleTimerById logs instead of throwing when the arm fails — the committed row must not read as a failed command', () => {
-      const { id } = dbh.db.transaction((tx) =>
-        jobManager.registerJobScheduleTx(tx, { ...baseInput, name: 'tx-arm-fail' })
-      )
-      const armSpy = spyArm().mockImplementation(() => {
-        throw new Error('arm exploded')
+    describe('post-commit timer registration failures', () => {
+      function failRegistration(): never {
+        throw new Error('scheduler unavailable')
+      }
+
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+        vi.spyOn(scheduler, 'registerSchedule')
       })
 
-      expect(() => jobManager.syncJobScheduleTimerById(id)).not.toThrow()
+      afterEach(() => {
+        clearScheduleDisposables(jobManager)
+        vi.mocked(scheduler.registerSchedule).mockRestore()
+        vi.useRealTimers()
+      })
 
-      expect(jobScheduleService.getById(id)).not.toBeNull()
-      armSpy.mockRestore()
+      function commitAndSync(trigger: Trigger) {
+        vi.mocked(scheduler.registerSchedule).mockImplementationOnce(failRegistration)
+        const { id } = dbh.db.transaction((tx) => jobManager.registerJobScheduleTx(tx, { ...baseInput, trigger }))
+        expect(() => jobManager.syncJobScheduleTimerById(id)).not.toThrow()
+        expect(jobScheduleService.getById(id)).toMatchObject({ enabled: true, nextRun: null })
+        return id
+      }
+
+      it('recovers after repeated failures and uses the latest committed interval', async () => {
+        vi.mocked(scheduler.registerSchedule).mockImplementationOnce(failRegistration)
+        const id = commitAndSync(baseTrigger)
+
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(scheduler.has(`schedule:${id}`)).toBe(false)
+        // Simulate a later commit whose own post-commit sync was missed.
+        dbh.db.transaction((tx) => jobManager.updateJobScheduleTx(tx, id, { trigger: altTrigger }))
+        await vi.advanceTimersByTimeAsync(60_000)
+
+        expect(jobScheduleService.getById(id)?.nextRun).toBe(new Date(Date.now() + 30_000).toISOString())
+        expect(jobService.list({ scheduleId: id })).toHaveLength(0)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+      })
+
+      it('defers recovery during backup and runs an overdue one-shot once on release', async () => {
+        const id = commitAndSync({ kind: 'once', at: Date.now() + 90_000 })
+        const hold = jobManager.pause('backup')
+        try {
+          await vi.advanceTimersByTimeAsync(60_000)
+          expect(jobScheduleService.getById(id)?.nextRun).toBeNull()
+          await vi.advanceTimersByTimeAsync(30_000)
+          expect(jobService.list({ scheduleId: id })).toHaveLength(0)
+        } finally {
+          hold.dispose()
+        }
+
+        await vi.advanceTimersByTimeAsync(1)
+        expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+        expect(jobScheduleService.getById(id)?.nextRun).toBeNull()
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+      })
+
+      it.each(['pauseJobScheduleById', 'unregisterJobScheduleById'] as const)(
+        'cancels pending retry I/O on %s',
+        async (action) => {
+          const id = commitAndSync(baseTrigger)
+          expect(await jobManager[action](id)).toBe(true)
+
+          const read = vi.spyOn(jobScheduleService, 'getById')
+          try {
+            await vi.advanceTimersByTimeAsync(60_000)
+            expect(read).not.toHaveBeenCalledWith(id)
+            expect(scheduler.has(`schedule:${id}`)).toBe(false)
+          } finally {
+            read.mockRestore()
+          }
+        }
+      )
+
+      it.each([
+        ['pauseJobScheduleById', 'UPDATE OF enabled'],
+        ['unregisterJobScheduleById', 'DELETE']
+      ] as const)('keeps the original retry when %s fails to commit', async (action, operation) => {
+        const id = commitAndSync(altTrigger)
+        await vi.advanceTimersByTimeAsync(30_000)
+        dbh.sqlite.exec(`CREATE TEMP TRIGGER reject_change BEFORE ${operation} ON job_schedule
+          BEGIN SELECT RAISE(ABORT, 'write failed'); END`)
+        try {
+          await expect(jobManager[action](id)).rejects.toThrow()
+        } finally {
+          dbh.sqlite.exec('DROP TRIGGER reject_change')
+        }
+
+        expect(jobScheduleService.getById(id)?.enabled).toBe(true)
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+      })
+
+      it('recovers a committed resume when reading the enabled schedule fails', async () => {
+        const { id } = jobManager.registerJobSchedule({ ...baseInput, trigger: altTrigger, enabled: false })
+        const read = vi.spyOn(jobScheduleService, 'getById').mockImplementationOnce(() => {
+          throw new Error('read failed')
+        })
+        try {
+          expect(() => jobManager.resumeJobScheduleById(id)).toThrow('read failed')
+        } finally {
+          read.mockRestore()
+        }
+
+        expect(jobScheduleService.getById(id)?.enabled).toBe(true)
+        await vi.advanceTimersByTimeAsync(90_000)
+        expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+      })
+
+      it('does not reset a replacement interval when the old retry comes due', async () => {
+        const id = commitAndSync(altTrigger)
+        await vi.advanceTimersByTimeAsync(30_000)
+        jobManager.updateJobSchedule(id, { trigger: baseTrigger })
+
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+      })
     })
 
     it('syncJobScheduleTimerById disposes a stale timer when the row is gone', () => {

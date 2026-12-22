@@ -27,6 +27,8 @@ Two independent main-process lifecycle services:
 
 For chained intervals, SchedulerService installs the next timeout after the callback settles. A query made from the tail of that callback predicts `now + interval`; the installed timeout follows immediately after the final synchronous persistence write.
 
+When automatic timer installation fails, JobManager retries the affected schedule after 60 seconds, reading the current persisted row before each attempt. A successful installation, disabling or deleting the schedule, or stopping JobManager cancels the retry. Recovery uses the regular timer-installation path, including its spent-once guard. Startup catch-up and job execution retries retain their existing behavior.
+
 ## DB-driven dispatch
 
 `jobTable` is the **single source of truth**. Memory state (handlers Map, queues Map, AbortControllers) is a derived view that JobManager rebuilds on every startup.
@@ -127,7 +129,7 @@ await createSnapshot()
 | Timeout | `drainInFlight` never rejects. Stragglers are **not** aborted — an abort settles them as `cancelled` into the snapshot and they would never re-run after a restore; left `running`, startup recovery applies the handler strategy. Orchestrator rule: any drain timeout → abort the restore attempt. |
 | No error surface | No API throws because of a pause; there is no pause-related error code. |
 
-**Blocked while paused** (autonomous writes): dispatch claims (entry check + post-mutex re-check), schedule fire callbacks (crons are additionally paused at the croner layer so `limit` quotas survive the window), GC / delayed-promotion ticks, delayed/retry promotion fires, and new startup-recovery steps — a started step (one schedule's `onMissed` + catch-up enqueue, atomic) runs to completion and is awaited by drain.
+**Blocked while paused** (autonomous writes): dispatch claims (entry check + post-mutex re-check), schedule fire callbacks (crons are additionally paused at the croner layer so `limit` quotas survive the window), GC / delayed-promotion ticks, delayed/retry promotion fires, pending schedule timer installation retries (deferred until release), and new startup-recovery steps — a started step (one schedule's `onMissed` + catch-up enqueue, atomic) runs to completion and is awaited by drain.
 
 **Allowed while paused** (request-driven): `enqueue` / `enqueueTx` (rows land at rest and the snapshot captures them), `cancel` / `cancelMany`, schedule mutations, and `triggerJobScheduleNow*` — forced onto its direct-enqueue fallback (row lands `pending` and only `lastRun` changes; `true` still means "row persisted").
 

@@ -868,6 +868,47 @@ describe('JobManager pause / drainInFlight', () => {
       await teardownManager(scheduler, jobManager)
     })
 
+    it('replays startup with the replacement one-shot when its initial registration failed during pause', async () => {
+      const type = 'pause.replaced'
+      const id = await insertOverdueSchedule(type, 's1', { kind: 'skip-missed' })
+      jobScheduleService.update(id, { trigger: { kind: 'interval', ms: 15_000 } })
+      const missGate = makeGate()
+      const handler = makeCountingHandler({ count: 0 })
+      handler.onMissed = () => missGate.promise
+      const { scheduler, jobManager } = await bootstrapManager({
+        handlers: [[type, handler]],
+        awaitRecovery: false,
+        fakeDate: true,
+        keepFakeTimers: true
+      })
+
+      // Park startup after reading the old interval and before installing its timer.
+      const hold = jobManager.pause('test: replace during recovery')
+      missGate.release()
+      await internals(jobManager)._recoveryDone
+      const at = Date.now() + 90_000
+      const registration = vi.spyOn(scheduler, 'registerSchedule').mockImplementationOnce(() => {
+        throw new Error('scheduler unavailable')
+      })
+      try {
+        jobManager.updateJobSchedule(id, { trigger: { kind: 'once', at } })
+        expect(scheduler.has(`schedule:${id}`)).toBe(false)
+        hold.dispose()
+        await internals(jobManager)._recoveryDone
+
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(jobService.list({ scheduleId: id })).toHaveLength(0)
+        expect(jobScheduleService.getById(id)?.nextRun).toBe(new Date(at).toISOString())
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+        expect(jobScheduleService.getById(id)?.nextRun).toBeNull()
+      } finally {
+        registration.mockRestore()
+        await drainTrailingDispatch(jobManager)
+        await teardownManager(scheduler, jobManager)
+      }
+    })
+
     it('runs each schedule step exactly once when release happens while the flow is blocked in-step', async () => {
       await insertOverdueSchedule('pause.recov3', 's1', { kind: 'after-startup', minutes: 0 })
       await insertOverdueSchedule('pause.recov3', 's2', { kind: 'after-startup', minutes: 0 })
