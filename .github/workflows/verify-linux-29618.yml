@@ -14,6 +14,13 @@ jobs:
           fetch-depth: 12
           persist-credentials: false
       - uses: ./.github/actions/setup-validation
+      - name: Provide the user shell required by TerminalService tests
+        run: |
+          if ! test -x /bin/zsh; then
+            sudo apt-get update -qq
+            sudo apt-get install -y zsh
+          fi
+          /bin/zsh --version
       - name: Build Linux node-pty with the runner Node headers
         run: |
           pnpm exec node-gyp rebuild --directory="$(realpath node_modules/node-pty)" --nodedir="$(dirname "$(dirname "$(which node)")")"
@@ -24,6 +31,7 @@ jobs:
           node native/terminal-scope/build.cjs
           pnpm exec vitest run --project main src/main/services/terminal/{__tests__/TerminalService.native.test.ts,utilityEntries/__tests__/{ManagedProcess,TerminalHost}.native.test.ts} --reporter=verbose
       - name: Verify failures with original code
+        if: success() || failure()
         run: |
           git restore --source=eb36a6f3881 -- native/terminal-scope/terminalScope.c src/main/services/terminal/utilityEntries/ManagedProcess.ts
           rm resources/binaries/linux-x64/terminal-scope
