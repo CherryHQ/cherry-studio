@@ -6,7 +6,7 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import en from '../../../../src/renderer/i18n/locales/en-us.json'
 import { test } from '../fixture'
-import { builtinAssistantAgent, openAgentFiles, startNewAgentTask } from '../helpers/agents'
+import { builtinAssistantAgent, openAgentFiles, selectAgentWorkspace, startNewAgentTask } from '../helpers/agents'
 import { ensureCustomChatProvider } from '../helpers/models'
 import { closeSettings } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
@@ -134,6 +134,7 @@ export async function agentWorkbenchLauncherFocus(app: RegressionApp, page: Page
     })
 
     const pane = await test.step('3) Open the Files tool tab as the current tab', async () => {
+      await selectAgentWorkspace(app, page)
       const pane = await openAgentFiles(page)
       const filesTab = pane
         .getByTestId('agent-resource-header')

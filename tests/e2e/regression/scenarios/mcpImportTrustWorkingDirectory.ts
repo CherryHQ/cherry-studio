@@ -8,7 +8,7 @@ import type { McpServerSchemas } from '@shared/data/api/schemas/mcpServers'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { test } from '../fixture'
-import { openSettingsSection } from '../helpers/settings'
+import { openMcpServers } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
 type McpServerRow = McpServerSchemas['/mcp-servers']['GET']['response']['items'][number]
@@ -77,7 +77,7 @@ export async function mcpImportTrustWorkingDirectory(
   try {
     await test.step('1) Open the MCP settings page and start Import from JSON', async () => {
       expect(await listOwned()).toEqual([])
-      await openSettingsSection(page, 'MCP')
+      await openMcpServers(page)
       await page.getByRole('button', { name: 'Add', exact: true }).click()
       await page.getByText('Import from JSON', { exact: true }).click()
       await expect(importDialog).toBeVisible()

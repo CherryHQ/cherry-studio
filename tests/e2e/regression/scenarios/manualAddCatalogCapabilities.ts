@@ -162,7 +162,7 @@ export async function manualAddKeepsCatalogClassification(
       'No model request is sent and the NVIDIA provider stays disabled: the classification comes from the bundled provider registry. The chat model picker hides the same isNonChatModel models as the model list Text filter checked here.'
   })
   const screenshot = async (name: string) => {
-    const path = testInfo.outputPath(`${name}.png`)
+    const path = testInfo.outputPath(`${name.replaceAll('/', '-')}.png`)
     await writeFile(path, await captureMaskedScreenshot(page, getSensitiveConfigValues()))
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
