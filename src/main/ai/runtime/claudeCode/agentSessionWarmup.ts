@@ -744,8 +744,20 @@ function resolveClaudeCodeThinkingOptions(
   }
 }
 
-function resolveModelDocumentSupport(model: Model | undefined, baseUrl: string | undefined): boolean {
-  return Boolean(model && isAnthropicOfficialHost(baseUrl) && isAnthropicModel(model))
+function supportsAnthropicDocumentModel(model: Model | undefined): boolean {
+  return Boolean(model && isAnthropicModel(model))
+}
+
+function supportsGatewaySlotDocuments(
+  ref: RuntimeModelRef,
+  primaryRef: RuntimeModelRef,
+  primaryBaseUrl: string
+): boolean {
+  return (
+    usesAnthropicMessagesEndpoint(ref) &&
+    isFirstPartyAnthropicSlot(ref, primaryRef, primaryBaseUrl) &&
+    supportsAnthropicDocumentModel(ref.model)
+  )
 }
 
 /**
@@ -803,7 +815,7 @@ function deriveRouteFacts(
       branch: 'external-cli',
       credentialsFingerprint: 'external-cli',
       toolSearchCompatible,
-      supportsDocuments: Object.values(externalRefs).every((ref) => resolveModelDocumentSupport(ref.model, undefined)),
+      supportsDocuments: Object.values(externalRefs).every((ref) => supportsAnthropicDocumentModel(ref.model)),
       modelIds,
       usageModels: buildUsageModels([
         { sdkModelId: modelIds.primary, ref: externalRefs.primary },
@@ -814,6 +826,7 @@ function deriveRouteFacts(
     }
   }
 
+  const gatewayRefs = [primaryRef, opusRef, sonnetRef, haikuRef]
   const slotModelId = (ref: RuntimeModelRef) =>
     toGatewayModelId(ref, isFirstPartyAnthropicSlot(ref, primaryRef, primaryBaseUrl))
   return {
@@ -821,7 +834,7 @@ function deriveRouteFacts(
     baseUrl: application.get('ApiGatewayService').getInternalGatewayOrigin(),
     credentialsFingerprint: gatewayCredentialsFingerprint(),
     toolSearchCompatible,
-    supportsDocuments: false,
+    supportsDocuments: gatewayRefs.every((ref) => supportsGatewaySlotDocuments(ref, primaryRef, primaryBaseUrl)),
     modelIds: {
       primary: slotModelId(primaryRef),
       opus: slotModelId(opusRef),

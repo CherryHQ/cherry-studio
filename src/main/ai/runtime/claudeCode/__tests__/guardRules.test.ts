@@ -384,12 +384,30 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
             ).toEqual({
               effect: 'deny',
               ruleId: 'unsupported-document-read',
-              reason: `The selected connection does not support native PDF document input, so Read cannot open ${filePath}. Use mcp__cherry-tools__to_markdown to convert the PDF to Markdown, then Read the returned Markdown path.`
+              reason: `The selected connection does not support native PDF document input, so Read cannot open ${filePath}. Use mcp__files__to_markdown to convert the PDF to Markdown, then Read the returned Markdown path.`
             })
           }
         }
       }
     )
+
+    it('falls back to generic guidance when mcp__files__to_markdown is disabled', async () => {
+      expect(
+        await evaluate(
+          makeCtx({
+            toolName: 'Read',
+            input: { file_path: '/ws/report.pdf' },
+            supportsDocuments: false,
+            isDisabled: (name) => name === 'mcp__files__to_markdown'
+          })
+        )
+      ).toEqual({
+        effect: 'deny',
+        ruleId: 'unsupported-document-read',
+        reason:
+          'The selected connection does not support native PDF document input, so Read cannot open /ws/report.pdf. Inspect the file through a text-only alternative instead.'
+      })
+    })
 
     it('does not match supported, missing, malformed, non-PDF or other tool calls', async () => {
       for (const overrides of [

@@ -1519,7 +1519,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         hookSpecificOutput: expect.objectContaining({
           permissionDecision: 'deny',
           permissionDecisionReason:
-            'The selected connection does not support native PDF document input, so Read cannot open /workspace/project/report.PDF. Use mcp__cherry-tools__to_markdown to convert the PDF to Markdown, then Read the returned Markdown path.'
+            'The selected connection does not support native PDF document input, so Read cannot open /workspace/project/report.PDF. Use mcp__files__to_markdown to convert the PDF to Markdown, then Read the returned Markdown path.'
         })
       })
     )
