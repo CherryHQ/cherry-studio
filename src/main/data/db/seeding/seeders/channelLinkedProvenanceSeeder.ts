@@ -1,0 +1,25 @@
+import { agentChannelService } from '@data/services/AgentChannelService'
+
+import type { DbType, ISeeder } from '../../types'
+
+/**
+ * One-time backfill of the durable `ever_channel_linked` configuration
+ * marker (#25615) for Agents whose channel conversations predate
+ * activation-time marking. Channel-session activation has written the
+ * marker since that change, but sessions activated before it carry no
+ * marker — deleting their channel (which cascades the session rows and
+ * any binding) would otherwise erase the only record that external
+ * participants may have written the Agent's `USER.md` during onboarding,
+ * laundering it back into a trusted shared-profile inheritance source.
+ */
+export class ChannelLinkedProvenanceSeeder implements ISeeder {
+  readonly name = 'agentChannelLinkedProvenance'
+  readonly description = 'Mark Agents with pre-existing channel conversations as ever channel-linked'
+  readonly version = '1'
+
+  run(db: DbType): void {
+    db.transaction((tx) => {
+      agentChannelService.backfillEverChannelLinkedMarkersTx(tx)
+    })
+  }
+}

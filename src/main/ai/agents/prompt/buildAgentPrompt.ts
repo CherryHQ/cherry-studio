@@ -54,7 +54,7 @@ export interface BuildAgentPromptOptions {
   workspacePath: string
   workspaceType?: AgentWorkspaceType
   agentDataPath: string
-  agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'>
+  agent: Pick<AgentEntity, 'id' | 'instructions' | 'configuration' | 'modelName' | 'name'>
   /** Formats a model-facing call reference when the session can reach the tool. */
   referenceTool?: (server: string, tool: string) => string | undefined
   toolCallHint?: string
@@ -96,6 +96,25 @@ function isSharedUserProfileSourceEligible(sourceAgentId: string): boolean {
     return !agentChannelService.listChannelLinkedAgentIds().includes(sourceAgentId)
   } catch {
     return false
+  }
+}
+
+/**
+ * Whether the recipient Agent is bound to a channel right now (#25615).
+ * Session classification alone is not the delivery boundary: headless runs
+ * (scheduled tasks with channel subscriptions, MCP-event triggers with
+ * trusted notify channels, delivery relays) execute in desktop-classified
+ * sessions whose output can still reach channel subscribers, so a bound
+ * Agent's deferred inherited profile is presented in no session at all
+ * until it is unbound (or desktop bootstrap completes via the full Q&A).
+ * Fail closed on lookup errors.
+ */
+function isAgentBoundToChannel(agentId: string): boolean {
+  if (!agentId) return false
+  try {
+    return agentChannelService.hasBoundChannel(agentId)
+  } catch {
+    return true
   }
 }
 
@@ -150,7 +169,10 @@ export async function buildAgentPrompt({
     // Channel-linked sessions get no inherited-profile confirmation or
     // cross-Agent write-back (#15600 sender identity is not isolated yet, and
     // replies are delivered externally); desktop sessions may confirm and opt in.
-    !channelLinked,
+    // A currently channel-bound Agent gets neither in ANY session: headless
+    // task/event runs classify as desktop sessions but can deliver output to
+    // channel subscribers, so confirmation waits for an unbound Agent.
+    !channelLinked && !isAgentBoundToChannel(agent.id),
     // Desktop bootstrap revalidates the recorded source against current
     // database state before presenting a deferred profile (#25615).
     isSharedUserProfileSourceEligible

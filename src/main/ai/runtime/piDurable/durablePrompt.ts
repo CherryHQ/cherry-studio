@@ -11,6 +11,7 @@ import {
 } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
+import { agentHasChannelBinding } from '@main/ai/runtime/linkedNotifyChannel'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -35,7 +36,7 @@ function describeCurrentDate(now = new Date()): string {
 }
 
 interface DurablePromptOptions {
-  agent: Pick<AgentEntity, 'name' | 'instructions' | 'configuration' | 'modelName' | 'type'>
+  agent: Pick<AgentEntity, 'id' | 'name' | 'instructions' | 'configuration' | 'modelName' | 'type'>
   cwd: string
   workspaceType?: AgentWorkspaceType
   agentDataPath: string
@@ -88,10 +89,18 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     {
       key: 'agent_identity',
       async render() {
-        // Channel-linked sessions never receive an inherited-but-unconfirmed
-        // user profile (#25615): its replies are delivered externally.
+        // Channel-linked sessions — and every session of a currently
+        // channel-bound Agent, whose headless runs can deliver output to
+        // channel subscribers — never receive an inherited-but-unconfirmed
+        // user profile (#25615).
+        const inheritedProfileMaySuppress =
+          Boolean(agent.configuration?.shared_user_profile_source_agent_id) &&
+          agent.configuration?.bootstrap_completed !== true
         const { text, resources } = await builder.buildMemoriesContext(agentDataPath, {
-          includeUserProfile: !shouldSuppressInheritedUserProfile(agent.configuration, options.channelLinked)
+          includeUserProfile: !shouldSuppressInheritedUserProfile(
+            agent.configuration,
+            options.channelLinked || (inheritedProfileMaySuppress && agentHasChannelBinding(agent.id))
+          )
         })
         return { text, source: { kind: 'memory-files', resources } }
       }

@@ -13,6 +13,7 @@ import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { buildClaudeAgentPrompt } from '@main/ai/runtime/claudeCode/settingsBuilder'
@@ -138,6 +139,7 @@ describe('Agent prompt onboarding', () => {
   // Catches a render_ui name the runtime cannot call, or a Pi call routed through codemode, which draws nothing.
   describe('render_ui guidance through each runtime prompt entry point', () => {
     const established = (type: 'claude-code' | 'pi-durable') => ({
+      id: 'established-agent',
       type,
       name: 'Agent',
       instructions: 'Help.',
@@ -185,6 +187,7 @@ describe('Agent prompt onboarding', () => {
   // Catches Markdown pictures sent to a chat channel as raw text, and guidance the session cannot act on.
   describe('picture guidance through each runtime prompt entry point', () => {
     const agent = {
+      id: 'picture-agent',
       name: 'Agent',
       instructions: 'Help.',
       configuration: { bootstrap_completed: true },
@@ -326,6 +329,55 @@ describe('Agent prompt onboarding', () => {
     expect(append).not.toContain(sourceUserPath)
   })
 
+  it('withholds a deferred profile from every session while the recipient Agent is bound to a channel', async () => {
+    const profile =
+      'Name: Vincent\nPreferred address: Vincent\nTimezone: UTC+8\nLanguage: English\nUses agents for coding and research.'
+    const sourceId = randomUUID()
+    const sourceUserPath = path.join(root, sourceId, 'USER.md')
+    await mkdir(path.join(root, sourceId), { recursive: true })
+    await writeFile(sourceUserPath, profile)
+    agentService.createAgentWithId(sourceId, {
+      type: 'claude-code',
+      name: 'Source Agent',
+      model,
+      instructions: undefined
+    })
+
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    agentService.createAgentWithId(id, {
+      type: 'claude-code',
+      name: 'Seeded Agent',
+      model,
+      instructions: undefined,
+      configuration: { shared_user_profile_source_agent_id: sourceId }
+    })
+    const agent = agentService.getAgent(id)!
+
+    // Binding the recipient to a channel suppresses deferred presentation
+    // even in desktop-classified sessions: headless scheduled-task and
+    // MCP-event runs of a bound Agent can deliver output to channel
+    // subscribers, so session classification alone is not the boundary.
+    const channel = agentChannelService.createChannel({
+      type: 'telegram',
+      name: 'Bound Bot',
+      workspace: { type: 'system' },
+      config: { bot_token: 'test-token', allowed_chat_ids: [] },
+      agentId: id
+    })
+    const bound = await buildAgentPrompt({ workspacePath, agentDataPath, agent })
+    expect(bound.append).toContain('**Learn about the user**')
+    expect(bound.append).not.toContain('**Confirm the inherited user profile**')
+    expect(bound.append).not.toContain('Vincent')
+    expect(bound.append).not.toContain(sourceUserPath)
+
+    // Unbinding restores desktop confirmation on the next prompt build.
+    agentChannelService.updateChannel(channel.id, { agentId: null })
+    const unbound = await buildAgentPrompt({ workspacePath, agentDataPath, agent })
+    expect(unbound.append).toContain('**Confirm the inherited user profile**')
+    expect(unbound.append).toContain('Timezone: UTC+8')
+  })
+
   it('loads an established identity from Agent storage without restarting onboarding', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)
@@ -356,6 +408,7 @@ describe('Agent prompt onboarding', () => {
       workspacePath,
       agentDataPath: workspacePath,
       agent: {
+        id: 'reporter-agent',
         name: 'Reporter',
         instructions: 'Write the report.',
         configuration: { bootstrap_completed: true },
@@ -428,6 +481,7 @@ describe('Agent prompt onboarding', () => {
       workspacePath,
       agentDataPath,
       agent: {
+        id: 'cherry-support',
         name: 'Cherry Support',
         instructions: 'Support instructions.',
         configuration: { builtin_role: BUILTIN_AGENT_ROLE.SUPPORT, bootstrap_completed: true },

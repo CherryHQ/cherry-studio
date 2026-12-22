@@ -8,7 +8,10 @@ import type { AgentConfiguration } from '@shared/data/types/agent'
  * channel onboarding — neither was confirmed by the user for this Agent on
  * desktop. Once desktop bootstrap completes (`bootstrap_completed: true`)
  * the profile is this Agent's own, exactly like any base Agent's, and
- * channel sessions receive it as before.
+ * channel sessions receive it as before. Callers pass an effective
+ * channel-linked flag: the session is channel-linked, or the Agent is
+ * currently bound to a channel (whose headless runs can deliver output to
+ * channel subscribers from desktop-classified sessions).
  */
 export function shouldSuppressInheritedUserProfile(
   config: AgentConfiguration | undefined,

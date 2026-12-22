@@ -33,6 +33,7 @@ import {
 } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { buildAgentPrompt } from '@main/ai/agents/prompt/buildAgentPrompt'
 import {
+  agentHasChannelBinding,
   type AgentNotificationContext,
   type LinkedChannelSnapshot,
   type McpServerSnapshotMap,
@@ -946,6 +947,13 @@ async function buildToolPermissions(
     })
   }
 
+  // An inherited-but-unconfirmed profile is withheld from channel-linked
+  // sessions and from every session of a currently channel-bound Agent
+  // (#25615 — headless task/event runs classify as desktop sessions while
+  // their output can still reach channel subscribers).
+  const inheritedProfileMaySuppress =
+    Boolean(agent.configuration?.shared_user_profile_source_agent_id) &&
+    agent.configuration?.bootstrap_completed !== true
   const hooks = buildClaudeCodeHooks({
     sessionId: session.id,
     cwd,
@@ -956,9 +964,10 @@ async function buildToolPermissions(
     pluginDirectories,
     supportsImages,
     sandboxed,
-    // Channel-linked sessions never receive an inherited-but-unconfirmed
-    // user profile in the identity snapshot (#25615).
-    includeUserProfile: !shouldSuppressInheritedUserProfile(agent.configuration, channelLinked)
+    includeUserProfile: !shouldSuppressInheritedUserProfile(
+      agent.configuration,
+      channelLinked || (inheritedProfileMaySuppress && agentHasChannelBinding(agent.id))
+    )
   })
 
   const disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext)
@@ -1038,7 +1047,7 @@ export function buildClaudeAgentPrompt({
 }: {
   agent: Pick<
     AgentEntity,
-    'type' | 'name' | 'instructions' | 'configuration' | 'modelName' | 'disabledTools' | 'knowledgeBaseIds'
+    'id' | 'type' | 'name' | 'instructions' | 'configuration' | 'modelName' | 'disabledTools' | 'knowledgeBaseIds'
   >
   cwd: string
   workspaceType?: AgentWorkspaceType

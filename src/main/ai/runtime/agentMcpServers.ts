@@ -46,7 +46,12 @@ function serveAgentMcpServer(createServer: () => McpServer | Server): AgentMcpSe
 }
 
 export type McpServerSnapshotMap = ReadonlyMap<string, McpServerEntity | undefined>
-export { resolveLinkedNotifyChannel, type LinkedChannelSnapshot, type NotifyChannel } from './linkedNotifyChannel'
+export {
+  agentHasChannelBinding,
+  resolveLinkedNotifyChannel,
+  type LinkedChannelSnapshot,
+  type NotifyChannel
+} from './linkedNotifyChannel'
 
 export interface AgentNotificationContext {
   /**
