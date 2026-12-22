@@ -3,7 +3,7 @@ import { History, Plus } from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { ConversationBackButton } from '@renderer/components/chat/shell/ConversationBackButton'
 import { ConversationNavigationPane } from '@renderer/components/chat/shell/ConversationNavigationPane'
@@ -34,6 +34,31 @@ const SelectableTaskFormDialog = lazy(() =>
   }))
 )
 const routeApi = getRouteApi('/app/scheduled-tasks')
+
+function InlineSessionTitle({ title }: { title: string }) {
+  const [heading, setHeading] = useState<HTMLHeadingElement | null>(null)
+  const [truncated, setTruncated] = useState(false)
+
+  useEffect(() => {
+    if (!heading) return
+    const measure = () => setTruncated(heading.scrollWidth > heading.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(heading)
+    return () => observer.disconnect()
+  }, [heading, title])
+
+  return (
+    <Tooltip asChild content={title} isDisabled={!truncated} placement="bottom-start" className="wrap-anywhere">
+      <h1
+        ref={setHeading}
+        tabIndex={truncated ? 0 : undefined}
+        className="min-w-0 truncate rounded-sm text-sm font-medium">
+        {title}
+      </h1>
+    </Tooltip>
+  )
+}
 
 export default function ScheduledTasksPage() {
   const { t } = useTranslation()
@@ -314,7 +339,7 @@ export default function ScheduledTasksPage() {
             <div className={toolbarClass}>
               {toggle}
               <ConversationBackButton onClick={() => setConversation(null)} />
-              <h1 className="min-w-0 truncate text-sm font-medium">{conversationTitle}</h1>
+              <InlineSessionTitle title={conversationTitle ?? conversation.title} />
               <span className="text-muted-foreground">/</span>
               <span className="text-sm text-muted-foreground">{t('agent.tasks.runMode.conversation.label')}</span>
             </div>

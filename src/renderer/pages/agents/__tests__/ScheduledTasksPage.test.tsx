@@ -289,6 +289,46 @@ it('keeps pinned tasks in place even if the conversation is open elsewhere', asy
   expectNoNewTab()
 })
 
+it.each([
+  { description: 'clipped', contentWidth: 796, showsTooltip: true },
+  { description: 'fully visible', contentWidth: 366, showsTooltip: false }
+])('handles hovering a $description task name in the inline session', async ({ contentWidth, showsTooltip }) => {
+  const user = userEvent.setup()
+  const taskName =
+    'Weekly product review with design feedback, customer follow-ups, release readiness, and open questions for next Monday'
+  state.selectedTask = {
+    id: 'task',
+    agentId: 'agent',
+    name: taskName,
+    status: 'active',
+    trigger: { kind: 'cron', expr: '0 9 * * *' },
+    reuseSession: true,
+    reuseSessionId: 'conv',
+    recentOutcomes: { completed: 0, failed: 0, missed: 0 }
+  }
+  // Use the reported CSS widths because the renderer test environment does not compute layout.
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(366)
+  vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+    return this.textContent === taskName ? contentWidth : 366
+  })
+  render(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+
+  await user.click(screen.getByRole('button', { name: i18next.t('scheduledTasks.detail.openConversation') }))
+  expect(await screen.findByLabelText('Embedded conversation')).toHaveTextContent('conv/latest')
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+  await user.hover(screen.getByRole('heading', { name: taskName, level: 1 }))
+  if (showsTooltip) {
+    expect((await screen.findByRole('tooltip')).textContent).toBe(taskName)
+  } else {
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  }
+})
+
 // Catches the dialog keeping the clicked copy: a run that fails while open never shows its error or stops polling.
 it('follows a running run in its process dialog until it settles', async () => {
   state.search = {}
