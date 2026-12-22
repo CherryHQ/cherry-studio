@@ -361,8 +361,8 @@ describe('compressImagePayload — CherryIN image compression', () => {
     return raw
   }
 
-  it('leaves large PNG untouched in materializeNativeFilePart', async () => {
-    const png = await makeTexturedPng(2200, 1400)
+  it('leaves a large in-bounds PNG untouched in materializeNativeFilePart', async () => {
+    const png = await makeTexturedPng(2000, 1400)
     const part = filePart({
       url: `data:image/png;base64,${png.toString('base64')}`,
       mediaType: 'image/png',
