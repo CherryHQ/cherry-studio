@@ -133,6 +133,51 @@ function makeRequest(overrides: Partial<PermissionRequestComposerRequest> = {}):
 }
 
 describe('PermissionRequestComposer', () => {
+  it('takes focus from the selected conversation tab and approves once on Enter', async () => {
+    const user = userEvent.setup()
+    const onRespond = vi.fn()
+    const tab = (
+      <button type="button" data-tab-id="chat" data-active="true">
+        Conversation
+      </button>
+    )
+    const { rerender } = render(<>{tab}</>)
+    await user.click(screen.getByRole('button'))
+    rerender(
+      <>
+        {tab}
+        <PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />
+      </>
+    )
+    await user.keyboard('{Enter}')
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ approved: true }))
+  })
+
+  it('ignores held keys, overlays, other decisions and hidden approvals', () => {
+    const onRespond = vi.fn()
+    const { rerender } = render(
+      <>
+        <div role="dialog">
+          <button type="button">Dismiss</button>
+        </div>
+        <div data-composer-decision="">
+          <button type="button">Other decision</button>
+        </div>
+        <PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />
+      </>
+    )
+    fireEvent.keyDown(document.body, { key: 'Enter', repeat: true })
+    fireEvent.keyDown(screen.getByText('Dismiss'), { key: 'Escape' })
+    fireEvent.keyDown(screen.getByText('Other decision'), { key: 'Escape' })
+    rerender(
+      <div inert>
+        <PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />
+      </div>
+    )
+    fireEvent.keyDown(document.body, { key: 'Enter' })
+    expect(onRespond).not.toHaveBeenCalled()
+  })
+
   it('returns the original scoped native permission option', async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     const request = makeRequest({
