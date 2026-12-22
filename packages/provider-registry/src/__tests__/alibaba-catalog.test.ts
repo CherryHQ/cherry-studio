@@ -16,6 +16,16 @@ const loader = new RegistryLoader({
 })
 
 describe('Alibaba Qwen catalog', () => {
+  it.each([
+    ['qwen-audio-3.0-tts-plus', 'audio-generation'],
+    ['qwen-audio-3.0-realtime-plus', 'audio-generation'],
+    ['qwen-audio-3.0-asr-flash', 'audio-transcript'],
+    ['wan3.0-video', 'video-generation'],
+    ['happywan', 'video-generation']
+  ])('classifies the Token Plan API ID %s as %s when the listing omits modalities', (id, capability) => {
+    expect(loader.findModel(id)?.capabilities).toContain(capability)
+  })
+
   it('uses the OpenRouter offer limit rather than the native Qwen4 Max limit', () => {
     expect(loader.findModel('qwen4-max')).toMatchObject({ contextWindow: 1_000_000, maxOutputTokens: 262_144 })
     expect(loader.findOverride('openrouter', 'qwen/qwen4-max')).toMatchObject({
