@@ -52,6 +52,8 @@ import { TaskConversationStatus } from '../ScheduledTaskConversation'
 
 const SESSION_AGENT_ICON_SIZE = 16
 const EMPTY_SIDEBAR_BADGE_ENTRIES: readonly RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[] = []
+const HIDE_FOR_ROW_ACTIONS_CLASS =
+  'group-hover:hidden group-has-[[data-slot=hover-card-trigger][data-state=open]]:hidden group-has-[[data-resource-list-item-actions]:focus-within]:hidden group-has-[[data-resource-list-item-actions][data-active=true]]:hidden no-hover:flex!'
 
 function getWorkspacePathLabel(workspacePath: string): string {
   const trimmed = workspacePath.replace(/[\\/]+$/, '')
@@ -457,7 +459,10 @@ const SessionItem = ({
             <span
               data-testid="agent-session-agent-icon"
               aria-hidden="true"
-              className="pointer-events-none inline-flex size-4 shrink-0 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!">
+              className={cn(
+                'pointer-events-none inline-flex size-4 shrink-0 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!',
+                showPinAction && HIDE_FOR_ROW_ACTIONS_CLASS
+              )}>
               {agentIcon}
             </span>
           )}
@@ -466,8 +471,7 @@ const SessionItem = ({
             <span
               className={cn(
                 'flex min-w-11 shrink-0 items-center justify-center gap-1',
-                !showBackgroundClock &&
-                  'group-hover:hidden group-has-[[data-slot=hover-card-trigger][data-state=open]]:hidden group-has-[[data-resource-list-item-actions]:focus-within]:hidden group-has-[[data-resource-list-item-actions][data-active=true]]:hidden no-hover:flex!'
+                !showBackgroundClock && HIDE_FOR_ROW_ACTIONS_CLASS
               )}>
               {showBackgroundClock && (
                 <Tooltip content={t('agent.composer.background_running', { count: backgroundTasks.length })} asChild>
