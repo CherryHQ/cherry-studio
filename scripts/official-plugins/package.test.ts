@@ -6,13 +6,14 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync
 } from 'node:fs'
 import type * as Fs from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
@@ -25,7 +26,7 @@ vi.mock('node:fs', async (importOriginal) => {
 })
 
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), 'official-plugin-'))
+  const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'official-plugin-'))
   onTestFinished(() => rmSync(dir, { force: true, recursive: true }))
   const build = join(dir, 'build')
   const out = join(dir, 'out')
@@ -35,10 +36,99 @@ function fixture() {
   writeFileSync(join(build, 'plugin.json'), generateSchemas().get('examples/github.json')!)
   for (const part of ['server', 'ui'])
     writeFileSync(join(root, part, 'index.mjs'), 'throw new Error("unexpected module execution"); export default {}')
-  return { build, out, root }
+  return { dir, build, out, root }
 }
 
 describe('package directory', () => {
+  it.each(['.', 'releases', 'nested/releases'])(
+    'rejects output inside the build at %s before writing',
+    async (suffix) => {
+      const { build } = fixture()
+      const output = join(build, suffix)
+      await expect(packageDirectory(build, output)).rejects.toThrow(
+        'Output directory must be outside the build directory'
+      )
+      expect(readdirSync(build).sort()).toEqual(['com.cherryai.studio', 'plugin.json'])
+    }
+  )
+
+  it.each([false, true])('rejects nested output through a directory alias (existing=%s)', async (existing) => {
+    const { build, out } = fixture()
+    symlinkSync(build, out, 'junction')
+    if (existing) mkdirSync(join(build, 'releases'))
+    await expect(packageDirectory(build, join(out, 'releases'))).rejects.toThrow(
+      'Output directory must be outside the build directory'
+    )
+    expect(readdirSync(build).sort()).toEqual(
+      existing ? ['com.cherryai.studio', 'plugin.json', 'releases'] : ['com.cherryai.studio', 'plugin.json']
+    )
+  })
+
+  it('accepts an output alias pointing outside the build tree', async () => {
+    const { build, out } = fixture()
+    mkdirSync(out)
+    const alias = out + '-alias'
+    symlinkSync(out, alias, 'junction')
+    const packed = await packageDirectory(build, join(alias, 'releases'))
+    expect(verifyPackage(packed.path).integrity).toBe(packed.integrity)
+    expect(existsSync(join(out, 'releases/package.tgz'))).toBe(true)
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- This fixture needs POSIX link resolution before '..'.
+  it.skipIf(process.platform === 'win32')(
+    'rejects output whose lexical parent traversal changes its destination',
+    async () => {
+      const { build, out } = fixture()
+      mkdirSync(join(out, 'deep'), { recursive: true })
+      mkdirSync(join(out, 'build'))
+      mkdirSync(join(build, 'releases'))
+      const link = build + '-link'
+      symlinkSync(join(out, 'deep'), link, 'junction')
+      await expect(packageDirectory(build, link + '/../build/releases')).rejects.toThrow('without ambiguous links')
+      expect(readdirSync(join(build, 'releases'))).toEqual([])
+      expect(existsSync(join(out, 'build/releases'))).toBe(false)
+    }
+  )
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- POSIX resolves symlinks before parent traversal.
+  it.skipIf(process.platform === 'win32')('does not publish through a dangling directory alias', async () => {
+    const { build, out } = fixture()
+    const link = build + '-link'
+    symlinkSync(join(build, 'removed'), link, 'dir')
+    await expect(packageDirectory(build, link + '/../out')).rejects.toThrow('ENOENT')
+    expect(existsSync(out)).toBe(false)
+    expect(readdirSync(build).sort()).toEqual(['com.cherryai.studio', 'plugin.json'])
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- Windows resolves '..' before checking path components.
+  it.skipIf(process.platform === 'win32').each(['', 'missing/../'])(
+    'rejects parent traversal through a regular file after "%s"',
+    async (prefix) => {
+      const { dir, build, out } = fixture()
+      const marker = join(dir, 'marker')
+      writeFileSync(marker, 'keep')
+      await expect(packageDirectory(build, dir + '/' + prefix + 'marker/../out')).rejects.toThrow()
+      expect(readFileSync(marker, 'utf8')).toBe('keep')
+      expect(existsSync(join(dir, 'missing'))).toBe(false)
+      expect(existsSync(out)).toBe(false)
+    }
+  )
+
+  it('packs to a missing nested directory after traversing a real directory', async () => {
+    const { build, out } = fixture()
+    const packed = await packageDirectory(build, build + '/../out/releases')
+    expect(packed.path).toBe(join(out, 'releases/package.tgz'))
+    expect(verifyPackage(packed.path).integrity).toBe(packed.integrity)
+  })
+
+  it('returns the caller-relative release path for a separate output directory', async () => {
+    const { build, out } = fixture()
+    const output = relative(process.cwd(), out)
+    const packed = await packageDirectory(build, output)
+    expect(packed.path).toBe(join(output, 'package.tgz'))
+    expect(verifyPackage(packed.path).integrity).toBe(packed.integrity)
+  })
+
   it('packs an app whose first tar header splits the npm path across fields', async () => {
     const { build, out, root } = fixture()
     const name = 'a'.repeat(70) + '.html'
