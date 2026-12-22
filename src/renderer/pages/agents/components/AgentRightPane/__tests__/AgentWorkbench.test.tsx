@@ -1646,6 +1646,9 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     const launcher = screen.getByTestId('agent-workbench-launcher')
     expect(launcher).toBeVisible()
 
+    const primaryKey = isMac ? 'Meta' : 'Control'
+    const primaryMod = isMac ? { metaKey: true, ctrlKey: false } : { metaKey: false, ctrlKey: true }
+
     for (const [id, key] of [
       ['files', 'F'],
       ['changes', 'C'],
@@ -1655,20 +1658,72 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     ] as const) {
       const tile = screen.getByTestId(`workbench-tool-tile-${id}`)
       expect(tile).toHaveAttribute('aria-keyshortcuts', key)
-      expect(tile.querySelectorAll('kbd')).toHaveLength(1)
+      expect(tile.querySelectorAll('kbd')).toHaveLength(0)
       const labelSpan = tile.querySelector('span.truncate.text-xs')
       expect(labelSpan).toHaveClass('font-normal')
       expect(labelSpan).not.toHaveClass('font-medium')
+      expect(screen.queryByTestId(`workbench-tool-shortcut-${id}`)).not.toBeInTheDocument()
+    }
+    expect(screen.getByTestId('workbench-tool-tile-custom-slot')).not.toHaveAttribute('aria-keyshortcuts')
+    expect(screen.queryByTestId('workbench-tool-shortcut-custom-slot')).not.toBeInTheDocument()
+
+    // Holding Command/Ctrl reveals lightweight single-key badges; releasing or blurring hides them
+    fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+    for (const [id, key] of [
+      ['files', 'F'],
+      ['changes', 'C'],
+      ['browser', 'B'],
+      ['terminal', 'T'],
+      ['trace', 'R']
+    ] as const) {
+      const tile = screen.getByTestId(`workbench-tool-tile-${id}`)
+      expect(tile.querySelectorAll('kbd')).toHaveLength(1)
       const kbdEl = screen.getByTestId(`workbench-tool-shortcut-${id}`)
       expect(kbdEl.tagName).toBe('KBD')
       expect(kbdEl).toHaveAttribute('data-slot', 'kbd')
       expect(kbdEl).toHaveClass('font-normal')
       expect(kbdEl.textContent).toBe(key)
     }
-    expect(screen.getByTestId('workbench-tool-tile-custom-slot')).not.toHaveAttribute('aria-keyshortcuts')
     expect(screen.getByTestId('workbench-tool-shortcut-terminal').textContent).not.toContain('·')
     expect(screen.getByTestId('workbench-tool-shortcut-terminal').textContent).not.toContain(terminalShortcutDisplay)
     expect(screen.queryByTestId('workbench-tool-shortcut-custom-slot')).not.toBeInTheDocument()
+
+    fireEvent.keyUp(window, { key: primaryKey, metaKey: false, ctrlKey: false })
+    expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+    expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+    fireEvent.blur(window)
+    expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+
+    // Pressing an ordinary key chord clears badges immediately while the modifier is still held
+    fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+    expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+    fireEvent.keyDown(window, { key: 'c', code: 'KeyC', ...primaryMod })
+    expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+    fireEvent.keyUp(window, { key: primaryKey, metaKey: false, ctrlKey: false })
+
+    // Capture-phase stopPropagation from sibling window listeners (e.g., dictation shortcuts) must not strand badges
+    const stopPropagationListener = (event: KeyboardEvent) => event.stopPropagation()
+    window.addEventListener('keydown', stopPropagationListener, true)
+    window.addEventListener('keyup', stopPropagationListener, true)
+    try {
+      const target = composerRef.current ?? launcher
+      fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+      expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+      fireEvent.keyDown(target, { key: 'Alt', code: 'AltLeft', altKey: true, ...primaryMod })
+      expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+      fireEvent.keyUp(target, { key: 'Alt', code: 'AltLeft', altKey: false, ...primaryMod })
+      fireEvent.keyUp(target, { key: primaryKey, metaKey: false, ctrlKey: false })
+      expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+
+      fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+      expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+      fireEvent.keyUp(target, { key: primaryKey, metaKey: false, ctrlKey: false })
+      expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+    } finally {
+      window.removeEventListener('keydown', stopPropagationListener, true)
+      window.removeEventListener('keyup', stopPropagationListener, true)
+    }
 
     // Tool hover/focus Tooltips expose live global chords while Launcher <Kbd> stays purely local single keys
     // and screen-reader local single key lives in .sr-only without duplicating visible <Kbd>
@@ -1738,7 +1793,9 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
         true
       )
     })
+    fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
     expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+    fireEvent.keyUp(window, { key: primaryKey, metaKey: false, ctrlKey: false })
     await user.unhover(filesTile)
     fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
 
@@ -1775,7 +1832,9 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
         tips.some((t) => t.includes(enUs['terminal.new_terminal']) && t.includes(reboundTerminalTooltipDisplay))
       ).toBe(true)
     })
+    fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
     expect(screen.getByTestId('workbench-tool-shortcut-terminal')).toHaveTextContent('T')
+    fireEvent.keyUp(window, { key: primaryKey, metaKey: false, ctrlKey: false })
     await user.unhover(terminalTile)
     fireEvent.pointerMove(document.body, { clientX: 500, clientY: 500 })
 
@@ -1946,8 +2005,11 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       'agent-workbench-launcher'
     )
     expect(document.activeElement).toBe(rightLauncher)
+    expect(within(rightLauncher).queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: isMac ? 'Meta' : 'Control', ...modInit })
     expect(within(rightLauncher).getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
     expect(within(rightLauncher).getByTestId('workbench-tool-shortcut-files').textContent).toBe('F')
+    fireEvent.keyUp(window, { key: isMac ? 'Meta' : 'Control', metaKey: false, ctrlKey: false })
 
     // Press T on Launcher to open Terminal 5 in-place
     fireEvent.keyDown(rightLauncher, { key: 't', code: 'KeyT' })
@@ -2044,7 +2106,9 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     const launcher = screen.getByTestId('agent-workbench-launcher')
     expect(launcher.className).not.toContain('bg-background')
     expect(screen.getByTestId('workbench-tool-tile-files').className).toContain('dark:hover:bg-resource-list-row-hover')
+    fireEvent.keyDown(window, { key: isMac ? 'Meta' : 'Control', metaKey: isMac, ctrlKey: !isMac })
     expect(screen.getByTestId('workbench-tool-shortcut-files').className).toContain('dark:bg-muted/70')
+    fireEvent.keyUp(window, { key: isMac ? 'Meta' : 'Control', metaKey: false, ctrlKey: false })
 
     // Move a terminal to Bottom and verify Bottom group mirrors the exact same scoped dark tokens
     await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
