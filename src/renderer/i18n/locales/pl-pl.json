@@ -1152,6 +1152,8 @@
   "chat.input.mcp_resources.reader_unavailable": "Bieżący model nie może odczytać tego zasobu po jego dołączeniu",
   "chat.input.mcp_resources.title": "Zasoby MCP",
   "chat.input.new.context": "Wyczyść kontekst",
+  "chat.input.non_chat_model": "Bieżącego modelu nie można używać na czacie. Wybierz inny model.",
+  "chat.input.non_chat_model_locked": "Jednego z modeli w edytowanej wiadomości nie można używać na czacie. Zakończ edycję i wybierz inny model lub wyślij nową wiadomość.",
   "chat.input.note_reference.description": "Załącz notatkę z Notatek",
   "chat.input.note_reference.empty": "Nie znaleziono notatek",
   "chat.input.note_reference.load_failed": "Nie udało się załadować notatek",
