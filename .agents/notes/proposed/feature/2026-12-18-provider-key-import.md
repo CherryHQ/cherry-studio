@@ -10,7 +10,9 @@ The [key drawer](../../../../src/renderer/pages/settings/ProviderSettings/Connec
 
 ## Proposal
 
-Offer **Import keys** in the drawer, including when the list is empty. Limit it to editable providers using standard API key authentication. Keep single-key editing and inline input unchanged. Do not change key rotation, model retry policy or other provider settings.
+Offer **Import keys** in the drawer, including when the list is empty. Keep single-key editing and inline input unchanged. Do not change key rotation, model retry policy or other provider settings.
+
+Use the same eligibility rule in the renderer and main process. Require an existing, editable, unmanaged provider whose effective `authType === 'api-key'` and whose `authMethods` is absent or includes `'api-key'`. An absent list uses the [provider capability](../../../../src/shared/utils/provider.ts) default; an explicitly empty list is ineligible. A multi-method provider qualifies only while standard key authentication is active. Exclude login-only, OAuth, external CLI, IAM and `'api-key-aws'` modes. Drawer visibility, provider enablement and having saved keys are not eligibility checks. Re-evaluate the current configuration at confirmation inside the write transaction.
 
 ### Review before saving
 
@@ -39,7 +41,7 @@ Calling the single-key mutation in a loop permits partial saves and repeated ref
 - AC3 — With one saved disabled key, enter that key, a new key twice, a blank line, an invalid line and a case variant of the new key. The preview shows two new, one saved, one repeat and one invalid at line five. All-invalid or all-known input cannot be confirmed. (verification: unit and renderer)
 - AC4 — A single confirmation appends the two new entries in order. Both enable choices affect only new entries. Repeating the import adds nothing; old IDs, labels, order and enabled states are unchanged. (verification: main-process database tests)
 - AC5 — Between preview and confirmation, add one candidate and delete a previously matched entry elsewhere. The import appends only the remaining candidate, reports one addition and one skip, and does not restore the deletion. (verification: main-process database tests and renderer)
-- AC6 — Direct requests for missing, managed or incompatible providers, invalid bodies and simulated write failures leave storage unchanged. An uncertain response never causes an automatic resubmission. (verification: DataApi, database and renderer tests)
+- AC6 — For the same editable, unmanaged dual-mode provider, standard key mode permits import and OAuth mode rejects it. Switching modes after preview, direct requests for missing, managed or incompatible providers, invalid bodies and simulated write failures leave storage unchanged. An uncertain response never causes an automatic resubmission. (verification: DataApi, database and renderer tests)
 - AC7 — Switching providers or closing the drawer during a file read or save cannot populate a new session, save to another provider or show stale success. Double confirmation starts at most one write. (verification: renderer tests)
 - AC8 — With synthetic markers and diagnostic capture enabled, the input stays masked. No values or file details appear in the preview, errors, mutation responses, diagnostics, telemetry or preferences on success or failure. (verification: renderer, main-process tests and Electron)
 

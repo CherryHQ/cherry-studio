@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-18-provider-key-import.md
-2026-12-18-provider-key-import.md: 341587ae47a9c89b4ec6ee7493afcaf8199395d2
-2026-12-18-provider-key-import.zh.md: 4267daa8d28f96541ff9c233b5ad33b54de78adf
+2026-12-18-provider-key-import.md: fc92eccf9a33baba502ef5f47bc4da87f55f87fd
+2026-12-18-provider-key-import.zh.md: a37007c7f14d9b29f069ff3892013ce5dce6b85c
