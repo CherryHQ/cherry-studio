@@ -4307,10 +4307,14 @@ export class AgentSessionRuntimeService extends BaseService {
       status &&
       status !== 'unknown' &&
       entry.agentType === 'pi-durable' &&
-      (promoted || entry.pendingInputs?.get(inputId)?.nextTurn.steer)
+      (promoted || pendingSteerIds.includes(inputId) || entry.pendingInputs?.get(inputId)?.nextTurn.steer)
     ) {
       if (!pendingSteerIds.includes(inputId))
-        cache.setShared(key, { ...view, pendingSteerIds: [...pendingSteerIds, inputId] })
+        cache.setShared(key, {
+          ...view,
+          delivery: view.delivery?.inputId === inputId ? undefined : view.delivery,
+          pendingSteerIds: [...pendingSteerIds, inputId]
+        })
       return
     }
     if (!status && view.delivery?.inputId !== inputId && !pendingSteerIds.includes(inputId)) return

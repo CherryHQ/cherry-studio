@@ -2091,24 +2091,30 @@ export function AgentWorkbenchProvider({
   const toggleWorkbench = useCallback(
     (group: WorkbenchDockGroup) => {
       // Opening or closing Right remounts both toggles in the opposite header.
-      if (group === 'right' && document.activeElement === workbenchToggleRef.current) restoreFocusToToggle(group)
       const current = dockStateRef.current
+      const activeKey = current.activeKeyByGroup[group]
+      const hasTab = activeKey && tabMap.has(activeKey)
+      if (
+        group === 'right' &&
+        (current.openByGroup[group] || hasTab) &&
+        document.activeElement === workbenchToggleRef.current
+      )
+        restoreFocusToToggle(group)
       if (current.openByGroup[group]) {
         closeGroup(group)
         return
       }
       if (group === 'bottom' && !feasibility.bottom.feasible) return
       if (pendingRestoreOpenRef.current) pendingRestoreOpenRef.current[group] = false
-      const activeKey = current.activeKeyByGroup[group]
-      const next =
-        activeKey && tabMap.has(activeKey)
-          ? activateWorkbenchTabInGroup(current, group, activeKey)
-          : openWorkbenchNewTab({ ...current, maximizedGroup: null }, group)
+      if (!hasTab) requestLauncherFocus(group)
+      const next = hasTab
+        ? activateWorkbenchTabInGroup(current, group, activeKey)
+        : openWorkbenchNewTab({ ...current, maximizedGroup: null }, group)
       dockStateRef.current = next
       setDockState(next)
       persistDockState(next)
     },
-    [closeGroup, feasibility.bottom.feasible, persistDockState, restoreFocusToToggle, tabMap]
+    [closeGroup, feasibility.bottom.feasible, persistDockState, requestLauncherFocus, restoreFocusToToggle, tabMap]
   )
 
   const toggleGroupMaximized = useCallback(

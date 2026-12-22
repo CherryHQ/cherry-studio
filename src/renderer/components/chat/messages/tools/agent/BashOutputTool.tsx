@@ -7,6 +7,7 @@ import {
   type ResolvedAgentToolPresentation,
   AgentToolsType
 } from '../shared/agentToolTypes'
+import ToolHeader from '../ToolHeader'
 import { BashTool } from './BashTool'
 import { LazyTerminalOutput } from './LazyTerminalOutput'
 
@@ -111,17 +112,20 @@ export function BashOutputTool({
   const parsed = parseBashOutput(output)
   const task = input?.bash_id ?? input?.taskId ?? input?.task_id
   const shell = BashTool({
-    input: { command: task ?? AgentToolsType.BashOutput },
     output: parsed ? [parsed.stdout, parsed.stderr, parsed.tool_use_error].filter(Boolean).join('\n') : output,
     terminal: parsed ? { exitCode: parsed.exit_code } : undefined
   })
-  if (!parsed) return { ...shell, key: AgentToolsType.BashOutput }
+  const header = (
+    <ToolHeader toolName={AgentToolsType.BashOutput} params={task} variant="collapse-label" showStatus={false} />
+  )
+  if (!parsed) return { ...shell, key: AgentToolsType.BashOutput, header }
 
   const status = parsed.tool_use_error ? 'failed' : parsed.status
   const hasDetails = parsed.timestamp || parsed.stdout || parsed.stderr || parsed.tool_use_error
   return {
     ...shell,
     key: AgentToolsType.BashOutput,
+    header,
     headerTrailing:
       status === 'running' || status === 'failed' ? (
         <div className="flex flex-wrap items-center gap-2">

@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { PinIcon } from 'lucide-react'
+import { Clock3, PinIcon } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -21,7 +21,6 @@ import {
 import { useCommandView } from '@renderer/components/chat/actions/useCommandView'
 import { useOptionalRightPanelActions, useOptionalRightPanelState } from '@renderer/components/chat/panes/Shell'
 import {
-  CONVERSATION_ROW_STATUS_TITLE_CLASS,
   ConversationRowStatus,
   renderAgentEntityIcon,
   ResourceList,
@@ -31,6 +30,7 @@ import {
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import { AgentSessionSidebarBadgeSlots } from '@renderer/components/plugins/AgentSessionSidebarBadgeSlots'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
+import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
@@ -40,6 +40,7 @@ import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 import { getPrimarySessionWorkdir, isSystemWorkspaceSession } from '@renderer/utils/chat/sessionListHelpers'
 import { cn } from '@renderer/utils/style'
 import { formatRelativeTime } from '@renderer/utils/time'
+import { getAgentBackgroundActivity } from '@shared/ai/agentSessionBackgroundTasks'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -181,31 +182,30 @@ const SessionItem = ({
   // Unlike the completion dot, awaiting-approval is an ongoing state, so it
   // stays on the selected row too (it only yields to hover actions).
   const showAwaitingApprovalBadge = awaitingApprovalAnchors.length > 0 || classifyTurn(status).isAwaitingApproval
+  const backgroundTasks = useAgentSessionBackgroundTasks(session.id)
+  const background = getAgentBackgroundActivity(backgroundTasks)
+  const showAttention = showAwaitingApprovalBadge || background === 'attention'
+  const showBackgroundClock = background === 'monitoring' && !showAttention && !isStreamPending
   const isStreamErrored = status === 'error'
-  // The status overlay (spinner / red / green dot) sits at ONE fixed spot
-  // (right-1.5) on every row so the indicators line up. Running (spinner) and
-  // errored (red) are ongoing states that stay on the selected row too — only
-  // the completion dot (green) is a read-receipt that clears once the row is
-  // opened (`!isActive`). It yields to hover actions. While awaiting approval
-  // the pill alone is shown — no spinner: a paused turn is blocked, not
-  // running, so a spinner would send the opposite signal ("wait" vs "act").
+  // Only the unread dot clears when the session is opened. Approval takes priority over running work.
   const isCompleted = session.completedAt != null
   const conversationRowStatus = showAwaitingApprovalBadge
     ? 'approval'
-    : isStreamPending
-      ? 'pending'
-      : isCompleted
-        ? null
-        : isStreamErrored
-          ? 'error'
-          : !isActive && isStreamFulfilled
-            ? 'done'
-            : null
+    : background === 'attention'
+      ? 'attention'
+      : isStreamPending || background === 'working'
+        ? 'pending'
+        : isCompleted
+          ? null
+          : isStreamErrored
+            ? 'error'
+            : !isActive && isStreamFulfilled
+              ? 'done'
+              : null
   // A bound task's status keeps the row end while the conversation is merely unread; it shows the unread dot.
   const showTaskStatus =
     !shortcutHint && !!taskConversations?.length && (conversationRowStatus === null || conversationRowStatus === 'done')
-  const showStreamIndicator =
-    !shortcutHint && !showTaskStatus && conversationRowStatus !== null && conversationRowStatus !== 'approval'
+  const showStreamIndicator = !shortcutHint && !showTaskStatus && conversationRowStatus !== null && !showAttention
   const showPinAction = !rowState.renaming && !!onTogglePin
   const agentIcon =
     showAgentAvatar && agent && agentIconType && agentIconType !== 'none'
@@ -435,11 +435,7 @@ const SessionItem = ({
             <SessionHoverPreview id={session.id} content={hoverCard}>
               <ResourceList.ItemTitle
                 fade
-                className={cn(
-                  nameAnimationClassName,
-                  // Reserve space for the overlay stream dot on whichever in-flow node sits at the row end.
-                  showStreamIndicator && !agentIcon && CONVERSATION_ROW_STATUS_TITLE_CLASS
-                )}
+                className={nameAnimationClassName}
                 onDoubleClick={(event) => {
                   event.stopPropagation()
                   startInlineEdit()
@@ -447,17 +443,6 @@ const SessionItem = ({
                 {sessionName}
               </ResourceList.ItemTitle>
             </SessionHoverPreview>
-          )}
-
-          {!rowState.renaming && (showStreamIndicator || showAwaitingApprovalBadge) && (
-            <ConversationRowStatus
-              status={conversationRowStatus}
-              testId={
-                conversationRowStatus === 'approval'
-                  ? 'agent-session-awaiting-approval-badge'
-                  : 'agent-session-stream-indicator'
-              }
-            />
           )}
 
           {!rowState.renaming && showTaskStatus && taskConversations && (
@@ -472,11 +457,39 @@ const SessionItem = ({
             <span
               data-testid="agent-session-agent-icon"
               aria-hidden="true"
-              className={cn(
-                'pointer-events-none inline-flex size-4 shrink-0 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!',
-                showStreamIndicator && CONVERSATION_ROW_STATUS_TITLE_CLASS
-              )}>
+              className="pointer-events-none inline-flex size-4 shrink-0 items-center justify-center [&_[data-slot=emoji-icon]]:p-0!">
               {agentIcon}
+            </span>
+          )}
+
+          {!rowState.renaming && (showStreamIndicator || showAttention || showBackgroundClock) && (
+            <span
+              className={cn(
+                'flex min-w-11 shrink-0 items-center justify-center gap-1',
+                !showBackgroundClock &&
+                  'group-hover:hidden group-has-[[data-slot=hover-card-trigger][data-state=open]]:hidden group-has-[[data-resource-list-item-actions]:focus-within]:hidden group-has-[[data-resource-list-item-actions][data-active=true]]:hidden no-hover:flex!'
+              )}>
+              {showBackgroundClock && (
+                <Tooltip content={t('agent.composer.background_running', { count: backgroundTasks.length })} asChild>
+                  <Clock3
+                    role="img"
+                    aria-label={t('agent.composer.background_running', { count: backgroundTasks.length })}
+                    className="size-3.5 shrink-0 text-foreground-tertiary"
+                  />
+                </Tooltip>
+              )}
+
+              {(showStreamIndicator || showAttention) && (
+                <ConversationRowStatus
+                  inline
+                  status={conversationRowStatus}
+                  testId={
+                    conversationRowStatus === 'approval'
+                      ? 'agent-session-awaiting-approval-badge'
+                      : 'agent-session-stream-indicator'
+                  }
+                />
+              )}
             </span>
           )}
 

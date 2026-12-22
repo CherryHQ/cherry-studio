@@ -365,6 +365,35 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     expect(Object.keys(headers).filter((name) => name.toLowerCase() === 'user-agent')).toHaveLength(1)
   })
 
+  it('routes copied Copilot providers (uuid id + presetProviderId) through the Copilot OAuth builder', async () => {
+    const provider = makeProvider({
+      id: 'c1a2b3c4-d5e6-4f80-9012-3456789abcde',
+      presetProviderId: 'copilot',
+      authType: 'oauth',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://api.githubcopilot.com',
+          adapterFamily: 'github-copilot-openai-compatible'
+        }
+      }
+    })
+    const model = makeModel({
+      id: `${provider.id}::gpt-4o`,
+      apiModelId: 'gpt-4o',
+      providerId: provider.id,
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+
+    const config = await providerToAiSdkConfig(provider, model)
+    const settings = config.providerSettings as { apiKey?: string; headers?: Record<string, string> }
+
+    expect(getCopilotTokenMock).toHaveBeenCalledTimes(1)
+    expect(config.providerId).toBe('github-copilot-openai-compatible')
+    expect(settings.apiKey).toBe('copilot-token')
+    expect(new Headers(settings.headers).get('copilot-integration-id')).toBe('vscode-chat')
+  })
+
   describe('Command Code session header', () => {
     const baseUrl = 'https://api.commandcode.ai/provider/v1'
     it.each([
