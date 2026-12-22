@@ -646,12 +646,19 @@ it('observes a background child after its parent result without adding child bod
       .poll(() => textOf(childView.snapshot))
       .toEqual(['Child toolu_background', 'Child block one', 'Child block two'])
     expect(textOf(parent.snapshot)).not.toContain('Child block one')
-    const archive = confirmed(await child.claude.archive())
+    // Live text can arrive before the CLI flushes the background transcript.
+    const archive = await vi.waitFor(
+      async () => {
+        const snapshot = confirmed(await child.claude.archive())
+        expect(snapshot.content.filter((message) => message.role === 'assistant')).toHaveLength(2)
+        return snapshot
+      },
+      { timeout: 5000 }
+    )
     await expect
       .poll(() => childView.snapshot.messages.filter((message) => message.role === 'user').map((message) => message.id))
       .toEqual(archive.content.filter((message) => message.role === 'user').map((message) => message.id))
     const assistant = archive.content.filter((message) => message.role === 'assistant')
-    expect(assistant).toHaveLength(2)
     expect(new Set(assistant.map((message) => message.id)).size).toBe(2)
     expect(archive.content.filter((item) => item.role === 'assistant').map((item) => item.id)).toEqual(
       childView.snapshot.messages.filter((item) => item.role === 'assistant').map((item) => item.id)
