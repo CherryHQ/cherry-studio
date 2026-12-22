@@ -15,7 +15,9 @@ const { requestMock, session, receiptFixture } = vi.hoisted(() => ({
   requestMock: vi.fn(),
   receiptFixture: {
     initialFact: undefined as CherryCloudEndpointFact<CherryCloudAccountPlans> | undefined,
-    refresh: undefined as (() => Promise<unknown>) | undefined
+    refresh: undefined as (() => Promise<unknown>) | undefined,
+    /** Refreshes that Main abandons, publishing no fact, before the next ones read plans. */
+    interrupted: 0
   },
   session: {
     status: null as CherryCloudStatus | null,
@@ -50,6 +52,10 @@ vi.mock('@renderer/hooks/useCherryCloudReceipt', async () => {
       )
       const { mutate } = query
       const refresh = useCallback(async () => {
+        if (receiptFixture.interrupted > 0) {
+          receiptFixture.interrupted--
+          return { outcome: 'aborted' }
+        }
         try {
           const value = await requestMock('test.fixture.plans')
           await mutate({ freshness: 'fresh', value, observedRevision: 1 }, { revalidate: false })
@@ -155,6 +161,7 @@ afterEach(() => {
   session.loadState = 'ready'
   receiptFixture.initialFact = undefined
   receiptFixture.refresh = undefined
+  receiptFixture.interrupted = 0
   vi.clearAllMocks()
   vi.unstubAllEnvs()
 })
@@ -267,6 +274,37 @@ describe('SubscriptionSettings', () => {
     expect(await screen.findByText('settings.subscription.load_failed')).toBeInTheDocument()
     expect(screen.queryByText('settings.subscription.no_plan')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'settings.subscription.subscribe' })).not.toBeInTheDocument()
+  })
+
+  describe('when Main abandons the first refresh', () => {
+    const renderRetrying = (errorRetryInterval: number) =>
+      render(
+        <SWRConfig value={{ provider: () => new Map(), errorRetryInterval }}>
+          <SubscriptionSettings />
+        </SWRConfig>
+      )
+
+    it('offers a retry instead of loading forever', async () => {
+      receiptFixture.interrupted = 2
+
+      renderRetrying(10)
+
+      expect(await screen.findByText('settings.subscription.load_failed')).toBeInTheDocument()
+      expect(screen.queryByText('settings.subscription.loading')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /common.retry/ })).toBeEnabled()
+    })
+
+    it('loads the plans by retrying once on its own', async () => {
+      receiptFixture.interrupted = 1
+      requestMock.mockImplementation((route: string) =>
+        route === 'test.fixture.plans' ? Promise.resolve(paidPlans('Cherry Plus')) : Promise.resolve()
+      )
+
+      renderRetrying(10)
+
+      expect(await screen.findByText('Cherry Plus')).toBeInTheDocument()
+      expect(screen.queryByText('settings.subscription.load_failed')).not.toBeInTheDocument()
+    })
   })
 
   it('does not offer sign-in before the session status is known', () => {
