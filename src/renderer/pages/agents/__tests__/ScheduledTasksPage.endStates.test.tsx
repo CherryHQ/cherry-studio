@@ -1,6 +1,6 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import type { ComponentProps } from 'react'
@@ -16,6 +16,13 @@ import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem }
 
 import ScheduledTasksPage from '../ScheduledTasksPage'
 
+vi.mock('@renderer/components/resourceCatalog/dialogs/edit', () => ({
+  ResourceEditDialogHost: ({ target }: { target: { kind: string; id: string } }) => (
+    <div role="dialog">
+      {target.kind} {target.id}
+    </div>
+  )
+}))
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
 vi.mock('../AgentConversation', () => ({
@@ -87,6 +94,7 @@ function run(id: string, values: Partial<AgentTaskRunListItem>): AgentTaskRunLis
 
 async function openPage({
   boundTask,
+  owner = {},
   withHistory = true,
   tasksPerStatus = 2,
   taskReadFails = false,
@@ -95,6 +103,7 @@ async function openPage({
   recentOutcomes
 }: {
   boundTask?: ScheduledTaskDetail
+  owner?: { model?: string | null }
   withHistory?: boolean
   tasksPerStatus?: number
   taskReadFails?: boolean
@@ -136,7 +145,9 @@ async function openPage({
     if (path === '/agent-workspaces' || path === '/agent-channels') return [] as never
     if (path === '/agent-sessions') return { items: [] } as never
     if (path === '/agents')
-      return { items: query?.ids?.slice(0, query.limit).map((id) => ({ id, name: `Owner ${id}` })) ?? [] } as never
+      return {
+        items: query?.ids?.slice(0, query.limit).map((id) => ({ id, name: `Owner ${id}`, ...owner })) ?? []
+      } as never
     if (path === '/agent-task-runs') {
       const items = withHistory ? runs.filter((item) => !query?.taskId || item.scheduleId === query.taskId) : []
       return { items, total: items.length, page: 1 } as never
@@ -238,6 +249,21 @@ it.each([
   expect(within(main).getByText(state)).toBeVisible()
   expect(within(main).queryByText(en['scheduledTasks.detail.nextRun'])).not.toBeInTheDocument()
   expect(router.state.location.search).toMatchObject({ taskId: `${status}-0` })
+})
+
+it('opens the selected owner settings and refreshes the warning when a model is configured', async () => {
+  const owner: { model: string | null } = { model: null }
+  const { router } = await openPage({ owner })
+  await act(async () => router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'completed-0' } }))
+  const main = within(screen.getByRole('main'))
+  expect(await main.findByText(/Owner completed-owner-0 has no model configured/)).toBeVisible()
+  await userEvent.setup().click(main.getByRole('button', { name: 'Configure model' }))
+  expect(await screen.findByRole('dialog')).toHaveTextContent('agent completed-owner-0')
+  owner.model = 'provider::active'
+  await act(async () => {
+    MockDataApiUtils.emitDataChange([{ endpoint: '/agents', kind: 'projection', entityIds: ['completed-owner-0'] }])
+  })
+  await waitFor(() => expect(main.queryByText(/has no model configured/)).not.toBeInTheDocument())
 })
 
 it('shows the stored result or failure of runs whose conversations are gone, as plain text', async () => {

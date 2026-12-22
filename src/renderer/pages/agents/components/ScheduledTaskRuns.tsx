@@ -18,7 +18,7 @@ import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/S
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { cn } from '@renderer/utils/style'
 import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
-import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import { AGENT_TASK_RUN_COALESCED_REASON, AGENT_TASK_RUN_NO_MODEL_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 
 type RunTone = 'info' | 'warning' | 'success' | 'error' | 'muted'
 
@@ -124,7 +124,8 @@ function TaskRunRow({
   joinsPrevious,
   joinsNext,
   onViewConversation,
-  onViewProcess
+  onViewProcess,
+  onConfigureAgent
 }: {
   run: AgentTaskRunListItem
   task?: ScheduledTaskListItem
@@ -136,6 +137,7 @@ function TaskRunRow({
   joinsNext: boolean
   onViewConversation: (run: AgentTaskRunListItem, conversationId: string) => void
   onViewProcess: (run: AgentTaskRunListItem) => void
+  onConfigureAgent?: (agentId: string) => void
 }) {
   const { t } = useTranslation()
   const running = run.status === 'running'
@@ -170,7 +172,9 @@ function TaskRunRow({
     ? { label: t('scheduledTasks.run.viewConversation'), run: () => onViewConversation(run, conversationId) }
     : run.sessionId
       ? { label: t('scheduledTasks.run.viewProcess'), run: () => onViewProcess(run) }
-      : null
+      : run.reasonCode === AGENT_TASK_RUN_NO_MODEL_REASON && onConfigureAgent
+        ? { label: t('scheduledTasks.configureModel'), run: () => onConfigureAgent(run.agentId), visibleLabel: true }
+        : null
   const content = (
     <>
       <span aria-hidden className="flex w-4 shrink-0 flex-col items-center self-stretch">
@@ -200,13 +204,18 @@ function TaskRunRow({
             {detail}
           </span>
         )}
+        {open?.visibleLabel && (
+          <span className="mt-0.5 inline-block text-xs font-medium text-primary underline-offset-4 group-hover:underline">
+            {open.label}
+          </span>
+        )}
       </span>
       {run.unread && (
         <span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary">
           <span className="sr-only">{t('scheduledTasks.run.unread')}</span>
         </span>
       )}
-      {open && <span className="sr-only">{open.label}</span>}
+      {open && !open.visibleLabel && <span className="sr-only">{open.label}</span>}
     </>
   )
 
@@ -214,7 +223,7 @@ function TaskRunRow({
   const row = open ? (
     <Button
       variant="ghost"
-      className="h-auto w-full cursor-pointer items-start justify-start gap-2.5 whitespace-normal rounded-lg px-2.5 py-2 text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover focus-visible:text-foreground"
+      className="group h-auto w-full cursor-pointer items-start justify-start gap-2.5 whitespace-normal rounded-lg px-2.5 py-2 text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover focus-visible:text-foreground"
       onClick={open.run}>
       {content}
     </Button>
@@ -269,7 +278,8 @@ export function TaskRunList({
   onRetry,
   onLoadMore,
   onViewConversation,
-  onViewProcess
+  onViewProcess,
+  onConfigureAgent
 }: {
   runs: AgentTaskRunListItem[]
   showTask: boolean
@@ -283,6 +293,7 @@ export function TaskRunList({
   onLoadMore: () => void
   onViewConversation: (run: AgentTaskRunListItem, conversationId: string) => void
   onViewProcess: (run: AgentTaskRunListItem) => void
+  onConfigureAgent?: (agentId: string) => void
 }) {
   const { t } = useTranslation()
   if (error && !runs.length) {
@@ -321,6 +332,7 @@ export function TaskRunList({
                 joinsPrevious={index > 0}
                 joinsNext={index < day.runs.length - 1}
                 onViewConversation={onViewConversation}
+                onConfigureAgent={onConfigureAgent}
                 onViewProcess={onViewProcess}
               />
             ))}

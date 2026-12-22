@@ -48,6 +48,7 @@ vi.mock('@application', async () => {
   return mod.mockApplicationFactory({
     // ChannelManager + AiStreamManager aren't in the default mock service set; the
     // streaming path reads both, so wire minimal stubs here.
+    PreferenceService: { get: () => 'en-US' },
     ChannelManager: { getAdapter: mockGetAdapter },
     AiStreamManager: { abort: mockAbort, removeListener: mockRemoveListener },
     AgentJobsService: { discardRunSession: mockDiscardRunSession },
@@ -239,6 +240,46 @@ describe('runAgentTask', () => {
 
   afterEach(() => {
     vi.clearAllMocks()
+  })
+
+  it.each([
+    ['Cherry Assistant', 'Cherry Assistant'],
+    ['   ', 'Agent']
+  ])('reports a missing model for "%s" without opening a session', async (name, label) => {
+    const id = '00a7ea97-c441-4254-ba33-9a6cc8f35c54'
+    const ctx = makeCtx({ input: { agentId: id } })
+    vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot('s1'))
+    vi.mocked(jobScheduleService.getById).mockReturnValueOnce(makeSchedule('QA Run Test'))
+    vi.mocked(agentService.getAgent).mockReturnValueOnce({ ...makeAgent(), id, name, model: null })
+    vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValueOnce([
+      { id: 'ch1', type: 'telegram', agentId: id, isActive: true }
+    ] as never)
+    const sendMessage = vi.fn(async () => {})
+    mockGetAdapter.mockReturnValue({ connected: true, notifyChatIds: ['chat-1'], sendMessage } as never)
+    mockOpenRunSession.mockRejectedValueOnce(new Error('Unexpected session creation'))
+    const message = `${label} has no model configured. Configure a model in the agent's settings.`
+    await expect(runAgentTask(ctx)).rejects.toMatchObject({ message })
+    expect(ctx.patchMetadata).toHaveBeenCalledWith({
+      taskFailureReason: 'no-model',
+      sessionId: null,
+      contextSource: null,
+      contextReason: null
+    })
+    expect(mockOpenRunSession).not.toHaveBeenCalled()
+    expect(mockStartRun).not.toHaveBeenCalled()
+    expect(sendMessage).toHaveBeenCalledWith('chat-1', expect.stringContaining(message))
+    expect(sendMessage).not.toHaveBeenCalledWith('chat-1', expect.stringContaining(id))
+  })
+
+  it('lets an enabled local runtime choose its own model', async () => {
+    vi.mocked(agentService.getAgent).mockReturnValueOnce({
+      ...makeAgent(),
+      type: 'local',
+      model: null,
+      localRuntime: { enabled: true }
+    } as AgentEntity)
+    mockOpenRunSession.mockRejectedValueOnce(new Error('Workspace unavailable'))
+    await expect(runAgentTask(makeCtx())).rejects.toThrow('Workspace unavailable')
   })
 
   it('throws when the agent cannot be found', async () => {

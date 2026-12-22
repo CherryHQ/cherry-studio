@@ -133,10 +133,7 @@ function ScheduledTasksSection({
   const { setTaskEnabled } = useSetTaskEnabled()
   const { updateTask } = useUpdateTask()
   const [editingTask, setEditingTask] = useState<ScheduledTaskEntity | null>(null)
-  const agents = useMemo(
-    () => [{ id: agent.id, name: agent.name, type: agent.type }],
-    [agent.id, agent.name, agent.type]
-  )
+  const agents = useMemo(() => [agent], [agent])
 
   return (
     <ProfilePaneSection

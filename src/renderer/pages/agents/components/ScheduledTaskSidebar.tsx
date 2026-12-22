@@ -15,6 +15,7 @@ import {
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
+import type { AgentInfo } from '@renderer/components/ScheduledTask/TaskFormDialog'
 import {
   type useAllTasks,
   useDeleteTask,
@@ -35,6 +36,7 @@ export interface ScheduledTaskGroupProps {
   status: Exclude<ScheduledTaskListItem['status'], 'missed'>
   source: ReturnType<typeof useAllTasks>
   selectedTaskId?: string
+  owners?: ReadonlyMap<string, AgentInfo>
   agents: ReadonlyMap<string, string>
   onSelect: (taskId: string) => void
   onDeleted?: (taskId: string) => void | Promise<void>
@@ -45,6 +47,7 @@ export interface ScheduledTaskGroupProps {
 function TaskRow({
   task,
   selected,
+  agent,
   agentName,
   indicator,
   onSelect,
@@ -52,6 +55,7 @@ function TaskRow({
 }: {
   task: ScheduledTaskListItem
   selected: boolean
+  agent?: AgentInfo
   agentName?: string
   indicator?: ReactNode
   onSelect: () => void
@@ -170,7 +174,7 @@ function TaskRow({
           <SelectableTaskFormDialog
             open={editOpen}
             task={task}
-            agents={[{ id: task.agentId, name: agentName ?? task.agentId }]}
+            agents={[agent ?? { id: task.agentId, name: agentName ?? task.agentId }]}
             onOpenChange={setEditOpen}
             onUpdate={async (patch) => !!(await updateTask(task.agentId, task.id, patch))}
           />
@@ -201,6 +205,7 @@ export function ScheduledTaskGroup({
   status,
   source,
   selectedTaskId,
+  owners,
   agents,
   onSelect,
   onDeleted,
@@ -252,6 +257,7 @@ export function ScheduledTaskGroup({
                 key={task.id}
                 task={task}
                 selected={task.id === selectedTaskId}
+                agent={owners?.get(task.agentId)}
                 agentName={agents.get(task.agentId)}
                 indicator={renderIndicator?.(task)}
                 onSelect={() => onSelect(task.id)}

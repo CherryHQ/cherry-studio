@@ -5361,11 +5361,12 @@ export class AgentSessionRuntimeService extends BaseService {
     this.applyRuntimeStateEvent(entry, { type: 'dequeue-turn' })
     this.applyRuntimeStateEvent(entry, { type: 'begin-turn', turn, reserved: true })
     if (!liveAgent || !effectiveModel) {
+      const name = liveAgent?.name.trim() || t('agent.session.unnamed_agent')
       this.applyRuntimeStateEvent(entry, { type: 'clear-queue' })
       this.applyRuntimeStateEvent(entry, {
         type: 'reply-delivery-failed',
         turn,
-        error: serializeError(new Error(`Agent ${entry.agentId} has no model configured`))
+        error: serializeError(new Error(t('agent.session.no_model', { name })))
       })
       return
     }

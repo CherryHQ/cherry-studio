@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -29,10 +31,28 @@ describe('scheduled session visibility', () => {
     root = await mkdtemp(path.join(tmpdir(), 'task-execution-'))
     vi.spyOn(application, 'getPath').mockReturnValue(root)
     dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'provider', name: 'Provider', isEnabled: true, orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'provider::model',
+        providerId: 'provider',
+        modelId: 'model',
+        name: 'Model',
+        capabilities: ['function-call'],
+        supportsStreaming: true,
+        isEnabled: true,
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db
       .insert(agentTable)
       .values({
         id: 'agent',
         type: 'claude-code',
+        model: 'provider::model',
         name: 'Agent',
         instructions: '',
         orderKey: 'a0'

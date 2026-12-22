@@ -22,6 +22,8 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import type { DbType } from '@data/db/types'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -47,8 +49,30 @@ const OLD_INPUT = { agentId: AGENT_ID, prompt: 'Check the inbox', timeoutMinutes
 
 /** Rows as the previous release left them: an existing-session task and a new-session task with history. */
 function seedPreviousRelease(db: DbType) {
+  db.insert(userProviderTable)
+    .values({ providerId: 'provider', name: 'Provider', isEnabled: true, orderKey: 'a0' })
+    .run()
+  db.insert(userModelTable)
+    .values({
+      id: 'provider::model',
+      providerId: 'provider',
+      modelId: 'model',
+      name: 'Model',
+      capabilities: ['function-call'],
+      supportsStreaming: true,
+      isEnabled: true,
+      orderKey: 'a0'
+    })
+    .run()
   db.insert(agentTable)
-    .values({ id: AGENT_ID, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+    .values({
+      id: AGENT_ID,
+      type: 'claude-code',
+      model: 'provider::model',
+      name: 'Agent',
+      instructions: '',
+      orderKey: 'a0'
+    })
     .run()
   // Table columns may lag behind the latest schema before migrations run.
   db.run(sql`

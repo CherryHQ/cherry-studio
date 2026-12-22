@@ -53,6 +53,7 @@ import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIco
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
+import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
 import type { AgentType } from '@shared/data/api/schemas/agents'
@@ -101,7 +102,12 @@ const TASK_PROMPT_POLISH_SYSTEM_PROMPT = [
 ].join('\n')
 
 /** `type` lets the form state the empty-context fallback of runtimes that cannot fork. */
-export type AgentInfo = { id: string; name: string; type?: AgentType }
+export type AgentInfo = { id: string; name: string; type?: AgentType; model?: string | null; modelName?: string | null }
+
+export function isAgentMissingModel(agent?: Pick<AgentInfo, 'type' | 'model' | 'modelName'>): boolean {
+  if (!agent || agent.type === 'local' || agent.model === undefined) return false
+  return agent.model === null
+}
 export type ChannelInfo = {
   id: string
   agentId?: string | null
@@ -658,13 +664,26 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
           channelIds: channelIds.length > 0 ? channelIds : undefined
         })
       }
-      if (saved) onOpenChange(false)
+      if (saved) {
+        if (selectedAgent && isAgentMissingModel(selectedAgent)) {
+          toast.warning({
+            key: isEditing ? 'update-task' : 'create-task',
+            title: t('agent.tasks.agent.noModelSavedTitle'),
+            description: t('agent.tasks.agent.noModelWarning', { name: selectedAgent.name }),
+            timeout: 6000
+          })
+        }
+        onOpenChange(false)
+      }
     } finally {
       setSaving(false)
     }
   }, [
     agentId,
     channelIds,
+    isEditing,
+    selectedAgent,
+    t,
     name,
     onOpenChange,
     prompt,
@@ -794,6 +813,13 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
               <FieldError>
                 {submitted && !agentId ? t('settings.scheduledTasks.validation.agent') : undefined}
               </FieldError>
+              {selectedAgent && isAgentMissingModel(selectedAgent) && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  description={t('agent.tasks.agent.noModelWarning', { name: selectedAgent.name })}
+                />
+              )}
             </FieldGroup>
 
             <TaskScheduleControls

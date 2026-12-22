@@ -90,8 +90,16 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
   const [busy, setBusy] = useState(false)
 
   const agents = useMemo(
-    () => [{ id: task.agentId, name: agent?.name ?? task.agentId, type: agent?.type }],
-    [agent?.name, agent?.type, task]
+    () => [
+      {
+        id: task.agentId,
+        name: agent?.name ?? task.agentId,
+        type: agent?.type,
+        model: agent?.model,
+        modelName: agent?.modelName
+      }
+    ],
+    [agent, task]
   )
   const channelNames = (task.channelIds ?? []).map(
     (channelId) => channels.find((channel) => channel.id === channelId)?.name || channelId

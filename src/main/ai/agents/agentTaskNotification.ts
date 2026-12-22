@@ -3,7 +3,7 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { t } from '@main/i18n'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
-import type { AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
+import { AGENT_TASK_RUN_NO_MODEL_REASON, type AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 
 // No default branch: a new run status must decide here whether it notifies.
 function notifiedStatus(status: AgentTaskRunStatus): 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | null {
@@ -30,6 +30,11 @@ export async function publishScheduledTaskResult(runId: string): Promise<boolean
   if (!run || !status || run.finishedAt === null) return false
   const schedule = jobScheduleService.getById(run.taskId)
   if (!schedule) return false
+  const errorSummary = run.reason
+    ? run.reasonCode === AGENT_TASK_RUN_NO_MODEL_REASON
+      ? run.reason
+      : toExecutionFailure({ name: null, stack: null, message: run.reason }).message
+    : undefined
   return application.get('NotificationService').publishTaskResult({
     resultId: run.id,
     source: 'scheduled-task',
@@ -37,9 +42,7 @@ export async function publishScheduledTaskResult(runId: string): Promise<boolean
     name: schedule.name || t('notification.result.failed'),
     finishedAt: run.finishedAt,
     ...(run.startedAt !== null ? { durationMs: Math.max(0, run.finishedAt - run.startedAt) } : {}),
-    ...(run.reason
-      ? { errorSummary: toExecutionFailure({ name: null, stack: null, message: run.reason }).message }
-      : {}),
+    ...(errorSummary ? { errorSummary } : {}),
     target: { kind: 'scheduled-task', taskId: run.taskId, runId: run.id }
   })
 }

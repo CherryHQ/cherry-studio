@@ -51,15 +51,22 @@ function run(id: string, values: Partial<AgentTaskRunListItem>): AgentTaskRunLis
   }
 }
 
-function runList(items: AgentTaskRunListItem[], showTask: boolean, instance = i18n) {
+function runList(
+  items: AgentTaskRunListItem[],
+  showTask: boolean,
+  instance = i18n,
+  onConfigureAgent?: (id: string) => void,
+  hasMore = false
+) {
   return (
     <I18nextProvider i18n={instance}>
       <TaskRunList
+        onConfigureAgent={onConfigureAgent}
         runs={items}
         showTask={showTask}
         tasks={new Map()}
         agentLabels={new Map()}
-        hasMore={false}
+        hasMore={hasMore}
         loading={false}
         onRetry={vi.fn()}
         onLoadMore={vi.fn()}
@@ -69,6 +76,76 @@ function runList(items: AgentTaskRunListItem[], showTask: boolean, instance = i1
     </I18nextProvider>
   )
 }
+
+it('offers model settings only for the run missing a model', async () => {
+  const configure = vi.fn()
+  render(
+    runList(
+      [
+        run('timeout', { status: 'failed', reasonCode: 'timeout', result: null, error: 'Timeout' }),
+        run('missing', {
+          agentId: 'cherry',
+          status: 'failed',
+          reasonCode: 'no-model',
+          result: null,
+          error: 'Missing model'
+        })
+      ],
+      true,
+      i18n,
+      configure
+    )
+  )
+  expect(screen.queryByRole('button', { name: /Timeout/ })).not.toBeInTheDocument()
+  await userEvent.setup().click(screen.getByRole('button', { name: /Missing model.*Configure model/ }))
+  expect(configure).toHaveBeenCalledWith('cherry')
+})
+
+it('keeps clipped and short model failures in a single tab stop', async () => {
+  const user = userEvent.setup()
+  const configure = vi.fn()
+  const summary = 'Research has no model configured. Configure a model in the agent settings.'
+  using height = vi.spyOn(Element.prototype, 'clientHeight', 'get')
+  using scroll = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+  height.mockReturnValue(40)
+  scroll.mockImplementation(function (this: Element) {
+    return this.textContent === summary ? 100 : 20
+  })
+  render(
+    runList(
+      [
+        run('short', { status: 'failed', reasonCode: 'no-model', result: null, error: 'Missing model' }),
+        run('long', {
+          status: 'failed',
+          reasonCode: 'no-model',
+          result: null,
+          agentId: 'research',
+          error: summary,
+          startedAt: '2026-01-01T00:00:00Z'
+        })
+      ],
+      false,
+      i18n,
+      configure,
+      true
+    )
+  )
+  const first = screen.getByRole('button', { name: /Missing model.*Configure model/ })
+  const last = screen.getByRole('button', { name: /Research.*Configure model/ })
+  await user.tab()
+  expect(first).toHaveFocus()
+  await user.keyboard('{ArrowDown}')
+  expect(last).toHaveFocus()
+  expect((await screen.findByRole('tooltip')).textContent).toBe(summary)
+  await user.keyboard('{Home}')
+  expect(first).toHaveFocus()
+  await user.keyboard('{End}{Enter}')
+  expect(configure).toHaveBeenCalledWith('research')
+  await user.keyboard('{ArrowUp}')
+  expect(first).toHaveFocus()
+  await user.tab()
+  expect(screen.getByRole('button', { name: en['scheduledTasks.recent.more'] })).toHaveFocus()
+})
 
 it.each([
   { lng: 'zh-CN', catalog: zh, result: 'Skipped (another run is running)' },
