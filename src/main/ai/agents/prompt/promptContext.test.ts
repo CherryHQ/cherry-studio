@@ -105,6 +105,18 @@ describe('PromptBuilder', () => {
     vi.clearAllMocks()
   })
 
+  it('uses the SDK preset base when no workspace files exist', async () => {
+    setupFiles({})
+
+    const { base, context: result } = await builder.buildPromptParts(posix('/workspace'))
+
+    expect(base).toEqual({ kind: 'native' })
+    expect(result).toContain('## Memories')
+    expect(result).toContain('one or more <agent_identity_part')
+    expect(result).toContain('concatenate their bodies in part number order')
+    expect(result).toContain(posix('`/workspace/SOUL.md`'))
+  })
+
   it('keeps an explicit system.md separate as the custom base', async () => {
     setupFiles({
       [posix('/workspace/system.md')]: 'You are CustomBot, a specialized assistant.'

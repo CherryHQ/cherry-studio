@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-10-28-claude-code-identity-context-cap.md
+2026-10-28-claude-code-identity-context-cap.md: e894bd3c9ea031cc987b01f7bf23a4facb3d13a7
+2026-10-28-claude-code-identity-context-cap.zh.md: f55bfa7710871a76f5abc4303749025b480b2087
