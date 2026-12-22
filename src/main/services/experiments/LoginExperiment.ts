@@ -15,10 +15,10 @@ import { isDataCollectionConsented } from '@main/utils/privacyConsent'
 import { getClientId } from '@main/utils/systemInfo'
 import type { LoginDecision as Decision } from '@shared/ipc/schemas/app'
 
-import { getCommunityConfigs } from './communityConfig'
-import { desktopRegionService } from './DesktopRegionService'
-import { experimentOrigin } from './experimentApi'
-import { sessionSchema } from './experiments/ExperimentStorage'
+import { getCommunityConfigs } from '../communityConfig'
+import { desktopRegionService } from '../DesktopRegionService'
+import { experimentOrigin } from '../experimentApi'
+import { sessionSchema } from './ExperimentStorage'
 function loginBucket(id: string, domain: 'admission' | 'arm', client: string) {
   const digest = createHash('sha256').update([id, domain, client.toLowerCase()].join('\n')).digest()
   return Number((digest.readBigUInt64BE() * 10000n) >> 64n)

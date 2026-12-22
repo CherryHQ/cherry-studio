@@ -12,7 +12,7 @@ import { APP_NAME } from '@shared/utils/constants'
 
 import { getCommunityConfigs } from './communityConfig'
 import { createExperimentOptions } from './experimentApi'
-import { LoginExperiment } from './LoginExperiment'
+import { LoginExperiment } from './experiments/LoginExperiment'
 
 const logger = loggerService.withContext('AnalyticsService')
 

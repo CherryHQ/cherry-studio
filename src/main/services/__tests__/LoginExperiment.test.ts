@@ -9,7 +9,7 @@ import type { ExperimentTransport } from '@cherrystudio/analytics-client'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
 import { desktopRegionService } from '../DesktopRegionService'
-import { LoginExperiment, loginBucket } from '../LoginExperiment'
+import { LoginExperiment, loginBucket } from '../experiments/LoginExperiment'
 
 const ctx = vi.hoisted(() => ({
   client: '550e8400-e29b-41d4-a716-446655440000',
