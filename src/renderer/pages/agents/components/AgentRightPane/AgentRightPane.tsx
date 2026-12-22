@@ -2591,6 +2591,9 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
   }, [desktopControls.failed, t])
   const detailsAvailable =
     present && meta.conversationState === 'ready' && !!meta.sessionId && !panel.presentationMaximized
+  const [sections] = usePreference('agent.details.sections')
+  const showProject =
+    meta.workspaceType === 'user' && !sections.some(({ id, visible }) => id === 'workspace' && !visible)
   const taskConversations = useTaskConversations(detailsAvailable)
   const scheduledTasks =
     (meta.sessionId ? taskConversations.get(meta.sessionId) : undefined) ?? EMPTY_TASK_CONVERSATIONS
@@ -2607,6 +2610,7 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
         <AgentSessionDetailsProvider
           sessionId={meta.sessionId}
           available={detailsAvailable}
+          showProjectGuide={showProject && Boolean(meta.workspaceName)}
           indicator={automationsIndicator}>
           <AgentRunTaskStopsProvider>
             <ProfileDetailsExclusivity />
