@@ -175,6 +175,20 @@ describe('KnowledgeItemList', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(label)
   })
 
+  it('bounds the sorting tooltip by the available width', async () => {
+    const user = userEvent.setup()
+    render(<KnowledgeItemList items={[createNoteItem({ id: 'note-1' })]} isLoading={false} {...noopProps} />)
+
+    await user.hover(screen.getByRole('button', { name: 'Updated' }))
+
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip).toHaveTextContent(enUs['knowledge.data_source.table.sort_hint'])
+    // jsdom cannot measure layout. Check the width constraint on the portaled tooltip itself.
+    expect(tooltip.closest('[data-slot="tooltip-content"]')).toHaveClass(
+      'max-w-[min(20rem,var(--radix-tooltip-content-available-width))]'
+    )
+  })
+
   it('lets pointer input pass through the sort tooltip and keeps keyboard sorting help', async () => {
     const user = userEvent.setup()
     const sortHint = enUs['knowledge.data_source.table.sort_hint']
