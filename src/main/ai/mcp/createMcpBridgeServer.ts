@@ -18,6 +18,8 @@ const logger = loggerService.withContext('McpBridge')
 export interface McpBridgeOptions {
   interactionContext?: McpInteractionContext
   audience?: 'model'
+  /** Null captures an empty initialize instruction snapshot. */
+  instructions?: string | null
   /**
    * Declare `tools.listChanged` and relay cache updates as `tools/list_changed`.
    *
@@ -84,7 +86,7 @@ function toSdkResourceContents(content: McpResource): ReadResourceResult['conten
 export function createMcpBridgeServer(
   mcpId: string,
   serverSnapshot?: McpServerEntity,
-  { listChanged = true, interactionContext, audience }: McpBridgeOptions = {}
+  { listChanged = true, interactionContext, audience, instructions }: McpBridgeOptions = {}
 ): Server {
   const serverConfig = serverSnapshot ?? mcpServerService.findByIdOrName(mcpId)
   if (!serverConfig) {
@@ -104,7 +106,10 @@ export function createMcpBridgeServer(
         resources: listChanged ? { listChanged: true, subscribe: true } : {},
         prompts: listChanged ? { listChanged: true } : {}
       },
-      instructions: application.get('McpRuntimeService').getConnectedServerInstructions(serverConfig.id)?.text
+      instructions:
+        instructions === undefined
+          ? application.get('McpRuntimeService').getConnectedServerInstructions(serverConfig.id)?.text
+          : (instructions ?? undefined)
     }
   )
 
