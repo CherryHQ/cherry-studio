@@ -2638,13 +2638,15 @@ describe('CherryCloudService', () => {
         pendingSync,
         service.refreshAccount({ scopeId, reason: 'notification', signal: leaving.signal }),
         service.refreshAccount({ scopeId, reason: 'initial' }),
+        service.refreshAccount({ scopeId: 'previous-account', reason: 'notification' }),
         service.refreshAccount({ scopeId, reason: 'focus_refresh' })
       ])
       leaving.abort()
       await vi.advanceTimersByTimeAsync(20_000)
-      const [, left, initial, focus] = await settled
+      const [, left, initial, stale, focus] = await settled
 
       expect(left).toMatchObject({ status: 'fulfilled', value: { outcome: 'aborted' } })
+      expect(stale).toMatchObject({ status: 'fulfilled', value: { outcome: 'superseded' } })
       expect(initial).toMatchObject({ status: 'fulfilled', value: { outcome: 'refreshed' } })
       expect(focus).toEqual(initial)
       expect(requestCalls(plansPath)).toHaveLength(1)

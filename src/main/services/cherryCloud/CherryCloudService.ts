@@ -872,6 +872,8 @@ export class CherryCloudService extends BaseService {
       status: this.currentStatus()
     })
     if (signal?.aborted) return interrupted()
+    // A late request from a previous account must not take the queued slot from the current one.
+    if (!this.isCurrentScope(scopeId)) return interrupted()
     // A refresh that has not started yet reads after every caller asked, so later callers share it.
     const queued = this.queuedAccountRefresh
     const run = queued?.scopeId === scopeId ? queued.promise : this.queueAccountRefresh(scopeId, reason)

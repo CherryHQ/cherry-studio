@@ -16,8 +16,8 @@ English | [中文](2026-12-21-cherry-cloud-account-queue-budget.zh.md)
 
 - The 30-second budget of a model sync or full refresh starts when the read reaches the head of the queue. Service stop, account changes and a caller's signal still end the wait at once. The optional gateway catalog settles before the deadline measured from the same moment.
 - A model sync returns the model result of a full refresh that finished after the sync was requested and belongs to the same session generation. It does not read the same account and catalog again.
-- Full-refresh callers for the same scope that arrive before a queued refresh starts share that run and its result. Its reads happen after every one of those requests, so the shared result is fresh enough for each caller. A caller that arrives after a run has started queues a new run. A caller's signal only ends its own wait; the shared run stays bounded by its own budget and by service cancellation.
-- `useCherryCloudPlans` treats an `aborted` or `failed` initial refresh as an error. It retries once by itself, and the subscription page shows its existing failure state with a Retry button instead of an endless loading state.
+- Full-refresh callers for the same scope that arrive before a queued refresh starts share that run and its result. Its reads happen after every one of those requests, so the shared result is fresh enough for each caller. A caller that arrives after a run has started queues a new run. A request for a previous account returns `superseded` at once, so it cannot take the queued slot from the current account. A caller's signal only ends its own wait; the shared run stays bounded by its own budget and by service cancellation.
+- `useCherryCloudPlans` treats an `aborted` or `failed` initial refresh as an error. It retries once by itself, and the subscription page shows its existing failure state with a Retry button instead of an endless loading state. Once a later refresh publishes plans, the failed initial load no longer counts as the page's error.
 
 ## Alternatives considered
 
@@ -37,5 +37,5 @@ English | [中文](2026-12-21-cherry-cloud-account-queue-budget.zh.md)
 
 - Regression — `CherryCloudService.test.ts` "behind a slow Cloud": with each Cloud reply delayed 20 seconds, a model sync queued behind a failing refresh still returns models, and a full refresh queued behind a failing sync still refreshes plans. Before the change these cases timed out or returned `aborted`.
 - Regression — `CherryCloudService.test.ts` "answers a model sync from the refresh that ran ahead of it in the queue": the sync reuses the refresh result, and the catalog is read once.
-- Regression — `CherryCloudService.test.ts` "reads once for full refreshes that queue up before one starts": three queued callers cause one plans read, and an aborted caller returns `aborted` without stopping the others.
-- Regression — `SubscriptionSettings.test.tsx` "when Main abandons the first refresh": an `aborted` initial refresh shows the failure state with Retry, and a single automatic retry loads the plans.
+- Regression — `CherryCloudService.test.ts` "reads once for full refreshes that queue up before one starts": three queued callers cause one plans read, an aborted caller returns `aborted` without stopping the others, and a request for a previous account returns `superseded` without starting a second read.
+- Regression — `SubscriptionSettings.test.tsx` "when Main abandons the first refresh": an `aborted` initial refresh shows the failure state with Retry, a single automatic retry loads the plans, and a manual Retry that loads plans clears the failure state.
