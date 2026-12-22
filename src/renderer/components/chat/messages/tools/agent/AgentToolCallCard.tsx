@@ -10,7 +10,7 @@ import {
   CHERRY_CUSTOM_TOOL_TYPE,
   isFileMutationToolName
 } from '@shared/ai/tools/cherryToolIdentity'
-import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import { type DeferredToolOutput, isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { BackgroundLabel, BackgroundShellContext } from '../../blocks/BackgroundShellContext'
@@ -118,6 +118,7 @@ type AgentToolCallCardProps = {
   toolName?: string
   input?: ToolInput | Record<string, unknown>
   output?: ToolOutput
+  outputReference?: DeferredToolOutput
   canonicalTool?: CanonicalToolCall
   isStreaming?: boolean
   status?: ToolStatus
@@ -135,6 +136,7 @@ export function AgentToolCallCard({
   toolName,
   input,
   output: rawOutput,
+  outputReference,
   canonicalTool,
   isStreaming = false,
   status,
@@ -153,7 +155,7 @@ export function AgentToolCallCard({
         : [],
     [canonicalTool, toolName, input, phase, isStreaming]
   )
-  const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
+  const deferredOutput = useToolOutputReference(outputReference ?? rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
   const actions = useOptionalMessageListActions()
   const { t } = useTranslation()

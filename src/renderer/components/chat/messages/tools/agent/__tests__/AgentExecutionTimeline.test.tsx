@@ -351,3 +351,59 @@ it('does not hijack third-party MCP to_markdown tools into Cherry ToMarkdownTool
   await user.click(screen.getByRole('button', { name: /to_markdown/ }))
   expect(await screen.findByText('Converted markdown text')).toBeVisible()
 })
+
+// Deferred previews must not hide saved text beyond their transport limit.
+it.each([
+  ['web_fetch', 2500],
+  ['WebFetch', 20000]
+] as const)('loads saved %s text beyond its preview when expanded', async (toolName, repetitions) => {
+  const user = userEvent.setup()
+  const topicId = `web-fetch-${toolName}`
+  const ref = { topicId, messageId: 'message-1', toolCallId: 'fetch-1' }
+  const url = 'https://example.com/saved'
+  const content = 'Saved page text. '.repeat(repetitions) + 'FINAL SAVED SECTION'
+  const saved = JSON.stringify([{ url, title: 'Saved page', content }])
+  const rangeSize = 256 * 1024
+  const request = vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (_route, input) => {
+    const options = input as { purpose: string; cursor?: number }
+    const cursor = options.cursor ?? 0
+    return {
+      ok: true,
+      data:
+        options.purpose === 'preview'
+          ? {
+              status: 'ready',
+              purpose: 'preview',
+              truncated: true,
+              output: [{ url, title: 'Saved page', content: content.slice(0, 8192) }]
+            }
+          : {
+              status: 'ready',
+              purpose: 'text-range',
+              text: saved.slice(cursor, cursor + rangeSize),
+              ...(cursor + rangeSize < saved.length ? { nextCursor: cursor + rangeSize } : {})
+            }
+    }
+  })
+  const part: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: ref.toolCallId,
+    toolName,
+    state: 'output-available',
+    input: { urls: [url] },
+    output: { $deferredToolResult: ref }
+  }
+  try {
+    render(<AgentExecutionTimeline view={projectToolCall(part)!} />)
+    expect(await screen.findByText('Saved page')).toBeVisible()
+    expect(request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.objectContaining({ purpose: 'text-range' }))
+    await user.click(screen.getByRole('button'))
+    if (saved.length > rangeSize) {
+      await user.click(await screen.findByRole('button', { name: i18next.t('common.next') }))
+    }
+    expect(await screen.findByText(/FINAL SAVED SECTION/)).toBeVisible()
+    expect(request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'text-range', cursor: 0 })
+  } finally {
+    request.mockRestore()
+  }
+})
