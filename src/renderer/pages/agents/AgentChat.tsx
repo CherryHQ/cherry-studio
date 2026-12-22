@@ -206,6 +206,7 @@ interface AgentChatLayoutProps {
   paneManualToggle?: PaneManualToggleSignal
   paneOpen?: boolean
   panePosition?: ChatPanePosition
+  hasOlder: boolean
   partsByMessageId: MessagePartRows
   resourcePane?: ResourcePaneConfig | null
   resourcePaneRevealRequest?: ResourceListRevealRequest
@@ -778,6 +779,7 @@ const AgentChat = ({
     pane,
     paneOpen,
     panePosition,
+    hasOlder: runtime.hasOlder ?? false,
     partsByMessageId: sessionSnapshot ? runtime.partsByMessageId : EMPTY_PARTS,
     resourcePane,
     resourcePaneRevealRequest,
@@ -1179,6 +1181,7 @@ function AgentChatLayout({
   pane,
   paneOpen,
   panePosition,
+  hasOlder,
   partsByMessageId,
   resourcePane,
   resourcePaneRevealRequest,
@@ -1206,6 +1209,7 @@ function AgentChatLayout({
       workspaceName={sessionSnapshot?.environment?.name ?? sessionSnapshot?.workspace?.name}
       workspaceType={sessionSnapshot?.workspace?.type}
       messages={messages}
+      hasOlder={hasOlder}
       partsByMessageId={partsByMessageId}
       resourcePane={resourcePane}
       defaultOpen={rightPanelDefaultOpen}

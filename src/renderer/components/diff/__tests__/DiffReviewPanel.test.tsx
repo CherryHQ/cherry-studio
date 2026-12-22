@@ -409,6 +409,59 @@ describe('DiffReviewPanel', () => {
     expect(items[2]).toHaveTextContent('Turn 1')
   })
 
+  it('delays the skeleton and keeps the current preview on refresh without reprobing unrelated sources', async () => {
+    vi.useFakeTimers()
+    try {
+      const listScopes = vi.fn().mockResolvedValue([])
+      const registry = registerWorkspaceSource(listScopes)
+      const original = makeTurnBuiltInSource()
+      const files = await original.listFiles({ scope: baseSessionScope }, 'session:all')
+      const source = { ...original, listFiles: async () => files }
+      const first = Promise.withResolvers<void>()
+      const refresh = Promise.withResolvers<void>()
+      const load = source.loadFileDiff
+      const loadFileDiff = vi
+        .fn<typeof load>()
+        .mockImplementationOnce(async (...args) => {
+          await first.promise
+          return load(...args)
+        })
+        .mockImplementation(async (...args) => {
+          await refresh.promise
+          return load(...args)
+        })
+      const panel = () => (
+        <DiffReviewPanel
+          active
+          scope={baseSessionScope}
+          builtInSource={{ ...source, loadFileDiff }}
+          registry={registry}
+        />
+      )
+      const { rerender } = render(panel())
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      await act(() => vi.advanceTimersByTimeAsync(140))
+      expect(screen.queryByTestId('diff-skeleton')).toBeNull()
+      await act(() => vi.advanceTimersByTimeAsync(20))
+      expect(screen.getByTestId('diff-skeleton')).toBeVisible()
+      expect(screen.getByText('src/a.ts')).toBeVisible()
+      await act(async () => first.resolve())
+      expect(screen.getByTestId('styled-diff-view')).toBeVisible()
+      rerender(panel())
+      await act(() => vi.advanceTimersByTimeAsync(300))
+      expect(listScopes).toHaveBeenCalledTimes(1)
+      expect(loadFileDiff).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'agent.diff.refresh' }))
+      await act(() => vi.advanceTimersByTimeAsync(300))
+      expect(loadFileDiff).toHaveBeenCalledTimes(2)
+      expect(screen.queryByTestId('diff-skeleton')).toBeNull()
+      expect(screen.getByTestId('styled-diff-view')).toBeVisible()
+      await act(async () => refresh.resolve())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps fast asynchronous source priority and retains its selection during a same-session refresh only', async () => {
     vi.useFakeTimers()
     try {

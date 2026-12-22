@@ -3,7 +3,7 @@ import type { DiffFileChangeKind, DiffFileHunk } from '@cherrystudio/plugin-sdk/
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
-const MAX_LCS_CELLS = 2_000_000
+const MAX_LINE_COMPARISONS = 2_000_000
 
 function splitNormalizedLines(text: string): string[] {
   if (!text) return []
@@ -15,20 +15,28 @@ function computeLcsLength(oldSlice: readonly string[], newSlice: readonly string
   const m = oldSlice.length
   const n = newSlice.length
   if (m === 0 || n === 0) return 0
-  if (m * n > MAX_LCS_CELLS) {
-    return null
-  }
-  const prev = new Uint32Array(n + 1)
-  const curr = new Uint32Array(n + 1)
-  for (let i = 1; i <= m; i++) {
-    const a = oldSlice[i - 1]
-    for (let j = 1; j <= n; j++) {
-      curr[j] = a === newSlice[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], curr[j - 1])
+  // Myers frontier. Bound both the edit distance and comparisons on repetitive inputs.
+  const limit = Math.min(m + n, 2048)
+  if (Math.abs(m - n) > limit) return null
+  const offset = limit + 1
+  const frontier = new Int32Array(2 * limit + 3)
+  let remaining = MAX_LINE_COMPARISONS
+  for (let d = 0; d <= limit; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      const i = offset + k
+      let x = k === -d || (k !== d && frontier[i - 1] < frontier[i + 1]) ? frontier[i + 1] : frontier[i - 1] + 1
+      let y = x - k
+      while (x < m && y < n) {
+        if (--remaining < 0) return null
+        if (oldSlice[x] !== newSlice[y]) break
+        x++
+        y++
+      }
+      frontier[i] = x
+      if (x >= m && y >= n) return (m + n - d) / 2
     }
-    prev.set(curr)
-    curr.fill(0)
   }
-  return prev[n]
+  return null
 }
 
 function computeHunkLineStats(oldString: string, newString: string) {
@@ -68,6 +76,7 @@ interface ExtractedEditPayload {
   filePath: string
   changeKind: DiffFileChangeKind
   hunks: DiffFileHunk[]
+  fullContent?: string
   partial?: boolean
 }
 
@@ -184,7 +193,7 @@ function extractEditPayloads(
       const filePath = canonical.filePath?.trim()
       if (!filePath) return []
       if (!canonical.created || canonical.content === undefined)
-        return [{ filePath, changeKind: 'modified', hunks: [] }]
+        return [{ filePath, changeKind: 'modified', hunks: [], partial: true, fullContent: canonical.content }]
       return [
         {
           filePath,
@@ -233,7 +242,16 @@ function extractEditPayloads(
         : ''
   if (!filePath) return []
 
-  if (lowerName === 'write') return [{ filePath, changeKind: 'modified', hunks: [] }]
+  if (lowerName === 'write')
+    return [
+      {
+        filePath,
+        changeKind: 'modified',
+        hunks: [],
+        partial: true,
+        fullContent: typeof input.content === 'string' ? input.content : undefined
+      }
+    ]
   if (lowerName === 'edit') {
     if (Array.isArray(input.edits)) {
       return collectLegacyEditsArray(input.edits, filePath)

@@ -135,11 +135,7 @@ import { createFilePathHandle, toSafeFileUrl, type TreeDirRoot } from '@shared/u
 import { formatAgentWebviewAnnotationPrompt } from '@shared/utils/webviewAnnotations'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
-import {
-  buildAgentSessionTurnDiffModel,
-  createBuiltInSessionDiffSource,
-  isAgentDiffToolPart
-} from '../../diff/agentTurnDiffModel'
+import { SessionChangeIndex, createBuiltInSessionDiffSource, isAgentDiffToolPart } from '../../diff/agentTurnDiffModel'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBrowserView } from './AgentBrowserView'
 import { useOverviewNavigation } from './AgentOverviewQuickNav'
@@ -302,6 +298,7 @@ function resolvePluginWorkspaceScope(
 interface AgentRightPaneRuntime {
   previewParts: MessagePartRows
   messages: CherryUIMessage[]
+  hasOlder?: boolean
   partsByMessageId: MessagePartRows
   browserUrl: string | null
   browserProfile:
@@ -478,6 +475,7 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   streamingLayers?: MessageStreamingLayers
   isMessageHistoryLoading?: boolean
   messages: CherryUIMessage[]
+  hasOlder?: boolean
   partsByMessageId: MessagePartRows
 }
 
@@ -892,6 +890,7 @@ function AgentRightPaneStateProvider({
   workspaceName,
   workspaceType,
   messages,
+  hasOlder,
   partsByMessageId,
   sessionId,
   sessionName,
@@ -1098,6 +1097,7 @@ function AgentRightPaneStateProvider({
   const runtime = useMemo<AgentRightPaneRuntime>(
     () => ({
       messages,
+      hasOlder,
       partsByMessageId,
       previewParts,
       browserUrl,
@@ -1105,7 +1105,16 @@ function AgentRightPaneStateProvider({
       openBrowserUrl,
       acceptDetectedBrowserUrl
     }),
-    [acceptDetectedBrowserUrl, browserUrl, browserProfile, openBrowserUrl, messages, partsByMessageId, previewParts]
+    [
+      acceptDetectedBrowserUrl,
+      browserUrl,
+      browserProfile,
+      openBrowserUrl,
+      messages,
+      hasOlder,
+      partsByMessageId,
+      previewParts
+    ]
   )
   const fileSessionsRef = useRef<Map<string, FileEditSession>>(new Map())
   const [fileSessionVersion, setFileSessionVersion] = useState(0)
@@ -2030,9 +2039,10 @@ function AgentChangesRightPanel({
 
   const diffToolParts = useAgentToolParts(active ? sessionId : undefined, runtime.partsByMessageId, isAgentDiffToolPart)
 
+  const index = useMemo(() => new SessionChangeIndex(workspacePath, sessionId), [sessionId, workspacePath])
   const turnDiffModel = useMemo(
-    () => buildAgentSessionTurnDiffModel(runtime.messages, diffToolParts, workspacePath),
-    [diffToolParts, runtime.messages, workspacePath]
+    () => index.reconcile(runtime.messages, diffToolParts, runtime.hasOlder),
+    [index, diffToolParts, runtime.messages, runtime.hasOlder]
   )
 
   const labels = useMemo(

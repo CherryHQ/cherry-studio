@@ -41,10 +41,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   ScrollArea,
+  Skeleton,
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
-import { EmptyState, LoadingState } from '@renderer/components/chat/primitives'
+import { EmptyState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
   translatePluginNamespaceKey,
@@ -79,6 +80,33 @@ const TURN_SCOPE_PREFIX = 'turn:'
 const TOOL_CALL_SCOPE_PREFIX = 'tool-call:'
 const DIFF_SPLIT_TREE_MIN_WIDTH_PX = 540
 const DIFF_COMPACT_HEADER_WIDTH_PX = 460
+
+function DiffSkeleton({ split, path }: { split: boolean; path?: string | null }) {
+  const { t } = useTranslation()
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), 150)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <div role="status" className="flex w-full divide-x divide-border-subtle">
+      <span className="sr-only">
+        <span>{t('agent.diff.loading')}</span> {path}
+      </span>
+      {visible &&
+        (split ? ['left', 'right'] : ['unified']).map((side) => (
+          <div key={side} aria-hidden="true" className="min-w-0 flex-1 py-2" data-testid="diff-skeleton">
+            {['42%', '62%', '28%', '56%', '38%', '21%', '47%', '32%'].map((width) => (
+              <div key={width} className="flex h-6 items-center gap-5 px-3">
+                <Skeleton className="h-2.5 w-6 rounded-sm motion-reduce:animate-none" />
+                <Skeleton className="h-2.5 rounded-sm motion-reduce:animate-none" style={{ width }} />
+              </div>
+            ))}
+          </div>
+        ))}
+    </div>
+  )
+}
 
 function EmptyErrorFallback() {
   return null
@@ -190,11 +218,32 @@ function SessionDiffReviewPanel({
     })
   }, [pluginSources, builtInSource])
 
+  const recordedPreviews = useRef(new WeakMap<DiffFileSummary, DiffFileContent>())
   const [refreshSeq, setRefreshSeq] = useState(0)
+  const scopeLoads = useMemo(() => {
+    // Requests live across updates to other sources, including while a slow plugin is pending.
+    void pluginI18nVersion
+    void createSourceContext
+    return new Map<
+      string,
+      { source: AgentDiffSourceContribution; controller: AbortController; result: Promise<LoadedScopeEntry[]> }
+    >()
+  }, [createSourceContext, pluginI18nVersion])
+  useEffect(
+    () => () => {
+      for (const load of scopeLoads.values()) load.controller.abort()
+      scopeLoads.clear()
+    },
+    [active, scopeLoads]
+  )
   const [loadedScopes, setLoadedScopes] = useState<LoadedScopeEntry[]>([])
   const [scopesLoaded, setScopesLoaded] = useState(false)
   const [selectedScope, setSelectedScope] = useState<LoadedScopeEntry | null>(null)
-  const [loadedFiles, setLoadedFiles] = useState<{ scopeKey: string; files: readonly DiffFileSummary[] } | null>(null)
+  const [loadedFiles, setLoadedFiles] = useState<{
+    scopeKey: string
+    owner: LoadedScopeEntry
+    files: readonly DiffFileSummary[]
+  } | null>(null)
   const files = loadedFiles && loadedFiles.scopeKey === selectedScope?.key ? loadedFiles.files : EMPTY_FILES
   const [filesLoading, setFilesLoading] = useState(false)
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
@@ -205,7 +254,9 @@ function SessionDiffReviewPanel({
   const [diffStyle, setDiffStyle] = useState<'unified' | 'split'>('unified')
   const [overflow, setOverflow] = useState<'scroll' | 'wrap'>('scroll')
   const [expandUnchanged, setExpandUnchanged] = useState(false)
-  const [diffContent, setDiffContent] = useState<DiffFileContent | null>(null)
+  const [preview, setPreview] = useState<{ key: string; content: DiffFileContent } | null>(null)
+  const previewRef = useRef(preview)
+  previewRef.current = preview
   const [resolvedFullContents, setResolvedFullContents] = useState<DiffFileFullContents | null | undefined>()
   const [diffLoading, setDiffLoading] = useState(false)
   const [diffError, setDiffError] = useState<string | null>(null)
@@ -249,17 +300,26 @@ function SessionDiffReviewPanel({
   selectedFilePathRef.current = selectedFilePath
 
   const handleRefresh = useCallback(() => {
+    for (const load of scopeLoads.values()) load.controller.abort()
+    scopeLoads.clear()
+    recordedPreviews.current = new WeakMap()
     setRefreshSeq((prev) => prev + 1)
-  }, [])
+  }, [scopeLoads])
 
-  // Subscribe only while this panel is actively presented.
+  const builtInSubscription = builtInSource.subscribe ? builtInSource : undefined
+  // A new session projection must not tear down unrelated plugin subscriptions.
   useEffect(() => {
     if (!active) return
     const unsubscribers: Array<() => void> = []
-    for (const entry of orderedSources) {
+    const entries: DiffSourceEntry[] = [...pluginSources]
+    if (builtInSubscription) entries.push({ contribution: builtInSubscription })
+    for (const entry of entries) {
       if (!entry.contribution.subscribe) continue
       try {
         const unsub = entry.contribution.subscribe(scope, () => {
+          const key = makeScopeKey(entry.pluginId ?? '', entry.contribution.id)
+          scopeLoads.get(key)?.controller.abort()
+          scopeLoads.delete(key)
           setRefreshSeq((prev) => prev + 1)
         })
         if (typeof unsub === 'function') unsubscribers.push(unsub)
@@ -280,12 +340,12 @@ function SessionDiffReviewPanel({
         }
       }
     }
-  }, [active, orderedSources, scope])
+  }, [active, pluginSources, builtInSubscription, scope, scopeLoads])
 
   // Load scopes across built-in and plugin diff sources.
   useEffect(() => {
     if (!active) return
-    void pluginI18nVersion
+    void refreshSeq
     const seq = ++scopesSeqRef.current
     const controller = new AbortController()
 
@@ -304,6 +364,12 @@ function SessionDiffReviewPanel({
       key: makeScopeKey(pluginId ?? '', contribution.id)
     }))
     const pending = new Set(sources.map((source) => source.key))
+    for (const [key, load] of scopeLoads) {
+      if (!pending.has(key)) {
+        load.controller.abort()
+        scopeLoads.delete(key)
+      }
+    }
     const builtInSourceKey = makeScopeKey('', builtInSource.id)
     let removedSource = false
     for (const key of cache.keys()) {
@@ -373,7 +439,12 @@ function SessionDiffReviewPanel({
         if (current?.descriptor.kind === 'tool-call' && current.source.id === builtInSource.id) {
           return current.source === builtInSource ? current : { ...current, source: builtInSource }
         }
-        return flatScopes.find((item) => item.key === current?.key) ?? flatScopes[0] ?? null
+        return (
+          flatScopes.find((item) => item.key === current?.key) ??
+          flatScopes.find((item) => item.descriptor.group !== 'history') ??
+          flatScopes[0] ??
+          null
+        )
       })
     }
 
@@ -394,22 +465,32 @@ function SessionDiffReviewPanel({
     }, SCOPE_SOURCE_TIMEOUT_MS)
 
     async function loadSource({ key, pluginId, contribution }: (typeof sources)[number]) {
-      let scopes: LoadedScopeEntry[] = []
-      try {
-        const descriptors = await contribution.listScopes(createSourceContext(pluginId, controller.signal))
-        if (stale()) return
-        scopes = descriptors.map((descriptor) => ({
-          key: makeScopeKey(contribution.id, descriptor.id),
-          pluginId,
-          source: contribution,
-          descriptor
-        }))
-      } catch (error) {
-        if (stale()) return
-        logger.warn(`Diff source "${contribution.id}" listScopes failed`, {
-          error: error instanceof Error ? error.message : String(error)
-        })
+      let load = scopeLoads.get(key)
+      if (load?.source !== contribution) {
+        load?.controller.abort()
+        const request = new AbortController()
+        const result = (async () => {
+          try {
+            const descriptors = await contribution.listScopes(createSourceContext(pluginId, request.signal))
+            return descriptors.map((descriptor) => ({
+              key: makeScopeKey(contribution.id, descriptor.id),
+              pluginId,
+              source: contribution,
+              descriptor
+            }))
+          } catch (error) {
+            if (!request.signal.aborted)
+              logger.warn(`Diff source "${contribution.id}" listScopes failed`, {
+                error: error instanceof Error ? error.message : String(error)
+              })
+            return []
+          }
+        })()
+        load = { source: contribution, controller: request, result }
+        scopeLoads.set(key, load)
       }
+      const scopes = await load.result
+      if (stale() || load.controller.signal.aborted) return
       cache.set(key, scopes)
       pending.delete(key)
       publish()
@@ -423,7 +504,7 @@ function SessionDiffReviewPanel({
       clearTimeout(timeoutTimer)
       controller.abort()
     }
-  }, [active, orderedSources, createSourceContext, pluginI18nVersion, refreshSeq, targetRequest, builtInSource])
+  }, [active, orderedSources, createSourceContext, scopeLoads, refreshSeq, targetRequest, builtInSource])
 
   // Keep an open tree interactive, but suspend its preview from the first render of a new request.
   const target = targetRequest?.target
@@ -439,7 +520,7 @@ function SessionDiffReviewPanel({
       if (!selectedScope) {
         setLoadedFiles(null)
         setSelectedFilePath(null)
-        setDiffContent(null)
+        setPreview(null)
       }
       return
     }
@@ -453,7 +534,7 @@ function SessionDiffReviewPanel({
       try {
         const nextFiles = await selectedScope.source.listFiles(ctx, selectedScope.descriptor.id)
         if (controller.signal.aborted || seq !== filesSeqRef.current) return
-        setLoadedFiles({ scopeKey: selectedScope.key, files: nextFiles })
+        setLoadedFiles({ scopeKey: selectedScope.key, owner: selectedScope, files: nextFiles })
         setFilesLoading(false)
 
         const pendingTargetPath = pendingFilePathRef.current
@@ -475,7 +556,7 @@ function SessionDiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, awaitingTarget, selectedScope, createSourceContext, refreshSeq])
+  }, [active, awaitingTarget, selectedScope, createSourceContext])
 
   const selectedFile = useMemo(
     () => (awaitingTarget ? null : (files.find((file) => file.path === selectedFilePath) ?? null)),
@@ -483,12 +564,15 @@ function SessionDiffReviewPanel({
   )
 
   const currentFileRequestKey = selectedScope && selectedFile ? `${selectedScope.key}\0${selectedFile.path}` : null
+  const diffContent = preview?.key === currentFileRequestKey ? preview.content : null
   const forceFull = currentFileRequestKey !== null && fullDiffForKey === currentFileRequestKey
 
+  // Use the scope that supplied the file, never a new source with an old file descriptor.
+  const fileOwner = loadedFiles?.owner
   // Load diff content for the active file.
   useEffect(() => {
-    if (!active || !selectedScope || !selectedFile) {
-      setDiffContent(null)
+    if (!active || !fileOwner || !selectedFile) {
+      setPreview(null)
       setResolvedFullContents(undefined)
       setExpandUnchanged(false)
       setDiffError(null)
@@ -496,9 +580,20 @@ function SessionDiffReviewPanel({
       return
     }
 
+    const recorded = !fileOwner.pluginId && !forceFull
+    const cached = recorded && recordedPreviews.current.get(selectedFile)
+    if (cached && previewRef.current?.key === currentFileRequestKey && previewRef.current.content === cached) return
+    if (cached) {
+      setPreview({ key: currentFileRequestKey!, content: cached })
+      setDiffLoading(false)
+      setDiffError(null)
+      setResolvedFullContents(undefined)
+      setExpandUnchanged(false)
+      return
+    }
     const seq = ++diffSeqRef.current
     const controller = new AbortController()
-    const ctx = createSourceContext(selectedScope.pluginId, controller.signal)
+    const ctx = createSourceContext(fileOwner.pluginId, controller.signal)
 
     setDiffLoading(true)
     setResolvedFullContents(undefined)
@@ -506,17 +601,20 @@ function SessionDiffReviewPanel({
     setDiffError(null)
     void (async () => {
       try {
-        const content = await selectedScope.source.loadFileDiff(ctx, selectedScope.descriptor.id, selectedFile, {
+        const content = await fileOwner.source.loadFileDiff(ctx, fileOwner.descriptor.id, selectedFile, {
           full: forceFull
         })
         if (controller.signal.aborted || seq !== diffSeqRef.current) return
-        setDiffContent(content)
+        if (recorded && content.format === 'hunks' && content.hunks.length) {
+          recordedPreviews.current = new WeakMap([[selectedFile, content]])
+        }
+        setPreview({ key: currentFileRequestKey!, content })
         setDiffLoading(false)
       } catch (error) {
         if (controller.signal.aborted || seq !== diffSeqRef.current) return
         const message = error instanceof Error ? error.message : String(error)
-        logger.warn(`Diff source "${selectedScope.source.id}" loadFileDiff failed`, { error: message })
-        setDiffContent(null)
+        logger.warn(`Diff source "${fileOwner.source.id}" loadFileDiff failed`, { error: message })
+        setPreview(null)
         setResolvedFullContents(undefined)
         setExpandUnchanged(false)
         setDiffError(message)
@@ -527,7 +625,7 @@ function SessionDiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, selectedScope, selectedFile, createSourceContext, forceFull, refreshSeq])
+  }, [active, fileOwner, selectedFile, createSourceContext, forceFull, currentFileRequestKey])
 
   // The recorded preview stays visible while optional workspace context is being reconstructed.
   useEffect(() => {
@@ -569,11 +667,9 @@ function SessionDiffReviewPanel({
     const activeScope = selectedScope
     const activeFile = selectedFile
     return async () => {
-      const fullContents = await loader(
-        createSourceContext(activeScope.pluginId),
-        activeScope.descriptor.id,
-        activeFile
-      )
+      const fullContents =
+        resolvedFullContents ??
+        (await loader(createSourceContext(activeScope.pluginId), activeScope.descriptor.id, activeFile))
       if (!fullContents) {
         return {
           oldFile: { name: activeFile.previousPath ?? activeFile.path, contents: '' },
@@ -585,7 +681,7 @@ function SessionDiffReviewPanel({
         newFile: { name: activeFile.path, contents: fullContents.newContents }
       }
     }
-  }, [selectedScope, selectedFile, createSourceContext])
+  }, [selectedScope, selectedFile, createSourceContext, resolvedFullContents])
 
   const consumePendingTargetRequest = useCallback(() => {
     if (latestTargetSeqRef.current >= 0) {
@@ -680,6 +776,7 @@ function SessionDiffReviewPanel({
   const canExpandFullFile = Boolean(
     diffContent &&
     !diffContent.binary &&
+    (diffContent.format !== 'hunks' || diffContent.hunks.length > 0) &&
     selectedFile &&
     selectedFile.kind !== 'added' &&
     selectedFile.kind !== 'deleted' &&
@@ -689,18 +786,7 @@ function SessionDiffReviewPanel({
 
   const hasFiles = files.length > 0
   const loadingFilePath = awaitingTarget || (filesLoading && !selectedFilePath) ? target?.filePath : null
-  const loadingState = (
-    <LoadingState
-      label={t('agent.diff.loading')}
-      description={
-        loadingFilePath ? (
-          <span className="font-mono" title={loadingFilePath}>
-            {loadingFilePath}
-          </span>
-        ) : undefined
-      }
-    />
-  )
+  const loadingState = <DiffSkeleton split={effectiveDiffStyle === 'split'} path={loadingFilePath} />
   const treeContent = (
     <DiffFileTree
       files={files}
@@ -726,7 +812,9 @@ function SessionDiffReviewPanel({
             {selectedFile.partial ? (
               <span className="text-muted-foreground">{t('agent.diff.partial')}</span>
             ) : !selectedFile.binary ? (
-              <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
+              <span
+                title={selectedScope?.pluginId ? undefined : t('agent.diff.cumulative')}
+                className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
                 <span className="text-success">+{selectedFile.additions}</span>
                 <span className="text-destructive">-{selectedFile.deletions}</span>
               </span>
@@ -734,6 +822,18 @@ function SessionDiffReviewPanel({
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {renderTreeFileActions?.(selectedFile)}
+            {resolvedFullContents === null && diffContent ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                title={t('agent.diff.baseline_missing')}
+                onClick={() => {
+                  setResolvedFullContents(undefined)
+                  setExpandUnchanged(true)
+                }}>
+                {t('common.retry')}
+              </Button>
+            ) : null}
             {canExpandFullFile ? (
               <Tooltip
                 content={expandUnchanged ? t('agent.diff.collapse_unchanged') : t('agent.diff.expand_full_file')}
@@ -777,16 +877,28 @@ function SessionDiffReviewPanel({
         </div>
       ) : null}
 
+      {diffContent &&
+      expandUnchanged &&
+      resolvedFullContents &&
+      'fromWorkspace' in resolvedFullContents &&
+      resolvedFullContents.fromWorkspace === true ? (
+        <div className="px-3 py-1 text-xs text-muted-foreground">{t('agent.diff.current_context')}</div>
+      ) : null}
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-2">
-          {awaitingTarget || diffLoading || filesLoading ? (
-            <div className="py-8">{loadingState}</div>
+          {awaitingTarget || (!diffContent && (diffLoading || filesLoading || (selectedFile && !diffError))) ? (
+            loadingState
           ) : diffError ? (
             <div className="rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
               {diffError}
+              <Button variant="ghost" size="sm" onClick={handleRefresh}>
+                {t('common.retry')}
+              </Button>
             </div>
           ) : !diffContent ? (
             <div className="py-6 text-center text-xs text-muted-foreground">{t('agent.diff.no_file_selected')}</div>
+          ) : diffContent.format === 'hunks' && !diffContent.hunks.length && selectedFile?.partial ? (
+            <div className="py-6 text-center text-xs text-muted-foreground">{t('agent.diff.baseline_missing')}</div>
           ) : diffContent.binary ? (
             <div className="rounded-md border border-border-subtle bg-background-subtle px-3 py-4 text-center text-xs text-muted-foreground">
               {t('agent.diff.binary_file_notice')}
@@ -807,6 +919,10 @@ function SessionDiffReviewPanel({
               onLineComment={handleLineComment}
               emptyMessage={t('agent.diff.no_patch_content')}
             />
+          ) : resolvedFullContents &&
+            expandUnchanged &&
+            resolvedFullContents.oldContents === resolvedFullContents.newContents ? (
+            <div className="py-6 text-center text-xs text-muted-foreground">{t('agent.diff.no_net_changes')}</div>
           ) : resolvedFullContents && expandUnchanged ? (
             <StyledDiffView
               source={{
@@ -972,7 +1088,7 @@ function SessionDiffReviewPanel({
       ) : null}
 
       {!hasFiles && (awaitingTarget || (!scopesLoaded && !selectedScope) || (selectedScope && filesLoading)) ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center">{loadingState}</div>
+        <div className="flex min-h-0 flex-1 items-start">{loadingState}</div>
       ) : !selectedScope || !hasFiles ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4">
           <EmptyState
