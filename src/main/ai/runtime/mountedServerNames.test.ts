@@ -72,6 +72,16 @@ describe('createMountedServerNameClaimer', () => {
     expect(claim('百度地图', 'srv-5')).not.toBe(chinese)
   })
 
+  // Catches slug collisions: docs__report and docs--report both slug to docs-report, and
+  // docs_report normalizes onto it, so later claims must not reuse that runtime form.
+  it('blocks slug and normalized collisions alike', () => {
+    const claim = createMountedServerNameClaimer()
+    expect(claim('docs__report', 'srv-1')).toBe('docs-report')
+    expect(claim('docs--report', 'srv-2')).toMatch(/^docs-report-[0-9a-f]{8}$/)
+    expect(claim('docs_report', 'srv-3')).toMatch(/^docs_report-[0-9a-f]{8}$/)
+    expect(claim('docs-report', 'srv-4')).toMatch(/^docs-report-[0-9a-f]{8}$/)
+  })
+
   it('treats names that sanitize to the same form as colliding', () => {
     const claim = createMountedServerNameClaimer()
     expect(claim('my server', 'srv-1')).toBe('my server')
