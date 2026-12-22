@@ -1,11 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { collectLintTargets, lintChangedMain, resolveTools, runLintChanged, splitBatches } from '../lint-changed.mjs'
+
+vi.mock('node:fs', { spy: true })
 
 const script = path.resolve(import.meta.dirname, '../lint-changed.mjs')
 const NOTICE = 'No files found to lint. Please check your paths and ignore patterns.'
@@ -36,6 +38,7 @@ function write(file: string, content = 'export {}\n') {
 function git(...args: string[]) {
   const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' })
   if (result.status !== 0) throw new Error(result.stderr)
+  return result.stdout
 }
 
 function commit() {
@@ -93,6 +96,23 @@ describe('collectLintTargets', () => {
       }
     }
     expect(collectLintTargets(scope)).toEqual(['src/x.ts', 'y.vue'])
+  })
+
+  it('keeps the on-disk path when neither side of a staged case-only rename matches it', () => {
+    write('src/Widget.ts')
+    const scope = {
+      repositoryRoot: root,
+      paths: { committed: [], staged: ['SRC/Widget.ts', 'src/widget.ts'], unstaged: [], untracked: [] }
+    }
+
+    // Both Git spellings pass stat on a case-insensitive filesystem.
+    const actualFile = statSync(path.join(root, 'src/Widget.ts'))
+    const stat = vi.mocked(statSync).mockReturnValue(actualFile)
+    try {
+      expect(collectLintTargets(scope)).toEqual(['src/Widget.ts'])
+    } finally {
+      stat.mockReset()
+    }
   })
 })
 
@@ -211,6 +231,23 @@ describe('runLintChanged', () => {
 })
 
 describe('lint:changed against the real oxlint', () => {
+  it('reports one diagnostic under the destination path after a staged case-only rename', () => {
+    write('src/widget.ts', 'debugger\n')
+    commit()
+    git('mv', 'src/widget.ts', 'src/Widget.ts')
+    expect(git('diff', '--cached', '--no-renames', '--name-status').trim().split(/\r?\n/u)).toEqual([
+      'A\tsrc/Widget.ts',
+      'D\tsrc/widget.ts'
+    ])
+
+    const result = spawnSync(process.execPath, [script, '--base', 'HEAD'], { cwd: root, encoding: 'utf8' })
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('lint:changed: 1 file(s) against HEAD in 1 oxlint batch(es)')
+    const diagnostics = result.stdout.split('\n').filter((line) => line.includes('eslint(no-debugger)'))
+    expect(diagnostics).toHaveLength(1)
+    expect(diagnostics[0].replaceAll('\\', '/')).toContain('src/Widget.ts:1:1:')
+  })
+
   it('exits 0 for a change set that the repository ignore patterns exclude entirely', () => {
     write('.oxlintrc.json', JSON.stringify({ ignorePatterns: ['ignored/**'] }))
     commit()
