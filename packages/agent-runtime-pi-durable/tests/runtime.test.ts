@@ -1378,3 +1378,46 @@ it('predicts from durable context without committing prediction messages or task
   expect(confirmed(await root.archive())).toEqual(before)
   expect(await factsOf(runtime, root)).toEqual(facts)
 })
+
+it('keeps native compaction summaries out of live observations and committed archives', async () => {
+  const { runtime, faux } = await setup()
+  faux.setResponses([
+    fauxAssistantMessage('First answer. '.repeat(20)),
+    fauxAssistantMessage('Second answer. '.repeat(20)),
+    fauxAssistantMessage('Compacted summary secret body'),
+    fauxAssistantMessage('Post-compaction answer')
+  ])
+  const root = confirmed(
+    await runtime.create({
+      ...sessionOptions,
+      agent: { ...sessionOptions.agent, compaction: { keepRecentTokens: 1 } }
+    })
+  )
+  const events = await observe(root)
+  expect((await root.input.submit!(draft('First turn. '.repeat(20)))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect((await root.input.submit!(draft('Second turn. '.repeat(20)))).status).toBe('acknowledged')
+  await runtime.settled()
+
+  const compacted = confirmed(await root.compact!())
+  expect(compacted).toEqual({ compacted: true, summary: 'Compacted summary secret body' })
+
+  const texts = (messages: readonly { parts: readonly { type: string; text?: string }[] }[]) =>
+    messages.flatMap((message) =>
+      message.parts.flatMap((part) => (part.type === 'text' && part.text ? [part.text] : []))
+    )
+
+  await expect.poll(() => current(events)).toBeDefined()
+  expect(texts(current(events)!.messages).join('\n')).not.toContain('Compacted summary secret body')
+  expect(texts(current(events)!.messages).join('\n')).not.toContain(
+    'The conversation history before this point was compacted'
+  )
+
+  const archive = confirmed(await root.archive())
+  expect(texts(archive.messages).join('\n')).not.toContain('Compacted summary secret body')
+  expect(texts(archive.messages).join('\n')).not.toContain('The conversation history before this point was compacted')
+
+  expect((await root.input.submit!(draft('Continue after compaction'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(texts(confirmed(await root.archive()).messages)).toContain('Post-compaction answer')
+})
