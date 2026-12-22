@@ -9,7 +9,7 @@ import { ArtifactBackfillService } from '@main/ai/agents/ArtifactBackfillService
 import { AgentDelegationService } from '@main/ai/agentSession/AgentDelegationService'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
-import { AgentTaskNotificationDispatcher } from '@main/ai/agentSession/AgentTaskNotificationDispatcher'
+import { AgentTaskNotificationDispatchService } from '@main/ai/agentSession/AgentTaskNotificationDispatchService'
 import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNotificationService'
 import { AgentImportService } from '@main/ai/agentSession/import/AgentImportService'
 import { AiService } from '@main/ai/AiService'
@@ -234,7 +234,7 @@ export const services = {
   AgentDelegationService,
   AgentImportService,
   AgentTaskNotificationService,
-  AgentTaskNotificationDispatcher,
+  AgentTaskNotificationDispatchService,
   AgentSessionDeliveryService,
   AgentJobsService,
   AgentLifecycleService,

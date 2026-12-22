@@ -26,7 +26,7 @@ Arrows point from consumer to provider at `Phase.WhenReady`. Registering a callb
 flowchart TD
   Delivery[AgentSessionDeliveryService] --> Runtime[AgentSessionRuntimeService]
   Delivery --> Streams[AiStreamManager]
-  Dispatch[AgentTaskNotificationDispatcher] --> Delivery
+  Dispatch[AgentTaskNotificationDispatchService] --> Delivery
   Dispatch --> Runtime
   Dispatch --> Streams
   Dispatch --> Tasks[AgentTaskNotificationService]
@@ -41,7 +41,7 @@ flowchart TD
 | --- | --- | --- |
 | `TerminalService` | Own processes and output | Report reservations, resource changes and conversation closure synchronously. Keep reply and delivery state out of Terminal. |
 | `AgentTaskNotificationService` | Own the eight-state machine below | Bind ownership at reservation and reconcile exit with receipt publication. Both paths share atomic claims, acknowledgement, cancellation, batches, submission IDs and retry budgets. |
-| `AgentTaskNotificationDispatcher` | Schedule idle continuation | Register an idle handler with the session queue and subscribe to readiness. Reconcile submissions and admit continuations under the dispatch lock. Schedule retries and remove subscriptions and timers at shutdown. |
+| `AgentTaskNotificationDispatchService` | Schedule idle continuation | Register an idle handler with the session queue and subscribe to readiness. Reconcile submissions and admit continuations under the dispatch lock. Schedule retries and remove subscriptions and timers at shutdown. |
 | `AgentSessionRuntimeService` | Manage runtimes, execution heads and `onTurnTerminal` | Resolve the native root, branch and original reply and expose continuation on the existing reply. Distinguish real settlement, row rollover and user cancellation. |
 | `AgentSessionDeliveryService` | Serialize session work | Run the registered idle handler after accepted messages. Rescan on write resume without depending on terminal or notification protocols. |
 | `AiStreamManager` | Provide `withDispatchLock`, `whenTerminalDispatchSettled` and `hasLiveStream` | Reuse the lock. Revalidate streams, runtime availability and reply ownership under it. Release after admission, before waiting for inference. |

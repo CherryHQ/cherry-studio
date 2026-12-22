@@ -4,7 +4,7 @@ import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhas
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 
-@Injectable('AgentTaskNotificationDispatcher')
+@Injectable('AgentTaskNotificationDispatchService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn([
   'AgentTaskNotificationService',
@@ -12,7 +12,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
   'AgentSessionRuntimeService',
   'AiStreamManager'
 ])
-export class AgentTaskNotificationDispatcher extends BaseService {
+export class AgentTaskNotificationDispatchService extends BaseService {
   private isShuttingDown = false
   private subscriptions: Disposable[] = []
   private readonly shellRetryTimers = new Map<string, ReturnType<typeof setTimeout>>()

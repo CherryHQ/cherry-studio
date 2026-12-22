@@ -26,7 +26,7 @@ Status: implemented
 flowchart TD
   Delivery[AgentSessionDeliveryService] --> Runtime[AgentSessionRuntimeService]
   Delivery --> Streams[AiStreamManager]
-  Dispatch[AgentTaskNotificationDispatcher] --> Delivery
+  Dispatch[AgentTaskNotificationDispatchService] --> Delivery
   Dispatch --> Runtime
   Dispatch --> Streams
   Dispatch --> Tasks[AgentTaskNotificationService]
@@ -41,7 +41,7 @@ flowchart TD
 | --- | --- | --- |
 | `TerminalService` | 管理进程与输出 | 同步报告资源预留、状态变化和会话关闭，不保存回复或投递状态。 |
 | `AgentTaskNotificationService` | 管理下方八态状态机 | 预留时绑定归属，回执发布后调和退出。两条路径共用原子领取、确认、取消、批次、提交标识和重试预算。 |
-| `AgentTaskNotificationDispatcher` | 调度空闲续跑 | 向会话队列注册空闲处理器，订阅就绪事件，在派发锁内核对提交、接纳续跑并安排重试。停机时注销并清理定时器。 |
+| `AgentTaskNotificationDispatchService` | 调度空闲续跑 | 向会话队列注册空闲处理器，订阅就绪事件，在派发锁内核对提交、接纳续跑并安排重试。停机时注销并清理定时器。 |
 | `AgentSessionRuntimeService` | 管理运行时、执行头和 `onTurnTerminal` | 解析原生根线程、分支和原回复，提供续写已有回复的入口。区分真实轮次结束、消息分段与用户取消。 |
 | `AgentSessionDeliveryService` | 串行调度会话 | 优先处理已接纳消息，队列空闲时调用注册的处理器。写入暂停后重扫。无需了解终端或通知协议。 |
 | `AiStreamManager` | 提供 `withDispatchLock`、`whenTerminalDispatchSettled` 和 `hasLiveStream` | 复用现有锁。锁内复核流、运行时忙闲和回复归属，接纳后释放锁，不持锁等待推理。 |

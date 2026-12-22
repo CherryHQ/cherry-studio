@@ -30,7 +30,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
-import { AgentTaskNotificationDispatcher } from '@main/ai/agentSession/AgentTaskNotificationDispatcher'
+import { AgentTaskNotificationDispatchService } from '@main/ai/agentSession/AgentTaskNotificationDispatchService'
 import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNotificationService'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
@@ -212,7 +212,7 @@ describe.skipIf(process.platform === 'win32')(
 
     function setupHarness() {
       const runtime = new AgentSessionRuntimeService()
-      const dispatcher = new AgentTaskNotificationDispatcher()
+      const dispatcher = new AgentTaskNotificationDispatchService()
       const delivery = new AgentSessionDeliveryService()
       const dispatchLock = new KeyedMutex()
       const liveTopics = new Set<string>()

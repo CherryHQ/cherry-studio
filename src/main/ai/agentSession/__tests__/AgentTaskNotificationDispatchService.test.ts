@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AgentTaskNotificationDispatcher } from '@main/ai/agentSession/AgentTaskNotificationDispatcher'
+import { AgentTaskNotificationDispatchService } from '@main/ai/agentSession/AgentTaskNotificationDispatchService'
 import type { IdleShellWakeupClaim, ShellWakeupOwner } from '@main/ai/agentSession/shellCompletion'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { terminalConversationId, terminalResourceId } from '@main/services/terminal/contracts'
@@ -120,7 +120,7 @@ vi.mock('@application', () => ({
 import { AgentSessionDeliveryService } from '../AgentSessionDeliveryService'
 
 let delivery: AgentSessionDeliveryService
-describe('AgentTaskNotificationDispatcher', () => {
+describe('AgentTaskNotificationDispatchService', () => {
   const sessionId = terminalConversationId.parse('session-1')
   const owner: ShellWakeupOwner = {
     sessionId,
@@ -155,7 +155,7 @@ describe('AgentTaskNotificationDispatcher', () => {
     ...overrides
   })
 
-  let dispatcher: AgentTaskNotificationDispatcher
+  let dispatcher: AgentTaskNotificationDispatchService
   let service: AgentSessionDeliveryService
   let mutex: KeyedMutex
 
@@ -181,7 +181,7 @@ describe('AgentTaskNotificationDispatcher', () => {
 
     service = new AgentSessionDeliveryService()
     delivery = service
-    dispatcher = new AgentTaskNotificationDispatcher()
+    dispatcher = new AgentTaskNotificationDispatchService()
     await service._doInit()
     await dispatcher._doInit()
     await service._doAllReady()
