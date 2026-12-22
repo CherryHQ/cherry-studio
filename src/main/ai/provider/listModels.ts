@@ -73,6 +73,7 @@ import {
   CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
+  InferModelsResponseSchema,
   LMStudioModelsResponseSchema,
   NewApiModelsResponseSchema,
   OllamaShowResponseSchema,
@@ -1192,6 +1193,25 @@ const commandCodeFetcher: ModelFetcher = {
   }
 }
 
+const inferFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.infer),
+  fetch: async (provider, signal) => {
+    // Follow the configured API host so a host override never sends its key to the preset's public URL.
+    const response = await getFromApi({
+      url: `${formatApiHost(getBaseUrl(provider))}/models`,
+      headers: defaultHeaders(provider),
+      responseSchema: InferModelsResponseSchema,
+      abortSignal: signal
+    })
+    return listing(
+      dedup(response.data, (m) => m.id)
+        // Image and video generation models share this list but are served on Infer's native generation endpoints.
+        .filter((m) => !m.relay?.kind?.endsWith('_generation'))
+        .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by }))
+    )
+  }
+}
+
 const poeFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.poe),
   fetch: async (provider, signal) => {
@@ -1407,6 +1427,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  inferFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 

@@ -4,8 +4,8 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 178
+ * Generated at: 2026-12-18T09:00:00.000Z
+ * Total icons: 179
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -84,6 +84,7 @@ import { HyperbolicIcon } from './hyperbolic'
 import { IdeogramIcon } from './ideogram'
 import { ImaIcon } from './ima'
 import { InceptionlabsIcon } from './inceptionlabs'
+import { InferIcon } from './infer'
 import { InfiniIcon } from './infini'
 import { InflectionIcon } from './inflection'
 import { IntelIcon } from './intel'
@@ -265,6 +266,7 @@ export const PROVIDER_ICON_CATALOG = {
   ideogram: IdeogramIcon,
   ima: ImaIcon,
   inceptionlabs: InceptionlabsIcon,
+  infer: InferIcon,
   infini: InfiniIcon,
   inflection: InflectionIcon,
   intel: IntelIcon,

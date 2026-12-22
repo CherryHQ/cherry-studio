@@ -49,6 +49,7 @@ const providerKeyMap = {
   groq: 'provider.groq',
   hunyuan: 'provider.hunyuan',
   hyperbolic: 'provider.hyperbolic',
+  infer: 'provider.infer',
   infini: 'provider.infini',
   jina: 'provider.jina',
   lanyun: 'provider.lanyun',

@@ -2478,3 +2478,61 @@ describe('listModels — Command Code advertised routes', () => {
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 })
+
+describe('listModels — Infer chat routes', () => {
+  const provider = makeProvider({
+    id: 'infer',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://infer.flow7.org/v1',
+        modelsApiUrls: { default: 'https://infer.flow7.org/v1/models' }
+      }
+    }
+  })
+
+  it('leaves out the image and video generation models that share the list', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        object: 'list',
+        data: [
+          { id: 'infer/claude-opus-5-5:low-cost', object: 'model', owned_by: 'infer', relay: { kind: 'exact' } },
+          { id: 'infer/kling-3.0:stable', object: 'model', owned_by: 'infer', relay: { kind: 'video_generation' } },
+          { id: 'infer/image-model:official', object: 'model', owned_by: 'infer', relay: { kind: 'image_generation' } }
+        ]
+      }
+    })
+    const { models } = await listModels(provider, undefined, { throwOnError: true })
+    expect(models.map((m) => m.apiModelId)).toEqual(['infer/claude-opus-5-5:low-cost'])
+  })
+
+  it('sends the API key to the models URL with the abort signal', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'infer/grok-4.7:low-cost' }] } })
+    const signal = new AbortController().signal
+    const { models } = await listModels(
+      makeProvider({ ...provider, id: 'infer-copy', presetProviderId: 'infer' }),
+      signal
+    )
+    expect(models.map((m) => m.apiModelId)).toEqual(['infer/grok-4.7:low-cost'])
+    const request = aiSdkGetFromApiMock.mock.calls[0][0]
+    expect(request.url).toBe('https://infer.flow7.org/v1/models')
+    expect(request.abortSignal).toBe(signal)
+    expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
+  })
+
+  it('lists models from an overridden API host, not the preset models URL', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'infer/grok-4.7:low-cost' }] } })
+    await listModels(
+      makeProvider({
+        ...provider,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.test/v1',
+            modelsApiUrls: { default: 'https://infer.flow7.org/v1/models' }
+          }
+        }
+      })
+    )
+    expect(aiSdkGetFromApiMock.mock.calls[0][0].url).toBe('https://relay.example.test/v1/models')
+  })
+})
