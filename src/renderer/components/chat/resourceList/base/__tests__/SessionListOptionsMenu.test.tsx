@@ -118,6 +118,23 @@ describe('SessionListOptionsMenu', () => {
     expect(submenu).toHaveClass('max-h-(--radix-dropdown-menu-content-available-height)', 'overflow-y-auto')
   })
 
+  it('keeps Filters within the viewport when neither side of the trigger has room', async () => {
+    const user = userEvent.setup()
+    testI18n.addResourceBundle('en-US', 'translation', enUS)
+    render(<SessionListOptionsMenu mode="time" onChange={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: 'List options' }))
+    await user.hover(screen.getByRole('menuitem', { name: 'Filters' }))
+    const submenu = await screen.findByRole('menu', { name: 'Filters' })
+
+    // Side collisions can leave only a sliver visible. Cap the width and translate the overflow back into view.
+    expect(submenu).toHaveClass(
+      'max-w-dvw',
+      'data-[side=left]:translate-x-[max(0px,calc(100%_-_var(--radix-dropdown-menu-content-available-width)))]',
+      'data-[side=right]:translate-x-[min(0px,calc(var(--radix-dropdown-menu-content-available-width)_-_100%))]'
+    )
+  })
+
   it('preserves all rapid Show toggles while earlier preference writes remain queued', async () => {
     const user = userEvent.setup()
     const resolvers: Array<() => void> = []
