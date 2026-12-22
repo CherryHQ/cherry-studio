@@ -212,6 +212,8 @@ export const ScheduledTaskEntitySchema = z.strictObject({
   reuseSession: z.boolean(),
   /** The bound conversation; null until the first run binds one (or while `reuseSession` is off). */
   reuseSessionId: z.string().nullable(),
+  /** Changes when the configured session binding changes, including unbinding and rebinding. */
+  reuseRevision: z.number().int().nonnegative(),
   channelIds: z.array(z.string()).optional(),
   nextRun: z.string().nullable().optional(),
   lastRun: z.string().nullable().optional(),

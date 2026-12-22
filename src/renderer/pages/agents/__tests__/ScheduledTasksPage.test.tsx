@@ -178,6 +178,7 @@ function task() {
     workspace: { type: 'system' },
     reuseSession: false,
     reuseSessionId: null,
+    reuseRevision: 0,
     timeoutMinutes: 5,
     channelIds: [],
     enabled: true,
@@ -199,6 +200,14 @@ function renderTaskTab() {
   )
   const { rerender } = render(page())
   return {
+    hide() {
+      state.active = false
+      rerender(page())
+    },
+    show() {
+      state.active = true
+      rerender(page())
+    },
     switchAwayAndBack() {
       state.active = false
       rerender(page())
@@ -260,6 +269,19 @@ it('returns to the paused task immediately after saving New session and stays th
   expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
 })
 
+it.each([false, true])(
+  'stays on details after hidden rebinding, observing intermediate data: %s',
+  async (observeUnbinding) => {
+    const { tab } = await openBoundSession()
+    tab.hide()
+    if (observeUnbinding) tab.updateTask({ reuseSession: false, reuseSessionId: null, reuseRevision: 1 })
+    tab.updateTask({ reuseSession: true, reuseSessionId: 'bound-session', reuseRevision: 2 })
+    tab.show()
+    expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: i18next.t('scheduledTasks.detail.openConversation') })).toBeVisible()
+  }
+)
+
 it.each([null, 'other-session'])('closes the old session when the binding changes to %s', async (reuseSessionId) => {
   const { tab } = await openBoundSession()
   tab.updateTask({ reuseSessionId })
@@ -274,7 +296,9 @@ it.each([null, 'other-session'])('closes the old session when the binding change
 it('updates the embedded title without losing the draft when the task is renamed', async () => {
   const { tab, user } = await openBoundSession()
   await user.type(screen.getByRole('textbox', { name: 'Follow-up draft' }), 'Keep me')
-  tab.updateTask({ name: 'Morning check' })
+  tab.hide()
+  tab.updateTask({ name: 'Morning check', updatedAt: '2026-12-22T12:00:00.000Z' })
+  tab.show()
   expect(screen.getByRole('heading', { name: 'Morning check' })).toBeVisible()
   expect(screen.getByRole('textbox', { name: 'Follow-up draft' })).toHaveValue('Keep me')
 })

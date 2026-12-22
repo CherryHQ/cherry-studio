@@ -29,6 +29,7 @@ function task(id: string, status: ScheduledTaskEntity['status'], reuseSessionId:
     workspace: { type: 'system' },
     reuseSession: true,
     reuseSessionId,
+    reuseRevision: 0,
     nextRun: '2026-12-17T09:00:00Z',
     enabled: status === 'active',
     status,

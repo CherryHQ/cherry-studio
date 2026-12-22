@@ -776,6 +776,7 @@ export class AgentTaskService {
       workspace: tmpl.workspace,
       reuseSession: reuse.enabled,
       reuseSessionId: reuse.enabled ? reuseSessionId : null,
+      reuseRevision: reuse.revision,
       channelIds,
       nextRun: snapshot.nextRun,
       lastRun: snapshot.lastRun,

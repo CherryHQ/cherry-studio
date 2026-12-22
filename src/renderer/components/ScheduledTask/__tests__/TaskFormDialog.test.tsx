@@ -103,6 +103,7 @@ const boundTask: ScheduledTaskEntity = {
   workspace: { type: 'user', workspaceId: 'workspace-1' },
   reuseSession: true,
   reuseSessionId: conversation.id,
+  reuseRevision: 0,
   channelIds: [],
   enabled: true,
   status: 'active',

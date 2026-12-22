@@ -468,6 +468,7 @@ describe('SessionMcpConnectorsSection', () => {
       workspace: { type: 'system' },
       reuseSession: true,
       reuseSessionId: 'sess-1',
+      reuseRevision: 0,
       nextRun: null,
       enabled: false,
       status: 'missed',
