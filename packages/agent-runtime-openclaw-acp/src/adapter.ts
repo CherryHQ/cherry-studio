@@ -26,6 +26,7 @@ export async function attachOpenClawGateway(
     return
   const lease = await acquire()
   if (lease.url) launch.env.OPENCLAW_GATEWAY_URL = lease.url
+  else delete launch.env.OPENCLAW_GATEWAY_URL
   if (lease.token) launch.env.OPENCLAW_GATEWAY_TOKEN = lease.token
   return lease
 }

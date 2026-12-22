@@ -2072,17 +2072,22 @@ export class OpenClawService extends BaseService {
     config.gateway.port = this.gatewayPort
     const existingAuth = asPlainObject(config.gateway.auth)
     const effectiveMode = resolveGatewayAuthMode(existingAuth)
+    const disambiguateTokenMode =
+      !(typeof existingAuth?.mode === 'string' && existingAuth.mode.trim()) &&
+      hasConfiguredSecretInput(existingAuth?.password)
+        ? { mode: 'token' as const }
+        : undefined
     let token = ''
     if (effectiveMode !== 'token') {
       // Preserve non-token auth without injecting a token that makes mode ambiguous.
       config.gateway.auth = { ...existingAuth }
     } else if (isSecretRefInput(existingAuth?.token)) {
-      config.gateway.auth = { ...existingAuth }
+      config.gateway.auth = { ...existingAuth, ...disambiguateTokenMode }
     } else {
       const existingToken = extractLiteralSecret(existingAuth?.token)
       // Preserve an existing formal or cached token before generating a new one.
       token = existingToken || this.gatewayAuthToken || this.generateAuthToken()
-      config.gateway.auth = { ...existingAuth, token }
+      config.gateway.auth = { ...existingAuth, ...disambiguateTokenMode, token }
     }
 
     // Silence OpenClaw's update banner. Its "Update now" button swaps the binary

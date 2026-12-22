@@ -3632,6 +3632,27 @@ describe('OpenClawService gateway status state machine', () => {
       expect(service.getDashboardUrl()).toBe(`http://127.0.0.1:${(service as any).gatewayPort}`)
     })
 
+    it('writes explicit token mode when both token and password exist without an explicit mode', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({ gateway: { auth: { token: 'persisted-token', password: 'gateway-password' } } }),
+        'utf-8'
+      )
+      ;(service as any).gatewayAuthToken = ''
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual({
+        mode: 'token',
+        token: 'persisted-token',
+        password: 'gateway-password'
+      })
+      expect((service as any).gatewayAuthToken).toBe('persisted-token')
+    })
+
     it.each([
       { label: 'explicit password mode', auth: { mode: 'password', password: 'explicit-password' } },
       { label: 'explicit none mode', auth: { mode: 'none' } },
@@ -3717,7 +3738,11 @@ describe('OpenClawService gateway status state machine', () => {
         vi.spyOn(service, 'stopGateway').mockResolvedValueOnce({ success: true })
         const launch = {
           args: [] as string[],
-          env: { OPENCLAW_STATE_DIR: configDir, OPENCLAW_CONFIG_PATH: configPath } as Record<string, string>
+          env: {
+            OPENCLAW_STATE_DIR: configDir,
+            OPENCLAW_CONFIG_PATH: configPath,
+            OPENCLAW_GATEWAY_URL: 'ws://192.0.2.1:9999/ws'
+          } as Record<string, string>
         }
 
         const lease = await attachOpenClawGateway({}, launch, () =>
