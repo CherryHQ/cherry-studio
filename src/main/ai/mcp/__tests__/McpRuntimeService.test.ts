@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import * as fs from 'node:fs'
+import * as http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
@@ -262,6 +264,8 @@ describe('McpRuntimeService connection ownership', () => {
     MockMainCacheServiceUtils.resetMocks()
     getByIdMock.mockReturnValue(server)
     deleteServerMock.mockReset()
+    onServerChangedMock.mockReset().mockReturnValue({ dispose: vi.fn() })
+    connectionFactoryMocks.createExternal.mockReset()
   })
 
   it('exposes instructions only while the current active configuration owns its connection', async () => {
@@ -654,6 +658,182 @@ describe('McpRuntimeService connection ownership', () => {
     await aborted
     await stopping
     expect(create).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { label: 'URL', update: (base: McpServer): McpServer => ({ ...base, baseUrl: 'https://new.example/mcp' }) },
+    {
+      label: 'headers',
+      update: (base: McpServer): McpServer => ({ ...base, headers: { Authorization: 'Bearer rotated' } })
+    }
+  ])(
+    'aborts 404 session reinitialization when $label changes while the stale connection is closing',
+    async ({ update }) => {
+      const urlServer: McpServer = {
+        ...server,
+        id: 'remote-config-change',
+        name: 'remote-config-change',
+        type: 'streamableHttp',
+        baseUrl: 'https://old.example/mcp',
+        headers: { Authorization: 'Bearer original' },
+        command: undefined
+      }
+      getByIdMock.mockReturnValue(urlServer)
+
+      const service = new McpRuntimeService()
+      await (service as any).onInit()
+      const [onChanged] = onServerChangedMock.mock.calls[0]
+      const closing = createDeferred<void>()
+      const expiredSession = new SdkHttpError(SdkErrorCode.ClientHttpFailedToOpenStream, 'Session not found', {
+        status: 404
+      })
+      const stale = {
+        health: vi.fn().mockRejectedValue(expiredSession),
+        close: vi.fn(() => closing.promise)
+      }
+      const tools = [{ name: 'fresh', inputSchema: { type: 'object' } }]
+      const replacement = { era: 'modern', listTools: vi.fn().mockResolvedValue(tools), close: vi.fn() }
+      ;(service as any).connections.set(service.getServerKey(urlServer), stale)
+      const create = vi.spyOn(service as any, 'createConnection').mockResolvedValue(replacement)
+
+      const pending = service.listTools(urlServer.id)
+      const aborted = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.waitFor(() => expect(stale.close).toHaveBeenCalledTimes(1))
+
+      const updatedServer = update(urlServer)
+      getByIdMock.mockReturnValue(updatedServer)
+      onChanged({ serverId: urlServer.id, kind: 'updated' })
+
+      closing.resolve()
+      await aborted
+      expect(create).not.toHaveBeenCalled()
+
+      await expect(service.listTools(urlServer.id)).resolves.toEqual(tools)
+      expect(create).toHaveBeenCalledTimes(1)
+      expect(create).toHaveBeenCalledWith(updatedServer, null, expect.any(AbortSignal))
+    }
+  )
+
+  it('recovers an established production SSE session when its health probe POST returns HTTP 404', async () => {
+    const toolV1: Tool = { name: 'sse_v1', inputSchema: { type: 'object' } }
+    const toolV2: Tool = { name: 'sse_v2', inputSchema: { type: 'object' } }
+    let sessionCounter = 0
+    let expiredSessionId: string | undefined
+    const sessions = new Map<string, http.ServerResponse>()
+    const expiredPingStatuses: number[] = []
+
+    const sseServer = http.createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      if (req.method === 'GET' && url.pathname === '/sse') {
+        const sessionId = `session-${++sessionCounter}`
+        res.writeHead(200, {
+          'content-type': 'text/event-stream',
+          'cache-control': 'no-cache',
+          connection: 'keep-alive'
+        })
+        res.write(`event: endpoint\ndata: /messages?sessionId=${sessionId}\n\n`)
+        sessions.set(sessionId, res)
+        req.on('close', () => {
+          if (sessions.get(sessionId) === res) sessions.delete(sessionId)
+        })
+        return
+      }
+      if (req.method === 'POST' && url.pathname === '/messages') {
+        const sessionId = url.searchParams.get('sessionId') ?? ''
+        let raw = ''
+        req.setEncoding('utf8')
+        req.on('data', (chunk) => {
+          raw += chunk
+        })
+        req.on('end', () => {
+          const message = JSON.parse(raw) as { id?: number | string; method?: string }
+          if (sessionId === expiredSessionId) {
+            if (message.method === 'ping') expiredPingStatuses.push(404)
+            res.writeHead(404, { 'content-type': 'text/plain' })
+            res.end('Session not found')
+            return
+          }
+          const stream = sessions.get(sessionId)
+          if (!stream) {
+            res.writeHead(404, { 'content-type': 'text/plain' })
+            res.end('Unknown session')
+            return
+          }
+          res.writeHead(202)
+          res.end()
+          const sendEvent = (payload: unknown) => {
+            stream.write(`event: message\ndata: ${JSON.stringify(payload)}\n\n`)
+          }
+          if (message.method === 'server/discover' && message.id !== undefined) {
+            sendEvent({
+              jsonrpc: '2.0',
+              id: message.id,
+              error: { code: -32601, message: 'Method not found' }
+            })
+          } else if (message.method === 'initialize' && message.id !== undefined) {
+            sendEvent({
+              jsonrpc: '2.0',
+              id: message.id,
+              result: {
+                protocolVersion: '2025-03-26',
+                capabilities: { tools: {} },
+                serverInfo: { name: 'sse-fixture', version: '1.0.0' }
+              }
+            })
+          } else if (message.method === 'ping' && message.id !== undefined) {
+            sendEvent({ jsonrpc: '2.0', id: message.id, result: {} })
+          } else if (message.method === 'tools/list' && message.id !== undefined) {
+            sendEvent({
+              jsonrpc: '2.0',
+              id: message.id,
+              result: { tools: sessionId === 'session-1' ? [toolV1] : [toolV2] }
+            })
+          }
+        })
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => sseServer.listen(0, '127.0.0.1', resolve))
+    const { port } = sseServer.address() as AddressInfo
+    const urlServer: McpServer = {
+      ...server,
+      id: 'remote-sse-404',
+      name: 'remote-sse',
+      type: 'sse',
+      baseUrl: `http://127.0.0.1:${port}/sse`,
+      headers: { Authorization: 'Bearer fixture' },
+      command: undefined
+    }
+    getByIdMock.mockReturnValue(urlServer)
+
+    const fetchSpy = vi.spyOn(net, 'fetch').mockImplementation((input, init) => globalThis.fetch(input, init))
+    const real = await vi.importActual<{
+      createExternalMcpConnection: typeof ExternalMcpConnectionModule.createExternalMcpConnection
+    }>('../connections/ExternalMcpConnection')
+    connectionFactoryMocks.createExternal.mockImplementation(real.createExternalMcpConnection)
+
+    const service = new McpRuntimeService()
+    try {
+      await expect(service.listTools(urlServer.id, 'refresh')).resolves.toContainEqual(toolV1)
+      expect(sessionCounter).toBe(1)
+
+      expiredSessionId = 'session-1'
+
+      await expect(
+        Promise.all([service.listTools(urlServer.id, 'refresh'), service.listTools(urlServer.id, 'refresh')])
+      ).resolves.toEqual([[toolV2], [toolV2]])
+      expect(expiredPingStatuses).toEqual([404])
+      expect(sessionCounter).toBe(2)
+      expect((service as any).connectFailures.size).toBe(0)
+    } finally {
+      await service.stopServer(urlServer.id)
+      for (const stream of sessions.values()) stream.end()
+      await new Promise<void>((resolve) => sseServer.close(() => resolve()))
+      fetchSpy.mockRestore()
+    }
   })
 
   it.each(['restart', 'stop', 'remove', 'shutdown'])('awaits failed-health cleanup on %s', async (operation) => {

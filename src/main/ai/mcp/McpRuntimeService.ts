@@ -320,6 +320,8 @@ export class McpRuntimeService extends BaseService {
           ...this.connections.keys(),
           ...this.pendingConnections.keys(),
           ...this.pendingAuthorizations.keys(),
+          ...this.pendingProbes.keys(),
+          ...this.pendingConnectionClosures.keys(),
           ...this.connectionVersionModes.keys(),
           ...this.pendingScopeChallenges.keys()
         ]
@@ -483,6 +485,16 @@ export class McpRuntimeService extends BaseService {
       id: server.id,
       fingerprint
     })
+  }
+
+  private isServerConfigCurrent(serverId: string, serverKey: string): boolean {
+    let current: McpServer | undefined
+    try {
+      current = mcpServerService.findByIdOrName(serverId)
+    } catch {
+      return false
+    }
+    return Boolean(current?.isActive && this.getServerKey(current) === serverKey)
   }
 
   private isServerKeyForId(serverKey: string, serverId: string): boolean {
@@ -702,6 +714,12 @@ export class McpRuntimeService extends BaseService {
 
     if (this.pendingConnectionClosures.has(serverKey)) {
       await waitForConnection(this.closeConnection(serverKey), signal)
+      signal?.throwIfAborted()
+      if (this.stopping || this.isStopped || this.isDestroyed) throw new Error('MCP runtime is stopping')
+      if (this.removedServerIds.has(server.id)) throw new Error(`MCP server ${server.name} has been removed`)
+      if (!this.isServerConfigCurrent(server.id, serverKey)) {
+        throw new DOMException('MCP connection replaced', 'AbortError')
+      }
       return this.getOrCreateConnection(server, requestContext, signal)
     }
 
@@ -822,7 +840,10 @@ export class McpRuntimeService extends BaseService {
           })
           if (this.stopping || this.isStopped || this.isDestroyed) throw new Error('MCP runtime is stopping')
           if (this.removedServerIds.has(server.id)) throw new Error(`MCP server ${server.name} has been removed`)
-          if (this.serverCloseGenerations.get(server.id) !== closeGeneration) {
+          if (
+            this.serverCloseGenerations.get(server.id) !== closeGeneration ||
+            !this.isServerConfigCurrent(server.id, serverKey)
+          ) {
             throw new DOMException('MCP connection replaced', 'AbortError')
           }
           return undefined
