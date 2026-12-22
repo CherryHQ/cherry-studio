@@ -5,7 +5,6 @@ import type { Plugin } from 'vite'
 
 import desktop from '../../electron.vite.config'
 
-const root = resolve('.context/official-plugins/trial/out')
 const { main, renderer, preload } = desktop
 if (!main || !preload || !renderer || process.env.CHERRY_BUILD_TARGETS || process.env.CHERRY_RENDERER_GROUP)
   throw new Error('Expected a complete desktop build')
@@ -61,8 +60,5 @@ renderer.resolve = {
 main.build = { ...main.build, lib: { entry: { main: resolve('scripts/official-plugins/trialMain.ts') } } }
 main.plugins = [isolatedHost('server'), ...(main.plugins ?? [])]
 renderer.plugins = [isolatedHost('ui'), ...(renderer.plugins ?? [])]
-for (const [name, target] of Object.entries({ main, preload, renderer })) {
-  target.build = { ...target.build, outDir: resolve(root, name), emptyOutDir: true }
-}
 
 export default defineConfig({ main, preload, renderer })

@@ -5,7 +5,6 @@ set -euo pipefail
 mkdir -p .context/official-plugins
 run=$(mktemp -d "$PWD/.context/official-plugins/host.XXXXXX")
 echo "$run"
-node_modules/.bin/electron-vite build --config scripts/official-plugins/trial.config.ts > "$run/host.log"
 host="$run/PluginTrial.app"
 cp -R node_modules/electron/dist/Electron.app "$host"
 plist="$host/Contents/Info.plist"
@@ -45,7 +44,7 @@ ln -s "$PWD/migrations" "$resources/migrations"
 ln -s "$PWD/packages/provider-registry/data" "$resources/provider-registry"
 ln -s "$PWD/out/pi-acp" "$resources/pi-acp"
 cp -R out/utility-process "$app/out/"
-cp -R .context/official-plugins/trial/out/{main,preload,renderer} "$app/out/"
+node_modules/.bin/electron-vite build --config scripts/official-plugins/trial.config.ts --outDir "$app/out" > "$run/host.log"
 echo '{"name":"CherryPluginTrial","version":"2.3.0","main":"launch.cjs"}' > "$app/package.json"
 cat > "$app/launch.cjs" <<'JS'
 const {app} = require('electron')
