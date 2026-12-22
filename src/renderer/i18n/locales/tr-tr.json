@@ -2169,6 +2169,7 @@
   "extensions.install.dropzone_hint": "mcp.json otomatik olarak MCP JSON içe aktarmaya geçer",
   "extensions.install.dropzone_label": ".zip, .dxt, .mcpb veya mcp.json bırakın ya da seçin",
   "extensions.install.file_placeholder": "Bir .zip, .dxt, .mcpb veya mcp.json dosya yolu seçin",
+  "extensions.install.repreview": "Tekrar önizle",
   "extensions.install.skill.description": "Bir Git URLsi, beceri bağlantısı, yerel klasör veya .zip arşivinden yükleyin",
   "extensions.install.skill.dropzone_hint": "Arşiv bir SKILL.md dizini içermelidir",
   "extensions.install.skill.dropzone_label": "Bir .zip beceri arşivi bırakın veya seçin",

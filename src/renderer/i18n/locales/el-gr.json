@@ -2169,6 +2169,7 @@
   "extensions.install.dropzone_hint": "Το mcp.json μεταβαίνει αυτόματα στην εισαγωγή MCP JSON",
   "extensions.install.dropzone_label": "Αποθέστε ή επιλέξτε .zip, .dxt, .mcpb ή mcp.json",
   "extensions.install.file_placeholder": "Επιλέξτε διαδρομή αρχείου .zip, .dxt, .mcpb ή mcp.json",
+  "extensions.install.repreview": "Νέα προεπισκόπηση",
   "extensions.install.skill.description": "Εγκατάσταση από Git URL, σύνδεσμο δεξιότητας, τοπικό φάκελο ή αρχείο .zip",
   "extensions.install.skill.dropzone_hint": "Το αρχείο πρέπει να περιέχει έναν κατάλογο SKILL.md",
   "extensions.install.skill.dropzone_label": "Σύρετε ή επιλέξτε ένα αρχείο δεξιότητας .zip",

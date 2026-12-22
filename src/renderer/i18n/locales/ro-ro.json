@@ -2172,6 +2172,7 @@
   "extensions.install.dropzone_hint": "mcp.json comută automat la importul MCP JSON",
   "extensions.install.dropzone_label": "Trage sau alege .zip, .dxt, .mcpb ori mcp.json",
   "extensions.install.file_placeholder": "Alege calea unui fișier .zip, .dxt, .mcpb sau mcp.json",
+  "extensions.install.repreview": "Reia previzualizarea",
   "extensions.install.skill.description": "Instalează dintr-un URL Git, link de abilitate, folder local sau arhivă .zip",
   "extensions.install.skill.dropzone_hint": "Arhiva trebuie să conțină un director SKILL.md",
   "extensions.install.skill.dropzone_label": "Trage sau alege o arhivă .zip de abilitate",
