@@ -4,7 +4,8 @@ import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
 
 type ShellTool = ReturnType<typeof createBashTool>
 
-export function withDurableShellTimeout<T extends ShellTool>(tool: T, managed = false): T {
+export function withDurableShellTimeout<T extends ShellTool>(tool: T, canManage: () => boolean = () => false): T {
+  const managed = canManage()
   const properties = tool.parameters.properties as Record<string, object>
   const timeoutDescription = managed
     ? 'Optional execution limit in seconds from launch, including background time. No default execution limit.'
@@ -22,6 +23,6 @@ export function withDurableShellTimeout<T extends ShellTool>(tool: T, managed = 
       }
     },
     execute: (args, api, context) =>
-      tool.execute(managed ? args : { ...args, timeout: args.timeout ?? PI_SHELL_TIMEOUT_SECONDS }, api, context)
+      tool.execute(canManage() ? args : { ...args, timeout: args.timeout ?? PI_SHELL_TIMEOUT_SECONDS }, api, context)
   }
 }

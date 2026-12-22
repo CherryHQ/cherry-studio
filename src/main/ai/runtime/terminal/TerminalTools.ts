@@ -486,15 +486,19 @@ export class TerminalTools {
     }
   }
 
-  takeCompletions(thread: string) {
-    return this.service.takeShellCompletions(this.conversationId, thread)
+  pendingCompletions(thread: string) {
+    return this.service.pendingShellCompletions(this.conversationId, thread)
   }
 
-  durableBackground(waitSeconds?: number): BackgroundBashExec {
+  acknowledgeCompletions(thread: string, tasks: ReturnType<TerminalTools['pendingCompletions']>) {
+    this.service.acknowledgeShellCompletions(this.conversationId, thread, tasks)
+  }
+
+  durableBackground(waitSeconds?: () => number | undefined): BackgroundBashExec {
     return (command, options, context) => {
       const call = this.scope.getStore()
       if (!call) throw new Error('Shell call has no native identity')
-      return this.durableExec(command, options, context, call, options.runInBackground, waitSeconds)
+      return this.durableExec(command, options, context, call, options.runInBackground, waitSeconds?.())
     }
   }
 

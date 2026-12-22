@@ -91,7 +91,7 @@ export interface TerminalResourceRef {
 }
 class HostCapacityError extends Error {}
 interface Execution {
-  completion?: 'pending' | 'delivered'
+  completion?: 'pending' | 'delivered' | 'discarded'
   reservation?: { context: TerminalLease['context']; turnId: string; cancelled: boolean }
   ref: TerminalResourceRef
   kind: TerminalLaunch['kind']
@@ -814,7 +814,7 @@ export class TerminalService extends BaseService {
     if (execution?.ref.host.generation === ref.host.generation) execution.onOutput = undefined
   }
 
-  takeShellCompletions(conversationId: TerminalConversationId, thread: string) {
+  pendingShellCompletions(conversationId: TerminalConversationId, thread: string) {
     const conversation = this.conversations.get(conversationId)
     if (!conversation || conversation.sealed) return []
     const updates: (Pick<TerminalResourceState, 'outputCursor' | 'stopReason' | 'cleanup'> & {
@@ -825,7 +825,6 @@ export class TerminalService extends BaseService {
       const state = execution.state
       if (execution.completion !== 'pending' || !state || state.context.contextId !== thread) continue
       if (state.cleanup !== 'confirmed' && state.cleanup !== 'unconfirmed') continue
-      execution.completion = 'delivered'
       updates.push({
         executionId: state.id,
         outputCursor: state.outputCursor,
@@ -835,6 +834,19 @@ export class TerminalService extends BaseService {
       })
     }
     return updates
+  }
+
+  acknowledgeShellCompletions(
+    conversationId: TerminalConversationId,
+    thread: string,
+    tasks: readonly { executionId: TerminalResourceId }[]
+  ) {
+    const conversation = this.conversations.get(conversationId)
+    for (const { executionId } of tasks) {
+      const execution = conversation?.executions.get(executionId)
+      if (execution?.completion === 'pending' && execution.state?.context.contextId === thread)
+        execution.completion = 'delivered'
+    }
   }
 
   async wait(
@@ -920,6 +932,8 @@ export class TerminalService extends BaseService {
               cancelRevision: resource.cancelRevision
             })
             if (receipt.kind === 'rejected') {
+              // Host has already started stopping. Output can delay its closing snapshot in Main.
+              if (receipt.reason === 'closing') continue
               const current = execution.state
               if (
                 current?.retention.kind === 'turn' &&
@@ -1518,6 +1532,9 @@ export class TerminalService extends BaseService {
     const conversation = this.conversations.get(conversationId)
     if (!conversation) return []
     conversation.sealed = true
+    for (const execution of conversation.executions.values()) {
+      if (execution.kind === 'pipe') execution.completion = 'discarded'
+    }
     conversation.revision++
     const host = conversation.host
     if (host && host.phase !== 'lost' && host.phase !== 'closing') {

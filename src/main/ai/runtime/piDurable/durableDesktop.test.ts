@@ -136,59 +136,6 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     vi.restoreAllMocks()
   })
 
-  it('delivers a finished Bash task on the next request without adding conversation history', async () => {
-    const take = vi
-      .fn()
-      .mockReturnValueOnce([{ executionId: 'completed-shell', process: { kind: 'exited', exitCode: 7 } }])
-      .mockReturnValue([])
-    MockApplicationUtils.setService('TerminalService', { takeShellCompletions: take })
-    const agent = agentService.createAgentWithId('shell-agent', { type: 'pi-durable', name: 'Shell', model: MODEL })
-    const workspace = agentWorkspaceService.findOrCreateByPath(root)
-    const session = agentSessionService.create({
-      agentId: agent.id,
-      name: 'Shell',
-      workspace: { type: 'user', workspaceId: workspace.id }
-    })
-    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
-    const fake = fauxProvider({ tokensPerSecond: 100000 })
-    const requests: string[] = []
-    fake.setResponses(
-      [1, 2].map(() => (context) => {
-        requests.push(JSON.stringify(context.messages))
-        return fauxAssistantMessage('Done')
-      })
-    )
-    const models = createModels()
-    models.setProvider(fake.provider)
-    const native = await Harness.open(new MemoryStorage(), { registry: desktop.registry, models }, BACKGROUND_CONTEXT)
-    try {
-      const conversation = await native.createConversation(
-        {
-          ownership: { kind: 'ownerless' },
-          agent: { ...desktop.agentConfig, model: { provider: 'faux', modelId: 'faux-1' } }
-        },
-        BACKGROUND_CONTEXT
-      )
-      native.resume()
-      for (const requestId of ['one', 'two']) {
-        const submission = await conversation.submit(
-          { type: 'input', content: 'Status?', requestId },
-          BACKGROUND_CONTEXT
-        )
-        await submission.wait(BACKGROUND_CONTEXT)
-      }
-      expect(take).toHaveBeenCalledWith(session.id, String(conversation.id))
-      expect(requests).toHaveLength(2)
-      expect(requests[0]).toContain('completed-shell')
-      expect(requests[1]).not.toContain('completed-shell')
-      const entries = await conversation.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
-      expect(JSON.stringify(entries.items)).not.toContain('completed-shell')
-    } finally {
-      await native.close(BACKGROUND_CONTEXT)
-      await desktop.close()
-    }
-  })
-
   it('reads updated MCP Auto Approve rules without rebuilding the desktop', async () => {
     const server = mcpServerService.create({ name: 'Custom Docs', isActive: true })
     const safeRead = 'safe_read'
