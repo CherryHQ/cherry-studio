@@ -909,7 +909,7 @@ export const REGRESSION_CASES = [
       'Agent workbench New tab launcher restores keyboard focus despite closed dialogs and menus, so tool quick keys work',
     tasks: ['agents', 'daily-1222', 'daily-20261222'],
     phase: 'agentRuntimes',
-    capabilities: []
+    capabilities: ['systemFilePicker']
   },
   {
     id: 'MP-184',
