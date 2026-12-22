@@ -658,6 +658,41 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(agentGlobalSkillService.listBySourcePluginId('builtin.code-mate')).toEqual([])
   })
 
+  it('broadcasts built-in skill changes after refreshing access and ignores standalone skills', async () => {
+    const pluginId = 'builtin.files'
+    const name = 'office-transform'
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const files = registerBuiltinPlugins.getBuiltinServerPlugins().filter((mod) => mod.id === pluginId)
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(files)
+    const skill = agentGlobalSkillService.insert({ name, folderName: name, source: 'builtin', contentHash: 'a' })
+    const standalone = agentGlobalSkillService.insert({
+      name: 'standalone',
+      folderName: 'standalone',
+      source: 'local',
+      contentHash: 'b'
+    })
+    await manager._doInit()
+    try {
+      const snapshots: { payload: unknown; disabledSkills: string[] }[] = []
+      broadcastSpy.mockImplementation((event, payload) => {
+        if (event === 'plugin.access_changed') {
+          snapshots.push({ payload, disabledSkills: manager.getBuiltinAccess(pluginId).disabledSkills })
+        }
+      })
+      agentGlobalSkillService.updateGlobalEnabled(skill.id, false)
+      agentGlobalSkillService.updateGlobalEnabled(skill.id, true)
+      expect(agentGlobalSkillService.updateGlobalEnabled(standalone.id, false)?.isGlobalEnabled).toBe(false)
+      expect(snapshots).toEqual([
+        { payload: { pluginId }, disabledSkills: [name] },
+        { payload: { pluginId }, disabledSkills: [] }
+      ])
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+      await registry._doDestroy()
+    }
+  })
+
   it.each([
     ['builtin.code-mate', 'code-mate-openclaw'],
     ['builtin.files', 'office-transform'],

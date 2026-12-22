@@ -11,7 +11,6 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import useSWR from 'swr'
 
 import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
 import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
@@ -39,7 +38,6 @@ import {
   Switch,
   Tooltip
 } from '@cherrystudio/ui'
-import { useDataChange } from '@data/hooks/useDataApi'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import {
@@ -55,6 +53,7 @@ import {
   SettingsContentColumn,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { usePluginAccess } from '@renderer/hooks/usePluginAccess'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   clearPluginUiPersistCache,
@@ -67,7 +66,7 @@ import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
-import type { ComponentChange, McpComponentAccess } from '@shared/data/types/mcpServer'
+import type { ComponentChange } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -626,15 +625,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     data: access,
     isLoading: loadingAccess,
     mutate: mutateAccess
-  } = useSWR<McpComponentAccess>(
-    hasBuiltinComponents ? ['plugin.access.get', pluginId] : null,
-    () => ipcApi.request('plugin.access.get', { pluginId }),
-    { revalidateOnFocus: false, shouldRetryOnError: false }
-  )
-  useIpcOn('plugin.access_changed', ({ pluginId: changed }) => {
-    if (hasBuiltinComponents && (!changed || changed === pluginId)) void mutateAccess()
-  })
-  useDataChange(hasBuiltinComponents ? '/skills' : [], () => void mutateAccess())
+  } = usePluginAccess(pluginId, hasBuiltinComponents)
   const [savingComponent, setSavingComponent] = useState(false)
   const toggleComponent = async (body: ComponentChange) => {
     setSavingComponent(true)

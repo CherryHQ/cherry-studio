@@ -11,6 +11,7 @@ import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
+import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
 import { ipcApi } from '@renderer/ipc'
 import type * as BuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import {
@@ -19,6 +20,7 @@ import {
   uiPluginRegistry,
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { toast } from '@renderer/services/toast'
 import type { McpComponentAccess, ComponentChange } from '@shared/data/types/mcpServer'
 
 import { ExtensionsLayout } from '../../ExtensionsLayout'
@@ -73,6 +75,7 @@ vi.mock('@renderer/data/hooks/useDataApi', async () => {
       return path.startsWith('/mcp-access') ? { data, mutate } : { data: [], refetch: refetchSkillsMock }
     },
     useDataChange: vi.fn(),
+    useWriteCache: () => vi.fn(),
     useInvalidateCache: () => vi.fn()
   }
 })
@@ -462,6 +465,104 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     } finally {
       bridge.dispose()
     }
+  })
+
+  function renderSkillAccess(withRuntime = true) {
+    const pluginId = 'builtin.files'
+    const name = 'office-transform'
+    const item = {
+      id: pluginId,
+      builtin: true,
+      installState: 'installed-enabled',
+      display: { displayName: 'Files' },
+      skills: [name, 'another-skill'].map((id) => ({ id, name: id, relativeDir: id })),
+      mcpServers: []
+    }
+    const registry = new UiPluginRegistry()
+    const cache = new Map()
+    let disabledSkills = ['another-skill']
+    const read = vi.fn(async () => ({ disabledSkills, servers: {} }))
+    const patch = vi.fn(() => {
+      disabledSkills = [name, 'another-skill']
+      return { disabledSkills, servers: {} }
+    })
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.get') return item
+      if (route === 'plugin.access.get') return read()
+      if (route === 'plugin.access.patch') return patch()
+      if (route === 'app.get_info') return { homePath: '', resourcesPath: '' }
+      return undefined
+    }) as typeof ipcApi.request)
+    function Runtime() {
+      useWindowRuntime()
+      return null
+    }
+    window.root = document.createElement('div')
+    const page = (visible: boolean) => (
+      <SWRConfig value={{ provider: () => cache }}>
+        {withRuntime && <Runtime />}
+        {visible && <PluginSettingsDetail pluginId={pluginId} registry={registry} />}
+      </SWRConfig>
+    )
+    const { rerender } = render(page(true))
+    return {
+      toggle: () => screen.getByRole('switch', { name }),
+      show: (visible: boolean) => rerender(page(visible)),
+      change: async (enabled: boolean) => {
+        disabledSkills = enabled ? ['another-skill'] : [name, 'another-skill']
+        await act(async () => emitIpcEvent('plugin.access_changed', { pluginId }))
+      },
+      read,
+      patch
+    }
+  }
+
+  it.each([true, false])(
+    'shows saved skill enabled=%s on immediate return before any remount read resolves',
+    async (enabled) => {
+      const { toggle, show, change, read } = renderSkillAccess()
+      await waitFor(() => expect(toggle()).toBeEnabled())
+      if (enabled) {
+        fireEvent.click(toggle())
+        await waitFor(() => expect(toggle()).not.toBeChecked())
+      }
+      show(false)
+      read.mockClear()
+      await act(async () => emitIpcEvent('plugin.access_changed', { pluginId: 'builtin.knowledge' }))
+      expect(read).not.toHaveBeenCalled()
+      await change(enabled)
+      // Hold the mount request so a late refresh cannot hide a stale first render.
+      read.mockReturnValue(new Promise(() => {}))
+      show(true)
+      await waitFor(() => expect(toggle()).toBeEnabled())
+      if (enabled) expect(toggle()).toBeChecked()
+      else expect(toggle()).not.toBeChecked()
+      expect(screen.getByRole('switch', { name: 'another-skill' })).not.toBeChecked()
+    }
+  )
+
+  it('rechecks access on a quick remount without the window runtime', async () => {
+    const { toggle, show, change } = renderSkillAccess(false)
+    await waitFor(() => expect(toggle()).toBeEnabled())
+    expect(toggle()).toBeChecked()
+    show(false)
+    await change(false)
+    show(true)
+    await waitFor(() => expect(toggle()).not.toBeChecked())
+  })
+
+  it('keeps the saved skill switch and reports a failed direct change', async () => {
+    const error = vi.spyOn(toast, 'error').mockReturnValue('save-failed')
+    const { toggle, patch } = renderSkillAccess(false)
+    await waitFor(() => expect(toggle()).toBeEnabled())
+    patch.mockImplementationOnce(() => {
+      throw new Error('write failed')
+    })
+    fireEvent.click(toggle())
+    await waitFor(() => expect(error).toHaveBeenCalledWith({ title: 'Save failed' }))
+    expect(toggle()).toBeChecked()
+    expect(toggle()).toBeEnabled()
+    error.mockRestore()
   })
 
   it('retains individual tool choices through server toggles and allows opting into auto-approval', async () => {
