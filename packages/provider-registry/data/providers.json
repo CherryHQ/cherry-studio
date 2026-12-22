@@ -1967,7 +1967,6 @@
           "official": "https://www.qianwenai.com/benefits/tokenplan"
         }
       },
-      "modelListSource": "registry",
       "name": "Qwen Token Plan",
       "serverTools": [
         {
@@ -3109,5 +3108,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "cc54cd54d6fb6723"
+  "version": "784bbf7bd7ea5707"
 }

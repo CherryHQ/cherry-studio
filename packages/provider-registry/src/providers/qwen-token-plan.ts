@@ -66,7 +66,6 @@ export default defineProvider({
   id: 'qwen-token-plan',
   name: 'Qwen Token Plan',
   availableInEditions: ['global', 'cn'],
-  modelListSource: 'registry',
   defaultChatEndpoint: 'openai-chat-completions',
   endpointConfigs: {
     'anthropic-messages': {
