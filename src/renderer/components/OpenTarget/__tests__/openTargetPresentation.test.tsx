@@ -44,8 +44,8 @@ describe('buildOpenTargetMenuItems', () => {
     ])
 
     const defaultApp = items[0]
-    if (defaultApp?.type !== 'item') throw new Error('Expected the default app item')
-    defaultApp.onSelect()
+    if (defaultApp?.type !== 'command') throw new Error('Expected the default app item')
+    defaultApp.run()
     expect(onOpen).toHaveBeenCalledWith(targets[2])
   })
 

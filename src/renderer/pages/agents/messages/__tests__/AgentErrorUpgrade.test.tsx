@@ -67,6 +67,17 @@ it('keeps the upgrade available after a failed install and displays its reason',
   expect(screen.getByRole('button', { name: 'Codex CLI · 升级至 2.0.0' })).toBeEnabled()
 })
 
+it.each([
+  ['package_resolution', 'npm error code ETARGET', /包版本.*ETARGET/],
+  ['incompatible_runtime', 'npm error code EBADENGINE', /运行时.*EBADENGINE/]
+] as const)('shows %s alongside the installer detail', async (reason, detail, message) => {
+  const user = userEvent.setup()
+  render(<AgentErrorUpgrade agentId="codex" />)
+  await user.click(await screen.findByRole('button', { name: 'Codex CLI · 升级至 2.0.0' }))
+  await act(async () => finishInstall({ ok: false, reason, detail }))
+  expect(screen.getByRole('alert')).toHaveTextContent(message)
+})
+
 it('does not offer an upgrade when the installed version is current', async () => {
   canUpgrade = false
   render(<AgentErrorUpgrade agentId="codex" />)

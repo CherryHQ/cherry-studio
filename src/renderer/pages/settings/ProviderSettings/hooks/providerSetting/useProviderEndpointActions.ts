@@ -46,6 +46,7 @@ interface UseProviderEndpointActionsParams {
   apiHost: string
   setApiHost: (value: string) => void
   providerApiHost: string
+  providerAnthropicHost?: string
   anthropicApiHost: string
   setAnthropicApiHost: (value: string) => void
   apiVersion: string
@@ -61,6 +62,7 @@ export function useProviderEndpointActions({
   apiHost,
   setApiHost,
   providerApiHost,
+  providerAnthropicHost,
   anthropicApiHost,
   setAnthropicApiHost,
   apiVersion,
@@ -203,6 +205,9 @@ export function useProviderEndpointActions({
     ]
   )
 
+  const persistedAnthropicApiHost =
+    providerAnthropicHost ?? provider?.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl ?? ''
+
   const commitAnthropicApiHost = useCallback(
     async (explicitNext?: string): Promise<boolean> => {
       if (!provider) {
@@ -211,6 +216,12 @@ export function useProviderEndpointActions({
 
       const rawHost = explicitNext !== undefined ? explicitNext : anthropicApiHost
       const trimmedHost = trim(rawHost)
+      if (!validateApiHost(trimmedHost)) {
+        setAnthropicApiHost(persistedAnthropicApiHost)
+        toast.error(t('settings.provider.api_host_no_valid'))
+        return false
+      }
+
       try {
         if (trimmedHost) {
           const nextEndpointConfigs = {
@@ -236,7 +247,7 @@ export function useProviderEndpointActions({
         return false
       }
     },
-    [anthropicApiHost, patchProvider, provider, setAnthropicApiHost, t]
+    [anthropicApiHost, patchProvider, persistedAnthropicApiHost, provider, setAnthropicApiHost, t]
   )
 
   const commitApiVersion = useCallback(async (): Promise<boolean> => {

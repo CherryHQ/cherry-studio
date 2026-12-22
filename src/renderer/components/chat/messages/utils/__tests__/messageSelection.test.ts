@@ -224,4 +224,49 @@ describe('messageSelection', () => {
 
     expect(getSelectedMessagesRichClipboardContent(['a'], messages, partsByMessageId)).toBeNull()
   })
+
+  it('excludes marker and hidden-only-part messages from multi-select exports and clipboard copies', () => {
+    const scheduledRun = {
+      taskId: 'task-1',
+      taskName: 'Digest',
+      runId: 'run-1',
+      firedAt: '2026-12-14T08:00:00.000Z'
+    }
+    const messages: MessageListItem[] = [
+      { ...createMessage('report-marker', 'user'), presentation: 'marker' },
+      createMessage('hidden-report', 'user'),
+      createMessage('clear-boundary', 'user'),
+      createMessage('reply-1', 'assistant')
+    ]
+    const partsByMessageId: Record<string, CherryMessagePart[]> = {
+      'report-marker': [{ type: 'data-scheduled-run-report', data: { ...scheduledRun, report: 'Raw secret report.' } }],
+      'hidden-report': [
+        { type: 'data-scheduled-run-report', data: { ...scheduledRun, report: 'Forked secret report.' } }
+      ],
+      'clear-boundary': [{ type: 'data-clear', data: {} }],
+      'reply-1': [{ type: 'text', text: 'Agent summary for user' }]
+    }
+
+    expect(
+      createSelectedMessageExportViews(
+        ['report-marker', 'hidden-report', 'clear-boundary', 'reply-1'],
+        messages,
+        partsByMessageId
+      ).map((m) => m.id)
+    ).toEqual(['reply-1'])
+    expect(
+      getSelectedMessagesPlainText(
+        ['report-marker', 'hidden-report', 'clear-boundary', 'reply-1'],
+        messages,
+        partsByMessageId
+      )
+    ).toBe('Agent summary for user')
+    expect(
+      getSelectedMessagesRichClipboardContent(
+        ['report-marker', 'hidden-report', 'clear-boundary', 'reply-1'],
+        messages,
+        partsByMessageId
+      )
+    ).toBeNull()
+  })
 })

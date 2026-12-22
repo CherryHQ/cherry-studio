@@ -1,5 +1,5 @@
 import { isToolUIPart } from 'ai'
-import { and, asc, desc, eq, getTableColumns, inArray, lt, or, sql } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
 import * as z from 'zod'
 
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -444,26 +444,40 @@ export function hydrateAgentSessionMessagePartRefsTx(
   partIds: readonly string[] | undefined,
   shouldHydratePart: (part: CherryMessagePart) => boolean
 ): CherryMessagePart[] {
-  let hydratedParts: CherryMessagePart[] | undefined
+  const candidates: Array<{ index: number; part: TerminalTool; refPartId: string }> = []
   for (const [index, part] of parts.entries()) {
     if (!hasDeferredResult(part) || !shouldHydratePart(part)) continue
-    const refPartId = deferredToolRefPartId(part) ?? partIds?.[index] ?? ''
-    const stored = db
-      .select({ output: toolOutputs.output })
+    candidates.push({ index, part, refPartId: deferredToolRefPartId(part) ?? partIds?.[index] ?? '' })
+  }
+  if (candidates.length === 0) return parts
+
+  const toolCallIds = [...new Set(candidates.map((c) => c.part.toolCallId))]
+  const outputsByKey = new Map<string, unknown>()
+  for (let i = 0; i < toolCallIds.length; i += SQLITE_INARRAY_CHUNK) {
+    const rows = db
+      .select({ toolCallId: toolOutputs.toolCallId, partId: toolOutputs.partId, output: toolOutputs.output })
       .from(toolOutputs)
       .where(
         and(
           eq(toolOutputs.messageId, messageId),
-          eq(toolOutputs.toolCallId, part.toolCallId),
-          or(eq(toolOutputs.partId, refPartId), eq(toolOutputs.partId, ''))
+          inArray(toolOutputs.toolCallId, toolCallIds.slice(i, i + SQLITE_INARRAY_CHUNK))
         )
       )
-      .orderBy(desc(toolOutputs.partId))
-      .limit(1)
-      .get()
-    if (!stored) continue
+      .all()
+    for (const row of rows) {
+      outputsByKey.set(`${row.toolCallId}\0${row.partId}`, row.output)
+    }
+  }
+
+  let hydratedParts: CherryMessagePart[] | undefined
+  for (const { index, part, refPartId } of candidates) {
+    const specificKey = refPartId ? `${part.toolCallId}\0${refPartId}` : undefined
+    const legacyKey = `${part.toolCallId}\0`
+    const key =
+      specificKey && outputsByKey.has(specificKey) ? specificKey : outputsByKey.has(legacyKey) ? legacyKey : undefined
+    if (!key) continue
     hydratedParts ??= [...parts]
-    hydratedParts[index] = hydrateResult(part, stored.output)
+    hydratedParts[index] = hydrateResult(part, outputsByKey.get(key))
   }
   return hydratedParts ?? parts
 }

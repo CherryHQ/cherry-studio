@@ -28,10 +28,12 @@ type ToolMetadata = {
   name: string
   parentToolCallId?: string | null
   sdkBlockType?: string
+  connector?: McpToolDisplayMetadata['connector']
   serverName?: string
   serverId?: string
   toolType?: 'mcp' | 'provider'
   displayName?: string
+  title?: string
   description?: string
 }
 
@@ -329,14 +331,16 @@ export class ClaudeMessageMetadata {
     if (!metadata) return
 
     state.toolType = 'mcp'
+    state.connector = metadata.connector
     state.serverName = metadata.serverName
     state.serverId = metadata.serverId
     state.displayName = metadata.name
+    state.title = metadata.title
     state.description = metadata.description
   }
 
   private getToolTitle(state: ToolMetadata): string | undefined {
-    const toolName = state.displayName ?? state.name
+    const toolName = state.title ?? state.displayName ?? state.name
     return state.toolType === 'mcp' && state.serverName ? `${state.serverName}: ${toolName}` : undefined
   }
 
@@ -356,7 +360,9 @@ export class ClaudeMessageMetadata {
         ...(canonicalTool !== undefined && { canonicalTool: canonicalTool as JSONValue }),
         tool: {
           type: state.toolType ?? 'provider',
+          ...(state.connector && { connector: state.connector }),
           ...(state.displayName ? { name: state.displayName } : {}),
+          ...(state.title ? { title: state.title } : {}),
           ...(state.description ? { description: state.description } : {}),
           ...(state.serverName ? { serverName: state.serverName } : {}),
           ...(state.serverId ? { serverId: state.serverId } : {})
@@ -372,6 +378,7 @@ export class ClaudeMessageMetadata {
       metadata: {
         type: 'mcp',
         name: state.displayName ?? state.name,
+        ...(state.title ? { title: state.title } : {}),
         ...(state.description ? { description: state.description } : {}),
         serverName: state.serverName ?? 'MCP',
         serverId: state.serverId ?? state.serverName ?? 'unknown'

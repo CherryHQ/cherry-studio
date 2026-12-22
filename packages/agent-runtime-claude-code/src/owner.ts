@@ -106,6 +106,7 @@ export class ClaudeOwner {
   private readonly archives = new Map<string, ClaudeArchive>()
   private reading?: Promise<boolean>
   private buffered?: SDKMessage[]
+  private knownSkills?: ReadonlySet<string>
 
   constructor(
     private readonly runtime: ClaudeCodeRuntimeOptions,
@@ -119,11 +120,15 @@ export class ClaudeOwner {
     this.projection(sessionId)
   }
 
+  setKnownSkills(skills: ReadonlySet<string>): void {
+    this.knownSkills = skills
+  }
+
   projection(sessionId: string, agentId?: string): ClaudeProjection {
     const thread = claudeThread(this.runtime.backendId, sessionId, agentId)
     let projection = this.projections.get(thread.id)
     if (!projection) {
-      projection = new ClaudeProjection(thread, this.report)
+      projection = new ClaudeProjection(thread, this.report, () => this.knownSkills)
       this.projections.set(thread.id, projection)
     }
     return projection
@@ -203,12 +208,11 @@ export class ClaudeOwner {
     }
   }
 
-  private contextWindow(model: string): number | undefined {
-    const native = this.contextWindows.get(model)
-    if (native !== undefined) return native
+  private contextBudget(model: string) {
     const declared = this.runtime.contextWindow
     const normalize = (id: string) => id.replace(/\[1m\]$/i, '')
-    return declared && normalize(declared.model) === normalize(model) ? declared.tokens : undefined
+    if (declared && normalize(declared.model) === normalize(model)) return declared
+    return { tokens: this.contextWindows.get(model), outputReservation: undefined }
   }
 
   async contextUsage(projection: ClaudeProjection): Promise<OperationResult<ThreadContextUsage>> {
@@ -220,7 +224,8 @@ export class ClaudeOwner {
     let result: OperationResult<ThreadContextUsage>
     try {
       const native = await this.sdk.getContextUsage()
-      const value = normalizeContextUsage(native, this.contextWindow(native.model))
+      const budget = this.contextBudget(native.model)
+      const value = normalizeContextUsage(native, budget.tokens, budget.outputReservation)
       result = {
         status: 'confirmed',
         value: { ...value, revision: `${this.activeSession}:${epoch}:${value.revision}` }
@@ -672,7 +677,7 @@ export class ClaudeOwner {
       const usage =
         event.type === 'message_start' ? event.message.usage : event.type === 'message_delta' ? event.usage : undefined
       const model = this.contextModel ?? this.config.model
-      const window = model ? this.contextWindow(model) : undefined
+      const budget = model ? this.contextBudget(model) : undefined
       if (event.type === 'message_start') this.liveInputUsage = {}
       if (usage) {
         for (const key of ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'] as const)
@@ -689,7 +694,10 @@ export class ClaudeOwner {
             status: 'confirmed',
             value: {
               model,
-              ...(window === undefined ? {} : { contextWindow: window }),
+              ...(budget?.tokens !== undefined && { contextWindow: budget.tokens }),
+              ...(budget?.outputReservation !== undefined && {
+                outputReservation: { tokens: budget.outputReservation, precision: 'reported' as const }
+              }),
               revision: `${this.activeSession}:${this.contextEpoch}:${message.uuid}`,
               basis: 'last-request',
               used: { tokens, precision: 'reported' }
@@ -757,6 +765,7 @@ export class ClaudeOwner {
         case 'elicitation_complete':
         case 'mirror_error':
         case 'informational':
+        case 'session_writes_lost':
           break
         default: {
           const exhaustive: never = message
@@ -975,7 +984,7 @@ export class ClaudeOwner {
           await this.exit
         })(),
         new Promise<void>((resolve) => {
-          // SDK 0.3.311 escalates after 2s + 5s; allow exit delivery and source drain afterward.
+          // The SDK escalates after 2s + 5s. Allow exit delivery and source drain afterward.
           timeout = setTimeout(resolve, 10_000)
         })
       ])

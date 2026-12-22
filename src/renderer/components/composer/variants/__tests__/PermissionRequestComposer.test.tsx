@@ -367,7 +367,7 @@ describe('PermissionRequestComposer', () => {
       <PermissionRequestComposer request={makeRequest({ source })} onRespond={onRespond} onOpenSource={onOpenSource} />
     )
 
-    await user.tab()
+    screen.getByRole('button', { name: 'Review changes' }).focus()
     await user.keyboard('{Enter}')
 
     expect(onOpenSource).toHaveBeenCalledWith(source)
@@ -410,7 +410,6 @@ describe('PermissionRequestComposer', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     await user.type(screen.getByRole('textbox', { name: 'Reason for rejection (optional)' }), '  use a copy instead  ')
     await user.click(screen.getByRole('button', { name: 'Deny' }))
 
@@ -716,7 +715,6 @@ describe('PermissionRequestComposer', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     const reason = screen.getByRole('textbox', { name: 'Reason for rejection (optional)' })
     await user.click(reason)
     await user.keyboard('use a copy instead{Enter}')
@@ -730,21 +728,18 @@ describe('PermissionRequestComposer', () => {
     expect(reason).toHaveValue('use a copy instead')
   })
 
-  it('approves when Enter is pressed inside an empty rejection reason', async () => {
+  it('never approves when Enter is pressed inside an empty rejection reason', async () => {
     const user = userEvent.setup()
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     const reason = screen.getByRole('textbox', { name: 'Reason for rejection (optional)' })
     await user.click(reason)
     await user.keyboard('{Enter}')
 
-    await waitFor(() => expect(onRespond).toHaveBeenCalledTimes(1))
-    expect(onRespond).toHaveBeenCalledWith({
-      match: makeRequest().match,
-      approved: true
-    })
+    expect(onRespond).not.toHaveBeenCalled()
+    await user.type(reason, 'change the plan')
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
   })
 
   it('keeps Escape inside the rejection reason from triggering the global deny shortcut', async () => {
@@ -752,7 +747,6 @@ describe('PermissionRequestComposer', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     const reason = screen.getByRole('textbox', { name: 'Reason for rejection (optional)' })
     await user.click(reason)
     await user.keyboard('{Escape}')
@@ -765,7 +759,6 @@ describe('PermissionRequestComposer', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     const reason = screen.getByRole('textbox', { name: 'Reason for rejection (optional)' })
     await user.click(reason)
     await user.keyboard('use a copy{Shift>}{Enter}{/Shift}instead')
@@ -779,7 +772,6 @@ describe('PermissionRequestComposer', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     await user.type(screen.getByRole('textbox', { name: 'Reason for rejection (optional)' }), 'use a copy instead')
     fireEvent.keyDown(document, { key: 'Enter' })
 
@@ -796,7 +788,6 @@ describe('PermissionRequestComposer', () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     const { rerender } = render(<PermissionRequestComposer request={makeRequest()} onRespond={onRespond} />)
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     await user.type(screen.getByRole('textbox', { name: 'Reason for rejection (optional)' }), 'use a copy instead')
 
     rerender(
@@ -806,7 +797,6 @@ describe('PermissionRequestComposer', () => {
       />
     )
 
-    await user.click(screen.getByRole('button', { name: 'Reason for rejection (optional)' }))
     expect(screen.getByRole('textbox', { name: 'Reason for rejection (optional)' })).toHaveValue('')
   })
 
@@ -877,12 +867,14 @@ describe('PermissionRequestComposer', () => {
     }
 
     it.each([
+      ['update_agent', 'workspace', 'update_agent'],
       ['update_agent', 'assistant', 'update_agent'],
+      ['config_update', 'workspace', 'config_update'],
       ['config_update', 'cherry_tools', 'config_update']
     ])(
       "shows %s as each changed field's current and new value, read for that approval",
       async (_tool, serverId, name) => {
-        const approvalId = `approval-${name}`
+        const approvalId = `approval-${serverId}-${name}`
         vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({
           ok: true,
           data: { ok: true, summary: ['Model: Default Model → Other Model'] }
@@ -917,7 +909,7 @@ describe('PermissionRequestComposer', () => {
       })
       render(
         <PermissionRequestComposer
-          request={agentConfigRequest('approval-create', 'cherry_tools', 'agent_create', {
+          request={agentConfigRequest('approval-create', 'workspace', 'agent_create', {
             name: 'Reviewer',
             instructions: 'LONG_SYSTEM_PROMPT'
           })}
@@ -1122,6 +1114,34 @@ describe('PermissionRequestComposer', () => {
       approved: false,
       updatedInput: { localPermissionOption: 'persistent-deny' }
     })
+  })
+
+  it('routes typed feedback to the temporary denial when the agent accepts a reason alongside options', async () => {
+    const request = makeRequest()
+    const options = [
+      { optionId: 'yes', name: 'Allow', decision: 'accept' as const },
+      { optionId: 'no', name: 'Deny', decision: 'decline' as const }
+    ]
+    const onRespond = vi.fn()
+    const { rerender } = render(
+      <PermissionRequestComposer request={{ ...request, approvalOptions: options }} onRespond={onRespond} />
+    )
+    expect(screen.queryByRole('textbox')).toBeNull()
+    const toolCall = { ...request.toolCall, approvalPrompt: { options, acceptsDenialReason: true } }
+    rerender(<PermissionRequestComposer request={{ ...request, toolCall }} onRespond={onRespond} />)
+    const reason = screen.getByRole('textbox')
+    fireEvent.change(reason, { target: { value: 'Keep it read-only' } })
+    fireEvent.keyDown(reason, { key: 'Enter', isComposing: true })
+    expect(onRespond).not.toHaveBeenCalled()
+    fireEvent.keyDown(reason, { key: 'Enter' })
+    await waitFor(() =>
+      expect(onRespond).toHaveBeenCalledExactlyOnceWith({
+        match: request.match,
+        approved: false,
+        reason: 'Keep it read-only',
+        updatedInput: { localPermissionOption: 'no' }
+      })
+    )
   })
 
   it('orders compact local permission options from deny to allow (matching built-in agents)', () => {

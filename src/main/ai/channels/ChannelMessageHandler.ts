@@ -906,7 +906,7 @@ export class ChannelMessageHandler {
       const started = await startAgentSessionRun({
         sessionId: session.id,
         userParts,
-        listeners: [sentinel, new ChannelAdapterListener(adapter, chatId, false, responseOptions)],
+        listeners: [sentinel, new ChannelAdapterListener(adapter, chatId, responseOptions)],
         headless: true,
         permissionModeOverride: channel.permissionMode ?? undefined,
         requireIdle: { expectedAgentId: session.agentId }

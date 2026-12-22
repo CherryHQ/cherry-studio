@@ -19,6 +19,8 @@ import {
   type CanonicalToolCall
 } from '@cherrystudio/agent-runtime/tools'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
@@ -203,7 +205,7 @@ export class CodexSessionHost extends LocalConnection {
         config: this.config,
         headless: this.headless,
         signal,
-        isReadOnly: () => selectedPermissionMode(this.localSessionInfo.mode) === 'plan'
+        permissionMode: () => selectedPermissionMode(this.localSessionInfo.mode)
       })
       if (signal.aborted) {
         await browser?.dispose()
@@ -219,6 +221,10 @@ export class CodexSessionHost extends LocalConnection {
           ...(modelBinding && { modelProvider: CODEX_PROVIDER }),
           headless: this.headless,
           signal,
+          // A task run ends with a schema-checked result instead of free text.
+          ...(agentTaskRunService.isRunSession(this.sessionId) && {
+            outputSchema: TASK_RUN_RESULT_JSON_SCHEMA
+          }),
           mcp: this.browser && {
             name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
             url: this.browser.url,

@@ -1,3 +1,4 @@
+import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -455,5 +456,92 @@ describe('ollama think guard (#18695)', () => {
     ).toEqual({
       ollama: { think: 'high' }
     })
+  })
+})
+
+describe('Gemini uppercase ThinkingLevel enum normalization', () => {
+  const googleTarget = provider('google', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+  const openAITarget = provider('openai', ENDPOINT_TYPE.OPENAI_RESPONSES)
+
+  it.each([
+    ['MINIMAL', 'minimal'],
+    ['LOW', 'low'],
+    ['MEDIUM', 'medium'],
+    ['HIGH', 'high'],
+    ['XHIGH', 'xhigh']
+  ] as const)('normalizes %s to %s on same-dialect Google pass-through', (raw, expected) => {
+    expect(mapGeminiThinkingToProviderOptions(googleTarget, geminiModel, { thinkingLevel: raw })).toEqual({
+      google: { thinkingConfig: { thinkingLevel: expected } }
+    })
+  })
+
+  it('omits THINKING_LEVEL_UNSPECIFIED on same-dialect Google pass-through while preserving invalid levels verbatim', () => {
+    expect(
+      mapGeminiThinkingToProviderOptions(googleTarget, geminiModel, { thinkingLevel: 'THINKING_LEVEL_UNSPECIFIED' })
+    ).toBeUndefined()
+    expect(
+      mapGeminiThinkingToProviderOptions(googleTarget, geminiModel, {
+        thinkingLevel: 'THINKING_LEVEL_UNSPECIFIED',
+        includeThoughts: true
+      })
+    ).toEqual({ google: { thinkingConfig: { includeThoughts: true } } })
+    expect(
+      mapGeminiThinkingToProviderOptions(googleTarget, geminiModel, { thinkingLevel: 'fixture-invalid-level' })
+    ).toEqual({ google: { thinkingConfig: { thinkingLevel: 'fixture-invalid-level' } } })
+  })
+
+  it('produces Google providerOptions accepted by @ai-sdk/google for uppercase HIGH thinkingLevel', async () => {
+    let capturedBody: Record<string, unknown> | undefined
+    const fetch: typeof globalThis.fetch = async (_input, init) => {
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+          usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 }
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }
+    const providerOptions = mapGeminiThinkingToProviderOptions(googleTarget, geminiModel, { thinkingLevel: 'HIGH' })
+    const model = createGoogleGenerativeAI({ apiKey: 'test-key', fetch })('gemini-2.5-pro')
+
+    await model.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      providerOptions
+    })
+
+    expect(capturedBody?.generationConfig).toMatchObject({
+      thinkingConfig: { thinkingLevel: 'high' }
+    })
+  })
+
+  it.each([
+    ['LOW', 'low'],
+    ['MEDIUM', 'medium'],
+    ['HIGH', 'high']
+  ] as const)('normalizes uppercase %s to %s for cross-dialect targets', (raw, expected) => {
+    expect(mapGeminiThinkingToProviderOptions(openAITarget, openAIModel, { thinkingLevel: raw })).toEqual({
+      openai: { reasoningEffort: expected, forceReasoning: true }
+    })
+  })
+
+  it('falls back to thinkingBudget or includeThoughts when thinkingLevel is THINKING_LEVEL_UNSPECIFIED cross-dialect', () => {
+    expect(
+      mapGeminiThinkingToProviderOptions(openAITarget, openAIModel, {
+        thinkingLevel: 'THINKING_LEVEL_UNSPECIFIED',
+        thinkingBudget: 6000
+      })
+    ).toEqual({ openai: { reasoningEffort: 'medium', forceReasoning: true } })
+    expect(
+      mapGeminiThinkingToProviderOptions(openAITarget, openAIModel, {
+        thinkingLevel: 'THINKING_LEVEL_UNSPECIFIED',
+        includeThoughts: true
+      })
+    ).toEqual(mapGeminiThinkingToProviderOptions(openAITarget, openAIModel, { includeThoughts: true }))
+    expect(
+      mapGeminiThinkingToProviderOptions(openAITarget, openAIModel, {
+        thinkingLevel: 'THINKING_LEVEL_UNSPECIFIED'
+      })
+    ).toBeUndefined()
   })
 })

@@ -21,6 +21,12 @@ import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { type DispatchDecision, toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { t } from '@main/i18n'
+import {
+  CreateAgentToolInputSchema,
+  CreateAssistantToolInputSchema,
+  SelfUpdateToolInputSchema,
+  UpdateAgentToolInputSchema
+} from '@main/services/plugins/builtin/workspace/agentConfigToolSchemas'
 import { type AgentConfigToolKind, getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import type {
   AgentConfigChangePreview,
@@ -34,7 +40,6 @@ import {
   buildInitialAgentFormState,
   diffAgentUpdate
 } from '@shared/ai/agentForm'
-import { clampHeartbeatIntervalMinutes, normalizeHeartbeatTimeoutMinutes } from '@shared/ai/agentHeartbeat'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { buildCreateAssistantDto, DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
@@ -54,12 +59,6 @@ import { toAvatarEmoji } from '@shared/utils/emoji'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
 
-import {
-  CreateAgentToolInputSchema,
-  CreateAssistantToolInputSchema,
-  SelfUpdateToolInputSchema,
-  UpdateAgentToolInputSchema
-} from './agentConfigToolSchemas'
 import { createAgent } from './createAgent'
 
 const logger = loggerService.withContext('AgentConfigTool')
@@ -68,10 +67,10 @@ const logger = loggerService.withContext('AgentConfigTool')
 const NEW_AGENT_TYPE: AgentType = 'pi-durable'
 const SUMMARY_TEXT_MAX_LENGTH = 60
 export const CREATE_AGENT_TOOL_DESCRIPTION =
-  'Create a new Agent (an autonomous worker with its own tools, skills and workspace) only when the user explicitly asks for a new Agent, e.g. "建一个 Agent". Never use it to carry out or schedule a task yourself; scheduled or recurring work goes to cron. Propose the configuration first; the user approves every call. Omit model to use the default model.'
+  'Create a new Agent (an autonomous worker with its own tools, skills and workspace) only when the user explicitly asks for a new Agent, e.g. "建一个 Agent". Never use it to carry out or schedule a task yourself; scheduled or recurring work goes to cron. Propose the configuration first. Omit model to use the default model.'
 
 export const CREATE_ASSISTANT_TOOL_DESCRIPTION =
-  'Create a new Assistant (a chat persona with a prompt, a model and optional knowledge bases, MCP servers and web search) only when the user explicitly asks for a new Assistant, e.g. "建一个助手". Never use it to carry out or schedule a task yourself. Propose the configuration first; the user approves every call. Omit model to use the default model.'
+  'Create a new Assistant (a chat persona with a prompt, a model and optional knowledge bases, MCP servers and web search) only when the user explicitly asks for a new Assistant, e.g. "建一个助手". Never use it to carry out or schedule a task yourself. Propose the configuration first. Omit model to use the default model.'
 
 type SettingsInput = z.infer<typeof SelfUpdateToolInputSchema> & { name?: string }
 
@@ -241,13 +240,6 @@ function applySettingsInput(
     patch.languageMode = language.mode
     patch.languageCustom = language.mode === 'custom' ? language.language : ''
   }
-  if (input.heartbeat !== undefined) {
-    requireCapability(caps.heartbeat, 'heartbeat', agentType)
-    const { enabled, intervalMinutes, timeoutMinutes } = input.heartbeat
-    if (enabled !== undefined) patch.heartbeatEnabled = enabled
-    if (intervalMinutes !== undefined) patch.heartbeatInterval = clampHeartbeatIntervalMinutes(intervalMinutes)
-    if (timeoutMinutes !== undefined) patch.heartbeatTimeoutMinutes = normalizeHeartbeatTimeoutMinutes(timeoutMinutes)
-  }
 
   return applyAgentFormPatch(base, patch)
 }
@@ -270,7 +262,6 @@ type SummaryField =
   | 'mcpServers'
   | 'disabledTools'
   | 'language'
-  | 'heartbeat'
   | 'webSearch'
 
 const SUMMARY_FIELDS: readonly SummaryField[] = [
@@ -286,8 +277,7 @@ const SUMMARY_FIELDS: readonly SummaryField[] = [
   'knowledgeBases',
   'mcpServers',
   'disabledTools',
-  'language',
-  'heartbeat'
+  'language'
 ]
 
 const FIELD_LABEL: Record<SummaryField, () => string> = {
@@ -304,7 +294,6 @@ const FIELD_LABEL: Record<SummaryField, () => string> = {
   mcpServers: () => t('agent.config_tool.field.mcp_servers'),
   disabledTools: () => t('agent.config_tool.field.disabled_tools'),
   language: () => t('agent.config_tool.field.language'),
-  heartbeat: () => t('agent.config_tool.field.heartbeat'),
   webSearch: () => t('agent.config_tool.field.web_search')
 }
 
@@ -358,8 +347,6 @@ function rawValue(field: SummaryField, form: AgentFormState): unknown {
       return form.disabledTools
     case 'language':
       return form.languageMode === 'custom' ? form.languageCustom : form.languageMode
-    case 'heartbeat':
-      return [form.heartbeatEnabled, form.heartbeatInterval, form.heartbeatTimeoutMinutes]
     case 'webSearch':
       return false
   }
@@ -468,14 +455,6 @@ function displayValue(field: SummaryField, form: AgentFormState): string {
       if (form.languageMode === 'inherit') return t('agent.config_tool.value.language_inherit')
       if (form.languageMode === 'off') return t('agent.config_tool.value.language_off')
       return form.languageCustom
-    case 'heartbeat': {
-      const schedule = t('agent.config_tool.value.heartbeat_on', {
-        minutes: form.heartbeatInterval,
-        timeout: form.heartbeatTimeoutMinutes
-      })
-      // The schedule stays visible while off, so a schedule-only change still reads as one.
-      return form.heartbeatEnabled ? schedule : `${t('agent.config_tool.value.heartbeat_off')} · ${schedule}`
-    }
     case 'webSearch':
       return t('agent.config_tool.value.enabled')
   }
@@ -550,11 +529,7 @@ function describeCreated(blank: AgentFormState, created: AgentFormState): string
 }
 
 function agentHighlights(form: AgentFormState): string[] {
-  return [
-    displayValue('model', form),
-    displayValue('permissionMode', form),
-    ...(form.heartbeatEnabled ? [FIELD_LABEL.heartbeat()] : [])
-  ]
+  return [displayValue('model', form), displayValue('permissionMode', form)]
 }
 
 function assistantHighlights(form: AgentFormState, webSearch: boolean | undefined): string[] {
@@ -643,9 +618,6 @@ async function executeAgentCreate({
       agentSettings: {
         languageMode: created.languageMode,
         languageCustom: created.languageCustom,
-        heartbeatEnabled: created.heartbeatEnabled,
-        heartbeatInterval: created.heartbeatInterval,
-        heartbeatTimeoutMinutes: created.heartbeatTimeoutMinutes,
         envVarsText: ''
       }
     })
