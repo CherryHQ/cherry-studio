@@ -2172,6 +2172,7 @@
   "extensions.install.dropzone_hint": "mcp.json automaticky přepne na import MCP JSON",
   "extensions.install.dropzone_label": "Přetáhněte nebo vyberte .zip, .dxt, .mcpb nebo mcp.json",
   "extensions.install.file_placeholder": "Vyberte cestu k souboru .zip, .dxt, .mcpb nebo mcp.json",
+  "extensions.install.repreview": "Nový náhled",
   "extensions.install.skill.description": "Nainstalujte z Git URL, odkazu na dovednost, místní složky nebo archivu .zip",
   "extensions.install.skill.dropzone_hint": "Archiv musí obsahovat složku se souborem SKILL.md",
   "extensions.install.skill.dropzone_label": "Přetáhněte nebo vyberte archiv dovednosti .zip",
