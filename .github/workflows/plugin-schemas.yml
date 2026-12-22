@@ -90,7 +90,7 @@ jobs:
     environment: official-plugin-catalog
     concurrency:
       group: official-plugin-publication
-      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v7
         with:
