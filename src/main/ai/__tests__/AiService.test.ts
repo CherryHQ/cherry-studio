@@ -439,7 +439,8 @@ describe('AiService', () => {
       expect(ws.clients.size).toBe(0)
       expect(received).toHaveBeenCalledTimes(1)
       const headers = received.mock.calls[0][0]
-      expect(headers['session-id']).toMatch(/^cherry-codex:/)
+      expect(headers['session-id']).toBe('configured')
+      expect(headers['x-cherry-codex-topic']).toBeUndefined()
       expect(headers['x-client-request-id']).toBe(headers['session-id'])
     } finally {
       session.defaultSession.resolveProxy = previousProxy

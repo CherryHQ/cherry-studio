@@ -39,7 +39,7 @@ const request = withReasoningParamFallback(buildCodexFetch())
 function send(key = 'thread', signal?: AbortSignal, slot: HttpTraceFinalBodySlot = {}) {
   const init = {
     method: 'POST',
-    headers: { 'session-id': 'raw-topic', 'content-type': 'application/json', accept: 'text/event-stream' },
+    headers: { 'x-cherry-codex-topic': 'raw-topic', 'content-type': 'application/json', accept: 'text/event-stream' },
     signal,
     body: JSON.stringify({
       stream: true,
@@ -84,7 +84,7 @@ afterEach(async () => {
 
 it('reuses one authenticated socket per thread and traces the full coerced request', async () => {
   const slot: HttpTraceFinalBodySlot = {}
-  expect(await (await send('thread', undefined, slot)).text()).toBe(
+  expect(await (await send('thread', undefined, slot)).text()).toContain(
     'data: {"type":"response.completed","response":{"id":"r"}}\n\n'
   )
   await send()
@@ -97,6 +97,7 @@ it('reuses one authenticated socket per thread and traces the full coerced reque
     authorization: 'Bearer test',
     'chatgpt-account-id': 'acct'
   })
+  expect(handshakes[0]['x-cherry-codex-topic']).toBeUndefined()
   expect(handshakes[0]['content-type']).toBeUndefined()
   expect(handshakes[1]['session-id']).toBe('other')
   expect(frames[0]).toMatchObject({
@@ -106,7 +107,49 @@ it('reuses one authenticated socket per thread and traces the full coerced reque
     input: ['hello']
   })
   expect(frames[0]).not.toHaveProperty('max_output_tokens')
-  expect(frames[1]).toEqual({ type: 'response.create', ...JSON.parse(String(slot.body)) })
+  const { stream, ...payload } = JSON.parse(String(slot.body))
+  expect(stream).toBe(true)
+  expect(frames[1]).toEqual({ type: 'response.create', ...payload })
+})
+
+it('keeps explicit session and client IDs on both transports even with an agent cache key', async () => {
+  const headers = { 'Session-Id': 'configured', 'X-Client-Request-Id': 'turn' }
+  for (const stream of [true, false]) {
+    await request(url, { method: 'POST', headers, body: JSON.stringify({ stream, prompt_cache_key: 'agent' }) })
+  }
+  expect(handshakes[0]).toMatchObject({ 'session-id': 'configured', 'x-client-request-id': 'turn' })
+  const sent = new Headers(http.mock.calls[0][1]?.headers)
+  expect(sent.get('session-id')).toBe('configured')
+  expect(sent.get('x-client-request-id')).toBe('turn')
+})
+
+it('renegotiates when a custom routing header changes within a session', async () => {
+  for (const route of ['a', 'b']) {
+    await request(url, {
+      method: 'POST',
+      headers: { 'x-route': route },
+      body: JSON.stringify({ stream: true, prompt_cache_key: 'thread' })
+    })
+  }
+  expect(handshakes.map((h) => h['x-route'])).toEqual(['a', 'b'])
+})
+
+it('preserves the upgrade rate limit even if the error body is truncated', async () => {
+  const endpoint = createServer()
+  endpoint.on('upgrade', (_req, socket) => {
+    socket.end('HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 100\r\n\r\nshort')
+  })
+  endpoint.listen(0, '127.0.0.1')
+  await once(endpoint, 'listening')
+  try {
+    url = 'http://127.0.0.1:' + (endpoint.address() as { port: number }).port + '/responses'
+    const response = await send()
+    expect(response.status).toBe(429)
+    expect(response.headers.get('retry-after')).toBe('30')
+    expect(http).not.toHaveBeenCalled()
+  } finally {
+    endpoint.close()
+  }
 })
 
 it('uses sticky SSE after a pre-event disconnect and remembers the failure', async () => {
@@ -154,7 +197,7 @@ it('lets an active stream finish across a proxy change and retires its socket', 
 it('keeps probes and non-streaming calls on HTTP and hashes chat IDs consistently', async () => {
   await request(url.replace('responses', 'models'))
   await request(url, { method: 'POST', body: '{"stream":true}' })
-  await request(url, { method: 'POST', headers: { 'session-id': 'raw-topic' }, body: '{}' })
+  await request(url, { method: 'POST', headers: { 'x-cherry-codex-topic': 'raw-topic' }, body: '{}' })
   await send('')
   expect(http).toHaveBeenCalledTimes(3)
   for (const [, init] of http.mock.calls.slice(0, 2)) expect(new Headers(init?.headers).has('session-id')).toBe(false)

@@ -365,21 +365,6 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     expect(Object.keys(headers).filter((name) => name.toLowerCase() === 'user-agent')).toHaveLength(1)
   })
 
-  it.each(['', 'configured'])('derives the Codex session only without an explicit value (%s)', async (value) => {
-    const endpoint = ENDPOINT_TYPE.OPENAI_RESPONSES
-    const provider = makeProvider({
-      id: 'openai-codex',
-      settings: { extraHeaders: { 'Session-Id': value } },
-      defaultChatEndpoint: endpoint,
-      endpointConfigs: { [endpoint]: { baseUrl: 'https://chatgpt.com/backend-api/codex' } }
-    })
-    const config = await providerToAiSdkConfig(
-      provider,
-      makeModel({ providerId: provider.id, endpointTypes: [endpoint] })
-    )
-    expect(config.conversationHeader).toBe(value ? undefined : 'session-id')
-  })
-
   it('routes copied Copilot providers (uuid id + presetProviderId) through the Copilot OAuth builder', async () => {
     const provider = makeProvider({
       id: 'c1a2b3c4-d5e6-4f80-9012-3456789abcde',

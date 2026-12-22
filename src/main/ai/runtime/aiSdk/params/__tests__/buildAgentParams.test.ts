@@ -372,7 +372,7 @@ describe('buildAgentParams provider resolution', () => {
   })
 
   it.each([
-    ['opencode-go', 'openai-codex', 'session-id', 'topic-1:clear-1'],
+    ['opencode-go', 'openai-codex', 'x-cherry-codex-topic', 'topic-1:clear-1'],
     ['openai-codex', 'opencode-go', 'x-opencode-session', 'topic-1'],
     ['openai-codex', 'command-code', 'CommandCode-Session-Id', 'topic-1']
   ])('derives the clear boundary for %s falling back to %s', async (primary, id, header, expected) => {

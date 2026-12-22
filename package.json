@@ -395,6 +395,7 @@
     "@uiw/codemirror-extensions-langs": "4.25.7",
     "@uiw/codemirror-themes-all": "4.25.7",
     "@uiw/react-codemirror": "4.25.7",
+    "@vercel/ai-sdk-openai-websocket-fetch": "1.0.0",
     "@vitejs/plugin-react": "6.0.5",
     "@vitest/browser": "^5.1.2",
     "@vitest/coverage-v8": "^5.1.2",

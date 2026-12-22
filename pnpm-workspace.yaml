@@ -129,6 +129,8 @@ patchedDependencies:
   "@opeoginni/github-copilot-openai-compatible@1.0.0": patches/@opeoginni__github-copilot-openai-compatible@1.0.0.patch
   "@ai-sdk/amazon-bedrock@4.0.96": patches/@ai-sdk__amazon-bedrock@4.0.96.patch
   "@ai-sdk/openai@3.0.149": patches/@ai-sdk__openai@3.0.149.patch
+  # Remove when the ESM transport exposes socket creation, event and interruption hooks (#29621).
+  "@vercel/ai-sdk-openai-websocket-fetch@1.0.0": patches/@vercel__ai-sdk-openai-websocket-fetch@1.0.0.patch
   "@ai-sdk/google@3.0.146": patches/@ai-sdk__google@3.0.146.patch
   "@ai-sdk/anthropic": patches/@ai-sdk__anthropic.patch
   "@tiptap/extension-drag-handle@3.26.1": patches/@tiptap__extension-drag-handle@3.26.1.patch

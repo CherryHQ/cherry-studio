@@ -9,13 +9,19 @@ import { createHash } from 'node:crypto'
 
 export const CODEX_SKIP_WEBSOCKET = Symbol('codex.skipWebSocket')
 
+// Keep the automatically supplied topic distinct from an explicit session-id until request shaping.
+export const CODEX_TOPIC_HEADER = 'x-cherry-codex-topic'
+
 export function resolveCodexSessionId(
   headers: HeadersInit | undefined,
   body?: Record<string, unknown>
 ): string | undefined {
+  const base = new Headers(headers)
+  const session = base.get('session-id')
+  if (session) return session
   const key = body?.prompt_cache_key
   if (typeof key === 'string' && key.trim() && /^[ -~]+$/.test(key)) return key.trim()
-  const id = new Headers(headers).get('session-id')
+  const id = base.get(CODEX_TOPIC_HEADER)
   return id ? 'cherry-codex:' + createHash('sha256').update(id).digest('hex').slice(0, 32) : undefined
 }
 
@@ -72,9 +78,10 @@ export function buildCodexRequestHeaders(
   headers.set('Authorization', `Bearer ${creds.accessToken}`)
   if (creds.accountId) headers.set('chatgpt-account-id', creds.accountId)
   headers.set('OpenAI-Beta', 'responses=experimental')
+  headers.delete(CODEX_TOPIC_HEADER)
   if (sessionId) {
     headers.set('session-id', sessionId)
-    headers.set('x-client-request-id', sessionId)
+    if (!headers.get('x-client-request-id')) headers.set('x-client-request-id', sessionId)
   } else headers.delete('session-id')
   headers.set('originator', 'cherry-studio')
   headers.set('version', clientVersion)

@@ -54,7 +54,13 @@ import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
 import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
-import { CODEX_SKIP_WEBSOCKET, buildCodexRequestHeaders, prepareCodexBody, resolveCodexSessionId } from './codex'
+import {
+  CODEX_SKIP_WEBSOCKET,
+  CODEX_TOPIC_HEADER,
+  buildCodexRequestHeaders,
+  prepareCodexBody,
+  resolveCodexSessionId
+} from './codex'
 import { getCodexClientVersion } from './codexClientVersion'
 import { codexWebSocketPool } from './codexWebSocket'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
@@ -551,12 +557,9 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
   const baseURL = rawBaseUrl.replace(/\/+$/, '')
 
   const headers = { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
-  const explicitSession = Object.entries(headers).some(
-    ([name, value]) => name.toLowerCase() === 'session-id' && value?.trim()
-  )
   return {
     providerId: 'openai',
-    ...(!explicitSession && { conversationHeader: 'session-id' }),
+    conversationHeader: CODEX_TOPIC_HEADER,
     endpoint: ctx.endpoint,
     providerSettings: {
       ...ctx.baseConfig,
@@ -599,13 +602,8 @@ export function buildCodexFetch() {
         }
       }),
       async (target, request) => {
-        if (streaming && parsed) {
-          const response = await codexWebSocketPool.send(
-            url,
-            request,
-            parsed,
-            application.get('ProxyService').appliedProxyKey
-          )
+        if (streaming) {
+          const response = await codexWebSocketPool.send(url, request, application.get('ProxyService').appliedProxyKey)
           if (response) return response
         }
         return customFetch(target, request)
