@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
+import { t } from 'i18next'
 import type { PropsWithChildren } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,7 +34,7 @@ describe('ToolResultLink', () => {
       </>,
       { wrapper: TestSWRConfig }
     )
-    const images = await screen.findAllByRole('img')
+    const images = await screen.findAllByRole('button', { name: t('message.tools.sections.output') })
     expect(images).toHaveLength(2)
     expect(images[0]).toHaveAttribute('src', imageSource)
     expect(window.api.ipcApi.request).toHaveBeenCalledTimes(1)
@@ -44,11 +45,11 @@ describe('ToolResultLink', () => {
     const pending = Promise.withResolvers<{ ok: true; data: null }>()
     vi.mocked(window.api.ipcApi.request).mockReturnValue(pending.promise)
     const url = 'http://127.0.0.1/action.png'
-    render(<ToolResultLink url={url} isImage mimeType="image/png" />, { wrapper: TestSWRConfig })
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    const { container } = render(<ToolResultLink url={url} isImage mimeType="image/png" />, { wrapper: TestSWRConfig })
+    expect(container.querySelector('img')).not.toBeInTheDocument()
     await act(async () => pending.resolve({ ok: true, data: null }))
     expect(screen.getByRole('link', { name: url })).toHaveAttribute('href', url)
-    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    expect(container.querySelector('img')).not.toBeInTheDocument()
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -56,11 +57,14 @@ describe('ToolResultLink', () => {
     const user = userEvent.setup()
     const url = 'https://example.com/expired.png'
     const { rerender } = render(<ToolResultLink url={url} isImage />, { wrapper: TestSWRConfig })
-    fireEvent.error(await screen.findByRole('img'))
+    fireEvent.error(await screen.findByRole('button', { name: t('message.tools.sections.output') }))
     await user.click(screen.getByRole('link', { name: url }))
     expect(openExternalUrl).toHaveBeenCalledWith(url)
     rerender(<ToolResultLink url="https://example.com/fresh.png" isImage />)
-    expect(await screen.findByRole('img')).toHaveAttribute('src', imageSource)
+    expect(await screen.findByRole('button', { name: t('message.tools.sections.output') })).toHaveAttribute(
+      'src',
+      imageSource
+    )
     expect(fetch).not.toHaveBeenCalled()
   })
 })
