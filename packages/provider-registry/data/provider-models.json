@@ -56745,6 +56745,738 @@
       "providerId": "radeon-cloud"
     },
     {
+      "apiModelId": "abliterated-large-flash",
+      "capabilities": {
+        "force": ["function-call", "structured-output"]
+      },
+      "family": "abliterated",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1000000
+      },
+      "modelId": "abliterated-large-flash",
+      "name": "Abliterated Large Flash",
+      "outputModalities": ["text"],
+      "ownedBy": "abliteration-ai",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.75
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "abliterated-large-flash-v2",
+      "capabilities": {
+        "force": ["function-call", "structured-output"]
+      },
+      "family": "abliterated",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1000000
+      },
+      "modelId": "abliterated-large-flash-v2",
+      "name": "Abliterated Large Flash v2",
+      "outputModalities": ["text"],
+      "ownedBy": "abliteration-ai",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.75
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "abliterated-large-v2",
+      "capabilities": {
+        "force": ["function-call", "structured-output"]
+      },
+      "family": "abliterated",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1000000
+      },
+      "modelId": "abliterated-large-v2",
+      "name": "Abliterated Large v2",
+      "outputModalities": ["text"],
+      "ownedBy": "abliteration-ai",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.85
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.1
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "deepseek-v3.2",
+      "limits": {
+        "contextWindow": 163840
+      },
+      "modelId": "deepseek-v3-2",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.21
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-1214",
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.6
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash",
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.51
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-1017",
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.38
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-1017-uncensored",
+      "capabilities": {
+        "force": ["function-call", "structured-output"]
+      },
+      "family": "deepseek-flash",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1000000
+      },
+      "modelId": "deepseek-v4-1-flash-1017-uncensored",
+      "name": "DeepSeek V4.1 Flash 1017 Uncensored",
+      "outputModalities": ["text"],
+      "ownedBy": "deepseek",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.2
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.82
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-1214-uncensored",
+      "capabilities": {
+        "force": ["function-call", "structured-output"]
+      },
+      "family": "deepseek-flash",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1000000
+      },
+      "modelId": "deepseek-v4-1-flash-1214-uncensored",
+      "name": "DeepSeek V4.1 Flash 1214 Uncensored",
+      "outputModalities": ["text"],
+      "ownedBy": "deepseek",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.51
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-uncensored",
+      "capabilities": {
+        "force": ["function-call", "structured-output"]
+      },
+      "family": "deepseek-flash",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "deepseek-v4-1-flash-uncensored",
+      "name": "DeepSeek V4.1 Flash Uncensored",
+      "outputModalities": ["text"],
+      "ownedBy": "deepseek",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.51
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "deepseek-v4-pro",
+      "limits": {
+        "contextWindow": 1000000
+      },
+      "modelId": "deepseek-v4-pro",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.07
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.14
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "gemma-4-26b-a4b",
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "gemma-4-26b-a4b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.08
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "gemma-4-26b-a4b-uncensored",
+      "capabilities": {
+        "force": ["structured-output"]
+      },
+      "family": "gemma",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "gemma-4-26b-a4b-uncensored",
+      "name": "Gemma 4 26B A4B Uncensored",
+      "outputModalities": ["text"],
+      "ownedBy": "google",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.55
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "gemma-4-31b",
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "gemma-4-31b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.07
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.21
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "glm-4.7-flash-heretic",
+      "capabilities": {
+        "force": ["function-call", "structured-output"]
+      },
+      "family": "glm-flash",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 200000
+      },
+      "modelId": "glm-4-7-flash-heretic",
+      "name": "GLM-4.7-Flash Heretic",
+      "outputModalities": ["text"],
+      "ownedBy": "zhipu",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.05
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.25
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "glm-5.3",
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "glm-5-3",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.47
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.57
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "glm-5.3-flash",
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "glm-5-3-flash",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.55
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "glm-5.3-flash-uncensored",
+      "capabilities": {
+        "force": ["function-call", "structured-output"]
+      },
+      "family": "glm",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "glm-5-3-flash-uncensored",
+      "name": "GLM-5.3-Flash Uncensored",
+      "outputModalities": ["text"],
+      "ownedBy": "zhipu",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.4
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "glm-5.4",
+      "limits": {
+        "contextWindow": 1000000
+      },
+      "modelId": "glm-5-4",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.69
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.14
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "gpt-oss-120b",
+      "limits": {
+        "contextWindow": 131072
+      },
+      "modelId": "gpt-oss-120b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.4
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "gpt-oss-20b",
+      "limits": {
+        "contextWindow": 131072
+      },
+      "modelId": "gpt-oss-20b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.03
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "kimi-k3",
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "kimi-k3",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.15
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 6.01
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "kimi-k3.1-pro",
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "kimi-k3-1-pro",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.81
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 4.01
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "kimi-k3.1-pro-abliterated",
+      "capabilities": {
+        "force": ["function-call", "structured-output"]
+      },
+      "family": "kimi-k3.1",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "kimi-k3-1-pro-abliterated",
+      "name": "Kimi K3.1 Pro Abliterated",
+      "outputModalities": ["text"],
+      "ownedBy": "moonshot",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.49
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.44
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "minimax-m3.1-flash",
+      "limits": {
+        "contextWindow": 1000000
+      },
+      "modelId": "minimax-m3-1-flash",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.59
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "mistral-5-flash",
+      "capabilities": {
+        "force": ["function-call", "structured-output"]
+      },
+      "family": "mistral",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "mistral-5-flash",
+      "name": "Mistral 5 Flash",
+      "outputModalities": ["text"],
+      "ownedBy": "mistral",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.07
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.19
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "muse-ember-1.1",
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "muse-ember-1-1",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.07
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.35
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "muse-glimmer-1.5",
+      "capabilities": {
+        "force": ["function-call", "structured-output"]
+      },
+      "family": "muse-glimmer",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "muse-glimmer-1-5",
+      "name": "Muse Glimmer 1.5",
+      "outputModalities": ["text"],
+      "ownedBy": "meta",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.21
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.81
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "qwen3-235b-a22b-2507",
+      "limits": {
+        "contextWindow": 131072
+      },
+      "modelId": "qwen3-235b-a22b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.08
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.48
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "qwen3.5-9b",
+      "limits": {
+        "contextWindow": 262144
+      },
+      "modelId": "qwen3-5-9b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "qwen3.6-plus-uncensored",
+      "capabilities": {
+        "force": ["function-call"]
+      },
+      "family": "qwen",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1000000
+      },
+      "modelId": "qwen3-6-plus-uncensored",
+      "name": "Qwen 3.6 Plus Uncensored",
+      "outputModalities": ["text"],
+      "ownedBy": "alibaba",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.39
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.3
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "qwen4-35b-a3b",
+      "limits": {
+        "contextWindow": 1048576
+      },
+      "modelId": "qwen4-35b-a3b",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.04
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.3
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "venice-uncensored-1.2",
+      "capabilities": {
+        "force": ["structured-output"]
+      },
+      "family": "venice",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 128000
+      },
+      "modelId": "venice-uncensored-1-2",
+      "name": "Venice Uncensored 1.2",
+      "outputModalities": ["text"],
+      "ownedBy": "venice",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.13
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.56
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
+      "apiModelId": "venice-uncensored-role-play",
+      "capabilities": {
+        "force": ["structured-output"]
+      },
+      "family": "venice",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 128000
+      },
+      "modelId": "venice-uncensored-role-play",
+      "name": "Venice Uncensored Role Play",
+      "outputModalities": ["text"],
+      "ownedBy": "venice",
+      "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.31
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.24
+        }
+      },
+      "providerId": "sidehop"
+    },
+    {
       "apiModelId": "deepseek-ai/DeepSeek-R1",
       "limits": {
         "contextWindow": 164000,
@@ -62297,5 +63029,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5a932dea2c506708"
+  "version": "5dbdd16a9c8b4ea7"
 }

@@ -71,6 +71,44 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Sidehop as an OpenAI-compatible provider with its served chat models', () => {
+    const registry = createRegistry(bundledCatalog)
+    const provider = registry.findProvider('sidehop')
+
+    expect(provider).toMatchObject({
+      name: 'Sidehop',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.sidehop.com/v1'
+        }
+      }
+    })
+    expect(provider?.endpointConfigs).not.toHaveProperty('openai-responses')
+
+    const overrides = registry.getOverridesForProvider('sidehop')
+    expect(overrides).toHaveLength(34)
+    expect(overrides.map((o) => o.apiModelId)).not.toContain('jev-1.14')
+    expect(registry.findOverride('sidehop', 'glm-5-3')).toMatchObject({
+      apiModelId: 'glm-5.3',
+      limits: { contextWindow: 1048576 },
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 0.47 },
+        output: { currency: 'USD', perMillionTokens: 1.57 }
+      }
+    })
+    expect(registry.findOverride('sidehop', 'deepseek-v4-1-flash-uncensored')).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash-uncensored',
+      name: 'DeepSeek V4.1 Flash Uncensored',
+      capabilities: { force: ['function-call', 'structured-output'] }
+    })
+    expect(registry.findOverride('sidehop', 'venice-uncensored-1-2')?.capabilities?.force).not.toContain(
+      'function-call'
+    )
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
