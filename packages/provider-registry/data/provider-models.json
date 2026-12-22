@@ -42120,19 +42120,27 @@
     },
     {
       "apiModelId": "moonshotai/kimi-k3.1-pro",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 770000
+      },
       "modelId": "kimi-k3-1-pro",
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 0.2
+          "perMillionTokens": 0.155
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 0.2403
+          "perMillionTokens": 0.207
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 8.4023
+          "perMillionTokens": 8.1
         }
       },
       "providerId": "openrouter",
@@ -59661,5 +59669,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "1cb92befc7ce5393"
+  "version": "6778f4b83ea6bf22"
 }

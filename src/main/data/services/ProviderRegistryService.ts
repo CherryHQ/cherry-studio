@@ -555,7 +555,9 @@ function mergeCatalogPricing(base: ProtoModelConfig['pricing'], override: ProtoP
   // Free offers and different currencies cannot inherit the base model's cache rates or tiers.
   const free = offer.input?.perMillionTokens === 0 && offer.output?.perMillionTokens === 0
   const currencyChanged = offer.input?.currency && base.input.currency && offer.input.currency !== base.input.currency
-  return free || currencyChanged ? offer : { ...base, ...offer }
+  if (free || currencyChanged) return offer
+
+  return { ...base, ...offer }
 }
 
 /** Apply preset → override to all non-reasoning fields. */

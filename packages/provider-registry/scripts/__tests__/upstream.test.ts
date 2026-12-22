@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { mergeMeta, parseOrEntry, parseOrImageGeneration } from '../upstream'
+import { mergeMeta, parseOrCacheWrite, parseOrEntry, parseOrImageGeneration } from '../upstream'
 
 describe('mergeMeta', () => {
   it('does not widen an earlier reasoning vocabulary with later source values', () => {
@@ -184,5 +184,27 @@ describe('parseOrImageGeneration', () => {
     expect(parseOrImageGeneration({ supported_parameters: {} })).toEqual({
       modes: { generate: { supports: {} } }
     })
+  })
+})
+
+describe('OpenRouter cache write quotes', () => {
+  it.each([
+    ['0', 0],
+    ['0.0000002', 0.2],
+    [undefined, null]
+  ])('preserves a reported rate %s', (input_cache_write, expected) => {
+    const price = parseOrCacheWrite({ pricing: { prompt: '0.0000001', completion: '0.000002', input_cache_write } })
+    expect(price?.currency).toBe('USD')
+    if (expected === null) expect(price?.perMillionTokens).toBeNull()
+    else expect(price?.perMillionTokens).toBeCloseTo(expected, 12)
+  })
+  it.each([
+    {},
+    { pricing: {} },
+    { pricing: { prompt: '-1', completion: '-1' } },
+    { pricing: { prompt: 'garbage', completion: '0' } },
+    { pricing: { prompt: '0', completion: '0', input_cache_write: 'NaN' } }
+  ])('does not infer an unavailable price from malformed or missing quote %j', (entry) => {
+    expect(parseOrCacheWrite(entry)).toBeUndefined()
   })
 })
