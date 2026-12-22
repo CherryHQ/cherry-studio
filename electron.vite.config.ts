@@ -378,6 +378,8 @@ const allConfigs: UserConfig = {
             if (id.includes('/node_modules/@ai-sdk/openai/')) return 'ai-sdk-openai'
             return undefined
           },
+          // Keep function/class names under oxc minification for bundled Node deps that inspect constructor.name.
+          keepNames: true,
           comments: isProd ? { legal: false } : undefined
         },
         onwarn(warning, warn) {
