@@ -31,6 +31,7 @@ import { messageAnchorKeyboard } from '../scenarios/messageAnchorKeyboard'
 import { messageBranches } from '../scenarios/messageBranches'
 import { messageOperations } from '../scenarios/messageOperations'
 import { messageTokenDetails } from '../scenarios/messageTokenDetails'
+import { mp02StreamingStopRestart } from '../scenarios/mp02StreamingStopRestart'
 import { polishPrompt } from '../scenarios/polishPrompt'
 import { searchAndFetch } from '../scenarios/searchAndFetch'
 import { searchChatMessages } from '../scenarios/searchChatMessages'
@@ -894,4 +895,9 @@ test(...caseDefinition('MP-40'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-174'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(180_000)
   await messageAnchorKeyboard(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-02'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(8 * 60_000)
+  await mp02StreamingStopRestart(app, mainWindow, testInfo)
 })

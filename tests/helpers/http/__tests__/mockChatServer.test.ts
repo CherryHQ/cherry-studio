@@ -215,6 +215,16 @@ describe('mock chat HTTP server', () => {
     expect(await response.text()).toContain('queued answer')
   })
 
+  it('counts an unconsumed stream after the client cancels it', async () => {
+    const before = server.requestCount
+    const response = await post({ model: server.modelId, messages: [], stream: true })
+    expect(response.status).toBe(200)
+    if (!response.body) throw new Error('Expected an SSE response body')
+    await response.body.cancel()
+    await server.close()
+    expect(server.requestCount).toBe(before + 1)
+  })
+
   it('removes expired waits so the next request is not lost', async () => {
     await expect(server.nextRequest(10)).rejects.toThrow('Timed out')
     const waiting = server.nextRequest()
