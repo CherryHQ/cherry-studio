@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ReactNode, type UIEvent } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -37,17 +37,25 @@ vi.mock('@renderer/components/VirtualList', () => ({
   DynamicVirtualList: <T,>({
     list,
     children,
+    keepMountedIndexes = [],
     onScroll
   }: {
     list: T[]
+    keepMountedIndexes?: readonly number[]
     children: (item: T) => ReactNode
     onScroll?: (event: UIEvent<HTMLDivElement>) => void
   }) => {
+    const [scrolled, setScrolled] = useState(false)
     return (
-      <div data-testid="virtual-list" onScroll={onScroll}>
-        {list.map((item, index) => (
-          <div key={index}>{children(item)}</div>
-        ))}
+      <div
+        data-testid="virtual-list"
+        onScroll={(event) => {
+          setScrolled(event.currentTarget.scrollTop > 0)
+          onScroll?.(event)
+        }}>
+        {list.map((item, index) =>
+          !scrolled || index < 5 || keepMountedIndexes.includes(index) ? <div key={index}>{children(item)}</div> : null
+        )}
       </div>
     )
   }
@@ -69,7 +77,7 @@ vi.mock('../KnowledgeItemRow', () => ({
     onReindex?: () => void
     onViewChunks?: () => void
   }) => (
-    <div>
+    <div role="row" data-knowledge-item-id={item.id}>
       <button type="button" onClick={onClick}>
         {item.id}
       </button>
@@ -131,6 +139,71 @@ const setScrollGeometry = (
 }
 
 describe('KnowledgeItemList', () => {
+  it('keeps the focused item mounted when the rendered range changes and releases it on focus transfer', () => {
+    const items = Array.from({ length: 53 }, (_, index) => createNoteItem({ id: `note-${index}` }))
+    render(<KnowledgeItemList items={items} isLoading={false} {...noopProps} />)
+    const focusedButton = screen.getByRole('button', { name: 'note-52' })
+    act(() => focusedButton.focus())
+    fireEvent.scroll(screen.getByTestId('virtual-list'), { target: { scrollTop: 100 } })
+    expect(focusedButton).toHaveFocus()
+    expect(focusedButton).toBeInTheDocument()
+    act(() => screen.getByRole('button', { name: 'note-0' }).focus())
+    expect(focusedButton).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'note-0' })).toHaveFocus()
+  })
+
+  it.each([
+    { width: 800, expectedScrollTop: 600, scenario: 'background height change' },
+    { width: 545, expectedScrollTop: 100, scenario: 'width change that wraps the row' }
+  ])(
+    'preserves manual scroll unless a layout resize needs to reveal focus ($scenario)',
+    ({ width, expectedScrollTop }) => {
+      const observers = new Map<Element, () => void>()
+      using observer = vi.spyOn(window, 'ResizeObserver')
+      observer.mockImplementation(
+        class {
+          constructor(private callback: ResizeObserverCallback) {}
+          observe(target: Element) {
+            observers.set(target, () => this.callback([], this))
+          }
+          unobserve(target: Element) {
+            observers.delete(target)
+          }
+          disconnect() {}
+        }
+      )
+      let frame: FrameRequestCallback | undefined
+      using requestFrame = vi.spyOn(window, 'requestAnimationFrame')
+      requestFrame.mockImplementation((callback) => {
+        frame = callback
+        return 1
+      })
+      using cancelFrame = vi.spyOn(window, 'cancelAnimationFrame')
+      cancelFrame.mockImplementation(() => {
+        frame = undefined
+      })
+      render(<KnowledgeItemList items={[createFileItem({ id: 'file-1' })]} isLoading={false} {...noopProps} />)
+      const list = screen.getByTestId('virtual-list')
+      const button = screen.getByRole('button', { name: 'file-1' })
+      const row = button.closest<HTMLElement>('[data-knowledge-item-id]')!
+      let bounds = new DOMRect(0, 0, 800, 44)
+      using rect = vi.spyOn(row, 'getBoundingClientRect')
+      rect.mockImplementation(() => bounds)
+      row.scrollIntoView = () => {
+        list.scrollTop = 100
+      }
+      act(() => button.focus())
+      fireEvent.scroll(list, { target: { scrollTop: 600 } })
+      bounds = new DOMRect(0, -500, width, 66)
+      act(() => {
+        observers.get(row)?.()
+        frame?.(0)
+      })
+      expect(button).toHaveFocus()
+      expect(list.scrollTop).toBe(expectedScrollTop)
+    }
+  )
+
   it('cycles accessible headers, restarts another column and supports keyboard activation', async () => {
     const user = userEvent.setup()
     const Harness = () => {
