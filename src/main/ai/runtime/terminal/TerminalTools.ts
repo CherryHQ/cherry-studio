@@ -13,6 +13,12 @@ import {
   terminalResourceId,
   type TerminalResourceState
 } from '@main/services/terminal/contracts'
+import type {
+  ActiveShellCompletionClaim,
+  IdleShellWakeupClaim,
+  ShellClaimToken,
+  ShellWakeupLaunchBinding
+} from '@main/services/terminal/shellCompletion'
 import type { TerminalLease, TerminalResourceRef } from '@main/services/terminal/TerminalService'
 import { autoDiscoverGitBash, findExecutableInEnv } from '@main/utils/commandResolver'
 
@@ -91,6 +97,7 @@ interface PipeOptions {
   signal?: AbortSignal
   waitSeconds?: number
   background?: boolean
+  wakeup?: ShellWakeupLaunchBinding
   onData?: (data: Uint8Array, truncated: boolean, source: 'stdout' | 'stderr' | 'terminal') => void
 }
 
@@ -99,6 +106,7 @@ export class TerminalTools {
   private readonly scope = new AsyncLocalStorage<Call>()
   private readonly leases = new Map<string, Promise<TerminalLease>>()
   private readonly bindingId = randomUUID()
+  private readonly activeClaims = new Set<ShellClaimToken>()
   private readonly invocations = new Map<
     string,
     { signature: string; result: Promise<Awaited<ReturnType<TerminalTools['runPipe']>>> }
@@ -200,6 +208,7 @@ export class TerminalTools {
       toolTaskId: call.toolTaskId,
       turnId: call.id,
       background: options.background,
+      wakeup: options.wakeup,
       onOutput: options.onData,
       launch: {
         kind: 'pipe',
@@ -230,6 +239,7 @@ export class TerminalTools {
       this.service.detachOutput(ref)
     }
     if (result.status === 'running') {
+      this.service.publishShellReceipt(ref)
       call.diagnostic?.(
         options.background
           ? 'Started in background'
@@ -494,11 +504,35 @@ export class TerminalTools {
     this.service.acknowledgeShellCompletions(this.conversationId, thread, tasks)
   }
 
-  durableBackground(waitSeconds?: () => number | undefined): BackgroundBashExec {
+  claimActiveCompletions(thread: string): ActiveShellCompletionClaim | undefined {
+    const claim = this.service.claimActiveShellCompletions(this.conversationId, thread)
+    if (claim) this.activeClaims.add(claim.token)
+    return claim
+  }
+
+  acknowledgeClaim(token: ShellClaimToken): boolean {
+    this.activeClaims.delete(token)
+    return this.service.acknowledgeShellClaim(token)
+  }
+
+  releaseActiveClaim(token: ShellClaimToken, options?: { consumeBudget?: boolean }): boolean {
+    this.activeClaims.delete(token)
+    return this.service.releaseActiveShellClaim(token, options)
+  }
+
+  findIdleClaimBySubmission(submissionId: string): IdleShellWakeupClaim | undefined {
+    return this.service.findIdleShellClaimBySubmission(this.conversationId, submissionId)
+  }
+
+  durableBackground(
+    waitSeconds?: () => number | undefined,
+    resolveWakeup?: (call: { thread: string; toolCallId?: string }) => ShellWakeupLaunchBinding | undefined
+  ): BackgroundBashExec {
     return (command, options, context) => {
       const call = this.scope.getStore()
       if (!call) throw new Error('Shell call has no native identity')
-      return this.durableExec(command, options, context, call, options.runInBackground, waitSeconds?.())
+      const wakeup = resolveWakeup?.({ thread: call.thread, toolCallId: call.toolCallId })
+      return this.durableExec(command, options, context, call, options.runInBackground, waitSeconds?.(), wakeup)
     }
   }
 
@@ -508,7 +542,8 @@ export class TerminalTools {
     context: Context,
     call: Call,
     background = false,
-    waitSeconds?: number
+    waitSeconds?: number,
+    wakeup?: ShellWakeupLaunchBinding
   ): Promise<
     Result<ShellExecResult | { status: 'running'; executionId: string; outputCursor: number }, ExecutionError>
   > {
@@ -542,6 +577,7 @@ export class TerminalTools {
           signal: context.abortSignal,
           background,
           waitSeconds,
+          wakeup: typeof command === 'string' ? wakeup : undefined,
           onData: (data, truncated, source) => {
             if (truncated) throw new Error('Shell output observation was truncated')
             output.push(data, source === 'stderr' ? 'stderr' : 'stdout')
@@ -573,6 +609,10 @@ export class TerminalTools {
 
   async close(): Promise<void> {
     this.closed = true
+    for (const token of [...this.activeClaims]) {
+      this.activeClaims.delete(token)
+      this.service.releaseActiveShellClaim(token, { consumeBudget: true })
+    }
     await Promise.all([...this.leases.values()].map(async (lease) => this.service.releaseRuntime(await lease)))
   }
 }

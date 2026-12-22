@@ -126,6 +126,8 @@ and history opening do not generate host predictions; a resident result can be r
 
 Pi and Pi Durable shell tools share `TerminalService` with the Agent terminal pane. Native Bash/PowerShell calls remain fresh pipe processes; persistent terminals use separate `terminal_*` tools. Agent Stop stops turn-owned pipe work. Explicit background tasks, yielded persistent programs and user-controlled terminals survive runtime release while the app and conversation remain alive. Opening or closing a terminal view changes no process ownership.
 
+After managed Pi Durable Bash returns a running receipt, a root task can continue its original reply on exit or timeout. An active request claims the result first. When idle, `AgentSessionDeliveryService` serializes continuation with user input and can reopen the runtime. A single in-flight batch per reply prevents duplicate delivery. Stop, takeover and branch invalidation suppress automatic continuation. The notification carries status and an output cursor, grants no permissions and creates no user message.
+
 Live terminal resources, uncertain cleanup and admitted launch preparation block workspace changes; an unchanged workspace remains allowed. UI-created terminals materialize deferred system workspaces before launch and recheck workspace identity afterward. Conversation archive/deletion closes terminal admission and managed process scopes. Workspace conversion waits for confirmed cleanup. Restore permits new terminal creation without restarting old executions. See the [terminal owner](../../../../src/main/services/terminal/README.md) for protocol and limits.
 
 ## Context usage

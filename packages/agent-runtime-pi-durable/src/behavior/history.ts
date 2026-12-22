@@ -148,6 +148,11 @@ export class HistoryFold {
     return input && roundOf(input)
   }
 
+  get currentShellTaskNotification() {
+    const input = this.history[this.turn]
+    return input?.kind === 'marker' && input.marker.type === 'shell-task-notification' ? input.marker : undefined
+  }
+
   /** Run IDs by run number; a number reserved past the runs before it leaves gaps. */
   runIds(): (TaskId | undefined)[] {
     const ids: (TaskId | undefined)[] = []

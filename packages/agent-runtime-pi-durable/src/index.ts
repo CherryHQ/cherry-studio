@@ -19,7 +19,10 @@ export type {
   PiDurableRuntime,
   PiDurableRuntimeOptions,
   PiDurableThreadHandle,
-  PiDurableSessionOptions
+  PiDurableSessionOptions,
+  ShellTaskContinuationDraft,
+  ShellTaskLookupResult,
+  ShellTaskSubmitResult
 } from './runtime'
 
 export type { DurableObservation } from './projection'

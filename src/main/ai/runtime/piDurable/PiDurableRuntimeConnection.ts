@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Usage } from '@earendil-works/pi-ai'
 import type { EntryId } from '@earendil-works/pi-durable'
 
+import { application } from '@application'
 import {
   hasProductInputId,
   isPartBatch,
@@ -37,6 +38,7 @@ import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { t } from '@main/i18n'
+import { terminalConversationId } from '@main/services/terminal/contracts'
 import type { AgentSessionFollowupChange } from '@shared/ai/agentSessionFollowups'
 import type { LocalAgentNotice } from '@shared/ai/localAgent'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
@@ -107,6 +109,10 @@ function isClearCommand(text: string) {
 export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   get contextId(): string | undefined {
     return this.context?.id
+  }
+
+  get durableThreadId(): string | undefined {
+    return this.handle?.thread.id
   }
 
   get sessionId(): string {
@@ -442,6 +448,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
         await handle.release()
         await access.owner.retireRoot(oldRoot)
+        application.get('TerminalService').invalidateShellWakeups({
+          conversationId: terminalConversationId.parse(this.input.sessionId),
+          contextId: oldContext.id
+        })
       } catch (error) {
         void this.close().catch((cause) =>
           logger.warn('Could not retire Durable connection after a context switch', { cause })
@@ -553,6 +563,31 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           lookupInput: this.runtime.lookupInput
         }
     )
+  }
+
+  async submitShellTaskContinuation(
+    input: Parameters<NonNullable<AgentRuntimeConnection['submitShellTaskContinuation']>>[0]
+  ) {
+    const handle = this.handle
+    if (!handle || this.closing || this.clearing) {
+      return { status: 'rejected' as const, code: 'closed', message: 'Durable runtime is unavailable' }
+    }
+    if (this.sending || this.active || this.compacting) {
+      return { status: 'busy' as const }
+    }
+    const result = await handle.durable.submitShellTask(input)
+    if (result.status === 'admitted' || result.status === 'in_flight') {
+      await this.observation?.drain()
+    }
+    return result
+  }
+
+  async lookupShellTaskContinuation(submissionId: string) {
+    const handle = this.handle
+    if (!handle || this.closing) {
+      return { status: 'failed' as const, reason: 'closed' }
+    }
+    return handle.durable.lookupShellTask(submissionId)
   }
 
   get threadInput(): AgentRuntimeInput | undefined {
@@ -821,10 +856,12 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
               if (!placements.length)
                 this.beginAutonomous(
                   batch.turnOrigin,
-                  batch.backgroundResults.status === 'confirmed'
-                    ? batch.backgroundResults.value.notification
-                    : undefined,
-                  recoveredInputId
+                  batch.shellTaskNotification?.toolCallIds ??
+                    (batch.backgroundResults.status === 'confirmed'
+                      ? batch.backgroundResults.value.notification
+                      : undefined),
+                  recoveredInputId,
+                  batch.shellTaskNotification?.replyId
                 )
             }
             this.active = nowActive
@@ -898,7 +935,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   private beginAutonomous(
     turnOrigin: DurableObservation['turnOrigin'],
     sourceToolCallIds?: readonly string[],
-    recoveredInputId?: string
+    recoveredInputId?: string,
+    targetReplyId?: string
   ) {
     this.sending = true
     this.autonomous = true
@@ -909,6 +947,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       state: 'started',
       origin: turnOrigin ?? { kind: 'background-work' },
       sourceToolCallIds,
+      ...(targetReplyId ? { targetReplyId } : {}),
       recoveredInputId
     })
   }

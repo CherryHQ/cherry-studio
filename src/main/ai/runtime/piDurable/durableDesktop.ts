@@ -1,4 +1,4 @@
-import type { AgentChange, HookApi } from '@earendil-works/pi-durable'
+import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
@@ -7,6 +7,8 @@ import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { terminalConversationId } from '@main/services/terminal/contracts'
+import { formatShellTaskCompletionNotice, type ShellClaimToken } from '@main/services/terminal/shellCompletion'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -34,7 +36,7 @@ import { taskRunResultHooks } from './taskRunResultHooks'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
-  root?: { contextId: string; namespace: string }
+  root?: { contextId: string; namespace: string; getRootThreadId?: () => string | undefined }
 ) {
   const namespace = root?.namespace
   if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
@@ -144,13 +146,32 @@ export async function prepareDurableDesktop(
       !sandbox &&
       !resolveAgentCapabilities(agent).hostTools?.doctor &&
       !['shell_task_list', 'shell_task_read', 'shell_task_stop'].some(isDisabled)
+    const resolveShellWakeup = (call: { thread: string; toolCallId?: string }) => {
+      if (!canManage() || !root?.contextId || !call.toolCallId) return undefined
+      const rootThreadId = root.getRootThreadId?.()
+      if (!rootThreadId || call.thread !== rootThreadId) return undefined
+      const replyId = application
+        .get('AgentSessionRuntimeService')
+        .resolveOriginatingReplyId?.(input.sessionId, root.contextId, call.toolCallId)
+      if (!replyId) return undefined
+      return {
+        sessionId: terminalConversationId.parse(input.sessionId),
+        contextId: root.contextId,
+        nativeThreadId: call.thread,
+        replyId,
+        toolCallId: call.toolCallId
+      }
+    }
     const bash = sandbox
       ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
       : terminalTools.bindDurable(
           withDurableShellTimeout(
             tools.createBashTool({
               commandPrefix,
-              background: terminalTools.durableBackground(() => (canManage() ? PI_SHELL_TIMEOUT_SECONDS : undefined))
+              background: terminalTools.durableBackground(
+                () => (canManage() ? PI_SHELL_TIMEOUT_SECONDS : undefined),
+                resolveShellWakeup
+              )
             }),
             canManage
           )
@@ -212,33 +233,62 @@ export async function prepareDurableDesktop(
       })
     )
     // A replacement desktop still owes notifications for work retained by the previous connection.
-    const deliveries = new WeakMap<HookApi, () => void>()
+    const activeClaims = new Map<number, { token: ShellClaimToken; cleanupAbort: () => void }>()
+    const releaseTaskClaim = (taskId: number) => {
+      const active = activeClaims.get(taskId)
+      if (!active) return
+      activeClaims.delete(taskId)
+      active.cleanupAbort()
+      terminalTools.releaseActiveClaim(active.token, { consumeBudget: true })
+    }
     registry.install(
       native.defineExtension({
         name: 'cherry.shell-completions',
         hooks: [
           native.hook(native.GenerationTask, {
-            beforeRequest(request, api) {
+            beforeRequest(request, api, context) {
+              releaseTaskClaim(api.taskId)
               const thread = String(api.conversationId)
-              const tasks = terminalTools.pendingCompletions(thread)
-              if (!tasks.length) return
-              deliveries.set(api, () => terminalTools.acknowledgeCompletions(thread, tasks))
+              const claim = terminalTools.claimActiveCompletions(thread)
+              if (!claim) return
+              const onAbort = () => releaseTaskClaim(api.taskId)
+              context.abortSignal?.addEventListener('abort', onAbort, { once: true })
+              const cleanupAbort = () => context.abortSignal?.removeEventListener('abort', onAbort)
+              activeClaims.set(api.taskId, { token: claim.token, cleanupAbort })
               return {
                 messages: [
                   ...request.messages,
                   {
                     role: 'system' as const,
-                    content: `[Background Bash task updates] ${JSON.stringify(tasks)}`,
+                    content: formatShellTaskCompletionNotice(claim.tasks),
                     timestamp: Date.now()
                   }
                 ]
               }
             },
-            afterResponse(message, api) {
-              const acknowledge = deliveries.get(api)
-              deliveries.delete(api)
-              if (message.stopReason === 'stop' || message.stopReason === 'length' || message.stopReason === 'toolUse')
-                acknowledge?.()
+            async afterResponse(message, api, context) {
+              const accepted =
+                message.stopReason === 'stop' || message.stopReason === 'length' || message.stopReason === 'toolUse'
+              const active = activeClaims.get(api.taskId)
+              if (active) {
+                activeClaims.delete(api.taskId)
+                active.cleanupAbort()
+                if (accepted) terminalTools.acknowledgeClaim(active.token)
+                else terminalTools.releaseActiveClaim(active.token, { consumeBudget: true })
+              }
+              if (!accepted) return
+              const live = await api.snapshot(native.LiveDoc, api.conversationId, context).catch(() => undefined)
+              const firstId = live?.run?.first
+              if (firstId === undefined) return
+              const firstEntry = await api.entry(firstId, context).catch(() => undefined)
+              const data = firstEntry?.kind === 'cherry.shell-task-notification' ? firstEntry.data : undefined
+              const submissionId =
+                data && typeof data === 'object' && !Array.isArray(data) && typeof data.submissionId === 'string'
+                  ? data.submissionId
+                  : undefined
+              if (!submissionId) return
+              const idleClaim = terminalTools.findIdleClaimBySubmission(submissionId)
+              if (idleClaim) terminalTools.acknowledgeClaim(idleClaim.token)
             }
           })
         ]

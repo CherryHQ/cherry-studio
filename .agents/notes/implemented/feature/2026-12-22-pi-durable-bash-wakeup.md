@@ -1,16 +1,16 @@
 # Agent Note: Resume Pi Durable work when background Bash finishes
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-22-pi-durable-bash-wakeup.zh.md)
 
 ## Problem
 
-A user asks the Agent to compress a video and check its quality. Bash returns a running receipt, the Agent reports progress and the turn ends. The encode succeeds, but the quality check waits for another user message. Keeping the turn open would also keep it open for a development server.
+A user asks the Agent to compress a video and check its quality. Bash returns a running receipt, the Agent reports progress and the turn ends. Previously the encode succeeded, but the quality check waited for another user message. Keeping the turn open would also keep it open for a development server.
 
-## Proposal
+## Decision
 
-For eligible desktop Pi Durable root tasks, this proposal supersedes the prohibition on starting a model turn at completion in both the [shared terminal contract](../architecture/2026-11-14-shared-agent-terminal.md#background-execution-and-retention) and [Bash wait AC6](2026-12-22-pi-durable-bash-wait.md#completion). Only the session layer may admit that continuation. Shared terminal AC16 still applies. Agent Stop, reconnect and task management alone never trigger a turn. Preserve the two clocks, process ownership and cleanup. A new model turn continues the [existing product reply](../../implemented/bug-fix/2026-11-09-agent-background-reply-continuity.md). The model decides what work remains.
+For eligible desktop Pi Durable root tasks, this decision supersedes the prohibition on starting a model turn at completion in both the [shared terminal contract](../../proposed/architecture/2026-11-14-shared-agent-terminal.md#background-execution-and-retention) and [Bash wait AC6](../../proposed/feature/2026-12-22-pi-durable-bash-wait.md#completion). Only the session layer may admit that continuation. Shared terminal AC16 still applies. Agent Stop, reconnect and task management alone never trigger a turn. Preserve the two clocks, process ownership and cleanup. A new model turn continues the [existing product reply](../bug-fix/2026-11-09-agent-background-reply-continuity.md). The model decides what work remains.
 
 ### Eligibility and ownership
 
@@ -20,7 +20,7 @@ Successful exit, nonzero exit and deadline expiry qualify. User stop of the task
 
 ### Service dependencies and initialization
 
-Arrows point from consumer to provider. Solid edges show relevant existing lifecycle dependencies. The dashed edge is proposed. All three Main services initialize at `Phase.WhenReady`.
+Arrows point from consumer to provider. Solid edges show relevant existing lifecycle dependencies. The dashed edge highlights the direct completion subscription. All three Main services initialize at `Phase.WhenReady`.
 
 ```mermaid
 flowchart TD
@@ -32,7 +32,7 @@ flowchart TD
   Terminal --> Workspace[AgentWorkspaceStorageService]
 ```
 
-| Component | Existing responsibility | Proposed change |
+| Component | Existing responsibility | Completion handling |
 | --- | --- | --- |
 | `TerminalService` | Own processes, output and completion records and emit `onDidChange` | Store provenance and delivery state on the record. Expose synchronous conditional claim, acknowledge, release and invalidate operations. Signal completion once both receipt and final state are available. Keep session services out of its dependencies. |
 | `AgentSessionRuntimeService` | Manage runtimes, execution heads and `onTurnTerminal` | Resolve the native root, branch and original reply and expose continuation on the existing reply. Distinguish real settlement, row rollover and user cancellation. |
@@ -77,7 +77,7 @@ stateDiagram-v2
 The chart projects one task. Settlement changes the next route without revoking an in-flight claim. Cancellation invalidates the token and cannot recall data already sent. Acknowledged, cancelled and exhausted end automatic delivery. Existing task retention still applies.
 
 - Active. Claim a bounded batch at the next model request. Preserve the foreground tool and include its result. A completion arriving after the snapshot stays pending. If the turn settles without that request, reconsider it immediately for idle delivery.
-- Idle. Reuse Session Delivery dispatch serialization, busy checks and retry handling. Admit a typed `shell-task` continuation with a stable submission ID. Bind the batch to that submission before inference and exclude it from ordinary injection. A duplicate event, reconnect or ambiguous admission must reconcile the same ID before any retry. If a user input wins admission, honor its reply boundary and never attach old work to an unrelated branch.
+- Idle. Reuse Session Delivery dispatch serialization, busy checks and retry handling. Admit a typed `cherry.shell-task-notification` continuation with a stable submission ID. Bind the batch to that submission before inference and exclude it from ordinary injection. A duplicate event, reconnect or ambiguous admission must reconcile the same ID before any retry. If a user input wins admission, honor its reply boundary and never attach old work to an unrelated branch.
 - Acknowledge only the captured executions after an accepted model response (`stop`, `length` or `toolUse`). Hold the claim while a request is in flight. On transport failure release the active claim or retry the admitted continuation under the same ID. Respect cancellation first. Use bounded retries, then retain the status for inspection without an automatic retry loop. Never restart Bash. This prevents duplicate logical delivery but cannot guarantee exactly one provider request after a lost response.
 
 ### Conversation and lifetime
@@ -92,22 +92,22 @@ Ending a turn or disconnecting the desktop adapter releases model resources. Mai
 - Always enqueue a new turn. This duplicates work already consumed in an active turn and can split a reply.
 - Poll or keep a model turn open. A resident process can occupy the session indefinitely.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — Start a real encode lasting over 120 seconds. After the first reply settles, send no further input. The same process completes, the Agent checks the artifact once and the original reply gains the result. Capture tool calls, turn boundaries and message IDs. (verification: Electron with a real model)
-- AC2 — An explicit background command finishes while a foreground tool runs. The next request contains both results and no extra turn follows. If settlement wins instead, one idle continuation receives the result. (verification: Pi Durable harness request capture)
-- AC3 — Exercise immediate exit, manual promotion, multiple completions before and during a claim, replay, a failed request and a user input racing admission. Each eligible result reaches one successful consumer in its owning context. No command reruns or duplicate replies occur. (verification: terminal and session integration tests)
-- AC4 — Nonzero exit and deadline expiry report actual outcomes. Stop, takeover, cancellation, archive and restore, branch replacement, deletion, child tasks and compatibility launches cause no unsolicited root turn. A later policy change does not reclassify a launch. (verification: Main lifecycle tests)
-- AC5 — Disconnect after the first answer with Main alive. Completion resumes the owning reply once without polling, including after reconnect. Quit follows normal cleanup. (verification: Electron lifecycle test)
-- AC6 — Inspect the model request and persisted transcript. The bounded notice contains no raw logs, supplies no approval and creates no user input. A pending permission remains unresolved. The task panel, reply identity, prior text and usage remain intact. (verification: harness, persistence and renderer tests)
-- AC7 — The active turn claims task one, task two finishes and the turn settles. Idle admission of task two must wait for acknowledgement or release of task one. Late callbacks from earlier attempts cannot acknowledge a newer batch. (verification: state model and session dispatch race tests)
+Automatic inference costs tokens and can chain more background work. Apply existing run budgets and permission checks across continuations. Coalesce ready results by owner and never wake on output alone. A lost host or exhausted retry budget can leave a task without follow-up. Surface the last known state without claiming success.
 
-## Model coverage
+## Verification
+
+- AC1 — In Electron with DeepSeek Flash a 138-second encode moved to background after 120 seconds. Without another input, one ffprobe call appended the verified 1380 frames and 1670287 bytes to the same reply.
+- AC2 — `durableBashWakeup.native.test.ts` and Electron covered completion during foreground work. The model returned exit code 14 and FOREGROUND_OK in the same turn with no extra turn.
+- AC3 — `durableBashWakeup.native.test.ts` and `ShellCompletionStateMachine.native.test.ts` covered immediate exit, manual promotion, separate batches, user input races and retry under one submission without command replay.
+- AC4 — `ShellCompletionStateMachine.native.test.ts`, `TerminalTools.native.test.ts` and `durableBashWakeup.native.test.ts` covered stop, takeover, deadlines, archive and restore, branch invalidation, child tasks and policy changes.
+- AC5 — After `closeSession` in Electron Main, command exit reopened the runtime. The existing reply reported random exit code 13, matching the terminal.
+- AC6 — `durableBashWakeup.native.test.ts` checked raw log exclusion, unresolved approval, reply identity and task retention. Three Electron inputs produced three assistant replies.
+- AC7 — `ShellCompletionStateMachine.native.test.ts` replayed the two-task race. An in-flight batch blocked a second claim and a stale token could not acknowledge a newer batch.
+
+### Model coverage
 
 TLC and TLA-ts 0.0.22 check the same TLA+ model with two receipted tasks under one owner and at most one retry per task. The 282 distinct states cover single admission and consumption, exclusive routes, cancellation finality, acknowledgement matching successful consumption, retry without readmission, deadlock freedom and eventual settlement of pending results under weak fairness. Removing the in-flight guard allows idle admission of task two after the first four steps of AC7 and violates exclusivity.
 
 The model abstracts admission and token validation as atomic steps and cancels the entire owner. Late token comparisons, new user inputs, crash recovery, permissions, payloads and live inference require implementation tests.
-
-## Risks
-
-Automatic inference costs tokens and can chain more background work. Apply existing run budgets and permission checks across continuations. Coalesce ready results by owner and never wake on output alone. A lost host or exhausted retry budget can leave a task without follow-up. Surface the last known state without claiming success.

@@ -1,0 +1,321 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+import { createTestTerminalService } from '@test-helpers/terminal'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { BaseService } from '@main/core/lifecycle'
+import { terminalConversationId, type TerminalLaunch } from '@main/services/terminal/contracts'
+import {
+  formatShellTaskCompletionNotice,
+  type ShellWakeupLaunchBinding,
+  type ShellWakeupOwner
+} from '@main/services/terminal/shellCompletion'
+import type { TerminalService } from '@main/services/terminal/TerminalService'
+
+const bashLaunch = (cwd: string, script: string, deadlineAt?: number): TerminalLaunch => ({
+  kind: 'pipe',
+  shell: 'bash',
+  file: '/bin/bash',
+  args: ['--noprofile', '--norc', '-c', script],
+  cwd,
+  env: { PATH: '/usr/bin:/bin' },
+  stdin: '',
+  ...(deadlineAt !== undefined ? { deadlineAt } : {})
+})
+
+describe.skipIf(process.platform === 'win32')(
+  'TerminalService shell wakeup state machine (AC3, AC4, AC6, AC7)',
+  { tags: ['native/macos'] },
+  () => {
+    let service: TerminalService
+    let dir: string
+    const sessionId = terminalConversationId.parse('session-state-machine')
+    const owner: ShellWakeupOwner = {
+      sessionId,
+      contextId: 'ctx-root-1',
+      nativeThreadId: '1',
+      replyId: 'reply-1'
+    }
+
+    beforeEach(async () => {
+      BaseService.resetInstances()
+      MockApplicationUtils.resetServices()
+      dir = await mkdtemp(path.join(tmpdir(), 'shell-wakeup-sm-'))
+      service = await createTestTerminalService()
+    })
+
+    afterEach(async () => {
+      await service?._doStop()
+      MockApplicationUtils.resetServices()
+      await rm(dir, { recursive: true, force: true })
+      vi.restoreAllMocks()
+    })
+
+    async function startWakeupTask(
+      replayKey: string,
+      script: string,
+      options?: {
+        publishReceipt?: boolean
+        wakeup?: ShellWakeupLaunchBinding | null
+        deadlineAt?: number
+        thread?: string
+      }
+    ) {
+      const thread = options?.thread ?? owner.nativeThreadId
+      const lease = await service.attachRuntime({
+        conversationId: sessionId,
+        contextId: thread,
+        bindingId: `bind-${thread}`
+      })
+      const wakeup =
+        options?.wakeup === null
+          ? undefined
+          : (options?.wakeup ?? {
+              ...owner,
+              toolCallId: `tool-${replayKey}`
+            })
+      const receipt = await service.start({
+        lease,
+        replayKey,
+        toolCallId: `tool-${replayKey}`,
+        turnId: `turn-${replayKey}`,
+        background: true,
+        wakeup,
+        launch: bashLaunch(dir, script, options?.deadlineAt)
+      })
+      if (receipt.kind !== 'resource') throw new Error(`Expected resource receipt, got ${receipt.kind}`)
+      const ref = { host: receipt.resource.host, id: receipt.resource.id }
+      if (options?.publishReceipt !== false) service.publishShellReceipt(ref)
+      return { lease, ref, resource: receipt.resource }
+    }
+
+    async function waitFinal(id: string) {
+      await vi.waitFor(
+        () => {
+          const item = service.list(sessionId).find((entry) => entry.id === id)
+          expect(item?.cleanup).toBe('confirmed')
+        },
+        { timeout: 5000 }
+      )
+      return service.list(sessionId).find((entry) => entry.id === id)!
+    }
+
+    it('enforces AC7 per-owner exclusivity: idle admission of task 2 waits until task 1 active claim settles and rejects late tokens', async () => {
+      const gate1 = path.join(dir, 'gate-1')
+      const gate2 = path.join(dir, 'gate-2')
+      const readyEvents: ShellWakeupOwner[] = []
+      const sub = service.onShellCompletionReady((readyOwner) => readyEvents.push(readyOwner))
+
+      const task1 = await startWakeupTask('t1', `while [ ! -f "${gate1}" ]; do sleep 0.02; done; printf ONE`)
+      const task2 = await startWakeupTask('t2', `while [ ! -f "${gate2}" ]; do sleep 0.02; done; printf TWO`)
+      expect(service.getShellWakeupState(sessionId, task1.ref.id)).toBe('running')
+      expect(service.getShellWakeupState(sessionId, task2.ref.id)).toBe('running')
+
+      // Step 1: Task 1 finishes and active turn claims it.
+      await writeFile(gate1, 'go')
+      await waitFinal(task1.ref.id)
+      expect(service.getShellWakeupState(sessionId, task1.ref.id)).toBe('pending')
+
+      const activeClaim1 = service.claimActiveShellCompletions(sessionId, owner.nativeThreadId)
+      expect(activeClaim1?.tasks.map((task) => task.executionId)).toEqual([task1.ref.id])
+      expect(service.getShellWakeupState(sessionId, task1.ref.id)).toBe('active_request')
+
+      // Step 2: Task 2 finishes while Task 1's active claim is still in flight.
+      await writeFile(gate2, 'go')
+      await waitFinal(task2.ref.id)
+      expect(service.getShellWakeupState(sessionId, task2.ref.id)).toBe('pending')
+
+      // Step 3 (AC7): Even if the turn settles now, idle admission of task 2 MUST wait for task 1's claim.
+      expect(service.peekNextShellWakeupOwner(sessionId)).toBeUndefined()
+      expect(service.claimIdleShellWakeups(sessionId, owner)).toBeUndefined()
+      expect(service.claimActiveShellCompletions(sessionId, owner.nativeThreadId)).toBeUndefined()
+
+      // Step 4: Acknowledge task 1 -> owner unblocks and fires ready for pending task 2.
+      const beforeAckCount = readyEvents.length
+      expect(service.acknowledgeShellClaim(activeClaim1!.token)).toBe(true)
+      expect(service.getShellWakeupState(sessionId, task1.ref.id)).toBe('acknowledged')
+      expect(readyEvents.length).toBeGreaterThan(beforeAckCount)
+
+      // Step 5: Task 2 can now be claimed for idle continuation.
+      expect(service.peekNextShellWakeupOwner(sessionId)).toEqual(owner)
+      const idleClaim2 = service.claimIdleShellWakeups(sessionId, owner)
+      expect(idleClaim2?.tasks.map((task) => task.executionId)).toEqual([task2.ref.id])
+      expect(service.getShellWakeupState(sessionId, task2.ref.id)).toBe('idle_continuation')
+
+      // Step 6 (AC7): Late callbacks from task 1's older token cannot acknowledge or release task 2's batch.
+      expect(service.acknowledgeShellClaim(activeClaim1!.token)).toBe(false)
+      expect(service.releaseActiveShellClaim(activeClaim1!.token)).toBe(false)
+      expect(service.releaseIdleShellClaimUnadmitted(activeClaim1!.token)).toBe(false)
+      expect(service.failIdleShellClaim(activeClaim1!.token, { retryable: true })).toEqual({ status: 'ignored' })
+      expect(service.getShellWakeupState(sessionId, task2.ref.id)).toBe('idle_continuation')
+
+      // Acknowledge task 2 with its real token.
+      expect(service.acknowledgeShellClaim(idleClaim2!.token)).toBe(true)
+      expect(service.getShellWakeupState(sessionId, task2.ref.id)).toBe('acknowledged')
+      sub.dispose()
+    })
+
+    it('reconciles exit racing receipt publication and suppresses synchronous exits without a running receipt', async () => {
+      const readyEvents: ShellWakeupOwner[] = []
+      const sub = service.onShellCompletionReady((readyOwner) => readyEvents.push(readyOwner))
+
+      // Synchronous exit: never publishes a running receipt -> never becomes pending or fires ready.
+      const syncTask = await startWakeupTask('sync-1', 'printf FAST', { publishReceipt: false })
+      await waitFinal(syncTask.ref.id)
+      expect(service.getShellWakeupState(sessionId, syncTask.ref.id)).toBe('running')
+      expect(service.peekNextShellWakeupOwner(sessionId)).toBeUndefined()
+      expect(readyEvents).toHaveLength(0)
+
+      // Exit racing receipt publication: process exits BEFORE publishShellReceipt is called.
+      const raceTask = await startWakeupTask('race-1', 'printf RACE_OK', { publishReceipt: false })
+      await waitFinal(raceTask.ref.id)
+      expect(service.getShellWakeupState(sessionId, raceTask.ref.id)).toBe('running')
+
+      service.publishShellReceipt(raceTask.ref)
+      expect(service.getShellWakeupState(sessionId, raceTask.ref.id)).toBe('pending')
+      expect(readyEvents).toHaveLength(1)
+      expect(service.peekNextShellWakeupOwner(sessionId)).toEqual(owner)
+      sub.dispose()
+    })
+
+    it('holds ambiguous idle claims, retries with a stable submissionId, rejects stale attempt tokens, and exhausts cleanly', async () => {
+      const task = await startWakeupTask('retry-1', 'printf RETRY_ME')
+      await waitFinal(task.ref.id)
+      expect(service.getShellWakeupState(sessionId, task.ref.id)).toBe('pending')
+
+      const claim1 = service.claimIdleShellWakeups(sessionId, owner, { maxAttempts: 2, now: 1_000 })
+      expect(claim1).toBeDefined()
+      expect(claim1!.attempt).toBe(1)
+
+      // Ambiguous admission holds the claim and blocks another claim until reconciled.
+      expect(service.markIdleShellClaimAmbiguous(claim1!.token)).toBe(true)
+      expect(service.listInFlightIdleShellClaims(sessionId)[0]?.ambiguous).toBe(true)
+      expect(service.peekNextShellWakeupOwner(sessionId, 10_000)).toBeUndefined()
+      expect(service.claimIdleShellWakeups(sessionId, owner, { maxAttempts: 2, now: 10_000 })).toBeUndefined()
+
+      // First failure enters retry_pending with bounded backoff.
+      const fail1 = service.failIdleShellClaim(claim1!.token, {
+        retryable: true,
+        retryDelayMs: 500,
+        maxAttempts: 2,
+        now: 1_000
+      })
+      expect(fail1).toEqual({ status: 'retry_pending', retryAt: 1_500 })
+      expect(service.getShellWakeupState(sessionId, task.ref.id)).toBe('retry_pending')
+      expect(service.peekNextShellWakeupOwner(sessionId, 1_400)).toBeUndefined()
+      expect(service.nextShellWakeupRetryDelayMs(sessionId, 1_400)).toBe(100)
+
+      // Retry keeps the SAME submissionId and batchId, bumping attempt and nonce.
+      const claim2 = service.claimIdleShellWakeups(sessionId, owner, { maxAttempts: 2, now: 1_500 })
+      expect(claim2).toBeDefined()
+      expect(claim2!.submissionId).toBe(claim1!.submissionId)
+      expect(claim2!.batchId).toBe(claim1!.batchId)
+      expect(claim2!.attempt).toBe(2)
+      expect(claim2!.token.nonce).not.toBe(claim1!.token.nonce)
+
+      // Stale token from attempt 1 cannot acknowledge or fail attempt 2.
+      expect(service.acknowledgeShellClaim(claim1!.token)).toBe(false)
+      expect(service.failIdleShellClaim(claim1!.token, { retryable: false })).toEqual({ status: 'ignored' })
+      expect(service.getShellWakeupState(sessionId, task.ref.id)).toBe('idle_continuation')
+
+      // Attempt 2 exhausts budget without entering an infinite retry loop.
+      const fail2 = service.failIdleShellClaim(claim2!.token, {
+        retryable: true,
+        retryDelayMs: 500,
+        maxAttempts: 2,
+        now: 2_000
+      })
+      expect(fail2).toEqual({ status: 'exhausted' })
+      expect(service.getShellWakeupState(sessionId, task.ref.id)).toBe('exhausted')
+      expect(service.peekNextShellWakeupOwner(sessionId, 99_999)).toBeUndefined()
+      expect(service.nextShellWakeupRetryDelayMs(sessionId, 99_999)).toBeUndefined()
+    })
+
+    it('suppresses automatic wakeups on cancellation while preserving passive reporting, and permanently invalidates on closeConversation + reopen', async () => {
+      const task1 = await startWakeupTask('cancel-1', 'printf PASSIVE_KEPT')
+      await waitFinal(task1.ref.id)
+      expect(service.getShellWakeupState(sessionId, task1.ref.id)).toBe('pending')
+
+      // Cancellation (e.g. Agent Stop) suppresses automatic wake but preserves passive reporting.
+      expect(service.cancelShellWakeups({ conversationId: sessionId, contextId: owner.contextId })).toBe(1)
+      expect(service.getShellWakeupState(sessionId, task1.ref.id)).toBe('cancelled')
+      expect(service.peekNextShellWakeupOwner(sessionId)).toBeUndefined()
+      const passive = service.claimActiveShellCompletions(sessionId, owner.nativeThreadId)
+      expect(passive?.tasks.map((task) => task.executionId)).toEqual([task1.ref.id])
+      expect(service.acknowledgeShellClaim(passive!.token)).toBe(true)
+
+      // Archive (closeConversation) + restore (reopenConversation) permanently invalidates wakes.
+      const task2 = await startWakeupTask('archive-1', 'printf ARCHIVED')
+      await waitFinal(task2.ref.id)
+      expect(service.getShellWakeupState(sessionId, task2.ref.id)).toBe('pending')
+
+      await service.closeConversation(sessionId)
+      await service.reopenConversation(sessionId)
+      expect(service.getShellWakeupState(sessionId, task2.ref.id)).toBe('cancelled')
+      expect(service.peekNextShellWakeupOwner(sessionId)).toBeUndefined()
+      expect(service.claimActiveShellCompletions(sessionId, owner.nativeThreadId)).toBeUndefined()
+    })
+
+    it('cancels automatic wakeup on user takeover and task stop, while qualifying nonzero exit and deadline expiry', async () => {
+      const gate = path.join(dir, 'stop-gate')
+      const stopped = await startWakeupTask('stop-1', `while [ ! -f "${gate}" ]; do sleep 0.05; done`)
+      await service.mutate(
+        stopped.ref,
+        {
+          kind: 'stop',
+          id: stopped.ref.id,
+          actor: { kind: 'agent', context: stopped.lease.context },
+          controlRevision: stopped.resource.controlRevision,
+          cancelRevision: stopped.resource.cancelRevision,
+          reason: 'task_stop'
+        },
+        'stop-task-1'
+      )
+      await waitFinal(stopped.ref.id)
+      expect(service.getShellWakeupState(sessionId, stopped.ref.id)).toBe('cancelled')
+
+      const taken = await startWakeupTask('takeover-1', `while [ ! -f "${gate}" ]; do sleep 0.05; done`)
+      const takeReceipt = await service.mutate(
+        taken.ref,
+        {
+          kind: 'control',
+          id: taken.ref.id,
+          actor: { kind: 'user' },
+          controlRevision: taken.resource.controlRevision,
+          target: { kind: 'user' }
+        },
+        'takeover-1'
+      )
+      expect(takeReceipt.kind).toBe('resource')
+      expect(service.getShellWakeupState(sessionId, taken.ref.id)).toBe('cancelled')
+      await writeFile(gate, 'go')
+      await waitFinal(taken.ref.id)
+      expect(service.getShellWakeupState(sessionId, taken.ref.id)).toBe('cancelled')
+
+      // Nonzero exit qualifies.
+      const nonzero = await startWakeupTask('nonzero-1', 'exit 7')
+      const nonzeroState = await waitFinal(nonzero.ref.id)
+      expect(nonzeroState.process).toEqual({ kind: 'exited', exitCode: 7, signal: null })
+      expect(service.getShellWakeupState(sessionId, nonzero.ref.id)).toBe('pending')
+
+      // Deadline expiry qualifies.
+      const timedOut = await startWakeupTask('deadline-1', 'sleep 30', { deadlineAt: Date.now() + 250 })
+      const timedOutState = await waitFinal(timedOut.ref.id)
+      expect(timedOutState.stopReason).toBe('deadline')
+      expect(service.getShellWakeupState(sessionId, timedOut.ref.id)).toBe('pending')
+
+      // Format notice contains structured metadata and NO raw command text or logs.
+      const claim = service.claimIdleShellWakeups(sessionId, owner)
+      expect(claim?.tasks).toHaveLength(2)
+      const notice = formatShellTaskCompletionNotice(claim!.tasks)
+      expect(notice).toContain('"exitCode":7')
+      expect(notice).toContain('"stopReason":"deadline"')
+      expect(notice).toContain('not a user message')
+      expect(notice).toContain('does not grant tool permissions')
+      expect(notice).not.toContain('sleep 30')
+    })
+  }
+)

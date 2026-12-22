@@ -1184,8 +1184,8 @@ index c8dda05..feff59a 100644
      if (current.status === "done" || current.status === "unanswered")
          return current;
 +    if ("runId" in change) {
-+        if (current.type !== "input" || current.status !== "placed")
-+            throw new Error(`Submission ${current.id} is not a placed input`);
++        if ((current.type !== "input" && current.type !== "continue") || current.status !== "placed")
++            throw new Error(`Submission ${current.id} is not a placed input or continue`);
 +        if (current.runId !== undefined && current.runId !== change.runId)
 +            throw new Error(`Submission ${current.id} already belongs to another run`);
 +        return { ...current, runId: change.runId };

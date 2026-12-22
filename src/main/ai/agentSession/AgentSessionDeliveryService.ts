@@ -6,6 +6,8 @@ import type { CreateAgentSessionInput } from '@data/services/AgentSessionService
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { terminalConversationId } from '@main/services/terminal/contracts'
+import { DEFAULT_SHELL_WAKEUP_RETRY_DELAY_MS } from '@main/services/terminal/shellCompletion'
 import type { AgentSessionScheduledRun, DeliveryPayload } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
@@ -73,26 +75,37 @@ export type CreateSessionDeliveryInput = {
 
 @Injectable('AgentSessionDeliveryService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['AgentSessionRuntimeService', 'AiStreamManager'])
+@DependsOn(['AgentSessionRuntimeService', 'AiStreamManager', 'TerminalService'])
 export class AgentSessionDeliveryService extends BaseService {
   private readonly pauseHolds = new Set<symbol>()
   private readonly kicks = new Map<string, Promise<void>>()
   private readonly pendingKicks = new Set<string>()
   private readonly inFlight = new Map<Promise<void>, string>()
   private readonly suppressedSessionIds = new Set<string>()
+  private readonly shellRetryTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly shutdownUnsubscribers: Disposable[] = []
   private isShuttingDown = false
 
   protected override onInit(): void {
     this.isShuttingDown = false
     const runtime = application.get('AgentSessionRuntimeService')
-    this.registerDisposable(
+    const terminal = application.get('TerminalService')
+    const trackSubscription = (disposable: Disposable | undefined) => {
+      if (!disposable) return
+      this.shutdownUnsubscribers.push(disposable)
+      this.registerDisposable(disposable)
+    }
+    trackSubscription(
       runtime.onTurnTerminal((event) => {
         if (event.boundary === 'row-roll') return
         this.track(`terminal:${event.assistantMessageId}`, this.handleTurnTerminal(event))
+        if (!event.userCancelled) this.kick(event.sessionId)
       })
     )
-    this.registerDisposable(runtime.onRuntimeIdle(({ sessionId }) => this.kick(sessionId)))
+    trackSubscription(runtime.onRuntimeIdle(({ sessionId }) => this.kick(sessionId)))
+    trackSubscription(terminal.onShellCompletionReady?.((owner) => this.kick(owner.sessionId)))
     for (const sessionId of recoverSessionDeliveries()) this.suppressedSessionIds.add(sessionId)
+    for (const sessionId of terminal.listPendingShellWakeupSessions?.() ?? []) this.suppressedSessionIds.add(sessionId)
   }
 
   protected override async onAllReady(): Promise<void> {
@@ -104,6 +117,9 @@ export class AgentSessionDeliveryService extends BaseService {
 
   protected override async onStop(): Promise<void> {
     this.isShuttingDown = true
+    for (const disposable of this.shutdownUnsubscribers.splice(0)) disposable.dispose()
+    for (const timer of this.shellRetryTimers.values()) clearTimeout(timer)
+    this.shellRetryTimers.clear()
     await this.waitForInFlight()
   }
 
@@ -138,14 +154,19 @@ export class AgentSessionDeliveryService extends BaseService {
         for (const message of agentSessionMessageService.listRecoverableSessionDeliveries()) {
           this.suppressedSessionIds.add(message.sessionId)
         }
+        for (const shellSessionId of application.get('TerminalService').listPendingShellWakeupSessions?.() ?? []) {
+          this.suppressedSessionIds.add(shellSessionId)
+        }
       }
       return
     }
 
     if (!sessionId) {
-      for (const targetSessionId of new Set(
-        agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId)
-      )) {
+      const targets = new Set<string>([
+        ...agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId),
+        ...(application.get('TerminalService').listPendingShellWakeupSessions?.() ?? [])
+      ])
+      for (const targetSessionId of targets) {
         this.kick(targetSessionId)
       }
       return
@@ -183,9 +204,12 @@ export class AgentSessionDeliveryService extends BaseService {
           holds: this.pauseHolds.size
         })
         if (this.pauseHolds.size > 0 || this.isShuttingDown) return
-        const sessionIds = [...this.suppressedSessionIds]
+        const sessionIds = new Set<string>([
+          ...this.suppressedSessionIds,
+          ...(application.get('TerminalService').listPendingShellWakeupSessions?.() ?? [])
+        ])
         this.suppressedSessionIds.clear()
-        if (sessionIds.length === 0) this.kick()
+        if (sessionIds.size === 0) this.kick()
         else sessionIds.forEach((sessionId) => this.kick(sessionId))
       }
     }
@@ -243,7 +267,11 @@ export class AgentSessionDeliveryService extends BaseService {
     while (!this.isShuttingDown && !this.isWriteQuiesced) {
       if (await this.reconcileCompletedDelivery(sessionId)) return
       const next = agentSessionMessageService.listAcceptedSessionDeliveries(sessionId)[0]
-      if (!next) return
+      if (!next) {
+        const shellOutcome = await this.dispatchShellWakeup(sessionId)
+        if (shellOutcome === 'continue') continue
+        return
+      }
       const outcome = await this.dispatchOne(next)
       if (outcome === 'settled') {
         revalidatedRequestId = undefined
@@ -257,6 +285,177 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       return
     }
+  }
+
+  private scheduleShellRetry(sessionId: string, retryAt: number): void {
+    if (this.isShuttingDown) return
+    const existing = this.shellRetryTimers.get(sessionId)
+    if (existing) clearTimeout(existing)
+    const delay = Math.max(0, retryAt - Date.now())
+    const timer = setTimeout(() => {
+      this.shellRetryTimers.delete(sessionId)
+      this.kick(sessionId)
+    }, delay)
+    timer.unref?.()
+    this.shellRetryTimers.set(sessionId, timer)
+  }
+
+  private async dispatchShellWakeup(sessionId: string): Promise<'idle' | 'blocked' | 'started' | 'continue'> {
+    const terminal = application.get('TerminalService')
+    if (
+      !terminal.peekNextShellWakeupOwner ||
+      !terminal.claimIdleShellWakeups ||
+      !terminal.listInFlightIdleShellClaims
+    ) {
+      return 'idle'
+    }
+    const conversationId = terminalConversationId.parse(sessionId)
+    const manager = application.get('AiStreamManager')
+    const runtime = application.get('AgentSessionRuntimeService')
+    if (
+      !runtime.validateShellTaskOwner ||
+      !runtime.admitShellTaskContinuation ||
+      !runtime.lookupShellTaskContinuation
+    ) {
+      return 'idle'
+    }
+    const topicId = buildAgentSessionTopicId(sessionId)
+    let outcome: 'idle' | 'blocked' | 'started' | 'continue' = 'idle'
+
+    await manager.withDispatchLock(topicId, async () => {
+      await manager.whenTerminalDispatchSettled(topicId)
+      if (this.isShuttingDown || this.isWriteQuiesced || manager.isWriteQuiesced) {
+        this.suppressedSessionIds.add(sessionId)
+        outcome = 'blocked'
+        return
+      }
+      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(sessionId)) {
+        outcome = 'blocked'
+        return
+      }
+
+      // Reconcile any unacknowledged in-flight idle claim before claiming another batch.
+      const inFlightClaims = terminal.listInFlightIdleShellClaims(conversationId)
+      if (inFlightClaims.length > 0) {
+        const claim = inFlightClaims[0]
+        const lookup = await runtime.lookupShellTaskContinuation(claim.owner, claim.submissionId)
+        if (lookup.status === 'accepted') {
+          terminal.acknowledgeShellClaim(claim.token)
+          outcome = 'continue'
+          return
+        }
+        if (lookup.status === 'in_flight') {
+          outcome = 'blocked'
+          return
+        }
+        if (lookup.status === 'cancelled') {
+          terminal.cancelShellWakeups({
+            conversationId,
+            contextId: claim.owner.contextId,
+            replyId: claim.owner.replyId
+          })
+          outcome = 'continue'
+          return
+        }
+        if (lookup.status === 'invalid_owner') {
+          terminal.invalidateShellWakeups({
+            conversationId,
+            contextId: claim.owner.contextId,
+            replyId: claim.owner.replyId
+          })
+          outcome = 'continue'
+          return
+        }
+        if (lookup.status === 'not_found') {
+          terminal.releaseIdleShellClaimUnadmitted(claim.token)
+          outcome = 'continue'
+          return
+        }
+        const failed = terminal.failIdleShellClaim(claim.token, { retryable: true })
+        if (failed.status === 'retry_pending') this.scheduleShellRetry(sessionId, failed.retryAt)
+        outcome = failed.status === 'exhausted' ? 'continue' : 'blocked'
+        return
+      }
+
+      const owner = terminal.peekNextShellWakeupOwner(conversationId)
+      if (!owner) {
+        const retryDelay = terminal.nextShellWakeupRetryDelayMs?.(conversationId)
+        if (retryDelay !== undefined) this.scheduleShellRetry(sessionId, Date.now() + retryDelay)
+        outcome = 'idle'
+        return
+      }
+
+      const validation = runtime.validateShellTaskOwner(owner)
+      if (!validation.valid) {
+        terminal.invalidateShellWakeups({
+          conversationId,
+          contextId: owner.contextId,
+          replyId: owner.replyId
+        })
+        outcome = 'continue'
+        return
+      }
+
+      const claim = terminal.claimIdleShellWakeups(conversationId, owner)
+      if (!claim) {
+        outcome = 'blocked'
+        return
+      }
+
+      const result = await runtime.admitShellTaskContinuation(claim)
+      if (result.status === 'admitted' || result.status === 'in_flight') {
+        terminal.confirmIdleShellClaimAdmitted(claim.token)
+        outcome = 'started'
+        return
+      }
+      if (result.status === 'already_accepted') {
+        terminal.acknowledgeShellClaim(claim.token)
+        outcome = 'continue'
+        return
+      }
+      if (result.status === 'busy') {
+        terminal.releaseIdleShellClaimUnadmitted(claim.token)
+        if (!runtime.isSessionBusy(sessionId) && !manager.hasLiveStream(topicId)) {
+          this.scheduleShellRetry(sessionId, Date.now() + 50)
+        }
+        outcome = 'blocked'
+        return
+      }
+      if (result.status === 'cancelled') {
+        terminal.cancelShellWakeups({
+          conversationId,
+          contextId: owner.contextId,
+          replyId: owner.replyId
+        })
+        outcome = 'continue'
+        return
+      }
+      if (result.status === 'invalid_owner') {
+        terminal.invalidateShellWakeups({
+          conversationId,
+          contextId: owner.contextId,
+          replyId: owner.replyId
+        })
+        outcome = 'continue'
+        return
+      }
+      if (result.status === 'ambiguous') {
+        terminal.markIdleShellClaimAmbiguous(claim.token)
+        this.scheduleShellRetry(sessionId, Date.now() + DEFAULT_SHELL_WAKEUP_RETRY_DELAY_MS)
+        outcome = 'blocked'
+        return
+      }
+      if (result.status === 'rejected' && result.code === 'closed') {
+        terminal.releaseIdleShellClaimUnadmitted(claim.token)
+        outcome = 'blocked'
+        return
+      }
+      const failed = terminal.failIdleShellClaim(claim.token, { retryable: true })
+      if (failed.status === 'retry_pending') this.scheduleShellRetry(sessionId, failed.retryAt)
+      outcome = failed.status === 'exhausted' ? 'continue' : 'blocked'
+    })
+
+    return outcome
   }
 
   private async dispatchOne(
