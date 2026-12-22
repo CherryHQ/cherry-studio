@@ -122,7 +122,7 @@ export function RemoteRelaySettings({
       }}>
       <SelectTrigger
         id={methodId}
-        className="w-full min-w-0 *:data-[slot=select-value]:min-w-0"
+        className="w-full min-w-0 *:data-[slot=select-value]:min-w-0 [@container(max-height:160px)]:h-8"
         title={selectedMethodLabel}>
         <SelectValue>
           <span className="block min-w-0 truncate text-start">{selectedMethodLabel}</span>
@@ -194,8 +194,10 @@ export function RemoteRelaySettings({
 
   return (
     <div className="flex flex-col gap-4">
-      <Field className="gap-1.5">
-        <FieldLabel htmlFor={methodId}>{t('deviceConnections.relay.method')}</FieldLabel>
+      <Field className="gap-1.5 [@container(max-height:160px)]:gap-0.5">
+        <FieldLabel htmlFor={methodId} className="[@container(max-height:160px)]:text-xs/4">
+          {t('deviceConnections.relay.method')}
+        </FieldLabel>
         {methodSelect}
       </Field>
       {!isOfficial && (
