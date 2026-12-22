@@ -556,10 +556,7 @@ export function InstallExtensionDialog({
               className: 'rounded-sm'
             }}
             className="-m-1 mr-7 min-h-0 sm:my-0 sm:mr-0 sm:max-h-[55vh] [@media(max-height:320px)]:mr-7"
-            contentProps={{
-              className:
-                'flex flex-col gap-3 p-1 pr-2 sm:gap-4 sm:pt-0 sm:pr-0 sm:pb-0.5 [@media(max-height:320px)]:pr-2'
-            }}>
+            contentProps={{ className: 'flex flex-col gap-3 p-1 pr-4 sm:gap-4 sm:pt-0 sm:pb-0.5' }}>
             {isMissingRequiredSkills ? (
               <DialogHeader className={reviewHeaderClassName}>
                 <DialogTitle>{t('settings.skills.title')}</DialogTitle>
