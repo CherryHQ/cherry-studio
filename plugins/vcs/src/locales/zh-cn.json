@@ -96,7 +96,7 @@
   "workspace.source.git_clone.error.branch_not_found": "未找到远程分支“{{branch}}”。",
   "workspace.source.git_clone.error.tag_not_branch": "“{{branch}}”是 Git 标签，不是分支。请填写远程分支名。",
   "workspace.source.git_clone.invalid_branch": "请输入有效的 Git 分支名。",
-  "workspace.source.git_clone.invalid_url": "请输入有效的 Git 仓库地址（https://、ssh://、git:// 或 SCP 格式 host:owner/repo）。",
+  "workspace.source.git_clone.invalid_url": "请输入有效的 Git 仓库地址（https://、http://、ssh://、git:// 或 SCP 格式 host:owner/repo）。",
   "workspace.source.git_clone.label": "Git",
   "workspace.source.git_clone.url_label": "仓库地址",
   "workspace.source.git_clone.url_placeholder": "https://github.com/owner/repo.git",
