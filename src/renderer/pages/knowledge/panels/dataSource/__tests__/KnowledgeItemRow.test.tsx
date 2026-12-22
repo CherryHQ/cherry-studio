@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
-import type { ReactNode } from 'react'
+import { type ReactNode, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -503,6 +503,126 @@ describe('KnowledgeItemRow', () => {
     await user.hover(screen.getByText(status))
 
     expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+  })
+
+  describe('status tooltip', () => {
+    const row = (status: 'reading' | 'embedding' | 'completed') => (
+      <KnowledgeItemRow item={createUrlItem({ id: 'url', status })} {...defaultHandlers} />
+    )
+
+    let availableWidth: number
+
+    beforeEach(async () => {
+      const i18n = createInstance()
+      await i18n.init({ lng: 'en-US', keySeparator: false, resources: { 'en-US': { translation: enUs } } })
+      const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+        'react-i18next'
+      )
+      vi.mocked(useTranslation).mockImplementation(() => useRealTranslation(undefined, { i18n }))
+
+      availableWidth = 40
+      const widths = new Map([
+        ['Reading', 44],
+        ['Ready', 34],
+        ['Embedding', 65],
+        ['Embedding 42%', 92]
+      ])
+      const scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+        return widths.get(this.textContent) ?? 0
+      })
+      const client = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+        return Math.min(this.scrollWidth, availableWidth)
+      })
+      return () => {
+        client.mockRestore()
+        scroll.mockRestore()
+      }
+    })
+
+    it('updates an open tooltip while clipped and closes it immediately when Ready fits', async () => {
+      const user = userEvent.setup()
+      const { rerender } = render(row('reading'))
+      await user.hover(screen.getByText('Reading'))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Reading$/)
+
+      rerender(row('embedding'))
+      expect(screen.getByRole('tooltip')).toHaveTextContent(/^Embedding$/)
+
+      rerender(row('completed'))
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      expect(screen.getByText('Ready')).toBeVisible()
+    })
+
+    it('stays closed when hovering a fitting status past the delay', async () => {
+      const user = userEvent.setup()
+      render(row('completed'))
+      await user.hover(screen.getByText('Ready'))
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    })
+
+    it('closes when a cache update removes the clipped progress suffix without rerendering the row', async () => {
+      availableWidth = 70
+      const cache = new EventTarget()
+      let progress: number | undefined = 42
+      const subscribe = (notify: () => void) => {
+        cache.addEventListener('change', notify)
+        return () => cache.removeEventListener('change', notify)
+      }
+      mockUseSharedCacheValue.mockImplementation(function useProgress() {
+        return useSyncExternalStore(subscribe, () => progress)
+      })
+      const user = userEvent.setup()
+      render(row('embedding'))
+      await user.hover(screen.getByText('Embedding 42%'))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Embedding 42%')
+
+      await act(async () => {
+        progress = undefined
+        cache.dispatchEvent(new Event('change'))
+      })
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      expect(screen.getByText('Embedding')).toBeVisible()
+    })
+
+    it('closes when resizing makes the hovered status fit', async () => {
+      const observers = new Set<() => void>()
+      const BaseObserver = window.ResizeObserver
+      using observer = vi.spyOn(window, 'ResizeObserver')
+      observer.mockImplementation(
+        class extends BaseObserver {
+          constructor(callback: ResizeObserverCallback) {
+            super(callback)
+            this.resize = () => callback([], this)
+          }
+          private resize: () => void
+          observe(target: Element) {
+            if (target.textContent === 'Reading') observers.add(this.resize)
+          }
+          disconnect() {
+            observers.delete(this.resize)
+          }
+        }
+      )
+      const user = userEvent.setup()
+      render(row('reading'))
+      const label = screen.getByText('Reading')
+      await user.hover(label)
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Reading')
+
+      availableWidth = 60
+      act(() => observers.forEach((resize) => resize()))
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    })
+
+    it('waits for hover when a fitting status becomes clipped again', async () => {
+      const user = userEvent.setup()
+      const { rerender } = render(row('completed'))
+      rerender(row('reading'))
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      await user.hover(screen.getByText('Reading'))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Reading')
+    })
   })
 
   it('shows the failure reason in the name cell before hover or focus', () => {
