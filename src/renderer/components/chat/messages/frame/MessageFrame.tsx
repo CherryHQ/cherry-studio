@@ -115,7 +115,10 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const handleStartEditing = useCallback(
     (messageId: string) => {
       if (canStartEditing && messageId === message.id) {
-        actions.startEditing?.(message, messageParts, { lockedMentionedModels })
+        actions.startEditing?.(message, messageParts, {
+          // Consumers apply locking only when there are multiple direct models.
+          lockedMentionedModels
+        })
       }
     },
     [actions, canStartEditing, lockedMentionedModels, message, messageParts]

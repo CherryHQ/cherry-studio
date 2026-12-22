@@ -1,6 +1,5 @@
 import { ArrowUpRight, Bot, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { type ComponentType, useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
 import useSWRImmutable from 'swr/immutable'
 
@@ -58,15 +57,6 @@ const AGENT_CONFIG_TITLE_KEYS: Record<AgentConfigToolKind, string> = {
   create_assistant: 'agent.toolPermission.agent_config.title.create_assistant',
   update: 'agent.toolPermission.agent_config.title.update',
   self_update: 'agent.toolPermission.agent_config.title.self_update'
-}
-
-function isHandledElsewhere(event: KeyboardEvent) {
-  return (
-    event.defaultPrevented ||
-    event.isComposing ||
-    (event.target instanceof Element && !!event.target.closest('textarea, input, [contenteditable=true]')) ||
-    (event.key === 'Enter' && event.target instanceof Element && !!event.target.closest('button, [role="button"]'))
-  )
 }
 
 const LOCAL_PERMISSION_LABEL_KEYS = {
@@ -773,10 +763,15 @@ export default function PermissionRequestComposer({
     )
   }, [denialDelivery, isSubmitting, primaryRejectOption, rejectionReason, request.match, respond])
 
-  const submitDefault = () => {
-    if (hasRejectionReason) return void deny()
-    if (!localOptions) return void approve()
-    if (!cannotApprove && primaryAllowOption) {
+  function handlePermissionShortcut(key: 'Enter' | 'Escape') {
+    if (isSubmitting) return false
+    if (key === 'Escape' || hasRejectionReason) {
+      if (localOptions && !primaryRejectOption) return false
+      void deny()
+    } else if (cannotApprove) {
+      return false
+    } else if (localOptions) {
+      if (!primaryAllowOption) return false
       void respond(
         {
           match: request.match,
@@ -785,22 +780,11 @@ export default function PermissionRequestComposer({
         },
         'approve'
       )
+    } else {
+      void approve()
     }
+    return true
   }
-  useHotkeys(
-    'enter',
-    submitDefault,
-    { enabled: keyboardShortcuts, preventDefault: true, ignoreEventWhen: isHandledElsewhere },
-    [submitDefault]
-  )
-  useHotkeys(
-    'esc',
-    () => {
-      if (!localOptions || primaryRejectOption) void deny()
-    },
-    { enabled: keyboardShortcuts, preventDefault: true, ignoreEventWhen: isHandledElsewhere },
-    [deny, localOptions, primaryRejectOption]
-  )
 
   return (
     <div
@@ -809,6 +793,7 @@ export default function PermissionRequestComposer({
       // composers re-enable interaction on their own root.
       className={cn('pointer-events-auto relative z-2 flex min-w-0 flex-col px-4.5 pt-0 pb-4.5', className)}>
       <DecisionDock
+        onPermissionShortcut={keyboardShortcuts ? handlePermissionShortcut : undefined}
         title={
           <>
             <h2 className="flex shrink-0 items-center gap-2 font-semibold text-foreground text-sm leading-5">
@@ -841,6 +826,7 @@ export default function PermissionRequestComposer({
                 onKeyDown: (event) => {
                   if (
                     event.nativeEvent.isComposing ||
+                    event.keyCode === 229 ||
                     event.shiftKey ||
                     event.ctrlKey ||
                     event.metaKey ||
@@ -848,12 +834,11 @@ export default function PermissionRequestComposer({
                     event.repeat
                   )
                     return
-                  if (event.key === 'Enter' && (keyboardShortcuts || hasRejectionReason)) {
-                    event.preventDefault()
-                    submitDefault()
-                  } else if (event.key === 'Escape' && keyboardShortcuts) {
-                    event.preventDefault()
-                    void deny()
+                  if (
+                    (event.key === 'Enter' && (keyboardShortcuts || hasRejectionReason)) ||
+                    (event.key === 'Escape' && keyboardShortcuts)
+                  ) {
+                    if (handlePermissionShortcut(event.key)) event.preventDefault()
                   }
                 }
               }

@@ -89,6 +89,7 @@ import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import { TASK_RUN_RESULT_CORRECTION } from '@main/ai/agents/taskRunResult'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
+import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNotificationService'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { createDurableBackend, openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
@@ -337,6 +338,13 @@ describe('desktop Pi Durable connection', () => {
     'keeps a retained Bash result across control changes and failed model requests',
     { tags: ['native/macos'] },
     async () => {
+      const notifications = new AgentTaskNotificationService()
+      MockApplicationUtils.setService('AgentTaskNotificationService', notifications)
+      onTestFinished(async () => {
+        await notifications._doStop()
+        MockApplicationUtils.resetServices()
+      })
+      await notifications._doInit()
       const start = vi.spyOn(terminalService, 'start')
       snapshot.agent.disabledTools = ['shell_task_stop']
       const desktop = await prepareDurableDesktop(input)
@@ -378,7 +386,7 @@ describe('desktop Pi Durable connection', () => {
           diagnostic: vi.fn()
         } as unknown as ToolExecutionApi
         try {
-          await bash.execute({ command: 'sleep 0.5; exit 7', run_in_background: true }, api, BACKGROUND_CONTEXT)
+          await bash.execute({ command: '/bin/sleep 0.5; exit 7', run_in_background: true }, api, BACKGROUND_CONTEXT)
           expect(start.mock.calls[0][0].launch).not.toHaveProperty('deadlineAt')
           snapshot.agent.disabledTools = ['shell_task_stop']
           await previous.reconcile(input, true)

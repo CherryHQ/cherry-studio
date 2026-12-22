@@ -61,10 +61,6 @@
         "path": "/app/phone-remote"
       },
       {
-        "id": "usage",
-        "path": "/app/usage"
-      },
-      {
         "id": "archive",
         "path": "/app/archive"
       }

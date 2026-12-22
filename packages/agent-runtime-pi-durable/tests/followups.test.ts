@@ -4,7 +4,14 @@ import { join } from 'node:path'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { createModels, fauxAssistantMessage, fauxProvider, type TranscriptContext } from '@earendil-works/pi-ai'
-import { createRegistry, Harness, InboxDoc, pauseFollowUpsForStop, type Submission } from '@earendil-works/pi-durable'
+import {
+  createRegistry,
+  Harness,
+  InboxDoc,
+  pauseFollowUpsForStop,
+  type ConversationId,
+  type Submission
+} from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { expect, it, onTestFinished } from 'vitest'
 
@@ -421,3 +428,90 @@ it.each([false, true])(
     expect(confirmed(await reopened.open(driver.thread)).durable.followups()).toEqual([{ ...original, steering: true }])
   }
 )
+
+it('only accepts the answer to the specific shell continuation across a failed run and unrelated user input', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'durable-notice-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  const models = createModels()
+  const faux = fauxProvider({ tokensPerSecond: 100000 })
+  models.setProvider(faux.provider)
+  faux.setResponses([
+    fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'failed' }),
+    fauxAssistantMessage('user answer'),
+    fauxAssistantMessage('shell answer')
+  ])
+  const runtime = confirmed(
+    await createPiDurableRuntime({
+      backendId: runtimeId('notice'),
+      openStorage: () => openNodeSqliteStorage(join(directory, 'session.sqlite')),
+      harness: { models, registry: createRegistry() }
+    })
+  )
+  onTestFinished(async () => {
+    await runtime.shutdown()
+  })
+  const driver = confirmed(
+    await runtime.create({
+      ownership: { kind: 'ownerless' },
+      agent: { model: { provider: 'faux', modelId: 'faux-1' } }
+    })
+  )
+  confirmed(await runtime.resume())
+  const draft = {
+    submissionId: 'shell-task:1',
+    batchId: '1',
+    attempt: 1,
+    replyId: 'reply',
+    toolCallIds: ['call'],
+    executionIds: ['exec']
+  }
+  expect((await driver.durable.submitShellTask(draft)).status).toBe('admitted')
+  await runtime.settled()
+  expect((await driver.durable.lookupShellTask(draft.submissionId)).status).toBe('failed')
+  await driver.input.submit!({ inputId: runtimeId('new'), text: 'human' })
+  await runtime.settled()
+  expect((await driver.durable.lookupShellTask(draft.submissionId)).status).toBe('failed')
+  expect((await driver.durable.submitShellTask({ ...draft, attempt: 2 })).status).toBe('admitted')
+  await runtime.settled()
+  expect((await driver.durable.lookupShellTask(draft.submissionId)).status).toBe('accepted')
+  const page = await runtime.durable.commit(
+    (tx) =>
+      tx.scanEntries(
+        {
+          conversationId: Number(driver.thread.id) as ConversationId,
+          order: 'ascending'
+        },
+        50
+      ),
+    BACKGROUND_CONTEXT
+  )
+  const markers = page.items.filter((item) => item.kind === 'cherry.shell-task-notification')
+  expect(markers).toHaveLength(1)
+  expect(markers[0].model).toBeUndefined()
+  expect(page.items.flatMap((item) => item.model ?? []).filter((message) => message.role === 'user')).toHaveLength(1)
+})
+
+it('keeps ordinary continue idle after an answered input', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'durable-continue-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  const models = createModels()
+  const faux = fauxProvider({ tokensPerSecond: 100000 })
+  models.setProvider(faux.provider)
+  faux.setResponses([fauxAssistantMessage('Answered')])
+  const context = BACKGROUND_CONTEXT
+  const harness = await Harness.open(
+    await openNodeSqliteStorage(join(directory, 'session.sqlite')),
+    { models, registry: createRegistry() },
+    context
+  )
+  onTestFinished(() => harness.close(context))
+  const conversation = await harness.createConversation(
+    { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
+    context
+  )
+  harness.resume()
+  const initial = await conversation.submit({ type: 'input', content: 'hello' }, context)
+  expect((await initial.wait(context)).status).toBe('done')
+  const ordinary = await conversation.submit({ type: 'continue' }, context)
+  expect(await ordinary.wait(context)).toMatchObject({ status: 'unanswered', reason: 'nothing_to_answer' })
+})
