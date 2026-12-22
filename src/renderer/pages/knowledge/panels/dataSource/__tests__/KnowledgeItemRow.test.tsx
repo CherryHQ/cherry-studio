@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
-import { type ReactNode, useSyncExternalStore } from 'react'
+import { type ReactNode, type UIEvent, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,6 +16,7 @@ import { toast } from '@renderer/services/toast'
 import { formatRelativeTime } from '@renderer/utils/time'
 import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 
+import KnowledgeItemList from '../KnowledgeItemList'
 import KnowledgeItemRow from '../KnowledgeItemRow'
 import { createDirectoryItem, createFileItem, createNoteItem, createUrlItem } from './testUtils'
 
@@ -28,6 +29,36 @@ vi.mock('@data/hooks/useDataApi', () => ({
 
 vi.mock('@renderer/data/hooks/useCache', () => ({
   useSharedCacheValue: (...args: unknown[]) => mockUseSharedCacheValue(...args)
+}))
+
+vi.mock('@renderer/components/VirtualList', () => ({
+  DynamicVirtualList: <T,>({
+    list,
+    children,
+    keepMountedIndexes = [],
+    onScroll
+  }: {
+    list: T[]
+    children: (item: T) => ReactNode
+    keepMountedIndexes?: readonly number[]
+    onScroll?: (event: UIEvent<HTMLDivElement>) => void
+  }) => {
+    const [scrolled, setScrolled] = useState(false)
+    return (
+      <div
+        role="rowgroup"
+        onScroll={(event) => {
+          setScrolled(true)
+          onScroll?.(event)
+        }}>
+        {list.map((item, index) =>
+          !scrolled || index === 0 || keepMountedIndexes.includes(index) ? (
+            <div key={index}>{children(item)}</div>
+          ) : null
+        )}
+      </div>
+    )
+  }
 }))
 
 vi.mock('@renderer/utils/time', () => ({
@@ -236,6 +267,41 @@ describe('KnowledgeItemRow', () => {
     mockUseSharedCacheValue.mockReturnValue(undefined)
   })
 
+  it('keeps focus on a real row outside the visible range until focus moves to another row', () => {
+    const items = Array.from({ length: 6 }, (_, index) =>
+      createNoteItem({ id: `note-${index}`, content: `Note ${index}` })
+    )
+    render(
+      <KnowledgeItemList
+        items={items}
+        isLoading={false}
+        hasMore={false}
+        isLoadingMore={false}
+        onLoadMore={() => undefined}
+        selectedIds={new Set()}
+        onToggleOne={() => undefined}
+        onToggleAll={() => undefined}
+        onActivate={() => undefined}
+        onDelete={() => undefined}
+        onPreviewSource={() => undefined}
+        onReindex={() => undefined}
+        onViewChunks={() => undefined}
+      />
+    )
+    const row = screen.getByText('Note 5').closest<HTMLElement>('[role="row"]')!
+    const checkbox = within(row).getByRole('checkbox')
+    act(() => checkbox.focus())
+
+    fireEvent.scroll(screen.getByRole('rowgroup'))
+
+    expect(checkbox).toHaveFocus()
+    expect(screen.getByText('Note 5')).toBeInTheDocument()
+    const firstRow = screen.getByText('Note 0').closest<HTMLElement>('[role="row"]')!
+    act(() => firstRow.focus())
+    expect(firstRow).toHaveFocus()
+    expect(screen.queryByText('Note 5')).not.toBeInTheDocument()
+  })
+
   it.each([
     {
       language: 'de-DE',
@@ -341,6 +407,53 @@ describe('KnowledgeItemRow', () => {
     act(() => observers.forEach((resize) => resize()))
     await user.hover(screen.getByRole('gridcell', { name: '笔记' }))
     expect(await screen.findByRole('tooltip')).toHaveTextContent('笔记')
+  })
+
+  it('updates the time tooltip when font metrics change in a fixed-width cell', async () => {
+    const time = '39 minutes ago'
+    vi.mocked(formatRelativeTime).mockReturnValue(time)
+    const observers = new Map<Element, () => void>()
+    using observer = vi.spyOn(window, 'ResizeObserver')
+    observer.mockImplementation(
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          observers.set(target, () => this.callback([], this))
+        }
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    let textWidth = 82.05
+    using rect = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+    rect.mockImplementation(function (this: Element) {
+      return new DOMRect(0, 0, this.getAttribute('role') === 'gridcell' ? 86.25 : textWidth, 16)
+    })
+    const user = userEvent.setup()
+    render(<KnowledgeItemRow {...defaultHandlers} item={createNoteItem({ id: 'note' })} />)
+    let cell = screen.getByRole('gridcell', { name: time })
+    expect(cell).not.toHaveAttribute('tabindex')
+    const label = cell.querySelector('span')!
+    textWidth = 101.14
+    act(() => observers.get(label)?.())
+    cell = screen.getByRole('gridcell', { name: time })
+    expect(cell).toHaveAttribute('tabindex', '0')
+    await user.hover(cell)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(time)
+    await user.unhover(cell)
+    await user.tab()
+    await user.tab()
+    await user.tab()
+    expect(cell).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(time)
+
+    textWidth = 82.05
+    act(() => observers.get(cell.querySelector('span')!)?.())
+    expect(cell).toHaveFocus()
+    expect(cell).toHaveAttribute('tabindex', '-1')
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+    await user.tab()
+    expect(screen.getByRole('gridcell', { name: time })).not.toHaveAttribute('tabindex')
   })
 
   it('reveals the truncated type and update time on keyboard focus', async () => {
