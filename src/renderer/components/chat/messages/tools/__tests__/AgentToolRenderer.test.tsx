@@ -445,6 +445,31 @@ describe('AgentExecutionTimeline', () => {
       expect(openArtifactFile).toHaveBeenCalledWith(path)
     })
 
+    it.each(['Grep', 'Glob'])('keeps the %s directory link reachable beside a long pattern', async (name) => {
+      const openPath = vi.fn()
+      mockMessageListActions.mockReturnValue({ openPath })
+      const path = '/workspace/search-directory'
+      const pattern = `${'long-pattern'.repeat(30)}*`
+      const resultPath = `${path}/match.ts`
+      const toolResponse = createToolResponse({
+        tool: { name, type: 'provider' },
+        status: 'done',
+        arguments: { path, pattern },
+        response: name === 'Grep' ? `${resultPath}:1:match` : resultPath
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      const trigger = screen.getByRole('button', { name: (label) => label.includes(pattern) })
+      const link = screen.getByRole('link', { name: 'search-directory' })
+      // The pattern's natural width can consume the entire row if the trigger uses it as a flex basis.
+      expect(trigger).toHaveClass('flex-1', 'max-w-max')
+      expect(link.parentElement).toHaveClass('grow', 'basis-0')
+      await userEvent.setup().click(link)
+      expect(openPath).toHaveBeenCalledWith(path)
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    })
+
     it.each(['Read', 'Write', 'Edit', 'MultiEdit'])('shows the Windows filename in a completed %s card', (name) => {
       const toolResponse = createToolResponse({
         tool: { id: name, name, description: 'Access a file', type: 'provider' },
