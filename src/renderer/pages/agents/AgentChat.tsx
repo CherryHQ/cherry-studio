@@ -9,6 +9,7 @@ import { loggerService } from '@logger'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type { MessageStreamingLayers } from '@renderer/components/chat/messages/types'
 import {
+  ConversationPanelPresentation,
   type ResourcePaneConfig,
   ResourcePaneCountButton,
   type ResourcePaneCountButtonProps
@@ -1148,12 +1149,23 @@ function AgentConversationShell({
   hideBottomPane = false,
   ...props
 }: ComponentProps<typeof ConversationShell> & { readonly hideBottomPane?: boolean }) {
-  const bottomMaximized = useOptionalAgentWorkbench()?.dockState.maximizedGroup === 'bottom'
+  const dock = useOptionalAgentWorkbench()?.dockState
+  const maximized = hideBottomPane ? null : dock?.maximizedGroup
+  const showConversation = Boolean(maximized && dock?.conversationSelected)
   return (
     <ConversationShell
       {...props}
       bottomPane={hideBottomPane ? undefined : <AgentRightPane.BottomViewport />}
-      bottomPaneMaximized={bottomMaximized}
+      bottomPaneMaximized={maximized === 'bottom'}
+      topBar={maximized ? null : props.topBar}
+      topRightTool={maximized ? null : props.topRightTool}
+      centerClassName={cn(
+        props.centerClassName,
+        maximized && !showConversation && 'invisible pointer-events-none opacity-0',
+        showConversation &&
+          'absolute inset-x-0 top-(--navbar-height) bottom-0 z-[43] bg-chat-message-well-solid motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-left-1 motion-safe:duration-200 motion-safe:ease-out'
+      )}
+      center={<ConversationPanelPresentation active={Boolean(maximized)}>{props.center}</ConversationPanelPresentation>}
     />
   )
 }

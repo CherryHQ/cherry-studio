@@ -6,8 +6,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
-import type * as Platform from '@renderer/utils/platform'
 import type * as UpdateCheckModule from '@renderer/services/AppUpdateCheckService'
+import type * as Platform from '@renderer/utils/platform'
 let appUpdateCheckService: typeof UpdateCheckModule.appUpdateCheckService
 
 import type * as ShellModule from '../ShellTabBarActions'
