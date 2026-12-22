@@ -2,10 +2,11 @@ import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
-import { type ReactNode, useSyncExternalStore } from 'react'
+import { Activity, type ReactNode, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { TabRouteActiveContext } from '@renderer/hooks/tab'
 import csCz from '@renderer/i18n/locales/cs-cz.json'
 import deDe from '@renderer/i18n/locales/de-de.json'
 import elGr from '@renderer/i18n/locales/el-gr.json'
@@ -537,6 +538,28 @@ describe('KnowledgeItemRow', () => {
         client.mockRestore()
         scroll.mockRestore()
       }
+    })
+
+    it('keeps a clipped status closed after returning to the tab until a fresh hover', async () => {
+      availableWidth = 28
+      const tab = (active: boolean) => (
+        <Activity mode={active ? 'visible' : 'hidden'}>
+          <TabRouteActiveContext value={active}>{row('completed')}</TabRouteActiveContext>
+        </Activity>
+      )
+      const { rerender } = render(tab(true))
+      const hover = () => fireEvent.pointerMove(screen.getByText('Ready'), { pointerType: 'mouse' })
+      hover()
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Ready')
+
+      rerender(tab(false))
+      fireEvent.pointerMove(document.body, { pointerType: 'mouse' })
+      rerender(tab(true))
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+      hover()
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Ready')
     })
 
     it('updates an open tooltip while clipped and closes it immediately when Ready fits', async () => {

@@ -1,12 +1,13 @@
 import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { use, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
+import { TabRouteActiveContext } from '@renderer/hooks/tab'
 import KnowledgeRowActionsMenu from '@renderer/pages/knowledge/components/KnowledgeRowActionsMenu'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
@@ -71,6 +72,7 @@ const KnowledgeDirectoryCopyStatus = ({ itemId }: { itemId: string }) => {
 }
 
 const TruncatedStatusLabel = ({ children }: { children: ReactNode }) => {
+  const isRouteActive = use(TabRouteActiveContext)
   const [label, setLabel] = useState<HTMLSpanElement | null>(null)
   const [overflowing, setOverflowing] = useState(false)
 
@@ -106,7 +108,7 @@ const TruncatedStatusLabel = ({ children }: { children: ReactNode }) => {
   }, [label, updateOverflow])
 
   return (
-    <Tooltip content={children} placement="top" delay={300} isDisabled={!overflowing} asChild>
+    <Tooltip content={children} placement="top" delay={300} isDisabled={!isRouteActive || !overflowing} asChild>
       <span ref={setLabel} className="@max-2xl:truncate">
         {children}
       </span>
