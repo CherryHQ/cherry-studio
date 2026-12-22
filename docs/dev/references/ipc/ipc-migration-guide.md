@@ -142,4 +142,4 @@ Does this R→M channel go through IpcApi?
 | `webUtils.getPathForFile` (preload calls Electron directly, not IPC) | `window.electron` |
 | `preference.onChanged`, `dataApi.onDataChanged` | their own subsystems |
 | `Cache_Sync` / `Cache_SyncBatch` / `Cache_GetAllShared` | Cache subsystem |
-| `Python_ExecutionRequest` / `Python_ExecutionResponse` | Python renderer-as-server reverse RPC |
+| `Python_ExecutionRequest` / `Python_ExecutionResponse` (response on native `ipcMain.on` + own `validateSender`) | Python renderer-as-server reverse RPC |

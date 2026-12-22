@@ -283,7 +283,7 @@ export default function SpreadsheetFilePreview({
 
         <div
           data-testid="xlsx-preview-footer"
-          className="flex shrink-0 items-center gap-2 border-border-subtle border-t bg-background px-2 py-1"
+          className="flex shrink-0 items-center gap-2 border-border border-t-[0.5px] bg-background px-2 py-1"
           style={
             options?.bottomInset === 'content'
               ? { paddingBottom: 'calc(0.25rem + var(--file-preview-bottom-inset, 0px))' }

@@ -20,6 +20,7 @@ import {
   MODEL_SELECTOR_TAGS,
   MODEL_SELECTOR_WIDTH,
   ModelSelectorFilterTags,
+  ModelSelectorFilterToggleButton,
   ModelSelectorRow,
   type ModelSelectorTag,
   useModelListKeyboardNav
@@ -53,6 +54,7 @@ interface LocalAgentModelSelectorProps {
   onOpenSettings?: () => void
   footer?: ReactNode
   side?: 'top' | 'bottom'
+  align?: 'start' | 'center' | 'end'
   onLoad: () => void | Promise<void>
   onSelect: (value?: string) => Promise<boolean>
 }
@@ -71,6 +73,7 @@ export function LocalAgentModelSelector({
   onOpenSettings,
   footer,
   side = 'bottom',
+  align = 'start',
   onLoad,
   onSelect
 }: LocalAgentModelSelectorProps) {
@@ -80,6 +83,7 @@ export function LocalAgentModelSelector({
   const authenticationRequired = regionRestricted || classifiedError?.kind === 'authentication'
   const [open, setOpen] = useState(false)
   const [searchText, setSearchText] = useState('')
+  const [isFilterExpanded, setIsFilterExpanded] = useState(false)
   const [focusedKey, setFocusedKey] = useState('')
   const [virtualList, setVirtualList] = useState<DynamicVirtualListRef | null>(null)
   const pointerFocusKey = useRef('')
@@ -91,6 +95,7 @@ export function LocalAgentModelSelector({
     () => MODEL_SELECTOR_TAGS.filter((tag) => models.some((model) => model.tags?.includes(tag))),
     [models]
   )
+  const selectedTags = useMemo(() => availableTags.filter((tag) => tagSelection[tag]), [availableTags, tagSelection])
   const resetFocus = () => {
     pointerFocusKey.current = ''
     setFocusedKey('')
@@ -109,7 +114,6 @@ export function LocalAgentModelSelector({
     const optionIndexes = new Map<string, number>()
     if (!open) return { rows, items, optionIndexes }
 
-    const selectedTags = availableTags.filter((tag) => tagSelection[tag])
     const groups = groupLocalAgentModels(models, {
       officialLabel: t('local_agents.model_sources.native'),
       ungroupedLabel: t('models.group.ungrouped'),
@@ -136,7 +140,7 @@ export function LocalAgentModelSelector({
       }
     }
     return { rows, items, optionIndexes }
-  }, [availableTags, disabled, followCliLabel, models, open, searchText, sourceRestrictions, t, tagSelection, value])
+  }, [disabled, followCliLabel, models, open, searchText, selectedTags, sourceRestrictions, t, value])
   const selectedKey = value ? `model:${value}` : 'follow-cli'
   const activeKey = items.some(({ key }) => key === focusedKey)
     ? focusedKey
@@ -179,6 +183,7 @@ export function LocalAgentModelSelector({
       onOpenChange={(next) => {
         setSearchText('')
         resetFocus()
+        setIsFilterExpanded(false)
         resetTags()
         setOpen(next)
         if (next && !loaded && !loading && !disabled) void onLoad()
@@ -186,6 +191,7 @@ export function LocalAgentModelSelector({
       width={MODEL_SELECTOR_WIDTH}
       contentHeight={MODEL_SELECTOR_CONTENT_HEIGHT}
       side={side}
+      align={align}
       search={{
         value: searchText,
         onChange: (text) => {
@@ -199,10 +205,19 @@ export function LocalAgentModelSelector({
           if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Enter'].includes(event.key)) event.preventDefault()
         }
       }}
+      searchEnd={
+        availableTags.length > 0 ? (
+          <ModelSelectorFilterToggleButton
+            expanded={isFilterExpanded}
+            activeCount={selectedTags.length}
+            onToggle={() => setIsFilterExpanded((prev) => !prev)}
+          />
+        ) : undefined
+      }
       filterContent={
-        availableTags.length > 0 && (
+        availableTags.length > 0 && isFilterExpanded ? (
           <ModelSelectorFilterTags tags={availableTags} tagSelection={tagSelection} onToggleTag={toggleTag} />
-        )
+        ) : undefined
       }
       bottomAction={
         onOpenSettings

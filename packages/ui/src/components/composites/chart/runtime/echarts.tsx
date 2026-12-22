@@ -25,6 +25,19 @@ interface EchartsProps {
   timelineIndex?: number
 }
 
+function isPieLegendAllDeselected(instance: EChartsType): boolean {
+  const { series, legend } = instance.getOption() as {
+    series?: { data?: unknown[] }[]
+    legend?: { selected?: Record<string, boolean> }[]
+  }
+  const data = series?.[0]?.data ?? []
+  const names = data.flatMap((item) =>
+    typeof item === 'object' && item !== null && 'name' in item && typeof item.name === 'string' ? [item.name] : []
+  )
+  const selected = legend?.[0]?.selected
+  return names.length > 0 && names.every((name) => selected?.[name] === false)
+}
+
 export function Echarts({
   ariaLabel,
   className,
@@ -82,6 +95,7 @@ export function Echarts({
       ) {
         timelineIndexRef.current = params.currentIndex
         onTimelineChangeRef.current?.(params.currentIndex)
+        onLegendAllDeselectedChangeRef.current?.(isPieLegendAllDeselected(instance))
       }
     }
     // Legend selection changes arrive under a different event name per action:
@@ -134,7 +148,8 @@ export function Echarts({
   }, [])
 
   useEffect(() => {
-    if (loading) return
+    const instance = instanceRef.current
+    if (!instance || loading) return
 
     const aria = { enabled: true, label: { description: ariaLabel } }
     const nextOption: EChartsCoreOption = option.baseOption
@@ -148,7 +163,8 @@ export function Echarts({
         : ['series', 'dataZoom', 'timeline', 'grid', 'xAxis', 'yAxis', 'legend']
     }
     appliedOptionRef.current = { option: nextOption, settings }
-    instanceRef.current?.setOption(nextOption, settings)
+    instance.setOption(nextOption, settings)
+    onLegendAllDeselectedChangeRef.current?.(isPieLegendAllDeselected(instance))
   }, [ariaLabel, loading, option])
 
   useEffect(() => {

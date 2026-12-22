@@ -189,6 +189,24 @@ describe('stripUnsupportedModelParams', () => {
     })
   })
 
+  it.each([
+    ['dashscope', 'qwen-long', 2, 1.9],
+    ['zhipu', 'glm-5.1', 1.5, 1]
+  ])(
+    'applies the %s preset constraints to a copied provider with temperature %j',
+    (presetProviderId, apiModelId, temperature, expected) => {
+      const providerId = 'copied-provider-uuid'
+      const model = makeModel({ id: `${providerId}::${apiModelId}`, providerId, apiModelId })
+      const result = stripUnsupportedModelParams(
+        { standardParams: { temperature }, providerOptions: {}, bodyParams: { temperature } },
+        model,
+        { id: providerId, presetProviderId }
+      )
+      expect(result.standardParams.temperature).toBe(expected)
+      expect(result.bodyParams.temperature).toBe(expected)
+    }
+  )
+
   it.each(['gemini-4-argon', 'google/gemini-4-argon', 'models/gemini-4-argon'])(
     'removes Argon sampling and explicit cache references after overrides for %s',
     (apiModelId) => {
@@ -442,6 +460,15 @@ describe('getTopP', () => {
       capabilities: [MODEL_CAPABILITY.REASONING]
     })
     expect(getTopP(a, model, EFFORT_REASONING)).toBe(0.95)
+  })
+
+  it('omits topP when temperature is enabled for Claude 4.5 carrying [1m]', () => {
+    const a = makeSampling({ enableTemperature: true, enableTopP: true, topP: 0.8 })
+    const model = makeModel({
+      id: 'anthropic::claude-sonnet-4-5-20250101[1m]',
+      providerId: 'anthropic'
+    })
+    expect(getTopP(a, model, OMIT_REASONING)).toBeUndefined()
   })
 
   it('disables topP for Gemini 3.x models', () => {

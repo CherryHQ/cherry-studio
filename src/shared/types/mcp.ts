@@ -1,6 +1,8 @@
 import { PromptSchema, ResourceSchema, ResourceTemplateSchema, type ToolSchema } from '@modelcontextprotocol/core'
 import * as z from 'zod'
 
+import { persistedResourceBlobRefSchema } from '@shared/ai/toolMediaRef'
+
 const serverOrigin = { serverId: z.string(), serverName: z.string() }
 
 export const MCP_SERVER_INSTRUCTIONS_MAX_CHARS = 32_768
@@ -15,14 +17,17 @@ export const McpPromptSchema = PromptSchema.extend({ ...serverOrigin, id: z.stri
 export const McpResourceSchema = ResourceSchema.extend({
   ...serverOrigin,
   text: z.string().optional(),
-  blob: z.string().optional()
+  blob: z.string().optional(),
+  blobRef: persistedResourceBlobRefSchema.optional()
 })
 export const McpResourceTemplateSchema = ResourceTemplateSchema.extend(serverOrigin)
 export type McpResourceTemplate = z.infer<typeof McpResourceTemplateSchema>
 
 export type McpProgressEvent = {
   callId: string
-  progress: number // 0-1 range
+  topicId?: string
+  progress: number // 0-1 range (negative when only statusMessage is updated)
+  statusMessage?: string
 }
 
 export type McpServerLogEntry = {

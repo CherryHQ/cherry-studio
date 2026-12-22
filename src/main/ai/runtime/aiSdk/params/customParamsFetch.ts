@@ -1,13 +1,19 @@
 import { applyReasoningModelMaxTokensConversion } from '@cherrystudio/ai-sdk-provider'
 
 import { isCustomProviderNamespace } from '../../../utils/options'
-import { applyChatTokenFieldRetry } from '../retry/chatTokenFieldRetry'
+import { applyChatBodyRetry } from '../retry/chatBodyRetry'
 
 const CUSTOM_PARAMS_FETCH_CACHE_SIZE = 10
 const customParamsFetchCache = new WeakMap<typeof globalThis.fetch, Map<string, typeof globalThis.fetch>>()
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function hasRequestTools(body: Record<string, unknown>): boolean {
+  return (
+    (Array.isArray(body.tools) && body.tools.length > 0) || (Array.isArray(body.functions) && body.functions.length > 0)
+  )
 }
 
 /**
@@ -54,7 +60,8 @@ export function createCustomParamsFetch(
   const customParamsSnapshot = JSON.parse(serializedCustomParams) as Record<string, unknown>
   const wrappedFetch: typeof globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method?.toUpperCase() === 'POST' && typeof init.body === 'string') {
-      if (!hasCustomParams && !init.body.includes('"max_tokens"')) return innerFetch(input, init)
+      if (!hasCustomParams && !init.body.includes('"max_tokens"') && !init.body.includes('"reasoning_effort"'))
+        return innerFetch(input, init)
       let body: unknown
       try {
         body = JSON.parse(init.body)
@@ -68,7 +75,15 @@ export function createCustomParamsFetch(
           if (merged.max_completion_tokens != null || customParamsSnapshot.max_tokens != null) {
             merged = applyReasoningModelMaxTokensConversion(merged)
           }
-          applyChatTokenFieldRetry(merged)
+          applyChatBodyRetry(merged)
+          // vLLM can reject a custom tool_choice even after the user disables tools.
+          if (
+            body.tool_choice === undefined &&
+            customParamsSnapshot.tool_choice !== undefined &&
+            !hasRequestTools(merged)
+          ) {
+            delete merged.tool_choice
+          }
         }
         return innerFetch(input, {
           ...init,

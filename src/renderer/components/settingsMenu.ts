@@ -9,6 +9,7 @@ import {
   Crop,
   FileBox,
   FileText,
+  FlaskConical,
   Globe,
   HardDrive,
   Info,
@@ -24,17 +25,20 @@ import {
   Settings2,
   Terminal,
   TextCursorInput,
-  ToolCase,
   UserRound,
   Zap
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { createElement } from 'react'
 
-import { GatewayIcon } from '@renderer/components/icons/GatewayIcon'
-import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
+
+// Saved recent visits can still point to settings pages without a menu entry.
+const nonMenuSectionTitles = new Map([
+  ['/settings/search', 'common.search'],
+  ['/settings/api-gateway', 'apiGateway.title']
+])
 
 /** Resolve the section label without changing the default settings tab title. */
 export function getSettingsSectionTitleKey(url: string): string | undefined {
@@ -43,7 +47,7 @@ export function getSettingsSectionTitleKey(url: string): string | undefined {
   if (pathname === undefined) return undefined
   return (
     settingsMenu.find(({ route }) => pathname === route || pathname.startsWith(`${route}/`))?.titleKey ??
-    (pathname === '/settings/search' ? 'common.search' : undefined)
+    nonMenuSectionTitles.get(pathname)
   )
 }
 export interface SettingsMenuEntry {
@@ -83,19 +87,6 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/local-models',
     titleKey: 'settings.dependencies.localModels.title',
     icon: createElement(FileBox)
-  },
-  { route: '/settings/api-gateway', titleKey: 'apiGateway.title', icon: createElement(GatewayIcon) },
-  {
-    route: '/settings/mcp',
-    titleKey: 'agent.settings.toolsMcp.mcp.tab',
-    icon: createElement(McpLogo, { width: 16, height: 16, className: 'text-foreground' }),
-    groupKey: 'settings.menuGroups.capabilities'
-  },
-  {
-    route: '/settings/skills',
-    titleKey: 'settings.skills.title',
-    icon: createElement(ToolCase),
-    groupKey: 'settings.menuGroups.capabilities'
   },
   {
     route: '/settings/prompts',
@@ -137,6 +128,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/ocr',
     titleKey: 'settings.tool.file_processing.features.image_to_text.title',
     icon: createElement(ScanText),
+    groupKey: BUILTIN_TOOLS_GROUP_KEY
+  },
+  {
+    route: '/settings/dependencies',
+    titleKey: 'settings.dependencies.title',
+    icon: createElement(Terminal),
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {
@@ -218,15 +215,15 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     groupKey: 'settings.menuGroups.automation'
   },
   {
-    route: '/settings/dependencies',
-    titleKey: 'settings.dependencies.title',
-    icon: createElement(Terminal),
-    groupKey: 'settings.menuGroups.system'
+    route: '/settings/labs',
+    titleKey: 'settings.labs.title',
+    icon: createElement(FlaskConical),
+    groupKey: 'settings.menuGroups.other'
   },
   {
     route: '/settings/about',
     titleKey: 'settings.about.label',
     icon: createElement(Info),
-    groupKey: 'settings.menuGroups.system'
+    groupKey: 'settings.menuGroups.other'
   }
 ]

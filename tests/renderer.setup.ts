@@ -450,10 +450,20 @@ vi.mock('@cherrystudio/ui', async () => {
       }
       return React.createElement('div', triggerProps, children)
     },
-    ContextMenuContent: ({ children, ...props }) => {
+    ContextMenuContent: ({ children, onCloseAutoFocus, ...props }) => {
       const context = React.useContext(ContextMenuContext)
+      const ref = React.useRef(null)
+      const previous = React.useRef(null)
+      React.useLayoutEffect(() => {
+        const node = previous.current
+        previous.current = ref.current
+        if (!node || context.open || !onCloseAutoFocus) return
+        const name = 'focusScope.autoFocusOnUnmount'
+        node.addEventListener(name, onCloseAutoFocus, { once: true })
+        node.dispatchEvent(new Event(name, { cancelable: true }))
+      }, [context.open, onCloseAutoFocus])
       return context.open
-        ? React.createElement('div', { ...props, 'data-testid': 'context-menu-content' }, children)
+        ? React.createElement('div', { ...props, ref, 'data-testid': 'context-menu-content' }, children)
         : null
     },
     ContextMenuItem: ({ children, onSelect, ...props }) => {

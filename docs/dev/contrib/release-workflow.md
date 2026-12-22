@@ -90,7 +90,7 @@ An administrator must create the `release` Environment before this flow is enabl
    - An exact version such as `2.1.0`, `2.1.0-rc.1`, or `2.1.0-beta.1`.
 4. Run the workflow and wait for it to finish.
 
-The workflow freezes the selected `main` commit as the release source and verifies that it records the latest published version. If that published baseline is `v<baseline-version>`, its release-note collection base is that tag when it is an ancestor; otherwise it requires the latest commit whose full message contains the exact line `release-metadata-boundary: v<baseline-version>`. This marker always names the last published version already represented on `main`, not the requested target version. Only metadata sync commits created before that marker existed may use the legacy exact subject `chore(release): sync v<baseline-version> metadata`, optionally followed by GitHub's ` (#<number>)` squash suffix. The requested version must be strictly greater than that baseline. It then collects release notes, extracts only the three source metadata changes from the temporary preparation workspace, restores the frozen source SHA, validates the intended version, bilingual sections, and stable history, and regenerates the product manifest itself without a write token. A fresh job copies only those metadata files from the workflow artifact and creates `release/v<version>` from the frozen source commit through the GitHub API. A later `main` change does not alter or invalidate that release source. Neither the target branch nor a GitHub Release for the target tag may already exist, and the commit must be both Verified and DCO-signed off.
+The workflow freezes the selected `main` commit as the release source and verifies that it records the latest published version. It collects candidates from `v<baseline-version>..<frozen-sha>` and compares the two trees to exclude fixes already shipped by cherry-pick. When the published tag is not an ancestor, it also requires a commit whose full message contains the exact line `release-metadata-boundary: v<baseline-version>`. This marker always names the last published version already represented on `main`, not the requested target version. Only metadata sync commits created before that marker existed may use the legacy exact subject `chore(release): sync v<baseline-version> metadata`, optionally followed by GitHub's ` (#<number>)` squash suffix. The requested version must be strictly greater than that baseline. It then collects release notes, extracts only the three source metadata changes from the temporary preparation workspace, restores the frozen source SHA, validates the intended version, bilingual sections, and stable history, and regenerates the product manifest itself without a write token. A fresh job copies only those metadata files from the workflow artifact and creates `release/v<version>` from the frozen source commit through the GitHub API. A later `main` change does not alter or invalidate that release source. Neither the target branch nor a GitHub Release for the target tag may already exist, and the commit must be both Verified and DCO-signed off.
 
 Release preparation may change only these files:
 
@@ -133,9 +133,15 @@ The initial build and every rebuild after a release-branch change start automati
 
 1. Open **Actions** → **Release** → **Run workflow**.
 2. Select `main` in the branch selector. Set `tag=v<version>` and `expected_sha` to the full 40-character SHA of the current `release/v<version>` head.
-3. Leave `mode=release`. Select `all` to retry the complete build, or `windows`, `mac`, or `linux` to replace only that platform's artifacts for the exact commit already referenced by the draft tag.
-4. Optionally enable `rebuild_bundle` to bypass the JS bundle unit cache and recompile every unit from scratch.
-5. Run the workflow and wait for every selected build job to finish.
+3. Choose the workflow mode and inputs:
+   - **Normal build retry (`mode=release`)**: Leave `mode=release`. Select `all` to retry the complete build, or `windows`, `mac`, or `linux` to replace only that platform's artifacts for the exact commit already referenced by the draft tag.
+   - **Draft finalization recovery (`mode=finalize-only`)**: Use this only if **Update draft release** failed after **Validate complete draft inventory** succeeded, the tag already points to this SHA, and the failed source build still owns the draft. Choose `mode=finalize-only`, `platform=all`, and set `run_id` to the failed all-platform build's numeric Actions run ID.
+4. For `mode=release` only, optionally enable `rebuild_bundle` to bypass the JS bundle unit cache and recompile every unit from scratch (`finalize-only` skips compilation and ignores `rebuild_bundle`).
+5. Run the workflow and follow the path for the selected mode:
+   - For `mode=release`, wait for every selected build job and **Update draft release** to finish.
+   - For `mode=finalize-only`, wait for **Update draft release** to finish (build and packaging jobs are skipped), approve the new run as usual, and use the new run ID for any later `sync-only` retry.
+
+With `finalize-only`, the source build must still own the draft. The workflow checks the existing GitHub attachments against the original COS inventories, skips compilation, signing and attachment uploads, then updates the notes and records the complete inventory under the new run ID. Approve the new run as usual. Use that new ID for any later `sync-only` retry. If a newer build has claimed the draft, follow that build instead.
 
 Before building, the workflow verifies that:
 
@@ -168,7 +174,9 @@ Preparation creates or updates the draft and claims a run/source-specific upload
 
 Once all targets and their incremental uploads succeed, finalization downloads only update manifests and shared JSON metadata. It merges the macOS manifests, uploads the metadata, and requires the GitHub attachment names and nonzero sizes to match the COS inventory. It records the complete file inventory under `releases-sync/<tag>/<run_id>/release.json` after updating the draft. A single-platform retry replaces the selected platform and reuses the other platforms from the recorded single-package inventory for the same commit. If that inventory is unavailable, rerun an `all` build.
 
-After the tag is exact, the workflow builds the GitHub Release body from the bilingual `electron-builder.yml` notes, a separator, and GitHub's generated `What's Changed` and contributor list. Stable release history remains generated during **Pre Release** in `resources/cherry-studio/release-history.json`; it is not maintained separately during publication.
+Once the tag points to the release commit, the workflow combines the download table, English notes from `electron-builder.yml`, and GitHub's generated changes and contributor list. If the JSON-encoded body exceeds 64 KiB, the workflow replaces the change list with a **Full Changelog** link and keeps the contributor list if it fits. If the download table and curated notes leave too little room for the link, shorten the curated notes before rebuilding.
+
+Stable release history remains generated during **Pre Release** in `resources/cherry-studio/release-history.json`; it is not maintained separately during publication.
 
 Before publishing, inspect the draft release and confirm:
 
@@ -244,7 +252,7 @@ If the workflow reports no release branch newer than the published releases, it 
 
 Publish only after the latest release branch commit has passed CI and an `all`-platform build for that exact commit has completed successfully.
 
-1. Open the draft under **Releases** and confirm the tag, target commit, bilingual notes, generated changes, and artifacts one final time. Do not select **Publish release** on this page.
+1. Open the draft under **Releases** and confirm the tag, target commit, English notes, generated changes or **Full Changelog** link, and artifacts one final time. Do not select **Publish release** on this page.
 2. Open the same **Release** run and its **Approve production release** job after the exact-head `all` build and draft update succeed.
 3. Approve its deployment to the protected `release` Environment. Stable releases are marked latest; prereleases remain prereleases and do not replace the latest stable release.
 
@@ -255,11 +263,11 @@ Publishing triggers **Post Release** automatically. The GitCode job reads the co
 ### Retry GitCode Synchronization
 
 1. Open **Actions** → **Release** → **Run workflow**, selecting `main` for current synchronization scripts.
-2. Set `mode=sync-only`, `tag=v<version>`, and `run_id` to the original all-platform release run ID.
+2. Set `mode=sync-only`, `tag=v<version>`, and `run_id` to the all-platform release run ID that published the GitHub Release (if the draft was recovered and published with `finalize-only`, use that new `finalize-only` run ID; otherwise use the original all-platform release run ID).
 3. Optionally set `dry_run=true` to validate and preview the payload and files without GitCode writes or Feishu notifications.
-4. Run synchronization. It requires an already published GitHub Release and a retained complete COS inventory for the original all-platform run. Historical runs continue to sync every asset recorded in that inventory, including CN packages. An existing GitCode Release is updated and files are uploaded again, with package files before update manifests.
+4. Run synchronization. It requires an already published GitHub Release, a successful **Publish approved release** job in the specified run, and a retained complete COS inventory for that publishing run. Historical runs continue to sync every asset recorded in that inventory, including CN packages. An existing GitCode Release is updated and files are uploaded again, with package files before update manifests.
 
-The COS lifecycle controls retention. Keep referenced objects available for the supported retry window, including objects reused by newer partial builds. Builds created before the COS cutover need separate migration to use this sync path. Use **Re-run failed jobs** to retry a failed sync in the original run. The `clean` input removes signing-runner dependencies before a normal Windows build.
+The COS lifecycle controls retention. Keep referenced objects available for the supported retry window, including objects reused by newer partial builds or `finalize-only` runs. Builds created before the COS cutover need separate migration to use this sync path. Use **Re-run failed jobs** to retry a failed sync in the publishing run. The `clean` input removes signing-runner dependencies before a normal Windows build.
 
 If the tag is still missing after these checks, open **Project settings** → **Repository mirroring** → **Pull** in GitCode and inspect the GitHub mirror. Before triggering a manual sync, check whether the mirror will force-update diverged branches. After the correct tag arrives, retry with `sync-only`.
 
@@ -288,7 +296,7 @@ To finish the release:
 4. Wait for its CI checks to pass.
 5. When squash-merging, set the commit title to `chore(release): sync v<version> metadata` with only GitHub's optional ` (#<PR-number>)` suffix, and ensure the squash commit message body contains `release-metadata-boundary: v<version>` on its own line.
 
-That squash commit is the release-note boundary used by the next **Pre Release** run. Do not start the next release until this synchronization is complete.
+That squash commit confirms synchronization. Earlier main commits may still contain unpublished features. Do not start the next release until this synchronization is complete.
 
 If the metadata files already match `main`, **Post Release** exits without opening a pull request. If a previous metadata pull request was closed without merging, use GitHub's **Re-run all jobs** control, or `gh run rerun <run-id>`, on the original **Post Release** run to reset the sync branch and create a replacement pull request.
 

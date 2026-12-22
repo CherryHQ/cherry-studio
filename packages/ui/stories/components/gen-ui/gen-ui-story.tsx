@@ -10,6 +10,15 @@ import {
 } from '@cherrystudio/gen-ui-protocol'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 
+const STORY_PICTURE = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675"><rect width="1200" height="675" fill="#bfd8e6"/>' +
+    '<circle cx="930" cy="170" r="70" fill="#fbe3a6"/><path d="M0 520 330 230 640 520Z" fill="#7fa08c"/>' +
+    '<path d="M360 560 760 180 1200 560Z" fill="#5d8273"/><path d="M0 500H1200V675H0Z" fill="#44665a"/></svg>'
+)}`
+
+/** Draws every file path as the same picture, since Storybook has no workspace to read from. */
+export const storyImagePath = () => STORY_PICTURE
+
 export type GenUiStoryArgs<T extends GenUiComponentName> = GenUiInputProps<T>
 
 /** Strips `.default()` and `.optional()`, reporting what they said about the prop. */
@@ -99,6 +108,7 @@ export function genUiMeta(
         input={{ elements: compose({ id: 'story', type, props: args } as GenUiInputElement) }}
         interactive
         onSend={action('send')}
+        resolveImagePath={storyImagePath}
       />
     )
   }
