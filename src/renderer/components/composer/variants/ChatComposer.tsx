@@ -102,7 +102,13 @@ import {
   renderChatToolbarControls
 } from './chat/chatComposerControls'
 import { ChatModelControl } from './chat/ChatConversationControls'
-import { type ChatComposerDraftCache, readChatDraftCache, writeChatDraftCache } from './chat/chatDraftCache'
+import {
+  type ChatComposerDraftCache,
+  hasChatDraftContent,
+  readChatDraftCache,
+  registerChatDraftPresence,
+  writeChatDraftCache
+} from './chat/chatDraftCache'
 import {
   createEditableMessageDraft,
   getEditableKnowledgeBases,
@@ -1086,6 +1092,32 @@ const ChatComposerInner = ({
     syncKnowledgeBaseIds,
     text
   ])
+
+  const readMountedDraftPresenceRef = useLatest(() => {
+    const savedDraft = savedDraftBeforeEditingRef.current
+    return (
+      hasChatDraftContent({
+        text,
+        tokens: surfaceGetDraftRef.current().tokens,
+        files,
+        knowledgeBaseIds: knowledgeBaseIdsRef.current,
+        ...mentionedModelDraftRef.current
+      }) ||
+      Boolean(
+        savedDraft &&
+        hasChatDraftContent({
+          ...savedDraft,
+          tokens: savedDraft.draftTokens,
+          mentionedModelIds: savedDraft.mentionedModels.map((model) => model.id),
+          modelMultiSelectMode: savedDraft.mentionedModelMultiSelectMode
+        })
+      )
+    )
+  })
+  useEffect(
+    () => registerChatDraftPresence(draftCacheScopeKey, () => readMountedDraftPresenceRef.current()),
+    [draftCacheScopeKey, readMountedDraftPresenceRef]
+  )
 
   const persistFinalDraft = useEffectEvent((targetScopeKey: string) => {
     if (isInputHistoryActive) return

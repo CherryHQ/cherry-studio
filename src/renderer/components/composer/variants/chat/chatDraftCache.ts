@@ -2,6 +2,8 @@ import { cacheService } from '@data/CacheService'
 import type { CacheChatComposerDraft } from '@shared/data/cache/cacheValueTypes'
 import { isUniqueModelId } from '@shared/data/types/model'
 
+const mountedDraftReaders = new Map<string, Set<() => boolean>>()
+
 const DRAFT_CACHE_TTL = 24 * 60 * 60 * 1000
 
 export const getChatDraftCacheKey = (topicId: string) => `chat.composer_draft.${topicId}` as const
@@ -47,7 +49,19 @@ export function hasChatDraftContent(draft: ChatComposerDraftCache): boolean {
   )
 }
 
+export function registerChatDraftPresence(topicId: string, readPresence: () => boolean): () => void {
+  const readers = mountedDraftReaders.get(topicId) ?? new Set<() => boolean>()
+  readers.add(readPresence)
+  mountedDraftReaders.set(topicId, readers)
+  return () => {
+    readers.delete(readPresence)
+    if (readers.size === 0 && mountedDraftReaders.get(topicId) === readers) mountedDraftReaders.delete(topicId)
+  }
+}
+
 export function readChatDraftPresence(topicId: string): boolean {
+  const readers = mountedDraftReaders.get(topicId)
+  if (readers) return [...readers].some((readPresence) => readPresence())
   return hasChatDraftContent(readChatDraftCache(topicId))
 }
 
