@@ -5,7 +5,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 
-import { parse, tokTypes } from 'acorn'
+import { parse, type Program, tokTypes } from 'acorn'
 import { parse as parseCss } from 'postcss'
 
 import { allowedImports, type HostModules, pluginCssPrefix, type PluginSide } from '@cherrystudio/plugin-sdk/build'
@@ -31,6 +31,30 @@ const exportsByModule = new Map<string, Set<string>>([
   ...Object.entries(serverNodeModules).map(([id, mod]) => [id, new Set(Object.getOwnPropertyNames(mod))] as const)
 ])
 
+// A synchronous Function can reinterpret module syntax like `await (value)` as an ordinary call.
+function rejectTopLevelAwait(program: Program) {
+  const pending: unknown[] = [program]
+  while (pending.length) {
+    const node = pending.pop()
+    if (!node || typeof node !== 'object') continue
+    if ('type' in node) {
+      if (
+        node.type === 'FunctionDeclaration' ||
+        node.type === 'FunctionExpression' ||
+        node.type === 'ArrowFunctionExpression'
+      )
+        continue
+      if (
+        node.type === 'AwaitExpression' ||
+        (node.type === 'ForOfStatement' && 'await' in node && node.await) ||
+        (node.type === 'VariableDeclaration' && 'kind' in node && node.kind === 'await using')
+      )
+        throw new SyntaxError('Unsupported top-level await')
+    }
+    for (const child of Object.values(node)) pending.push(child)
+  }
+}
+
 /** Link only the flat ESM subset emitted by the builder. Never resolve a path or invoke a global module loader. */
 export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginModule {
   const allowed = allowedImports(side)
@@ -42,6 +66,7 @@ export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginM
       if (token.type === tokTypes._import) imports.add(token.start)
     }
   })
+  rejectTopLevelAwait(program)
   const bindings: LinkedPluginModule['bindings'] = []
   let body = ''
   let cursor = 0

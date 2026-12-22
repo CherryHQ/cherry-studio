@@ -51,13 +51,17 @@ it.each([
   expect(() => linkPluginEntry(statement + '; export default {}', 'ui')).toThrow(/Unexpected|Unsupported/)
 })
 
-it.each(['await Promise.resolve()', 'for await (const item of []) {}', 'export default await Promise.resolve({})'])(
-  'rejects asynchronous module initialization during linking: %s',
-  (source) => {
-    const entry = source.startsWith('export') ? source : source + '; export default {}'
-    expect(() => linkPluginEntry(entry, 'server')).toThrow(SyntaxError)
-  }
-)
+it.each([
+  'await Promise.resolve()',
+  'for await (const item of []) {}',
+  'export default await Promise.resolve({})',
+  'if (true) { const value = await (load()) }',
+  'export default await (load())',
+  'await using resource = acquire()'
+])('rejects asynchronous module initialization during linking: %s', (source) => {
+  const entry = source.startsWith('export') ? source : source + '; export default {}'
+  expect(() => linkPluginEntry(entry, 'server')).toThrow('Unsupported top-level await')
+})
 
 it('leaves await inside async methods intact without executing the entry during linking', async () => {
   const entry = linkPluginEntry('export default async () => await Promise.resolve(42)', 'ui')

@@ -79,6 +79,7 @@ describe('package directory', () => {
     ['import { absent } from "react"; export default absent', 'Missing host export'],
     ['import { absent } from "@cherrystudio/ui"; export default absent', 'Missing host export'],
     ['export default import("./lazy.mjs")', 'Unexpected dynamic import'],
+    ['await (Promise.resolve()); export default {}', 'Unsupported top-level await'],
     ['const x = 1; export {x}', 'Missing default plugin export']
   ])('rejects incompatible UI modules at both package boundaries (%s)', async (source, reason) => {
     const { build, out, root, independentArchive } = fixture()
