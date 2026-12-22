@@ -60,6 +60,12 @@ same model without signed or redacted thinking from before the latest user
 message. Tool steps in the current turn retain their thinking. The repair
 requires removable history and applies only to this call.
 
+For Claude on Amazon Bedrock, a missing thinking signature in an HTTP 400
+allows one retry. Only earlier reasoning without a Bedrock signature or
+redacted data is removed. A signature from another provider cannot supply
+the Bedrock signature. Accepted calls and the current tool chain keep their
+original reasoning.
+
 Authenticated Claude Code Responses requests can repair an explicit HTTP 400
 rejection of the `developer` role once on the same model and credential. See
 [the gateway's instruction placement rules](../api-gateway/README.md#streaming-response-commitment).
