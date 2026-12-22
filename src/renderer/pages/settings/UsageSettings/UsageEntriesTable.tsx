@@ -60,6 +60,7 @@ interface UsageEntriesTableProps {
   sortOrder: AiUsageRecordSortOrder
   onSort: (sortBy: AiUsageRecordListSortBy) => void
   onLoadNext: () => void
+  onRetryLoadMore?: () => void
   getProviderInfo: (id: string, snapshotName?: string | null) => { id: string; name: string }
   dateFormatter: Intl.DateTimeFormat
   timeFormatter: Intl.DateTimeFormat
@@ -82,6 +83,7 @@ export function UsageEntriesTable({
   sortOrder,
   onSort,
   onLoadNext,
+  onRetryLoadMore,
   getProviderInfo,
   dateFormatter,
   timeFormatter,
@@ -251,8 +253,17 @@ export function UsageEntriesTable({
                               <UsageModelAvatar modelId={entry.modelId} providerId={entry.providerId ?? ''} size={18} />
                             </div>
                             <div className="min-w-0">
-                              <div className="truncate text-sm leading-5 font-medium text-foreground" title={modelName}>
-                                {modelName}
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span
+                                  className="truncate text-sm leading-5 font-medium text-foreground"
+                                  title={modelName}>
+                                  {modelName}
+                                </span>
+                                {entry.recordKind === 'local-turn' ? (
+                                  <span className="inline-flex shrink-0 items-center rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-3.5 text-muted-foreground">
+                                    {t('settings.usage.local.turn')}
+                                  </span>
+                                ) : null}
                               </div>
                               <div className="truncate text-xs leading-4 text-muted-foreground" title={providerName}>
                                 {providerName}
@@ -377,9 +388,20 @@ export function UsageEntriesTable({
             {hasNextPage && (
               <div
                 ref={loadMoreRef}
-                className="flex h-10 items-center justify-center border-t border-border-subtle text-xs text-muted-foreground"
+                className="flex min-h-10 items-center justify-center gap-2 border-t border-border-subtle px-4 py-2 text-xs text-muted-foreground"
                 aria-live="polite">
-                {isLoading || isRefreshing ? t('settings.usage.explore.loading') : null}
+                {isLoading || isRefreshing ? (
+                  t('settings.usage.explore.loading')
+                ) : error ? (
+                  <>
+                    <span role="alert">{t('common.error')}</span>
+                    {onRetryLoadMore ? (
+                      <Button type="button" variant="outline" size="sm" onClick={onRetryLoadMore}>
+                        {t('common.retry')}
+                      </Button>
+                    ) : null}
+                  </>
+                ) : null}
               </div>
             )}
           </>

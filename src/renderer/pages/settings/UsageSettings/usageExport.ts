@@ -2,13 +2,17 @@ import dayjs from 'dayjs'
 import type { TFunction } from 'i18next'
 
 import { dataApiService } from '@renderer/data/DataApiService'
+import { ipcApi } from '@renderer/ipc'
 import { AI_USAGE_RECORD_MAX_LIMIT, type AiUsageRecordListQueryParams } from '@shared/data/api/schemas/aiUsageRecords'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import {
   type AiUsageRecordEntry,
+  type AiUsageRecordEntryKind,
   type AiUsageRecordModality,
   getAiUsageRecordTotalTokens
 } from '@shared/data/types/aiUsageRecord'
 import type { UniqueModelId } from '@shared/data/types/model'
+import type { CherryCloudAccountReceipt } from '@shared/ipc/schemas/cherryCloud'
 import { isFreeUsageRecord } from '@shared/utils/usagePricing'
 
 import { displayModelId, getGenerationTokensPerSecond } from './usageAnalytics'
@@ -22,6 +26,29 @@ const MODALITY_LABEL_KEYS = {
   image: 'models.type.image',
   rerank: 'models.type.rerank'
 } as const satisfies Record<AiUsageRecordModality, string>
+
+const RECORD_TYPE_LABEL_KEYS = {
+  invocation: 'settings.usage.export.recordTypeInvocation',
+  'legacy-aggregate': 'settings.usage.export.recordTypeLegacyAggregate',
+  'local-turn': 'settings.usage.export.recordTypeLocalTurn'
+} as const satisfies Record<AiUsageRecordEntryKind, string>
+
+export function createCherryCloudModelFreeClassifier(
+  receipt: CherryCloudAccountReceipt | undefined
+): (uniqueModelId: UniqueModelId) => boolean | undefined {
+  return (uniqueModelId) => {
+    const modelsFact = receipt?.models
+    if (!modelsFact || modelsFact.freshness === 'unknown') return undefined
+    if (modelsFact.value.freeModelIds.includes(uniqueModelId)) return true
+    if (
+      modelsFact.value.entitledModelIds.includes(uniqueModelId) ||
+      modelsFact.value.catalogModelIds?.includes(uniqueModelId)
+    ) {
+      return false
+    }
+    return undefined
+  }
+}
 
 const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/
 const EXCEL_SHEET_INVALID_CHARS_RE = /[\\/?*[\]:]/g
@@ -75,6 +102,7 @@ export function buildUsageExportRows(
 ): { headers: string[]; rows: UsageExportCell[][] } {
   const headers = [
     t('settings.usage.table.date'),
+    t('settings.usage.export.recordType'),
     t('settings.usage.table.model'),
     t('settings.usage.groupBy.provider'),
     t('settings.usage.table.source'),
@@ -109,6 +137,7 @@ export function buildUsageExportRows(
 
     return [
       dayjs(entry.createdAt).format('YYYY-MM-DD HH:mm:ss'),
+      t(RECORD_TYPE_LABEL_KEYS[entry.recordKind]),
       modelName,
       providerName,
       sourceName,
@@ -172,13 +201,51 @@ export async function exportUsageRecords({
     return { savedPath: null, count: 0 }
   }
 
-  const { headers, rows } = buildUsageExportRows(entries, { t, getProviderInfo, isCherryCloudModelFree })
+  const hasUnresolvedCherryCloud = entries.some(
+    (entry) =>
+      entry.costSource !== 'provider' &&
+      entry.pricingSnapshot?.isFreeQuota === undefined &&
+      entry.providerId !== null &&
+      isManagedCherryCloudModel(entry.providerId)
+  )
+  let resolvedClassifier = isCherryCloudModelFree
+  if (hasUnresolvedCherryCloud) {
+    const needsReceiptLookup =
+      !resolvedClassifier ||
+      entries.some(
+        (entry) =>
+          entry.costSource !== 'provider' &&
+          entry.pricingSnapshot?.isFreeQuota === undefined &&
+          entry.providerId !== null &&
+          isManagedCherryCloudModel(entry.providerId) &&
+          entry.modelId !== null &&
+          resolvedClassifier?.(entry.modelId as UniqueModelId) === undefined
+      )
+    if (needsReceiptLookup) {
+      try {
+        const receipt = await ipcApi.request('cherry_cloud.account.get')
+        const receiptClassifier = createCherryCloudModelFreeClassifier(receipt)
+        const baseClassifier = resolvedClassifier
+        resolvedClassifier = (uniqueModelId) => baseClassifier?.(uniqueModelId) ?? receiptClassifier(uniqueModelId)
+      } catch {
+        // Keep export usable when account receipt lookup is unavailable.
+      }
+    }
+  }
+
+  const { headers, rows } = buildUsageExportRows(entries, {
+    t,
+    getProviderInfo,
+    isCherryCloudModelFree: resolvedClassifier
+  })
   const timestamp = dayjs().format('YYYY-MM-DD_HHmmss')
 
   if (format === 'csv') {
     const fileName = `cherry-usage-${timestamp}.csv`
     const csv = formatUsageExportCsv(headers, rows)
-    const savedPath = await window.api.file.save(fileName, csv, {
+    const savedPath = await ipcApi.request('file.save', {
+      name: fileName,
+      content: csv,
       filters: [{ name: t('settings.usage.export.csvFilter'), extensions: ['csv'] }]
     })
     return { savedPath, count: entries.length }
@@ -199,7 +266,9 @@ export async function exportUsageRecords({
   const buffer = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' })
   const uint8Array = new Uint8Array(buffer)
   const fileName = `cherry-usage-${timestamp}.xlsx`
-  const savedPath = await window.api.file.save(fileName, uint8Array, {
+  const savedPath = await ipcApi.request('file.save', {
+    name: fileName,
+    content: uint8Array,
     filters: [{ name: t('settings.usage.export.excelFilter'), extensions: ['xlsx'] }]
   })
 

@@ -43,7 +43,16 @@ test('launchpad omits the usage tile and /app/usage redirects to Settings › Us
 
   await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/app/usage' }))
   await expect(usageOverview(page)).toBeVisible()
-  await expect(page.getByRole('link', { name: uiLocale['settings.usage.title'], exact: true })).toBeVisible()
+  const usageNavButton = uiLocator(page, 'settings.navigation').getByRole('button', {
+    name: uiLocale['settings.usage.title'],
+    exact: true
+  })
+  await expect(usageNavButton).toBeVisible()
+
+  await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/settings/general' }))
+  await expect(usageOverview(page)).toHaveCount(0)
+  await usageNavButton.click()
+  await expect(usageOverview(page)).toBeVisible()
 })
 
 test('usage page renders in Settings across light and dark themes', async ({ mainWindow: page }, testInfo) => {

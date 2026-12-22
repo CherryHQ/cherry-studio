@@ -204,6 +204,7 @@ export interface AiUsageRecordStatsMetrics {
   totalCacheWriteTokens: number
   recordCount: number
   requestCount: number
+  turnCount: number
   estimatedRequestCount: number
   unpricedRequestCount: number
 }
@@ -229,6 +230,7 @@ export interface AiUsageRecordTimelineBucket extends AiUsageRecordGroupIdentity 
   totalCost: number
   recordCount: number
   requestCount: number
+  turnCount: number
   estimatedRequestCount: number
   unpricedRequestCount: number
   /** Aggregate of every group outside the server-ranked top-N. */

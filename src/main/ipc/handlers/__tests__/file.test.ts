@@ -22,6 +22,7 @@ const {
   assertOutsideManagedStorageMutationMock,
   copyNewMock,
   extractTextMock,
+  saveFileMock,
   getMetadataByPathMock,
   readByPathMock,
   readChunkByPathMock,
@@ -36,6 +37,7 @@ const {
   assertOutsideManagedStorageMutationMock: vi.fn(),
   copyNewMock: vi.fn(),
   extractTextMock: vi.fn(),
+  saveFileMock: vi.fn(),
   getMetadataByPathMock: vi.fn(),
   readByPathMock: vi.fn(),
   readChunkByPathMock: vi.fn(),
@@ -46,7 +48,9 @@ const {
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@main/services/notesDirectory', () => ({ validateNotesDirectory: validateNotesDirectoryMock }))
-vi.mock('@main/services/FileStorage', () => ({ fileStorage: { extractText: extractTextMock } }))
+vi.mock('@main/services/FileStorage', () => ({
+  fileStorage: { extractText: extractTextMock, save: saveFileMock }
+}))
 vi.mock('@main/utils/file', async (importOriginal) => ({
   ...(await importOriginal<typeof FileUtilsModule>()),
   copyNew: copyNewMock
@@ -686,5 +690,44 @@ describe('fileHandlers', () => {
     expect(directoryTreeManager.activateTree).not.toHaveBeenCalled()
     expect(directoryTreeManager.rename).not.toHaveBeenCalled()
     expect(directoryTreeManager.dispose).not.toHaveBeenCalled()
+  })
+
+  it('file.save forwards string and binary payloads with filters and handles cancellation', async () => {
+    saveFileMock.mockResolvedValueOnce('/tmp/report.csv')
+    await expect(
+      fileHandlers['file.save'](
+        {
+          name: 'report.csv',
+          content: '\uFEFFa,b',
+          filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
+        },
+        windowCtx
+      )
+    ).resolves.toBe('/tmp/report.csv')
+    expect(saveFileMock).toHaveBeenLastCalledWith({ sender: senderWebContents }, 'report.csv', '\uFEFFa,b', {
+      filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
+    })
+
+    const bytes = new Uint8Array([80, 75, 3, 4])
+    saveFileMock.mockResolvedValueOnce(null)
+    await expect(
+      fileHandlers['file.save'](
+        {
+          name: 'report.xlsx',
+          content: bytes,
+          filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }]
+        },
+        windowCtx
+      )
+    ).resolves.toBeNull()
+    expect(saveFileMock).toHaveBeenLastCalledWith({ sender: senderWebContents }, 'report.xlsx', bytes, {
+      filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }]
+    })
+  })
+
+  it('file.save rejects requests without a managed window sender', async () => {
+    await expect(fileHandlers['file.save']({ name: 'report.csv', content: 'a,b' }, ctx)).rejects.toThrow(
+      'managed window sender'
+    )
   })
 })

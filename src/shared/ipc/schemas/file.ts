@@ -30,6 +30,8 @@ export const FILE_IPC_MAX_BATCH_IDS = 500
 export const FILE_IPC_MAX_BATCH_CREATE_ITEMS = 100
 /** Maximum bytes returned by one range-read IPC call. */
 export const FILE_IPC_MAX_READ_CHUNK_BYTES = 4 * 1024 * 1024
+/** Maximum bytes accepted by one file.save IPC call. */
+export const FILE_IPC_MAX_SAVE_BYTES = 50 * 1024 * 1024
 
 const fileEntryIdsInputSchema = z.strictObject({
   ids: z.array(FileEntryIdSchema).max(FILE_IPC_MAX_BATCH_IDS)
@@ -134,6 +136,21 @@ const clipboardCopyStatusSchema = z.union([
   z.strictObject({ ok: z.literal(false), reason: z.enum(['missing', 'inaccessible']) })
 ])
 
+const saveFileFilterSchema = z.strictObject({
+  name: z.string().min(1).max(128),
+  extensions: z.array(z.string().min(1).max(32)).min(1).max(32)
+})
+
+const saveFileInputSchema = z.strictObject({
+  name: SafeNameSchema,
+  content: z.union([
+    z.string().max(FILE_IPC_MAX_SAVE_BYTES),
+    uint8ArraySchema.refine((value) => value.byteLength <= FILE_IPC_MAX_SAVE_BYTES, 'File content exceeds limit')
+  ]),
+  title: z.string().min(1).max(256).optional(),
+  filters: z.array(saveFileFilterSchema).max(16).optional()
+})
+
 /**
  * File IPC schemas — filesystem-backed FileManager operations.
  *
@@ -142,6 +159,10 @@ const clipboardCopyStatusSchema = z.union([
  */
 export const fileRequestSchemas = {
   ...fileEditRequestSchemas,
+  'file.save': defineRoute({
+    input: saveFileInputSchema,
+    output: AbsoluteFilePathSchema.nullable()
+  }),
   'file.save_text': defineRoute({
     input: z.strictObject({ name: SafeNameSchema, content: z.string().max(1024 * 1024) }),
     output: z.boolean()

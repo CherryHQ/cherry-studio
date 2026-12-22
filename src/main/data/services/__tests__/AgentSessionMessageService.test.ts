@@ -411,7 +411,8 @@ describe('AgentSessionMessageService', () => {
       AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'local-agent', groupBy: 'provider' })
     )
     expect(localStats.totals).toMatchObject({
-      requestCount: 2,
+      requestCount: 0,
+      turnCount: 2,
       totalTokens: 600,
       totalNoCacheTokens: 100,
       totalCacheReadTokens: 150,
@@ -451,7 +452,8 @@ describe('AgentSessionMessageService', () => {
       AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'all', groupBy: 'model' })
     )
     expect(allStats.totals).toMatchObject({
-      requestCount: 3,
+      requestCount: 1,
+      turnCount: 2,
       totalTokens: 700,
       totalNoCacheTokens: 160,
       totalCacheReadTokens: 170,
@@ -482,6 +484,8 @@ describe('AgentSessionMessageService', () => {
     expect(page1.total).toBe(2)
     expect(page1.items).toHaveLength(1)
     expect(page1.items[0]).toMatchObject({
+      recordKind: 'local-turn',
+      requestCount: 0,
       providerId: 'local-agent:claude',
       providerName: 'Claude Code',
       modelId: 'claude-sonnet-4-5',
@@ -526,16 +530,115 @@ describe('AgentSessionMessageService', () => {
       turnCount: 1,
       totalTokens: 200
     })
-    // Filtering listLocalUsage by agentName isolates that agent's turns
+    // Filtering listLocalUsage by stable agentKey isolates that agent's turns
     const filteredLocal = aiUsageRecordService.listLocalUsage({
       from: range.from,
       to: range.to,
       scope: 'turn',
-      agentName: 'Claude Reviewer',
+      agentKey: `agent:${localAgentId}`,
       limit: 10
     })
     expect(filteredLocal.items).toHaveLength(2)
     expect(filteredLocal.items.every((item) => item.agentName === 'Claude Reviewer')).toBe(true)
+  })
+
+  it('excludes historical unknown turns backed by provider invocations and groups summaries by stable agent id', async () => {
+    const reviewerOneId = 'reviewer-agent-1'
+    const reviewerTwoId = 'reviewer-agent-2'
+    await dbh.db.insert(agentTable).values([
+      { id: reviewerOneId, type: 'agent', name: 'Reviewer', instructions: '', orderKey: 'a0' },
+      { id: reviewerTwoId, type: 'agent', name: 'Reviewer', instructions: '', orderKey: 'a1' }
+    ])
+    const sessionOneId = 'reviewer-session-1'
+    const sessionTwoId = 'reviewer-session-2'
+    await seedSession({ id: sessionOneId, agentId: reviewerOneId, name: 'Review One', orderKey: 'a2' })
+    await seedSession({ id: sessionTwoId, agentId: reviewerTwoId, name: 'Review Two', orderKey: 'a3' })
+
+    const baseTs = Date.UTC(2026, 6, 1, 12, 0, 0)
+    // Historical turn marked 'unknown' that actually has a linked gateway provider invocation
+    const gatewayMsgId = '019606a0-0000-7000-8000-000000000101'
+    agentSessionMessageService.saveMessage({
+      sessionId: sessionOneId,
+      localTurnUsage: {
+        nativeSessionId: 'native-rev-1',
+        model: 'gpt-5-codex',
+        reportedAt: baseTs,
+        correlation: 'unknown',
+        usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 }
+      },
+      message: {
+        id: gatewayMsgId,
+        role: 'assistant',
+        data: { parts: [] },
+        messageSnapshot: { id: reviewerOneId, name: 'Old Reviewer Name' }
+      }
+    })
+    aiUsageRecordService.recordInvocation({
+      requestId: 'gateway-backed-req',
+      context: createAiUsageCaptureContext({
+        providerId: 'openai',
+        providerName: 'OpenAI',
+        modelId: 'openai::gpt-5-codex',
+        modelName: 'gpt-5-codex',
+        credentialReceipt: { attribution: 'unknown' },
+        source: { type: 'agent', id: reviewerOneId, name: 'Reviewer', icon: null },
+        messageRef: { kind: 'agent-session', id: gatewayMsgId }
+      }),
+      modality: 'language',
+      usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+      completedAt: baseTs
+    })
+    // Pure native turn for the second agent sharing the same display name "Reviewer"
+    agentSessionMessageService.saveMessage({
+      sessionId: sessionTwoId,
+      localTurnUsage: {
+        nativeSessionId: 'native-rev-2',
+        model: 'claude-sonnet-4-5',
+        reportedAt: baseTs + 1_000,
+        correlation: 'unknown',
+        usage: { inputTokens: 200, outputTokens: 100, totalTokens: 300 }
+      },
+      message: {
+        id: '019606a0-0000-7000-8000-000000000102',
+        role: 'assistant',
+        data: { parts: [] }
+      }
+    })
+
+    const range = { from: baseTs - 1_000, to: baseTs + 10_000, currency: 'USD' as const, metric: 'tokens' as const }
+    const allStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'all', groupBy: 'provider' })
+    )
+    // Only the 150-token provider invocation and the 300-token non-gateway turn are counted
+    expect(allStats.totals).toMatchObject({ requestCount: 1, turnCount: 1, totalTokens: 450 })
+
+    const summary = aiUsageRecordService.localUsageSummary({ from: range.from, to: range.to })
+    expect(summary.agents).toHaveLength(2)
+    const firstCard = summary.agents.find((agent) => agent.agentKey === `agent:${reviewerOneId}`)
+    const secondCard = summary.agents.find((agent) => agent.agentKey === `agent:${reviewerTwoId}`)
+    expect(firstCard).toMatchObject({
+      agentName: 'Reviewer',
+      turnCount: 1,
+      gatewayTurnCount: 1,
+      nativeTurnCount: 0
+    })
+    expect(secondCard).toMatchObject({
+      agentName: 'Reviewer',
+      turnCount: 1,
+      gatewayTurnCount: 0,
+      nativeTurnCount: 1
+    })
+
+    const drawerTwo = aiUsageRecordService.listLocalUsage({
+      from: range.from,
+      to: range.to,
+      scope: 'turn',
+      agentKey: `agent:${reviewerTwoId}`,
+      limit: 10
+    })
+    expect(drawerTwo.items).toHaveLength(1)
+    expect(drawerTwo.items[0]?.id).toBe('019606a0-0000-7000-8000-000000000102')
+    expect(drawerTwo.items[0]?.agentName).toBe('Reviewer')
   })
 
   it('reads the latest native cumulative cost as a snapshot, retaining zero, unknown and currency changes', () => {

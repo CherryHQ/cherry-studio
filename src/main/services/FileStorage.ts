@@ -404,7 +404,7 @@ class FileStorage {
   public save = async (
     event: Pick<Electron.IpcMainInvokeEvent, 'sender'>,
     fileName: string,
-    content: string,
+    content: string | Uint8Array,
     options?: SaveDialogOptions
   ): Promise<string | null> => {
     try {
@@ -423,7 +423,11 @@ class FileStorage {
       }
 
       await assertOutsideManagedStorageMutation(result.filePath)
-      writeFileSync(result.filePath, content, { encoding: 'utf-8' })
+      if (typeof content === 'string') {
+        writeFileSync(result.filePath, content, { encoding: 'utf-8' })
+      } else {
+        writeFileSync(result.filePath, content)
+      }
 
       return result.filePath
     } catch (err: any) {

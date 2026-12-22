@@ -477,6 +477,35 @@ describe('UsageEntriesTable', () => {
     }
   })
 
+  it('renders a local-turn badge and shows retry button when later-page loading fails', async () => {
+    const user = userEvent.setup()
+    const onRetryLoadMore = vi.fn()
+    render(
+      <UsageEntriesTable
+        entries={[{ ...entry, recordKind: 'local-turn', requestCount: 0 }]}
+        entryTotal={2}
+        isLoading={false}
+        isRefreshing={false}
+        error={new Error('Page 2 failed')}
+        hasNextPage
+        sortBy="createdAt"
+        sortOrder="desc"
+        onSort={vi.fn()}
+        onLoadNext={vi.fn()}
+        onRetryLoadMore={onRetryLoadMore}
+        getProviderInfo={() => ({ id: 'local-agent:codex', name: 'Codex' })}
+        dateFormatter={formatter('Jul 28, 2026')}
+        timeFormatter={formatter('16:23')}
+      />
+    )
+
+    expect(screen.getByText('智能体轮次汇总')).toBeInTheDocument()
+    expect(screen.getByText('MiniMax M3')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(onRetryLoadMore).toHaveBeenCalledTimes(1)
+  })
+
   it('invokes onExport for Excel and CSV from the export dropdown menu', async () => {
     const user = userEvent.setup()
     const onExport = vi.fn()

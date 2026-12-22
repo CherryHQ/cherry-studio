@@ -66,7 +66,7 @@ describe('native observation scopes', () => {
         },
         agents: [
           {
-            agentKey: 'Agent One',
+            agentKey: 'agent:agent-1',
             agentName: 'Agent One',
             presetId: null,
             turnCount: 1,
@@ -119,11 +119,15 @@ describe('native observation scopes', () => {
           <LocalAgentUsage range={{ from: 90, to: 110 }} />
         </SWRConfig>
       )
-      // Summary view renders aggregated agent row and expands turns on click
+      // Summary view renders aggregated agent row and expands turns on click using stable agentKey
       expect(await screen.findByText('Agent One')).toBeVisible()
-      expect(screen.getByText(i18n.t('settings.usage.local.nativeQuota'))).toBeVisible()
+      expect(screen.getByText(i18n.t('settings.usage.local.agentReported'))).toBeVisible()
+      expect(screen.getByText(i18n.t('settings.usage.metric.tokens'))).toBeVisible()
       await user.click(screen.getByRole('button', { name: /Agent One/ }))
       expect(await screen.findByText('Session One')).toBeVisible()
+      expect(mockDataApiService.get).toHaveBeenCalledWith('/ai-usage-records/local', {
+        query: expect.objectContaining({ scope: 'turn', agentKey: 'agent:agent-1' })
+      })
 
       // Switching to Reported turns shows paginated turns with auto-load sentinel
       await user.click(screen.getByRole('radio', { name: i18n.t('settings.usage.local.turns') }))
@@ -147,4 +151,83 @@ describe('native observation scopes', () => {
       expect(screen.getByText(i18n.t('settings.usage.local.costHint'))).toBeVisible()
     }
   )
+
+  it('shows a retry action and pauses auto-pagination when a later page fails', async () => {
+    await i18n.changeLanguage('en-us')
+    const user = userEvent.setup()
+    let intersect: IntersectionObserverCallback | undefined
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          intersect = callback
+        }
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      }
+    )
+    const row: LocalAgentUsageEntry = {
+      id: 'turn-1',
+      sessionId: 'session-1',
+      sessionName: 'Session One',
+      agentName: 'Agent One',
+      model: 'gemini-4-neon',
+      reportedAt: 100,
+      scope: 'turn',
+      cost: null,
+      summary: {
+        nativeSessionId: 'native-1',
+        model: 'gemini-4-neon',
+        reportedAt: 100,
+        correlation: 'unknown',
+        usage: { inputTokens: 700, outputTokens: 300, totalTokens: 1000 }
+      }
+    }
+    let failPage2 = true
+    mockDataApiService.get.mockImplementation(async (path, options) => {
+      if (path === '/ai-usage-records/local/summary') {
+        return {
+          totals: {
+            agentCount: 0,
+            turnCount: 0,
+            totalTokens: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            noCacheTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0
+          },
+          agents: []
+        }
+      }
+      if (options?.query?.cursor) {
+        if (failPage2) throw new Error('Page 2 failed')
+        return {
+          items: [{ ...row, id: 'turn-2', agentName: 'Agent Two' }]
+        }
+      }
+      return { items: [row], nextCursor: '100:turn:turn-1' }
+    })
+
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <LocalAgentUsage range={{ from: 90, to: 110 }} />
+      </SWRConfig>
+    )
+
+    await user.click(screen.getByRole('radio', { name: i18n.t('settings.usage.local.turns') }))
+    expect(await screen.findByText('Agent One')).toBeVisible()
+
+    act(() => {
+      intersect?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expect(screen.getByText('Agent One')).toBeVisible()
+
+    failPage2 = false
+    await user.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    expect(await screen.findByText('Agent Two')).toBeVisible()
+  })
 })

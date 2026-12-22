@@ -3,7 +3,7 @@ import { Bot, ChevronDown, CircleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { EmptyState, SegmentedControl, Skeleton, Tooltip } from '@cherrystudio/ui'
+import { Button, EmptyState, SegmentedControl, Skeleton, Tooltip } from '@cherrystudio/ui'
 import { useInfiniteFlatItems, useInfiniteQuery, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useDataChange } from '@renderer/data/hooks/useDataChange'
 import { formatCompactNumber } from '@renderer/utils/number'
@@ -37,10 +37,10 @@ function getCacheHitRate(noCache: number, cacheRead: number, cacheWrite: number)
   return observable > 0 ? cacheRead / observable : undefined
 }
 
-function AgentTurnDrawer({ range, agentName }: { range: BoundedTimeRange; agentName: string }) {
+function AgentTurnDrawer({ range, agentKey }: { range: BoundedTimeRange; agentKey: string }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage
-  const query = useMemo(() => ({ ...range, scope: 'turn' as const, agentName }), [agentName, range])
+  const query = useMemo(() => ({ ...range, scope: 'turn' as const, agentKey }), [agentKey, range])
   const { pages, isLoading, isRefreshing, error, hasNext, loadNext, refresh, reset } = useInfiniteQuery(
     '/ai-usage-records/local',
     {
@@ -142,9 +142,18 @@ function AgentTurnDrawer({ range, agentName }: { range: BoundedTimeRange; agentN
       {hasNext ? (
         <div
           ref={loadMoreRef}
-          className="flex h-8 items-center justify-center text-xs text-muted-foreground"
+          className="flex min-h-8 items-center justify-center gap-2 text-xs text-muted-foreground"
           aria-live="polite">
-          {isLoading || isRefreshing ? t('settings.usage.explore.loading') : null}
+          {isLoading || isRefreshing ? (
+            t('settings.usage.explore.loading')
+          ) : error ? (
+            <>
+              <span role="alert">{t('common.error')}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
+                {t('common.retry')}
+              </Button>
+            </>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -201,7 +210,7 @@ function AgentSummaryRow({
               {agent.nativeTurnCount > 0 ? (
                 <Tooltip content={t('settings.usage.local.unknown')}>
                   <span className="inline-flex shrink-0 items-center rounded-full bg-muted px-2 py-0.5 text-[11px] leading-4 text-muted-foreground">
-                    {t('settings.usage.local.nativeQuota')}
+                    {t('settings.usage.local.agentReported')}
                   </span>
                 </Tooltip>
               ) : null}
@@ -221,7 +230,9 @@ function AgentSummaryRow({
                 className="text-sm leading-5 font-semibold whitespace-nowrap text-foreground"
                 title={agent.totalTokens.toLocaleString(locale)}>
                 {formatCompactNumber(agent.totalTokens)}
-                <span className="ml-1 text-xs font-normal text-foreground-tertiary">Token</span>
+                <span className="ml-1 text-xs font-normal text-foreground-tertiary">
+                  {t('settings.usage.metric.tokens')}
+                </span>
               </div>
               {totalTokens > 0 ? (
                 <div className="text-[11px] leading-4 text-muted-foreground">{percentFormatter.format(share)}</div>
@@ -300,7 +311,7 @@ function AgentSummaryRow({
               })}
             </div>
           ) : null}
-          <AgentTurnDrawer range={range} agentName={agent.agentName} />
+          <AgentTurnDrawer range={range} agentKey={agent.agentKey} />
         </div>
       ) : null}
     </div>
@@ -528,7 +539,7 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
                             'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] leading-4',
                             isGateway ? 'bg-info-subtle text-info-subtle-foreground' : 'bg-muted text-muted-foreground'
                           )}>
-                          {t(isGateway ? 'code.api_gateway.title' : 'settings.usage.local.nativeQuota')}
+                          {t(isGateway ? 'code.api_gateway.title' : 'settings.usage.local.agentReported')}
                         </span>
                       </Tooltip>
                     ) : item.scope === 'legacy-turn' ? (
@@ -566,7 +577,9 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
                       {tokenTotal !== null ? (
                         <>
                           <span>{formatCompactNumber(tokenTotal)}</span>
-                          <span className="ml-1 text-xs font-normal text-foreground-tertiary">Token</span>
+                          <span className="ml-1 text-xs font-normal text-foreground-tertiary">
+                            {t('settings.usage.metric.tokens')}
+                          </span>
                         </>
                       ) : (
                         unknown
@@ -598,9 +611,18 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
       {hasNext ? (
         <div
           ref={loadMoreRef}
-          className="flex h-10 items-center justify-center border-t border-border-subtle text-xs text-muted-foreground"
+          className="flex min-h-10 items-center justify-center gap-2 border-t border-border-subtle px-4 py-2 text-xs text-muted-foreground"
           aria-live="polite">
-          {isLoading || isRefreshing ? t('settings.usage.explore.loading') : null}
+          {isLoading || isRefreshing ? (
+            t('settings.usage.explore.loading')
+          ) : error ? (
+            <>
+              <span role="alert">{t('common.error')}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
+                {t('common.retry')}
+              </Button>
+            </>
+          ) : null}
         </div>
       ) : null}
     </div>

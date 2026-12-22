@@ -563,8 +563,20 @@ record pagination cannot change the headline value.
 
 Stats and timeline queries require an inclusive range of at most 366 days and
 server-limit top-N groups. `recordCount` counts rows; `requestCount` counts
-logical calls. Request ranking uses logical request count. Grouped timeline
-returns explicit Other buckets; monetary series stay separated by currency.
+logical provider calls; `turnCount` counts non-gateway local agent turn
+summaries (`recordKind: 'local-turn'`, `requestCount: 0`). Request ranking uses
+logical request count (plus `turnCount` when unified scopes are queried).
+Grouped timeline returns explicit Other buckets; monetary series stay separated
+by currency.
+
+For unified scopes (`all` and `local-agent`), `buildUnifiedUsageCte` merges
+non-gateway `$.localTurnUsage` turn observations and legacy `local-agent:*` rows
+without altering the `ai_usage_record` table check constraints. It excludes both
+observations marked `correlation = 'gateway'` and historical `unknown` turns
+whose `agent_session_message.id` already has a linked provider invocation in
+`ai_usage_record`. Local agent summaries (`GET /ai-usage-records/local/summary`)
+and drawer filters (`GET /ai-usage-records/local?agentKey=...`) key records by
+stable agent identity rather than mutable display names.
 
 The Usage page subscribes to the three DataApi change notifications and
 debounces revalidation by 300 ms. This keeps an open page fresh even though

@@ -23,6 +23,7 @@ export const LocalAgentUsageQuerySchema = z
     from: z.number().int().nonnegative(),
     to: z.number().int().nonnegative(),
     scope: z.enum(['turn', 'session-cost']).default('turn'),
+    agentKey: z.string().min(1).max(256).optional(),
     agentName: z.string().min(1).max(256).optional(),
     cursor: z.string().max(512).optional(),
     limit: z.number().int().positive().max(100).default(50)

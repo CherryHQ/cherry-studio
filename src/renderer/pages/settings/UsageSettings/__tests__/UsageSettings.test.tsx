@@ -86,6 +86,7 @@ vi.mock('../useUsageData', async (importOriginal) => {
     totalCacheWriteTokens: 0,
     recordCount: 0,
     requestCount: 0,
+    turnCount: 0,
     estimatedRequestCount: 0,
     unpricedRequestCount: 0
   }
@@ -105,6 +106,9 @@ vi.mock('../useUsageData', async (importOriginal) => {
       exploreOther: totals,
       timelineLoading: false,
       overviewLoading: false,
+      timelineError: undefined,
+      overviewError: undefined,
+      refetchOverview: vi.fn(),
       exploreStatsLoading: false,
       exploreTimelineLoading: false,
       ...usageDataOverride.current
@@ -338,6 +342,7 @@ describe('UsageSettings', () => {
           totalCost: 0,
           recordCount: 1,
           requestCount: 1,
+          turnCount: 0,
           estimatedRequestCount: 0,
           unpricedRequestCount: 1
         }
@@ -356,6 +361,7 @@ describe('UsageSettings', () => {
           totalCost: 0,
           recordCount: 1,
           requestCount: 1,
+          turnCount: 0,
           estimatedRequestCount: 0,
           unpricedRequestCount: 1
         }
@@ -581,5 +587,22 @@ describe('UsageSettings', () => {
     expect(screen.getByRole('heading', { name: '本地智能体' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: /请求/ }))
     expect(screen.getByRole('heading', { name: '请求' })).toBeVisible()
+  })
+
+  it('shows an error alert with retry and hides stale KPI cards and heatmap when overview query fails', async () => {
+    const user = userEvent.setup()
+    const refetchOverview = vi.fn()
+    usageDataOverride.current = {
+      overviewTotals: { ...EMPTY_STATS_METRICS },
+      overviewError: new Error('Overview failed'),
+      refetchOverview
+    }
+
+    render(<UsageSettings />)
+
+    expect(screen.getByRole('alert')).toBeVisible()
+    expect(screen.queryByText('每日活跃度')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(refetchOverview).toHaveBeenCalledTimes(1)
   })
 })

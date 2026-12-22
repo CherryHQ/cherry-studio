@@ -60,6 +60,7 @@ import {
   type AiUsageRecordAuthMethod,
   type AiUsageRecordCostSource,
   type AiUsageRecordEntry,
+  type AiUsageRecordEntryKind,
   type AiUsageRecordMessageKind,
   type AiUsageRecordModality,
   type AiUsageRecordSourceType,
@@ -200,7 +201,7 @@ interface AiUsageRecordMetricCursor {
   id: string
 }
 
-function getTokensPerSecond(row: AiUsageRecordRow): number | null {
+function getTokensPerSecond(row: AiUsageRecordReadModelRow): number | null {
   if (
     row.outputTokens === null ||
     row.outputTokens <= 0 ||
@@ -218,7 +219,7 @@ function getTokensPerSecond(row: AiUsageRecordRow): number | null {
 }
 
 function getListSortValue(
-  row: AiUsageRecordRow,
+  row: AiUsageRecordReadModelRow,
   sortBy: AiUsageRecordListSortBy,
   costCurrency?: Currency
 ): number | null {
@@ -301,7 +302,11 @@ function resolveLocalAgentProviderName(providerId: string | null, providerName: 
   return getLocalAgentPreset(presetId)?.name ?? providerName
 }
 
-function rowToRecord(row: AiUsageRecordRow): AiUsageRecordEntry {
+type AiUsageRecordReadModelRow = Omit<AiUsageRecordRow, 'recordKind'> & {
+  recordKind: AiUsageRecordEntryKind
+}
+
+function rowToRecord(row: AiUsageRecordReadModelRow): AiUsageRecordEntry {
   return {
     id: row.id,
     requestId: row.requestId,
@@ -494,6 +499,7 @@ function metricsSelect(currency: Currency | undefined) {
     totalCacheWriteTokens: sql<number>`coalesce(sum(${aiUsageRecordTable.cacheWriteTokens}), 0)`,
     recordCount: sql<number>`count(*)`,
     requestCount: sql<number>`coalesce(sum(${aiUsageRecordTable.requestCount}), 0)`,
+    turnCount: sql<number>`0`,
     estimatedRequestCount: sql<number>`coalesce(sum(
       CASE WHEN ${aiUsageRecordTable.recordKind} = 'legacy-aggregate'
         THEN ${aiUsageRecordTable.requestCount} ELSE 0 END
@@ -521,6 +527,7 @@ function toMetrics(row: MetricsRow, currency: Currency | undefined): AiUsageReco
     totalCacheWriteTokens: row.totalCacheWriteTokens,
     recordCount: row.recordCount,
     requestCount: row.requestCount,
+    turnCount: row.turnCount,
     estimatedRequestCount: row.estimatedRequestCount,
     unpricedRequestCount: row.unpricedRequestCount
   }
@@ -543,6 +550,7 @@ function subtractMetrics(
     totalCacheWriteTokens: Math.max(0, total.totalCacheWriteTokens - sum((bucket) => bucket.totalCacheWriteTokens)),
     recordCount: Math.max(0, total.recordCount - sum((bucket) => bucket.recordCount)),
     requestCount: Math.max(0, total.requestCount - sum((bucket) => bucket.requestCount)),
+    turnCount: Math.max(0, total.turnCount - sum((bucket) => bucket.turnCount)),
     estimatedRequestCount: Math.max(0, total.estimatedRequestCount - sum((bucket) => bucket.estimatedRequestCount)),
     unpricedRequestCount: Math.max(0, total.unpricedRequestCount - sum((bucket) => bucket.unpricedRequestCount))
   }
@@ -559,6 +567,16 @@ function aggregateOrder(metric: AiUsageRecordMetric, currency: Currency | undefi
   }
 }
 
+/** Matches historical turns that already have a provider invocation linked to the same agent-session message. */
+function hasProviderUsageForMessageSql(messageIdSql: SQL): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM ai_usage_record r
+    WHERE r.message_kind = 'agent-session'
+      AND r.message_id = ${messageIdSql}
+      AND (r.provider_id IS NULL OR NOT (r.provider_id >= 'local-agent:' AND r.provider_id < 'local-agent;'))
+  )`
+}
+
 /** Read bounded native observations without turning turn summaries into provider invocations. */
 function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageResponse {
   const db = application.get('DbService').getDb()
@@ -567,10 +585,16 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
   const path = (suffix = '') => sql.raw(`'$.${field}${suffix}'`)
   const cursor = decodeListCursor(query.cursor, asNumericKey, 'local-agent-usage')
   const ordering = keysetOrdering(sql`reportedAt`, sql`scope || ':' || id`, { major: 'desc', tie: 'desc' })
+  const filterConditions: SQL[] = []
+  if (cursor) filterConditions.push(ordering.where(cursor))
+  if (query.agentKey) filterConditions.push(sql`agentKey = ${query.agentKey}`)
+  if (query.agentName) filterConditions.push(sql`agentName = ${query.agentName}`)
+  const whereClause = filterConditions.length > 0 ? sql.join(filterConditions, sql` AND `) : sql`1 = 1`
   const rows = db.all<{
     id: string
     sessionId: string | null
     sessionName: string | null
+    agentKey: string
     agentName: string | null
     model: string | null
     reportedAt: number
@@ -578,7 +602,9 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
     scope: 'turn' | 'legacy-turn' | 'session-cost'
   }>(sql`
     WITH native AS (
-      SELECT m.id, m.session_id AS sessionId, s.name AS sessionName, json_extract(m.message_snapshot, '$.name') AS agentName,
+      SELECT m.id, m.session_id AS sessionId, s.name AS sessionName,
+        COALESCE('agent:' || s.agent_id, 'agent:' || json_extract(m.message_snapshot, '$.id'), 'session:' || s.id) AS agentKey,
+        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, s.agent_id) AS agentName,
         json_extract(m.data, ${path('.model')}) AS model,
         m.data ->> ${path('.reportedAt')} AS reportedAt,
         json_extract(m.data, ${path()}) AS payload,
@@ -588,22 +614,30 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
             CASE WHEN ${query.scope} = 'turn' THEN m.id ELSE '' END
           ORDER BY m.data ->> ${path('.reportedAt')} DESC, m.id DESC
         ) AS rank
-      FROM agent_session_message m JOIN agent_session s ON s.id = m.session_id
+      FROM agent_session_message m
+      JOIN agent_session s ON s.id = m.session_id
+      LEFT JOIN agent a ON a.id = s.agent_id
+      LEFT JOIN agent_provider_binding apb ON apb.agent_id = s.agent_id
+      LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
       WHERE m.data ->> ${path('.reportedAt')} BETWEEN ${query.from} AND ${query.to}
         AND (${query.scope} = 'session-cost' OR m.role = 'assistant')
         AND json_valid(m.data) AND json_type(m.data, ${path()}) = 'object'
     ), observations AS (
-      SELECT id, sessionId, sessionName, agentName, model, reportedAt, payload, scope FROM native WHERE rank = 1
+      SELECT id, sessionId, sessionName, agentKey, agentName, model, reportedAt, payload, scope FROM native WHERE rank = 1
       UNION ALL
-      SELECT id, NULL, NULL, source_name, model_name, created_at,
-        json_object('inputTokens', input_tokens, 'outputTokens', output_tokens, 'totalTokens', total_tokens),
+      SELECT r.id, NULL, NULL,
+        COALESCE('agent:' || r.source_id, 'legacy:' || r.provider_id || ':' || COALESCE(r.source_name, r.provider_name, 'unknown')),
+        COALESCE(a.name, r.source_name, r.provider_name, r.provider_id),
+        r.model_name, r.created_at,
+        json_object('inputTokens', r.input_tokens, 'outputTokens', r.output_tokens, 'totalTokens', r.total_tokens),
         'legacy-turn'
-      FROM ai_usage_record WHERE ${query.scope} = 'turn'
-        AND provider_id >= 'local-agent:' AND provider_id < 'local-agent;' AND created_at BETWEEN ${query.from} AND ${query.to}
+      FROM ai_usage_record r
+      LEFT JOIN agent a ON a.id = r.source_id
+      WHERE ${query.scope} = 'turn'
+        AND r.provider_id >= 'local-agent:' AND r.provider_id < 'local-agent;' AND r.created_at BETWEEN ${query.from} AND ${query.to}
     )
     SELECT * FROM observations
-    WHERE ${cursor ? ordering.where(cursor) : sql`1 = 1`}
-      ${query.agentName ? sql`AND agentName = ${query.agentName}` : sql``}
+    WHERE ${whereClause}
     ORDER BY ${sql.join(ordering.orderBy, sql`, `)} LIMIT ${query.limit + 1}
   `)
   return {
@@ -611,7 +645,8 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
       rows.length > query.limit
         ? encodeCursor(rows[query.limit - 1].reportedAt, `${rows[query.limit - 1].scope}:${rows[query.limit - 1].id}`)
         : undefined,
-    items: rows.slice(0, query.limit).map(({ payload, ...row }) => {
+    items: rows.slice(0, query.limit).map(({ payload, agentKey: _, ...row }) => {
+      void _
       const value: unknown = JSON.parse(payload)
       const summary = LocalAgentTurnUsageSchema.safeParse(value)
       const cost = AgentSessionCostSnapshotSchema.safeParse(value)
@@ -649,11 +684,16 @@ function getLocalAgentUsageSummary(query: LocalAgentUsageSummaryQuery): LocalAge
   }>(sql`
     WITH raw_turns AS (
       SELECT
-        COALESCE(json_extract(m.message_snapshot, '$.name'), a.name, ap.preset_id, s.agent_id, 'unknown') AS agentKey,
-        COALESCE(json_extract(m.message_snapshot, '$.name'), a.name, ap.preset_id) AS agentName,
+        COALESCE('agent:' || s.agent_id, 'agent:' || json_extract(m.message_snapshot, '$.id'), 'session:' || s.id) AS agentKey,
+        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, s.agent_id) AS agentName,
         ap.preset_id AS presetId,
         json_extract(m.data, '$.localTurnUsage.model') AS model,
-        COALESCE(json_extract(m.data, '$.localTurnUsage.correlation'), 'unknown') AS correlation,
+        CASE
+          WHEN COALESCE(json_extract(m.data, '$.localTurnUsage.correlation'), 'unknown') = 'gateway'
+            OR ${hasProviderUsageForMessageSql(sql`m.id`)}
+          THEN 'gateway'
+          ELSE 'unknown'
+        END AS correlation,
         COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.totalTokens') AS INTEGER), 0) AS totalTokens,
         COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.inputTokens') AS INTEGER), 0) AS inputTokens,
         COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.outputTokens') AS INTEGER), 0) AS outputTokens,
@@ -686,21 +726,22 @@ function getLocalAgentUsageSummary(query: LocalAgentUsageSummaryQuery): LocalAge
         AND json_valid(m.data) AND json_type(m.data, '$.localTurnUsage') = 'object'
       UNION ALL
       SELECT
-        COALESCE(source_name, provider_name, provider_id, 'unknown') AS agentKey,
-        COALESCE(source_name, provider_name) AS agentName,
-        CASE WHEN provider_id LIKE 'local-agent:%' THEN substr(provider_id, 13) ELSE NULL END AS presetId,
-        model_name AS model,
+        COALESCE('agent:' || r.source_id, 'legacy:' || r.provider_id || ':' || COALESCE(r.source_name, r.provider_name, 'unknown')) AS agentKey,
+        COALESCE(a.name, r.source_name, r.provider_name, r.provider_id) AS agentName,
+        CASE WHEN r.provider_id LIKE 'local-agent:%' THEN substr(r.provider_id, 13) ELSE NULL END AS presetId,
+        r.model_name AS model,
         'unknown' AS correlation,
-        COALESCE(total_tokens, COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0), 0) AS totalTokens,
-        COALESCE(input_tokens, 0) AS inputTokens,
-        COALESCE(output_tokens, 0) AS outputTokens,
-        COALESCE(no_cache_tokens, 0) AS noCacheTokens,
-        COALESCE(cache_read_tokens, 0) AS cacheReadTokens,
-        COALESCE(cache_write_tokens, 0) AS cacheWriteTokens,
-        created_at AS reportedAt
-      FROM ai_usage_record
-      WHERE provider_id >= 'local-agent:' AND provider_id < 'local-agent;'
-        AND created_at BETWEEN ${query.from} AND ${query.to}
+        COALESCE(r.total_tokens, COALESCE(r.input_tokens, 0) + COALESCE(r.output_tokens, 0), 0) AS totalTokens,
+        COALESCE(r.input_tokens, 0) AS inputTokens,
+        COALESCE(r.output_tokens, 0) AS outputTokens,
+        COALESCE(r.no_cache_tokens, 0) AS noCacheTokens,
+        COALESCE(r.cache_read_tokens, 0) AS cacheReadTokens,
+        COALESCE(r.cache_write_tokens, 0) AS cacheWriteTokens,
+        r.created_at AS reportedAt
+      FROM ai_usage_record r
+      LEFT JOIN agent a ON a.id = r.source_id
+      WHERE r.provider_id >= 'local-agent:' AND r.provider_id < 'local-agent;'
+        AND r.created_at BETWEEN ${query.from} AND ${query.to}
     )
     SELECT
       agentKey,
@@ -731,8 +772,8 @@ function getLocalAgentUsageSummary(query: LocalAgentUsageSummaryQuery): LocalAge
   }>(sql`
     WITH latest_costs AS (
       SELECT
-        COALESCE(json_extract(m.message_snapshot, '$.name'), a.name, ap.preset_id, s.agent_id, 'unknown') AS agentKey,
-        COALESCE(json_extract(m.message_snapshot, '$.name'), a.name, ap.preset_id) AS agentName,
+        COALESCE('agent:' || s.agent_id, 'agent:' || json_extract(m.message_snapshot, '$.id'), 'session:' || s.id) AS agentKey,
+        COALESCE(a.name, json_extract(m.message_snapshot, '$.name'), ap.preset_id, s.agent_id) AS agentName,
         ap.preset_id AS presetId,
         json_extract(m.data, '$.localSessionCost.cost.currency') AS currency,
         CAST(json_extract(m.data, '$.localSessionCost.cost.amount') AS REAL) AS amount,
@@ -797,7 +838,10 @@ function getLocalAgentUsageSummary(query: LocalAgentUsageSummaryQuery): LocalAge
       byAgent.set(agentKey, bucket)
     } else {
       if (!bucket.agent.presetId && presetId) bucket.agent.presetId = presetId
-      if (lastReportedAt > bucket.agent.lastReportedAt) bucket.agent.lastReportedAt = lastReportedAt
+      if (lastReportedAt > bucket.agent.lastReportedAt) {
+        bucket.agent.lastReportedAt = lastReportedAt
+        if (agentName) bucket.agent.agentName = agentName
+      }
     }
     return bucket
   }
@@ -881,8 +925,9 @@ function nullableSqlIdentity(column: SQL, value: string | null): SQL {
 type UnifiedRawRow = {
   id: string
   request_id: string
-  record_kind: AiUsageRecordRow['recordKind']
+  record_kind: AiUsageRecordEntryKind
   request_count: number
+  turn_count: number
   message_kind: AiUsageRecordRow['messageKind']
   message_id: string | null
   provider_id: string | null
@@ -924,7 +969,7 @@ function parseJsonColumn<T>(value: string | T | null): T | null {
   return JSON.parse(value) as T
 }
 
-function unifiedRawToRow(raw: UnifiedRawRow): AiUsageRecordRow {
+function unifiedRawToRow(raw: UnifiedRawRow): AiUsageRecordReadModelRow {
   return {
     id: raw.id,
     requestId: raw.request_id,
@@ -984,7 +1029,8 @@ function buildUnifiedUsageCte(scope: 'all' | 'local-agent', range: { from?: numb
   const nativeRange: SQL[] = [
     sql`m.role = 'assistant'`,
     sql`json_valid(m.data) AND json_type(m.data, '$.localTurnUsage') = 'object'`,
-    sql`COALESCE(json_extract(m.data, '$.localTurnUsage.correlation'), 'unknown') != 'gateway'`
+    sql`COALESCE(json_extract(m.data, '$.localTurnUsage.correlation'), 'unknown') != 'gateway'`,
+    sql`NOT ${hasProviderUsageForMessageSql(sql`m.id`)}`
   ]
   if (range.from !== undefined && range.to !== undefined) {
     nativeRange.push(sql`m.data ->> '$.localTurnUsage.reportedAt' BETWEEN ${range.from} AND ${range.to}`)
@@ -995,7 +1041,11 @@ function buildUnifiedUsageCte(scope: 'all' | 'local-agent', range: { from?: numb
 
   return sql`WITH unified_usage AS (
     SELECT
-      id, request_id, record_kind, request_count, message_kind, message_id,
+      id, request_id,
+      CASE WHEN provider_id >= 'local-agent:' AND provider_id < 'local-agent;' THEN 'local-turn' ELSE record_kind END AS record_kind,
+      CASE WHEN provider_id >= 'local-agent:' AND provider_id < 'local-agent;' THEN 0 ELSE request_count END AS request_count,
+      CASE WHEN provider_id >= 'local-agent:' AND provider_id < 'local-agent;' THEN 1 ELSE 0 END AS turn_count,
+      message_kind, message_id,
       provider_id, provider_name, model_id, model_name,
       source_type, source_id, source_name, source_icon, modality,
       api_key_id, api_key_label, api_key_masked, api_key_attribution, auth_method,
@@ -1009,8 +1059,9 @@ function buildUnifiedUsageCte(scope: 'all' | 'local-agent', range: { from?: numb
     SELECT
       m.id AS id,
       'local-turn:' || m.id AS request_id,
-      'invocation' AS record_kind,
-      1 AS request_count,
+      'local-turn' AS record_kind,
+      0 AS request_count,
+      1 AS turn_count,
       'agent-session' AS message_kind,
       m.id AS message_id,
       'local-agent:' || COALESCE(ap.preset_id, s.agent_id, 'unknown') AS provider_id,
@@ -1081,7 +1132,7 @@ function unifiedScopedCostSum(currency: Currency | undefined): SQL {
 function unifiedAggregateOrder(metric: AiUsageRecordMetric, currency: Currency | undefined): SQL {
   switch (metric) {
     case 'requests':
-      return sql`coalesce(sum(request_count), 0)`
+      return sql`coalesce(sum(request_count), 0) + coalesce(sum(turn_count), 0)`
     case 'cost':
       return unifiedScopedCostSum(currency)
     case 'tokens':
@@ -1135,6 +1186,7 @@ function unifiedMetricsSelectSql(currency: Currency | undefined): SQL {
     coalesce(sum(cache_write_tokens), 0) AS totalCacheWriteTokens,
     count(*) AS recordCount,
     coalesce(sum(request_count), 0) AS requestCount,
+    coalesce(sum(turn_count), 0) AS turnCount,
     coalesce(sum(CASE WHEN record_kind = 'legacy-aggregate' THEN request_count ELSE 0 END), 0) AS estimatedRequestCount,
     coalesce(sum(CASE WHEN cost IS NULL THEN request_count ELSE 0 END), 0) AS unpricedRequestCount
   `
@@ -1345,6 +1397,7 @@ function getUnifiedAiUsageRecordTimeline(
       coalesce(sum(cache_write_tokens), 0) AS totalCacheWriteTokens,
       count(*) AS recordCount,
       coalesce(sum(request_count), 0) AS requestCount,
+      coalesce(sum(turn_count), 0) AS turnCount,
       coalesce(sum(CASE WHEN record_kind = 'legacy-aggregate' THEN request_count ELSE 0 END), 0) AS estimatedRequestCount,
       coalesce(sum(CASE WHEN cost IS NULL THEN request_count ELSE 0 END), 0) AS unpricedRequestCount
     FROM unified_usage
@@ -1364,6 +1417,7 @@ function getUnifiedAiUsageRecordTimeline(
       totalCacheWriteTokens: number
       recordCount: number
       requestCount: number
+      turnCount: number
       estimatedRequestCount: number
       unpricedRequestCount: number
     }
@@ -1381,6 +1435,7 @@ function getUnifiedAiUsageRecordTimeline(
       existing.totalCacheWriteTokens += row.totalCacheWriteTokens
       existing.recordCount += row.recordCount
       existing.requestCount += row.requestCount
+      existing.turnCount += row.turnCount
       existing.estimatedRequestCount += row.estimatedRequestCount
       existing.unpricedRequestCount += row.unpricedRequestCount
     } else {
@@ -1393,6 +1448,7 @@ function getUnifiedAiUsageRecordTimeline(
         totalCacheWriteTokens: row.totalCacheWriteTokens,
         recordCount: row.recordCount,
         requestCount: row.requestCount,
+        turnCount: row.turnCount,
         estimatedRequestCount: row.estimatedRequestCount,
         unpricedRequestCount: row.unpricedRequestCount
       })
@@ -1449,6 +1505,7 @@ function getUnifiedAiUsageRecordTimeline(
       coalesce(sum(cache_write_tokens), 0) AS totalCacheWriteTokens,
       count(*) AS recordCount,
       coalesce(sum(request_count), 0) AS requestCount,
+      coalesce(sum(turn_count), 0) AS turnCount,
       coalesce(sum(CASE WHEN record_kind = 'legacy-aggregate' THEN request_count ELSE 0 END), 0) AS estimatedRequestCount,
       coalesce(sum(CASE WHEN cost IS NULL THEN request_count ELSE 0 END), 0) AS unpricedRequestCount
     FROM unified_usage
@@ -1489,6 +1546,7 @@ function getUnifiedAiUsageRecordTimeline(
         totalCacheWriteTokens: Math.max(0, total.totalCacheWriteTokens - sum((bucket) => bucket.totalCacheWriteTokens)),
         recordCount,
         requestCount: Math.max(0, total.requestCount - sum((bucket) => bucket.requestCount)),
+        turnCount: Math.max(0, total.turnCount - sum((bucket) => bucket.turnCount)),
         estimatedRequestCount: Math.max(0, total.estimatedRequestCount - sum((bucket) => bucket.estimatedRequestCount)),
         unpricedRequestCount: Math.max(0, total.unpricedRequestCount - sum((bucket) => bucket.unpricedRequestCount)),
         isOther: true
@@ -1709,6 +1767,7 @@ function toTimelineMetrics(
     totalCacheWriteTokens: number
     recordCount: number
     requestCount: number
+    turnCount: number
     estimatedRequestCount: number
     unpricedRequestCount: number
   },
@@ -1723,6 +1782,7 @@ function toTimelineMetrics(
     totalCacheWriteTokens: row.totalCacheWriteTokens,
     recordCount: row.recordCount,
     requestCount: row.requestCount,
+    turnCount: row.turnCount,
     estimatedRequestCount: row.estimatedRequestCount,
     unpricedRequestCount: row.unpricedRequestCount
   }
@@ -1743,6 +1803,7 @@ function getAiUsageRecordTimeline(query: AiUsageRecordTimelineServiceQuery): AiU
     totalCacheWriteTokens: sql<number>`coalesce(sum(${aiUsageRecordTable.cacheWriteTokens}), 0)`,
     recordCount: sql<number>`count(*)`,
     requestCount: sql<number>`coalesce(sum(${aiUsageRecordTable.requestCount}), 0)`,
+    turnCount: sql<number>`0`,
     estimatedRequestCount: sql<number>`coalesce(sum(
       CASE WHEN ${aiUsageRecordTable.recordKind} = 'legacy-aggregate'
         THEN ${aiUsageRecordTable.requestCount} ELSE 0 END
@@ -1778,6 +1839,7 @@ function getAiUsageRecordTimeline(query: AiUsageRecordTimelineServiceQuery): AiU
       totalCacheWriteTokens: number
       recordCount: number
       requestCount: number
+      turnCount: number
       estimatedRequestCount: number
       unpricedRequestCount: number
     }
@@ -1795,6 +1857,7 @@ function getAiUsageRecordTimeline(query: AiUsageRecordTimelineServiceQuery): AiU
       existing.totalCacheWriteTokens += row.totalCacheWriteTokens
       existing.recordCount += row.recordCount
       existing.requestCount += row.requestCount
+      existing.turnCount += row.turnCount
       existing.estimatedRequestCount += row.estimatedRequestCount
       existing.unpricedRequestCount += row.unpricedRequestCount
     } else {
@@ -1807,6 +1870,7 @@ function getAiUsageRecordTimeline(query: AiUsageRecordTimelineServiceQuery): AiU
         totalCacheWriteTokens: row.totalCacheWriteTokens,
         recordCount: row.recordCount,
         requestCount: row.requestCount,
+        turnCount: row.turnCount,
         estimatedRequestCount: row.estimatedRequestCount,
         unpricedRequestCount: row.unpricedRequestCount
       })
@@ -1888,6 +1952,7 @@ function getAiUsageRecordTimeline(query: AiUsageRecordTimelineServiceQuery): AiU
         totalCacheWriteTokens: Math.max(0, total.totalCacheWriteTokens - sum((bucket) => bucket.totalCacheWriteTokens)),
         recordCount,
         requestCount: Math.max(0, total.requestCount - sum((bucket) => bucket.requestCount)),
+        turnCount: Math.max(0, total.turnCount - sum((bucket) => bucket.turnCount)),
         estimatedRequestCount: Math.max(0, total.estimatedRequestCount - sum((bucket) => bucket.estimatedRequestCount)),
         unpricedRequestCount: Math.max(0, total.unpricedRequestCount - sum((bucket) => bucket.unpricedRequestCount)),
         isOther: true

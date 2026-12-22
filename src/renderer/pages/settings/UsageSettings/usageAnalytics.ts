@@ -40,6 +40,7 @@ export const EMPTY_STATS_METRICS: AiUsageRecordStatsMetrics = {
   totalCacheWriteTokens: 0,
   recordCount: 0,
   requestCount: 0,
+  turnCount: 0,
   estimatedRequestCount: 0,
   unpricedRequestCount: 0
 }
@@ -178,10 +179,10 @@ export function getBucketKey(bucket: AiUsageRecordGroupIdentity & { isOther?: tr
 }
 
 export function getMetricValue(
-  bucket: { totalTokens: number; totalCost: number; requestCount: number },
+  bucket: { totalTokens: number; totalCost: number; requestCount: number; turnCount?: number },
   metric: UsageMetricKey
 ): number {
-  if (metric === 'requests') return bucket.requestCount
+  if (metric === 'requests') return bucket.requestCount + (bucket.turnCount ?? 0)
   if (metric === 'cost') return bucket.totalCost
   return bucket.totalTokens
 }
@@ -288,7 +289,8 @@ export function buildChartSeries(
       {
         totalTokens: bucket.totalTokens,
         totalCost: getScopedCost(bucket, options.currency),
-        requestCount: bucket.requestCount
+        requestCount: bucket.requestCount,
+        turnCount: bucket.turnCount
       },
       options.metric
     )

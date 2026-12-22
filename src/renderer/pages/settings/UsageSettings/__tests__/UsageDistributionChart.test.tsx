@@ -92,6 +92,7 @@ function timelineRow(date: string, providerId: string, totalTokens: number): AiU
     totalCost: 0,
     recordCount: 1,
     requestCount: 1,
+    turnCount: 0,
     estimatedRequestCount: 0,
     unpricedRequestCount: 1
   }
