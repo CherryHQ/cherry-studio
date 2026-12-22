@@ -59,9 +59,15 @@ export function DecisionDock({
       <div
         className={cn(
           'flex min-h-0 flex-col border border-border bg-composer-surface p-1',
-          input ? 'mx-4 -mb-4 rounded-t-2xl pb-4' : 'rounded-2xl'
+          input
+            ? 'mx-5.5 rounded-t-2xl border-b-0 bg-linear-to-t from-black/5 to-transparent to-[10px] dark:from-black/18'
+            : 'rounded-2xl'
         )}>
-        <div className="flex min-h-9 shrink-0 items-center gap-1 rounded-xl bg-muted px-2 text-muted-foreground text-xs">
+        <div
+          className={cn(
+            'flex min-h-9 shrink-0 items-center gap-1 px-2 text-muted-foreground text-xs',
+            !input && 'rounded-xl bg-muted'
+          )}>
           <div className="flex min-w-0 flex-1 items-center gap-2 pl-1">{title}</div>
           {navigation}
           <Button
@@ -91,7 +97,7 @@ export function DecisionDock({
         )}
       </div>
       {input && (
-        <ComposerSurfaceFrame className="shrink-0 bg-composer-surface pt-2">
+        <ComposerSurfaceFrame className="shrink-0 bg-composer-surface pt-2 dark:inset-shadow-[0_1px_0_rgb(255_255_255/4%)]">
           <ComposerTextInput fontSize={14} className="max-h-32 overflow-y-auto" {...input} />
           <div
             data-ui="part:composer-actions"
