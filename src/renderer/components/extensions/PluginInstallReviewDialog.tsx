@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
+import { quoteShellToken } from '@cherrystudio/agent-runtime/tools'
 import {
   Alert,
   Badge,
@@ -139,7 +140,8 @@ export function PluginInstallReviewBody({ preview, errorMessage }: PluginInstall
           <div className="divide-y divide-border-subtle border-y border-border-subtle">
             {preview.mcpServers.map((server) => {
               const endpointPreview =
-                server.baseUrl?.trim() || [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')
+                server.baseUrl?.trim() ||
+                (server.command ? [server.command, ...(server.args ?? [])].map(quoteShellToken).join(' ') : '')
               const envPreview = Object.entries(server.env ?? {})
                 .map(([key, value]) => `${key}=${value}`)
                 .join('\n')
