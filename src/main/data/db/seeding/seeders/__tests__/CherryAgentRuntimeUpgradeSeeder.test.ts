@@ -102,6 +102,7 @@ describe('CherryAgentRuntimeUpgradeSeeder', () => {
 
   it.each([
     ['no environment variables', {}],
+    ['an invalid tool search setting', { enable_tool_search: 'sometimes' }],
     ['only keys that Claude Code blocks', { ANTHROPIC_API_KEY: 'sk-x', node_options: '--inspect' }]
   ])('moves an Agent whose environment override has %s', (_case, envVars) => {
     const assistant = insertAgent({
@@ -124,6 +125,23 @@ describe('CherryAgentRuntimeUpgradeSeeder', () => {
     run()
 
     expect(typeOf(assistant.id)).toBe('pi-durable')
+  })
+
+  it.each(['smallModel', 'planModel'] as const)('preserves a %s that differs from a Session model', (tier) => {
+    insertModels()
+    const assistant = insertAgent({ model: ANTHROPIC_MODEL_ID, [tier]: ANTHROPIC_MODEL_ID })
+    dbh.db.transaction((tx) =>
+      agentSessionService.createTx(tx, uuidv4(), {
+        agentId: assistant.id,
+        model: ANTHROPIC_HAIKU_MODEL_ID,
+        name: '',
+        workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+      })
+    )
+
+    run()
+
+    expect(typeOf(assistant.id)).toBe('claude-code')
   })
 
   it('also moves a soft-deleted Cherry Assistant so a restore does not bring Claude Code back', () => {
@@ -158,6 +176,16 @@ describe('CherryAgentRuntimeUpgradeSeeder', () => {
       'an empty per-Agent environment value, which Claude Code still sets',
       { configuration: { builtin_role: 'assistant', permission_mode: 'acceptEdits', env_vars: { MY_FLAG: '' } } }
     ],
+    ...['', 'auto:5'].map((value): [string, Partial<InsertAgentRow>] => [
+      `tool search "${value}"`,
+      {
+        configuration: {
+          builtin_role: 'assistant',
+          permission_mode: 'acceptEdits',
+          env_vars: { ENABLE_TOOL_SEARCH: value }
+        }
+      }
+    ]),
     ['a plan model', { model: ANTHROPIC_MODEL_ID, planModel: ANTHROPIC_HAIKU_MODEL_ID }],
     ['a small model', { model: ANTHROPIC_MODEL_ID, smallModel: ANTHROPIC_HAIKU_MODEL_ID }]
   ] satisfies [string, Partial<InsertAgentRow>][])('keeps an Agent with %s on Claude Code', (_case, overrides) => {

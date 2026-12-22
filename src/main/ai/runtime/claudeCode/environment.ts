@@ -19,9 +19,14 @@ import {
 } from '@main/services/proxy/agentProxyEnvironment'
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { getBinaryPath } from '@main/utils/binaryResolver'
+import {
+  isClaudeCodeBlockedEnvKey,
+  TOOL_SEARCH_ENV_KEY,
+  normalizeToolSearchEnvValue,
+  findEnvKeyCaseInsensitive
+} from '@main/utils/claudeCodeEnvVars'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
-import { isClaudeCodeBlockedEnvKey } from '@shared/ai/claudeCodeEnvVars'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { Provider } from '@shared/data/types/provider'
 import { isExternalCliProvider } from '@shared/utils/provider'
@@ -111,33 +116,7 @@ export function resolveRequestedOutputTokens(
   return Math.min(declared, MAX_REQUESTED_OUTPUT_TOKENS, inputRoom)
 }
 
-export const TOOL_SEARCH_ENV_KEY = 'ENABLE_TOOL_SEARCH'
 const TOOL_SEARCH_DEFAULT_VALUE = 'auto'
-
-/**
- * Normalize an explicit `ENABLE_TOOL_SEARCH` value to the SDK-documented form.
- *
- * Accepted (case-insensitive, surrounding whitespace ignored): `true`, `false`,
- * `auto`, `auto:<percent>` (e.g. `auto:5`). Returns the canonical value, or
- * `undefined` for empty/invalid input. Empty string means "unset" (SDK default);
- * callers treat it as an explicit removal rather than falling back to `auto`.
- * https://code.claude.com/docs/en/agent-sdk/tool-search
- */
-export function normalizeToolSearchEnvValue(raw: unknown): string | undefined {
-  if (typeof raw !== 'string') return undefined
-  const trimmed = raw.trim()
-  if (trimmed === '') return undefined
-  const lower = trimmed.toLowerCase()
-  if (lower === 'true' || lower === 'false' || lower === 'auto') return lower
-  const autoMatch = /^auto:(\d+)$/.exec(lower)
-  if (autoMatch) return `auto:${autoMatch[1]}`
-  return undefined
-}
-
-function findEnvKeyCaseInsensitive(obj: Record<string, unknown> | undefined, targetUpper: string): string | undefined {
-  if (!obj || typeof obj !== 'object') return undefined
-  return Object.keys(obj).find((key) => key.toUpperCase() === targetUpper)
-}
 
 /**
  * Resolve the subprocess `ENABLE_TOOL_SEARCH` before agent overrides are merged.

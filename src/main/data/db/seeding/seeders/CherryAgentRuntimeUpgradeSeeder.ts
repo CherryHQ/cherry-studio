@@ -5,8 +5,8 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
+import { hasEffectiveClaudeCodeEnvOverride } from '@main/utils/claudeCodeEnvVars'
 import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
-import { hasEffectiveClaudeCodeEnvOverride } from '@shared/ai/claudeCodeEnvVars'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 
@@ -74,10 +74,6 @@ function findPiDurableBlocker(
   // Claude Code passes the Agent's env_vars to its subprocess; Pi Durable uses the app shell environment.
   if (hasEffectiveClaudeCodeEnvOverride(agent.configuration.env_vars)) return 'environment'
 
-  // Claude Code routes its Sonnet and Haiku aliases to planModel and smallModel. Pi Durable has no
-  // model tiers, so a tier that differs from the primary model would be lost.
-  if ([agent.planModel, agent.smallModel].some((tier) => tier && tier !== agent.model)) return 'model_tiers'
-
   // Pi maps only some Claude built-in tool names and adds its own (codemode, tool_search),
   // so a hand-disabled Claude built-in would not stay disabled. MCP names carry over.
   if (agent.disabledTools.some((name) => !name.startsWith('mcp__'))) return 'disabled_tools'
@@ -89,6 +85,10 @@ function findPiDurableBlocker(
     .all()
     .flatMap(({ model }) => (model ? [model] : []))
   const models = new Set(agent.model ? [agent.model, ...sessionModels] : sessionModels)
+  // A Session can override the primary model while Claude Code keeps the Agent's tier aliases.
+  for (const tier of [agent.planModel, agent.smallModel]) {
+    if (tier && (tier !== agent.model || sessionModels.some((model) => model !== tier))) return 'model_tiers'
+  }
   if ([...models].some((id) => losesModelOnPi(tx, id))) return 'model'
 
   return null
