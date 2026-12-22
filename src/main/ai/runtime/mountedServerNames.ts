@@ -9,7 +9,9 @@ import { CHERRY_MCP_SERVER, LEGACY_CHERRY_MCP_SERVER } from '@shared/ai/tools/ch
  * policies no longer match. Built-in names are reserved, as are the Claude Agent SDK's
  * reserved MCP server names (`__proto__` and friends, rejected as SDK registration keys);
  * a colliding mount gets a short id-hash suffix, and re-claiming the same server id
- * returns its first claim.
+ * returns its first claim. Names containing `__` are suffixed too: the runtime form joins
+ * server and tool with `__`, so server `docs__report`/tool `list` would otherwise collapse
+ * onto server `docs`/tool `report__list`.
  */
 const SDK_RESERVED_SERVER_NAMES = [
   '__proto__',
@@ -30,7 +32,7 @@ export function createMountedServerNameClaimer(): (name: string, serverId: strin
     const existing = claimed.get(serverId)
     if (existing !== undefined) return existing
     let candidate = name
-    if (used.has(normalize(candidate))) {
+    if (used.has(normalize(candidate)) || candidate.includes('__')) {
       const suffix = createHash('sha256').update(serverId).digest('hex').slice(0, 8)
       candidate = `${name}-${suffix}`
       for (let attempt = 2; used.has(normalize(candidate)); attempt++) candidate = `${name}-${suffix}-${attempt}`
