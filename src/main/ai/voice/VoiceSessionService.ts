@@ -295,6 +295,10 @@ export class VoiceSessionService extends BaseService {
   async startRealtime(owner: VoiceOwner, input: InputFor<'ai.voice.realtime.start'>) {
     this.requireAdmission()
     this.requireOwner(owner)
+    const windowType = application.get('WindowManager').getWindowType(owner.windowId)
+    if (windowType !== WindowType.Main && windowType !== WindowType.SubWindow) {
+      throw new VoiceRuntimeError('forbidden_owner')
+    }
     if (input.reconnect) return this.requireRealtime(owner, input.sessionId).connect(input.preferWebRtc)
     const epoch = this.powerEpoch
     if (this.failedArchives.has(input.sessionId)) {

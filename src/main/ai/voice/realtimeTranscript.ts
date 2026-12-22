@@ -118,22 +118,71 @@ function normalizeTurnChunks(rawTurns: readonly VoiceRealtimeTurn[]): VoiceRealt
   return result
 }
 
-export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn) => boolean | void) {
+const DEFERRED_COMMIT_TIMEOUT_MS = 2500
+
+export function createRealtimeTranscript(
+  onCommitTurn?: (turn: VoiceRealtimeTurn) => boolean | void,
+  options?: { deferredCommitTimeoutMs?: number }
+) {
   const order = new RealtimeTurnOrder()
   const turns: VoiceRealtimeTurn[] = []
   const chunkGroups = new Map<string, { turn: VoiceRealtimeTurn; chunks: Map<number, string> }>()
   const persistedSignatures = new Map<string, string>()
+  const deferredCommits = new Map<string, VoiceRealtimeTurn>()
+  const deferredTimeoutMs = options?.deferredCommitTimeoutMs ?? DEFERRED_COMMIT_TIMEOUT_MS
+  let deferredTimer: ReturnType<typeof setTimeout> | undefined
   let draftUser = ''
   let draftId: string | undefined
   let rendererOwned = false
+
+  function clearDeferredTimer() {
+    if (deferredTimer) {
+      clearTimeout(deferredTimer)
+      deferredTimer = undefined
+    }
+  }
+
+  function commitNow(turn: VoiceRealtimeTurn) {
+    if (onCommitTurn?.(turn) === true) {
+      persistedSignatures.set(turn.id, turnSignature(turn))
+    }
+  }
+
+  function flushDeferredCommits(force = false) {
+    if (deferredCommits.size === 0) {
+      clearDeferredTimer()
+      return
+    }
+    const earliestPending = force ? undefined : order.earliestPendingSequence()
+    const ready = [...deferredCommits.values()]
+      .filter((turn) => earliestPending === undefined || (turn.sequence ?? Number.MAX_SAFE_INTEGER) < earliestPending)
+      .sort((a, b) => (a.sequence ?? Number.MAX_SAFE_INTEGER) - (b.sequence ?? Number.MAX_SAFE_INTEGER))
+    for (const turn of ready) {
+      deferredCommits.delete(turn.id)
+      commitNow(turn)
+    }
+    if (deferredCommits.size === 0) {
+      clearDeferredTimer()
+    }
+  }
 
   function emitCommitted(turn: VoiceRealtimeTurn) {
     const trimmed = turn.text.trim()
     if (!trimmed) return
     const normalized: VoiceRealtimeTurn = { ...turn, id: turn.id.slice(0, 112), text: trimmed }
-    if (onCommitTurn?.(normalized) === true) {
-      persistedSignatures.set(normalized.id, turnSignature(normalized))
+    if (!rendererOwned) {
+      const earliestPending = order.earliestPendingSequence()
+      if (earliestPending !== undefined && normalized.sequence !== undefined && normalized.sequence > earliestPending) {
+        deferredCommits.set(normalized.id, normalized)
+        deferredTimer ??= setTimeout(() => {
+          deferredTimer = undefined
+          flushDeferredCommits(true)
+        }, deferredTimeoutMs)
+        return
+      }
     }
+    commitNow(normalized)
+    flushDeferredCommits(false)
   }
 
   function add(turn?: VoiceRealtimeTurn, commit = true) {
@@ -202,6 +251,7 @@ export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn
     flushBeforeWork(acknowledgment?: string): void {
       flushUser()
       flushAssistant(false)
+      flushDeferredCommits(true)
       const latest = turns.at(-1)
       const ack = acknowledgment?.trim()
       if (ack && latest?.role !== 'assistant') {
@@ -211,9 +261,12 @@ export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn
     reconnect() {
       flushUser()
       flushAssistant(true)
+      flushDeferredCommits(true)
       return normalizeTurnChunks(turns).slice(-24)
     },
     archive(startedAt: number, final?: readonly VoiceRealtimeTurn[]) {
+      clearDeferredTimer()
+      deferredCommits.clear()
       for (const turn of final ?? []) recordTurn(turn, false)
       flushUser(false)
       flushAssistant(false, undefined, false)
@@ -231,6 +284,10 @@ export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn
           durationMs
         }
       }
+    },
+    dispose() {
+      clearDeferredTimer()
+      deferredCommits.clear()
     }
   }
 }

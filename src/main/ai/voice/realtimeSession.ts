@@ -436,6 +436,7 @@ export function createRealtimeSession(
     async close() {
       if (closed) return
       closed = true
+      transcript.dispose()
       bridge?.close()
       const closing = disconnect()
       emit({ type: 'closed' })
