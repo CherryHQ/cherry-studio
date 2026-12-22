@@ -676,6 +676,101 @@ describe('KnowledgeItemRow', () => {
     })
   })
 
+  it('reveals the Czech ready status from the checkmark across zero-width and fitting labels', async () => {
+    const i18n = createInstance()
+    await i18n.init({ lng: 'cs-CZ', keySeparator: false, resources: { 'cs-CZ': { translation: csCz } } })
+    const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+      'react-i18next'
+    )
+    vi.mocked(useTranslation).mockImplementation(() => useRealTranslation(undefined, { i18n }))
+
+    const status = 'Připraveno'
+    const observers = new Map<Element, () => void>()
+    using observer = vi.spyOn(window, 'ResizeObserver')
+    observer.mockImplementation(
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          observers.set(target, () => this.callback([], this))
+        }
+        unobserve(target: Element) {
+          observers.delete(target)
+        }
+        disconnect() {}
+      }
+    )
+    using client = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+    using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    client.mockReturnValue(0)
+    scroll.mockImplementation(function (this: Element) {
+      return this.textContent === status ? 61 : 0
+    })
+
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    render(
+      <KnowledgeItemRow
+        {...defaultHandlers}
+        item={createUrlItem({ id: 'url', status: 'completed' })}
+        onClick={onClick}
+      />
+    )
+    const cell = screen.getByRole('gridcell', { name: status })
+    const checkmark = () => cell.querySelector('svg')!
+    const resize = (width: number) => {
+      client.mockReturnValue(width)
+      act(() => observers.get(within(cell).getByText(status))?.())
+    }
+
+    await user.hover(checkmark())
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+    resize(8)
+    expect(screen.getByRole('tooltip')).toHaveTextContent(status)
+    await user.click(checkmark())
+    expect(onClick).toHaveBeenCalledTimes(1)
+    await user.unhover(checkmark())
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+    resize(0)
+    await user.hover(checkmark())
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+
+    resize(61)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    expect(checkmark().parentElement).not.toHaveAttribute('tabindex')
+    await user.hover(checkmark())
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    await user.unhover(checkmark())
+
+    resize(0)
+    await user.hover(checkmark())
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(status)
+  })
+
+  it('reveals an icon-only status on Tab without activating the row', async () => {
+    using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    scroll.mockImplementation(function (this: Element) {
+      return this.textContent === '就绪' ? 24 : 0
+    })
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    render(
+      <KnowledgeItemRow
+        {...defaultHandlers}
+        item={createUrlItem({ id: 'url', status: 'completed' })}
+        onClick={onClick}
+      />
+    )
+    const badge = screen.getByText('就绪').parentElement
+    await user.tab()
+    await user.tab()
+    await user.tab()
+    expect(badge).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('就绪')
+    await user.keyboard('{Enter} ')
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
   it('shows the failure reason in the name cell before hover or focus', () => {
     const failureReason = 'Embedding request failed: provider quota exceeded (request kb-22396).'
     const item = { ...createFileItem({ id: 'file-1' }), status: 'failed' as const, error: failureReason }

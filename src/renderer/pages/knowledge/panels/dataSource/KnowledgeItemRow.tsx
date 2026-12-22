@@ -1,6 +1,6 @@
 import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
@@ -70,48 +70,15 @@ const KnowledgeDirectoryCopyStatus = ({ itemId }: { itemId: string }) => {
   return t('knowledge.data_source.status.copying', { percent: progress })
 }
 
-const TruncatedStatusLabel = ({ children }: { children: ReactNode }) => {
-  const [label, setLabel] = useState<HTMLSpanElement | null>(null)
-  const [overflowing, setOverflowing] = useState(false)
+function isStatusLabelOverflowing(label: HTMLElement): boolean {
+  if (label.scrollWidth > label.clientWidth) return true
+  if (typeof document === 'undefined' || typeof document.createRange !== 'function') return false
 
-  const updateOverflow = useCallback(() => {
-    if (!label) return
-    setOverflowing(label.scrollWidth > label.clientWidth)
-  }, [label])
-
-  useLayoutEffect(() => {
-    updateOverflow()
-  }, [updateOverflow, children])
-
-  useLayoutEffect(() => {
-    if (!label) return undefined
-    const cleanups: Array<() => void> = []
-
-    if (typeof ResizeObserver !== 'undefined') {
-      const resizeObserver = new ResizeObserver(updateOverflow)
-      resizeObserver.observe(label)
-      cleanups.push(() => resizeObserver.disconnect())
-    }
-
-    // Progress subscriptions can update the text without rerendering this label.
-    if (typeof MutationObserver !== 'undefined') {
-      const mutationObserver = new MutationObserver(updateOverflow)
-      mutationObserver.observe(label, { childList: true, characterData: true, subtree: true })
-      cleanups.push(() => mutationObserver.disconnect())
-    }
-
-    return () => {
-      for (const cleanup of cleanups) cleanup()
-    }
-  }, [label, updateOverflow])
-
-  return (
-    <Tooltip content={children} placement="top" delay={300} isDisabled={!overflowing} asChild>
-      <span ref={setLabel} className="@max-2xl:truncate">
-        {children}
-      </span>
-    </Tooltip>
-  )
+  // Integer widths can match even when a fraction of the text is clipped.
+  const range = document.createRange()
+  if (typeof range.getBoundingClientRect !== 'function') return false
+  range.selectNodeContents(label)
+  return range.getBoundingClientRect().width > label.getBoundingClientRect().width
 }
 
 const KnowledgeItemStatusBadge = ({
@@ -123,6 +90,28 @@ const KnowledgeItemStatusBadge = ({
   status: DataSourceStatusViewModel
   statusText: ReactNode
 }) => {
+  const [labelElement, setLabelElement] = useState<HTMLSpanElement | null>(null)
+  const [overflowing, setOverflowing] = useState(false)
+
+  useLayoutEffect(() => {
+    if (!labelElement) return undefined
+
+    const update = () => setOverflowing(isStatusLabelOverflowing(labelElement))
+    update()
+
+    const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    resize?.observe(labelElement)
+    if (labelElement.parentElement) resize?.observe(labelElement.parentElement)
+
+    // Progress suffixes subscribe to the cache independently of the badge.
+    const mutation = typeof MutationObserver !== 'undefined' ? new MutationObserver(update) : null
+    mutation?.observe(labelElement, { childList: true, characterData: true, subtree: true })
+    return () => {
+      resize?.disconnect()
+      mutation?.disconnect()
+    }
+  }, [labelElement, statusText])
+
   const icon =
     status.icon === 'loader' ? (
       <LoaderCircle className={cn('size-3 animate-spin', status.textClassName)} />
@@ -139,14 +128,12 @@ const KnowledgeItemStatusBadge = ({
         failureReason && 'cursor-help',
         status.textClassName
       )}
-      tabIndex={failureReason ? 0 : undefined}
+      tabIndex={failureReason || overflowing ? 0 : undefined}
       aria-label={failureReason ?? undefined}>
       {icon}
-      {failureReason ? (
-        <span className="@max-2xl:truncate">{statusText}</span>
-      ) : (
-        <TruncatedStatusLabel>{statusText}</TruncatedStatusLabel>
-      )}
+      <span ref={failureReason ? undefined : setLabelElement} className="@max-2xl:truncate">
+        {statusText}
+      </span>
     </span>
   )
 
@@ -163,7 +150,11 @@ const KnowledgeItemStatusBadge = ({
     )
   }
 
-  return content
+  return (
+    <Tooltip content={statusText} placement="top" delay={300} isDisabled={!overflowing} asChild>
+      {content}
+    </Tooltip>
+  )
 }
 
 const DirectoryStatus = ({
