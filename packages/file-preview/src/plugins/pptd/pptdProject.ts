@@ -5,7 +5,7 @@
  */
 import { parse as parseYaml } from 'yaml'
 
-import type { PreviewDocument } from '../../source'
+import { type PreviewDocument, PreviewError } from '../../source'
 import type { PreviewResources } from '../../types'
 import type { PptdPage, PptdPageElement, PptdPresentation } from './pptdFormat'
 import { pptdElementSchema, pptdPageSchema, pptdPresentationSchema } from './pptdFormat'
@@ -102,7 +102,14 @@ export async function loadPptdProject(
   signal?: AbortSignal
 ): Promise<PptdProject> {
   const manifestBytes = await document.readRange(0, document.size, signal)
-  const presentation = parsePptdPresentation(manifestBytes)
+  let presentation: PptdPresentation
+  try {
+    presentation = parsePptdPresentation(manifestBytes)
+  } catch (error) {
+    // YAML and schema messages quote manifest text; the diagnostic keeps only the error type.
+    const kind = error instanceof Error ? error.name : typeof error
+    throw new PreviewError('load_error', `Invalid PPTD manifest (${kind})`)
+  }
 
   const pages: PptdProjectPage[] = []
   for (const path of presentation.pages) {
