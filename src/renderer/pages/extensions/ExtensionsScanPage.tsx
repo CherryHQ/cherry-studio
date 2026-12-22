@@ -44,7 +44,7 @@ const logger = loggerService.withContext('ExtensionsScanPage')
 
 type ScanCategoryTab = 'skills' | 'mcp' | 'plugins'
 
-const emptyTitleByTab = {
+const EMPTY_TITLE_BY_TAB = {
   plugins: 'settings.plugins.emptyTitle',
   skills: 'library.skill_marketplace.no_results_title',
   mcp: 'settings.mcp.sync.noServersAvailable'
@@ -531,7 +531,7 @@ export function ExtensionsScanPage() {
               </div>
             ) : active.count === 0 ? (
               <EmptyState
-                title={t(allCategoriesEmpty ? 'extensions.scan.empty_title' : emptyTitleByTab[activeTab])}
+                title={t(allCategoriesEmpty ? 'extensions.scan.empty_title' : EMPTY_TITLE_BY_TAB[activeTab])}
                 description={allCategoriesEmpty ? t('extensions.scan.empty_description') : undefined}
                 className="min-h-64"
               />
