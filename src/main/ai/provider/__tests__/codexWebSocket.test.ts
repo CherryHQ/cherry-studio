@@ -23,7 +23,9 @@ vi.mock('@application', async () => (await import('@test-mocks/main/application'
 vi.mock('../codexClientVersion', () => ({ getCodexClientVersion: () => '1.0.0' }))
 vi.mock('@main/services/oauth/runtime/OAuthTokenStore', () => ({
   ProviderAuthConfigOAuthTokenStore: class {
-    async clear() {}
+    async clear() {
+      return true
+    }
   }
 }))
 

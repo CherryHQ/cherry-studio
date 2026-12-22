@@ -2,9 +2,7 @@ import { shell } from 'electron'
 
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
-import { codexWebSocketPool } from '@main/ai/provider/codexWebSocket'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { isCodexProviderId } from '@shared/data/presets/codex'
 import type { WindowId } from '@shared/ipc/types'
 import type { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -73,7 +71,7 @@ function isTerminalRefreshError(error: unknown): boolean {
 export class OAuthRuntimeService extends BaseService {
   private readonly logger = loggerService.withContext('OAuthRuntimeService')
   private readonly tokenStore: OAuthTokenStore = new ProviderAuthConfigOAuthTokenStore()
-  private readonly definitions = oauthProviderDefinitions
+  private readonly definitions: Record<string, OAuthRuntimeProviderDefinition> = oauthProviderDefinitions
   private readonly transports = new Map<string, LoopbackCallbackTransport>()
   private readonly refreshPromises = new Map<string, Promise<RefreshResult>>()
   private readonly activeSignIns = new Map<string, ActiveSignIn>()
@@ -90,7 +88,6 @@ export class OAuthRuntimeService extends BaseService {
   }
 
   protected onDestroy(): Promise<void> {
-    codexWebSocketPool.closeAll()
     return this.teardown()
   }
 
@@ -98,7 +95,7 @@ export class OAuthRuntimeService extends BaseService {
     if (this.teardownPromise) return this.teardownPromise
 
     this.stopping = true
-    codexWebSocketPool.closeAll()
+    for (const definition of Object.values(this.definitions)) definition.disposeSessionResources?.()
     const activePromises = [...this.activeSignIns.values()].map(({ operation, promise }) => {
       if (this.isSignInCancellable(operation.phase)) operation.controller.abort()
       return promise
@@ -120,7 +117,7 @@ export class OAuthRuntimeService extends BaseService {
   }
 
   private getDefinition(providerId: string): OAuthRuntimeProviderDefinition {
-    const definition = this.definitions[providerId as keyof typeof this.definitions]
+    const definition = this.definitions[providerId]
     if (!definition) {
       throw new OAuthServiceError(`No OAuth provider registered for provider: ${providerId}`)
     }
@@ -146,7 +143,6 @@ export class OAuthRuntimeService extends BaseService {
     options?: { expectedRefreshToken?: string }
   ): Promise<void> {
     const current = await this.tokenStore.get(definition.providerId)
-    if (!options?.expectedRefreshToken && isCodexProviderId(definition.providerId)) codexWebSocketPool.closeAll()
     const accountId = definition.extractAccountId?.(tokenData.access_token) ?? current?.accountId
     await this.tokenStore.set(
       definition.providerId,
@@ -193,6 +189,7 @@ export class OAuthRuntimeService extends BaseService {
       // token and force a full re-auth.
       operation.phase = 'persist'
       await this.persistTokens(definition, tokenData)
+      definition.disposeSessionResources?.()
       const result = await definition.afterPersistTokens?.(tokenData, context)
       providerService.update(definition.providerId, { isEnabled: true })
       this.logger.info(`${definition.providerId} sign-in succeeded`)
@@ -459,19 +456,12 @@ export class OAuthRuntimeService extends BaseService {
     return response
   }
 
-  private clearSession(definition: OAuthRuntimeProviderDefinition, expectedRefreshToken?: string): Promise<void> {
-    if (isCodexProviderId(definition.providerId)) {
-      // A stale refresh failure must leave the replacement login's streams alone.
-      if (expectedRefreshToken !== undefined) {
-        const current = providerService.getAuthConfig(definition.providerId)
-        if (current?.type !== 'oauth' || current.refreshToken !== expectedRefreshToken) return Promise.resolve()
-      }
-      codexWebSocketPool.closeAll()
-    }
-    return this.tokenStore.clear(definition.providerId, {
+  private async clearSession(definition: OAuthRuntimeProviderDefinition, expectedRefreshToken?: string): Promise<void> {
+    const cleared = await this.tokenStore.clear(definition.providerId, {
       disableProvider: definition.clearDisablesProvider,
       ...(expectedRefreshToken !== undefined ? { expectedRefreshToken } : {})
     })
+    if (cleared) definition.disposeSessionResources?.()
   }
 
   private refreshAccessToken(
