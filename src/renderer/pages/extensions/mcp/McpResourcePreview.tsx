@@ -1,3 +1,4 @@
+import { Loader } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -18,7 +19,9 @@ export default function McpResourcePreview({ serverId, uri }: PreviewProps) {
 function ResourcePreview({ serverId, uri }: PreviewProps) {
   const { t } = useTranslation()
   const [preview, setPreview] = useState<OutputFor<'mcp.server.read_resource_preview'>>()
-  const [failed, setFailed] = useState(false)
+  const [readFailed, setReadFailed] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const failed = readFailed && (Boolean(preview) || !loading)
   const [revision, setRevision] = useState(0)
   const [subscription, setSubscription] =
     useState<Exclude<EventPayload<'mcp.resource.changed'>['state'], 'updated'>>('reconnecting')
@@ -66,7 +69,7 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
   useEffect(() => {
     const requestId = crypto.randomUUID()
     let active = true
-    setFailed(false)
+    setLoading(true)
     void ipcApi
       .request('mcp.server.read_resource_preview', {
         serverId,
@@ -77,13 +80,16 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
       })
       .then(
         (result) => {
-          if (active) setPreview(result)
+          if (!active) return
+          setPreview(result)
+          setReadFailed(false)
+          setLoading(false)
         },
         (error) => {
-          if (active) {
-            setFailed(true)
-            logger.warn('MCP resource preview failed', { serverId, error })
-          }
+          if (!active) return
+          setReadFailed(true)
+          setLoading(false)
+          logger.warn('MCP resource preview failed', { serverId, error })
         }
       )
     return () => {
@@ -105,7 +111,17 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
             }[subscription]
           }
         </span>
-        <Button size="sm" variant="ghost" onClick={() => setRevision((value) => value + 1)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          className={loading ? 'cursor-progress opacity-40' : undefined}
+          aria-busy={loading || undefined}
+          aria-disabled={loading || undefined}
+          onClick={() => {
+            if (loading) return
+            setRevision((value) => value + 1)
+          }}>
+          {loading ? <Loader className="animate-spin" size={14} aria-hidden="true" /> : null}
           {t('common.refresh')}
         </Button>
       </div>

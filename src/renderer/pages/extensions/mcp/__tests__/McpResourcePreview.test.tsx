@@ -70,6 +70,108 @@ beforeEach(async () => {
   })
 })
 
+describe('McpResourcePreview retries', () => {
+  const refresh = () => screen.getByRole('button', { name: 'Refresh' })
+
+  async function startRetry(user: ReturnType<typeof userEvent.setup>) {
+    const read = Promise.withResolvers<ReturnType<typeof preview>>()
+    rateLimited = false
+    pendingStarted = false
+    pendingRead = read.promise
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(pendingStarted).toBe(true))
+    return read
+  }
+
+  function expectRefreshing() {
+    expect(refresh()).toHaveFocus()
+    expect(refresh()).toBeEnabled()
+    expect(refresh()).toHaveAttribute('aria-disabled', 'true')
+    expect(refresh()).toHaveAttribute('aria-busy', 'true')
+  }
+
+  function expectReady() {
+    expect(refresh()).toBeEnabled()
+    expect(refresh()).not.toHaveAttribute('aria-busy')
+    expect(refresh()).not.toHaveAttribute('aria-disabled')
+  }
+
+  it('keeps the stale body and warning during retries until a fresh read succeeds', async () => {
+    const user = userEvent.setup()
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+
+    const warning = i18n.t('settings.mcp.resources.refreshFailed')
+    const region = screen.getByRole('status')
+    expect(region).toBeEmptyDOMElement()
+
+    function expectStalePreview() {
+      expect(screen.getByText(body)).toBeVisible()
+      expect(screen.getByRole('status')).toBe(region)
+      expect(region).toHaveTextContent(warning)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    }
+
+    rateLimited = true
+    await user.click(refresh())
+    await screen.findByText(warning)
+    expectStalePreview()
+    expectReady()
+
+    refresh().focus()
+    const retry = await startRetry(user)
+    expectStalePreview()
+    expectRefreshing()
+    const readCount = () =>
+      ipc.request.mock.calls.filter(([channel]) => channel === 'mcp.server.read_resource_preview').length
+    const pendingCount = readCount()
+    await user.keyboard('{Enter}')
+    expect(readCount()).toBe(pendingCount)
+
+    await act(async () => retry.reject(new Error('Rate limited')))
+    expectStalePreview()
+    expectReady()
+    expect(refresh()).toHaveFocus()
+
+    const recovery = await startRetry(user)
+    expectStalePreview()
+    expectRefreshing()
+    await act(async () => recovery.resolve(preview('Resource body v8.1.0')))
+    expect(screen.getByText('Resource body v8.1.0')).toBeVisible()
+    expect(screen.queryByText(body)).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region).toBeEmptyDOMElement()
+    expect(screen.queryByText(warning)).not.toBeInTheDocument()
+    expectReady()
+    expect(refresh()).toHaveFocus()
+  })
+
+  it('replaces the initial error with a loading indicator while retrying without a preview', async () => {
+    const user = userEvent.setup()
+    rateLimited = true
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+    expectReady()
+
+    refresh().focus()
+    const retry = await startRetry(user)
+    expect(screen.getByText(i18n.t('common.loading'))).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expectRefreshing()
+    await act(async () => retry.reject(new Error('Rate limited')))
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+    expectReady()
+    expect(refresh()).toHaveFocus()
+
+    const recovery = await startRetry(user)
+    await act(async () => recovery.resolve(preview(body)))
+    expect(screen.getByText(body)).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expectReady()
+    expect(refresh()).toHaveFocus()
+  })
+})
+
 describe('McpResourcePreview restart recovery', () => {
   it('refreshes the same URI after restart, restores updates, and releases observers on close', async () => {
     const view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
