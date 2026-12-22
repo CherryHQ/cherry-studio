@@ -6,6 +6,8 @@ import * as z from 'zod'
 
 import type { TerminalCleanup, TerminalLaunch, TerminalResourceId } from '../contracts'
 
+// terminalScopeWindows.c reserves this helper status for failures before any child can exist.
+const exitBeforeConnect = 72
 const nativeEvent = z.object({
   event: z.enum(['ready', 'running', 'exit', 'empty', 'no_child', 'error']),
   scopeId: z.uuid(),
@@ -31,6 +33,7 @@ export class ManagedProcess {
   private pty?: IPty
   private stopRequested = false
   private forceRequested = false
+  private forceCommand: 'K' | 'F' = 'K'
   private helperExited = false
   private drainTimer?: NodeJS.Timeout
   private empty = false
@@ -92,7 +95,7 @@ export class ManagedProcess {
           this.fail(error)
           if (!this.launched) this.finish('confirmed')
         })
-        child.once('close', () => this.helperExit())
+        child.once('close', (code) => this.helperExit(code))
       } else {
         this.launched = true
         this.pty = spawnPty(helperFile, args, {
@@ -106,7 +109,7 @@ export class ManagedProcess {
         })
         this.launched = true
         this.pty.onData((data) => this.options.onOutput(Buffer.from(data, 'utf8'), 'terminal'))
-        this.pty.onExit(() => this.helperExit())
+        this.pty.onExit(({ exitCode }) => this.helperExit(exitCode))
       }
       await this.started.promise
       if (launch.kind === 'pipe') this.pipe?.stdin.end(launch.stdin)
@@ -123,8 +126,13 @@ export class ManagedProcess {
     }
   }
 
-  private helperExit(): void {
+  private helperExit(code: number | null): void {
     this.helperExited = true
+    if (process.platform === 'win32' && code === exitBeforeConnect && !this.socket) {
+      this.started.reject(new Error('Terminal scope failed before connecting'))
+      this.finish('confirmed')
+      return
+    }
     if (this.finished || this.empty || this.socket?.closed) {
       this.finish(this.empty ? 'confirmed' : 'unconfirmed')
       return
@@ -226,19 +234,24 @@ export class ManagedProcess {
     this.options.onClosed(cleanup)
   }
 
-  close(): Promise<TerminalCleanup> {
+  close(stopJobs = false): Promise<TerminalCleanup> {
     if (this.finished) return this.ended.promise
+    // Explicit close may join a root-exit cleanup after its force timer already fired.
+    if (process.platform === 'darwin' && stopJobs && this.forceCommand !== 'F') {
+      this.forceCommand = 'F'
+      if (this.closing && this.forceRequested) this.socket?.write(this.forceCommand)
+    }
     if (this.closing) return this.closing
     this.stopRequested = true
     if (!this.startPromise) {
       this.finish('confirmed')
       return this.ended.promise
     }
-    this.socket?.write(this.forceRequested ? 'K' : 'T')
+    this.socket?.write(this.forceRequested ? this.forceCommand : 'T')
     this.closing = new Promise<TerminalCleanup>((resolve) => {
       const force = setTimeout(() => {
         this.forceRequested = true
-        this.socket?.write('K')
+        this.socket?.write(this.forceCommand)
       }, 3000)
       const deadline = setTimeout(() => resolve('unconfirmed'), 5000)
       force.unref()

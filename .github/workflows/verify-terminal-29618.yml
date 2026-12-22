@@ -1,0 +1,37 @@
+name: Verify terminal cleanup 29618
+on:
+  push:
+    branches: [t3/verify-29618-2PZ57G]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup-validation
+      - name: Compile and run real Windows scopes
+        shell: pwsh
+        run: |
+          $test = 'src/main/services/terminal/utilityEntries/__tests__/ManagedProcess.native.test.ts'
+          node native/terminal-scope/build.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm exec vitest run --project main $test --tags-filter=native/windows --reporter=verbose
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Run original helper and host as a negative control
+        shell: pwsh
+        run: |
+          $test = 'src/main/services/terminal/utilityEntries/__tests__/ManagedProcess.native.test.ts'
+          git restore --source=48074d0fcb8 -- native/terminal-scope/terminalScopeWindows.c src/main/services/terminal/utilityEntries/ManagedProcess.ts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item resources/binaries/win32-x64/terminal-scope.exe
+          pnpm exec vitest run --project main $test --tags-filter=native/windows -t 'releases the scope' --reporter=json --outputFile=negative.json
+          $result = Get-Content -Raw negative.json | ConvertFrom-Json
+          $failed = @($result.testResults.assertionResults | Where-Object { $_.status -eq 'failed' -and $_.failureMessages -match 'unconfirmed' })
+          $failed | ForEach-Object { Write-Host $_.fullName $_.failureMessages }
+          if ($failed.Count -ne 2) { throw 'Expected both original startup paths to leak cleanup' }
+          exit 0

@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -24,17 +26,21 @@ const launch = (script: string): Extract<TerminalLaunch, { kind: 'pipe' }> => ({
   stdin: ''
 })
 
-function resource(spec: TerminalLaunch) {
+function resource(spec: TerminalLaunch, helper = helperFile, stopOnExit = false) {
   const output: Buffer[] = []
   const exited = Promise.withResolvers<{ exitCode: number | null; signal: number | null }>()
   const closed = Promise.withResolvers<TerminalCleanup>()
   const faults: Error[] = []
   const process = new ManagedProcess({
     id: terminalResourceId.parse(randomUUID()),
-    helperFile,
+    helperFile: helper,
     launch: spec,
     onOutput: (data) => output.push(Buffer.from(data)),
-    onExit: (exitCode, signal) => exited.resolve({ exitCode, signal }),
+    onExit: (exitCode, signal) => {
+      exited.resolve({ exitCode, signal })
+      // TerminalHost requests stop as soon as it observes the root exit.
+      if (stopOnExit) void process.close()
+    },
     onClosed: closed.resolve,
     onFault: (error) => faults.push(error)
   })
@@ -144,4 +150,64 @@ else:
     expect(await closing).toBe('confirmed')
     expect(item.output()).toBe('')
   })
+})
+
+describe.runIf(process.platform === 'win32')('ManagedProcess Windows scopes', { tags: ['native/windows'] }, () => {
+  beforeAll(() => execFileSync('node', ['native/terminal-scope/build.cjs'], { cwd: root }), 60000)
+  const env = Object.fromEntries(Object.entries(process.env).filter((p): p is [string, string] => p[1] !== undefined))
+  const command = { file: process.execPath, args: ['-e', 'process.exit(31)'], cwd: root, env, shell: 'other' as const }
+  const pipe = { ...command, kind: 'pipe' as const, stdin: '' }
+
+  it.each(['pipe', 'pty'] as const)(
+    'keeps exit and empty when stop races a short %s',
+    async (kind) => {
+      const spec: TerminalLaunch = kind === 'pipe' ? pipe : { ...command, kind: 'pty', cols: 80, rows: 24 }
+      for (let n = 0; n < (kind === 'pipe' ? 32 : 4); n++) {
+        const item = resource(spec, helperFile, true)
+        try {
+          await item.process.start()
+          expect(await item.exited).toEqual({ exitCode: 31, signal: null })
+          expect(await item.closed).toBe('confirmed')
+          expect(item.faults).toEqual([])
+        } finally {
+          await item.process.close()
+        }
+      }
+    },
+    90000
+  )
+
+  it('keeps a failed launch distinct from a running command', async () => {
+    const item = resource({ ...pipe, file: path.join(root, randomUUID()) })
+    await expect(item.process.start()).rejects.toThrow('Terminal scope launch failed')
+    expect(await item.closed).toBe('confirmed')
+  })
+
+  it.each([
+    ['connect', 'connect(control,', 'connect(INVALID_SOCKET,'],
+    ['assignment', 'AssignProcessToJobObject(job,', 'AssignProcessToJobObject(NULL,']
+  ])(
+    'releases the scope after a verified %s failure',
+    async (_, from, to) => {
+      const dir = await mkdtemp(path.join(tmpdir(), 'terminal-failure-'))
+      try {
+        const native = path.join(root, 'native/terminal-scope')
+        const source = await readFile(path.join(native, 'terminalScopeWindows.c'), 'utf8')
+        expect(source.split(from)).toHaveLength(2)
+        await writeFile(path.join(dir, 'terminalScopeWindows.c'), source.replace(from, to))
+        const build = path.join(dir, 'build.cmd')
+        await copyFile(path.join(native, 'build.cmd'), build)
+        execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `""${build}" "${process.arch}" "${dir}""`], {
+          windowsVerbatimArguments: true
+        })
+        const item = resource(pipe, path.join(dir, 'terminal-scope.exe'))
+        await expect(item.process.start()).rejects.toThrow('Terminal scope')
+        expect(await item.closed).toBe('confirmed')
+        expect(await item.process.close()).toBe('confirmed')
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    60000
+  )
 })
