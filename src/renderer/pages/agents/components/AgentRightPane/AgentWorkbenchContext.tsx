@@ -275,6 +275,7 @@ export interface AgentWorkbenchContextValue {
   readonly reorderGroupTabs: (group: WorkbenchDockGroup, nextKeys: readonly string[]) => void
   readonly closeTabKey: (tabKey: string, options?: { skipPrompt?: boolean }) => Promise<boolean>
   readonly openNewTab: (group?: WorkbenchDockGroup) => void
+  readonly selectConversation: () => void
   readonly focusGroup: (group: WorkbenchDockGroup) => void
   readonly closeGroup: (group: WorkbenchDockGroup) => void
   readonly closeGroupAndRestoreFocus: (group: WorkbenchDockGroup) => void
@@ -1713,6 +1714,14 @@ export function AgentWorkbenchProvider({
     [onActivateFileSelection, persistDockState, requestLauncherFocus, sessionId, tabMap, terminal]
   )
 
+  const selectConversation = useCallback(() => {
+    const current = dockStateRef.current
+    if (!current.maximizedGroup || current.conversationSelected) return
+    const next = { ...current, conversationSelected: true }
+    dockStateRef.current = next
+    setDockState(next)
+  }, [])
+
   const focusGroup = useCallback((group: WorkbenchDockGroup) => {
     const current = dockStateRef.current
     if (current.lastFocusedGroup === group) return
@@ -2445,6 +2454,7 @@ export function AgentWorkbenchProvider({
       reorderGroupTabs,
       closeTabKey,
       openNewTab,
+      selectConversation,
       focusGroup,
       closeGroup,
       closeGroupAndRestoreFocus,
@@ -2494,6 +2504,7 @@ export function AgentWorkbenchProvider({
       moveTabToGroup,
       moveTool,
       notifyToolActivated,
+      selectConversation,
       focusGroup,
       openNewTab,
       openNewTerminalInGroup,
