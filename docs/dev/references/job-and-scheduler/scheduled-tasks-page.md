@@ -16,7 +16,6 @@ sources:
   - src/main/data/services/AgentTaskService.ts
   - src/main/data/services/AgentTaskRunService.ts
   - src/main/data/services/NotificationRecordService.ts
-  - src/main/data/db/seeding/seeders/scheduledTasksShortcutSeeder.ts
 ---
 
 # Scheduled tasks page
@@ -25,7 +24,7 @@ English | [中文](scheduled-tasks-page.zh.md)
 
 ## Use the page
 
-Open Scheduled tasks from the global sidebar. The pane lists Add scheduled task, Recent runs, and the Active, Paused, and Completed groups. Recent runs is the default view; its entry counts unread reports. Selecting a task shows its detail. Reports and task conversations open within Scheduled tasks. Back returns to the previous list with its filter and scroll position intact. Paused includes missed tasks, identified by “Missed scheduled time” on the row. Each group has its own pagination, total, loading state, and retry action. Settings no longer has a Scheduled tasks entry. Old settings links redirect here and preserve the selected task and run. A run notification opens the run's task and highlights that run.
+Open Scheduled tasks from the Launchpad, or from its global sidebar shortcut when pinned. The pane lists Add scheduled task, Recent runs, and the Active, Paused, and Completed groups. Recent runs is the default view; its entry counts unread reports. Selecting a task shows its detail. Reports and task conversations open within Scheduled tasks. Back returns to the previous list with its filter and scroll position intact. Paused includes missed tasks, identified by “Missed scheduled time” on the row. Each group has its own pagination, total, loading state, and retry action. Settings no longer has a Scheduled tasks entry. Old settings links redirect here and preserve the selected task and run. A run notification opens the run's task and highlights that run.
 
 Add scheduled task opens the shared creation form in the current window. Successful creation selects the returned task without an extra run command. Pausing affects future scheduling; it does not cancel an execution already in progress.
 
@@ -76,8 +75,8 @@ Creation, pause, resume, explicit execution, editing, and deletion use the exist
 
 The [remote Task API](../../../../packages/remote-protocol/README.md#task-queries) reads these same business owners through an independent public schema. Its run status preserves queued work and pending cancellation, while desktop logs retain their existing presentation. No second task store is maintained.
 
-## Shortcut upgrades
+## Sidebar shortcut
 
-New installations receive the default `core.app` shortcut. A versioned seeder inserts it once into existing `ui.sidebar_shortcut` lists, after Chat and Agents when present, without reordering existing items. An existing task shortcut stays in place. Removing the shortcut after this upgrade is respected on restart.
+New installations do not pin the `core.app` shortcut. Pinning it from the Launchpad inserts it after Chat when present. Upgrades leave existing `ui.sidebar_shortcut` lists unchanged, including a task shortcut added by an earlier version. [Sidebar default core entries](../../../../.agents/notes/implemented/feature/2026-12-22-sidebar-default-core-entries.md) owns this default.
 
 The [Spec](../../../../.agents/notes/proposed/feature/2026-10-31-scheduled-tasks-page.md) owns the rationale and acceptance criteria.

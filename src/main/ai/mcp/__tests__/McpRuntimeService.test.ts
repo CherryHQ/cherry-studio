@@ -17,9 +17,10 @@ import {
 } from '@modelcontextprotocol/client'
 import { createMcpHandler, Server } from '@modelcontextprotocol/server'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { net } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import type { McpServerChange } from '@data/services/McpServerService'
@@ -2387,55 +2388,64 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     expect((await service.getServerLogs('server-1')).some((entry) => entry.level === 'error')).toBe(false)
   })
 
-  it('clears authorizing state and settles active server status when onChanged cancels a pending interactive connection without restart', async () => {
-    const service = new McpRuntimeService()
-    await (service as any).onInit()
-    const initialServer = {
-      id: 'server-1',
-      name: 'docs',
-      type: 'streamableHttp',
-      baseUrl: 'https://old.example/mcp',
-      isActive: true
-    } as McpServer
-    const updatedServer = {
-      ...initialServer,
-      baseUrl: 'https://new.example/mcp'
-    } as McpServer
-    getByIdMock.mockReturnValue(initialServer)
+  it.each([
+    { language: 'en-US', lastError: 'MCP server configuration changed. The previous connection was invalidated.' },
+    { language: 'zh-CN', lastError: 'MCP 服务器配置已更改，原连接已失效。' }
+  ] as const)(
+    'publishes the $language error and clears authorization when a config change cancels initialization',
+    async ({ language, lastError }) => {
+      const previousLanguage = MockMainPreferenceServiceUtils.getPreferenceValue('app.language')
+      onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue('app.language', previousLanguage))
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+      const service = new McpRuntimeService()
+      await (service as any).onInit()
+      const initialServer = {
+        id: 'server-1',
+        name: 'docs',
+        type: 'streamableHttp',
+        baseUrl: 'https://old.example/mcp',
+        isActive: true
+      } as McpServer
+      const updatedServer = {
+        ...initialServer,
+        baseUrl: 'https://new.example/mcp'
+      } as McpServer
+      getByIdMock.mockReturnValue(initialServer)
 
-    const authorizingStarted = createDeferred<void>()
-    connectionFactoryMocks.createExternal.mockReset().mockImplementation(({ onAuthorizationStarted, signal }) => {
-      onAuthorizationStarted?.()
-      authorizingStarted.resolve()
-      return new Promise((_resolve, reject) => {
-        const abortSignal = signal as AbortSignal
-        abortSignal.addEventListener('abort', () => reject(abortSignal.reason), { once: true })
+      const authorizingStarted = createDeferred<void>()
+      connectionFactoryMocks.createExternal.mockReset().mockImplementation(({ onAuthorizationStarted, signal }) => {
+        onAuthorizationStarted?.()
+        authorizingStarted.resolve()
+        return new Promise((_resolve, reject) => {
+          const abortSignal = signal as AbortSignal
+          abortSignal.addEventListener('abort', () => reject(abortSignal.reason), { once: true })
+        })
       })
-    })
 
-    const pendingAuth = service.authorizeServer('server-1')
-    await authorizingStarted.promise
-    expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({
-      state: 'connecting',
-      authorizing: true
-    })
+      const pendingAuth = service.authorizeServer('server-1')
+      await authorizingStarted.promise
+      expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({
+        state: 'connecting',
+        authorizing: true
+      })
 
-    // Simulate a Doctor DataApi patch updating baseUrl while active without scheduling a restart.
-    getByIdMock.mockReturnValue(updatedServer)
-    onServerChangedMock.mock.calls.at(-1)![0]({ serverId: 'server-1', kind: 'updated' })
+      // Simulate a Doctor DataApi patch updating baseUrl while active without scheduling a restart.
+      getByIdMock.mockReturnValue(updatedServer)
+      onServerChangedMock.mock.calls.at(-1)![0]({ serverId: 'server-1', kind: 'updated' })
 
-    await expect(pendingAuth).rejects.toMatchObject({ name: 'AbortError' })
-    await vi.waitFor(() => {
-      const status = MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1') as
-        | { state: string; authorizing?: boolean; authRequired?: boolean }
-        | undefined
-      expect(status).toMatchObject({ state: 'error' })
-      expect(status).not.toHaveProperty('authorizing')
-      expect(status).not.toHaveProperty('authRequired')
-    })
-    expect((service as any).pendingConnections.size).toBe(0)
-    expect((await service.getServerLogs('server-1')).some((entry) => entry.level === 'error')).toBe(false)
-  })
+      await expect(pendingAuth).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.waitFor(() => {
+        const status = MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1') as
+          | { state: string; authorizing?: boolean; authRequired?: boolean }
+          | undefined
+        expect(status).toMatchObject({ state: 'error', lastError })
+        expect(status).not.toHaveProperty('authorizing')
+        expect(status).not.toHaveProperty('authRequired')
+      })
+      expect((service as any).pendingConnections.size).toBe(0)
+      expect((await service.getServerLogs('server-1')).some((entry) => entry.level === 'error')).toBe(false)
+    }
+  )
 
   it('preserves newer restart status when an earlier onChanged close finishes after restartServer supersedes it', async () => {
     const service = new McpRuntimeService()

@@ -79,17 +79,19 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     context.category && context.category !== classification.category
       ? `error.diagnosis.${context.category}`
       : classification.i18nKey
+  const title = outputLimit
+    ? i18n.t('error.output_token_limit_reached')
+    : planQuota
+      ? i18n.t('models.detail.quota_insufficient_for_request')
+      : category === 'unknown'
+        ? details || i18n.t('error.unknown')
+        : i18n.t(diagnosisKey)
+  const repeatsSignInTitle = diagnosisKey === 'chat.input.quota_notice.sign_in_required' && details === title
   const run = actionKind ? actions[actionKind] : undefined
   let running = false
   const key = notifications[presentation.type]({
     key: context.key,
-    title: outputLimit
-      ? i18n.t('error.output_token_limit_reached')
-      : planQuota
-        ? i18n.t('models.detail.quota_insufficient_for_request')
-        : category === 'unknown'
-          ? details || i18n.t('error.unknown')
-          : i18n.t(diagnosisKey),
+    title,
     description:
       [
         context.mcpServer?.name ?? provider?.name,
@@ -100,7 +102,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       ]
         .filter(Boolean)
         .join(' · ') || undefined,
-    details: category === 'unknown' && !outputLimit ? undefined : details,
+    details: repeatsSignInTitle || (category === 'unknown' && !outputLimit) ? undefined : details,
     action:
       run && actionKind
         ? {
