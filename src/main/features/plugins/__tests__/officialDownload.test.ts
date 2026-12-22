@@ -42,6 +42,7 @@ it('rejects redirects, oversized responses and altered registry bytes before unp
   const [release] = releases
   fetch.mockResolvedValueOnce(Response.redirect('https://example.org/asset'))
   await expect(c.download(id, '1.0.0')).rejects.toThrow('HTTP 302')
+  expect(fetch).toHaveBeenCalledWith(release.assetUrl, expect.objectContaining({ redirect: 'manual' }))
   fetch.mockResolvedValueOnce(new Response(new Uint8Array(release.tarballLength + 1)))
   await expect(c.download(id, '1.0.0')).rejects.toThrow('limit')
   const changed = new Uint8Array(assets.get(release.assetUrl)!)
