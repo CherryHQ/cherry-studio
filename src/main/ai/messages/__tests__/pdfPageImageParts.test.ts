@@ -53,25 +53,22 @@ vi.mock('@application', async () => {
 
 const VISION: NativeFileSupport = { image: true, pdf: false, audio: false, video: false }
 const VISION_CAPS = { image: true, audio: false, video: false }
-const messages: UIMessage[] = [
-  {
-    id: 'message',
-    role: 'user',
-    parts: [
-      {
-        type: 'file',
-        filename: 'bid.pdf',
-        mediaType: 'application/pdf',
-        url: 'data:application/pdf;base64,JVBERg==',
-        providerMetadata: { cherry: { fileEntryId: 'bid' } }
-      }
-    ]
-  }
-]
+const messageWith = (...names: string[]): UIMessage => ({
+  id: 'message',
+  role: 'user',
+  parts: names.map((name) => ({
+    type: 'file',
+    filename: `${name}.pdf`,
+    mediaType: 'application/pdf',
+    url: 'data:application/pdf;base64,JVBERg==',
+    providerMetadata: { cherry: { fileEntryId: name } }
+  }))
+})
+const messages = [messageWith('bid')]
 
-async function prepare(nativeSupport = VISION, budget?: AttachmentBudget) {
-  const [message] = await prepareChatMessages(messages, {
-    attachments: collectFileAttachments(messages),
+async function prepare(nativeSupport = VISION, budget?: AttachmentBudget, input = messages) {
+  const [message] = await prepareChatMessages(input, {
+    attachments: collectFileAttachments(input),
     nativeSupport,
     isToolCapable: false,
     budget
@@ -126,11 +123,56 @@ async function uploadPdf(pages: string[], { scanData }: { scanData?: Uint8Array 
     } else if (content === 'scan') page.drawImage(scan, { x: 0, y: 0, width: 150, height: 300 })
     else page.drawText(content, { x: 5, y: 100, size: 8, font })
   }
+  await servePdf(pdf)
+}
+
+async function servePdf(pdf: PDFDocument) {
   const bytes = await pdf.save()
   read.mockImplementation(async (_entryId, { encoding }) => ({
     content: encoding === 'base64' ? Buffer.from(bytes).toString('base64') : bytes,
     mime: 'application/pdf'
   }))
+}
+
+/** One page per entry, each filled by a 50x100 image that is drawn as `kind` says. */
+async function uploadPainted(pages: { kind: 'inline' | 'inline mask' | 'mask'; data: Uint8Array }[]) {
+  const pdf = await PDFDocument.create()
+  for (const { kind, data } of pages) {
+    const page = pdf.addPage([150, 300])
+    let paint: Uint8Array = Buffer.from('/Scan Do')
+    if (kind === 'mask') {
+      const mask = { Type: 'XObject', Subtype: 'Image', Width: 50, Height: 100, ImageMask: true, Filter: 'JBIG2Decode' }
+      page.node.setXObject(PDFName.of('Scan'), pdf.context.register(pdf.context.stream(data, mask)))
+    } else {
+      const format = kind === 'inline' ? '/CS /RGB /BPC 8 /F /JPXDecode' : '/IM true /BPC 1 /F /JBIG2Decode'
+      paint = Buffer.concat([Buffer.from(`BI /W 50 /H 100 ${format} ID `), data, Buffer.from('\nEI')])
+    }
+    const content = Buffer.concat([Buffer.from('q 150 0 0 300 0 0 cm '), paint, Buffer.from(' Q')])
+    page.node.addContentStream(pdf.context.register(pdf.context.stream(content)))
+  }
+  await servePdf(pdf)
+}
+
+async function openAiVision(contextWindow: number) {
+  const provider = makeProvider({ id: 'openai' })
+  const model = makeModel({ id: 'openai::vision', providerId: 'openai', contextWindow })
+  const budget = await resolveAttachmentBudget({
+    provider,
+    model,
+    system: undefined,
+    tools: undefined,
+    maxOutputTokens: undefined,
+    messages: [],
+    mediaCapabilities: VISION_CAPS
+  })
+  const dialect = resolveModelTokenDialect(provider, model)
+  const tokenizer = await getTextTokenizer(dialect)
+  const footprint = async (parts: UIMessage['parts']) =>
+    estimateModelMessagesFootprint(await toModelMessages([{ ...messages[0], parts }], VISION_CAPS), {
+      dialect,
+      tokenizer
+    })
+  return { budget: budget!, footprint }
 }
 
 beforeEach(() => {
@@ -228,6 +270,25 @@ describe('scanned PDF attachments', () => {
     }
   })
 
+  it('reports a damaged inline image or image mask, which pdf.js drops without a trace', async () => {
+    // A JBIG2 segment of a type that does not exist.
+    const damagedMask = Uint8Array.from([0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0])
+    await uploadPainted([
+      { kind: 'inline', data: JPEG2000 },
+      { kind: 'inline', data: JPEG2000.subarray(0, 100) },
+      { kind: 'inline mask', data: damagedMask },
+      { kind: 'mask', data: damagedMask }
+    ])
+
+    const parts = await prepare()
+
+    expect(parts.slice(1).map((part) => (part.type === 'text' ? part.text : part.type))).toEqual([
+      '[PDF "bid.pdf" page 1]',
+      'file',
+      ...[2, 3, 4].map((page) => `Page ${page} of PDF "bid.pdf" could not be sent as an image.`)
+    ])
+  })
+
   it('renders a PDF with an oversized page once per file version', async () => {
     await uploadPdf(['scan', 'noise'])
 
@@ -244,30 +305,33 @@ describe('scanned PDF attachments', () => {
   it('keeps page images and text inside a known context window', async () => {
     await uploadPdf(['Bid terms', ...Array.from({ length: 10 }, () => 'scan')])
     const contextWindow = 8_000
-    const provider = makeProvider({ id: 'openai' })
-    const model = makeModel({ id: 'openai::vision', providerId: 'openai', contextWindow })
-    const budget = await resolveAttachmentBudget({
-      provider,
-      model,
-      system: undefined,
-      tools: undefined,
-      maxOutputTokens: undefined,
-      messages: [],
-      mediaCapabilities: VISION_CAPS
-    })
+    const { budget, footprint } = await openAiVision(contextWindow)
 
-    const parts = await prepare(VISION, budget!)
+    const parts = await prepare(VISION, budget)
 
     const sent = parts.filter((part) => part.type === 'file').length
     expect(sent).toBeGreaterThan(0)
     expect(sent).toBeLessThan(10)
-    const notes = parts.filter((part) => part.type === 'text' && part.text.includes('the request has no room for it'))
-    expect(notes).toHaveLength(10 - sent)
+    const notes = parts.filter((part) => part.type === 'text' && part.text.includes('the request has no room'))
+    const unsent = Array.from({ length: 10 - sent }, (_, i) => sent + 2 + i).join(', ')
+    expect(notes).toEqual([{ type: 'text', text: expect.stringMatching(new RegExp(`: ${unsent}\\.$`)) }])
     expect(parts[0]).toMatchObject({ type: 'text', text: expect.stringContaining('Bid terms') })
-    const modelMessages = await toModelMessages([{ ...messages[0], parts }], VISION_CAPS)
-    const dialect = resolveModelTokenDialect(provider, model)
-    const tokenizer = await getTextTokenizer(dialect)
-    expect(await estimateModelMessagesFootprint(modelMessages, { dialect, tokenizer })).toBeLessThan(contextWindow)
+    expect(await footprint(parts)).toBeLessThan(contextWindow)
+  })
+
+  it('keeps the notes for omitted pages of several PDFs inside a small context window', async () => {
+    await uploadPdf(Array.from({ length: 10 }, () => 'scan'))
+    const contextWindow = 4_096
+    const { budget, footprint } = await openAiVision(contextWindow)
+
+    const parts = await prepare(VISION, budget, [messageWith('bid', 'invoice', 'contract', 'plan')])
+
+    expect(parts.some((part) => part.type === 'file')).toBe(true)
+    for (const name of ['bid', 'invoice', 'contract', 'plan']) {
+      const notes = parts.filter((part) => part.type === 'text' && part.text.startsWith(`Pages of PDF "${name}.pdf"`))
+      expect(notes).toHaveLength(1)
+    }
+    expect(await footprint(parts)).toBeLessThan(contextWindow)
   })
 
   it('tells the model when an unreadable PDF cannot be sent as page images', async () => {

@@ -3243,7 +3243,8 @@ describe('AiService tool approval', () => {
     mockPreparePdfPageImageParts.mockResolvedValue({
       text: 'Bid terms',
       parts: scanned ? [{ type: 'file', mediaType: 'image/jpeg', url: 'data:image/jpeg;base64,AA==' }] : [],
-      pageImages: []
+      pageImages: [],
+      notes: []
     })
     vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
       sdkConfig: { providerId: 'test-provider', providerSettings: {}, modelId: 'test-model' },

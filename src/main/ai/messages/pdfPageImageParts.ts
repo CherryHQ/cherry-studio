@@ -34,7 +34,6 @@ async function loadPdfPageImages(entryId: FileEntryId, signal?: AbortSignal): Pr
 /** A page image in `parts`: its label is at `index` and its file part follows. */
 export interface PdfPageImagePart {
   index: number
-  handle: string
   pageNumber: number
   label: string
   width: number
@@ -46,7 +45,7 @@ export async function preparePdfPageImageParts(
   entryId: FileEntryId,
   handle: string,
   signal?: AbortSignal
-): Promise<{ text: string; parts: UIMessage['parts']; pageImages: PdfPageImagePart[] }> {
+): Promise<{ text: string; parts: UIMessage['parts']; pageImages: PdfPageImagePart[]; notes: string[] }> {
   let result: PdfPageImages
   try {
     result = await loadPdfPageImages(entryId, signal)
@@ -61,33 +60,34 @@ export async function preparePdfPageImageParts(
       if (signal?.aborted || isAbortError(textError)) throw textError
       logger.warn('Could not extract PDF text', { entryId, error: textError })
     }
-    return {
-      text,
-      parts: [{ type: 'text', text: `Page images from PDF "${handle}" could not be read.` }],
-      pageImages: []
-    }
+    const note = `Page images from PDF "${handle}" could not be read.`
+    return { text, parts: [{ type: 'text', text: note }], pageImages: [], notes: [note] }
   }
 
   const parts: UIMessage['parts'] = []
   const pageImages: PdfPageImagePart[] = []
+  const notes: string[] = []
+  const addNote = (text: string) => {
+    notes.push(text)
+    parts.push({ type: 'text', text })
+  }
   for (const { pageNumber, image } of result.pages) {
     if (image) {
       const { data, width, height } = image
       const label = `[PDF "${handle}" page ${pageNumber}]`
-      pageImages.push({ index: parts.length, handle, pageNumber, label, width, height })
+      pageImages.push({ index: parts.length, pageNumber, label, width, height })
       parts.push(
         { type: 'text', text: label },
         { type: 'file', mediaType: 'image/jpeg', url: `data:image/jpeg;base64,${Buffer.from(data).toString('base64')}` }
       )
     } else {
-      parts.push({ type: 'text', text: `Page ${pageNumber} of PDF "${handle}" could not be sent as an image.` })
+      addNote(`Page ${pageNumber} of PDF "${handle}" could not be sent as an image.`)
     }
   }
   if (result.omittedPageCount) {
-    parts.push({
-      type: 'text',
-      text: `PDF "${handle}" reached the page image limit. Remaining pages without extractable text: ${result.omittedPageCount}.`
-    })
+    addNote(
+      `PDF "${handle}" reached the page image limit. Remaining pages without extractable text: ${result.omittedPageCount}.`
+    )
   }
-  return { text: result.text, parts, pageImages }
+  return { text: result.text, parts, pageImages, notes }
 }

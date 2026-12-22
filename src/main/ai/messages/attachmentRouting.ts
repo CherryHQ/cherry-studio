@@ -225,7 +225,7 @@ async function prepareChatMessage<T extends UIMessage>(
   message: T,
   ctx: PrepareChatContext,
   pending: PendingInline[],
-  pageImages: PendingPageImage[]
+  pdfs: PendingPdf[]
 ): Promise<T> {
   if (!message.parts?.length) return message
 
@@ -337,10 +337,11 @@ async function prepareChatMessage<T extends UIMessage>(
       }
 
       if (bareExt === 'pdf' && ctx.nativeSupport.image) {
-        const { text, parts, pageImages: images } = await preparePdfPageImageParts(fileEntryId, handle, ctx.signal)
+        const { text, parts, pageImages, notes } = await preparePdfPageImageParts(fileEntryId, handle, ctx.signal)
         defer(kept, pending, handle, text || noExtractableTextNote(handle))
         const start = kept.length
-        pageImages.push(...images.map((image) => ({ ...image, parts: kept, index: start + image.index })))
+        const pages = pageImages.map((image) => ({ ...image, index: start + image.index }))
+        pdfs.push({ parts: kept, handle, pages, notes })
         kept.push(...parts)
         continue
       }
@@ -368,42 +369,74 @@ export async function prepareChatMessages<T extends UIMessage = UIMessage>(
   ctx: PrepareChatContext
 ): Promise<T[]> {
   const pending: PendingInline[] = []
-  const pageImages: PendingPageImage[][] = messages.map(() => [])
+  const pdfs: PendingPdf[][] = messages.map(() => [])
   const prepared = await Promise.all(
-    messages.map((message, index) => prepareChatMessage(message, ctx, pending, pageImages[index]))
+    messages.map((message, index) => prepareChatMessage(message, ctx, pending, pdfs[index]))
   )
   // Newest message first, so the current question keeps its pages before history does.
-  const { omitted, tokens } = allocatePageImages(pageImages.reverse().flat(), ctx.budget)
+  const { omitted, tokens } = allocatePageImages(pdfs.reverse().flat(), ctx.budget)
   await applyInlineCaps(pending, ctx, tokens)
   // Last, because removing parts moves the indexes that the text caps use.
   for (const { parts, index, note } of omitted.sort((a, b) => b.index - a.index)) {
-    parts.splice(index, 2, { type: 'text', text: note })
+    parts.splice(index, 2, ...(note ? [{ type: 'text' as const, text: note }] : []))
   }
   return prepared
 }
 
-/** A rendered PDF page whose place in the request is not decided yet. */
-interface PendingPageImage extends PdfPageImagePart {
+/** A PDF whose rendered pages may still leave the request. */
+interface PendingPdf {
   parts: UIMessage['parts']
+  handle: string
+  pages: PdfPageImagePart[]
+  /** Text that stays in the request whatever the allocation does. */
+  notes: string[]
 }
 
-/** Reserve room for page images that fit, and return the tokens left for text. */
-function allocatePageImages(pages: PendingPageImage[], budget: AttachmentBudget | undefined) {
-  const omitted: (Pick<PendingPageImage, 'parts' | 'index'> & { note: string })[] = []
+interface OmittedPageImage {
+  parts: UIMessage['parts']
+  index: number
+  /** Set on the first omitted page of each PDF, for all of them. */
+  note?: string
+}
+
+const noRoomNote = (handle: string, pages: PdfPageImagePart[]) =>
+  `Pages of PDF "${handle}" not sent as images, because the request has no room: ${pages.map((page) => page.pageNumber).join(', ')}.`
+
+/**
+ * Reserve room for page images that fit, and return the tokens left for text.
+ * Each PDF gets one omission note, and every possible note has its room before
+ * the first image takes any.
+ */
+function allocatePageImages(pdfs: PendingPdf[], budget: AttachmentBudget | undefined) {
+  const omitted: OmittedPageImage[] = []
   if (!budget) return { omitted, tokens: undefined }
 
+  const { price } = budget
+  const priced = pdfs.map((pdf) => ({
+    ...pdf,
+    reserve: pdf.pages.length ? price(noRoomNote(pdf.handle, pdf.pages)) : 0,
+    costs: pdf.pages.map(({ label, width, height }) => price(label, { width, height }))
+  }))
   let tokens = budget.tokens
-  for (const { parts, index, handle, pageNumber, label, width, height } of pages) {
-    const cost = budget.price(label, { width, height })
-    if (cost <= tokens) {
-      tokens -= cost
+  for (const { notes, reserve } of priced) {
+    tokens -= reserve + notes.reduce((sum, note) => sum + price(note), 0)
+  }
+
+  for (const { parts, handle, pages, reserve, costs } of priced) {
+    const total = costs.reduce((sum, cost) => sum + cost, 0)
+    // All pages fit, so this PDF needs no note and gives its room back.
+    if (total <= tokens + reserve) {
+      tokens += reserve - total
       continue
     }
-    const note = `Page ${pageNumber} of PDF "${handle}" was not sent as an image: the request has no room for it.`
-    omitted.push({ parts, index, note })
-    tokens = Math.max(0, tokens - budget.price(note))
+    const left = pages.filter((_, i) => {
+      if (costs[i] > tokens) return true
+      tokens -= costs[i]
+      return false
+    })
+    left.forEach(({ index }, i) => omitted.push({ parts, index, note: i ? undefined : noRoomNote(handle, left) }))
   }
-  return { omitted, tokens }
+  return { omitted, tokens: Math.max(0, tokens) }
 }
 
 /**

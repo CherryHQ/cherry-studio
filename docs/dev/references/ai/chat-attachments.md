@@ -108,6 +108,8 @@ Decided per file part in `prepareChatMessages`
   inlined text does, newest message first. The request includes a note when a
   page cannot be sent, when an image on it cannot be decoded, when the request
   has no room for it, or when additional pages exceed the image count limit.
+  Pages without room share one note per PDF, and all notes are priced before
+  the first image.
   The internal `fileEntryId` is never written into the prompt.
 
 Only `fileEntryId`-backed (first-party chat) images enter the OCR path. Gateway /

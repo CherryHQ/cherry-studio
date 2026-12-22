@@ -3,6 +3,8 @@ import { createPdfParser, renderPdfPage } from './pdf'
 const MAX_PDF_PAGE_IMAGES = 10
 const MAX_IMAGE_EDGE = 1800
 const MAX_IMAGE_BYTES = 512 * 1024
+/** `VerbosityLevel.WARNINGS`. pdf-parse turns warnings off, but `renderPdfPage` needs them. */
+const PDFJS_WARNINGS = 1
 
 export interface PdfPageImage {
   pageNumber: number
@@ -19,7 +21,7 @@ export interface PdfPageImages {
 
 /** Extract text and render a bounded set of pages with no extractable text. */
 export async function renderImageOnlyPdfPages(content: Uint8Array, wasmUrl: string): Promise<PdfPageImages> {
-  const parser = await createPdfParser({ data: content, wasmUrl })
+  const parser = await createPdfParser({ data: content, wasmUrl, verbosity: PDFJS_WARNINGS })
   try {
     const { text, pages } = await parser.getText()
     const candidates = pages.filter((page) => !page.text.trim())
