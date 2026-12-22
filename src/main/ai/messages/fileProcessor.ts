@@ -17,11 +17,13 @@
 import { hash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
+import { isAbortError } from '@ai-sdk/provider-utils'
 import mime from 'mime'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { read as fsRead } from '@main/utils/file'
+import { clampImageForModel, ModelImageResizeError } from '@main/utils/image'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -31,8 +33,7 @@ const logger = loggerService.withContext('ai:fileProcessor')
 // This is an attachment compatibility target, not a universal provider minimum.
 const MIN_ATTACHMENT_IMAGE_EDGE = 15
 const MAX_IMAGE_VALIDATIONS = 512
-/** Lightweight validation/padding decisions by data URL digest: `null` rejects, otherwise carries padded URL/mediaType. */
-const imageValidations = new Map<string, { url?: string; mediaType?: string } | null>()
+const imageValidations = new Map<string, boolean>()
 const MAX_ATTACHMENT_IMAGE_PIXELS = 100_000_000
 const MAX_COMPRESSED_IMAGE_EDGE = 2000
 const MAX_LONG_SCREENSHOT_EDGE = 4096
@@ -242,18 +243,21 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
   if (known !== undefined) {
     imageValidations.delete(key)
     imageValidations.set(key, known)
-    return (
-      known &&
-      (known.url
-        ? { ...normalized, url: known.url, ...(known.mediaType ? { mediaType: known.mediaType } : {}) }
-        : normalized)
-    )
+    return known ? normalized : null
   }
+  const cached = compressedImages.get(key)
+  if (cached)
+    return { ...normalized, mediaType: cached.mediaType, url: `data:${cached.mediaType};base64,${cached.base64}` }
   const validated = await validateImage(normalized)
-  imageValidations.set(
-    key,
-    validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
-  )
+  if (validated && validated !== normalized) {
+    // Transformed images can be several MiB each. Keep them under the shared byte budget.
+    compressedImages.setCompressed(key, {
+      mediaType: validated.mediaType,
+      base64: validated.url.slice(validated.url.indexOf(',') + 1)
+    })
+    return validated
+  }
+  imageValidations.set(key, Boolean(validated))
   if (imageValidations.size > MAX_IMAGE_VALIDATIONS) imageValidations.delete(imageValidations.keys().next().value!)
   return validated
 }
@@ -405,6 +409,11 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       // Metadata alone accepts truncated pixel data. Decode before passing through.
       await image.stats()
     }
+    const resized = await clampImageForModel(bytes)
+    if (resized) {
+      bytes = Buffer.from(resized)
+      prepared = { ...prepared, url: `data:${prepared.mediaType};base64,${bytes.toString('base64')}` }
+    }
     try {
       const animated = /^image\/(?:gif|webp)$/i.test(prepared.mediaType)
       const metadata = await sharp(bytes, {
@@ -437,13 +446,15 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
         .toBuffer()
       return { ...prepared, url: `data:${prepared.mediaType};base64,${padded.toString('base64')}` }
     } catch (error) {
+      if (isAbortError(error)) throw error
       logger.warn('Failed to pad image attachment', {
         filename: normalized.filename,
         reason: error instanceof Error ? error.message : String(error)
       })
       return prepared
     }
-  } catch {
+  } catch (error) {
+    if (isAbortError(error) || error instanceof ModelImageResizeError) throw error
     logger.warn('Unreadable image attachment; using the existing file failure note', {
       filename: normalized.filename,
       mediaType: normalized.mediaType
