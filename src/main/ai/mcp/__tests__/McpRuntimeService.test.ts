@@ -8,6 +8,7 @@ import {
   InsufficientScopeError,
   SdkError,
   SdkErrorCode,
+  SdkHttpError,
   SseError,
   UnauthorizedError,
   type Tool
@@ -547,6 +548,112 @@ describe('McpRuntimeService connection ownership', () => {
       now.mockRestore()
     }
     expect((service as any).connections.get(service.getServerKey(server))).toBe(connection)
+  })
+
+  it('reinitializes a remote URL server instead of stopping retries when a health probe returns HTTP 404', async () => {
+    const urlServer: McpServer = {
+      ...server,
+      id: 'remote-404',
+      name: 'remote-mcp',
+      type: 'streamableHttp',
+      baseUrl: 'https://docs.example/mcp',
+      command: undefined
+    }
+    getByIdMock.mockReturnValue(urlServer)
+
+    const service = new McpRuntimeService()
+    const expiredSession = new SdkHttpError(SdkErrorCode.ClientHttpFailedToOpenStream, 'Session not found', {
+      status: 404
+    })
+    const stale = {
+      health: vi.fn().mockRejectedValue(expiredSession),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+    const tools = [{ name: 'ready', inputSchema: { type: 'object' } }]
+    const replacement = { era: 'modern', listTools: vi.fn().mockResolvedValue(tools), close: vi.fn() }
+    const key = service.getServerKey(urlServer)
+    ;(service as any).connections.set(key, stale)
+    const create = vi.spyOn(service as any, 'createConnection').mockResolvedValue(replacement)
+
+    await expect(Promise.all([service.listTools(urlServer.id), service.listTools(urlServer.id)])).resolves.toEqual([
+      tools,
+      tools
+    ])
+
+    expect(stale.health).toHaveBeenCalledTimes(1)
+    expect(stale.close).toHaveBeenCalledTimes(1)
+    expect(create).toHaveBeenCalledTimes(1)
+    expect((service as any).connectFailures.size).toBe(0)
+    expect((service as any).connections.get(key)).toBe(replacement)
+  })
+
+  it('still stops retrying if reinitializing after a 404 health probe also returns HTTP 404', async () => {
+    const urlServer: McpServer = {
+      ...server,
+      id: 'remote-missing',
+      name: 'remote-missing',
+      type: 'streamableHttp',
+      baseUrl: 'https://docs.example/missing',
+      command: undefined
+    }
+    getByIdMock.mockReturnValue(urlServer)
+
+    const service = new McpRuntimeService()
+    const expiredSession = new SdkHttpError(SdkErrorCode.ClientHttpFailedToOpenStream, 'Session not found', {
+      status: 404
+    })
+    const missingEndpoint = new SdkHttpError(SdkErrorCode.ClientHttpFailedToOpenStream, 'Endpoint not found', {
+      status: 404
+    })
+    const stale = {
+      health: vi.fn().mockRejectedValue(expiredSession),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+    const key = service.getServerKey(urlServer)
+    ;(service as any).connections.set(key, stale)
+    const create = vi.spyOn(service as any, 'createConnection').mockRejectedValue(missingEndpoint)
+
+    await expect(service.listTools(urlServer.id)).rejects.toBe(missingEndpoint)
+    await expect(service.listTools(urlServer.id)).rejects.toBe(missingEndpoint)
+
+    expect(stale.close).toHaveBeenCalledTimes(1)
+    expect(create).toHaveBeenCalledTimes(1)
+    expect((service as any).connectFailures.get(key)?.retryAt).toBe(Infinity)
+  })
+
+  it('aborts 404 session reinitialization when stopServer runs while the stale connection is closing', async () => {
+    const urlServer: McpServer = {
+      ...server,
+      id: 'remote-stop',
+      name: 'remote-stop',
+      type: 'streamableHttp',
+      baseUrl: 'https://docs.example/mcp',
+      command: undefined
+    }
+    getByIdMock.mockReturnValue(urlServer)
+
+    const service = new McpRuntimeService()
+    const closing = createDeferred<void>()
+    const expiredSession = new SdkHttpError(SdkErrorCode.ClientHttpFailedToOpenStream, 'Session not found', {
+      status: 404
+    })
+    const stale = {
+      health: vi.fn().mockRejectedValue(expiredSession),
+      close: vi.fn(() => closing.promise)
+    }
+    ;(service as any).connections.set(service.getServerKey(urlServer), stale)
+    const create = vi.spyOn(service as any, 'createConnection')
+
+    const pending = service.listTools(urlServer.id)
+    const aborted = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.waitFor(() => expect(stale.close).toHaveBeenCalledTimes(1))
+
+    const stopping = service.stopServer(urlServer.id)
+    closing.resolve()
+
+    await aborted
+    await stopping
+    expect(create).not.toHaveBeenCalled()
   })
 
   it.each(['restart', 'stop', 'remove', 'shutdown'])('awaits failed-health cleanup on %s', async (operation) => {
