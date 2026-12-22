@@ -256,6 +256,9 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     expect(within(nav).getByRole('button', { name: /^Skills\s+2$/ })).toBeVisible()
     expect(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ })).toBeVisible()
 
+    await user.click(within(nav).getByRole('button', { name: /^Agents\s+0$/ }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/agents' })
+
     // Non-builtin/non-plugin items appear in Recent Installs; builtins are filtered out.
     expect(within(nav).getByRole('button', { name: 'Recent Skill' })).toBeVisible()
     expect(within(nav).getByRole('button', { name: 'Recent MCP' })).toBeVisible()

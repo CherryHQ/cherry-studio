@@ -223,7 +223,6 @@
   "agent.input.placeholder_streaming": "智能体运行中 — {{sendKey}} 排队发送，{{steerKey}} 立即引导",
   "agent.input.suggestions.hint": "智能体回复后预测下一条提问，按 Tab 填入但不发送。会产生一次少量的额外模型请求。",
   "agent.input.suggestions.label": "提示词预测",
-  "agent.manage.title": "管理智能体",
   "agent.memory.button": "记忆",
   "agent.memory.conflict": "文件已被其他会话修改，已重新加载；请确认最新内容后再保存。",
   "agent.memory.copied": "已复制",

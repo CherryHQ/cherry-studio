@@ -223,7 +223,6 @@
   "agent.input.placeholder_streaming": "Agent đang hoạt động — {{sendKey}} xếp hàng gửi tin tiếp theo, {{steerKey}} hướng dẫn ngay.",
   "agent.input.suggestions.hint": "Dự đoán tin nhắn tiếp theo sau khi tác tử trả lời. Tab điền mà không gửi. Sử dụng một yêu cầu mô hình bổ sung nhỏ.",
   "agent.input.suggestions.label": "Dự đoán câu lệnh",
-  "agent.manage.title": "Quản lý Agent",
   "agent.memory.button": "Bộ nhớ",
   "agent.memory.conflict": "Tệp đã được thay đổi trong một phiên khác và đã được tải lại. Hãy xem nội dung mới nhất trước khi lưu lại.",
   "agent.memory.copied": "Đã sao chép",

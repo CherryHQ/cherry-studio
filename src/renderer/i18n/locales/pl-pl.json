@@ -231,7 +231,6 @@
   "agent.input.placeholder_streaming": "Agent pracuje — {{sendKey}} dodaje kolejne pytanie do kolejki, {{steerKey}} steruje nim teraz.",
   "agent.input.suggestions.hint": "Przewiduje następną wiadomość po odpowiedzi agenta. Tab wstawia ją bez wysyłania. Wykorzystuje niewielkie dodatkowe żądanie do modelu.",
   "agent.input.suggestions.label": "Przewidywanie promptów",
-  "agent.manage.title": "Zarządzaj agentami",
   "agent.memory.button": "Pamięć",
   "agent.memory.conflict": "Ten plik zmienił się w innej sesji i został załadowany ponownie. Przejrzyj najnowszą zawartość przed ponownym zapisaniem.",
   "agent.memory.copied": "Skopiowano",
