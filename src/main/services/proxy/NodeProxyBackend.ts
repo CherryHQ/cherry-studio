@@ -70,10 +70,12 @@ function wrapDispatchHandler(handler: Dispatcher.DispatchHandler, settle: () => 
 }
 
 class SelectiveDispatcher extends Dispatcher {
-  private activeDispatches = 0
+  private activeProxyDispatches = 0
+  private activeDirectDispatches = 0
   private retiring = false
   private closed = false
   private closePromise: Promise<void> | null = null
+  private proxyClosePromise: Promise<void> | null = null
   private settleTimer: ReturnType<typeof setTimeout> | null = null
   private resolveClose: (() => void) | null = null
 
@@ -105,10 +107,10 @@ class SelectiveDispatcher extends Dispatcher {
       throw new errors.ClientDestroyedError()
     }
     if (opts.origin && this.shouldByPass(opts.origin.toString())) {
-      // Bypassed direct dispatches never use proxyDispatcher and must not block its close().
-      return this.directDispatcher.dispatch(opts, handler)
+      // Track direct dispatches separately so delayed redirects still forward while close() does not wait on them.
+      return this.dispatchTracked(this.directDispatcher, opts, handler, false)
     }
-    return this.dispatchTracked(this.proxyDispatcher, opts, handler)
+    return this.dispatchTracked(this.proxyDispatcher, opts, handler, true)
   }
 
   close(): Promise<void> {
@@ -116,13 +118,18 @@ class SelectiveDispatcher extends Dispatcher {
       return this.closePromise
     }
 
-    if (this.activeDispatches === 0) {
+    if (this.activeProxyDispatches === 0 && this.activeDirectDispatches === 0) {
       this.closed = true
-      this.closePromise = this.closeProxyDispatcher()
+      this.closePromise = this.closeProxyDispatcherOnce()
       return this.closePromise
     }
 
     this.retiring = true
+    if (this.activeProxyDispatches === 0) {
+      this.closePromise = this.closeProxyDispatcherOnce()
+      return this.closePromise
+    }
+
     this.closePromise = new Promise<void>((resolve) => {
       this.resolveClose = resolve
     })
@@ -145,16 +152,28 @@ class SelectiveDispatcher extends Dispatcher {
   private dispatchTracked(
     target: Dispatcher,
     opts: Dispatcher.DispatchOptions,
-    handler: Dispatcher.DispatchHandler
+    handler: Dispatcher.DispatchHandler,
+    isProxied: boolean
   ): boolean {
-    this.activeDispatches++
+    if (isProxied) {
+      this.activeProxyDispatches++
+    } else {
+      this.activeDirectDispatches++
+    }
     let settled = false
     const settle = () => {
       if (settled) return
       settled = true
-      this.activeDispatches--
-      if (this.retiring && this.activeDispatches === 0) {
-        this.scheduleFinalizeClose()
+      if (isProxied) {
+        this.activeProxyDispatches--
+        if (this.retiring && this.activeProxyDispatches === 0) {
+          void this.closeProxyDispatcherOnce().finally(() => this.finishClose())
+        }
+      } else {
+        this.activeDirectDispatches--
+      }
+      if (this.retiring && this.activeProxyDispatches === 0 && this.activeDirectDispatches === 0) {
+        this.scheduleMarkClosed()
       }
     }
 
@@ -174,7 +193,7 @@ class SelectiveDispatcher extends Dispatcher {
     }
   }
 
-  private scheduleFinalizeClose(): void {
+  private scheduleMarkClosed(): void {
     if (this.settleTimer !== null || !this.retiring || this.closed) {
       return
     }
@@ -182,24 +201,24 @@ class SelectiveDispatcher extends Dispatcher {
     // before this retired dispatcher transitions to closed.
     this.settleTimer = setTimeout(() => {
       this.settleTimer = null
-      if (this.retiring && !this.closed && this.activeDispatches === 0) {
-        void this.finalizeClose()
+      if (this.retiring && !this.closed && this.activeProxyDispatches === 0 && this.activeDirectDispatches === 0) {
+        this.retiring = false
+        this.closed = true
       }
     }, 0)
-  }
-
-  private async finalizeClose(): Promise<void> {
-    if (this.closed) return
-    this.retiring = false
-    this.closed = true
-    await this.closeProxyDispatcher()
-    this.finishClose()
   }
 
   private finishClose(): void {
     const resolve = this.resolveClose
     this.resolveClose = null
     resolve?.()
+  }
+
+  private closeProxyDispatcherOnce(): Promise<void> {
+    if (!this.proxyClosePromise) {
+      this.proxyClosePromise = this.closeProxyDispatcher()
+    }
+    return this.proxyClosePromise
   }
 
   private async closeProxyDispatcher(): Promise<void> {

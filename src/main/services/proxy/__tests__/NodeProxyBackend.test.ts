@@ -779,4 +779,54 @@ describe('NodeProxyBackend fetch dispatcher lifecycle', () => {
       expect(getGlobalDispatcher()).toBe(initialDispatcher)
     }
   })
+
+  it('forwards delayed redirects from in-flight bypassed requests while still closing the old proxy immediately', async () => {
+    const initialDispatcher = getGlobalDispatcher()
+    const env = captureProxyEnv()
+    const target = await startTestHttpServer((_request, response) => response.end('bypassed-redirect-ok'))
+    const origin = await startDelayedRedirectServer(`${target.url}/final`)
+    const proxy = await startForwardingProxyServer()
+    const backend = new NodeProxyBackend()
+
+    try {
+      await backend.configure(
+        proxy.url,
+        { kind: 'http', url: proxy.url, displayOrigin: proxy.url },
+        ['127.0.0.1'],
+        () => env.setHttpProxy(proxy.url)
+      )
+      const firstDispatcher = getGlobalDispatcher()
+      const firstCloseSpy = vi.spyOn(firstDispatcher, 'close')
+      const underlyingAgent = Reflect.get(firstDispatcher, 'proxyDispatcher') as {
+        closed: boolean
+        destroyed: boolean
+      }
+
+      const fetchPromise = undiciFetch(`${origin.url}/redirect`)
+      await origin.requestArrived
+
+      await backend.configure(undefined, null, [], () => env.restore())
+      await firstCloseSpy.mock.results[0].value
+      expect(underlyingAgent.closed).toBe(true)
+      expect(underlyingAgent.destroyed).toBe(true)
+      expect(proxy.getHits()).toHaveLength(0)
+
+      origin.release()
+      const response = await fetchPromise
+      expect(await response.text()).toBe('bypassed-redirect-ok')
+
+      // After the bypassed continuation settles and yields a macrotask, new dispatches fail as destroyed.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await expect(
+        undiciFetch('http://closed-after-bypassed-redirect.invalid/', { dispatcher: firstDispatcher })
+      ).rejects.toMatchObject({
+        cause: expect.objectContaining({ code: 'UND_ERR_DESTROYED' })
+      })
+    } finally {
+      origin.release()
+      await backend.configure(undefined, null, [], () => env.restore())
+      await Promise.all([target.close(), origin.close(), proxy.close()])
+      expect(getGlobalDispatcher()).toBe(initialDispatcher)
+    }
+  })
 })
