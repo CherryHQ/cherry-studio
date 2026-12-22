@@ -1458,6 +1458,56 @@ describe('createRetryableWrap', () => {
           type: 'invalid_request_error'
         }
       })
+    },
+    {
+      scenario: 'HTTP 400 OpenAI unsupported_value model rejection (#5334)',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: "Unsupported value: 'messages[0].role' does not support 'developer' with this model.",
+          type: 'invalid_request_error',
+          param: 'messages[0].role',
+          code: 'unsupported_value'
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 400 do not support role developer rejection (#9097)',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: 'do not support role developer for model gpt-oss-120b . support role: [system assistant user tool]'
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 422 Azure AI Foundry / Pydantic details rejection (#12682)',
+      status: 422,
+      body: JSON.stringify({
+        error: {
+          code: 'Invalid input',
+          status: 422,
+          message: 'invalid input error',
+          details: [
+            {
+              type: 'enum',
+              loc: ['body', 'messages', 0, 'role'],
+              msg: "Input should be 'system', 'user', 'assistant' or 'tool'",
+              input: 'developer',
+              ctx: { expected: "'system', 'user', 'assistant' or 'tool'" }
+            }
+          ]
+        }
+      })
+    },
+    {
+      scenario: 'HTTP 400 developer role in messages.role rejection (#20255)',
+      status: 400,
+      body: JSON.stringify({
+        error: {
+          message: 'developer role in messages.role is not supported'
+        }
+      })
     }
   ])('retries Chat Completions with role=system on $scenario', async ({ status, body }) => {
     const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = []
@@ -1496,13 +1546,13 @@ describe('createRetryableWrap', () => {
 
   it('bounds Chat Completions developer-role repair to one retry and ignores unrelated 400/422 errors', async () => {
     const requests: Array<{ messages: Array<{ role: string }> }> = []
-    const makeModel = (status: number, message: string) =>
+    const makeModel = (status: number, body: Record<string, unknown>) =>
       createOpenAI({
         apiKey: 'fixture',
         baseURL: 'https://relay.test/v1',
         fetch: async (_url, init) => {
           requests.push(JSON.parse(String(init?.body)))
-          return Response.json({ error: { message } }, { status })
+          return Response.json(body, { status })
         }
       }).chat('o3')
     const wrap = createRetryableWrap({
@@ -1518,15 +1568,48 @@ describe('createRetryableWrap', () => {
     }
 
     await expect(
-      wrap(makeModel(400, "developer is not one of ['system', 'user', 'assistant']")).doGenerate(callOptions)
+      wrap(
+        makeModel(400, { error: { message: "developer is not one of ['system', 'user', 'assistant']" } })
+      ).doGenerate(callOptions)
     ).rejects.toBeDefined()
     expect(requests.map((req) => req.messages[0].role)).toEqual(['developer', 'system'])
 
-    requests.length = 0
-    await expect(
-      wrap(makeModel(422, 'temperature must be between 0 and 2')).doGenerate(callOptions)
-    ).rejects.toBeDefined()
-    expect(requests).toHaveLength(1)
+    for (const [status, body] of [
+      [422, { error: { message: 'temperature must be between 0 and 2' } }],
+      // #2005: rejecting 'system' must not trigger developer -> system fallback.
+      [
+        400,
+        {
+          error: {
+            message: "Unsupported value: 'messages[0].role' does not support 'system' with this model.",
+            param: 'messages[0].role',
+            code: 'unsupported_value'
+          }
+        }
+      ],
+      [
+        422,
+        {
+          error: {
+            message: 'invalid input error',
+            details: [{ type: 'enum', loc: ['body', 'messages', 0, 'role'], input: 'system' }]
+          }
+        }
+      ],
+      [
+        422,
+        {
+          error: {
+            message: 'invalid input error',
+            details: [{ type: 'string_type', loc: ['body', 'model'], input: 'developer' }]
+          }
+        }
+      ]
+    ] as const) {
+      requests.length = 0
+      await expect(wrap(makeModel(status, body)).doGenerate(callOptions)).rejects.toBeDefined()
+      expect(requests).toHaveLength(1)
+    }
   })
 
   it.each([false, true])(

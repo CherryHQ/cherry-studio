@@ -209,6 +209,26 @@ const SERDE_422_CHAT_REJECTION: DeveloperRoleRejectionRule = {
   }
 }
 
+const AZURE_PYDANTIC_422_REJECTION: DeveloperRoleRejectionRule = {
+  status: 422,
+  body: {
+    error: {
+      code: 'Invalid input',
+      status: 422,
+      message: 'invalid input error',
+      details: [
+        {
+          type: 'enum',
+          loc: ['body', 'messages', 0, 'role'],
+          msg: "Input should be 'system', 'user', 'assistant' or 'tool'",
+          input: 'developer',
+          ctx: { expected: "'system', 'user', 'assistant' or 'tool'" }
+        }
+      ]
+    }
+  }
+}
+
 const SERDE_422_RESPONSES_REJECTION: DeveloperRoleRejectionRule = {
   status: 422,
   body: {
@@ -545,6 +565,34 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
       role: 'user',
       content: [{ type: 'input_text', text: 'Context from Claude Code runtime:\nMCP tool connected.' }]
     })
+  })
+
+  it('falls back via retry on Azure AI Foundry / Pydantic HTTP 422 details rejection', async () => {
+    tap.setRejectDeveloper(AZURE_PYDANTIC_422_REJECTION)
+    seedProviderAndModel({
+      providerId: 'relay-azure-422',
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      modelId: 'o3',
+      developerRole: true
+    })
+    mock.on({ model: 'o3' }, { content: 'Recovered Azure 422' })
+
+    const result = await mocks.ai!.generateText({
+      uniqueModelId: 'relay-azure-422::o3',
+      conversation: { id: 'conv-azure-422' },
+      system: 'Be concise.',
+      prompt: 'Hi'
+    })
+
+    expect(result.text).toBe('Recovered Azure 422')
+    expect(tap.requests.map((r) => [r.path, r.status])).toEqual([
+      ['/v1/chat/completions', 422],
+      ['/v1/chat/completions', 200]
+    ])
+    expect(tap.requests.map((r) => (r.body.messages as Array<{ role: string }>)[0].role)).toEqual([
+      'developer',
+      'system'
+    ])
   })
 
   it('does not retry external public gateway requests on developer-role rejection', async () => {
