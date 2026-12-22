@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { application } from '@application'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { listOwnerScheduleRunStatus } from '@main/ai/agents/paScheduleAwareness'
 import { applyPaPlanChange, listPaPlansTx } from '@main/ai/agents/paScheduleManagement'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import {
@@ -30,7 +31,7 @@ export type ModelPlanCreate = Omit<PlanInput, 'workspaceId' | 'ownerWorkRef' | '
 export type ModelPlanChange = {
   plan_id: string
   expected_revision: number
-  action: PlanChangeAction
+  action: Exclude<PlanChangeAction, 'edit'> | 'update'
   patch?: PlanEditPatch
 }
 
@@ -43,8 +44,24 @@ function globalPlanTurn(origin: TrustedTurn) {
   return { db, workspaceId: selectedProjectTx(db, origin) }
 }
 
-function modelCard({ id, workspaceId, target, ...card }: PlanCardData) {
-  return { ...card, plan_id: id, workspace_id: workspaceId, target: target?.name }
+function modelCard({ id, workspaceId, target, actions, ...card }: PlanCardData) {
+  return {
+    ...card,
+    plan_id: id,
+    workspace_id: workspaceId,
+    target: target?.name,
+    actions: actions.map((action) => (action === 'edit' ? 'update' : action))
+  }
+}
+
+export function listCoordinatorPlanRuns(origin: TrustedTurn, filter: { plan_id?: string; run_id?: string }) {
+  assertCoordinatorTurn(origin)
+  if (origin.scheduledRun) throw DataApiErrorFactory.notFound('Scheduled run status')
+  const { sessionId, sourceRef: inputId, turnRef, contextId } = origin
+  const interactive =
+    application.get('AgentSessionRuntimeService').getInteractionState(sessionId, contextId).currentTurn ===
+    'interactive'
+  return listOwnerScheduleRunStatus({ sessionId, inputId, turnRef, interactive }, filter)
 }
 
 export function listCoordinatorPlans(origin: TrustedTurn) {
@@ -82,8 +99,8 @@ export function createCoordinatorPlan(origin: TrustedTurn, input: ModelPlanCreat
 
 export function changeCoordinatorPlan(origin: TrustedTurn, input: ModelPlanChange) {
   const { db, workspaceId } = globalPlanTurn(origin)
-  const { action, expected_revision: expectedRevision, patch, plan_id: id } = input
-  if (action !== 'edit' && patch) throw DataApiErrorFactory.notFound('Schedule action')
+  const { expected_revision: expectedRevision, patch, plan_id: id } = input
+  const action = input.action === 'update' ? 'edit' : input.action
   const operationId = createHash('sha256')
     .update(JSON.stringify([origin.sessionId, origin.sourceRef, id, expectedRevision]))
     .digest('hex')

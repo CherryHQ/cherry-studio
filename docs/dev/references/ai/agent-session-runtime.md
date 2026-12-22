@@ -10,7 +10,6 @@ sources:
   - src/main/data/services/assistantAssignmentAnchors.ts
   - src/main/ai/agentSession/coordinatorReply.ts
   - src/main/ai/agents/paScheduleAwareness.ts
-  - src/main/ai/runtime/piDurable/paScheduleStatusTool.ts
   - src/main/data/services/assistantAssignments.ts
   - src/main/ai/agentSession/coordinatorMaterialAccess.ts
   - src/main/ai/agentSession/coordinatorProjects.ts
@@ -413,18 +412,25 @@ Committed deliveries and schedule outcomes notify the session queue by reference
 
 The local Plans dialog reads `GET /pa/schedules`. The dialog and the coordinator share one command for changes to instructions, delivery mode, conditions and timing. The `ai.pa.schedule.change` command verifies the window and the plan revision before accepting a change. Main supplies the operation ID for a manual run. An exact retry returns the original `run_id`, `plan_id`, `plan_revision` and current status.
 
-A user can ask a project coordinator about runs of plans it owns. The native
-`schedule_run_status` tool selects a single verified input. Omit `input_id`
-when the turn has one input. If several are active, supply one of their
-IDs. An ambiguous or stale selection returns a tool error, so the model
-can retry without mistaking it for an empty history. Optional `plan_id`
-and `run_id` filters narrow the recent runs visible to that owner.
+A coordinator has one `cron` tool with a fixed contract for its role. The global
+coordinator can use `add`, `list`, `update`, `pause`, `resume`, `remove`, `run`
+and `runs` in an interactive request. The `run` action requests a single
+execution. The `runs` action looks up recent runs of plans managed by this
+coordinator, including project and work plans in the selected scope. A
+project coordinator only receives `runs` for its own plans. The tool verifies
+the current input at invocation. If several inputs are active, supply
+`input_id`. An ambiguous or stale selection returns a tool error. Optional
+`plan_id` and `run_id` filters narrow the authorized results.
 Each result includes those IDs, `plan_revision`, `scheduled_at`, `status`,
 `report` and `reason_code`. A lookup cannot switch the active run.
-A plan with `next_turn` awareness contributes a status once to the next eligible
-owner input. Opening an overview or talking to a different project leaves it
-pending. With `wake`, the queue also checks immediately for work the owner
-can take. A status alone never starts a new model turn. Use `coordinate`
+A work binding retains the original work and branch. Its reporting
+coordinator receives status. Project plans use their project coordinator.
+Ordinary sessions retain their original Agent-scoped `cron` tool. An ordinary
+input or worker delivery never claims a PA schedule reminder. A plan with
+`next_turn` awareness contributes one status to the next eligible coordinator
+input. Opening an overview or talking to a different project leaves it
+pending. With `wake`, the queue also checks immediately for pending work.
+A status alone never starts a new model turn. Use `coordinate`
 when the scheduled task itself needs a decision.
 
 Reading a selected source for a current-value check leaves no comparison

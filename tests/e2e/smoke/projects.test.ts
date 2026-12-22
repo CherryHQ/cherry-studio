@@ -619,22 +619,17 @@ async function createProjectReminder(
   await send(page, prompt)
   const turn = await model.user('receive a future project reminder request', prompt)
   const request = modelInputId(inspectRequest(turn).currentUserText)
-  const plan = await callTool(
-    model,
-    turn,
-    'save a scoped plan alongside the work',
-    'mcp__cherry_tools__create_schedule_plan',
-    {
-      input_id: request,
-      owner: 'project',
-      execution: 'remind',
-      instruction,
-      awareness,
-      delivery: 'always',
-      timezone: 'UTC',
-      trigger: { kind: 'once', at: Date.now() + 24 * 60 * 60 * 1000 }
-    }
-  )
+  const plan = await callTool(model, turn, 'save a scoped plan alongside the work', 'mcp__cherry_tools__cron', {
+    action: 'add',
+    input_id: request,
+    owner: 'project',
+    execution: 'remind',
+    instruction,
+    awareness,
+    delivery: 'always',
+    timezone: 'UTC',
+    trigger: { kind: 'once', at: Date.now() + 24 * 60 * 60 * 1000 }
+  })
   expect(toolJson(plan.request, plan.call, z.object({ instruction: z.string() })).instruction).toBe(instruction)
   const result = await callTool(model, plan.request, 'confirm that the project reminder was saved', paTools.publish, {
     input_id: request,
@@ -910,7 +905,9 @@ async function checkReminderAwareness(
     if (!isOwner) {
       expect(rows()[0].owned).toBeNull()
     }
-    const status = await callTool(model, turn, 'read direct project status', 'schedule_run_status', {})
+    const status = await callTool(model, turn, 'read direct project status', 'mcp__cherry_tools__cron', {
+      action: 'runs'
+    })
     const facts = toolJson(
       status.request,
       status.call,
@@ -929,8 +926,30 @@ async function checkReminderAwareness(
       expect(facts[0]).toMatchObject({ status: 'completed', plan_id: plan.id })
       if (expectReminder) expect(info.currentUserText).toContain(`run_id="${facts[0].run_id}"`)
     }
+    let next = status.request
+    if (isOwner && expectReminder && awareness === 'next_turn') {
+      const before = await projectPlans(page, project.workspaceId)
+      expect(before).toMatchObject([{ id: plan.id, state: 'active' }])
+      const attempted = await callTool(
+        model,
+        next,
+        'attempt to pause the plan from the project coordinator',
+        'mcp__cherry_tools__cron',
+        {
+          action: 'pause',
+          input_id: request,
+          plan_id: plan.id,
+          expected_revision: facts[0].plan_revision
+        }
+      )
+      expect(() =>
+        toolJson(attempted.request, attempted.call, z.object({ plan_id: z.string(), state: z.string() }))
+      ).toThrow()
+      expect(await projectPlans(page, project.workspaceId)).toEqual(before)
+      next = attempted.request
+    }
     const answer = 'Checked ' + query
-    const sent = await callTool(model, status.request, 'reply only in the asking project', paTools.publish, {
+    const sent = await callTool(model, next, 'reply only in the asking project', paTools.publish, {
       input_id: request,
       message: answer
     })

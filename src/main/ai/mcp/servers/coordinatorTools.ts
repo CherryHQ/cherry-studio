@@ -15,21 +15,23 @@ import { AttachmentCapabilityError } from '@main/ai/agentSession/coordinatorMate
 import {
   changeCoordinatorPlan,
   createCoordinatorPlan,
+  listCoordinatorPlanRuns,
   listCoordinatorPlans
 } from '@main/ai/agentSession/coordinatorPlans'
 import { declareUserText, requestPlanDelivery } from '@main/ai/agentSession/coordinatorPublication'
 import { AssignmentChoiceRequired, AssignmentNotReady, replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachments'
+import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
 
+import { CRON_ACTIONS } from './cherryAutonomyTools'
 import { createCoordinatorHistoryTools } from './coordinatorHistoryTools'
 
 export class DispatchInputCorrection extends Error {}
 
 export interface CoordinatorTool {
   delegation?: boolean
-  interactiveOnly?: boolean
   requiresInputRef?: boolean
   describeApproval?: (
     origin: TrustedTurn,
@@ -46,7 +48,7 @@ export interface CoordinatorTool {
   ): Promise<{ output: string; isError?: boolean }>
 }
 
-export function tool<S extends z.ZodObject>(
+export function tool<S extends z.ZodType>(
   name: string,
   description: string,
   input: S,
@@ -55,13 +57,14 @@ export function tool<S extends z.ZodObject>(
     args: z.output<S>,
     signal: AbortSignal,
     approvedIdentity?: string
-  ) => Promise<unknown> | unknown
+  ) => Promise<unknown> | unknown,
+  parameters: z.ZodObject | S = input
 ): CoordinatorTool {
   return {
     name,
     requiresInputRef: name !== 'list_work',
     description,
-    parameters: z.toJSONSchema(input, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
+    parameters: z.toJSONSchema(parameters, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
     async execute(origin, args, signal, approvedIdentity) {
       signal.throwIfAborted()
       const parsed = input.safeParse(args)
@@ -360,49 +363,56 @@ const createSchedule = z.strictObject({
   hasDependencies: scheduleFields.hasDependencies,
   deadline: scheduleFields.deadline
 })
-const changeSchedule = z.strictObject({
+const scheduleIdentity = z.strictObject({ input_id, plan_id: id, expected_revision: z.int().positive() })
+const scheduleRuns = z.strictObject({
+  action: z.literal('runs'),
   input_id,
-  plan_id: id,
-  expected_revision: z.int().positive(),
-  action: PlanChangeActionSchema,
+  plan_id: id.optional(),
+  run_id: id.optional()
+})
+const scheduleCommand = z.discriminatedUnion('action', [
+  createSchedule.extend({ action: z.literal('add') }),
+  z.strictObject({ action: z.literal('list'), input_id }),
+  scheduleIdentity.extend({ action: z.literal('update'), patch: PlanEditPatchSchema }),
+  scheduleIdentity.extend({ action: PlanChangeActionSchema.exclude(['edit']) }),
+  scheduleRuns
+])
+
+// Providers require a plain top-level object. Validate each action against its strict command before dispatch.
+const scheduleParameters = z.strictObject({
+  action: z.enum([...CRON_ACTIONS, 'run']),
+  ...createSchedule.partial().shape,
+  ...scheduleIdentity.partial().shape,
+  run_id: scheduleRuns.shape.run_id,
   patch: PlanEditPatchSchema.optional()
 })
 
-function createScheduleManagementTools(): CoordinatorTool[] {
-  return [
-    {
-      ...tool(
-        'list_schedule_plans',
-        'Read current Personal Assistant plans and available actions for this request.',
-        z.strictObject({ input_id }),
-        (origin) => listCoordinatorPlans(origin)
-      ),
-      interactiveOnly: true
+function createCoordinatorCron(projectRoot: boolean) {
+  return tool(
+    CRON_TOOL_NAME,
+    projectRoot
+      ? 'Look up recent runs for plans managed by this project. Filter by plan_id or run_id.'
+      : 'Manage Personal Assistant plans on explicit request. For add, provide owner, execution, awareness, delivery, instruction, timezone and trigger. Resolve targets with list_work. For changes, pass plan_id and the listed revision as expected_revision. Only update requires a nonempty patch. Use run to start once and runs to check status by plan_id or run_id.',
+    projectRoot ? scheduleRuns : scheduleCommand,
+    (origin, input) => {
+      switch (input.action) {
+        case 'runs':
+          return listCoordinatorPlanRuns(origin, omit(input, ['input_id', 'action']))
+        case 'list':
+          return listCoordinatorPlans(origin)
+        case 'add':
+          return createCoordinatorPlan(origin, omit(input, ['input_id', 'action']))
+        default:
+          return changeCoordinatorPlan(origin, omit(input, ['input_id']))
+      }
     },
-    {
-      ...tool(
-        'create_schedule_plan',
-        'Save an explicitly requested recurring or future action in Personal Assistant. Resolve targets with list_work. Keep management, execution, awareness and delivery separate. Report the saved plan state separately from execution.',
-        createSchedule,
-        (origin, input) => createCoordinatorPlan(origin, omit(input, ['input_id']))
-      ),
-      interactiveOnly: true
-    },
-    {
-      ...tool(
-        'change_schedule_plan',
-        'Apply an explicitly requested plan change using current list_schedule_plans IDs and revision. You can edit the instruction, delivery, condition, timezone or trigger. Conditional delivery requires a condition and cannot be used for reminders. Report the returned state.',
-        changeSchedule,
-        (origin, input) => changeCoordinatorPlan(origin, omit(input, ['input_id']))
-      ),
-      interactiveOnly: true
-    }
-  ]
+    projectRoot ? scheduleRuns : scheduleParameters
+  )
 }
 
-export function createCoordinatorTools(): CoordinatorTool[] {
+export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
   return [
-    ...createScheduleManagementTools(),
+    createCoordinatorCron(projectRoot),
     ...createCoordinatorHistoryTools(tool),
     tool(
       'list_work',

@@ -144,8 +144,10 @@ const CRON_DESCRIPTION = [
   "Each run decides whether to tell the user; when nothing is worth telling, it stays quiet. Put the user's conditions for being told in 'message', such as 'only if it will rain'. The task delivers each run's result itself: never make 'message' send it with session or messaging tools."
 ].join(' ')
 
+export const CRON_ACTIONS = ['add', 'update', 'list', 'remove', 'pause', 'resume', 'runs'] as const
+
 const CronInputSchema = z.object({
-  action: z.enum(['add', 'update', 'list', 'remove', 'pause', 'resume', 'runs']).describe('The action to perform'),
+  action: z.enum(CRON_ACTIONS).describe('The action to perform'),
   name: z
     .string()
     .min(1)

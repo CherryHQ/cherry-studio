@@ -17,6 +17,7 @@ import {
   DispatchInputCorrection
 } from '@main/ai/mcp/servers/coordinatorTools'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import {
   durableToolPolicySnapshot,
@@ -91,13 +92,13 @@ export function createDurableCoordinatorTools(
     return answered
   }
 
-  function mayUseTool(origin: TrustedTurn, { name, interactiveOnly }: CoordinatorTool) {
+  function mayUseTool(origin: TrustedTurn, { name }: CoordinatorTool, action: unknown) {
     const binding = personalAssistantService.getCoordinatorBinding(origin.sessionId)
-    if (
-      interactiveOnly &&
-      (!binding || binding.workspaceId !== undefined || approval.getInteractionState().currentTurn !== 'interactive')
-    )
-      return false
+    if (name === CRON_TOOL_NAME) {
+      if (!binding || origin.scheduledRun) return false
+      if (binding.workspaceId !== undefined) return action === 'runs'
+      return approval.getInteractionState().currentTurn === 'interactive'
+    }
     if (name === 'session_search' || name === 'session_read' || name === 'cancel_work')
       return (
         !!binding &&
@@ -185,7 +186,7 @@ export function createDurableCoordinatorTools(
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
           if (!origin || facts.disabled || facts.mandatoryBlock) throw new Error(UNAVAILABLE)
           if (typeof origin === 'string') throw new Error(origin)
-          if (!mayUseTool(origin, tool)) throw new Error(UNAVAILABLE)
+          if (!mayUseTool(origin, tool, args.action)) throw new Error(UNAVAILABLE)
           const approvedWork = await api.memo<string>(APPROVED_WORK_MEMO, context)
           if (approvedWork && tool.describeApproval?.(origin, args).identity !== approvedWork)
             throw new Error(POLICY_CHANGED)
@@ -298,7 +299,7 @@ export function createDurableCoordinatorTools(
           )
           if (!origin) return { block: UNAVAILABLE }
           if (typeof origin === 'string') return { block: origin }
-          if (!mayUseTool(origin, tool)) return { block: UNAVAILABLE }
+          if (!mayUseTool(origin, tool, call.arguments.action)) return { block: UNAVAILABLE }
           // The memo belongs to this native tool task and Durable clears it when the task settles.
           const policy = await api.memo(APPROVAL_MEMO, durableToolPolicySnapshot(approval, call.name), context)
           if (policy !== durableToolPolicySnapshot(approval, call.name)) return { block: POLICY_CHANGED }

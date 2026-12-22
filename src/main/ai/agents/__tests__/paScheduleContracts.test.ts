@@ -48,7 +48,7 @@ describe('PA schedule contracts', () => {
   const instruction = 'Every Friday at 09:00 in Shanghai, remind me to file the report.'
   const signal = new AbortController().signal
   const create = (origin: Parameters<typeof savePaPlan>[0], args: Record<string, unknown>) =>
-    scheduleTool('create_schedule_plan').execute(origin, args, signal)
+    scheduleTool('cron').execute(origin, { action: 'add', ...args }, signal)
   const input = {
     owner: 'global',
     execution: 'remind',
@@ -95,6 +95,58 @@ describe('PA schedule contracts', () => {
   afterEach(() => {
     MockApplicationUtils.resetServices()
     runtimeDriverRegistry.clearForTest()
+  })
+
+  it('declares a single cron with only run lookup in projects', () => {
+    for (const project of [false, true]) {
+      const tools = createCoordinatorTools(project).filter(({ name }) =>
+        ['cron', 'create_schedule_plan', 'list_schedule_plans', 'change_schedule_plan', 'schedule_run_status'].includes(
+          name
+        )
+      )
+      expect(tools.map(({ name }) => name)).toEqual(['cron'])
+      const { parameters } = tools[0]
+      expect(parameters).toMatchObject({ type: 'object', required: ['action'], additionalProperties: false })
+      if (project) {
+        expect(Object.keys(parameters.properties ?? {}).sort()).toEqual(['action', 'input_id', 'plan_id', 'run_id'])
+        expect(parameters).toMatchObject({ properties: { action: { const: 'runs' } } })
+      } else {
+        expect(parameters).toMatchObject({
+          properties: {
+            action: {
+              enum: expect.arrayContaining(['add', 'list', 'update', 'pause', 'resume', 'remove', 'run', 'runs'])
+            }
+          }
+        })
+      }
+    }
+  })
+
+  it('rejects fields from other cron actions and keeps management exclusive to the global tool', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('strict', instruction)
+    const cron = scheduleTool('cron')
+    const project = createCoordinatorTools(true).find(({ name }) => name === 'cron')!
+    await expect(project.execute(origin, { action: 'add', ...input }, signal)).resolves.toMatchObject({ isError: true })
+    expect(listPaPlans()).toEqual([])
+    const { id: plan_id } = savePaPlan(origin, input)
+    const identity = { plan_id, expected_revision: 1 }
+    const patch = { instruction: 'Changed' }
+    for (const args of [
+      { action: 'list', plan_id },
+      { action: 'runs', ...identity },
+      { action: 'runs', session_id: origin.sessionId },
+      { action: 'add', ...input, plan_id },
+      { action: 'update', ...identity },
+      { action: 'update', ...identity, patch: {} },
+      { action: 'edit', ...identity, patch },
+      { action: 'pause', ...identity, patch },
+      { action: 'run', ...identity, operationId: 'forged' },
+      { action: 'remove', ...identity, owner: 'global' }
+    ]) {
+      await expect(cron.execute(origin, args, signal)).resolves.toMatchObject({ isError: true })
+    }
+    expect(listPaPlans()).toMatchObject([{ id: plan_id, revision: 1, instruction, state: 'active' }])
+    expect(fixture.db.select().from(agentTaskRunTable).all()).toEqual([])
   })
 
   it('persists a rephrased reminder once for a live interactive PA request', async () => {
@@ -155,10 +207,10 @@ describe('PA schedule contracts', () => {
     const { id, nextRun } = savePaPlan(origin, request)
     const replacement = { ...request, id, expectedRevision: 1, instruction: 'Replace the plan.' }
     expect(() => savePaPlan(origin, replacement)).toThrow()
-    const [{ plan_id }] = JSON.parse((await scheduleTool('list_schedule_plans').execute(origin, {}, signal)).output)
+    const [{ plan_id }] = JSON.parse((await scheduleTool('cron').execute(origin, { action: 'list' }, signal)).output)
     const patch = { instruction: 'Check this week’s report.', delivery: 'conditional', condition: 'Only new risks.' }
-    const change = { plan_id, expected_revision: 1, action: 'edit', patch }
-    const updated = await scheduleTool('change_schedule_plan').execute(origin, change, signal)
+    const change = { plan_id, expected_revision: 1, action: 'update', patch }
+    const updated = await scheduleTool('cron').execute(origin, change, signal)
     expect(JSON.parse(updated.output)).toMatchObject({ ...patch, revision: 2, nextRun })
     expect(savePaPlan(origin, request)).toMatchObject({ ...patch, id, revision: 2, nextRun })
     expect(() => savePaPlan(origin, { ...request, instruction: patch.instruction })).toThrow(
@@ -188,14 +240,22 @@ describe('PA schedule contracts', () => {
     const host = seedCoordinatorTurn(fixture.db)
     const saved = await create(host.next('create', instruction), input)
     const [plan] = listPaPlans()
-    expect(JSON.parse(saved.output)).toMatchObject({ plan_id: plan.id, revision: 1 })
+    expect(JSON.parse(saved.output)).toMatchObject({
+      plan_id: plan.id,
+      revision: 1,
+      actions: ['update', 'pause', 'run', 'remove']
+    })
     const next = host.next('run', 'Run it once now.')
-    const change = scheduleTool('change_schedule_plan')
+    const change = scheduleTool('cron')
     const args = { action: 'run', plan_id: plan.id, expected_revision: 1 }
     const result = JSON.parse((await change.execute(next, args, signal)).output)
     expect(result).toMatchObject({ plan_id: plan.id, plan_revision: 1, run_id: expect.any(String) })
     expect(JSON.parse((await change.execute(next, args, signal)).output)).toMatchObject({ run_id: result.run_id })
     expect(fixture.db.select().from(agentTaskRunTable).all()).toMatchObject([{ id: result.run_id }])
+    const lookup = async (run_id: string) =>
+      JSON.parse((await change.execute(next, { action: 'runs', run_id }, signal)).output)
+    expect(await lookup(result.run_id)).toMatchObject([result])
+    expect(await lookup('unknown')).toEqual([])
   })
 
   it('requires a live window, protects bindings and acknowledges the original run across later revision', async () => {
@@ -283,22 +343,21 @@ describe('PA schedule contracts', () => {
   it('rejects previously exposed plan tools after their interactive turn ends', async () => {
     const host = seedCoordinatorTurn(fixture.db)
     const origin = host.next('schedule-request', instruction)
-    const createTool = scheduleTool('create_schedule_plan')
-    const listTool = scheduleTool('list_schedule_plans')
-    const changeTool = scheduleTool('change_schedule_plan')
-    await expect(createTool.execute(origin, input, signal)).resolves.not.toHaveProperty('isError')
+    const cron = scheduleTool('cron')
+    await expect(cron.execute(origin, { action: 'add', ...input }, signal)).resolves.not.toHaveProperty('isError')
     const [plan] = listPaPlans()
     const turn = host.next('change-request', 'Pause the report reminder.')
-    const listed = await listTool.execute(turn, {}, signal)
+    const listed = await cron.execute(turn, { action: 'list' }, signal)
     const [{ plan_id }] = JSON.parse(listed.output)
     host.next('later-request', 'List my plans.')
 
-    await expect(listTool.execute(turn, {}, signal)).resolves.toMatchObject({ isError: true })
+    await expect(cron.execute(turn, { action: 'list' }, signal)).resolves.toMatchObject({ isError: true })
+    await expect(cron.execute(turn, { action: 'runs' }, signal)).resolves.toMatchObject({ isError: true })
     await expect(
-      createTool.execute(turn, { ...input, instruction: 'Pause the report reminder.' }, signal)
+      cron.execute(turn, { action: 'add', ...input, instruction: 'Pause the report reminder.' }, signal)
     ).resolves.toMatchObject({ isError: true })
     await expect(
-      changeTool.execute(turn, { action: 'pause', plan_id, expected_revision: plan.revision }, signal)
+      cron.execute(turn, { action: 'pause', plan_id, expected_revision: plan.revision }, signal)
     ).resolves.toMatchObject({ isError: true })
     await expect(
       invokeChange({ action: 'pause', id: plan.id, expectedRevision: plan.revision }, { senderId: 'gone' })
@@ -371,9 +430,9 @@ describe('PA schedule contracts', () => {
     await expect(create(origin, input)).resolves.not.toHaveProperty('isError')
 
     const turn = host.next('change-request', 'Pause the report reminder.')
-    const listed = await scheduleTool('list_schedule_plans').execute(turn, {}, signal)
+    const listed = await scheduleTool('cron').execute(turn, { action: 'list' }, signal)
     const [{ plan_id, revision }] = JSON.parse(listed.output)
-    const change = scheduleTool('change_schedule_plan')
+    const change = scheduleTool('cron')
     const args = { action: 'pause', plan_id, expected_revision: revision }
     await expect(change.execute(turn, { ...args, expected_revision: revision + 1 }, signal)).resolves.toMatchObject({
       isError: true
@@ -381,6 +440,11 @@ describe('PA schedule contracts', () => {
     expect(listPaPlans()).toMatchObject([{ state: 'active' }])
     const result = await change.execute(turn, args, signal)
     expect(JSON.parse(result.output)).toMatchObject({ state: 'paused' })
+    const resumed = await change.execute(turn, { ...args, action: 'resume' }, signal)
+    expect(JSON.parse(resumed.output)).toMatchObject({ state: 'active', plan_id })
+    const removed = await change.execute(turn, { ...args, action: 'remove' }, signal)
+    expect(JSON.parse(removed.output)).toEqual({ plan_id, removed: true })
+    expect(listPaPlans()).toEqual([])
   })
 
   it('leaves plan ownership in the selected project with either coordinator target', async () => {
@@ -565,7 +629,7 @@ describe('PA schedule contracts', () => {
       await expect(create(origin, { ...input, owner: 'project' })).resolves.not.toHaveProperty('isError')
     }
     const turn = host.next('identify-reminder', 'Pause the reminder for ' + projects[0].name)
-    const list = await scheduleTool('list_schedule_plans').execute(turn, {}, signal)
+    const list = await scheduleTool('cron').execute(turn, { action: 'list' }, signal)
     const plans: { projectName: string; workspace_id: string; plan_id: string; revision: number }[] = JSON.parse(
       list.output
     )
@@ -579,7 +643,7 @@ describe('PA schedule contracts', () => {
     }
     const selected = plans.find((card) => card.projectName === projects[0].name)!
     await expect(
-      scheduleTool('change_schedule_plan').execute(
+      scheduleTool('cron').execute(
         turn,
         { plan_id: selected.plan_id, expected_revision: selected.revision, action: 'pause' },
         signal
@@ -726,7 +790,7 @@ describe('PA schedule contracts', () => {
       nonBypassableApprovalTools: new Set(),
       delegationTools: new Set()
     }
-    const registration = createCoordinatorTools()
+    const registration = createCoordinatorTools(scope === 'project')
     createDurableCoordinatorTools(
       native as unknown as Parameters<typeof createDurableCoordinatorTools>[0],
       {
@@ -744,9 +808,9 @@ describe('PA schedule contracts', () => {
       approval,
       registration
     )
-    const invoke = (tool: string) => {
+    const invoke = (tool: string, args: Record<string, unknown> = {}) => {
       const name = coordinatorToolRuntimeName(tool)
-      const call = { id: 'call', name, arguments: {} }
+      const call = { id: 'call', name, arguments: args }
       return beforeTool(
         call,
         {
@@ -763,19 +827,23 @@ describe('PA schedule contracts', () => {
     }
     await expect(invoke('list_work')).resolves.toBeUndefined()
     const denied = { block: expect.any(String) }
+    await expect(invoke('cron', { action: 'runs' })).resolves.toBeUndefined()
+    await expect(invoke('cron', { action: 'runs', input_id: 'absent' })).resolves.toMatchObject({
+      block: expect.stringContaining('input_id')
+    })
     if (workspaceId !== undefined) {
       await expect(invoke('reply')).resolves.toEqual(denied)
       await expect(invoke('send_to_user')).resolves.toBeUndefined()
-      await expect(invoke('list_schedule_plans')).resolves.toEqual(denied)
-      await expect(scheduleTool('list_schedule_plans').execute(origin, {}, signal)).resolves.toMatchObject({
+      await expect(invoke('cron', { action: 'list' })).resolves.toEqual(denied)
+      await expect(scheduleTool('cron').execute(origin, { action: 'list' }, signal)).resolves.toMatchObject({
         isError: true
       })
       return
     }
-    await expect(invoke('list_schedule_plans')).resolves.toBeUndefined()
+    await expect(invoke('cron', { action: 'list' })).resolves.toBeUndefined()
     interactive = false
-    await expect(invoke('list_schedule_plans')).resolves.toEqual(denied)
+    await expect(invoke('cron', { action: 'list' })).resolves.toEqual(denied)
     interactive = true
-    await expect(invoke('list_schedule_plans')).resolves.toBeUndefined()
+    await expect(invoke('cron', { action: 'list' })).resolves.toBeUndefined()
   })
 })

@@ -21,6 +21,7 @@ import { assertOutsideManagedStorageMutation } from '@main/services/file'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -58,11 +59,6 @@ import {
   currentPaScheduleNoticeAllowed,
   PA_SCHEDULE_DELIVERY_EXTENSION
 } from './paScheduleDeliveryTools'
-import {
-  createPaScheduleStatusTool,
-  PA_SCHEDULE_STATUS_EXTENSION,
-  PA_SCHEDULE_STATUS_TOOL
-} from './paScheduleStatusTool'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
@@ -122,12 +118,14 @@ export async function prepareDurableDesktop(
   })
   const projectRoot =
     getCoordinatorRootThreadId && personalAssistantService.getCoordinatorBinding(session.id)?.workspaceId
-  const coordinatorTools = createCoordinatorTools()
+  const coordinatorTools = createCoordinatorTools(Boolean(projectRoot))
   const workApprovals = new Map<string, CoordinatorWorkApproval>()
-  // Normal sessions already register these two read tools on cherry-tools.
+  // Shared names must stay available on ordinary sessions through their original MCP server.
   const coordinatorToolNames = new Set(
     coordinatorTools
-      .filter(({ name }) => getCoordinatorRootThreadId || (name !== 'session_search' && name !== 'session_read'))
+      .filter(
+        ({ name }) => getCoordinatorRootThreadId || !['session_search', 'session_read', CRON_TOOL_NAME].includes(name)
+      )
       .map(({ name }) => coordinatorToolRuntimeName(name))
   )
   const mountedPolicies = listBuiltinToolPolicies({ mountedServers })
@@ -282,8 +280,6 @@ export async function prepareDurableDesktop(
       delegationTools: policies('delegation'),
       ...(!restricted &&
         durableRoot && {
-          canReadScheduleStatus: (name: string) =>
-            name === PA_SCHEDULE_STATUS_TOOL && !!durableRoot.getNativeRootThreadId(),
           canUseScheduleObservation: () => currentPaScheduleObservationAllowed(durableRoot),
           canStageScheduleNotice: (name: string) =>
             name === PA_SCHEDULE_DELIVERY_TOOL && currentPaScheduleNoticeAllowed(scheduledNoticeScope, session.id)
@@ -394,8 +390,6 @@ export async function prepareDurableDesktop(
           )
         if (plan.delivery !== 'silent')
           registry.install(createPaScheduleDeliveryTools(native, durableRoot, approval, scheduledNoticeScope))
-      } else if (durableRoot) {
-        registry.install(createPaScheduleStatusTool(native, durableRoot))
       }
       if (durableRoot && getCoordinatorRootThreadId) {
         // Reserve the entire namespace, but expose only the directions this fixed root can use.
@@ -412,6 +406,7 @@ export async function prepareDurableDesktop(
                 'reply',
                 'send_to_user',
                 'cancel_work',
+                CRON_TOOL_NAME,
                 'session_search',
                 'session_read'
               ].includes(name)
@@ -465,7 +460,12 @@ export async function prepareDurableDesktop(
             hooks: [
               native.hook(
                 native.GenerationTask,
-                coordinatorReminderHooks(session.id, root.getNativeRootThreadId, root.contextId)
+                coordinatorReminderHooks(
+                  session.id,
+                  root.getNativeRootThreadId,
+                  root.contextId,
+                  Boolean(getCoordinatorRootThreadId)
+                )
               )
             ]
           })
@@ -498,15 +498,11 @@ export async function prepareDurableDesktop(
     const scheduleDeliveryName = namespace
       ? `${namespace}/${PA_SCHEDULE_DELIVERY_EXTENSION}`
       : PA_SCHEDULE_DELIVERY_EXTENSION
-    const statusExtensionName = namespace
-      ? `${namespace}/${PA_SCHEDULE_STATUS_EXTENSION}`
-      : PA_SCHEDULE_STATUS_EXTENSION
     const rootOnlyExtensions = new Set([
       taskResultName,
       coordinatorToolsName,
       scheduleDeliveryName,
-      scheduleObservationName,
-      statusExtensionName
+      scheduleObservationName
     ])
     const disabledTools = installed
       .flatMap((extension) => extension.tools ?? [])

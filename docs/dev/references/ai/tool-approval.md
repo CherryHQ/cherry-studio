@@ -374,11 +374,12 @@ continues to send messages to the coordinator. Windows re-read live
 requests on opening. Pi Durable can register a fresh request after restart.
 The usual stream idle timeout still applies. Expired calls stay closed.
 
-In a live interactive root with a responder, Pi can read a managed plan's
-status using the [native status tool](./agent-session-runtime.md#personal-assistant-managed-plans).
-This grant applies only to that installed tool. Disabled tools, child threads,
-unattended turns and external MCP tools receive no extra permissions.
-The status query still verifies the current input and plan owner.
+The [coordinator cron tool](./agent-session-runtime.md#personal-assistant-managed-plans)
+uses the built-in cron approval policy. Main verifies the root, current input
+and scope for each action. Only an interactive global coordinator can manage
+plans. A project coordinator can only query its own runs. Forked threads
+do not receive coordinator plan results. An ordinary conversation keeps
+its Agent-scoped cron permissions even when it executes PA work.
 
 An exact replay of previously accepted work reads its receipt without
 asking again. Main checks the original sender, input, item, argument
@@ -429,7 +430,7 @@ cross-session delegation retain their own checks. Plan restrictions, disabled to
 protected SQLite files and native path checks still apply. Claude Code keeps its
 existing SDK and workspace rules.
 
-Pi Durable checks the calling root's own turn for `cron` mutations. External
+For ordinary Agent tasks, Pi Durable checks the calling root’s own turn for `cron` mutations. External
 channels and other headless turns without the grant can use `cron list`
 but cannot create, update, pause, resume, or remove scheduled tasks through `cron`. This applies
 even when the channel uses Full Access.

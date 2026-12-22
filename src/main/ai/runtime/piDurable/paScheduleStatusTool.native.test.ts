@@ -6,26 +6,32 @@ import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { agentSessionContextTable as contexts } from '@data/db/schemas/agentSessionContext'
 import { agentTaskRunTable as runs } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 
-import { createPaScheduleStatusTool, PA_SCHEDULE_STATUS_TOOL } from './paScheduleStatusTool'
+import { coordinatorReminderHooks } from './coordinatorReminderHooks'
+import { createDurableCoordinatorTools } from './durableCoordinatorTools'
+
+const cron = 'mcp__cherry_tools__cron'
 
 const context = BACKGROUND_CONTEXT
 const statusCall = (id: string, args: Record<string, string> = {}) =>
-  fauxToolCall(PA_SCHEDULE_STATUS_TOOL, args, { id })
+  fauxToolCall(cron, { action: 'runs', ...args }, { id })
 
 function response(...calls: ReturnType<typeof statusCall>[]) {
   return fauxAssistantMessage(calls, { stopReason: 'toolUse' })
 }
 
-describe('schedule_run_status through the native root tool', () => {
+describe('cron runs through the native coordinator tool', () => {
   const dbh = setupTestDatabase()
   let harness: native.Harness | undefined
   afterEach(async () => {
@@ -97,13 +103,30 @@ describe('schedule_run_status through the native root tool', () => {
     const storage = new MemoryStorage()
     const registry = native.createRegistry()
     registry.install(
-      createPaScheduleStatusTool(native, {
-        agentId: owner.agentId,
-        sessionId: owner.sessionId,
-        contextId: turn.contextId,
-        getNativeRootThreadId: () => rootThread,
-        readSubmission: storage.submission.bind(storage)
-      })
+      createDurableCoordinatorTools(
+        native,
+        {
+          agentId: owner.agentId,
+          sessionId: owner.sessionId,
+          contextId: turn.contextId,
+          getNativeRootThreadId: () => rootThread,
+          readSubmission: storage.submission.bind(storage)
+        },
+        {
+          sessionId: owner.sessionId,
+          workspacePath: '/tmp',
+          agentDataPath: '/tmp',
+          additionalReadOnlyRoots: [],
+          getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          getPermissionMode: () => 'default',
+          isDisabled: () => false,
+          autoApprovedTools: new Set([cron]),
+          approvalRequiredTools: new Set(),
+          nonBypassableApprovalTools: new Set(),
+          delegationTools: new Set()
+        },
+        createCoordinatorTools()
+      )
     )
     const fake = fauxProvider({ tokensPerSecond: 100_000 })
     const models = createModels()
@@ -121,6 +144,7 @@ describe('schedule_run_status through the native root tool', () => {
       context
     )
     const rootThread = String(conversation.id)
+    dbh.db.update(contexts).set({ nativeThreadId: rootThread }).where(eq(contexts.id, turn.contextId)).run()
     const run = async (target = conversation) => {
       fake.setResponses([...steps, fauxAssistantMessage('Done.')])
       const submission = await target.submit({ type: 'input', content: 'First request', requestId: 'first' }, context)
@@ -138,7 +162,7 @@ describe('schedule_run_status through the native root tool', () => {
         entries.items
           .flatMap(({ model }) => model ?? [])
           .flatMap((message) =>
-            message.role === 'toolResult' && message.toolName === PA_SCHEDULE_STATUS_TOOL
+            message.role === 'toolResult' && message.toolName === cron
               ? ([
                   [
                     message.toolCallId,
@@ -154,6 +178,34 @@ describe('schedule_run_status through the native root tool', () => {
     }
     return { run, task, conversation }
   }
+
+  it('withholds private cron results from forks but leaves ordinary cron history intact', async () => {
+    const results = [
+      cron,
+      'schedule_run_status',
+      'mcp__cherry_tools__list_schedule_plans',
+      'mcp__cherry_tools__create_schedule_plan',
+      'mcp__cherry_tools__change_schedule_plan'
+    ].map((toolName) => ({
+      role: 'toolResult' as const,
+      toolName,
+      toolCallId: toolName,
+      timestamp: 1,
+      isError: false,
+      content: [{ type: 'text' as const, text: 'sensitive result' }]
+    }))
+    async function project(threadId: number, coordinatorRoot = false) {
+      return coordinatorReminderHooks('session', () => '1', 'context', coordinatorRoot).beforeRequest(
+        { messages: results },
+        { conversationId: threadId } as native.HookApi,
+        context
+      )
+    }
+    const hidden = { content: [{ type: 'text', text: '[]' }] }
+    expect(await project(1, true)).toEqual({ messages: results })
+    expect(await project(2, true)).toMatchObject({ messages: results.map(() => hidden) })
+    expect(await project(2)).toMatchObject({ messages: [results[0], hidden, ...results.slice(2)] })
+  })
 
   it('allows an omitted input for one live input and preserves empty lookup results', async () => {
     const { run, task } = await start([
@@ -180,7 +232,9 @@ describe('schedule_run_status through the native root tool', () => {
       { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
       context
     )
-    expect((await run(fork)).get('selected')).toEqual({ isError: false, text: '[]' })
+    const forkResults = await run(fork)
+    expect(forkResults.get('selected')).toMatchObject({ isError: true })
+    expect(forkResults.get('selected')?.text).not.toContain('completed-run')
   })
 
   it('requires an explicit current input when steered and keeps lookup within the selected input scope', async () => {

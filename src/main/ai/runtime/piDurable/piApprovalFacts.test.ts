@@ -189,34 +189,17 @@ beforeEach(() => {
 })
 
 describe('desktop facts and approvals through the shared behavior gate', () => {
-  it('allows a live root to read its own run status without opening a denial-only approval', async () => {
-    const tool = 'schedule_run_status'
-    const { context, handler, emitted } = buildGate()
-    context.canReadScheduleStatus = (name) => name === tool
-    await expect(readPiApprovalFacts(context, tool, {})).resolves.toMatchObject({ autoApproved: true })
-    await expect(handler(toolEvent(tool, {}), extCtx)).resolves.toBeUndefined()
+  it('respects the cron policy without granting other status tools an approval exemption', async () => {
+    const tool = 'mcp__cherry_tools__cron'
+    const { context, handler, emitted } = buildGate({ autoApprovedTools: new Set([tool]) })
+    const args = { action: 'runs' }
+    await expect(handler(toolEvent(tool, args), extCtx)).resolves.toBeUndefined()
     expect(emitted).toHaveLength(0)
-
-    await expect(readPiApprovalFacts(context, tool, {}, { fromSubagent: true })).resolves.toMatchObject({
-      autoApproved: false
-    })
-    await expect(readPiApprovalFacts(context, 'mcp__external__schedule_run_status', {})).resolves.toMatchObject({
-      autoApproved: false
-    })
-    await expect(
-      readPiApprovalFacts({ ...context, getExternalMcpApproval: () => 'prompt' }, tool, {})
-    ).resolves.toMatchObject({
-      approvalRequired: true,
-      autoApproved: false
-    })
-    await expect(readPiApprovalFacts(buildGate().context, tool, {})).resolves.toMatchObject({ autoApproved: false })
+    for (const other of ['schedule_run_status', 'mcp__external__cron']) {
+      await expect(readPiApprovalFacts(context, other, args)).resolves.toMatchObject({ autoApproved: false })
+    }
     context.isDisabled = () => true
-    await expect(handler(toolEvent(tool, {}), extCtx)).resolves.toMatchObject({ block: true })
-    context.isDisabled = () => false
-    context.getInteractionState = () => ({ currentTurn: 'headless', userResponse: 'unavailable' })
-    await expect(readPiApprovalFacts(context, tool, {})).resolves.toMatchObject({ autoApproved: false })
-    context.getInteractionState = () => ({ currentTurn: 'interactive', userResponse: 'unavailable' })
-    await expect(readPiApprovalFacts(context, tool, {})).resolves.toMatchObject({ autoApproved: false })
+    await expect(handler(toolEvent(tool, args), extCtx)).resolves.toMatchObject({ block: true })
   })
 
   // Catch session-wide shell grants bypassing each invocation or role constraints on a child.

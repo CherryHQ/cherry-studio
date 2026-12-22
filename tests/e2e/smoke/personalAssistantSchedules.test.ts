@@ -38,9 +38,7 @@ import {
 import { uiLocator } from './utils/uiLocator'
 
 const tools = {
-  create: 'mcp__cherry_tools__create_schedule_plan',
-  list: 'mcp__cherry_tools__list_schedule_plans',
-  change: 'mcp__cherry_tools__change_schedule_plan',
+  cron: 'mcp__cherry_tools__cron',
   read: 'schedule_read_source',
   previous: 'schedule_previous_observation',
   record: 'schedule_record_observation',
@@ -55,7 +53,10 @@ const scheduleCard = z.object({
   state: z.enum(['active', 'paused', 'blocked', 'completed', 'missed']),
   runningCount: z.number().int().nonnegative()
 })
-const modelPlan = scheduleCard.extend({ plan_id: z.uuid() })
+const modelPlan = scheduleCard.extend({
+  plan_id: z.uuid(),
+  actions: z.array(z.enum(['update', 'pause', 'resume', 'run', 'remove']))
+})
 const modelRun = z.object({
   plan_id: z.uuid(),
   plan_revision: z.int().positive(),
@@ -237,8 +238,9 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
   try {
     await sendAssistantMessage(first, prompt)
     const { turn, request } = await readTurn(model, 'receive two reminders', prompt)
-    expect(declaredTools.parse(turn.body.tools).map(({ function: tool }) => tool.name)).toContain(tools.create)
+    expect(declaredTools.parse(turn.body.tools).map(({ function: tool }) => tool.name)).toContain(tools.cron)
     const args = {
+      action: 'add',
       input_id: request,
       item: 1,
       owner: 'global',
@@ -249,11 +251,12 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
       timezone: 'UTC',
       trigger
     }
-    const create = await callTool(model, turn, 'create the desk report reminder', tools.create, args)
+    const create = await callTool(model, turn, 'create the desk report reminder', tools.cron, args)
     const card = toolJson(create.request, create.call, modelPlan)
-    const retry = await callTool(model, create.request, 'replay the same authorized create', tools.create, args)
+    expect(card.actions).toContain('update')
+    const retry = await callTool(model, create.request, 'replay the same authorized create', tools.cron, args)
     expect(toolJson(retry.request, retry.call, modelPlan)).toEqual(card)
-    const other = await callTool(model, retry.request, 'create a separate reminder for the same PA', tools.create, {
+    const other = await callTool(model, retry.request, 'create a separate reminder for the same PA', tools.cron, {
       ...args,
       item: 2,
       instruction: sibling
@@ -308,17 +311,20 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
   const runPrompt = 'Run the updated weekly desk report reminder now.'
   await sendAssistantMessage(page, runPrompt)
   const { turn, request } = await readTurn(model, 'receive explicit manual run request', runPrompt)
-  const list = await callTool(model, turn, 'resolve the intended reminder', tools.list, { input_id: request })
+  const list = await callTool(model, turn, 'resolve the intended reminder', tools.cron, {
+    action: 'list',
+    input_id: request
+  })
   const target = toolJson(list.request, list.call, z.array(modelPlan)).find(
     ({ instruction }) => instruction === revised
   )
   if (!target) throw new Error('The intended reminder was not visible to the model')
   expect(target.plan_id).toBe(before.id)
   const runArgs = { input_id: request, plan_id: target.plan_id, expected_revision: target.revision, action: 'run' }
-  const firstRun = await callTool(model, list.request, 'register the authorized manual reminder', tools.change, runArgs)
+  const firstRun = await callTool(model, list.request, 'register the authorized manual reminder', tools.cron, runArgs)
   const registered = toolJson(firstRun.request, firstRun.call, modelRun)
   expect(registered).toMatchObject({ plan_id: before.id, plan_revision: target.revision })
-  const replay = await callTool(model, firstRun.request, 'repeat the exact manual run request', tools.change, runArgs)
+  const replay = await callTool(model, firstRun.request, 'repeat the exact manual run request', tools.cron, runArgs)
   expect(toolJson(replay.request, replay.call, modelRun)).toMatchObject({
     plan_id: before.id,
     plan_revision: target.revision,
@@ -488,10 +494,27 @@ async function askProgress(page: Page, model: PersonalAssistantModel) {
     progressQuestion
   )
   expect(inspectRequest(turn).containsText(unrelatedMarker)).toBe(false)
-  const list = await callTool(model, turn, 'read live schedule progress', tools.list, { input_id: request })
+  const list = await callTool(model, turn, 'read live schedule progress', tools.cron, {
+    action: 'list',
+    input_id: request
+  })
   const state = toolJson(list.request, list.call, z.array(modelPlan)).find(({ instruction }) => instruction === monitor)
-  expect(state?.runningCount).toBe(1)
-  const answer = await callTool(model, list.request, 'publish verified current run count', paTools.publish, {
+  if (!state) throw new Error('The project monitor was not visible to the model')
+  expect(state.runningCount).toBe(1)
+  const running = await callTool(model, list.request, 'read the running project plan', tools.cron, {
+    action: 'runs',
+    input_id: request,
+    plan_id: state.plan_id
+  })
+  expect(toolJson(running.request, running.call, z.array(modelRun))).toEqual([
+    {
+      plan_id: state.plan_id,
+      plan_revision: state.revision,
+      run_id: runs(state.plan_id).find(({ status }) => status === 'running')?.id,
+      status: 'running'
+    }
+  ])
+  const answer = await callTool(model, running.request, 'publish verified current run count', paTools.publish, {
     input_id: request,
     message: progressAnswer
   })
@@ -601,7 +624,8 @@ test('checks the live project source and only delivers new register entries afte
     const candidates = toolJson(list.request, list.call, sessionTargets)
     const target = candidates.sessions.find(({ name }) => name === project.session)
     if (!target) throw new Error('The existing worker was not offered in this project')
-    const create = await callTool(model, list.request, 'create the project’s change monitor', tools.create, {
+    const create = await callTool(model, list.request, 'create the project’s change monitor', tools.cron, {
+      action: 'add',
       input_id: request,
       item: 1,
       owner: 'project',
@@ -787,7 +811,8 @@ test('continues the original placed schedule after restarting with its project p
   const reminderPrompt = `Every ${day} at 09:00 UTC. ${barrier}`
   await sendAssistantMessage(page, reminderPrompt)
   const reminder = await readTurn(model, 'receive the independent reminder', reminderPrompt)
-  const reminderCreated = await callTool(model, reminder.turn, 'create the startup barrier', tools.create, {
+  const reminderCreated = await callTool(model, reminder.turn, 'create the startup barrier', tools.cron, {
+    action: 'add',
     input_id: reminder.request,
     owner: 'global',
     execution: 'remind',
@@ -810,7 +835,8 @@ test('continues the original placed schedule after restarting with its project p
   const targets = toolJson(listed.request, listed.call, sessionTargets).sessions
   const target = targets.find(({ name }) => name === project.session)
   if (!target) throw new Error('The project execution session is unavailable')
-  const created = await callTool(model, listed.request, 'create the project schedule', tools.create, {
+  const created = await callTool(model, listed.request, 'create the project schedule', tools.cron, {
+    action: 'add',
     input_id: request.request,
     owner: 'project',
     execution: 'work',
@@ -987,7 +1013,8 @@ test('collects two scheduled assignments before publishing one Personal Assistan
   const prompt = `Every ${day} at 09:00 UTC, delegate these two independent tasks and report after both finish.\n${instruction}`
   await sendAssistantMessage(page, prompt)
   const { turn, request } = await readTurn(model, 'receive the scheduled coordination request', prompt)
-  const created = await callTool(model, turn, 'save one global coordination plan', tools.create, {
+  const created = await callTool(model, turn, 'save one global coordination plan', tools.cron, {
+    action: 'add',
     input_id: request,
     owner: 'global',
     execution: 'coordinate',

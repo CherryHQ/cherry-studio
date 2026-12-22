@@ -264,9 +264,9 @@ vi.mock('@main/ai/mcp/servers/coordinatorTools', async (importOriginal) => {
   const actual = await importOriginal<typeof CoordinatorTools>()
   return {
     ...actual,
-    createCoordinatorTools: () =>
+    createCoordinatorTools: (projectRoot = false) =>
       mocks.useActualCoordinatorTools
-        ? actual.createCoordinatorTools()
+        ? actual.createCoordinatorTools(projectRoot)
         : [
             {
               name: 'dispatch_work',
@@ -522,12 +522,14 @@ describe('desktop Pi Durable connection', () => {
         }
         const coordinatorInput = input
         const coordinatorSnapshot = snapshot
+        mocks.useActualCoordinatorTools = true
         sharedHosts()
         mocks.capture.mockImplementation(async (sessionId: string) => ({
           ...(sessionId === ordinaryInput.sessionId ? ordinarySnapshot : coordinatorSnapshot),
           session: agentSessionService.getById(sessionId)
         }))
         setScript([assistantReply('Which option would you prefer?')])
+        const declarations = new Map<boolean, string>()
         async function checkTools(root: Awaited<ReturnType<typeof connect>>, coordinator: boolean) {
           const callCount = script.calls.length
           await root.connection.send({ message: message('Help me choose between two options.') })
@@ -539,6 +541,9 @@ describe('desktop Pi Durable connection', () => {
           expect(tools).toEqual(expect.arrayContaining(['read', 'write', 'tool_search']))
           expect(tools.includes(dispatch)).toBe(coordinator)
           expect.soft(tools.includes('AskUserQuestion')).toBe(!coordinator)
+          const serialized = JSON.stringify(script.calls[callCount].tools)
+          if (!declarations.has(coordinator)) declarations.set(coordinator, serialized)
+          else expect(serialized).toBe(declarations.get(coordinator))
         }
         const pa = await connect()
         await checkTools(pa, true)
@@ -600,6 +605,45 @@ describe('desktop Pi Durable connection', () => {
       expect(tools).not.toContain(send)
       expect(tools).not.toContain(start)
     })
+
+    it.each(['ordinary', 'global', 'project'] as const)(
+      'keeps a single role-appropriate cron contract on the %s root after tool search',
+      async (role) => {
+        const workspaceId = snapshot.session.workspaceId
+        if (role !== 'ordinary') await selectCoordinator()
+        if (role === 'project') {
+          personalAssistantService.enableProject({ workspaceId })
+          const project = personalAssistantService.ensureProjectCoordinator(workspaceId)
+          input = { ...input, sessionId: project.mainSessionId, agentId: project.agentId }
+          snapshot = {
+            ...snapshot,
+            session: agentSessionService.getById(project.mainSessionId),
+            agent: { ...agentService.getAgent(project.agentId)!, model: modelId }
+          }
+        }
+        mocks.useActualCoordinatorTools = true
+        await mountDesktopServers()
+        const cron = 'mcp__cherry_tools__cron'
+        setScript([
+          assistantReply([toolCallPart('find-cron', 'tool_search', { query: cron, limit: 1 })], 'toolUse'),
+          assistantReply('Checked the available schedules.')
+        ])
+        const { settled } = await mainTurn(message('What schedule tools are available?'))
+        expect((await settled).threw).toBeUndefined()
+        const tools = script.calls[1].tools
+        const matches = tools.filter(({ name }) => name.startsWith(cron))
+        expect(matches.map(({ name }) => name)).toEqual([cron])
+        const schema = JSON.stringify(matches[0].parameters)
+        expect(schema.includes('"input_id"')).toBe(role !== 'ordinary')
+        expect(schema.includes('"owner_work_id"')).toBe(role === 'global')
+        expect(schema.includes('"reuse_session"')).toBe(role === 'ordinary')
+        expect(schema.includes('"add"')).toBe(role !== 'project')
+        expect(schema).toContain('"runs"')
+        for (const request of script.calls) {
+          expect(request.tools.map(({ name }) => name)).not.toContain('schedule_run_status')
+        }
+      }
+    )
 
     it.each(['coordinator', 'ordinary'] as const)(
       'exposes exactly one appropriate session search and read contract on the %s root',
@@ -3295,7 +3339,7 @@ console.log(JSON.stringify({ visible, denied }));`
         expect(tools).not.toContain(coordinateProjectTool)
         if (scenario === 'ordinary') expect(tools).not.toContain(parentReplyTool)
         else expect(tools).toContain(parentReplyTool)
-        expect(tools).not.toContain('mcp__cherry_tools__create_schedule_plan')
+        expect(tools).not.toContain('schedule_run_status')
         expect(findToolOutput('unauthorized-native-coordinate')).toMatchObject({ isError: true })
         expect(findToolOutput('unauthorized-native-parent-reply')).toMatchObject({ isError: true })
         expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
@@ -3440,7 +3484,7 @@ console.log(JSON.stringify({ visible, denied }));`
         const offered = script.calls[0].tools.map(({ name }) => name)
         expect(offered).toContain(dispatch)
         expect(offered).toContain('tool_search')
-        expect(offered).not.toContain('mcp__cherry_tools__create_schedule_plan')
+        expect(offered).not.toContain('mcp__cherry_tools__cron')
         expect(offered.includes('schedule_read_source')).toBe(upload)
         if (upload) {
           const read = findToolOutput('read-approved')!
@@ -3670,7 +3714,8 @@ console.log(JSON.stringify({ visible, denied }));`
     expect(JSON.stringify(received.messages.slice(0, initial.messages.length))).toBe(JSON.stringify(initial.messages))
     expect(JSON.stringify(followup.messages.slice(0, received.messages.length))).toBe(JSON.stringify(received.messages))
     const tools = JSON.stringify(initial.tools)
-    expect(tools).toContain('mcp__cherry_tools__create_schedule_plan')
+    expect(tools).toContain('mcp__cherry_tools__cron')
+    expect(tools).not.toContain('schedule_run_status')
     expect(tools).not.toContain('schedule_request_delivery')
     expect(tools).not.toContain('schedule_read_source')
     expect(JSON.stringify(received.tools)).toBe(tools)

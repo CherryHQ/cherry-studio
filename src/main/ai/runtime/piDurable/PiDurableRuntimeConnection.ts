@@ -28,7 +28,6 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { loggerService } from '@logger'
 import {
   claimNextTurnScheduleAwareness,
-  readOwnerScheduleAwareness,
   releaseUnsubmittedScheduleAwareness
 } from '@main/ai/agents/paScheduleAwareness'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
@@ -798,8 +797,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (
       !this.context?.nativeThreadId ||
       this.context.nativeThreadId !== this.handle?.thread.id ||
-      (!this.desktop?.coordinatorRoot &&
-        !readOwnerScheduleAwareness(this.input.sessionId, draft.inputId, this.context.id).length)
+      (!this.desktop?.coordinatorRoot && !this.input.managedScheduleWake)
     )
       return draft
     return { ...draft, includeInputReference: true }
@@ -828,6 +826,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       })
       if (
         fresh &&
+        this.desktop?.coordinatorRoot &&
         !this.managedSchedule &&
         !this.input.managedScheduleInitialization &&
         !this.input.managedScheduleWake &&
@@ -843,6 +842,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.admission = submitted.catch(() => undefined)
     const result = await submitted
     if (
+      this.desktop?.coordinatorRoot &&
       !this.managedSchedule &&
       !this.input.managedScheduleWake &&
       (result.status === 'rejected' || result.status === 'unsupported')

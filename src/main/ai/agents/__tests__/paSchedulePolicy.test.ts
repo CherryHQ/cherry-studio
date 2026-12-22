@@ -643,12 +643,13 @@ describe('Personal Assistant schedule policy', () => {
       outcome: 'success'
     })
     const origin = host.next('plan-and-revise', 'Schedule a follow-up, then revise this report.')
-    const tool = createCoordinatorTools().find((t) => t.name === 'create_schedule_plan')!
+    const tool = createCoordinatorTools().find((t) => t.name === 'cron')!
     const base = planInput()
     const create = (revision: number, item = 1) =>
       tool.execute(
         origin,
         {
+          action: 'add',
           ...base,
           item,
           ...(role === 'owner'
