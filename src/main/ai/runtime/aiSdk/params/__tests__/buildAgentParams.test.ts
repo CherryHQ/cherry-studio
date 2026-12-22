@@ -654,6 +654,94 @@ describe('buildAgentParams provider resolution', () => {
     expect(result.options.providerOptions?.groq).toEqual({ serviceTier: 'flex', seed: 7, extra: true })
   })
 
+  describe('OpenRouter reasoning composition through model parameters and call overrides', () => {
+    describe.each(['openrouter', 'custom-local', 'flat'] as const)('%s', (parameterForm) => {
+      const scenarios = [
+        { custom: { exclude: true }, override: undefined, expected: { effort: 'high', exclude: true } },
+        { custom: { effort: 'low', exclude: true }, override: undefined, expected: { effort: 'low', exclude: true } },
+        {
+          custom: { max_tokens: 2000, exclude: true },
+          override: undefined,
+          expected: { max_tokens: 2000, exclude: true }
+        },
+        {
+          custom: { max_tokens: 2000, exclude: true },
+          override: { effort: 'high' },
+          expected: { effort: 'high', exclude: true }
+        },
+        {
+          custom: { effort: 'low', exclude: true },
+          override: { max_tokens: 3000 },
+          expected: { max_tokens: 3000, exclude: true }
+        }
+      ]
+      it.each(scenarios)('composes $custom with call $override', async ({ custom, override, expected }) => {
+        let captured: Record<string, unknown> | undefined
+        resolveProviderAiSdkConfigMock.mockResolvedValue({
+          config: {
+            providerId: 'openrouter',
+            providerSettings: {
+              fetch: async (_url: unknown, init?: RequestInit) => {
+                captured = JSON.parse(String(init?.body))
+                return Response.json({
+                  id: 'fixture',
+                  choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+                })
+              }
+            }
+          },
+          credentialReceipt: { attribution: 'unknown' }
+        })
+        const provider = makeProvider({
+          id: 'custom-local',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+              adapterFamily: 'openrouter',
+              baseUrl: 'https://example.com/v1'
+            }
+          }
+        })
+        const model = makeModel({
+          id: 'custom-local::reasoner',
+          providerId: 'custom-local',
+          apiModelId: 'reasoner',
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          reasoning: { selectableEfforts: ['low', 'high'], controls: [{ kind: 'effort', values: ['low', 'high'] }] },
+          customParameters: [
+            {
+              name: parameterForm === 'flat' ? 'reasoning' : parameterForm,
+              type: 'json',
+              value: JSON.stringify(parameterForm === 'flat' ? custom : { reasoning: custom })
+            }
+          ]
+        })
+        const result = await buildAgentParams({
+          request: {
+            conversation: CONVERSATION,
+            reasoningEffort: 'high',
+            ...(override && { callOverrides: { providerOptions: { openrouter: { reasoning: override } } } })
+          },
+          signal: undefined,
+          provider,
+          model
+        })
+        expect(result.options.providerOptions?.openrouter?.reasoning).toEqual(expected)
+        const sdk = createOpenRouter({
+          apiKey: 'fixture',
+          fetch: result.sdkConfig.providerSettings.fetch as typeof globalThis.fetch
+        })
+        await sdk.chat('reasoner').doGenerate({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+          providerOptions: result.options.providerOptions
+        })
+        expect(captured?.reasoning).toEqual(expected)
+        expect(captured).not.toHaveProperty('reasoningEffort')
+        expect(captured).not.toHaveProperty('reasoning_effort')
+      })
+    })
+  })
+
   it('keeps custom reasoning fields while a gateway call overrides its effort', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: { providerId: 'openrouter', providerSettings: {} },

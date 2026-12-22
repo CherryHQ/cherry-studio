@@ -91,6 +91,7 @@ import {
   buildCapabilityProviderOptions,
   extractAiSdkStandardParams,
   mergeCustomProviderParameters,
+  mergeProviderOptions,
   resolveServiceTierWireValue
 } from '../../../utils/options'
 import { getCustomParameters } from '../../../utils/reasoning'
@@ -1005,18 +1006,7 @@ export function applyCallOverrides(
 
   let providerOptions = base.providerOptions
   if (callOverrides.providerOptions) {
-    const merged: ProviderOptions = { ...providerOptions }
-    for (const [pid, opts] of Object.entries(callOverrides.providerOptions)) {
-      const previous = merged[pid]
-      merged[pid] = {
-        ...previous,
-        ...opts,
-        ...(pid === 'openrouter' && isPlainObject(previous?.reasoning) && isPlainObject(opts.reasoning)
-          ? { reasoning: { ...previous.reasoning, ...opts.reasoning } }
-          : {})
-      }
-    }
-    providerOptions = merged
+    providerOptions = mergeProviderOptions(providerOptions, callOverrides.providerOptions)
   }
   return { standardParams, providerOptions }
 }

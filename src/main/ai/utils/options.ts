@@ -4,7 +4,7 @@ import type { GoogleGenerativeAIProviderOptions } from '@ai-sdk/google'
 import type { OpenAIResponsesProviderOptions } from '@ai-sdk/openai'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { XaiResponsesProviderOptions } from '@ai-sdk/xai'
-import type { JSONValue } from 'ai'
+import { isPlainObject } from 'es-toolkit'
 import { merge } from 'es-toolkit/compat'
 
 import type { ResolvedServiceTierControl } from '@data/services/ProviderRegistryService'
@@ -97,7 +97,7 @@ export function buildCapabilityProviderOptions(
     endpointType: EndpointType | undefined
     reasoning: ResolvedReasoningInvocation
   }
-): Record<string, Record<string, JSONValue>> {
+): ProviderOptions {
   const rawProviderId = context.runtimeProviderId
   const providerOptionsKey = context.providerOptionsKey
   const resolvedReasoningOptions = capabilities.enableReasoning
@@ -220,6 +220,28 @@ export function isCustomProviderNamespace(
   return Object.hasOwn(providerOptions, key) || key === rawProviderId
 }
 
+/** Merge provider options while keeping OpenRouter reasoning controls mutually exclusive across layers. */
+export function mergeProviderOptions(base: ProviderOptions, overrides: ProviderOptions): ProviderOptions {
+  const result = { ...base }
+  for (const [providerId, options] of Object.entries(overrides)) {
+    const previous = result[providerId]
+    result[providerId] = { ...previous, ...options }
+    if (providerId !== 'openrouter' || !isPlainObject(previous?.reasoning) || !isPlainObject(options?.reasoning))
+      continue
+    const reasoning = {
+      ...(previous.reasoning as ProviderOptions[string]),
+      ...(options.reasoning as ProviderOptions[string])
+    }
+    if (Object.hasOwn(options.reasoning, 'effort') && !Object.hasOwn(options.reasoning, 'max_tokens')) {
+      delete reasoning.max_tokens
+    } else if (Object.hasOwn(options.reasoning, 'max_tokens') && !Object.hasOwn(options.reasoning, 'effort')) {
+      delete reasoning.effort
+    }
+    result[providerId].reasoning = reasoning
+  }
+  return result
+}
+
 /**
  * For OpenAI-compatible adapter families, rename `reasoning_effort` → `reasoningEffort` —
  * AI SDK silently drops the snake_case form.
@@ -229,11 +251,11 @@ export function isCustomProviderNamespace(
  * OpenAI Chat Completions dialect and silently drop snake_case reasoning keys.
  */
 export function mergeCustomProviderParameters(
-  providerOptions: Record<string, Record<string, JSONValue>>,
+  providerOptions: ProviderOptions,
   providerParams: Record<string, any>,
   rawProviderId: string,
   adapterFamily: AppProviderId = rawProviderId
-): Record<string, Record<string, JSONValue>> {
+): ProviderOptions {
   const actualAiSdkProviderIds = Object.keys(providerOptions)
   const primaryAiSdkProviderId = actualAiSdkProviderIds[0]
   const normalizedProviderParams =
@@ -252,41 +274,12 @@ export function mergeCustomProviderParameters(
       !Array.isArray(normalizedProviderParams[key])
         ? normalizeOpenAICompatibleParams(normalizedProviderParams[key])
         : normalizedProviderParams[key]
-    if (actualAiSdkProviderIds.includes(key)) {
-      result = {
-        ...result,
-        [key]: {
-          ...result[key],
-          ...value
-        }
-      }
-    } else if (key === rawProviderId && !actualAiSdkProviderIds.includes(rawProviderId)) {
-      if (key === SystemProviderIds.gateway) {
-        result = {
-          ...result,
-          [key]: {
-            ...result[key],
-            ...value
-          }
-        }
-      } else {
-        result = {
-          ...result,
-          [primaryAiSdkProviderId]: {
-            ...result[primaryAiSdkProviderId],
-            ...value
-          }
-        }
-      }
-    } else {
-      result = {
-        ...result,
-        [primaryAiSdkProviderId]: {
-          ...result[primaryAiSdkProviderId],
-          [key]: value
-        }
-      }
-    }
+    const target =
+      actualAiSdkProviderIds.includes(key) || (key === rawProviderId && key === SystemProviderIds.gateway)
+        ? key
+        : primaryAiSdkProviderId
+    const options = isProviderNamespace ? value : { [key]: value }
+    result = mergeProviderOptions(result, { [target]: options })
   }
   return result
 }

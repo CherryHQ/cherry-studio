@@ -71,7 +71,7 @@ describe('custom OpenRouter reasoning request serialization', () => {
         const options =
           entry === 'gateway'
             ? (mapReasoningEffortToProviderOptions(provider, model, effort === 'default' ? undefined : effort) ?? {})
-            : (buildCapabilityProviderOptions(
+            : buildCapabilityProviderOptions(
                 model,
                 provider,
                 { enableReasoning: true, enableWebSearch: false, enableGenerateImage: false },
@@ -89,7 +89,7 @@ describe('custom OpenRouter reasoning request serialization', () => {
                     profile: providerRegistryService.resolveReasoningProfile(provider, model, endpointType).wire
                   })
                 }
-              ) as ProviderOptions)
+              )
         const { body, path } = await captureRequest(options)
         expect(path).toBe('/v1/chat/completions')
         expect(body).not.toHaveProperty('reasoningEffort')
