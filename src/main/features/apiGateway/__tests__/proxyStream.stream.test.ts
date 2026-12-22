@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
 import type { LanguageModelV3FunctionTool } from '@ai-sdk/provider'
@@ -115,6 +117,7 @@ vi.mock('../adapters', () => ({
   }
 }))
 
+import { wireFixture } from '../../../../../packages/agent-runtime-claude-code/tests/wireFixture'
 import { StreamAdapterFactory, type OutputFormat } from '../adapters'
 import { AnthropicMessageConverter } from '../adapters/converters/AnthropicMessageConverter'
 import { OpenAiResponsesMessageConverter } from '../adapters/converters/OpenAiResponsesMessageConverter'
@@ -263,6 +266,87 @@ async function processAndCaptureStreamMessages(
 
   return mockStreamPrompt.mock.calls[0][0].messages as CherryUIMessage[]
 }
+
+describe('Copilot Opus 5.5 Anthropic responses', () => {
+  const alias = 'copilot:claude-opus-5-5'
+  const dotted = 'claude-opus-5.5'
+
+  async function respond(apiModelId: string, stream: boolean) {
+    vi.mocked(StreamAdapterFactory.createAdapter).mockImplementationOnce(
+      RealStreamAdapterFactory.createAdapter.bind(RealStreamAdapterFactory)
+    )
+    vi.mocked(StreamAdapterFactory.getFormatter).mockImplementationOnce(
+      RealStreamAdapterFactory.getFormatter.bind(RealStreamAdapterFactory)
+    )
+    mockIsInternalAgentRequest.mockReturnValue(true)
+    mockGetProvider.mockReturnValue({ id: 'copilot', name: 'Copilot', isEnabled: true })
+    mockListModels.mockReturnValue([
+      {
+        id: createUniqueModelId('copilot', dotted),
+        providerId: 'copilot',
+        apiModelId: dotted,
+        contextWindow: 1_000_000,
+        capabilities: [],
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      }
+    ])
+    const pending = processMessage({
+      params: createAnthropicParams(apiModelId, [{ role: 'user', content: 'hello' }], stream, 'copilot'),
+      inputFormat: 'anthropic',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers({ 'x-api-key': 'internal-agent-key' })
+    })
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    expect(mockStreamPrompt.mock.calls[0][0]).toMatchObject({
+      uniqueModelId: 'copilot::claude-opus-5.5',
+      resolvedModel: { model: { apiModelId: dotted } }
+    })
+    commit(captured.listener!)
+    captured.listener!.onChunk({ type: 'message-metadata', messageMetadata: { stats: { inputTokens: 42 } } })
+    await captured.listener!.onDone({} as any)
+    return pending
+  }
+
+  async function usageEvents(apiModelId: string) {
+    const response = await respond(apiModelId, true)
+    const body = await readAll(response.body)
+    const events = Array.from(body.matchAll(/^event: message_(?:start|delta)\ndata: (.+)$/gm), ([, data]) =>
+      JSON.parse(data)
+    )
+    expect(events.map((event) => event.type)).toEqual(['message_start', 'message_delta'])
+    return events
+  }
+
+  it('keeps the declared budget live before ClaudeOwner receives the first result', async () => {
+    const events = await usageEvents('claude-opus-5-5')
+    expect.soft(events[0].message.model).toBe(alias)
+    const model = `${alias}[1m]`
+    const test = await wireFixture({ model, contextWindow: { model, tokens: 1_000_000, outputReservation: 64_000 } })
+    try {
+      // The gateway reports input tokens in message_delta after opening with zero usage.
+      for (const event of events) {
+        const uuid = randomUUID()
+        test.send({ type: 'stream_event', uuid, session_id: test.sessionId, parent_tool_use_id: null, event })
+        await test.view.event((message) => 'uuid' in message && message.uuid === uuid)
+      }
+      expect(test.view.snapshot.contextUsage).toMatchObject({
+        status: 'confirmed',
+        value: { used: { tokens: 42 }, contextWindow: 1_000_000, outputReservation: { tokens: 64_000 } }
+      })
+    } finally {
+      await test.close()
+    }
+  })
+
+  it('returns the alias in a non-streaming message', async () => {
+    const response = await respond('claude-opus-5-5', false)
+    await expect(response.json()).resolves.toMatchObject({ model: alias })
+  })
+
+  it('preserves an exact dotted address in message_start', async () => {
+    expect((await usageEvents(dotted))[0].message.model).toBe('copilot:claude-opus-5.5')
+  })
+})
 
 describe('processMessage (Anthropic client tools)', () => {
   it.each(

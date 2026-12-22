@@ -163,7 +163,13 @@ export async function resolveGatewayRequest(
     !continuation && resolvedTarget ? resolvedTarget : await resolveGatewayModelAddress(modelAddress, isInternalRequest)
   // A continuation can select a different model from the one inspected before replay.
   if (incoming.usesGatewayCatalog) await assertGatewayModelAccess(resolvedAddress, modelAddress)
-  const { providerId, apiModelId: modelId, uniqueModelId, provider: resolvedProvider } = resolvedAddress
+  const {
+    providerId,
+    apiModelId: modelId,
+    responseApiModelId,
+    uniqueModelId,
+    provider: resolvedProvider
+  } = resolvedAddress
   const logContext = { providerId, modelId, ...(agentSessionId ? { agentSessionId } : {}) }
 
   logger.info(`Starting ${isStreaming ? 'streaming' : 'non-streaming'} message`, {
@@ -192,6 +198,7 @@ export async function resolveGatewayRequest(
     endpoint,
     uniqueModelId,
     modelId,
+    responseApiModelId,
     modelAddress,
     logContext
   }
