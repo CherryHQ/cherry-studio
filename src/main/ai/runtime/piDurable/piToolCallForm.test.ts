@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { buildFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
+
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { resolvePiToolCallForm } from './piToolCallForm'
 
