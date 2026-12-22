@@ -379,10 +379,7 @@ export function useModelSelectorData({
     }
 
     displayGroups.forEach((group) => {
-      const visibleModels = group.models.filter(
-        ({ model }) => !showPinnedModels || searchText.length > 0 || !pinnedIdSet.has(model.id)
-      )
-      const modelRows = visibleModels.map(({ model, provider }) =>
+      const modelRows = group.models.map(({ model, provider }) =>
         createModelItem(
           model,
           provider,

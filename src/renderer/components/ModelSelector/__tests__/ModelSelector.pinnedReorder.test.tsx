@@ -40,8 +40,22 @@ let pinnedIds: string[]
 const reorderPin = vi.fn()
 const onSelect = vi.fn()
 const onOpenChange = vi.fn()
-const row = (name: string) => screen.getByTestId('model-selector-item-openai::' + name)
-const order = () => screen.getAllByRole('option').map((option) => option.getAttribute('data-testid')?.split('::')[1])
+const pinnedRow = (name: string) => screen.getByTestId('model-selector-item-openai::' + name + '_pinned')
+const providerRow = (name: string) => screen.getByTestId('model-selector-item-openai::' + name)
+const row = (name: string) =>
+  screen.queryByTestId('model-selector-item-openai::' + name + '_pinned') ?? providerRow(name)
+const order = () => {
+  const seen = new Set<string>()
+  return screen
+    .getAllByRole('option')
+    .map((option) =>
+      option
+        .getAttribute('data-testid')
+        ?.split('::')[1]
+        ?.replace(/_pinned$/, '')
+    )
+    .filter((name): name is string => Boolean(name && !seen.has(name) && seen.add(name)))
+}
 function show(showPinnedModels = true, withTags = false, mountStrategy?: 'lazy-keep') {
   const selector = (open = true) => (
     <ModelSelector
@@ -103,7 +117,7 @@ async function showLongList() {
   models = Array.from({ length: 30 }, (_, i) => ({ ...defaultModels[0], id: 'openai::m' + i, name: 'm' + i }))
   pinnedIds = models.map(({ id }) => id)
   pinIdByEntityId = new Map(models.map(({ id, name }) => [id, 'pin-' + name]))
-  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(31 * 36)
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(62 * 36)
   show()
   const list = await screen.findByRole('listbox')
   const scroller = list.querySelector<HTMLElement>('.dynamic-virtual-list')!
@@ -118,7 +132,7 @@ async function showLongList() {
 
 it('steps beyond the mounted pins and drops after the last favorite', async () => {
   const scroller = await showLongList()
-  expect(screen.queryByTestId('model-selector-item-openai::m29')).toBeNull()
+  expect(screen.queryByTestId('model-selector-item-openai::m29_pinned')).toBeNull()
   await startRowDrag('pinned:openai::m0')
   for (let i = 0; i < 30; i++) fireEvent.keyDown(document, { key: 'ArrowDown', code: 'ArrowDown' })
   const offset = scroller.scrollTop
@@ -130,7 +144,7 @@ it('steps beyond the mounted pins and drops after the last favorite', async () =
 it('keeps a scrolled favorite in view on keyboard pickup', async () => {
   const scroller = await showLongList()
   scroller.scrollTo({ top: 400 })
-  await screen.findByTestId('model-selector-item-openai::m15')
+  await screen.findByTestId('model-selector-item-openai::m15_pinned')
   await startRowDrag('pinned:openai::m15')
   const offset = scroller.scrollTop
   for (let i = 0; i < 15; i++) fireEvent.keyDown(document, { key: 'ArrowUp', code: 'ArrowUp' })
@@ -270,7 +284,7 @@ it('keeps the dropped row focused and blocks another drag while the write is pen
   const dropped = row('C')
   pinStatus = { isMutating: true }
   refresh()
-  expect(row('C')).toBe(dropped)
+  expect(pinnedRow('C')).toBe(dropped)
   expect(source).toHaveFocus()
   expect(fireEvent.keyDown(source, { code: 'Space', key: ' ' })).toBe(true)
   expect(document.querySelector('[data-dnd-overlay]')).toBeEmptyDOMElement()
@@ -279,7 +293,7 @@ it('keeps the dropped row focused and blocks another drag while the write is pen
   await act(async () => pending.resolve())
   pinStatus = {}
   refresh()
-  expect(row('C')).toBe(dropped)
+  expect(pinnedRow('C')).toBe(dropped)
   expect(source).toHaveFocus()
 })
 
@@ -345,7 +359,7 @@ it('removes drag targets during search', async () => {
   show()
   fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'openai::A' } })
   await waitFor(() => expect(screen.queryByTestId('model-selector-item-openai::B')).toBeNull())
-  expect(row('A')).toBeVisible()
+  expect(providerRow('A')).toBeVisible()
   await expect(startRowDrag('pinned:openai::A')).rejects.toThrow('No drag-and-drop row')
 })
 

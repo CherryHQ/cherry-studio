@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type * as IconLibrary from '@cherrystudio/ui/icons'
@@ -6,7 +7,23 @@ import type { UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { ModelSelector } from '../ModelSelector'
-import type { ModelSelectorModelItem, UseModelSelectorDataOptions } from '../types'
+import type { FlatListItem, ModelSelectorModelItem, UseModelSelectorDataOptions } from '../types'
+
+const mockControls = vi.hoisted(() => ({
+  dynamicPins: false,
+  pinnedIds: [] as UniqueModelId[],
+  extraTailCount: 0,
+  listeners: new Set<() => void>(),
+  notify() {
+    this.listeners.forEach((listener) => listener())
+  },
+  reset() {
+    this.dynamicPins = false
+    this.pinnedIds = []
+    this.extraTailCount = 0
+    this.listeners.clear()
+  }
+}))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@cherrystudio/ui/icons', async (importOriginal) => ({
@@ -14,30 +31,74 @@ vi.mock('@cherrystudio/ui/icons', async (importOriginal) => ({
   useIcon: () => undefined
 }))
 vi.mock('../useModelSelectorData', () => ({
-  useModelSelectorData: ({ selectedModelIds = [] }: UseModelSelectorDataOptions) => ({
-    availableTags: [],
-    getModelPresentation: () => ({ tags: [] }),
-    isLoading: false,
-    isPinActionDisabled: false,
-    canReorderPinned: false,
-    reorderPinnedModel: vi.fn(),
-    listItems: items,
-    modelItems: items,
-    navigableItems: items,
-    pinnedIds: [],
-    refetchModels: async () => {},
-    refetchPinnedModels: async () => {},
-    refetchProviders: async () => {},
-    resetTags: () => {},
-    resolvedSelectedModelIds: selectedModelIds,
-    selectableModelsById: new Map(items.map((item) => [item.modelId, item.model])),
-    selectedTags: [],
-    sortedProviders: [provider],
-    tagSelection: {},
-    togglePin: async () => {},
-    toggleTag: () => {},
-    visibleSelectedModelIdSet: new Set(selectedModelIds)
-  })
+  useModelSelectorData: ({ selectedModelIds = [] }: UseModelSelectorDataOptions) => {
+    const [, setTick] = useState(0)
+    const subscribe = (listener: () => void) => {
+      mockControls.listeners.add(listener)
+      return () => mockControls.listeners.delete(listener)
+    }
+    if (mockControls.dynamicPins) {
+      // Lightweight re-render trigger when test mutates pinnedIds/extraTailCount.
+      const trigger = () => setTick((n) => n + 1)
+      if (mockControls.listeners.size === 0) subscribe(trigger)
+    }
+    const pinnedSet = new Set(mockControls.pinnedIds)
+    const baseItems = mockControls.dynamicPins
+      ? items.map((item) => ({ ...item, isPinned: pinnedSet.has(item.modelId) }))
+      : items
+    const extraItems: ModelSelectorModelItem[] = Array.from({ length: mockControls.extraTailCount }, (_, idx) => {
+      const id = `openai::extra-${idx}` as UniqueModelId
+      return {
+        ...items[0],
+        key: id,
+        modelId: id,
+        modelIdentifier: `extra-${idx}`,
+        model: { ...items[0].model, id, name: `Extra ${idx}` }
+      }
+    })
+    const pinnedSection: FlatListItem[] =
+      mockControls.dynamicPins && mockControls.pinnedIds.length > 0
+        ? [
+            { key: 'pinned-group', type: 'group', groupKind: 'pinned' },
+            ...mockControls.pinnedIds.flatMap((id) => {
+              const found = baseItems.find((item) => item.modelId === id)
+              return found ? [{ ...found, key: `${id}_pinned`, groupKind: 'pinned' as const, isPinned: true }] : []
+            })
+          ]
+        : []
+    const listItems: FlatListItem[] = [...pinnedSection, ...baseItems, ...extraItems]
+    const modelItems = listItems.filter((item): item is ModelSelectorModelItem => item.type === 'model')
+    return {
+      availableTags: [],
+      getModelPresentation: () => ({ tags: [] }),
+      isLoading: false,
+      isPinActionDisabled: false,
+      canReorderPinned: false,
+      reorderPinnedModel: vi.fn(),
+      listItems,
+      modelItems,
+      navigableItems: modelItems,
+      pinnedIds: mockControls.pinnedIds,
+      refetchModels: async () => {},
+      refetchPinnedModels: async () => {},
+      refetchProviders: async () => {},
+      resetTags: () => {},
+      resolvedSelectedModelIds: selectedModelIds,
+      selectableModelsById: new Map(baseItems.map((item) => [item.modelId, item.model])),
+      selectedTags: [],
+      sortedProviders: [provider],
+      tagSelection: {},
+      togglePin: async (modelId: UniqueModelId) => {
+        if (!mockControls.dynamicPins) return
+        mockControls.pinnedIds = mockControls.pinnedIds.includes(modelId)
+          ? mockControls.pinnedIds.filter((id) => id !== modelId)
+          : [...mockControls.pinnedIds, modelId]
+        mockControls.notify()
+      },
+      toggleTag: () => {},
+      visibleSelectedModelIdSet: new Set(selectedModelIds)
+    }
+  }
 }))
 
 const provider: Provider = {
@@ -99,6 +160,7 @@ afterEach(async () => {
   Reflect.deleteProperty(document, 'elementFromPoint')
   // Flush the virtualizer scroll debounce before the DOM environment is torn down.
   await act(() => vi.runOnlyPendingTimersAsync())
+  mockControls.reset()
   vi.useRealTimers()
   vi.restoreAllMocks()
   if (originalScrollTo) Object.defineProperty(HTMLElement.prototype, 'scrollTo', originalScrollTo)
@@ -237,4 +299,79 @@ it('confirms a hovered model without scrolling', async () => {
   const { enter, onSelect } = await openHoveredList()
   enter()
   expect(onSelect).toHaveBeenCalledWith(items[1].model)
+})
+
+it('preserves scroll position and keeps the row visible when pinning and unpinning from a provider group', async () => {
+  mockControls.dynamicPins = true
+  render(
+    <ModelSelector
+      open
+      multiple={false}
+      value={items[0].model}
+      trigger={<button type="button">Choose model</button>}
+      onSelect={vi.fn()}
+    />
+  )
+  const viewport = await waitFor(() => document.querySelector('.dynamic-virtual-list') as HTMLElement)
+  await act(() => vi.advanceTimersByTimeAsync(150))
+
+  // Scroll down so Model 25 is visible inside the viewport.
+  const initialTop = 25 * 36
+  viewport.scrollTo({ top: initialTop })
+  await act(() => vi.advanceTimersByTimeAsync(200))
+  const rowEl = await waitFor(() => {
+    const el = viewport.querySelector<HTMLElement>('[data-model-selector-item-key="openai::model-25"]')
+    expect(el).not.toBeNull()
+    return el!
+  })
+  const pinButton = within(rowEl).getByRole('button')
+  fireEvent.click(pinButton)
+
+  // Compensated upward by pinned-group (28px) + pinned row (36px) = 64px in real heights (or 72px when all rows are 36px in jsdom).
+  await waitFor(() => expect(viewport.scrollTop).toBeGreaterThanOrEqual(initialTop + 64))
+  const pinnedProviderRow = viewport.querySelector<HTMLElement>('[data-model-selector-item-key="openai::model-25"]')!
+  expect(pinnedProviderRow).not.toBeNull()
+  const unpinButton = within(pinnedProviderRow).getByRole('button', { name: /取消收藏|unpin/i })
+  expect(unpinButton).toBeInTheDocument()
+
+  // Unpinning from the provider row returns scrollTop back to initialTop without jumping.
+  const scrollTopWhilePinned = viewport.scrollTop
+  fireEvent.click(unpinButton)
+  await waitFor(() => expect(viewport.scrollTop).toBeLessThan(scrollTopWhilePinned))
+  expect(Math.abs(viewport.scrollTop - initialTop)).toBeLessThanOrEqual(8)
+})
+
+it('does not jump back to the selected model on an async navigableKeys update after pinning', async () => {
+  mockControls.dynamicPins = true
+  render(
+    <ModelSelector
+      open
+      multiple={false}
+      value={items[0].model}
+      trigger={<button type="button">Choose model</button>}
+      onSelect={vi.fn()}
+    />
+  )
+  const viewport = await waitFor(() => document.querySelector('.dynamic-virtual-list') as HTMLElement)
+  await act(() => vi.advanceTimersByTimeAsync(150))
+
+  const initialTop = 25 * 36
+  viewport.scrollTo({ top: initialTop })
+  await act(() => vi.advanceTimersByTimeAsync(200))
+  const rowEl = await waitFor(() => {
+    const el = viewport.querySelector<HTMLElement>('[data-model-selector-item-key="openai::model-25"]')
+    expect(el).not.toBeNull()
+    return el!
+  })
+  fireEvent.click(within(rowEl).getByRole('button'))
+  await waitFor(() => expect(viewport.scrollTop).toBeGreaterThanOrEqual(initialTop + 64))
+  const afterPinTop = viewport.scrollTop
+
+  // Simulate a second async refetch changing navigableKeys while open.
+  act(() => {
+    mockControls.extraTailCount = 1
+    mockControls.notify()
+  })
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  expect(viewport.scrollTop).toBe(afterPinTop)
 })

@@ -80,6 +80,15 @@ const DEFAULT_PRIORITIZED_PROVIDER_IDS: readonly string[] = []
 const MODEL_SELECTOR_NAVIGATION_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Enter'])
 const DEFAULT_MODEL_SELECTOR_KEYBOARD_PAGE_SIZE = Math.max(1, Math.floor(MODEL_SELECTOR_CONTENT_HEIGHT / ITEM_HEIGHT))
 
+function getLeadingPinnedSectionHeight(items: readonly FlatListItem[]): number {
+  let height = 0
+  for (const item of items) {
+    if (item.type === 'action' || item.groupKind !== 'pinned') break
+    height += ITEM_HEIGHT
+  }
+  return height
+}
+
 const estimateModelSelectorItemSize = () => ITEM_HEIGHT
 type ModelSelectorScrollAlign = NonNullable<Parameters<DynamicVirtualListRef['scrollToIndex']>[1]>['align']
 
@@ -321,7 +330,7 @@ function ModelRow({
   optionId: string
   isFocused: boolean
   onMouseEnter: MouseEventHandler<HTMLDivElement>
-  onPin: (modelId: UniqueModelId) => void
+  onPin: (modelId: UniqueModelId, itemKey: string, groupKind: ModelSelectorModelItem['groupKind']) => void
   onSelect: (item: ModelSelectorModelItem) => void
   showCheckbox: boolean
   showPinActions: boolean
@@ -387,7 +396,7 @@ function ModelRow({
       className="size-4 rounded-sm hover:bg-transparent"
       pinned={item.isPinned}
       selected={isSelected}
-      onClick={() => onPin(item.modelId)}>
+      onClick={() => onPin(item.modelId, item.key, item.groupKind)}>
       <Star className={cn('size-3', item.isPinned && 'fill-warning text-warning')} aria-hidden="true" />
     </ModelSelectorRowActionButton>
   )
@@ -447,7 +456,7 @@ function ModelRow({
         optionProps={{
           id: optionId,
           'aria-describedby': descriptionId,
-          'data-testid': `model-selector-item-${item.modelId}`
+          'data-testid': `model-selector-item-${item.key}`
         }}>
         <Tooltip content={item.model.name} delay={300} isDisabled={!isNameOverflowing} asChild>
           <span ref={nameRef} className="min-w-0 max-w-full shrink-0 truncate">
@@ -628,6 +637,16 @@ export function ModelSelector(props: ModelSelectorProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [virtualList, setVirtualList] = useState<DynamicVirtualListRef | null>(null)
   const skipNextFocusScroll = useRef(false)
+  const needsFocusScrollRef = useRef(true)
+  const prevScrollTriggerRef = useRef<{ open: boolean; deferredSearchText: string; selectedTagsKey: string } | null>(
+    null
+  )
+  const pinScrollAnchorRef = useRef<{
+    anchorKey: string
+    scrollTopBefore: number
+    anchorViewportOffset: number | null
+    pinnedSectionHeightBefore: number
+  } | null>(null)
   const ignoreNextMultiSelectCloseRef = useRef(false)
   const ignoreNextMultiSelectCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const focusScrollFrameRef = useRef<number | null>(null)
@@ -1095,18 +1114,33 @@ export function ModelSelector(props: ModelSelectorProps) {
   }, [emitSelection, setOpen])
 
   const handleTogglePin = useCallback(
-    (modelId: UniqueModelId) => {
+    (modelId: UniqueModelId, itemKey: string, groupKind: ModelSelectorModelItem['groupKind']) => {
       if (isPinActionDisabled) {
         return
       }
 
+      const scrollEl = virtualList?.scrollElement?.()
+      if (groupKind === 'provider' && scrollEl) {
+        const anchorIndex = listItemsRef.current.findIndex((entry) => entry.key === itemKey)
+        const virtualRow = virtualList?.getVirtualItems?.().find((entry) => entry.index === anchorIndex)
+        pinScrollAnchorRef.current = {
+          anchorKey: itemKey,
+          scrollTopBefore: scrollEl.scrollTop,
+          anchorViewportOffset: virtualRow ? virtualRow.start - scrollEl.scrollTop : null,
+          pinnedSectionHeightBefore: getLeadingPinnedSectionHeight(listItemsRef.current)
+        }
+      } else {
+        pinScrollAnchorRef.current = null
+      }
+
       skipNextFocusScroll.current = true
       togglePin(modelId).catch((error) => {
+        pinScrollAnchorRef.current = null
         logger.error('Failed to toggle model pin', error as Error, { modelId })
         toast.error(t('common.error'))
       })
     },
-    [isPinActionDisabled, t, togglePin]
+    [isPinActionDisabled, t, togglePin, virtualList]
   )
 
   const handleMultiSelectModeChange = useCallback(
@@ -1176,7 +1210,10 @@ export function ModelSelector(props: ModelSelectorProps) {
 
   const handleListScroll = useCallback(() => {
     isScrollingRef.current = true
-    if (!isProgrammaticScrollRef.current) shouldSyncPointerOnScrollIdleRef.current = true
+    if (!isProgrammaticScrollRef.current) {
+      needsFocusScrollRef.current = false
+      shouldSyncPointerOnScrollIdleRef.current = true
+    }
     if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
     scrollIdleTimerRef.current = setTimeout(() => {
       const syncPointer = shouldSyncPointerOnScrollIdleRef.current
@@ -1277,6 +1314,8 @@ export function ModelSelector(props: ModelSelectorProps) {
       suppressSelectAfterDragRef.current = false
       window.clearTimeout(resetSuppressionTimer.current)
       skipNextFocusScroll.current = false
+      needsFocusScrollRef.current = true
+      pinScrollAnchorRef.current = null
       setSearchText('')
       setFocusedItemKey('')
       setFilterExpandedOverride(null)
@@ -1294,15 +1333,33 @@ export function ModelSelector(props: ModelSelectorProps) {
   }, [open, runPendingCloseAction])
 
   useLayoutEffect(() => {
+    const prev = prevScrollTriggerRef.current
+    if (
+      !prev ||
+      prev.open !== open ||
+      prev.deferredSearchText !== deferredSearchText ||
+      prev.selectedTagsKey !== selectedTagsKey
+    ) {
+      prevScrollTriggerRef.current = { open, deferredSearchText, selectedTagsKey }
+      needsFocusScrollRef.current = true
+    }
+
     const currentNavigableItems = navigableItemsRef.current
-    if (!open || isLoading || currentNavigableItems.length === 0) {
+    if (!open || isLoading || currentNavigableItems.length === 0 || !virtualList) {
+      return
+    }
+
+    if (!needsFocusScrollRef.current) {
       return
     }
 
     if (skipNextFocusScroll.current) {
       skipNextFocusScroll.current = false
+      needsFocusScrollRef.current = false
       return
     }
+
+    needsFocusScrollRef.current = false
 
     const targetKey =
       deferredSearchText || selectedTagsKey.length > 0
@@ -1316,7 +1373,37 @@ export function ModelSelector(props: ModelSelectorProps) {
       // the first rows before jumping to the selected model on the next frame.
       focusItemBeforePaint(targetKey, 'start')
     }
-  }, [deferredSearchText, focusItemBeforePaint, isLoading, navigableKeys, open, selectedTagsKey])
+  }, [deferredSearchText, focusItemBeforePaint, isLoading, navigableKeys, open, selectedTagsKey, virtualList])
+
+  useLayoutEffect(() => {
+    const anchor = pinScrollAnchorRef.current
+    if (!open || !anchor || !virtualList) return
+
+    const pinnedSectionHeightAfter = getLeadingPinnedSectionHeight(listItems)
+    const heightDelta = pinnedSectionHeightAfter - anchor.pinnedSectionHeightBefore
+    if (heightDelta === 0) return
+
+    const scrollEl = virtualList.scrollElement?.()
+    if (!scrollEl) {
+      pinScrollAnchorRef.current = null
+      return
+    }
+
+    const anchorIndexAfter = listItems.findIndex((entry) => entry.key === anchor.anchorKey)
+    const nextVirtualRow =
+      anchorIndexAfter >= 0
+        ? virtualList.getVirtualItems?.().find((entry) => entry.index === anchorIndexAfter)
+        : undefined
+    const targetScrollTop =
+      anchor.anchorViewportOffset !== null && nextVirtualRow
+        ? Math.max(0, nextVirtualRow.start - anchor.anchorViewportOffset)
+        : Math.max(0, anchor.scrollTopBefore + heightDelta)
+
+    markProgrammaticScroll()
+    scrollEl.scrollTo({ top: targetScrollTop, behavior: 'auto' })
+    setFocusedItemKey(anchor.anchorKey)
+    pinScrollAnchorRef.current = null
+  }, [listItems, markProgrammaticScroll, open, setFocusedItemKey, virtualList])
 
   const rowRenderer = useCallback(
     (item: FlatListItem, index: number, detailPortalContainer?: SelectorShellLayout['portalContainer']) => {
