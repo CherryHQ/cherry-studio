@@ -29,12 +29,15 @@ messages or calls providers directly.
 
 ## Offer threshold
 
-The offer appears when the conversation's measured context usage reaches 80% of the
-selected model's context window. Topic chat derives the percentage from the active
-branch's `contextUsage`; agent sessions read `useAgentSessionContextUsage`. The offer
-is non-blocking, renders once per conversation until dismissed, and never generates,
-saves, or attaches anything by itself. A manual "Create handoff" action is available in
-any conversation with at least one message, regardless of usage.
+The offer appears when measured context usage reaches 80% of a model's context window.
+For a single topic reply, the percentage uses that reply's saved `contextUsage` count and
+its model's context window. For a multi-model assistant sibling group, it uses the highest
+valid measured percentage among the group's replies, pairing each saved count with that
+reply's model window; it does not estimate usage for a future turn. Agent sessions read
+`useAgentSessionContextUsage`. The offer is non-blocking, renders once per conversation
+until dismissed, and never generates, saves, or attaches anything by itself. A manual
+"Create handoff" action is available in any conversation with at least one message,
+regardless of usage.
 
 ## Generation source
 

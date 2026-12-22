@@ -1099,9 +1099,9 @@ export class AiService extends BaseService {
     const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
     const model = modelService.getByKey(providerId, modelId)
     if (!model.contextWindow) throw new Error('Set the selected model context window before generating a handoff')
-    const source = readHandoffSource(sessionId)
-    return this.runWithAbort(requestId, (signal) =>
-      buildHandoff(
+    return this.runWithAbort(requestId, async (signal) => {
+      const source = await readHandoffSource(sessionId, signal)
+      return buildHandoff(
         source,
         model.contextWindow!,
         async (prompt) => {
@@ -1123,7 +1123,7 @@ export class AiService extends BaseService {
         },
         signal
       )
-    )
+    })
   }
 
   async runTextRequest(requestId: string, request: AsInProcess<AiGenerateRequest>): Promise<AiGenerateResult> {

@@ -5,7 +5,7 @@ import { readAllConversationMessages } from '../readConversation'
 vi.mock('../readConversation', () => ({ readAllConversationMessages: vi.fn() }))
 const note = HANDOFF_HEADINGS.map((heading) => `## ${heading}\nEvidence or unknown.`).join('\n\n')
 describe('portable handoff', () => {
-  it('reads all stored selected-branch messages and omits reasoning and attachment locators', () => {
+  it('reads all stored selected-branch messages and omits reasoning and attachment locators', async () => {
     vi.mocked(readAllConversationMessages).mockReturnValue({
       source: 'topic',
       sessionId: 'topic',
@@ -22,17 +22,28 @@ describe('portable handoff', () => {
         }
       ]
     } as never)
-    const result = readHandoffSource('topic')
+    const result = await readHandoffSource('topic')
     expect(readAllConversationMessages).toHaveBeenCalledWith({ sessionId: 'topic' })
     expect(result).toContain('early constraint')
     expect(result).toContain('evidence.md')
     expect(result).not.toContain('private thought')
     expect(result).not.toContain('file:///private/raw')
   })
-  it('rejects empty history', () => {
+  it('rejects empty history', async () => {
     vi.mocked(readAllConversationMessages).mockReturnValue({ messages: [] } as never)
-    expect(() => readHandoffSource('empty')).toThrow('no messages')
+    await expect(readHandoffSource('empty')).rejects.toThrow('no messages')
   })
+  it('checks cancellation while serializing a long stored branch', async function () {
+    vi.mocked(readAllConversationMessages).mockReturnValue({
+      messages: new Array(300).fill({ role: 'user', data: { parts: [{ type: 'text', text: 'message' }] } })
+    } as never)
+    const controller = new AbortController()
+    setImmediate(function () {
+      controller.abort()
+    })
+    await expect(readHandoffSource('long', controller.signal)).rejects.toThrow()
+  })
+
   it('requires all six ordered sections and rejects malformed output', () => {
     expect(validateHandoff(note)).toBe(note)
     expect(() => validateHandoff('## Goals\nIncomplete')).toThrow('required sections')

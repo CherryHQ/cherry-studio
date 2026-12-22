@@ -26,7 +26,7 @@ import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { type ChatWriteActions, ChatWriteProvider } from '@renderer/hooks/chat/ChatWriteContext'
 import { SiblingsProvider } from '@renderer/hooks/SiblingsContext'
-import { useModelById } from '@renderer/hooks/useModel'
+import { useModelById, useModels } from '@renderer/hooks/useModel'
 import { useTopicMessages } from '@renderer/hooks/useTopicMessages'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic } from '@renderer/types/topic'
@@ -51,6 +51,48 @@ const EMPTY_UI_MESSAGES: CherryUIMessage[] = []
 const EMPTY_PARTS_BY_MESSAGE_ID = {}
 const EMPTY_STREAMING_LAYERS = { historyPartsByMessageId: EMPTY_PARTS_BY_MESSAGE_ID, liveMessageIds: [] as string[] }
 type ChatMainProps = ComponentProps<typeof ChatMain>
+
+function getHandoffContextPercentage(
+  messages: CherryUIMessage[],
+  activeNodeId: string | null,
+  candidates: Model[] | undefined,
+  fallbackModel: Pick<Model, 'id' | 'contextWindow'> | undefined
+): number | null {
+  const active = messages.find((message) => message.id === activeNodeId)
+  if (active?.role !== 'assistant') return null
+
+  const groupId = active.metadata?.siblingsGroupId
+  const group =
+    typeof groupId === 'number' && groupId > 0
+      ? messages.filter(
+          (message) =>
+            message.role === 'assistant' &&
+            message.metadata?.siblingsGroupId === groupId &&
+            message.metadata?.parentId === active.metadata?.parentId
+        )
+      : [active]
+  const contextWindows = new Map<UniqueModelId, number | undefined>()
+  for (const candidate of candidates ?? []) contextWindows.set(candidate.id, candidate.contextWindow)
+  if (fallbackModel?.contextWindow) contextWindows.set(fallbackModel.id, fallbackModel.contextWindow)
+
+  let highest: number | null = null
+  for (const message of group) {
+    const modelId = message.metadata?.modelId
+    const contextTokens = message.metadata?.stats?.contextTokens
+    if (
+      !isUniqueModelId(modelId) ||
+      typeof contextTokens !== 'number' ||
+      !Number.isFinite(contextTokens) ||
+      contextTokens < 0
+    )
+      continue
+    const contextWindow = contextWindows.get(modelId)
+    if (typeof contextWindow !== 'number' || !Number.isFinite(contextWindow) || contextWindow <= 0) continue
+    const percentage = (contextTokens / contextWindow) * 100
+    highest = highest === null ? percentage : Math.max(highest, percentage)
+  }
+  return highest
+}
 
 interface WarmTopicSlotSnapshot {
   chatMainProps: ChatMainProps
@@ -328,6 +370,7 @@ const ChatContentInner: FC<InnerProps> = ({
   // model: forwarding the reply's provider after a composer switch would send the
   // stored transcript and tool results to that provider. The usage display keeps
   // the reply's model because its context window matches the token count.
+  const { models: availableModels } = useModels()
   const { model: handoffModel } = useModelById(composerModelId)
   const { model: handoffUsageModel } = useModelById(contextUsage?.modelId ?? composerModelId)
   const lastUsedModelId = useMemo<UniqueModelId | null>(() => {
@@ -531,8 +574,13 @@ const ChatContentInner: FC<InnerProps> = ({
             modelCandidates={composerModelCandidates}
             hasMessages={Boolean(topic.activeNodeId)}
             percentage={
-              contextUsage && handoffUsageModel?.contextWindow
-                ? (contextUsage.contextTokens / handoffUsageModel.contextWindow) * 100
+              !isHistoryStale
+                ? getHandoffContextPercentage(
+                    uiMessages,
+                    activeNodeId,
+                    [...availableModels, ...(composerModelCandidates ?? [])],
+                    handoffUsageModel
+                  )
                 : null
             }
           />
