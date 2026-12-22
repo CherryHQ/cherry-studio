@@ -8,7 +8,7 @@ import {
 import { toOutputText } from '../shared/truncateOutput'
 import ToolHeader from '../ToolHeader'
 import { LazyTerminalOutput } from './LazyTerminalOutput'
-import { TerminalMetadataBadges } from './TerminalChrome'
+import { ShellCommand, TerminalMetadataBadges } from './TerminalChrome'
 
 interface BashToolProps {
   input?: BashToolInputType
@@ -34,13 +34,11 @@ function ShellPreview({ text }: { text: string }) {
 }
 
 export function BashTool({ input, output, terminal }: BashToolProps): ResolvedAgentToolPresentation {
-  const command = input?.command?.trim()
-  const isLongCommand = Boolean(command && (command.includes('\n') || command.length > 60))
+  const command = input?.command?.trim() ? input.command : undefined
   const text =
     output && typeof output === 'object' && 'stdout' in output
       ? [output.isImage ? undefined : output.stdout, output.stderr].filter(Boolean).join('\n')
       : toOutputText(output)
-  const hasBody = Boolean(text || isLongCommand)
   return {
     key: AgentToolsType.Bash,
     header: <ToolHeader toolName={AgentToolsType.Bash} args={input} variant="collapse-label" showStatus={false} />,
@@ -49,30 +47,16 @@ export function BashTool({ input, output, terminal }: BashToolProps): ResolvedAg
         <TerminalMetadataBadges exitCode={terminal.exitCode} signal={terminal.signal} truncated={terminal.truncated} />
       ) : null,
     preview: text ? <ShellPreview text={text} /> : undefined,
-    renderBody: hasBody
-      ? () =>
-          isLongCommand && command ? (
-            <div className="flex flex-col gap-2">
-              <code className="block whitespace-pre-wrap break-all border-b border-border/50 pb-2 font-mono text-xs text-foreground">
-                {command}
-              </code>
-              {text && (
-                <LazyTerminalOutput
-                  preserveReading
-                  content={text}
-                  className="rounded-none bg-transparent p-0"
-                  maxHeight="20rem"
-                />
-              )}
-            </div>
-          ) : (
-            <LazyTerminalOutput
-              preserveReading
-              content={text}
-              className="rounded-none bg-transparent p-0"
-              maxHeight="20rem"
-            />
-          )
+    bodyInput: command ? <ShellCommand command={command} /> : undefined,
+    renderBody: text
+      ? () => (
+          <LazyTerminalOutput
+            preserveReading
+            content={text}
+            className="rounded-none bg-transparent p-0"
+            maxHeight="20rem"
+          />
+        )
       : undefined
   }
 }

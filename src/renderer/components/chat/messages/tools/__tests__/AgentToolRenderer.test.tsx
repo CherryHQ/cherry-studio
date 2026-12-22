@@ -1428,7 +1428,7 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('Bash streaming', () => {
-    it('should render Bash dedicated renderer with partial command during streaming', async () => {
+    it('expands the available Bash input before streaming output arrives', async () => {
       const toolResponse = createToolResponse({
         tool: { id: 'Bash', name: 'Bash', description: 'Execute command', type: 'provider' },
         status: 'streaming',
@@ -1437,8 +1437,11 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('npm install')).toBeVisible()
-      expect(screen.queryByRole('button')).toBeNull()
+      const trigger = screen.getByRole('button', { name: /npm install/ })
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await userEvent.setup().click(trigger)
+      expect(within(screen.getByTestId('collapse-content-Bash')).getByText('npm install')).toBeVisible()
+      expect(trigger).not.toHaveTextContent('npm install')
     })
   })
 
