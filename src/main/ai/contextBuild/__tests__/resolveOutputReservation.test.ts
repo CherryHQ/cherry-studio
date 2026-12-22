@@ -127,6 +127,52 @@ describe('resolveOutputReservation', () => {
     expect(resolveOutputReservation('a1', [makeModel(), makeModel({ maxOutputTokens: 32_000 })])).toBe(32_000)
   })
 
+  it.each([
+    { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, standard: 24_000, completion: undefined, expected: 24_000 },
+    { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, standard: 24_000, completion: 40_000, expected: 40_000 },
+    { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, standard: 48_000, completion: 40_000, expected: 48_000 },
+    { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, standard: undefined, completion: 40_000, expected: 40_000 },
+    { endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES, standard: 24_000, completion: 40_000, expected: 24_000 },
+    { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, standard: undefined, completion: 0, expected: 16_000 },
+    { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, standard: undefined, completion: -1, expected: 16_000 },
+    {
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      standard: undefined,
+      completion: 40_000.5,
+      expected: 16_000
+    },
+    {
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      standard: undefined,
+      completion: Number.MAX_SAFE_INTEGER + 1,
+      expected: 16_000
+    }
+  ])(
+    'reserves model custom limits for $endpointType ($standard, $completion)',
+    ({ endpointType, standard, completion, expected }) => {
+      endpoint(endpointType)
+      mockGetAssistantById.mockReturnValue(makeAssistant({ enableMaxTokens: true, maxTokens: 16_000 }))
+      const customParameters = [
+        ...(standard === undefined ? [] : [{ name: 'maxOutputTokens', type: 'number' as const, value: standard }]),
+        ...(completion === undefined
+          ? []
+          : [{ name: 'max_completion_tokens', type: 'number' as const, value: completion }])
+      ]
+      expect(resolveOutputReservation('a1', [makeModel({ customParameters })])).toBe(expected)
+    }
+  )
+
+  it('takes the largest custom reservation across compared models', () => {
+    endpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    mockGetAssistantById.mockReturnValue(makeAssistant({ enableMaxTokens: false }))
+    expect(
+      resolveOutputReservation('a1', [
+        makeModel({ customParameters: [{ name: 'maxOutputTokens', type: 'number', value: 24_000 }] }),
+        makeModel({ customParameters: [{ name: 'max_completion_tokens', type: 'number', value: 40_000 }] })
+      ])
+    ).toBe(40_000)
+  })
+
   // A deleted assistant or an unreachable provider row must not fail the turn —
   // this runs on the durable compaction path, before the model stream opens.
   it('degrades to the assistant-less answer when the lookups throw', () => {
