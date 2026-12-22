@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
 const mocks = vi.hoisted(() => ({
-  servers: new Map<string, { id: string; name: string; type?: string; baseUrl?: string }>(),
+  servers: new Map<string, { id: string; name: string; type?: string; baseUrl?: string; isActive?: boolean }>(),
   listTools: vi.fn()
 }))
 
@@ -50,6 +50,18 @@ describe('buildMcpToolMetadata', () => {
     const metadata = await buildMcpToolMetadata(agentWith(['mcp-a']))
 
     expect(metadata?.['mcp__Docs_Tools__search']).toMatchObject({ serverId: 'mcp-a', name: 'search' })
+  })
+
+  // Catches an inactive (or renamed) server's historical tools losing their label because
+  // metadata skipped it, and it stealing the claimed name from an active namesake.
+  it('labels an inactive server by id without claiming its name', async () => {
+    mocks.servers.set('catalog', { id: 'catalog', name: 'Renamed catalog', isActive: false })
+    mocks.servers.set('mcp-b', { id: 'mcp-b', name: 'Renamed catalog' })
+
+    const metadata = await buildMcpToolMetadata(agentWith(['catalog', 'mcp-b']))
+
+    expect(metadata?.['mcp__catalog__search']).toMatchObject({ serverId: 'catalog', serverName: 'Renamed catalog' })
+    expect(metadata?.['mcp__Renamed catalog__search']).toMatchObject({ serverId: 'mcp-b' })
   })
 
   it('keeps the display-name alias when the name is unique among the agent servers', async () => {
