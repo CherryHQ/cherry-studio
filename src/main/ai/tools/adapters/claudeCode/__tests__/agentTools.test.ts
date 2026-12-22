@@ -222,7 +222,7 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
         expect(snapshot.isDisabled('mcp__docs-706f9c9b__search')).toBe(false)
         expect(snapshot.disallowedToolNames()).toContain('mcp__docs__search')
         expect(snapshot.disallowedToolNames()).not.toContain('mcp__docs-706f9c9b__search')
-      }
+        }
     )
 })
 
