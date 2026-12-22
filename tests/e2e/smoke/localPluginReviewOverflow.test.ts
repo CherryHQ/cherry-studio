@@ -75,4 +75,26 @@ test('local plugin review keeps its controls visible when an MCP address wraps',
   })
   expect(layout.lineCount).toBeGreaterThan(1)
   expect(layout).toMatchObject({ fitsWidth: true, canScroll: true, endVisible: true })
+
+  await win.evaluate((window) => {
+    window.setContentSize(760, 360)
+  })
+  await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([380, 180])
+
+  const shortLayout = await address.evaluate((element) => {
+    const content = element.closest<HTMLElement>('[data-slot="dialog-content"]')!
+    const viewport = element.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    content.scrollTop = content.scrollHeight
+    const viewportRect = viewport.getBoundingClientRect()
+    viewport.scrollTop = viewport.scrollHeight
+    const end = element.getBoundingClientRect()
+    return {
+      dialogScrollable: content.scrollHeight > content.clientHeight,
+      visibleViewportHeight: Math.min(viewportRect.bottom, innerHeight) - Math.max(viewportRect.top, 0),
+      endVisible: end.bottom > viewportRect.top && end.top < viewportRect.bottom
+    }
+  })
+  expect(shortLayout.dialogScrollable).toBe(true)
+  expect(shortLayout.visibleViewportHeight).toBeGreaterThan(0)
+  expect(shortLayout.endVisible).toBe(true)
 })
