@@ -31,6 +31,7 @@ import {
 import { loggerService } from '@logger'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { clearChatMessageEditDrafts } from '@renderer/services/chatMessageEditCache'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic as RendererTopic } from '@renderer/types/topic'
 import { conversationListSortQuery, getConversationListSortLocale } from '@renderer/utils/chat/conversationListSort'
@@ -388,6 +389,7 @@ export function useTopicMutations() {
         return outcome
       }
 
+      clearChatMessageEditDrafts(outcome.deletedIds)
       closeConversationTabs('assistants', outcome.deletedIds)
       logger.info(options?.permanent ? 'Permanently deleted topic' : 'Moved topic to Recycle Bin', { id: topicId })
       return outcome
@@ -408,6 +410,7 @@ export function useTopicMutations() {
     async (ids: string[]): Promise<DeleteTopicsResult> => {
       const result = await ipcApi.request('trash.topic.archive', { topicIds: ids })
       await invalidate(['/topics', '/pins'])
+      clearChatMessageEditDrafts(result.deletedIds)
       closeConversationTabs('assistants', result.deletedIds)
       logger.info('Deleted topics', { count: result.deletedCount })
       return result
@@ -419,6 +422,7 @@ export function useTopicMutations() {
     async (assistantId: string): Promise<DeleteTopicsResult> => {
       const result = await ipcApi.request('trash.assistant_topics.archive', { assistantId })
       await invalidate(['/topics', '/pins'])
+      clearChatMessageEditDrafts(result.deletedIds)
       closeConversationTabs('assistants', result.deletedIds)
       logger.info('Deleted assistant topics', { assistantId, count: result.deletedCount })
       return result

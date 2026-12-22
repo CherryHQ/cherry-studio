@@ -5,8 +5,10 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { RefreshOption } from '@data/hooks/useDataApi'
 
 const invalidateCachedMessageUiStates = vi.hoisted(() => vi.fn())
+const clearChatMessageEditDraft = vi.hoisted(() => vi.fn())
 
 vi.mock('@renderer/services/messageUiStateCache', () => ({ invalidateCachedMessageUiStates }))
+vi.mock('@renderer/services/chatMessageEditCache', () => ({ clearChatMessageEditDraft }))
 
 import { useClearTopicMessages } from '../useClearTopicMessages'
 
@@ -36,4 +38,5 @@ it('clears the requested topic, refreshes its read models, and discards deleted-
 
   expect(clearTrigger).toHaveBeenCalledExactlyOnceWith({ params: { topicId: 'topic-b' } })
   expect(invalidateCachedMessageUiStates).toHaveBeenCalledExactlyOnceWith(['message-b'])
+  expect(clearChatMessageEditDraft).toHaveBeenCalledExactlyOnceWith('topic-b')
 })

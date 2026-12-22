@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 
 import { useMutation } from '@data/hooks/useDataApi'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
+import { clearChatMessageEditDraftForMessages } from '@renderer/services/chatMessageEditCache'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 
 import { getTopicBranchCachePaths } from './useTopicMessagesCache'
@@ -35,10 +36,15 @@ export function useTopicBranchActions(topicId: string) {
   )
 
   const deleteBranch = useCallback(
-    (messageId: string, awaitingInputOnly: boolean) =>
-      awaitingInputOnly
-        ? deleteReservedBranchTrigger({ params: { id: messageId }, query: { awaitingInputOnly: true } })
-        : deleteBranchTrigger({ params: { id: messageId }, query: { topicId } }),
+    async (messageId: string, awaitingInputOnly: boolean) => {
+      const result = awaitingInputOnly
+        ? await deleteReservedBranchTrigger({ params: { id: messageId }, query: { awaitingInputOnly: true } })
+        : await deleteBranchTrigger({ params: { id: messageId }, query: { topicId } })
+      const deletedIds =
+        result && 'deletedIds' in result && Array.isArray(result.deletedIds) ? result.deletedIds : [messageId]
+      clearChatMessageEditDraftForMessages(topicId, deletedIds)
+      return result
+    },
     [deleteBranchTrigger, deleteReservedBranchTrigger, topicId]
   )
 

@@ -28,9 +28,14 @@ import {
   useTopics
 } from '../useTopic'
 
-const { mockCloseConversationTabs, mockIpcRequest } = vi.hoisted(() => ({
+const { mockClearEditDrafts, mockCloseConversationTabs, mockIpcRequest } = vi.hoisted(() => ({
+  mockClearEditDrafts: vi.fn(),
   mockCloseConversationTabs: vi.fn(),
   mockIpcRequest: vi.fn()
+}))
+
+vi.mock('@renderer/services/chatMessageEditCache', () => ({
+  clearChatMessageEditDrafts: mockClearEditDrafts
 }))
 
 vi.mock('@renderer/hooks/tab', () => ({
@@ -418,6 +423,7 @@ describe('useTopicMutations', () => {
     const deleted = await act(async () => result.current.deleteTopics(['topic-a', 'topic-b']))
 
     expect(mockIpcRequest).toHaveBeenCalledWith('trash.topic.archive', { topicIds: ['topic-a', 'topic-b'] })
+    expect(mockClearEditDrafts).toHaveBeenCalledWith(response.deletedIds)
     expect(mockCloseConversationTabs).toHaveBeenCalledWith('assistants', response.deletedIds)
     expect(deleted).toBe(response)
   })
@@ -430,6 +436,7 @@ describe('useTopicMutations', () => {
     const deleted = await act(async () => result.current.deleteTopicsByAssistantId('assistant-a'))
 
     expect(mockIpcRequest).toHaveBeenCalledWith('trash.assistant_topics.archive', { assistantId: 'assistant-a' })
+    expect(mockClearEditDrafts).toHaveBeenCalledWith(response.deletedIds)
     expect(mockCloseConversationTabs).toHaveBeenCalledWith('assistants', response.deletedIds)
     expect(deleted).toBe(response)
   })
