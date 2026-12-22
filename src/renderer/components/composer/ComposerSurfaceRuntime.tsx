@@ -2765,7 +2765,7 @@ export default function ComposerSurfaceRuntime({
           {/* The tray tucks under the input bar, so notices go above it rather than between. */}
           {aboveControls ? queueContent : null}
           {aboveControls ? (
-            <div className="relative z-0 mx-6 -mb-2.5 min-w-0 rounded-t-[14px] bg-muted/65 px-2.5 pt-1 pb-3.5 dark:bg-muted/35">
+            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
               {aboveControls}
             </div>
           ) : null}
