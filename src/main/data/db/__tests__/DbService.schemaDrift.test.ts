@@ -144,6 +144,40 @@ describe('database migration compatibility', () => {
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
     expect(mockMainLoggerService.info).toHaveBeenCalledWith('Database migration completed successfully')
   })
+  describe.each([
+    ['v2.2.4–v2.2.6', '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6'],
+    ['v2.2.7', 'e08d0b24a0baed5af792929261ba48a96c356b444da5f6c794e69ec2434bb905']
+  ])('migration 0042 from %s', (_, hash) => {
+    beforeEach(() => {
+      migrate()
+      const sqlite = new Database(file)
+      const result = sqlite
+        .prepare('UPDATE __drizzle_migrations SET hash = ? WHERE created_at = ?')
+        .run(hash, 1795662594367)
+      sqlite.close()
+      expect(result.changes).toBe(1)
+    })
+
+    it('accepts the historical hash without a warning or journal rewrite', async () => {
+      const before = chain()
+      await start()
+      ready()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(mockMainLoggerService.error).not.toHaveBeenCalled()
+      expect(dialog.showMessageBox).not.toHaveBeenCalled()
+      expect(mockMainLoggerService.info).toHaveBeenCalledWith('Database migration completed successfully')
+      expect(chain()).toEqual(before)
+    })
+
+    it('still identifies an ahead database with the historical hash', async () => {
+      append()
+      await start()
+      expect(mockMainLoggerService.error).toHaveBeenCalledExactlyOnceWith(
+        aheadMessage,
+        expect.objectContaining({ relation: 'ahead' })
+      )
+    })
+  })
   it('migrates a valid older chain forward', async () => {
     const prefix = copyMigrationPrefix(join(dir, 'prefix'), '0033_child_context_projection')
     migrate(prefix)

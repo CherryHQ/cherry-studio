@@ -40,9 +40,9 @@ The main process keeps one persistent business connection. Its per-connection se
 
 After the preboot v1→v2 gate and PRAGMA setup, `DbService.migrateDb()` inspects the live connection before choosing between `runDatabaseUpgrade()` and `applyMigrations()`. It cannot diagnose a schema that prevents preboot from completing.
 
-If `__drizzle_migrations` is absent, the database is fresh. Otherwise, `migrationChain.ts` compares entries from `restore/appliedChain.ts` and `readMigrationFiles()` by `(folderMillis, hash)`. Any mismatch means the chains have forked. If the common entries match, the applied chain is behind, in sync or ahead according to its length. Startup compares hashes strictly, even for earlier revisions of migration `0042` that restore accepts.
+If `__drizzle_migrations` is absent, the database is fresh. Otherwise, startup and backup restore use `migrationChain.ts` to compare applied and bundled entries by timestamp and hash. At the original timestamp of migration `0042`, a known earlier SQL revision is compatible with a known later bundled revision. The reverse direction and all other mismatches indicate a fork. When the common entries are compatible, chain length determines whether the database is behind, in sync or ahead. Restore accepts only in-sync and behind chains.
 
-An ahead or forked chain logs an error and schedules one non-blocking warning dialog after `app.whenReady()`. A failed inspection logs a warning. In either case, the normal upgrade check continues and the migration success message is suppressed.
+An ahead or forked chain logs an error and schedules one warning dialog after `app.whenReady()`. On macOS, the dialog has no parent window and can delay the `WhenReady` phase until the user dismisses it. A failed inspection logs a warning. In either case, the normal upgrade check continues and the migration success message is suppressed.
 
 ## 2. Drizzle migrations
 

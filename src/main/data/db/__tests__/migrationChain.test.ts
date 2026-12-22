@@ -26,3 +26,30 @@ describe('compareMigrationChains', () => {
     expect([applied, bundled]).toEqual(before)
   })
 })
+
+describe('migration 0042', () => {
+  const current = {
+    folderMillis: 1795662594367,
+    hash: '097f9f78219f81f5b7559a0121dbb3cec79ef63e1fe1931354504b6145991b7a'
+  }
+  const next = { folderMillis: current.folderMillis + 1, hash: 'next' }
+
+  it.each([
+    '9d6f8519588650f63310279138a9733d2ad03c4361c323fc50168f6d199bc9c6',
+    'e08d0b24a0baed5af792929261ba48a96c356b444da5f6c794e69ec2434bb905'
+  ])('accepts earlier revision %s only on upgrade', (hash) => {
+    const earlier = { ...current, hash }
+    expect(compareMigrationChains([earlier], [current])).toBe('in-sync')
+    expect(compareMigrationChains([earlier], [current, next])).toBe('behind')
+    expect(compareMigrationChains([earlier, next], [current])).toBe('ahead')
+    expect(compareMigrationChains([current], [earlier])).toBe('forked')
+    expect(compareMigrationChains([earlier], [{ ...current, folderMillis: next.folderMillis }])).toBe('forked')
+    expect(compareMigrationChains([{ ...next, hash }], [{ ...next, hash: current.hash }])).toBe('forked')
+  })
+
+  it('rejects unknown revisions', () => {
+    const unknown = { ...current, hash: 'f'.repeat(64) }
+    expect(compareMigrationChains([unknown], [current])).toBe('forked')
+    expect(compareMigrationChains([current], [unknown])).toBe('forked')
+  })
+})
