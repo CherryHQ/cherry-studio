@@ -1296,6 +1296,48 @@ function resolveUncensoredLabsEndpointTypes(
   return ordered.length > 0 ? ordered : undefined
 }
 
+function mapUncensoredLabsOfferMetadata(
+  model: z.output<typeof UncensoredLabsModelsResponseSchema>['data'][number]
+): Partial<Model> {
+  const declaredCapabilities = model.capabilities
+  const declaredEfforts = model.reasoning_efforts
+  const capabilities: Model['capabilities'] = []
+
+  if (declaredCapabilities?.includes('tools')) {
+    capabilities.push(MODEL_CAPABILITY.FUNCTION_CALL)
+  }
+  if (declaredCapabilities?.includes('images')) {
+    capabilities.push(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+  }
+  if (declaredEfforts && declaredEfforts.length > 0) {
+    capabilities.push(MODEL_CAPABILITY.REASONING)
+  }
+
+  const hasText = declaredCapabilities?.includes('text') ?? false
+  const hasImages = declaredCapabilities?.includes('images') ?? false
+  const inputModalities: Model['inputModalities'] =
+    hasText || hasImages ? [MODALITY.TEXT, ...(hasImages ? [MODALITY.IMAGE] : [])] : undefined
+  const outputModalities: Model['outputModalities'] = hasText ? [MODALITY.TEXT] : undefined
+  const supportsStreaming =
+    declaredCapabilities && declaredCapabilities.length > 0 ? declaredCapabilities.includes('streaming') : undefined
+  const reasoning: Model['reasoning'] =
+    declaredEfforts && declaredEfforts.length > 0
+      ? {
+          controls: [{ kind: 'effort', values: declaredEfforts }],
+          selectableEfforts: declaredEfforts
+        }
+      : undefined
+
+  return {
+    ...(capabilities.length > 0 ? { capabilities } : {}),
+    ...(inputModalities ? { inputModalities } : {}),
+    ...(outputModalities ? { outputModalities } : {}),
+    ...(supportsStreaming !== undefined ? { supportsStreaming } : {}),
+    ...(reasoning ? { reasoning } : {}),
+    ...(model.pricing ? { pricing: model.pricing } : {})
+  }
+}
+
 const uncensoredLabsFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.uncensoredlabs),
   fetch: async (provider, signal) => {
@@ -1319,6 +1361,7 @@ const uncensoredLabsFetcher: ModelFetcher = {
           ...(m.description ? { description: m.description } : {}),
           ...(isPositiveSafeInteger(m.context_length) ? { contextWindow: m.context_length } : {}),
           ...(isPositiveSafeInteger(m.max_output_tokens) ? { maxOutputTokens: m.max_output_tokens } : {}),
+          ...mapUncensoredLabsOfferMetadata(m),
           ...(endpointTypes ? { endpointTypes } : {})
         })
       ),

@@ -8,6 +8,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { mergePresetModel, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
+import { createAiUsagePricingSnapshot } from '@shared/utils/usagePricing'
 
 describe('ProviderRegistryService explicit provider context', () => {
   const dbh = setupTestDatabase()
@@ -189,5 +190,104 @@ describe('ProviderRegistryService explicit provider context', () => {
         cacheWrite: free
       })
     }
+  })
+
+  it('resolves UncensoredLabs offers with host-authoritative pricing, capabilities, and effort vocabularies across endpoints', () => {
+    const resolveServed = (
+      apiModelId: string,
+      defaultChatEndpoint:
+        | 'openai-chat-completions'
+        | 'openai-responses'
+        | 'anthropic-messages' = 'openai-chat-completions'
+    ) => {
+      const context = {
+        id: 'uncensoredlabs',
+        presetProviderId: 'uncensoredlabs',
+        defaultChatEndpoint
+      } as const
+      const { presetModel, registryOverride, reasoningProfile } = providerRegistryService.resolveModel(
+        context,
+        apiModelId
+      )
+      if (!presetModel) throw new Error(`${apiModelId} did not match the registry`)
+      return mergePresetModel(
+        presetModel,
+        registryOverride,
+        context.id,
+        reasoningProfile.wire,
+        reasoningProfile.support
+      )
+    }
+
+    const deepseek = resolveServed('deepseek-v4.1-flash-1214')
+    expect(deepseek).toMatchObject({ contextWindow: 1048576, maxOutputTokens: 131072 })
+    expect(createAiUsagePricingSnapshot(deepseek.pricing, '2026-12-22T00:00:00.000Z')).toEqual({
+      currency: 'USD',
+      inputPerMillionTokens: 0.04,
+      outputPerMillionTokens: 0.12,
+      cacheReadPerMillionTokens: 0.003,
+      capturedAt: '2026-12-22T00:00:00.000Z'
+    })
+    expect(deepseek.reasoning?.selectableEfforts).toEqual(['none', 'low', 'high', 'max'])
+
+    // MiniMax M3.1 Flash narrows canonical efforts (drops medium/xhigh) and drops video across all 3 endpoints.
+    for (const endpoint of ['openai-chat-completions', 'openai-responses', 'anthropic-messages'] as const) {
+      const minimax = resolveServed('minimax-m3.1-flash', endpoint)
+      expect(minimax).toMatchObject({ contextWindow: 1048576, maxOutputTokens: 512000 })
+      expect(minimax.reasoning?.selectableEfforts).toEqual(['low', 'high', 'max'])
+      expect(isVisionModel(minimax)).toBe(true)
+      expect(isVideoModel(minimax)).toBe(false)
+      expect(createAiUsagePricingSnapshot(minimax.pricing, '2026-12-22T00:00:00.000Z')).toEqual({
+        currency: 'USD',
+        inputPerMillionTokens: 0.02,
+        outputPerMillionTokens: 0.08,
+        cacheReadPerMillionTokens: 0.002,
+        capturedAt: '2026-12-22T00:00:00.000Z'
+      })
+    }
+
+    // Kimi K3.1 Pro must not inherit Moonshot's $2/M cacheWrite rate into usage snapshots.
+    const kimi = resolveServed('kimi-k3.1-pro')
+    expect(kimi).toMatchObject({ contextWindow: 1048576, maxOutputTokens: 131072 })
+    expect(isVisionModel(kimi)).toBe(true)
+    expect(isVideoModel(kimi)).toBe(false)
+    const kimiSnapshot = createAiUsagePricingSnapshot(kimi.pricing, '2026-12-22T00:00:00.000Z')
+    expect(kimiSnapshot).toEqual({
+      currency: 'USD',
+      inputPerMillionTokens: 0.25,
+      outputPerMillionTokens: 2.5,
+      cacheReadPerMillionTokens: 0.15,
+      capturedAt: '2026-12-22T00:00:00.000Z'
+    })
+    expect(kimiSnapshot).not.toHaveProperty('cacheWritePerMillionTokens')
+
+    // Vision-enabled -abliterated offers expose image recognition while text-only GLM-5.3 Abliterated does not.
+    for (const apiModelId of [
+      'deepseek-v4.1-flash-1214-abliterated',
+      'mistral-5-nano-abliterated',
+      'kimi-k3.1-pro-abliterated',
+      'qwen4-35b-a3b-abliterated',
+      'glm-5.3-flash-abliterated'
+    ]) {
+      const model = resolveServed(apiModelId)
+      expect(isVisionModel(model), apiModelId).toBe(true)
+      expect(model.inputModalities, apiModelId).toEqual(['text', 'image'])
+      expect(model.capabilities, apiModelId).toEqual(
+        expect.arrayContaining(['function-call', 'image-recognition', 'reasoning'])
+      )
+    }
+
+    const glmTextOnly = resolveServed('glm-5.3-abliterated')
+    expect(isVisionModel(glmTextOnly)).toBe(false)
+    expect(glmTextOnly.inputModalities).toEqual(['text'])
+    expect(glmTextOnly.capabilities).toEqual(['function-call', 'reasoning'])
+    expect(glmTextOnly.reasoning?.selectableEfforts).toEqual(['low', 'high', 'max'])
+    expect(createAiUsagePricingSnapshot(glmTextOnly.pricing, '2026-12-22T00:00:00.000Z')).toEqual({
+      currency: 'USD',
+      inputPerMillionTokens: 1,
+      outputPerMillionTokens: 2,
+      cacheReadPerMillionTokens: 0.15,
+      capturedAt: '2026-12-22T00:00:00.000Z'
+    })
   })
 })

@@ -60263,6 +60263,606 @@
       "providerId": "tokenhub"
     },
     {
+      "apiModelId": "deepseek-v4.1-flash-1214",
+      "capabilities": {
+        "force": ["function-call", "image-recognition", "reasoning"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.003
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.04
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        }
+      },
+      "providerId": "uncensoredlabs",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-responses": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-1214-abliterated",
+      "capabilities": {
+        "force": ["function-call", "image-recognition", "reasoning"]
+      },
+      "description": "Abliterated model weights.",
+      "family": "deepseek-flash",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "deepseek-v4-1-flash-1214-abliterated",
+      "name": "DeepSeek V4.1 Flash 1214 Abliterated",
+      "outputModalities": ["text"],
+      "ownedBy": "deepseek",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.019
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.45
+        }
+      },
+      "providerId": "uncensoredlabs",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-responses": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "glm-5.3-abliterated",
+      "capabilities": {
+        "force": ["function-call", "reasoning"]
+      },
+      "description": "Abliterated model weights.",
+      "family": "glm",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "glm-5-3-abliterated",
+      "name": "GLM-5.3 Abliterated",
+      "outputModalities": ["text"],
+      "ownedBy": "zhipu",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2
+        }
+      },
+      "providerId": "uncensoredlabs",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-responses": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "glm-5.3-flash-abliterated",
+      "capabilities": {
+        "force": ["function-call", "image-recognition", "reasoning"]
+      },
+      "description": "Abliterated model weights.",
+      "family": "glm",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "glm-5-3-flash-abliterated",
+      "name": "GLM-5.3 Flash Abliterated",
+      "outputModalities": ["text"],
+      "ownedBy": "zhipu",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.025
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        }
+      },
+      "providerId": "uncensoredlabs",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-responses": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "kimi-k3.1-pro",
+      "capabilities": {
+        "force": ["function-call", "image-recognition", "reasoning"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "kimi-k3-1-pro",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.25
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.5
+        }
+      },
+      "providerId": "uncensoredlabs",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-responses": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "kimi-k3.1-pro-abliterated",
+      "capabilities": {
+        "force": ["function-call", "image-recognition", "reasoning"]
+      },
+      "description": "Abliterated model weights.",
+      "family": "kimi-k3.1",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "kimi-k3-1-pro-abliterated",
+      "name": "Kimi K3.1 Pro Abliterated",
+      "outputModalities": ["text"],
+      "ownedBy": "moonshot",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3
+        }
+      },
+      "providerId": "uncensoredlabs",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-responses": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "minimax-m3.1-flash",
+      "capabilities": {
+        "force": ["function-call", "image-recognition", "reasoning"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 512000
+      },
+      "modelId": "minimax-m3-1-flash",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.002
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.02
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.08
+        }
+      },
+      "providerId": "uncensoredlabs",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-responses": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "mistral-5-nano-abliterated",
+      "capabilities": {
+        "force": ["function-call", "image-recognition", "reasoning"]
+      },
+      "description": "Abliterated model weights.",
+      "family": "mistral",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "mistral-5-nano-abliterated",
+      "name": "Mistral 5 Nano Abliterated",
+      "outputModalities": ["text"],
+      "ownedBy": "mistral",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.006
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.06
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.24
+        }
+      },
+      "providerId": "uncensoredlabs",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-responses": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "qwen4-35b-a3b-abliterated",
+      "capabilities": {
+        "force": ["function-call", "image-recognition", "reasoning"]
+      },
+      "description": "Abliterated model weights.",
+      "family": "qwen",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "qwen4-35b-a3b-abliterated",
+      "name": "Qwen4 35B A3B Abliterated",
+      "outputModalities": ["text"],
+      "ownedBy": "alibaba",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.003
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.03
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        }
+      },
+      "providerId": "uncensoredlabs",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        },
+        "openai-responses": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "claude-fable-5@default",
       "limits": {
         "contextWindow": 1000000,
@@ -62200,5 +62800,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "df7a44f5ed054ec4"
+  "version": "72fc9787cb01b626"
 }

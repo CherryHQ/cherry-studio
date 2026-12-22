@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRegistry } from '@cherrystudio/provider-registry'
 import { getModelDisplayTags } from '@renderer/utils/model/tags'
 import { CreateModelSchema, CreateModelsSchema } from '@shared/data/api/schemas/models'
-import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { CURRENCY, ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
 import { calculateModelListDerivedState } from '../../ModelList/modelListDerivedState'
@@ -599,4 +599,153 @@ it('preserves catalog partial completeness from ai.provider.model.list across re
 
   const completeResult = await fetchResolvedProviderModels('uncensoredlabs')
   expect(completeResult.isPartial).toBeUndefined()
+})
+
+it('gives fetched pricing, modalities, and reasoning precedence over registry enrichment and forwards valid offer metadata in create DTOs', async () => {
+  listModelsMock.mockResolvedValueOnce({
+    models: [
+      {
+        id: 'uncensoredlabs::kimi-k3.1-pro',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'kimi-k3.1-pro',
+        name: 'Kimi K3.1 Pro',
+        contextWindow: 1_048_576,
+        maxOutputTokens: 131_072,
+        inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+        outputModalities: [MODALITY.TEXT],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['low', 'high', 'max'] }],
+          selectableEfforts: ['low', 'high', 'max']
+        },
+        pricing: {
+          input: { perMillionTokens: 0.25, currency: CURRENCY.USD },
+          output: { perMillionTokens: 2.5, currency: CURRENCY.USD },
+          cacheRead: { perMillionTokens: 0.15, currency: CURRENCY.USD },
+          cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+        }
+      },
+      {
+        id: 'uncensoredlabs::future-vision-abliterated',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'future-vision-abliterated',
+        name: 'Future Vision Abliterated',
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+        inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+        outputModalities: [MODALITY.TEXT],
+        contextWindow: 1_048_576,
+        maxOutputTokens: 131_072,
+        pricing: {
+          input: { perMillionTokens: 0.09, currency: CURRENCY.USD },
+          output: { perMillionTokens: 0.36, currency: CURRENCY.USD },
+          cacheRead: { perMillionTokens: 0.01, currency: CURRENCY.USD },
+          cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+        }
+      },
+      {
+        id: 'uncensoredlabs::malformed-pricing-sibling',
+        providerId: 'uncensoredlabs',
+        apiModelId: 'malformed-pricing-sibling',
+        name: 'Malformed Pricing Sibling',
+        capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
+        pricing: {
+          input: { perMillionTokens: -1, currency: CURRENCY.USD },
+          output: { perMillionTokens: 1, currency: CURRENCY.USD }
+        } as any
+      }
+    ]
+  })
+  dataApiGetMock.mockResolvedValueOnce([
+    {
+      id: 'uncensoredlabs::kimi-k3.1-pro',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'kimi-k3.1-pro',
+      presetModelId: 'kimi-k3-1-pro',
+      name: 'Kimi K3.1 Pro',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+      inputModalities: [MODALITY.TEXT, MODALITY.IMAGE, MODALITY.VIDEO],
+      outputModalities: [MODALITY.TEXT],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }],
+        selectableEfforts: ['low', 'medium', 'high', 'xhigh', 'max']
+      },
+      pricing: {
+        input: { perMillionTokens: 2, currency: CURRENCY.USD },
+        output: { perMillionTokens: 10, currency: CURRENCY.USD },
+        cacheRead: { perMillionTokens: 0.2, currency: CURRENCY.USD },
+        cacheWrite: { perMillionTokens: 2, currency: CURRENCY.USD }
+      }
+    },
+    {
+      id: 'uncensoredlabs::future-vision-abliterated',
+      providerId: 'uncensoredlabs',
+      apiModelId: 'future-vision-abliterated',
+      name: 'Future Vision Abliterated',
+      capabilities: []
+    }
+  ])
+
+  const { models } = await fetchResolvedProviderModels('uncensoredlabs')
+
+  expect(models[0]).toMatchObject({
+    apiModelId: 'kimi-k3.1-pro',
+    presetModelId: 'kimi-k3-1-pro',
+    inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+    reasoning: {
+      controls: [{ kind: 'effort', values: ['low', 'high', 'max'] }],
+      selectableEfforts: ['low', 'high', 'max']
+    },
+    pricing: {
+      input: { perMillionTokens: 0.25, currency: CURRENCY.USD },
+      output: { perMillionTokens: 2.5, currency: CURRENCY.USD },
+      cacheRead: { perMillionTokens: 0.15, currency: CURRENCY.USD },
+      cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+    }
+  })
+
+  expect(models[1]).toMatchObject({
+    apiModelId: 'future-vision-abliterated',
+    capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+    inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+    outputModalities: [MODALITY.TEXT],
+    pricing: {
+      input: { perMillionTokens: 0.09, currency: CURRENCY.USD },
+      output: { perMillionTokens: 0.36, currency: CURRENCY.USD },
+      cacheRead: { perMillionTokens: 0.01, currency: CURRENCY.USD },
+      cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+    }
+  })
+
+  const dtos = models.map((model) => toCreateModelDto('uncensoredlabs', model))
+  expect(CreateModelsSchema.parse(dtos)).toMatchObject([
+    {
+      providerId: 'uncensoredlabs',
+      modelId: 'kimi-k3.1-pro',
+      inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+      pricing: {
+        input: { perMillionTokens: 0.25, currency: CURRENCY.USD },
+        output: { perMillionTokens: 2.5, currency: CURRENCY.USD },
+        cacheRead: { perMillionTokens: 0.15, currency: CURRENCY.USD },
+        cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+      }
+    },
+    {
+      providerId: 'uncensoredlabs',
+      modelId: 'future-vision-abliterated',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+      inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+      outputModalities: [MODALITY.TEXT],
+      pricing: {
+        input: { perMillionTokens: 0.09, currency: CURRENCY.USD },
+        output: { perMillionTokens: 0.36, currency: CURRENCY.USD },
+        cacheRead: { perMillionTokens: 0.01, currency: CURRENCY.USD },
+        cacheWrite: { perMillionTokens: null, currency: CURRENCY.USD }
+      }
+    },
+    {
+      providerId: 'uncensoredlabs',
+      modelId: 'malformed-pricing-sibling',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+  ])
+  expect(dtos[2]).not.toHaveProperty('pricing')
 })

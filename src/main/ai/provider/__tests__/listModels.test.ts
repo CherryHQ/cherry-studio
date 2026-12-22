@@ -2924,6 +2924,137 @@ describe('listModels — UncensoredLabs catalog limits and endpoints', () => {
       max_output_tokens: 512000
     })
   })
+
+  it('maps live pricing, capabilities, modalities, and reasoning_efforts from /v1/models and tolerates malformed optional offer fields', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        object: 'list',
+        data: [
+          {
+            id: 'deepseek-v4.1-flash-1214-abliterated',
+            name: 'DeepSeek V4.1 Flash 1214 Abliterated',
+            owned_by: 'DeepSeek',
+            description: 'Abliterated model weights.',
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            pricing: {
+              input_nano_per_million: '120000000',
+              cached_nano_per_million: '19000000',
+              output_nano_per_million: '450000000'
+            },
+            capabilities: ['text', 'streaming', 'tools', 'images'],
+            reasoning_efforts: ['none', 'low', 'high', 'max'],
+            status: 'available'
+          },
+          {
+            id: 'glm-5.3-abliterated',
+            name: 'GLM-5.3 Abliterated',
+            owned_by: 'Zhipu AI',
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            pricing: {
+              input_nano_per_million: '1000000000',
+              cached_nano_per_million: '150000000',
+              output_nano_per_million: '2000000000'
+            },
+            capabilities: ['text', 'streaming', 'tools'],
+            reasoning_efforts: ['low', 'high', 'max'],
+            status: 'available'
+          },
+          {
+            id: 'custom-non-reasoning-free',
+            name: 'Custom Non-Reasoning Free',
+            pricing: {
+              input_nano_per_million: '0',
+              output_nano_per_million: '0'
+            },
+            capabilities: ['text'],
+            reasoning_efforts: [],
+            status: 'available'
+          },
+          {
+            id: 'tolerant-malformed-offer',
+            name: 'Tolerant Malformed Offer',
+            pricing: {
+              input_nano_per_million: '-50',
+              output_nano_per_million: 'not-a-number'
+            },
+            capabilities: 'invalid-not-an-array',
+            reasoning_efforts: ['low', 'future-tier', 123, 'high'],
+            status: 'available'
+          }
+        ]
+      })
+    )
+    aiSdkGetFromApiMock.mockImplementationOnce((options) => actual.getFromApi({ ...options, fetch: fetchMock }))
+
+    const result = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(result.isPartial).toBeUndefined()
+    expect(result.models).toHaveLength(4)
+
+    expect(result.models[0]).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash-1214-abliterated',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION, MODEL_CAPABILITY.REASONING],
+      inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+      outputModalities: [MODALITY.TEXT],
+      supportsStreaming: true,
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'high', 'max'] }],
+        selectableEfforts: ['none', 'low', 'high', 'max']
+      },
+      pricing: {
+        input: { perMillionTokens: 0.12, currency: 'USD' },
+        output: { perMillionTokens: 0.45, currency: 'USD' },
+        cacheRead: { perMillionTokens: 0.019, currency: 'USD' },
+        cacheWrite: { perMillionTokens: null, currency: 'USD' }
+      }
+    })
+
+    expect(result.models[1]).toMatchObject({
+      apiModelId: 'glm-5.3-abliterated',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING],
+      inputModalities: [MODALITY.TEXT],
+      outputModalities: [MODALITY.TEXT],
+      supportsStreaming: true,
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high', 'max'] }],
+        selectableEfforts: ['low', 'high', 'max']
+      },
+      pricing: {
+        input: { perMillionTokens: 1, currency: 'USD' },
+        output: { perMillionTokens: 2, currency: 'USD' },
+        cacheRead: { perMillionTokens: 0.15, currency: 'USD' },
+        cacheWrite: { perMillionTokens: null, currency: 'USD' }
+      }
+    })
+
+    expect(result.models[2]).toMatchObject({
+      apiModelId: 'custom-non-reasoning-free',
+      capabilities: [],
+      inputModalities: [MODALITY.TEXT],
+      outputModalities: [MODALITY.TEXT],
+      supportsStreaming: false,
+      pricing: {
+        input: { perMillionTokens: 0, currency: 'USD' },
+        output: { perMillionTokens: 0, currency: 'USD' },
+        cacheWrite: { perMillionTokens: null, currency: 'USD' }
+      }
+    })
+    expect(result.models[2].reasoning).toBeUndefined()
+
+    expect(result.models[3]).toMatchObject({
+      apiModelId: 'tolerant-malformed-offer',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'high'] }],
+        selectableEfforts: ['low', 'high']
+      }
+    })
+    expect(result.models[3].pricing).toBeUndefined()
+    expect(result.models[3].inputModalities).toBeUndefined()
+  })
 })
 
 describe('listModels — Command Code advertised routes', () => {
