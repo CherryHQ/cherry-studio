@@ -97,6 +97,20 @@ describe('AgentTaskRunService', () => {
     ])
   })
 
+  it('persists a missing model as a configuration failure', () => {
+    const taskId = seedTask()
+    const reason = "Cherry Assistant has no model configured. Configure a model in the agent's settings."
+    const job = seedJob('no-model-job', taskId, {
+      status: 'failed',
+      metadata: { taskFailureReason: 'no-model' },
+      error: { code: 'JOB_HANDLER_THREW', message: reason, retryable: false }
+    })
+    dbh.db.transaction((tx) =>
+      agentTaskRunService.recordOutcomeTx(tx, agentTaskRunFactsFromJob(job)!, agentTaskRunOutcomeFromJob(job))
+    )
+    expect(records(taskId)).toMatchObject([{ status: 'failed', reasonCode: 'no-model', reason }])
+  })
+
   // AC6: only a completed run with a valid result has a summary; skipped output carries none, and
   // output from before result schemas keeps the reply excerpt it showed.
   it('stores a summary only for a completed run that returned one', () => {

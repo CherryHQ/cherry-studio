@@ -9409,7 +9409,7 @@ describe('AgentSessionRuntimeService', () => {
     // The model was deleted while user-2 sat queued: its `user_model` row is gone and `agent.model` is
     // FK-nulled, but no agent update fires — the entry still caches the deleted model. The drain must
     // re-read the live model and bail, not stamp/start a turn with the stale deleted `entry.modelId`.
-    mocks.getAgent.mockReturnValue({ id: 'agent-1', model: null })
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', name: 'Cherry Assistant', model: null })
     mocks.saveMessage.mockClear()
     mocks.startRuntimeTurn.mockClear()
 
@@ -9426,6 +9426,9 @@ describe('AgentSessionRuntimeService', () => {
       'agent-session:session-1',
       baseTurnInput.modelId,
       expect.anything()
+    )
+    expect(mocks.terminateHeldTopicStream.mock.lastCall?.[2].message).toBe(
+      t('agent.session.no_model', { name: 'Cherry Assistant' })
     )
     expect(mocks.broadcastTopicError).not.toHaveBeenCalled()
     expect(getEntry(service).pendingTurns).toEqual([])

@@ -3,8 +3,10 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { toast } from '@renderer/services/toast'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 
+vi.mock('@renderer/services/toast', () => ({ toast: { warning: vi.fn() } }))
 vi.unmock('@cherrystudio/ui')
 
 vi.mock('react-i18next', () => ({
@@ -61,7 +63,11 @@ vi.mock('@renderer/components/resourceCatalog/WorkspaceSelector', () => ({
   )
 }))
 
-vi.mock('@renderer/components/PromptEditorField', () => ({ default: () => null }))
+vi.mock('@renderer/components/PromptEditorField', () => ({
+  default: ({ onChange }: { onChange: (value: string) => void }) => (
+    <textarea aria-label="Prompt" onChange={(event) => onChange(event.target.value)} />
+  )
+}))
 vi.mock('@renderer/components/resourceCatalog/dialogs/components/PromptPolishActions', () => ({
   PromptPolishActions: () => null
 }))
@@ -79,6 +85,7 @@ beforeAll(() => {
 })
 
 afterEach(() => {
+  vi.clearAllMocks()
   cleanup()
 })
 
@@ -109,6 +116,63 @@ const boundTask: ScheduledTaskEntity = {
   createdAt: '2026-12-01T00:00:00.000Z',
   updatedAt: '2026-12-01T00:00:00.000Z'
 }
+
+describe('scheduled task model warnings', () => {
+  it('warns before and after saving a task with an unconfigured agent', async () => {
+    const user = userEvent.setup()
+    const onCreate = vi.fn(async () => true)
+    render(
+      <TaskFormDialog
+        open
+        agentSelector={AgentSelector}
+        agents={[{ id: 'agent-1', name: 'Cherry Assistant', model: null }]}
+        onOpenChange={vi.fn()}
+        onCreate={onCreate}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'choose agent one' }))
+    expect.soft(screen.queryByText('agent.tasks.agent.noModelWarning')).toBeVisible()
+    await user.type(screen.getByPlaceholderText('agent.tasks.name.placeholder'), 'QA Run Test')
+    await user.type(screen.getByLabelText('Prompt'), '只回复 OK')
+    await user.click(screen.getByRole('button', { name: 'agent.tasks.save' }))
+    expect(onCreate).toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: 'create-task',
+        title: 'agent.tasks.agent.noModelSavedTitle',
+        description: 'agent.tasks.agent.noModelWarning'
+      })
+    )
+  })
+
+  it.each([
+    { type: 'claude-code', model: null, modelName: null, warn: true },
+    { type: 'claude-code', model: 'provider::custom', modelName: null, warn: false },
+    { type: 'claude-code', model: 'provider::active', modelName: 'Active', warn: false },
+    { type: 'local', model: null, modelName: null, warn: false }
+  ] as const)(
+    'warns on update only for unavailable models ($type, $model)',
+    async ({ type, model, modelName, warn }) => {
+      const user = userEvent.setup()
+      const onUpdate = vi.fn(async () => true)
+      render(
+        <TaskFormDialog
+          open
+          task={boundTask}
+          agents={[{ id: boundTask.agentId, name: 'Agent', type, model, modelName }]}
+          onOpenChange={vi.fn()}
+          onUpdate={onUpdate}
+        />
+      )
+      expect.soft(!!screen.queryByText('agent.tasks.agent.noModelWarning')).toBe(warn)
+      await user.type(screen.getByPlaceholderText('agent.tasks.name.placeholder'), ' updated')
+      await user.click(screen.getByRole('button', { name: 'agent.tasks.save' }))
+      expect(onUpdate).toHaveBeenCalled()
+      if (warn) expect(toast.warning).toHaveBeenCalledWith(expect.objectContaining({ key: 'update-task' }))
+      else expect(toast.warning).not.toHaveBeenCalled()
+    }
+  )
+})
 
 describe('TaskFormDialog run mode', () => {
   // Catches the picker still showing the old conversation while the save unbinds it for the new workspace.

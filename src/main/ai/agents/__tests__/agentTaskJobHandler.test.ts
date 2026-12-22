@@ -188,6 +188,40 @@ describe('AgentTaskJobHandler', () => {
       )
     })
 
+    it.each(['Cherry Assistant', '[Work] Research', '{Prod} Bot'])(
+      'publishes the same model guidance as the failed run for %s',
+      async (name) => {
+        const reason = `${name} has no model configured. Configure a model in the agent's settings.`
+        agentTaskJobHandler.onEnqueued?.(pending('j1'))
+        vi.mocked(jobService.getById).mockReturnValue({
+          ...makeTerminal('failed', 'j1'),
+          input: { agentId: 'a1' },
+          metadata: { taskFailureReason: 'no-model' },
+          error: { code: 'JOB_HANDLER_THREW', message: reason, retryable: false }
+        })
+        vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+        await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j1', status: 'failed' }))
+        expect(mockNotificationService.publishTaskResult).toHaveBeenCalledWith(
+          expect.objectContaining({ status: 'failed', errorSummary: reason })
+        )
+        expect(audit()).toMatchObject([{ reasonCode: 'no-model', reason }])
+      }
+    )
+
+    it('filters provider payloads from ordinary job failure notifications', async () => {
+      agentTaskJobHandler.onEnqueued?.(pending('j1'))
+      vi.mocked(jobService.getById).mockReturnValue({
+        ...makeTerminal('failed', 'j1'),
+        input: { agentId: 'a1' },
+        error: { code: 'JOB_HANDLER_THREW', message: '[private provider payload]', retryable: false }
+      })
+      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+      await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j1', status: 'failed' }))
+      expect(mockNotificationService.publishTaskResult).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'failed', errorSummary: 'Execution failed' })
+      )
+    })
+
     // Catches a skipped run notifying, or a run whose record was never written notifying from a stale source.
     it('notifies only runs whose record settled with a notified status', async () => {
       vi.mocked(jobService.getById).mockReturnValue({

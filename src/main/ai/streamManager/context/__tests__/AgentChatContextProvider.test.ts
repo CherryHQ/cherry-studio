@@ -155,6 +155,7 @@ describe('AgentChatContextProvider', () => {
     mocks.captureHead.mockReturnValue('branch-head')
     mocks.branchTip.mockImplementation((_sessionId, messageId) => messageId)
     mocks.applicationGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return { get: () => 'en-US' }
       if (name === 'WindowManager') return { broadcast: mocks.broadcast }
       if (name === 'AgentSessionRuntimeService') {
         return {
@@ -638,6 +639,26 @@ describe('AgentChatContextProvider', () => {
     expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), {
       useAgentDefaultModel: false
     })
+  })
+
+  it.each([null, 'anthropic::claude-opus'])(
+    'names the agent missing a scheduled default with session model %s',
+    async (model) => {
+      const id = '00a7ea97-c441-4254-ba33-9a6cc8f35c54'
+      mocks.getSession.mockReturnValue({ id: 'session-1', agentId: id, model, workspace: { path: '/tmp' } })
+      mocks.getAgent.mockReturnValue({ id, name: 'Cherry Assistant', type: 'claude-code', model: null })
+      const hint = model ? " (scheduled runs use the agent's default model)" : ''
+      await expect(provider.validateDispatch(openReq({ headless: true }))).rejects.toMatchObject({
+        message: `Cherry Assistant has no model configured${hint}. Configure a model in the agent's settings.`
+      })
+    }
+  )
+
+  it('allows local scheduled dispatch without a default model', async () => {
+    runtimeDriverRegistry.register({ type: 'local', connect: vi.fn(), validateSession: mocks.runtimeValidateSession })
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', name: 'CLI', type: 'local', model: null })
+    await provider.validateDispatch(openReq({ headless: true }))
+    expect(mocks.runtimeValidateSession).toHaveBeenCalled()
   })
 
   it('keeps headless scheduled runs on the agent default model', async () => {
