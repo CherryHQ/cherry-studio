@@ -50,6 +50,15 @@ describe('createMountedServerNameClaimer', () => {
     expect(claim('docs__report', 'srv-2')).toMatch(/^docs__report-[0-9a-f]{8}$/)
   })
 
+  // Catches server `docs_`/tool `list` collapsing onto server `docs`/tool `_list`, and the
+  // sanitized form of `docs--report` collapsing onto `docs__report` in Pi names.
+  it('suffixes names whose normalized form ends in or contains a double underscore', () => {
+    const claim = createMountedServerNameClaimer()
+    expect(claim('docs', 'srv-1')).toBe('docs')
+    expect(claim('docs_', 'srv-2')).toMatch(/^docs_-[0-9a-f]{8}$/)
+    expect(claim('docs--report', 'srv-3')).toMatch(/^docs--report-[0-9a-f]{8}$/)
+  })
+
   it('treats names that sanitize to the same form as colliding', () => {
     const claim = createMountedServerNameClaimer()
     expect(claim('my server', 'srv-1')).toBe('my server')
