@@ -139,18 +139,121 @@ describe('useTaskRuns', () => {
       return { items, total: 150, page: query.page }
     }) as never)
     const { Wrapper } = createSWRTestWrapper()
-    const { result } = renderHook(() => useTaskRuns({ includeRunId: '149' }), { wrapper: Wrapper })
+    const { result } = renderHook(() => useTaskRuns({ includeRunId: '125' }), { wrapper: Wrapper })
     await waitFor(() => expect(result.current.runs).toHaveLength(51))
     act(() => result.current.loadMore())
     await waitFor(() => expect(result.current.runs).toHaveLength(101))
     expect(result.current.runs.map((run) => run.id)).toEqual([
       ...Array.from({ length: 100 }, (_, i) => String(i)),
-      '149'
+      '125'
     ])
     act(() => result.current.loadMore())
     await waitFor(() => expect(result.current.runs).toHaveLength(150))
     expect(result.current.runs.map((run) => run.id)).toEqual(Array.from({ length: 150 }, (_, i) => String(i)))
     expect(result.current.hasMore).toBe(false)
+  })
+
+  it('refreshes a previously visited task even within the deduplication interval', async () => {
+    let newest = 1
+    vi.spyOn(dataApiService, 'get').mockImplementation((async (_path: string, { query }: { query: RunsQuery }) => ({
+      items: [{ id: `${query.taskId}-${newest}` }],
+      total: 1,
+      page: 1
+    })) as never)
+    const { Wrapper } = createSWRTestWrapper()
+    const { result, rerender } = renderHook(({ taskId }) => useTaskRuns({ taskId }), {
+      wrapper: Wrapper,
+      initialProps: { taskId: 'a' }
+    })
+    await waitFor(() => expect(result.current.runs[0]?.id).toBe('a-1'))
+    rerender({ taskId: 'b' })
+    await waitFor(() => expect(result.current.runs[0]?.id).toBe('b-1'))
+    newest = 2
+    rerender({ taskId: 'a' })
+    await waitFor(() => expect(result.current.runs[0]?.id).toBe('a-2'))
+  })
+
+  it.each(['insert while away', 'insert while active', 'mark read'])(
+    'refreshes hidden pages after %s',
+    async (state) => {
+      let newest = 100
+      let unread = true
+      vi.spyOn(dataApiService, 'get').mockImplementation((async (_path: string, { query }: { query: RunsQuery }) => {
+        const start = ((query.page ?? 1) - 1) * query.limit
+        return {
+          items: Array.from({ length: Math.min(query.limit, newest - start) }, (_, i) => ({
+            id: newest - start - i,
+            unread
+          })),
+          total: newest,
+          page: query.page
+        }
+      }) as never)
+      const { Wrapper } = createSWRTestWrapper()
+      const { result, rerender } = renderHook(({ taskId }) => useTaskRuns({ taskId }), {
+        wrapper: Wrapper,
+        initialProps: { taskId: 'a' }
+      })
+      await waitFor(() => expect(result.current.runs).toHaveLength(50))
+      act(() => result.current.loadMore())
+      await waitFor(() => expect(result.current.runs).toHaveLength(100))
+      rerender({ taskId: 'b' })
+      await waitFor(() => expect(result.current.runs).toHaveLength(50))
+      act(() => result.current.loadMore())
+      await waitFor(() => expect(result.current.runs).toHaveLength(100))
+      if (state === 'insert while away') newest = 101
+      rerender({ taskId: 'a' })
+      await waitFor(() => expect(result.current.runs).toHaveLength(50))
+      if (state !== 'insert while away') {
+        if (state === 'mark read') unread = false
+        else newest = 101
+        await act(async () => {
+          await result.current.refetch()
+        })
+      }
+      await waitFor(() => expect(result.current.runs[0]?.id).toBe(newest))
+      act(() => result.current.loadMore())
+      await waitFor(() => expect(result.current.runs).toHaveLength(100))
+      if (state === 'mark read') {
+        expect(result.current.runs.at(-1)?.unread).toBe(false)
+        return
+      }
+      expect(result.current.runs.map((run) => run.id)).toEqual(Array.from({ length: 100 }, (_, i) => 101 - i))
+      act(() => result.current.loadMore())
+      await waitFor(() => expect(result.current.runs).toHaveLength(101))
+      expect(result.current.runs.at(-1)?.id).toBe(1)
+      expect(result.current.hasMore).toBe(false)
+    }
+  )
+
+  it('reports loading while an existing page refreshes', async () => {
+    let release: (() => void) | undefined
+    let refreshing = false
+    serveRuns(100, () =>
+      refreshing
+        ? new Promise<void>((resolve) => {
+            release = resolve
+          })
+        : undefined
+    )
+    const { Wrapper } = createSWRTestWrapper()
+    const { result } = renderHook(() => useTaskRuns({}), { wrapper: Wrapper })
+    await waitFor(() => expect(result.current.runs).toHaveLength(50))
+    refreshing = true
+    let refresh: Promise<unknown> | undefined
+    act(() => {
+      refresh = result.current.refetch()
+    })
+    await waitFor(() => expect(release).toBeDefined())
+    expect(result.current.isLoading).toBe(true)
+    refreshing = false
+    await act(async () => {
+      release?.()
+      await refresh
+    })
+    expect(result.current.isLoading).toBe(false)
+    act(() => result.current.loadMore())
+    await waitFor(() => expect(result.current.runs).toHaveLength(100))
   })
 
   it('forwards includeRunId without resetting pagination', async () => {

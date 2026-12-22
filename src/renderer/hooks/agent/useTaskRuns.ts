@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { useSWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 
 import { dataApiService } from '@renderer/data/DataApiService'
@@ -36,19 +37,22 @@ export function useTaskRuns(options: {
   const [window, setWindow] = useState({ scope, pages: 1 })
   const pageCount = window.scope === scope ? window.pages : 1
   type RunsPage = ResponseForPath<'/agent-task-runs', 'GET'>
+  const { mutate: mutatePage } = useSWRConfig()
+  const pageKey = (index: number) =>
+    [
+      '/agent-task-runs',
+      {
+        page: index + 1,
+        limit: RUNS_PAGE_SIZE,
+        ...(options.filter && options.filter !== 'all' ? { filter: options.filter } : {}),
+        ...(options.taskId ? { taskId: options.taskId } : {}),
+        ...(options.includeRunId ? { includeRunId: options.includeRunId } : {})
+      }
+    ] as const
   const { data, error, isValidating, mutate, setSize, size } = useSWRInfinite(
     (index: number, previous: RunsPage | null) => {
       if (options.enabled === false || (previous && index * RUNS_PAGE_SIZE >= previous.total)) return null
-      return [
-        '/agent-task-runs',
-        {
-          page: index + 1,
-          limit: RUNS_PAGE_SIZE,
-          ...(options.filter && options.filter !== 'all' ? { filter: options.filter } : {}),
-          ...(options.taskId ? { taskId: options.taskId } : {}),
-          ...(options.includeRunId ? { includeRunId: options.includeRunId } : {})
-        }
-      ] as const
+      return pageKey(index)
     },
     ([path, query]: readonly ['/agent-task-runs', ListAgentTaskRunsQuery]) => dataApiService.get(path, { query }),
     {
@@ -63,6 +67,13 @@ export function useTaskRuns(options: {
   useEffect(() => {
     if (size !== pageCount) void setSize(pageCount)
   }, [setSize, size, pageCount, scope, options.includeRunId])
+  // Refresh after setSize restores cached pages so the restore cannot overwrite the fresh first page.
+  const refreshCachedHistory = useEffectEvent(() => {
+    if (data) void mutate()
+  })
+  useEffect(() => {
+    if (options.enabled !== false) refreshCachedHistory()
+  }, [scope, options.includeRunId, options.enabled])
   // Reading a run's notification, or opening its report conversation, clears its unread flag.
   useDataChange('/agent-task-runs', () => void mutate())
   useDataChange('/notifications', () => void mutate())
@@ -82,12 +93,16 @@ export function useTaskRuns(options: {
     runs,
     total,
     error,
-    isLoading: isValidating && (!data || data.length < pageCount),
+    isLoading: isValidating && (!data || runs.length < total),
     refetch: mutate,
     hasMore: runs.length < total,
     loadMore: () => {
       if (error) void mutate()
-      else if (!isValidating) setWindow({ scope, pages: pageCount + 1 })
+      else if (!isValidating) {
+        // Hidden pages miss data-change refreshes. Discard only the page about to be shown.
+        void mutatePage(pageKey(pageCount), undefined, { revalidate: false })
+        setWindow({ scope, pages: pageCount + 1 })
+      }
     }
   }
 }
