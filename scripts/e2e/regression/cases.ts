@@ -895,6 +895,13 @@ export const REGRESSION_CASES = [
     tasks: ['mcp-skills', 'daily-1222', 'daily-20261222'],
     phase: 'integrations',
     capabilities: []
+  },
+  {
+    id: 'MP-186',
+    title: 'Manually added models keep their catalog classification until the user edits it',
+    tasks: ['settings', 'daily-1222', 'daily-20261222'],
+    phase: 'modelsAndAssistants',
+    capabilities: []
   }
 ] as const
 
