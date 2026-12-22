@@ -261,7 +261,9 @@ export function collectChatRecords(range: DiagnosticTimeRange, topicId?: string)
   return { candidates, warnings }
 }
 
-export function collectIncidentChatRecords(incident: DoctorMessageIncident): ChatRecordCollection & { topicId?: string } {
+export function collectIncidentChatRecords(
+  incident: DoctorMessageIncident
+): ChatRecordCollection & { topicId?: string } {
   const warnings = new Set<DiagnosticWarning>()
   const agent = isAgentSessionTopic(incident.topicId)
   const contextId = agent ? extractAgentSessionId(incident.topicId) : incident.topicId

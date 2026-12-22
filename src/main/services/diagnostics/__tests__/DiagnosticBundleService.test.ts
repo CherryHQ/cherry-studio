@@ -949,9 +949,7 @@ describe('DiagnosticBundleService', () => {
         topicId: 'topic-1',
         messageId: 'message-1'
       }
-      const collectSpy = vi
-        .spyOn(chatRecordCollector, 'collectIncidentChatRecords')
-        .mockReturnValue(chatCollection([]))
+      const collectSpy = vi.spyOn(chatRecordCollector, 'collectIncidentChatRecords').mockReturnValue(chatCollection([]))
       let archived: string[] = []
       let archivedText = ''
       uploadMocks.upload.mockImplementationOnce(async ({ filePath }) => {
