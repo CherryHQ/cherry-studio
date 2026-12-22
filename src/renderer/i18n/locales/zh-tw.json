@@ -223,7 +223,6 @@
   "agent.input.placeholder_streaming": "智能體執行中 — {{sendKey}} 排隊發送後續訊息，{{steerKey}} 立即引導",
   "agent.input.suggestions.hint": "智慧體回覆後預測下一則提問，按 Tab 填入但不傳送。會產生一次少量的額外模型請求。",
   "agent.input.suggestions.label": "提示詞預測",
-  "agent.manage.title": "管理智能體",
   "agent.memory.button": "記憶",
   "agent.memory.conflict": "檔案已在其他工作階段中被修改並重新載入。請確認最新內容後再儲存。",
   "agent.memory.copied": "已複製",
