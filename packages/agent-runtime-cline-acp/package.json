@@ -2,7 +2,7 @@
   "name": "@cherrystudio/agent-runtime-cline-acp",
   "version": "0.0.0",
   "description": "cline ACP integration for Cherry Studio.",
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CherryHQ/cherry-studio.git",

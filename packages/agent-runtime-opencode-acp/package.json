@@ -2,7 +2,7 @@
   "name": "@cherrystudio/agent-runtime-opencode-acp",
   "version": "0.0.0",
   "description": "opencode ACP integration for Cherry Studio.",
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CherryHQ/cherry-studio.git",

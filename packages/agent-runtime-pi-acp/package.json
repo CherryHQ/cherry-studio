@@ -2,7 +2,7 @@
   "name": "@cherrystudio/agent-runtime-pi-acp",
   "version": "0.0.0",
   "description": "Pi-specific ACP session behavior and bundled bridge for the installed Pi CLI.",
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CherryHQ/cherry-studio.git",

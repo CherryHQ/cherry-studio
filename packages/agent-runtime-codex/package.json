@@ -2,7 +2,7 @@
   "name": "@cherrystudio/agent-runtime-codex",
   "version": "0.0.0",
   "description": "Codex App Server client and native chat sessions for Cherry Studio.",
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CherryHQ/cherry-studio.git",

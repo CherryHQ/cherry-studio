@@ -2,7 +2,7 @@
   "name": "@cherrystudio/agent-runtime",
   "version": "0.0.0",
   "description": "Harness-neutral agent runtime contracts and observation utilities.",
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CherryHQ/cherry-studio.git",
