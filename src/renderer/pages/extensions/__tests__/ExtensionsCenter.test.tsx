@@ -1259,6 +1259,63 @@ describe('ExtensionsSourcesPage', () => {
 })
 
 describe('ExtensionsScanPage', () => {
+  it('shows the global empty result only after every category finishes scanning', async () => {
+    mocks.systemSkillsState.skills = []
+    let finishPlugins!: (value: never[]) => void
+    const pendingPlugins = new Promise<never[]>((resolve) => {
+      finishPlugins = resolve
+    })
+    mocks.ipcRequest.mockImplementation(async (route: string) =>
+      route === 'plugin.discover_local' ? pendingPlugins : []
+    )
+    render(<ExtensionsScanPage />)
+
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_title'))).not.toBeInTheDocument()
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_description'))).not.toBeInTheDocument()
+    await act(async () => finishPlugins([]))
+    expect(await screen.findByText(i18next.t('extensions.scan.empty_title'))).toBeVisible()
+    expect(screen.getByText(i18next.t('extensions.scan.empty_description'))).toBeVisible()
+  })
+
+  it('shows a discovery error without claiming all categories were scanned empty', async () => {
+    mocks.systemSkillsState.skills = []
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.discover_local') throw new Error('Local directory is unreadable')
+      return []
+    })
+    render(<ExtensionsScanPage />)
+
+    expect(await screen.findByText('Local directory is unreadable')).toBeVisible()
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_title'))).not.toBeInTheDocument()
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_description'))).not.toBeInTheDocument()
+  })
+
+  it('limits the empty message to the selected category when a local skill exists', async () => {
+    const user = userEvent.setup()
+    mocks.systemSkillsState.skills = [
+      {
+        id: 'cursor-helper',
+        name: 'Cursor helper',
+        description: 'Local skill',
+        directoryPath: '/skills/cursor-helper',
+        status: 'available',
+        placements: [{ sourceName: 'Cursor', directoryPath: '/skills/cursor-helper' }]
+      }
+    ]
+    mocks.ipcRequest.mockResolvedValue([])
+    render(<ExtensionsScanPage />)
+
+    await user.click(screen.getByRole('tab', { name: /Skills/ }))
+    expect(await screen.findByText('Cursor helper')).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: /Plugins/ }))
+    expect(await screen.findByText('No Plugins')).toBeVisible()
+    expect(screen.queryByText(/No Plugins, Skills, or MCP servers/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: /MCP/ }))
+    expect(await screen.findByText('No MCP servers available')).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: /Skills/ }))
+    expect(screen.getByText('Cursor helper')).toBeVisible()
+  })
+
   it('groups discovered items by category, caps source tool badges, imports Plugins/Skills/MCP, and refreshes', async () => {
     const user = userEvent.setup()
     mocks.importSystemSkill.mockResolvedValue({ id: 'installed-sys-1', name: 'claude-helper' })
