@@ -275,7 +275,7 @@ export function useModelSelectorData({
       const modelId = model.id
 
       return {
-        key: groupKind === 'pinned' ? `${modelId}_pinned` : modelId,
+        key: `${groupKind}:${modelId}`,
         type: 'model',
         groupKind,
         model,

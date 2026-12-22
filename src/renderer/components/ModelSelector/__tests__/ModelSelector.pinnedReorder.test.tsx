@@ -40,20 +40,14 @@ let pinnedIds: string[]
 const reorderPin = vi.fn()
 const onSelect = vi.fn()
 const onOpenChange = vi.fn()
-const pinnedRow = (name: string) => screen.getByTestId('model-selector-item-openai::' + name + '_pinned')
+const pinnedRow = (name: string) => screen.getByTestId('model-selector-item-pinned-openai::' + name)
 const providerRow = (name: string) => screen.getByTestId('model-selector-item-openai::' + name)
-const row = (name: string) =>
-  screen.queryByTestId('model-selector-item-openai::' + name + '_pinned') ?? providerRow(name)
+const row = (name: string) => screen.queryByTestId('model-selector-item-pinned-openai::' + name) ?? providerRow(name)
 const order = () => {
   const seen = new Set<string>()
   return screen
     .getAllByRole('option')
-    .map((option) =>
-      option
-        .getAttribute('data-testid')
-        ?.split('::')[1]
-        ?.replace(/_pinned$/, '')
-    )
+    .map((option) => option.getAttribute('data-testid')?.split('::')[1])
     .filter((name): name is string => Boolean(name && !seen.has(name) && seen.add(name)))
 }
 function show(showPinnedModels = true, withTags = false, mountStrategy?: 'lazy-keep') {
@@ -132,7 +126,7 @@ async function showLongList() {
 
 it('steps beyond the mounted pins and drops after the last favorite', async () => {
   const scroller = await showLongList()
-  expect(screen.queryByTestId('model-selector-item-openai::m29_pinned')).toBeNull()
+  expect(screen.queryByTestId('model-selector-item-pinned-openai::m29')).toBeNull()
   await startRowDrag('pinned:openai::m0')
   for (let i = 0; i < 30; i++) fireEvent.keyDown(document, { key: 'ArrowDown', code: 'ArrowDown' })
   const offset = scroller.scrollTop
@@ -144,7 +138,7 @@ it('steps beyond the mounted pins and drops after the last favorite', async () =
 it('keeps a scrolled favorite in view on keyboard pickup', async () => {
   const scroller = await showLongList()
   scroller.scrollTo({ top: 400 })
-  await screen.findByTestId('model-selector-item-openai::m15_pinned')
+  await screen.findByTestId('model-selector-item-pinned-openai::m15')
   await startRowDrag('pinned:openai::m15')
   const offset = scroller.scrollTop
   for (let i = 0; i < 15; i++) fireEvent.keyDown(document, { key: 'ArrowUp', code: 'ArrowUp' })

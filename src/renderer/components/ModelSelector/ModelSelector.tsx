@@ -316,6 +316,7 @@ function ModelRow({
   showPinActions,
   isPinActionDisabled,
   isSelected,
+  ariaSelected = isSelected,
   detailPortalContainer,
   t
 }: {
@@ -336,6 +337,7 @@ function ModelRow({
   showPinActions: boolean
   isPinActionDisabled: boolean
   isSelected: boolean
+  ariaSelected?: boolean
   detailPortalContainer?: SelectorShellLayout['portalContainer']
   t: (key: string) => string
 }) {
@@ -456,7 +458,11 @@ function ModelRow({
         optionProps={{
           id: optionId,
           'aria-describedby': descriptionId,
-          'data-testid': `model-selector-item-${item.key}`
+          'aria-selected': ariaSelected,
+          'data-testid':
+            item.groupKind === 'pinned'
+              ? `model-selector-item-pinned-${item.modelId}`
+              : `model-selector-item-${item.modelId}`
         }}>
         <Tooltip content={item.model.name} delay={300} isDisabled={!isNameOverflowing} asChild>
           <span ref={nameRef} className="min-w-0 max-w-full shrink-0 truncate">
@@ -636,11 +642,13 @@ export function ModelSelector(props: ModelSelectorProps) {
   }, [])
   const inputRef = useRef<HTMLInputElement>(null)
   const [virtualList, setVirtualList] = useState<DynamicVirtualListRef | null>(null)
-  const skipNextFocusScroll = useRef(false)
   const needsFocusScrollRef = useRef(true)
-  const prevScrollTriggerRef = useRef<{ open: boolean; deferredSearchText: string; selectedTagsKey: string } | null>(
-    null
-  )
+  const prevScrollTriggerRef = useRef<{
+    open: boolean
+    deferredSearchText: string
+    selectedTagsKey: string
+    virtualList: DynamicVirtualListRef | null
+  } | null>(null)
   const pinScrollAnchorRef = useRef<{
     anchorKey: string
     scrollTopBefore: number
@@ -931,16 +939,10 @@ export function ModelSelector(props: ModelSelectorProps) {
         ? keyboardInsertionSide(pinnedIndexes.get(source) ?? -1, pinnedIndexes.get(target) ?? -1)
         : getInsertionSide(operation)
       if (!side) return
-      skipNextFocusScroll.current = true
-      reorderPinnedModel(source, target, side)
-        .then((written) => {
-          if (!written) skipNextFocusScroll.current = false
-        })
-        .catch((error) => {
-          skipNextFocusScroll.current = true
-          logger.error('Failed to reorder pinned model', error as Error, { source, target })
-          toast.error(t('common.error'))
-        })
+      reorderPinnedModel(source, target, side).catch((error) => {
+        logger.error('Failed to reorder pinned model', error as Error, { source, target })
+        toast.error(t('common.error'))
+      })
     },
     [pinnedIndexes, reorderPinnedModel, resetKeyboardDrag, t]
   )
@@ -1028,7 +1030,6 @@ export function ModelSelector(props: ModelSelectorProps) {
         onAction()
         return
       }
-      skipNextFocusScroll.current = true
 
       if (multiple && multiSelectModeRef.current) {
         ignoreNextMultiSelectCloseRef.current = true
@@ -1120,7 +1121,13 @@ export function ModelSelector(props: ModelSelectorProps) {
       }
 
       const scrollEl = virtualList?.scrollElement?.()
-      if (groupKind === 'provider' && scrollEl) {
+      if (
+        groupKind === 'provider' &&
+        scrollEl &&
+        showPinnedModels &&
+        searchText.length === 0 &&
+        deferredSearchText.length === 0
+      ) {
         const anchorIndex = listItemsRef.current.findIndex((entry) => entry.key === itemKey)
         const virtualRow = virtualList?.getVirtualItems?.().find((entry) => entry.index === anchorIndex)
         pinScrollAnchorRef.current = {
@@ -1133,14 +1140,13 @@ export function ModelSelector(props: ModelSelectorProps) {
         pinScrollAnchorRef.current = null
       }
 
-      skipNextFocusScroll.current = true
       togglePin(modelId).catch((error) => {
         pinScrollAnchorRef.current = null
         logger.error('Failed to toggle model pin', error as Error, { modelId })
         toast.error(t('common.error'))
       })
     },
-    [isPinActionDisabled, t, togglePin, virtualList]
+    [deferredSearchText, isPinActionDisabled, searchText, showPinnedModels, t, togglePin, virtualList]
   )
 
   const handleMultiSelectModeChange = useCallback(
@@ -1149,7 +1155,6 @@ export function ModelSelector(props: ModelSelectorProps) {
         return
       }
 
-      skipNextFocusScroll.current = true
       setMultiSelectMode(nextEnabled)
 
       // 只在关闭方向回写业务 value：塌缩到首个有效 ID，保证 UI 和 value 一致（稳定性诉求）。
@@ -1313,7 +1318,6 @@ export function ModelSelector(props: ModelSelectorProps) {
       setActiveDraggedPinnedId(null)
       suppressSelectAfterDragRef.current = false
       window.clearTimeout(resetSuppressionTimer.current)
-      skipNextFocusScroll.current = false
       needsFocusScrollRef.current = true
       pinScrollAnchorRef.current = null
       setSearchText('')
@@ -1338,10 +1342,12 @@ export function ModelSelector(props: ModelSelectorProps) {
       !prev ||
       prev.open !== open ||
       prev.deferredSearchText !== deferredSearchText ||
-      prev.selectedTagsKey !== selectedTagsKey
+      prev.selectedTagsKey !== selectedTagsKey ||
+      prev.virtualList !== virtualList
     ) {
-      prevScrollTriggerRef.current = { open, deferredSearchText, selectedTagsKey }
+      prevScrollTriggerRef.current = { open, deferredSearchText, selectedTagsKey, virtualList }
       needsFocusScrollRef.current = true
+      pinScrollAnchorRef.current = null
     }
 
     const currentNavigableItems = navigableItemsRef.current
@@ -1350,12 +1356,6 @@ export function ModelSelector(props: ModelSelectorProps) {
     }
 
     if (!needsFocusScrollRef.current) {
-      return
-    }
-
-    if (skipNextFocusScroll.current) {
-      skipNextFocusScroll.current = false
-      needsFocusScrollRef.current = false
       return
     }
 
@@ -1478,6 +1478,9 @@ export function ModelSelector(props: ModelSelectorProps) {
         )
       }
       const presentation = getModelPresentation(item.model, item.provider)
+      const isSelected = visibleSelectedModelIdSet.has(item.modelId)
+      const isAriaSelected =
+        isSelected && ((multiple && multiSelectMode) || item.groupKind === 'pinned' || !pinnedIndexes.has(item.modelId))
       const row = (
         <ModelRow
           isDraggingPinned={isDraggingPinned}
@@ -1491,7 +1494,8 @@ export function ModelSelector(props: ModelSelectorProps) {
           optionId={getModelSelectorOptionDomId(listboxId, item.key)}
           isFocused={focusedItemKey === item.key}
           isPinActionDisabled={isPinActionDisabled}
-          isSelected={visibleSelectedModelIdSet.has(item.modelId)}
+          isSelected={isSelected}
+          ariaSelected={isAriaSelected}
           onMouseEnter={handleMouseEnter}
           onPin={handleTogglePin}
           onSelect={handleSelectItem}
@@ -1529,6 +1533,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       listboxId,
       multiple,
       multiSelectMode,
+      pinnedIndexes,
       setFocusedItemKey,
       showPinActions,
       t,

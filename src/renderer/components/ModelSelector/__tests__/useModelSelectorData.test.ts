@@ -539,4 +539,21 @@ describe('useModelSelectorData', () => {
     expect(byModelId.get('gemini::gemini-2.5-flash-image')?.showIdentifier).toBe(true)
     expect(byModelId.get('aggregator::gemini-2.5-flash-image')?.showIdentifier).toBe(true)
   })
+
+  it('keeps list item keys unique when model ids overlap with legacy pinned suffixes', () => {
+    wireDeps({
+      providers: [makeProvider('p')],
+      models: [makeModel('alpha', 'p'), makeModel('alpha_pinned', 'p')],
+      pinnedIds: ['p::alpha', 'p::alpha_pinned']
+    })
+
+    const { result } = renderHook(() => useModelSelectorData({ searchText: '' }))
+    const keys = result.current.listItems.map((item) => item.key)
+
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(keys).toContain('pinned:p::alpha')
+    expect(keys).toContain('provider:p::alpha')
+    expect(keys).toContain('pinned:p::alpha_pinned')
+    expect(keys).toContain('provider:p::alpha_pinned')
+  })
 })
