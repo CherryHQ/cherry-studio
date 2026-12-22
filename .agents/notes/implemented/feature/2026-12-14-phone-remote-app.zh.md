@@ -37,7 +37,7 @@ Status: implemented
 
 ### 默认固定与升级
 
-[侧边栏默认只固定核心入口](2026-12-22-sidebar-default-core-entries.md) 已于 2026-12-22 取代本小节：新安装不再固定 `phone_remote`，并移除了 `PhoneRemoteShortcutSeeder`。以下条目记录首次发布时的行为。
+[侧边栏默认只固定核心入口](2026-12-22-sidebar-default-core-entries.md) 已于 2026-12-22 取代本小节：新安装不再固定 `phone_remote`，移除了 `PhoneRemoteShortcutSeeder`，并由 `PhoneRemoteShortcutRemovalSeeder` 从现有侧边栏中移除一次该入口。以下条目记录首次发布时的行为。
 
 - 新安装：`phone_remote` 是默认 `ui.sidebar_shortcut` 的最后一项，定义在 data-classify 源定义中并由 `pnpm data:generate` 生成。
 - 现有用户：run-on-change 填充器 `phone-remote-shortcut`（`PhoneRemoteShortcutSeeder`，手动版本 `1`）注册在 `ScheduledTasksShortcutSeeder` 之后，只向已存储的 `ui.sidebar_shortcut` 末尾追加一次该快捷方式。它不改动其他项及其顺序；已存在 `core.app` 的 `phone_remote` 快捷方式或偏好行尚不存在时（随后由默认值生效）不做任何事；填充日志阻止其再次运行，因此用户取消固定后不会被重新加入。
@@ -56,7 +56,7 @@ Status: implemented
 
 ## Consequences
 
-- 在 `phone-remote-shortcut` 填充器移除前已运行过它的现有用户，侧栏末尾会出现一次“手机遥控电脑”；移除后不会再出现。
+- 在 `phone-remote-shortcut` 填充器移除前已运行过它的现有用户，侧栏末尾曾出现一次“手机遥控电脑”；2026-12-22 的移除填充器随后会将其移除一次。
 - 在移动端采用新名称之前，桌面端名称与移动端“设备互联”界面不同；桌面端配对提示保留移动端标签，确保操作指引准确。
 - 移动端应用（`CherryHQ/cherry-studio-app`）仍提示用户在电脑上打开“设备互联”。在该仓库的后续改动更新这段文案之前，这些用户可以通过未变的设置位置和 `MonitorSmartphone` 图标或侧栏找到入口。
 - 在一个面板中开始扫码会使其他所有面板的二维码失效；其他面板显示已替换状态，而不是静默失效的二维码。从显示二维码的标签页切走再切回后，需要重新开始扫码。

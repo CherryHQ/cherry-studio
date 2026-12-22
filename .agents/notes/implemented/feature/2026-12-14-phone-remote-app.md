@@ -37,7 +37,7 @@ Main keeps one invitation and at most one pending claim, and creating an invitat
 
 ### Default pin and upgrade
 
-[Sidebar pins only core entries by default](2026-12-22-sidebar-default-core-entries.md) superseded this subsection on 2026-12-22: new installs no longer pin `phone_remote`, and `PhoneRemoteShortcutSeeder` is removed. The bullets below record the behavior as first shipped.
+[Sidebar pins only core entries by default](2026-12-22-sidebar-default-core-entries.md) superseded this subsection on 2026-12-22: new installs no longer pin `phone_remote`, `PhoneRemoteShortcutSeeder` is removed, and `PhoneRemoteShortcutRemovalSeeder` removes the entry once from existing sidebars. The bullets below record the behavior as first shipped.
 
 - New installs: `phone_remote` is the last item of the default `ui.sidebar_shortcut`, defined in the data-classify source definitions and generated with `pnpm data:generate`.
 - Existing users: the run-on-change seeder `phone-remote-shortcut` (`PhoneRemoteShortcutSeeder`, manual version `1`), registered after `ScheduledTasksShortcutSeeder`, appends the shortcut to the end of the stored `ui.sidebar_shortcut` once. It leaves all other items and their order untouched, does nothing when a `core.app` `phone_remote` shortcut is already present or the preference row does not exist yet (the default then applies), and the seed journal prevents it from running again, so an unpinned entry stays unpinned.
@@ -56,7 +56,7 @@ Main keeps one invitation and at most one pending claim, and creating an invitat
 
 ## Consequences
 
-- Existing users who ran the `phone-remote-shortcut` seeder before its removal see Phone Remote appended once at the end of their sidebar; removing it is permanent.
+- Existing users who ran the `phone-remote-shortcut` seeder before its removal saw Phone Remote appended once at the end of their sidebar; the 2026-12-22 removal seeder then removes it once.
 - The desktop name differs from the mobile app's "Device Connections" screen until the mobile app adopts the new name; the desktop pairing hint keeps the mobile label so instructions stay accurate.
 - The mobile app (`CherryHQ/cherry-studio-app`) still tells users to open "Device Connections" on the computer. Until a follow-up there renames that copy, those users find the entry by its unchanged Settings position and `MonitorSmartphone` icon, or in the sidebar.
 - Starting a scan in one panel invalidates the QR code in every other panel; the other panels show the replaced state instead of a silently dead QR code. Switching away from a tab that shows a QR code and back requires starting the scan again.

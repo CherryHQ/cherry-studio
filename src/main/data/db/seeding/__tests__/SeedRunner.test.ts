@@ -206,17 +206,33 @@ describe('SeedRunner', () => {
       expect(readSidebar()).toEqual(['agents', 'assistants', 'translate', 'paintings'].map(appShortcut))
     })
 
-    it('leaves an upgraded installation stored sidebar untouched', () => {
-      const stored = [appShortcut('notes'), appShortcut('marketplace'), appShortcut('agents')]
+    it('removes only Phone Remote from an upgraded sidebar, once', () => {
+      const kept = ['notes', 'scheduled_tasks', 'knowledge', 'marketplace', 'agents'].map(appShortcut)
       dbh.db
         .insert(appStateTable)
         .values({ key: BOOTSTRAP_MARKER_KEY, value: { completedAt: 1 } })
         .run()
-      dbh.db.insert(preferenceTable).values({ scope: 'default', key: 'ui.sidebar_shortcut', value: stored }).run()
+      dbh.db
+        .insert(preferenceTable)
+        .values({
+          scope: 'default',
+          key: 'ui.sidebar_shortcut',
+          value: [...kept.slice(0, 2), appShortcut('phone_remote'), ...kept.slice(2)]
+        })
+        .run()
 
       new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(kept)
 
-      expect(readSidebar()).toEqual(stored)
+      // A later re-pin survives restarts because the removal is journaled.
+      const repinned = [...kept, appShortcut('phone_remote')]
+      dbh.db
+        .update(preferenceTable)
+        .set({ value: repinned })
+        .where(eq(preferenceTable.key, 'ui.sidebar_shortcut'))
+        .run()
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(repinned)
     })
   })
 

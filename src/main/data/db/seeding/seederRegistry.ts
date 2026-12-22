@@ -16,6 +16,7 @@ import { LocalModelSeeder } from './seeders/LocalModelSeeder'
 import { LongTextPastePreferenceUpgradeSeeder } from './seeders/longTextPastePreferenceUpgradeSeeder'
 import { MessageNavigationUpgradeSeeder } from './seeders/MessageNavigationUpgradeSeeder'
 import { MiniAppSeeder } from './seeders/miniAppSeeder'
+import { PhoneRemoteShortcutRemovalSeeder } from './seeders/phoneRemoteShortcutRemovalSeeder'
 import { PoeChatEndpointUpgradeSeeder } from './seeders/PoeChatEndpointUpgradeSeeder'
 import { PreferenceSeeder } from './seeders/preferenceSeeder'
 import { PresetProviderSeeder } from './seeders/presetProviderSeeder'
@@ -56,6 +57,7 @@ export const seeders: ISeeder[] = [
   new MessageNavigationUpgradeSeeder(),
   new ConversationListSortSeeder(),
   new PreferenceSeeder(),
+  new PhoneRemoteShortcutRemovalSeeder(),
   new TranslateLanguageSeeder(),
   new LocalModelSeeder(),
   new MiniAppSeeder(),
