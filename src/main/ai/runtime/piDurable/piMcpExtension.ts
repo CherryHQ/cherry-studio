@@ -48,21 +48,29 @@ export function isPiToolDisabled(
   const serverNamedTool = `mcp__${tool.serverName}__${tool.name}`
   // Stored exclusions may carry the pre-readable-name runtime form, built from the server id
   // with Pi sanitization (UUID hyphens become underscores); keep matching it after the rename.
-  const legacyRuntimeName = buildPiMcpToolName(serverId, tool.name, false, serverId)
-  const readableRuntimeName = buildPiMcpToolName(tool.serverName, tool.name, false, serverId)
+  // Tools whose sanitized names collided (sync-write vs sync_write) were registered under the
+  // hash-suffixed form, so match that variant too or the exclusion silently stops applying.
+  const legacyRuntimeNames = [
+    buildPiMcpToolName(serverId, tool.name, false, serverId),
+    buildPiMcpToolName(serverId, tool.name, true, serverId)
+  ]
+  const readableRuntimeNames = [
+    buildPiMcpToolName(tool.serverName, tool.name, false, serverId),
+    buildPiMcpToolName(tool.serverName, tool.name, true, serverId)
+  ]
   const strippedLegacy = new Set<string>()
   for (const entry of disabledTools) {
     if (entry.startsWith(LEGACY_DSH_TOOL_PREFIX)) strippedLegacy.add(entry.slice(LEGACY_DSH_TOOL_PREFIX.length))
   }
   return (
     disabledTools.has(functionCallName) ||
-    disabledTools.has(legacyRuntimeName) ||
-    disabledTools.has(readableRuntimeName) ||
+    legacyRuntimeNames.some((name) => disabledTools.has(name)) ||
+    readableRuntimeNames.some((name) => disabledTools.has(name)) ||
     isAgentMcpToolDisabled(serverToolName, disabledTools, serverId) ||
     (strippedLegacy.size > 0 &&
       (isAgentMcpToolDisabled(serverToolName, strippedLegacy, serverId) ||
-        strippedLegacy.has(legacyRuntimeName) ||
-        strippedLegacy.has(readableRuntimeName))) ||
+        legacyRuntimeNames.some((name) => strippedLegacy.has(name)) ||
+        readableRuntimeNames.some((name) => strippedLegacy.has(name)))) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${functionCallName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverToolName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`)
