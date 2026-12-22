@@ -49,6 +49,7 @@ export function createMiniMaxTtsAdapter(credential: VoiceCredential, deps?: Voic
             model: options.model ?? 'speech-2.8-hd',
             text,
             stream: true,
+            stream_options: { exclude_aggregated_audio: true },
             voice_setting: {
               voice_id: options.voiceId,
               ...(options.speed !== undefined ? { speed: options.speed } : {})
@@ -65,6 +66,7 @@ export function createMiniMaxTtsAdapter(credential: VoiceCredential, deps?: Voic
         deps?.fetch
       )
 
+      let emittedAudio = false
       for await (const dataLine of parseSseDataStream(response, options.signal)) {
         let payload: MiniMaxTtsChunkPayload
         try {
@@ -84,10 +86,12 @@ export function createMiniMaxTtsAdapter(credential: VoiceCredential, deps?: Voic
         }
         const hexAudio = payload.data?.audio
         if (!hexAudio) continue
-        // status === 2 signals the final summary packet which repeats full audio in non-chunked flows or may be empty.
-        if (payload.data?.status === 2) continue
+        // status === 2 signals the final summary packet which repeats full audio in multi-chunk streams,
+        // or carries the sole audio chunk for very short single-frame responses.
+        if (payload.data?.status === 2 && emittedAudio) continue
         const bytes = decodeHex(hexAudio)
         if (bytes.byteLength === 0) continue
+        emittedAudio = true
         yield encoding === 'pcm16'
           ? {
               data: bytes,
