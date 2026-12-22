@@ -918,6 +918,37 @@ function collectModelMessageImages(messages: readonly ModelMessage[]): {
   return { slots, nonMediaBytes }
 }
 
+const SAME_DIMENSION_QUALITY_LADDER = [80, 65, 50, 35] as const
+
+async function fitOutboundImageSameDimensionsBase64(
+  base64: string,
+  mimeType: string,
+  targetWireBytes: number
+): Promise<{ base64: string; mimeType: string; savedBytes: number } | null> {
+  if (mimeType === 'image/svg+xml' || targetWireBytes <= 0 || base64.length <= targetWireBytes) return null
+  try {
+    const rawBytes = Buffer.from(base64, 'base64')
+    let best: VariantCacheEntry | null = null
+    for (const quality of SAME_DIMENSION_QUALITY_LADDER) {
+      const result = await reencodeImageSameDimensions(rawBytes, quality)
+      if (!result) return null
+      const candidateBase64 = result.data.toString('base64')
+      if (candidateBase64.length < base64.length && (!best || candidateBase64.length < best.base64.length)) {
+        best = { mimeType: result.mimeType, base64: candidateBase64 }
+      }
+      if (candidateBase64.length <= targetWireBytes) break
+    }
+    if (!best) return null
+    return {
+      base64: best.base64,
+      mimeType: best.mimeType,
+      savedBytes: base64.length - best.base64.length
+    }
+  } catch {
+    return null
+  }
+}
+
 /**
  * Enforce a declared provider hard body limit on AI SDK `ModelMessage[]` during tool-loop steps
  * (after `routeToolResultMedia` emits `image-data` parts).
@@ -954,14 +985,45 @@ export async function fitModelMessagesToHardBodyLimit(
     totalBytes -= imageWireBytes(slot)
   }
 
-  // 2. Fit remaining resizable images (never downscaling automation observation screenshots).
+  // 2. Fit remaining images: re-encode geometry-preserving screenshots at identical dimensions first.
   if (totalBytes > hardCap) {
     const remaining = slots.filter((slot) => !replacements.has(slot.key))
-    const preservedBytes = remaining
-      .filter((slot) => slot.preserveGeometry || slot.mediaType === 'image/svg+xml')
-      .reduce((sum, slot) => sum + imageWireBytes(slot), 0)
+    const currentSlotWireBytes = (slot: ModelImageSlot): number => {
+      const existing = replacements.get(slot.key)
+      if (existing?.kind === 'image') {
+        return slot.isDataUrl ? existing.data.length + existing.mediaType.length + 13 : existing.data.length
+      }
+      return imageWireBytes(slot)
+    }
+    const geometrySlots = remaining.filter((slot) => slot.preserveGeometry && slot.mediaType !== 'image/svg+xml')
     const resizable = remaining.filter((slot) => !slot.preserveGeometry && slot.mediaType !== 'image/svg+xml')
-    if (resizable.length > 0) {
+    if (geometrySlots.length > 0) {
+      const fixedOtherBytes = remaining
+        .filter((slot) => !slot.preserveGeometry && slot.mediaType === 'image/svg+xml')
+        .reduce((sum, slot) => sum + imageWireBytes(slot), 0)
+      const availableForGeometry = Math.max(0, hardCap - nonMediaBytes - fixedOtherBytes)
+      const geometryTargets = allocateImageWireBudgets(
+        geometrySlots.map((slot) => imageWireBytes(slot)),
+        availableForGeometry
+      )
+      for (let i = 0; i < geometrySlots.length; i++) {
+        const target = geometryTargets.get(i)
+        if (target === undefined) continue
+        const slot = geometrySlots[i]
+        const fitted = await fitOutboundImageSameDimensionsBase64(slot.data, slot.mediaType, Math.max(0, target - 32))
+        if (!fitted) continue
+        const oldWire = imageWireBytes(slot)
+        const newWire = slot.isDataUrl ? fitted.base64.length + fitted.mimeType.length + 13 : fitted.base64.length
+        if (newWire < oldWire) {
+          replacements.set(slot.key, { kind: 'image', data: fitted.base64, mediaType: fitted.mimeType })
+          totalBytes -= oldWire - newWire
+        }
+      }
+    }
+    if (totalBytes > hardCap && resizable.length > 0) {
+      const preservedBytes = remaining
+        .filter((slot) => slot.preserveGeometry || slot.mediaType === 'image/svg+xml')
+        .reduce((sum, slot) => sum + currentSlotWireBytes(slot), 0)
       const availableForResizable = Math.max(0, hardCap - nonMediaBytes - preservedBytes)
       const targets = allocateImageWireBudgets(
         resizable.map((slot) => imageWireBytes(slot)),

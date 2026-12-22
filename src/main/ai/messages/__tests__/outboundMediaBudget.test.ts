@@ -608,4 +608,46 @@ describe('fitModelMessagesToHardBodyLimit', () => {
     expect(oldPart.output.value[0]).toMatchObject({ type: 'text', text: expect.stringContaining('omitted') })
     expect(newPart.output.value[0]).toEqual({ type: 'image-data', data: currentData, mediaType: 'image/png' })
   })
+
+  it('reencodes oversized automation observation screenshots at identical dimensions to fit the hard body limit', async () => {
+    const pngUrl = await noisyPngDataUrl(1200, 800)
+    const pngBase64 = pngUrl.slice(pngUrl.indexOf(',') + 1)
+    const hardBodyLimit = Math.floor(pngBase64.length * 0.6)
+    const hardCap = hardOutboundPayloadCapFor(hardBodyLimit)
+    expect(pngBase64.length).toBeGreaterThan(hardCap)
+
+    const messages: ModelMessage[] = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-obs',
+            toolName: 'automation_repl',
+            output: {
+              type: 'content',
+              value: [
+                { type: 'text', text: 'OBSERVATION 1200x800' },
+                { type: 'image-data', data: pngBase64, mediaType: 'image/png' }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+
+    const result = await fitModelMessagesToHardBodyLimit(messages, hardBodyLimit)
+    const toolPart = (
+      result[0].content as Array<{
+        output: { value: Array<{ type: string; data?: string; mediaType?: string }> }
+      }>
+    )[0]
+    const item = toolPart.output.value[1]
+    expect(item.type).toBe('image-data')
+    expect(item.data!.length).toBeLessThan(pngBase64.length)
+    expect(item.data!.length).toBeLessThanOrEqual(hardCap)
+    const meta = await sharp(Buffer.from(item.data!, 'base64')).metadata()
+    expect(meta.width).toBe(1200)
+    expect(meta.height).toBe(800)
+  })
 })
