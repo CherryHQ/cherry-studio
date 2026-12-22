@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-22-continuous-model-recovery.md
+2026-12-22-continuous-model-recovery.md: ea6aca2e679509a1bb97103b491a14080bd64b35
+2026-12-22-continuous-model-recovery.zh.md: ac7e8a1ff67dec94144b1f65f3f5bfc25f6ece2f
