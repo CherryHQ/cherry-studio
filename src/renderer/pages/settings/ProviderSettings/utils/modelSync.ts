@@ -8,8 +8,12 @@ import type { ConcreteApiPaths } from '@shared/data/api/types'
 import {
   type EndpointType as RuntimeEndpointType,
   type ListedModels,
+  MODALITY,
+  type Modality,
   type Model,
   parseUniqueModelId,
+  type RuntimeModelPricing,
+  RuntimeModelPricingSchema,
   type RuntimeReasoning
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -68,8 +72,22 @@ function getRawModelId(model: Pick<Partial<Model>, 'apiModelId' | 'id'>): string
   return model.apiModelId ?? (model.id ? parseUniqueModelId(model.id).modelId : '')
 }
 
+const MODALITY_SET: ReadonlySet<string> = new Set(Object.values(MODALITY))
+
 function isPositiveSafeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function sanitizeModalities(modalities: readonly Modality[] | undefined): Modality[] | undefined {
+  if (!modalities?.length) return undefined
+  const valid = modalities.filter((modality): modality is Modality => MODALITY_SET.has(modality))
+  return valid.length > 0 ? [...new Set(valid)] : undefined
+}
+
+function sanitizeRuntimePricing(pricing: Model['pricing']): RuntimeModelPricing | undefined {
+  if (!pricing) return undefined
+  const parsed = RuntimeModelPricingSchema.safeParse(pricing)
+  return parsed.success ? parsed.data : undefined
 }
 
 export function toCreateModelDto(
@@ -81,6 +99,9 @@ export function toCreateModelDto(
   const resolvedEndpointTypes = endpointTypes?.length ? endpointTypes : model.endpointTypes
   const capabilities = !model.presetModelId && model.capabilities?.length ? model.capabilities : undefined
   const providerReasoning = !model.presetModelId ? toProviderReasoningDto(model.reasoning) : undefined
+  const inputModalities = sanitizeModalities(model.inputModalities)
+  const outputModalities = sanitizeModalities(model.outputModalities)
+  const pricing = sanitizeRuntimePricing(model.pricing)
 
   return {
     providerId,
@@ -88,13 +109,17 @@ export function toCreateModelDto(
     name: model.name,
     group: model.group,
     ...(capabilities ? { capabilities: [...capabilities] } : {}),
+    ...(inputModalities ? { inputModalities } : {}),
+    ...(outputModalities ? { outputModalities } : {}),
     ...(resolvedEndpointTypes?.length ? { endpointTypes: [...resolvedEndpointTypes] } : {}),
-    // Preserve discovered limits (e.g. Ollama `/api/show`, oMLX, UncensoredLabs `/v1/models`)
-    // through creation; for preset-backed models matching the registry baseline, ModelService
-    // strips baseline-equal fields from the stored delta so registry defaults stay inherited.
+    // Preserve discovered limits and offer metadata (e.g. Ollama `/api/show`, oMLX, UncensoredLabs
+    // `/v1/models`) through creation; for preset-backed models matching the registry baseline,
+    // ModelService strips baseline-equal fields from the stored delta so registry defaults stay inherited.
     ...(isPositiveSafeInteger(model.contextWindow) ? { contextWindow: model.contextWindow } : {}),
     ...(isPositiveSafeInteger(model.maxInputTokens) ? { maxInputTokens: model.maxInputTokens } : {}),
     ...(isPositiveSafeInteger(model.maxOutputTokens) ? { maxOutputTokens: model.maxOutputTokens } : {}),
+    ...(model.supportsStreaming === false ? { supportsStreaming: false } : {}),
+    ...(pricing ? { pricing } : {}),
     ...(providerReasoning ? { providerReasoning } : {})
   }
 }
@@ -241,13 +266,27 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
         continue
       }
       // Without a preset match, registry reasoning is an id-heuristic guess; prefer provider metadata.
-      if (field === 'reasoning' && !registry.presetModelId && base.reasoning) {
+      // UncensoredLabs also serves live per-model `reasoning_efforts` directly from `/v1/models`.
+      if (
+        field === 'reasoning' &&
+        ((!registry.presetModelId && base.reasoning) ||
+          (providerId === SystemProviderIds.uncensoredlabs && base.reasoning?.controls?.length))
+      ) {
         continue
       }
       if (
         (field === 'contextWindow' || field === 'maxInputTokens' || field === 'maxOutputTokens') &&
         isPositiveSafeInteger(base[field])
       ) {
+        continue
+      }
+      if (field === 'pricing' && sanitizeRuntimePricing(base.pricing) !== undefined) {
+        continue
+      }
+      if (field === 'inputModalities' && sanitizeModalities(base.inputModalities) !== undefined) {
+        continue
+      }
+      if (field === 'outputModalities' && sanitizeModalities(base.outputModalities) !== undefined) {
         continue
       }
       const value = registry[field]
