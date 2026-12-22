@@ -4658,6 +4658,7 @@
   "provider.local-embedding": "Lokální modely",
   "provider.local-llm": "Lokální modely",
   "provider.longcat": "LongCat AI",
+  "provider.malibu": "Malibu",
   "provider.mimo": "Xiaomi MiMo",
   "provider.mineru": "MinerU",
   "provider.minimax": "MiniMax CN",

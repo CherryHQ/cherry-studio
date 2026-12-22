@@ -103,6 +103,7 @@ export const PROVIDER_ICON_LOADERS = {
   longcat: () => import('./longcat').then(({ LongcatIcon }) => LongcatIcon),
   lovable: () => import('./lovable/lovable').then(({ LovableIcon }) => LovableIcon),
   macos: () => import('./macos').then(({ MacosIcon }) => MacosIcon),
+  malibu: () => import('./malibu').then(({ MalibuIcon }) => MalibuIcon),
   mcp: () => import('./mcp').then(({ McpIcon }) => McpIcon),
   mcpso: () => import('./mcpso').then(({ McpsoIcon }) => McpsoIcon),
   meta: () => import('./meta').then(({ MetaIcon }) => MetaIcon),

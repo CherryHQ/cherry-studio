@@ -4653,6 +4653,7 @@
   "provider.local-embedding": "本地模型",
   "provider.local-llm": "本地模型",
   "provider.longcat": "龙猫",
+  "provider.malibu": "Malibu",
   "provider.mimo": "Xiaomi MiMo",
   "provider.mineru": "MinerU",
   "provider.minimax": "MiniMax",
