@@ -163,7 +163,7 @@ describe('aionly NewAPI relay endpoints (#21168)', () => {
 })
 
 /**
- * Token Plan is a separate subscription on its own Beijing host with `sk-sp-` keys; every row keeps
+ * Token Plan is a separate subscription on its own Beijing host with `sk-sp-` keys; every chat row keeps
  * Anthropic Messages so an Agent turn resolves the endpoint without a manual edit.
  */
 describe('qwen-token-plan endpoint matrix', () => {
@@ -336,8 +336,9 @@ describe('qwen-token-plan endpoint matrix', () => {
     expect(endpointsOf('qwen-token-plan', modelId)).toEqual(['openai-chat-completions', 'anthropic-messages'])
   })
 
-  it('declares Anthropic Messages on every row and never pins a single endpoint', () => {
+  it('declares Anthropic Messages on every chat row and never pins a single endpoint', () => {
     const offenders = providerModelEntries(provider('qwen-token-plan'))
+      .filter((o) => !o.imageGeneration)
       .filter((o) => o.endpointTypes?.length === 1 || !o.endpointTypes?.includes('anthropic-messages'))
       .map((o) => `${o.modelId}:${o.endpointTypes?.join()}`)
     expect(offenders).toEqual([])

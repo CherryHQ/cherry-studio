@@ -1,5 +1,6 @@
 import type { ReasoningSupport } from '../schemas/model'
 import type { ReasoningWireProfile } from '../schemas/reasoningWire'
+import { sharedQwenImageOffers, wan27ProSupports, wan27Supports } from './qwencloud'
 import { effortChatWire, highMaxSupport, qwen38ChatWire, qwen38Support, qwenChatWire } from './qwenFamily'
 import { defineProvider } from './types'
 import { EFFORT, modeWire } from './wires'
@@ -57,6 +58,10 @@ const responsesSupport: ReasoningSupport = {
   supportedEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 }
 
+// Token Plan serves Wan through the synchronous multimodal endpoint, unlike Qwen Cloud.
+// https://help.aliyun.com/zh/model-studio/token-plan-image-generation
+const wanTransport = { endpoint: '/api/v1/services/aigc/multimodal-generation/generation', isSync: true }
+
 /**
  * Token Plan is a separate subscription product on its own Beijing host with dedicated `sk-sp-` keys.
  * All three endpoints are declared so an Agent turn resolves the Anthropic endpoint without a manual
@@ -103,6 +108,15 @@ export default defineProvider({
     }
   },
   overrides: [
+    ...sharedQwenImageOffers,
+    {
+      apiModelId: 'wan2.7-image',
+      imageGeneration: { modes: { generate: { supports: wan27Supports, vendorTransport: wanTransport } } }
+    },
+    {
+      apiModelId: 'wan2.7-image-pro',
+      imageGeneration: { modes: { generate: { supports: wan27ProSupports, vendorTransport: wanTransport } } }
+    },
     {
       apiModelId: 'qwen3.8-max',
       modelId: 'qwen3-8-max',

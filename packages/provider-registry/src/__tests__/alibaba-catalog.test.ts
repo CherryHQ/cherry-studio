@@ -16,6 +16,17 @@ const loader = new RegistryLoader({
 })
 
 describe('Alibaba Qwen catalog', () => {
+  it.each(['qwen-image-3.0-pro', 'qwen-image-2.0-pro', 'qwen-image-2.0', 'wan2.7-image', 'wan2.7-image-pro'])(
+    'resolves the Token Plan generation transport for %s from the shipped catalog',
+    (apiModelId) => {
+      const offer = loader.findOverride('qwen-token-plan', apiModelId)
+      expect(offer?.imageGeneration?.modes.generate?.vendorTransport).toEqual({
+        endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
+        isSync: true
+      })
+    }
+  )
+
   it.each([
     ['qwen-audio-3.0-tts-plus', 'audio-generation'],
     ['qwen-audio-3.0-realtime-plus', 'audio-generation'],
