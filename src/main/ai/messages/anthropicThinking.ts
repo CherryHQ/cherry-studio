@@ -34,3 +34,25 @@ export function omitCompactedAnthropicThinking<T extends LanguageModelV3Message 
     return [{ ...message, content }]
   })
 }
+
+/**
+ * Remove signed reasoning that cannot be replayed by an Anthropic-compatible
+ * gateway, while retaining the signed block that immediately feeds an active
+ * tool continuation. That block is part of the current exchange and some
+ * gateways require it alongside the following tool result.
+ */
+export function omitIncompatibleAnthropicThinking<T extends LanguageModelV3Message | ModelMessage>(messages: T[]): T[] {
+  return messages.flatMap<T>((message, index) => {
+    if (message.role !== 'assistant' || typeof message.content === 'string') return [message]
+    const hasToolCall = message.content.some((part) => part.type === 'tool-call')
+    const next = messages.slice(index + 1).find((part) => part.role !== 'system')
+    const preserveActiveContinuation = hasToolCall && next?.role === 'tool'
+    if (preserveActiveContinuation) return [message]
+    const content = message.content.filter(
+      (part) => part.type !== 'reasoning' || !hasAnthropicThinkingCredential(part.providerOptions)
+    )
+    if (content.length === message.content.length) return [message]
+    if (content.every((part) => part.type === 'reasoning')) return []
+    return [{ ...message, content } as T]
+  })
+}

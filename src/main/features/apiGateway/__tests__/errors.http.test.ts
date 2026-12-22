@@ -23,7 +23,13 @@ import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 
 import type { OutputFormat } from '../adapters'
-import { buildStreamErrorFrame, gatewayErrorHandler, internalGatewayError, objectGatewayError } from '../errors'
+import {
+  buildStreamErrorFrame,
+  gatewayErrorHandler,
+  internalGatewayError,
+  normalizeProviderError as normalizeGatewayProviderError,
+  objectGatewayError
+} from '../errors'
 import { CountTokensBodySchema, MessagesBodySchema } from '../routes/schemas'
 
 it('reports a status-only 413 as request_too_large to Anthropic streaming clients', () => {
@@ -37,6 +43,20 @@ it('reports a status-only 413 as request_too_large to Anthropic streaming client
   expect(JSON.parse(frame.split('data: ')[1])).toEqual({
     type: 'error',
     error: { type: 'request_too_large', message: 'Request body exceeds the upstream limit' }
+  })
+})
+
+it('explains when a generic HTTP 400 arrived without gateway details', () => {
+  const upstream = new APICallError({
+    message: 'The request is invalid.',
+    statusCode: 400,
+    url: 'https://gateway.invalid/v1/messages',
+    responseBody: ''
+  })
+  const normalized = normalizeGatewayProviderError(internalGatewayError(upstream, serializeError(upstream)))
+  expect(normalized).toMatchObject({
+    statusCode: 400,
+    message: 'The request is invalid. The gateway returned no error details.'
   })
 })
 

@@ -1,7 +1,7 @@
 import type { LanguageModelMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
-import { hasAnthropicThinkingCredential, omitCompactedAnthropicThinking } from '@main/ai/messages/anthropicThinking'
+import { hasAnthropicThinkingCredential, omitIncompatibleAnthropicThinking } from '@main/ai/messages/anthropicThinking'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import type { RequestFeature } from '../feature'
@@ -33,7 +33,7 @@ function createMiddleware(useBindingControls: boolean): LanguageModelMiddleware 
       // only the provider-authenticated reasoning blocks and keep visible text,
       // tool calls and results intact.
       if (!useBindingControls) {
-        return { ...params, prompt: omitCompactedAnthropicThinking(params.prompt) }
+        return { ...params, prompt: omitIncompatibleAnthropicThinking(params.prompt) }
       }
       return {
         ...params,
@@ -57,7 +57,7 @@ export const anthropicThinkingBindingFeature: RequestFeature = {
       scope.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES || sdkConfig.providerId === 'anthropic'
     if (request.contextOwner === 'caller' || !anthropicMessagesRoute || !preservedThinkingModel.test(sdkConfig.modelId))
       return false
-    if (sdkConfig.providerId !== 'anthropic') return true
+    if (scope.provider.id !== 'anthropic') return true
     const settings = sdkConfig.providerSettings
     return (
       'baseURL' in settings &&
@@ -71,7 +71,7 @@ export const anthropicThinkingBindingFeature: RequestFeature = {
     const useBindingControls =
       typeof baseURL === 'string' &&
       URL.parse(baseURL)?.origin === 'https://api.anthropic.com' &&
-      scope.sdkConfig.providerId === 'anthropic'
+      scope.provider.id === 'anthropic'
     const plugin = definePlugin({
       name: 'anthropic-thinking-binding',
       enforce: 'pre',

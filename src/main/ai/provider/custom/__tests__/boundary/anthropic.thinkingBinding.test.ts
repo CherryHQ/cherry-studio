@@ -47,6 +47,7 @@ async function send({
 } = {}) {
   const scope = {
     request: { contextOwner },
+    provider: { id: 'anthropic' },
     sdkConfig: { providerId: 'anthropic', modelId: wireModel, providerSettings: { baseURL } }
   } as unknown as RequestScope
   let body: unknown
@@ -196,9 +197,11 @@ describe('Anthropic Messages thinking binding', () => {
   it('drops signed thinking before replaying history through a compatible Anthropic gateway', async () => {
     const scope = {
       request: {},
-      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      provider: { id: 'custom-anthropic' },
       sdkConfig: {
-        providerId: 'custom-anthropic',
+        // Production resolves the Anthropic SDK adapter from the model id even
+        // when the custom provider has no explicit endpoint type.
+        providerId: 'anthropic',
         modelId,
         providerSettings: { baseURL: 'https://gateway.example/v1' }
       }
@@ -215,6 +218,48 @@ describe('Anthropic Messages thinking binding', () => {
       { role: 'assistant', content: [{ type: 'text', text: 'Earlier answer.' }] },
       { role: 'user', content: [{ type: 'text', text: 'Follow up.' }] }
     ])
+  })
+
+  it('preserves signed reasoning for an active tool continuation', async () => {
+    const scope = {
+      request: {},
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      provider: { id: 'custom-anthropic' },
+      sdkConfig: {
+        providerId: 'anthropic',
+        modelId,
+        providerSettings: { baseURL: 'https://gateway.example/v1' }
+      }
+    } as unknown as RequestScope
+    const context = { middlewares: [] } as unknown as AiRequestContext
+    for (const plugin of anthropicThinkingBindingFeature.contributeModelAdapters?.(scope) ?? []) {
+      await plugin.configureContext?.(context)
+    }
+    const continuation = [
+      { role: 'user', content: [{ type: 'text', text: 'Earlier question.' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: '', providerOptions: { anthropic: { signature: 'signed-by-claude' } } },
+          { type: 'tool-call', toolCallId: 'tool-1', toolName: 'lookup', input: { query: 'today' } }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'tool-1',
+            toolName: 'lookup',
+            output: { type: 'text', value: 'Found it.' }
+          }
+        ]
+      }
+    ] as LanguageModelV3CallOptions['prompt']
+    const transformed = await context.middlewares?.[0]?.transformParams?.({
+      params: { prompt: continuation } as never
+    } as never)
+    expect(transformed?.prompt).toEqual(continuation)
   })
 
   it.each([

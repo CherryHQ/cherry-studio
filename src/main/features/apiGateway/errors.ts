@@ -274,7 +274,7 @@ function publicContextOverflowMessage(message: string | undefined): string {
   return `context_length_exceeded: ${detail}`
 }
 
-function normalizeProviderError(error: unknown): {
+export function normalizeProviderError(error: unknown): {
   statusCode: number
   message: string
   type?: string
