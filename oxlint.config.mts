@@ -2,6 +2,7 @@ import { createRequire } from 'node:module'
 
 import { defineConfig } from 'oxlint'
 
+import { overrides as agentDiffOverrides } from './scripts/lint/agent-diff.mjs'
 import { overrides as barrelOverrides } from './scripts/lint/barrel.mjs'
 import { overrides as copyOverrides, ruleSettings as copyRules } from './scripts/lint/copy.mjs'
 import { overrides as dataSchemaKeyOverrides } from './scripts/lint/data-schema-key.mjs'
@@ -39,6 +40,7 @@ export default defineConfig({
   globals: {},
   jsPlugins: [
     '@shadcn/lint',
+    './scripts/lint/agent-diff.mjs',
     './scripts/lint/barrel.mjs',
     './scripts/lint/copy.mjs',
     './scripts/lint/data-schema-key.mjs',
@@ -93,6 +95,7 @@ export default defineConfig({
   },
   overrides: [
     ...restrictedSyntaxOverrides,
+    ...agentDiffOverrides,
     ...barrelOverrides,
     ...copyOverrides,
     ...dataSchemaKeyOverrides,

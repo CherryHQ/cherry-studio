@@ -120,6 +120,13 @@ const commonToolFields = {
 // Tier 1: Core semantic tool calls (cross-harness aligned)
 // ---------------------------------------------------------------------------
 
+const editStatsSchema = z.object({
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  /** The recorded hunks live in the tool output instead of call metadata. */
+  inOutput: z.literal(true).optional()
+})
+
 export const ToolEditEntrySchema = z.object({
   oldString: z.string(),
   newString: z.string(),
@@ -173,6 +180,8 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('edit'),
+    partial: z.boolean().optional(),
+    editStats: editStatsSchema.optional(),
     filePath: z.string().optional(),
     oldString: z.string().optional(),
     newString: z.string().optional(),
@@ -184,6 +193,8 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('multi_edit'),
+    partial: z.boolean().optional(),
+    editStats: editStatsSchema.optional(),
     filePath: z.string().optional(),
     edits: z.array(ToolEditEntrySchema),
     ...commonToolFields

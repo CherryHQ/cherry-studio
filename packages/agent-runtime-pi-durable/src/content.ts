@@ -1,4 +1,5 @@
 import { copyJson, isJsonValue } from '@earendil-works/chord/json'
+import { utf8ByteLength } from '@earendil-works/chord/output'
 import type { AssistantMessage, ToolResultMessage, UserMessage } from '@earendil-works/pi-ai'
 import {
   AssistantEntry,
@@ -13,6 +14,30 @@ import { immutable, projectNestedTool, snapshotToolPart, type RuntimeMessage } f
 
 import { ENTRY_KINDS } from './behavior/core/facts'
 import { productInputId } from './inputLookup'
+import { hasOversizedPatchLine } from './tools'
+
+const MAX_EDIT_PATCH_BYTES = 256 * 1024
+
+function sanitizeEditToolDetails(details: ToolResultMessage['details']): ToolResultMessage['details'] {
+  if (!details || typeof details !== 'object' || !('patch' in details || 'diff' in details)) return details
+  const { diff, patch, firstChangedLine } = details
+  const text = typeof patch === 'string' ? patch : diff
+  if (typeof text !== 'string') return details
+  const bytes = utf8ByteLength(text)
+  if (bytes > MAX_EDIT_PATCH_BYTES || hasOversizedPatchLine(text)) {
+    return {
+      diffTruncated: true,
+      diffTruncatedReason: bytes > MAX_EDIT_PATCH_BYTES ? 'total_size' : 'line_length',
+      diffSummary: `[Diff omitted: ${bytes} bytes]`,
+      ...(typeof patch === 'string' ? { originalPatchBytes: bytes } : { originalDiffBytes: bytes }),
+      ...(typeof firstChangedLine === 'number' && { firstChangedLine })
+    }
+  }
+  if (typeof patch !== 'string' || typeof diff !== 'string') return details
+  const rest = { ...details }
+  delete rest.diff
+  return rest
+}
 
 type ToolPart = Extract<RuntimeMessage['parts'][number], { type: 'dynamic-tool' }>
 type AvailableTool = Extract<ToolPart, { state: 'output-available' }>
@@ -164,10 +189,14 @@ export class ContentProjection {
   ): { id: string; index: number; part: CompletedTool } | undefined {
     const tool = this.tool(result.toolCallId)
     if (!tool) return
+    const details =
+      tool.part.toolName === 'edit' || result.toolName === 'edit'
+        ? sanitizeEditToolDetails(result.details)
+        : result.details
     const output = immutable({
       content: result.content,
       ...(result.nestedCalls && { nestedCalls: result.nestedCalls }),
-      ...(result.details !== undefined && { details: result.details }),
+      ...(details !== undefined && { details }),
       isError: result.isError
     })
     for (const record of output.nestedCalls?.calls ?? [])
