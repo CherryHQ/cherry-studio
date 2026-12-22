@@ -1806,8 +1806,8 @@ describe('ResourceCreateWizard result page', () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn<ComponentProps<typeof ResourceCreateWizard>['onSubmit']>().mockResolvedValue('agent-1')
     const { unmount } = render(<ResultHost kind="agent" onSubmit={onSubmit} />)
-    const search = 'agent.tools.builtin.CherryKbSearch.label'
-    const manage = 'agent.tools.builtin.CherryKbManage.label'
+    const search = 'agent.tools.builtin.kb_search.label'
+    const manage = 'agent.tools.builtin.kb_manage.label'
 
     await user.click(screen.getByRole('button', { name: 'fill basic' }))
     await user.click(screen.getByRole('button', { name: MANUAL }))
@@ -1832,7 +1832,7 @@ describe('ResourceCreateWizard result page', () => {
     expect(command).toMatchObject({
       type: 'pi-durable',
       knowledgeBaseIds: ['knowledge-draft'],
-      disabledTools: ['mcp__cherry-tools__kb_search']
+      disabledTools: ['mcp__knowledge__kb_search']
     })
     unmount()
 

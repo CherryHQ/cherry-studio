@@ -72,6 +72,15 @@ export function SkillDetails({ skillId }: { skillId: string }) {
     : undefined
   const isPluginManaged = Boolean(skill && isPluginManagedSkill(skill, ownershipContext))
   const effectiveSkillSource = skill ? resolveEffectiveSkillSource(skill, ownershipContext) : undefined
+  const parentPlugin = extensionsCtx?.pluginsCatalog.find((plugin) => plugin.id === skill?.sourcePluginId)
+  let toggleDisabledReason: string | undefined
+  if (parentPlugin?.installState === 'installed-disabled') {
+    toggleDisabledReason = `${parentPlugin.display.displayName} · ${t('common.disabled')}. ${t('settings.skills.manageInPlugins')}`
+  } else if (skill?.sourcePluginId && extensionsCtx?.pluginsCatalogStatus === 'loading') {
+    toggleDisabledReason = t('common.loading')
+  } else if (skill?.sourcePluginId && extensionsCtx?.pluginsCatalogStatus === 'error') {
+    toggleDisabledReason = t('marketplace.catalog_load_failed')
+  }
 
   const goBack = () => void navigate({ to: '/app/marketplace/skills', search: { scope } })
 
@@ -251,12 +260,13 @@ export function SkillDetails({ skillId }: { skillId: string }) {
             </div>
           </div>
           <div data-ui="skill-detail-actions" className="flex shrink-0 items-center gap-2">
-            <Tooltip title={t('settings.skills.globalEnabled')} placement="bottom" asChild>
+            <Tooltip title={toggleDisabledReason ?? t('settings.skills.globalEnabled')} placement="bottom" asChild>
               <span>
                 <Switch
                   size="sm"
                   checked={skill.isGlobalEnabled}
-                  disabled={isUpdating}
+                  disabled={isUpdating || toggleDisabledReason !== undefined}
+                  aria-description={toggleDisabledReason}
                   aria-label={t('settings.skills.globalToggle', { name: skill.name })}
                   onCheckedChange={(checked) => void handleToggle(checked)}
                 />

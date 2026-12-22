@@ -1,4 +1,4 @@
-import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { createMockCacheService, MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { createFollowupQueueHarness } from '@test-mocks/renderer/followupQueue'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
@@ -41,6 +41,7 @@ import { QueuedFollowupsDock } from '../../QueuedFollowupsDock'
 import type { ComposerSuggestionItem } from '../../quickPanel'
 import type { ComposerSerializedToken } from '../../tokens'
 import type { ComposerToolFooterAction } from '../../toolLauncher'
+import { readChatDraftPresence } from '../chat/chatDraftCache'
 import ChatComposer, { ChatHomeComposer, ChatPlacementComposer } from '../ChatComposer'
 
 const followupQueue = createFollowupQueueHarness()
@@ -683,8 +684,16 @@ vi.mock('../../ProviderQuotaNotice', () => ({
   ProviderQuotaNotice: () => <div data-testid="provider-quota-notice" />
 }))
 
+vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({
+  useCherryCloudPlans: () => ({ plansQuery: { data: undefined } })
+}))
+
 vi.mock('@renderer/hooks/useCherryCloudQuotaExhaustion', () => ({
   useCherryCloudQuotaExhaustion: () => mocks.quotaExhaustion
+}))
+
+vi.mock('@renderer/hooks/cherryCloud/useHasCurrentPaidPlan', () => ({
+  useHasCurrentPaidPlan: (enabled: boolean) => enabled
 }))
 
 vi.mock('@renderer/hooks/command', () => ({
@@ -1035,6 +1044,58 @@ describe('ChatComposer', () => {
     expect(screen.getByRole('button', { name: 'settings.subscription.go_to_subscribe' })).toBeInTheDocument()
   })
 
+  it('switches the conversation to the subscription model picked from the provider-failure notice', async () => {
+    const cloudModel = { ...modelB, id: 'cherryai-subscription::cloud' as const, providerId: 'cherryai-subscription' }
+    mocks.selectedModel = cloudModel
+
+    render(<ChatComposer topic={topic} onSend={vi.fn()} suggestSubscriptionModel />)
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+    const notice = screen.getByRole('status')
+    fireEvent.click(within(notice).getByRole('button', { name: 'chat.input.subscription_notice.switch' }))
+    fireEvent.click(await within(notice).findByText('select model 2'))
+
+    expect(mocks.setModel).toHaveBeenCalledWith(cloudModel, {})
+  })
+
+  it('switches the assistant model from the provider-failure notice while multi-select is on', async () => {
+    const cloudModel = { ...modelB, id: 'cherryai-subscription::cloud' as const, providerId: 'cherryai-subscription' }
+    mocks.selectedModel = cloudModel
+
+    render(<ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector suggestSubscriptionModel />)
+    fireEvent.click(screen.getByText('toggle model multi select'))
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+    const notice = screen.getByRole('status')
+    fireEvent.click(within(notice).getByRole('button', { name: 'chat.input.subscription_notice.switch' }))
+    fireEvent.click(await within(notice).findByText('select model 2'))
+
+    expect(mocks.setModel).toHaveBeenCalledWith(cloudModel, {})
+  })
+
+  it('withholds the provider-failure notice while an edit locks the model selection', async () => {
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+
+    render(
+      <MessageEditingProvider>
+        <StartEditingWithLockedModelsOnMount
+          message={message as any}
+          parts={[{ type: 'text', text: 'old prompt' }] as any[]}
+          lockedMentionedModels={[model, modelB]}
+        />
+        <ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector suggestSubscriptionModel />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
   it('suggests a subscription after a provider ran out of quota, until the user sends or moves to Cherry Cloud', () => {
     const queueHasNotice = () => {
       const { unmount } = render(<>{mocks.surfaceProps?.queueContent}</>)
@@ -1059,6 +1120,7 @@ describe('ChatComposer', () => {
     rerender(<ChatComposer topic={topic} onSend={vi.fn()} providerQuotaExhausted />)
     expect(queueHasNotice()).toBe(false)
   })
+
   it('appends a screenshot and its message to the draft without sending', async () => {
     const onSend = vi.fn()
     const metadata = {
@@ -3191,6 +3253,57 @@ describe('ChatComposer', () => {
         }
       }
     ])
+  })
+
+  it('keeps mounted draft protection after the cached draft expires and clears it with the editor', () => {
+    const expiringCache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(expiringCache.get)
+    vi.mocked(cacheService.set).mockImplementation(expiringCache.set)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    try {
+      act(() => mocks.surfaceProps?.onTextChange('Unsent draft'))
+      expect(readChatDraftPresence(topic.id)).toBe(true)
+
+      clock.mockReturnValue(1000 + 25 * 60 * 60 * 1000)
+      expect(cacheService.get('chat.composer_draft.topic-1')).toBeUndefined()
+      expect(mocks.surfaceProps?.text).toBe('Unsent draft')
+      expect(readChatDraftPresence(topic.id)).toBe(true)
+
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+    } finally {
+      view.unmount()
+      clock.mockRestore()
+    }
+  })
+
+  it('protects a saved unsent draft while the visible message edit is empty after cache expiry', () => {
+    const expiringCache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(expiringCache.get)
+    vi.mocked(cacheService.set).mockImplementation(expiringCache.set)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const message = { id: 'edit-target', role: 'user', topicId: topic.id, createdAt: '2026-01-01', status: 'success' }
+    const view = render(
+      <MessageEditingProvider>
+        <StartEditingButton message={message} parts={[{ type: 'text', text: 'Old message' }]} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    try {
+      act(() => mocks.surfaceProps?.onTextChange('Unsent draft'))
+      fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      clock.mockReturnValue(1000 + 25 * 60 * 60 * 1000)
+      expect(cacheService.get('chat.composer_draft.topic-1')).toBeUndefined()
+      expect(mocks.surfaceProps?.text).toBe('')
+      expect(readChatDraftPresence(topic.id)).toBe(true)
+    } finally {
+      view.unmount()
+      clock.mockRestore()
+    }
   })
 
   it('isolates drafts when switching between topics', async () => {

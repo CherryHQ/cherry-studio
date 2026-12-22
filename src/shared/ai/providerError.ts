@@ -357,7 +357,8 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
   }
 
   const classified = classifyErrorCategory({
-    text: [rawMessage, type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
+    text: rawMessage,
+    codes: [type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
     status
   })
   // A structured provider error payload arrived over a completed HTTP exchange, never a local network error.

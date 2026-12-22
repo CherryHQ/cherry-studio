@@ -458,6 +458,147 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(await inputSchema.validate!({ mode: 'auto', level: 2, count: 1 })).toMatchObject({ success: false })
     })
 
+    it('replaces nested const values in items.oneOf branches and preserves MCP validation and const property names', async () => {
+      const original: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          const: { type: 'string' },
+          entries: {
+            type: 'array',
+            items: {
+              oneOf: [
+                {
+                  type: 'object',
+                  properties: {
+                    kind: { type: 'string', const: 'text' },
+                    alias: { const: 'primary' },
+                    version: { type: 'integer', const: 2 },
+                    revision: { const: 3 },
+                    enabled: { const: true },
+                    empty: { const: null },
+                    meta: { const: { source: 'mcp' } },
+                    mismatch: { type: 'number', const: 'auto' },
+                    both: { type: 'string', enum: ['a', 'b'], const: 'a' }
+                  },
+                  required: ['kind', 'alias', 'version', 'revision', 'enabled', 'empty', 'meta', 'both']
+                }
+              ]
+            }
+          }
+        },
+        required: ['const', 'entries']
+      }
+      const before = JSON.parse(JSON.stringify(original))
+      const inputSchema = createMcpInputSchema(original)
+      const { requests, captureFetch } = captureChatRequest()
+      const model = wrapLanguageModel({
+        model: createModel(captureFetch, 'gemini-3.8-flash'),
+        middleware: await getMiddleware({
+          runtimeProviderId: provider,
+          endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          model: { ...GEMINI_MODEL, id: 'custom::gemini-3.8-flash', apiModelId: 'gemini-3.8-flash' }
+        })
+      })
+
+      await generateText({ model, prompt: 'Run tool', tools: { dispatch: tool({ inputSchema }) }, maxRetries: 0 })
+
+      const sent = requests[0].body.tools[0].function.parameters
+      expect(sent).toEqual({
+        type: 'object',
+        properties: {
+          const: { type: 'string' },
+          entries: {
+            type: 'array',
+            items: {
+              oneOf: [
+                {
+                  type: 'object',
+                  properties: {
+                    kind: { type: 'string', enum: ['text'] },
+                    alias: { enum: ['primary'] },
+                    version: { type: 'integer', description: 'Required value (JSON): 2.' },
+                    revision: { type: 'integer', description: 'Required value (JSON): 3.' },
+                    enabled: { type: 'boolean', description: 'Required value (JSON): true.' },
+                    empty: { type: 'null', description: 'Required value (JSON): null.' },
+                    meta: { type: 'object', description: 'Required value (JSON): {"source":"mcp"}.' },
+                    mismatch: { type: 'number', description: 'Required value (JSON): "auto".' },
+                    both: {
+                      type: 'string',
+                      description: 'Original enum values (JSON): ["a","b"]. Required value (JSON): "a".'
+                    }
+                  },
+                  required: ['kind', 'alias', 'version', 'revision', 'enabled', 'empty', 'meta', 'both']
+                }
+              ]
+            }
+          }
+        },
+        required: ['const', 'entries']
+      })
+      expect(original).toEqual(before)
+      expect(
+        await inputSchema.validate!({
+          const: 'value',
+          entries: [
+            {
+              kind: 'text',
+              alias: 'primary',
+              version: 2,
+              revision: 3,
+              enabled: true,
+              empty: null,
+              meta: { source: 'mcp' },
+              both: 'a'
+            }
+          ]
+        })
+      ).toMatchObject({ success: true })
+      expect(
+        await inputSchema.validate!({
+          const: 'value',
+          entries: [
+            {
+              kind: 'other',
+              alias: 'primary',
+              version: 2,
+              revision: 3,
+              enabled: true,
+              empty: null,
+              meta: { source: 'mcp' },
+              both: 'a'
+            }
+          ]
+        })
+      ).toMatchObject({ success: false })
+    })
+
+    it('retains const values for a non-Gemini model on the same adapter', async () => {
+      const original: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', const: 'text' }
+        },
+        required: ['kind']
+      }
+      const { requests, captureFetch } = captureChatRequest()
+      const model = wrapLanguageModel({
+        model: createModel(captureFetch, 'gpt-4o'),
+        middleware: await getMiddleware({
+          runtimeProviderId: provider,
+          endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+        })
+      })
+
+      await generateText({
+        model,
+        prompt: 'Run tool',
+        tools: { dispatch: tool({ inputSchema: createMcpInputSchema(original) }) },
+        maxRetries: 0
+      })
+
+      expect(requests[0].body.tools[0].function.parameters).toEqual(original)
+    })
+
     it.each([
       { variant: 'plain', key: z.string(), expectedKey: { type: 'string' } },
       { variant: 'regex', key: z.string().regex(/^[a-z]+$/), expectedKey: { type: 'string', pattern: '^[a-z]+$' } }
@@ -2207,6 +2348,45 @@ describe('toolSchemaCompatibilityFeature', () => {
       const nested = requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties?.nested
       expect(nested).toMatchObject({ properties: { selected: number } })
       expect(requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties?.selected).toEqual(number)
+    })
+
+    it.each(['$id', 'id'] as const)('handles a malformed nested %s without aborting the tool list', async (idKey) => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const scopedSchema = {
+        type: 'object',
+        properties: {
+          value: { type: 'number' },
+          nested: {
+            [idKey]: 'http://[',
+            type: 'object',
+            properties: { value: { type: 'string' }, selected: { $ref: '#/properties/value' } }
+          }
+        }
+      } as JSONSchema7
+      const metadataOnlySchema = {
+        type: 'object',
+        properties: {
+          nested: {
+            [idKey]: 'http://[',
+            type: 'object',
+            properties: { value: { type: 'string' } }
+          }
+        }
+      } as JSONSchema7
+      const result = await generateText({
+        model,
+        prompt: 'Answer',
+        tools: {
+          scoped: tool({ inputSchema: jsonSchema(scopedSchema) }),
+          metadata_only: tool({ inputSchema: jsonSchema(metadataOnlySchema) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['metadata_only'])
+      const notification = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(notification?.message).toContain('scoped')
+      expect(notification?.message).not.toContain('metadata_only')
     })
 
     it('preserves a pointer into an object before its nullable type array is expanded', async () => {

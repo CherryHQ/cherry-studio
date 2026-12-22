@@ -273,6 +273,7 @@ export type GateCall = {
   readonly args: JsonValue
   /** Another tool made this call; `before` and `after` see the same value. */
   readonly nested: boolean
+  readonly parentToolCallId?: string
 }
 export type GateFacts = {
   readonly goalRound: boolean

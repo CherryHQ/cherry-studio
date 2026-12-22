@@ -1,49 +1,31 @@
-import { randomUUID } from 'node:crypto'
-
 import * as z from 'zod'
 
 import { application } from '@application'
-import type { JsonValue, ThreadId, Thread } from '@cherrystudio/agent-runtime'
-import type { CallRef, DurableThreadHost, BehaviorEvent } from '@cherrystudio/agent-runtime-pi-durable'
+import type { ThreadId, Thread } from '@cherrystudio/agent-runtime'
+import type { DurableThreadHost, BehaviorEvent } from '@cherrystudio/agent-runtime-pi-durable'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
-import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { authorizeTool } from '@main/ai/toolApproval/toolDecision'
-import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
+import { createPiInteractionPorts, type PiInteractionOptions } from '@main/ai/toolApproval/piToolGate'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
 
-import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import type { AgentRuntimeConnectInput } from '../types'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
-import { readPiApprovalFacts, type PiApprovalContext } from './piApprovalFacts'
-import { PI_TRANSPORT } from './PiMessageMetadata'
 import { matchPiSubagentModel } from './piSubagentModelMatch'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
-type HostOptions = {
-  contextId?: string
+type HostOptions = PiInteractionOptions & {
   input: AgentRuntimeConnectInput
-  root(): ThreadId
   binding: Binding
   model: Model
   rootModelKey?: string
   bindModel?: (model: Model) => Promise<Binding>
-  approval: PiApprovalContext
   usageSessionId(thread: ThreadId): Promise<string>
-  toolCallIdentity(call: CallRef): Promise<{ toolCallId: string; parentToolCallId?: string }>
-  emit(event: AgentRuntimeEvent): void
   observe(event: BehaviorEvent): void
 }
-const recordSchema = z.record(z.string(), z.json())
-const answerSchema = z.object({
-  answers: z.record(z.string(), z.string()),
-  annotations: z.record(z.string(), z.object({ notes: z.string().optional() })).optional()
-})
 const verdictSchema = z.object({ verdict: z.enum(['met', 'not_met', 'impossible']), reason: z.string() })
-// A CallRef repeats across Durable stores, including a fresh store after an edit and resend in the same session.
-const approvalId = () => `behavior:${randomUUID()}`
 
 /** Desktop services for one root's behavior tree; no tool loop or policy decisions live here. */
 export function createPiBehaviorHost(options: HostOptions): {
@@ -141,111 +123,6 @@ export function createPiBehaviorHost(options: HostOptions): {
       }
       threads.set(thread.id, modelKey)
       return child
-    }
-  }
-}
-
-export function createPiInteractionPorts(
-  options: Pick<HostOptions, 'input' | 'root' | 'approval' | 'emit' | 'toolCallIdentity' | 'contextId'>
-): Pick<DurableThreadHost, 'approvals' | 'questions'> {
-  const { input, approval } = options
-  async function ask(
-    call: CallRef,
-    name: string,
-    args: Record<string, JsonValue>,
-    signal: AbortSignal,
-    details?: JsonValue,
-    modeReevaluation?: {
-      modeAtAsk: ReturnType<PiApprovalContext['getPermissionMode']>
-      reevaluate: () => Promise<DispatchDecision | undefined>
-    }
-  ) {
-    signal.throwIfAborted()
-    const { toolCallId, parentToolCallId } = await options.toolCallIdentity(call)
-    signal.throwIfAborted()
-    if (modeReevaluation && (approval.getPermissionMode() ?? 'default') !== modeReevaluation.modeAtAsk) {
-      const immediate = await modeReevaluation.reevaluate()
-      if (immediate) return immediate
-    }
-    const presentation = approval.getInteractionState().userResponse
-    if (presentation === 'unavailable') return undefined
-    const id = approvalId()
-    const decision = await new Promise<DispatchDecision>((resolve) => {
-      const pending = toolApprovalRegistry.register({
-        approvalId: id,
-        sessionId: input.sessionId,
-        contextId: options.contextId,
-        toolCallId,
-        toolName: name,
-        originalInput: args,
-        presentation,
-        ...(modeReevaluation ? { reevaluate: modeReevaluation.reevaluate } : {}),
-        signal,
-        resolve
-      })
-      if (pending)
-        options.emit({
-          type: 'tool-approval-request',
-          request: {
-            approvalId: id,
-            toolCallId,
-            toolName: name,
-            input: args,
-            presentation,
-            providerMetadata: {
-              cherry: {
-                transport: PI_TRANSPORT,
-                toolName: name,
-                canonicalTool: z.json().parse(projectPiCanonicalToolCall(name, args)),
-                ...(parentToolCallId ? { parentToolCallId } : {}),
-                ...(details === undefined ? {} : { commandPolicy: z.json().parse(details) })
-              }
-            }
-          }
-        })
-    })
-    signal.throwIfAborted()
-    return decision
-  }
-
-  return {
-    approvals: {
-      authorize(call, readPlan, remember) {
-        const fromSubagent = call.thread !== options.root()
-        return authorizeTool(call, {
-          getPermissionMode: () => approval.getPermissionMode(),
-          getInteractionState: () => approval.getInteractionState(),
-          readPlan,
-          readFacts: (args) => readPiApprovalFacts(approval, call.tool, recordSchema.parse(args), { fromSubagent }),
-          ask: (request, modeAtAsk, review) =>
-            remember(async () => {
-              const reevaluate = async (): Promise<DispatchDecision | undefined> => {
-                const next = await review()
-                if (next.kind === 'ask') return undefined
-                if (next.kind === 'block') return { approved: false, reevaluated: true, reason: next.reason }
-                return { approved: true, reevaluated: true }
-              }
-              const decision = await ask(call, call.tool, recordSchema.parse(call.args), call.signal, request.details, {
-                modeAtAsk,
-                reevaluate
-              })
-              if (!decision) return { kind: 'unavailable' }
-              if (decision.reevaluated) return { kind: 'recheck' }
-              return decision.approved
-                ? { kind: 'granted', ...(decision.updatedInput && { args: recordSchema.parse(decision.updatedInput) }) }
-                : { kind: 'denied', feedback: decision.reasonSource === 'user' ? decision.reason : undefined }
-            })
-        })
-      }
-    },
-    questions: {
-      async ask({ call, questions }, signal) {
-        const decision = await ask(call, 'AskUserQuestion', recordSchema.parse({ questions }), signal)
-        if (!decision) return { status: 'unavailable' }
-        if (!decision.approved)
-          return { status: 'declined', feedback: decision.reasonSource === 'user' ? decision.reason : undefined }
-        return { status: 'answered', ...answerSchema.parse(decision.updatedInput) }
-      }
     }
   }
 }

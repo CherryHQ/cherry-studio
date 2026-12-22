@@ -126,7 +126,7 @@ export const SettingsContentBody = ({
   </div>
 )
 
-export const SettingTitle = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
+export const SettingTitle = ({ className, ...props }: React.ComponentPropsWithRef<'div'>) => (
   <div
     className={cn(
       'flex items-center justify-between text-sm leading-5 font-semibold text-foreground select-none',
