@@ -54,8 +54,9 @@ import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
 import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
-import { buildCodexRequestHeaders, coerceCodexRequestBody } from './codex'
+import { buildCodexRequestHeaders, prepareCodexBody, resolveCodexSessionId } from './codex'
 import { getCodexClientVersion } from './codexClientVersion'
+import { codexWebSocketPool } from './codexWebSocket'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { COMMAND_CODE_SESSION_HEADER } from './conversationHeader'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
@@ -549,8 +550,13 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
     getBaseUrl(ctx.actualProvider, ENDPOINT_TYPE.OPENAI_RESPONSES) || 'https://chatgpt.com/backend-api/codex'
   const baseURL = rawBaseUrl.replace(/\/+$/, '')
 
+  const headers = { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
+  const explicitSession = Object.entries(headers).some(
+    ([name, value]) => name.toLowerCase() === 'session-id' && value?.trim()
+  )
   return {
     providerId: 'openai',
+    ...(!explicitSession && { conversationHeader: 'session-id' }),
     endpoint: ctx.endpoint,
     providerSettings: {
       ...ctx.baseConfig,
@@ -558,18 +564,25 @@ function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
       // The SDK rejects an empty key; the real bearer token is injected per
       // request in the custom fetch below, overriding this placeholder.
       apiKey: 'codex-oauth',
-      headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) },
+      headers,
       fetch: buildCodexFetch()
     }
   }
 }
 
 export function buildCodexFetch() {
-  // Token fetch + not-signed-in guard + 401 force-refresh retry live in
-  // OAuthRuntimeService.authenticatedFetch; this wrapper only shapes the codex
-  // request (headers + body coercion), re-applied with the fresh token on retry.
-  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-    application.get('OAuthRuntimeService').authenticatedFetch(
+  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const { body, parsed } = prepareCodexBody(init?.body)
+    const sessionId = resolveCodexSessionId(init?.headers, parsed)
+    const url = new URL(input instanceof Request ? input.url : input)
+    const streaming =
+      sessionId &&
+      init?.method === 'POST' &&
+      parsed?.stream === true &&
+      url.pathname.endsWith('/responses') &&
+      ['https:', 'http:'].includes(url.protocol)
+
+    return application.get('OAuthRuntimeService').authenticatedFetch(
       OPENAI_CODEX_PROVIDER_ID,
       (creds) => ({
         input,
@@ -578,14 +591,27 @@ export function buildCodexFetch() {
           headers: buildCodexRequestHeaders(
             init?.headers,
             { accessToken: creds.accessToken, accountId: creds.accountId ?? null },
-            getCodexClientVersion()
+            getCodexClientVersion(),
+            sessionId
           ),
-          body: coerceCodexRequestBody(init?.body)
+          body
         }
       }),
-      customFetch,
+      async (target, request) => {
+        if (streaming && parsed) {
+          const response = await codexWebSocketPool.send(
+            url,
+            request,
+            parsed,
+            application.get('ProxyService').appliedProxyKey
+          )
+          if (response) return response
+        }
+        return customFetch(target, request)
+      },
       { notSignedInMessage: 'Not signed in to OpenAI Codex. Open the provider settings and sign in again.' }
     )
+  }
 }
 
 /**

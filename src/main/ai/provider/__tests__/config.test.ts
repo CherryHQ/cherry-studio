@@ -365,6 +365,21 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     expect(Object.keys(headers).filter((name) => name.toLowerCase() === 'user-agent')).toHaveLength(1)
   })
 
+  it.each(['', 'configured'])('derives the Codex session only without an explicit value (%s)', async (value) => {
+    const endpoint = ENDPOINT_TYPE.OPENAI_RESPONSES
+    const provider = makeProvider({
+      id: 'openai-codex',
+      settings: { extraHeaders: { 'Session-Id': value } },
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { baseUrl: 'https://chatgpt.com/backend-api/codex' } }
+    })
+    const config = await providerToAiSdkConfig(
+      provider,
+      makeModel({ providerId: provider.id, endpointTypes: [endpoint] })
+    )
+    expect(config.conversationHeader).toBe(value ? undefined : 'session-id')
+  })
+
   describe('Command Code session header', () => {
     const baseUrl = 'https://api.commandcode.ai/provider/v1'
     it.each([

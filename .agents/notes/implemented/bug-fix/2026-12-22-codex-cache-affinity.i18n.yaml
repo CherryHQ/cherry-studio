@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-22-codex-cache-affinity.md
+2026-12-22-codex-cache-affinity.md: bf5394a90a7898153d46827e902491b6184a5603
+2026-12-22-codex-cache-affinity.zh.md: 8600ca348aec0520d4e3056c31601b3549a7fe3c

@@ -2,7 +2,9 @@ import { shell } from 'electron'
 
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
+import { codexWebSocketPool } from '@main/ai/provider/codexWebSocket'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { isCodexProviderId } from '@shared/data/presets/codex'
 import type { WindowId } from '@shared/ipc/types'
 import type { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -95,6 +97,7 @@ export class OAuthRuntimeService extends BaseService {
     if (this.teardownPromise) return this.teardownPromise
 
     this.stopping = true
+    codexWebSocketPool.closeAll()
     const activePromises = [...this.activeSignIns.values()].map(({ operation, promise }) => {
       if (this.isSignInCancellable(operation.phase)) operation.controller.abort()
       return promise
@@ -142,6 +145,7 @@ export class OAuthRuntimeService extends BaseService {
     options?: { expectedRefreshToken?: string }
   ): Promise<void> {
     const current = await this.tokenStore.get(definition.providerId)
+    if (!options?.expectedRefreshToken && isCodexProviderId(definition.providerId)) codexWebSocketPool.closeAll()
     const accountId = definition.extractAccountId?.(tokenData.access_token) ?? current?.accountId
     await this.tokenStore.set(
       definition.providerId,
@@ -452,6 +456,14 @@ export class OAuthRuntimeService extends BaseService {
   }
 
   private clearSession(definition: OAuthRuntimeProviderDefinition, expectedRefreshToken?: string): Promise<void> {
+    if (isCodexProviderId(definition.providerId)) {
+      // A stale refresh failure must leave the replacement login's streams alone.
+      if (expectedRefreshToken !== undefined) {
+        const current = providerService.getAuthConfig(definition.providerId)
+        if (current?.type !== 'oauth' || current.refreshToken !== expectedRefreshToken) return Promise.resolve()
+      }
+      codexWebSocketPool.closeAll()
+    }
     return this.tokenStore.clear(definition.providerId, {
       disableProvider: definition.clearDisablesProvider,
       ...(expectedRefreshToken !== undefined ? { expectedRefreshToken } : {})

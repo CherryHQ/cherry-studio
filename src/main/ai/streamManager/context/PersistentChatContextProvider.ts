@@ -27,6 +27,7 @@ import { providerService } from '@main/data/services/ProviderService'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { compactionAnchorChunkId, type CompactionAnchorData, type CompactionSink } from '@shared/ai/compaction'
 import { aiStreamAdmissionReasons, applyApprovalDecisions } from '@shared/ai/transport'
+import { isCodexProviderId } from '@shared/data/presets/codex'
 import type { ContextSettingsOverride } from '@shared/data/types/contextSettings'
 import {
   type AssistantTurnOptions,
@@ -473,6 +474,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       const {
         messages: history,
         retainedContext,
+        clearContextMarkerId,
         compactionAnchors
       } = await this.resolveCompactedHistory(
         userMessage.id,
@@ -499,7 +501,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
           turnOptions.reasoningEffort,
           turnOptions.serviceTier,
           turnOptions.fastMode === true,
-          retainedContext
+          retainedContext,
+          clearContextMarkerId
         ),
         rootSpan
       }))
@@ -574,6 +577,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       const {
         messages: history,
         retainedContext,
+        clearContextMarkerId,
         compactionAnchors
       } = await this.resolveCompactedHistory(
         parent.id,
@@ -593,7 +597,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         turnOptions.reasoningEffort,
         turnOptions.serviceTier,
         turnOptions.fastMode === true,
-        retainedContext
+        retainedContext,
+        clearContextMarkerId
       )
       applyTurnInputAttributes(rootSpan, {
         modelId: model.id,
@@ -724,6 +729,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       const {
         messages: history,
         retainedContext,
+        clearContextMarkerId,
         compactionAnchors
       } = await this.resolveCompactedHistory(
         anchor.id,
@@ -750,7 +756,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
               anchor.data.turnOptions?.reasoningEffort,
               anchor.data.turnOptions?.serviceTier,
               anchor.data.turnOptions?.fastMode === true,
-              retainedContext
+              retainedContext,
+              clearContextMarkerId
             ),
             rootSpan
           }
@@ -830,6 +837,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       const {
         messages: compactedHistory,
         retainedContext,
+        clearContextMarkerId,
         compactionAnchors
       } = await this.resolveCompactedHistory(
         req.userMessageId,
@@ -856,7 +864,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
               req.reasoningEffort,
               req.serviceTier,
               req.fastMode,
-              retainedContext
+              retainedContext,
+              clearContextMarkerId
             ),
             rootSpan
           }
@@ -938,6 +947,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
   ): Promise<{
     messages: CherryUIMessage[]
     retainedContext: RetainedContext
+    clearContextMarkerId?: string
     compactionAnchors?: CompactionAnchor[]
   }> {
     let compactionAnchors: CompactionAnchor[] | undefined
@@ -949,6 +959,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     // getPathToNode is synchronous (better-sqlite3, main #16626) — no await.
     const messagePath = messageService.getPathToNode(anchorMessageId)
     const lastClearIndex = messagePath.findLastIndex((message) => hasClearContextPart(message.data.parts))
+    const clearContextMarkerId = messagePath[lastClearIndex]?.id
     const rawMsgs = messagePath.slice(lastClearIndex + 1)
     // Capability state from the RAW path: compaction folds file parts and tool
     // outputs out of the served view, so scanning served messages downstream
@@ -991,6 +1002,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     const serve = (rows_: typeof effective) => ({
       messages: rows_.map((r) => this.toServed(r)),
       retainedContext,
+      clearContextMarkerId,
       compactionAnchors
     })
     // NOT gated on `contextSettings.enabled`: that switch owns the overflow
@@ -999,7 +1011,11 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // RAW rows, no compaction state: a summary covers everything up to its
       // boundary, so serving one would carry pre-window content back in.
       const windowed = applyMaxMessagesWindow(rows, contextSettings.maxMessages)
-      return { messages: windowed.map((r) => this.toServed(r)), retainedContext: retainedForWindow(windowed) }
+      return {
+        clearContextMarkerId,
+        messages: windowed.map((r) => this.toServed(r)),
+        retainedContext: retainedForWindow(windowed)
+      }
     }
     if (!on) return serve(effective)
     if (!compressionModel) return serve(effective)
@@ -1135,10 +1151,17 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     reasoningEffort: AiStreamRequest['reasoningEffort'],
     serviceTier: AiStreamRequest['serviceTier'],
     fastMode: boolean,
-    retainedContext?: RetainedContext
+    retainedContext?: RetainedContext,
+    clearContextMarkerId?: string
   ): AiStreamRequest {
     return {
-      conversation: { id: topicId, topicId },
+      conversation: {
+        id:
+          clearContextMarkerId && isCodexProviderId(parseUniqueModelId(uniqueModelId).providerId)
+            ? `${topicId}:${clearContextMarkerId}`
+            : topicId,
+        topicId
+      },
       trigger: 'submit-message',
       assistantId,
       uniqueModelId,

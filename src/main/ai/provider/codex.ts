@@ -5,6 +5,18 @@
  * directly.
  */
 
+import { createHash } from 'node:crypto'
+
+export function resolveCodexSessionId(
+  headers: HeadersInit | undefined,
+  body?: Record<string, unknown>
+): string | undefined {
+  const key = body?.prompt_cache_key
+  if (typeof key === 'string' && key.trim() && /^[ -~]+$/.test(key)) return key.trim()
+  const id = new Headers(headers).get('session-id')
+  return id ? 'cherry-codex:' + createHash('sha256').update(id).digest('hex').slice(0, 32) : undefined
+}
+
 const CODEX_REASONING_INCLUDE = 'reasoning.encrypted_content'
 
 export interface CodexCredentials {
@@ -26,17 +38,21 @@ export function coerceCodexRequestJson(json: Record<string, any>): Record<string
   return json
 }
 
-/**
- * Coerce a serialized Responses body via {@link coerceCodexRequestJson}.
- * Non-JSON bodies pass through untouched.
- */
-export function coerceCodexRequestBody(body: BodyInit | null | undefined): BodyInit | null | undefined {
-  if (typeof body !== 'string') return body
+export function prepareCodexBody(body: BodyInit | null | undefined): {
+  body: BodyInit | null | undefined
+  parsed?: Record<string, unknown>
+} {
+  if (typeof body !== 'string') return { body }
   try {
-    return JSON.stringify(coerceCodexRequestJson(JSON.parse(body)))
+    const parsed = coerceCodexRequestJson(JSON.parse(body))
+    return { body: JSON.stringify(parsed), parsed }
   } catch {
-    return body
+    return { body }
   }
+}
+
+export function coerceCodexRequestBody(body: BodyInit | null | undefined): BodyInit | null | undefined {
+  return prepareCodexBody(body).body
 }
 
 /**
@@ -47,13 +63,26 @@ export function coerceCodexRequestBody(body: BodyInit | null | undefined): BodyI
 export function buildCodexRequestHeaders(
   base: HeadersInit | undefined,
   creds: CodexCredentials,
-  clientVersion: string
+  clientVersion: string,
+  sessionId?: string
 ): Headers {
   const headers = new Headers(base)
   headers.set('Authorization', `Bearer ${creds.accessToken}`)
   if (creds.accountId) headers.set('chatgpt-account-id', creds.accountId)
   headers.set('OpenAI-Beta', 'responses=experimental')
+  if (sessionId) {
+    headers.set('session-id', sessionId)
+    headers.set('x-client-request-id', sessionId)
+  } else headers.delete('session-id')
   headers.set('originator', 'cherry-studio')
   headers.set('version', clientVersion)
+  return headers
+}
+
+export function buildCodexWebSocketHeaders(base: HeadersInit): Headers {
+  const headers = new Headers(base)
+  headers.delete('content-type')
+  headers.delete('accept')
+  headers.set('OpenAI-Beta', 'responses_websockets=2026-02-06')
   return headers
 }
