@@ -111,7 +111,13 @@ round trip document the reason with a single-call suppression.
 
 ## UI rules
 
-`scroll-area.mjs` is the Oxlint JavaScript plugin for the shared ScrollArea padding contract.
+`scroll-area.mjs` is the Oxlint JavaScript plugin for the shared ScrollArea.
+Its `no-native-scroll` rule flags vertical or two-axis scrolling on native JSX containers
+in Tailwind classes and inline styles. Horizontal-only scrolling and editable controls
+are exempt. Each literal in `native-scroll-baseline.mjs` exempts one existing occurrence
+in its file. Remove the corresponding entry when migrating a container.
+
+The `no-container-padding` rule checks the scroll boundary.
 It reports padding in `className` and `viewportProps.className` on recognized imports from
 `@cherrystudio/ui`, the shared scroll-area module, or `SettingsContentColumn` from
 `@renderer/components/SettingsPrimitives`. Content spacing belongs in

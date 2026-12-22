@@ -13,7 +13,6 @@ import { LazyTerminalOutput } from './LazyTerminalOutput'
 
 interface ParsedBashOutput {
   status?: string
-  exit_code?: number
   stdout?: string
   stderr?: string
   timestamp?: string
@@ -41,10 +40,8 @@ const parseBashOutput = (output?: BashOutputToolOutput): ParsedBashOutput | null
     }
 
     if (!xmlDoc.querySelector('status, exit_code, stdout, stderr, timestamp, tool_use_error')) return null
-    const exitCode = Number.parseInt(getElementText('exit_code') ?? '', 10)
     return {
       status: getElementText('status'),
-      exit_code: Number.isNaN(exitCode) ? undefined : exitCode,
       stdout: getElementText('stdout'),
       stderr: getElementText('stderr'),
       timestamp: getElementText('timestamp'),
@@ -112,8 +109,7 @@ export function BashOutputTool({
   const parsed = parseBashOutput(output)
   const task = input?.bash_id ?? input?.taskId ?? input?.task_id
   const shell = BashTool({
-    output: parsed ? [parsed.stdout, parsed.stderr, parsed.tool_use_error].filter(Boolean).join('\n') : output,
-    terminal: parsed ? { exitCode: parsed.exit_code } : undefined
+    output: parsed ? [parsed.stdout, parsed.stderr, parsed.tool_use_error].filter(Boolean).join('\n') : output
   })
   const header = (
     <ToolHeader toolName={AgentToolsType.BashOutput} params={task} variant="collapse-label" showStatus={false} />

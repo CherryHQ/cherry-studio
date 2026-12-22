@@ -113,22 +113,12 @@ function shouldStackLocalPermissionOptions(
     containerWidth: number
   }
 ): boolean {
-  // Parameterized policy rules and unmapped prose choices belong in a vertical option list rather than an inline verb bar.
-  if (entries.length > 4 || entries.some((entry) => entry.option.labelTarget != null || !entry.option.label)) {
-    return true
-  }
-  if (entries.some((entry) => measureLabelColumns(entry.buttonLabel) > COMPACT_PERMISSION_LABEL_MAX_COLUMNS)) {
+  // Unmapped prose choices belong in a vertical option list rather than an inline verb bar.
+  if (entries.length > 4 || entries.some((entry) => !entry.option.label)) {
     return true
   }
   const hasShortcutBadge = (option: ToolApprovalOption) =>
     keyboardShortcuts && (option === primaryAllowOption || option === primaryRejectOption)
-  const totalColumns = entries.reduce(
-    (sum, entry) => sum + measureLabelColumns(entry.buttonLabel) + 4 + (hasShortcutBadge(entry.option) ? 4 : 0),
-    0
-  )
-  if (totalColumns > COMPACT_PERMISSION_ROW_MAX_COLUMNS) {
-    return true
-  }
   if (containerWidth > 0) {
     const estimatedRowPx =
       entries.reduce(
@@ -137,11 +127,17 @@ function shouldStackLocalPermissionOptions(
         0
       ) +
       Math.max(0, entries.length - 1) * 8
-    if (estimatedRowPx > containerWidth) {
-      return true
-    }
+    return estimatedRowPx > containerWidth
   }
-  return false
+  // Use conservative limits until the dock has a measurable width.
+  if (entries.some((entry) => measureLabelColumns(entry.buttonLabel) > COMPACT_PERMISSION_LABEL_MAX_COLUMNS)) {
+    return true
+  }
+  const totalColumns = entries.reduce(
+    (sum, entry) => sum + measureLabelColumns(entry.buttonLabel) + 4 + (hasShortcutBadge(entry.option) ? 4 : 0),
+    0
+  )
+  return totalColumns > COMPACT_PERMISSION_ROW_MAX_COLUMNS
 }
 
 function orderLocalPermissionOptions(
@@ -270,9 +266,9 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
     return (
       <div className="space-y-2 px-3 py-2">
         {typeof path === 'string' && <div className="break-all font-mono text-xs">{path}</div>}
-        <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">
-          {write.content}
-        </pre>
+        <ScrollArea className="max-h-60">
+          <pre className="m-0 whitespace-pre-wrap break-all font-mono text-xs">{write.content}</pre>
+        </ScrollArea>
       </div>
     )
   }
@@ -472,6 +468,13 @@ function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }
   )
 }
 
+// Older approvals can carry this warning as plain English without a reason code.
+function localizeApprovalWarning(text: string, t: TranslateFn): string {
+  return /^A variable in this command can['’]t be checked before it runs\.?$/.test(text)
+    ? t('agent.toolPermission.variableWarning')
+    : text
+}
+
 function CommandPolicySummary({
   policy,
   command,
@@ -492,7 +495,7 @@ function CommandPolicySummary({
       {reasonIsRuleSummary ? null : (
         <p className="flex items-start gap-1.5 text-warning-subtle-foreground">
           {icon}
-          <span>{policy.reason}</span>
+          <span>{localizeApprovalWarning(policy.reason, t)}</span>
         </p>
       )}
       {policy.rules.length > 0 ? (
@@ -676,14 +679,23 @@ export default function PermissionRequestComposer({
   const primaryRejectOption =
     temporaryRejects?.find((option) => option.label === 'deny') ??
     temporaryRejects?.find((option) => option.decision === 'decline') ??
-    temporaryRejects?.find((option) => option.label === 'cancel')
-  const acceptsReason = !localOptions || (request.toolCall.approvalPrompt?.acceptsDenialReason && !!primaryRejectOption)
+    temporaryRejects?.find((option) => option.decision === 'cancel' || option.label === 'cancel')
+  const prompt = request.toolCall.approvalPrompt
+  const denialDelivery =
+    prompt?.denialDelivery && primaryRejectOption
+      ? primaryRejectOption.decision === 'cancel'
+        ? 'followUp'
+        : prompt.denialDelivery
+      : undefined
+  const acceptsReason = !localOptions || denialDelivery || (prompt?.acceptsDenialReason && !!primaryRejectOption)
   const resolvedLocalOptions = localOptions?.map((option) => ({
     option,
-    buttonLabel: resolveLocalPermissionLabel(option, t)
+    buttonLabel:
+      option.label === 'cancel' && temporaryRejects?.length === 1 && option === primaryRejectOption
+        ? t('agent.toolPermission.button.deny')
+        : resolveLocalPermissionLabel(option, t)
   }))
   const isStackedLocalLayout = Boolean(
-    !hasRejectionReason &&
     resolvedLocalOptions &&
     shouldStackLocalPermissionOptions(resolvedLocalOptions, {
       keyboardShortcuts,
@@ -702,8 +714,7 @@ export default function PermissionRequestComposer({
     configKind ? ['ai.agent.preview_config_change', request.approvalId] : null,
     ([, approvalId]) => ipcApi.request('ai.agent.preview_config_change', { approvalId })
   )
-  const cannotApprove =
-    isSubmitting || hasRejectionReason || (requiresAgentConfigPreview && !!configKind && !configPreview?.ok)
+  const cannotApprove = isSubmitting || (requiresAgentConfigPreview && !!configKind && !configPreview?.ok)
   // The preview already shows the description, so an Agent config call needs no subtitle.
   const subtitle = configKind ? null : getPermissionRequestSubtitle(request)
   const shellPreview = getShellPreview(request.toolCall, request.commandPolicy)
@@ -745,11 +756,12 @@ export default function PermissionRequestComposer({
         match: request.match,
         approved: false,
         ...(primaryRejectOption && { updatedInput: { localPermissionOption: primaryRejectOption.optionId } }),
+        ...(reason && denialDelivery && { denialDelivery }),
         reason
       },
       'deny'
     )
-  }, [isSubmitting, primaryRejectOption, rejectionReason, request.match, respond])
+  }, [denialDelivery, isSubmitting, primaryRejectOption, rejectionReason, request.match, respond])
 
   function handlePermissionShortcut(key: 'Enter' | 'Escape') {
     if (isSubmitting) return false
@@ -812,33 +824,44 @@ export default function PermissionRequestComposer({
                 onChange: (event) =>
                   setRejectionDraft({ approvalId: request.approvalId, value: event.currentTarget.value }),
                 onKeyDown: (event) => {
-                  if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
-                  event.preventDefault()
-                  if (hasRejectionReason) void deny()
+                  if (
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229 ||
+                    event.shiftKey ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.altKey ||
+                    event.repeat
+                  )
+                    return
+                  if (
+                    (event.key === 'Enter' && (keyboardShortcuts || hasRejectionReason)) ||
+                    (event.key === 'Escape' && keyboardShortcuts)
+                  ) {
+                    if (handlePermissionShortcut(event.key)) event.preventDefault()
+                  }
                 }
               }
             : undefined
         }
         actions={
-          <div
+          <ScrollArea
             ref={actionsRef}
             data-testid="permission-actions"
-            data-layout={
-              orderedLocalOptions && !hasRejectionReason ? (isStackedLocalLayout ? 'stacked' : 'inline') : 'inline'
-            }
-            className={cn(
-              'flex min-w-0 max-w-full items-end',
-              isStackedLocalLayout
-                ? 'max-h-[35vh] w-full flex-col items-stretch gap-1.5 overflow-y-auto'
-                : 'flex-wrap justify-end gap-2'
-            )}>
-            {orderedLocalOptions && !hasRejectionReason ? (
+            data-layout={isStackedLocalLayout ? 'stacked' : 'inline'}
+            className={isStackedLocalLayout ? 'max-h-[35vh] w-full' : 'max-w-full'}
+            contentProps={{
+              className: isStackedLocalLayout
+                ? 'flex flex-col items-stretch gap-1.5'
+                : 'flex flex-wrap items-end justify-end gap-2'
+            }}>
+            {orderedLocalOptions ? (
               orderedLocalOptions.map(({ option, buttonLabel }) => {
                 const isPrimaryAllow = option === primaryAllowOption
                 const isPrimaryReject = option === primaryRejectOption
                 const isAllow = isAllowApprovalDecision(option.decision)
                 const buttonTitle = option.warning
-                  ? `${buttonLabel}\n${option.warning}`
+                  ? `${buttonLabel}\n${localizeApprovalWarning(option.warning, t)}`
                   : isStackedLocalLayout
                     ? buttonLabel
                     : undefined
@@ -855,14 +878,16 @@ export default function PermissionRequestComposer({
                     )}
                     disabled={isAllow ? cannotApprove : isSubmitting}
                     onClick={() =>
-                      void respond(
-                        {
-                          match: request.match,
-                          approved: isAllow,
-                          updatedInput: { localPermissionOption: option.optionId }
-                        },
-                        isAllow ? 'approve' : 'deny'
-                      )
+                      isPrimaryReject
+                        ? void deny()
+                        : void respond(
+                            {
+                              match: request.match,
+                              approved: isAllow,
+                              updatedInput: { localPermissionOption: option.optionId }
+                            },
+                            isAllow ? 'approve' : 'deny'
+                          )
                     }>
                     <span
                       className={cn(
@@ -872,14 +897,14 @@ export default function PermissionRequestComposer({
                       )}>
                       {buttonLabel}
                     </span>
-                    {keyboardShortcuts && isPrimaryAllow && (
+                    {keyboardShortcuts && !hasRejectionReason && isPrimaryAllow && (
                       <Kbd aria-hidden="true" className="shrink-0 bg-current/10 text-current">
                         Enter
                       </Kbd>
                     )}
                     {keyboardShortcuts && isPrimaryReject && (
                       <Kbd aria-hidden="true" className="shrink-0 bg-muted text-muted-foreground">
-                        Esc
+                        {hasRejectionReason ? 'Enter' : 'Esc'}
                       </Kbd>
                     )}
                   </Button>
@@ -895,23 +920,21 @@ export default function PermissionRequestComposer({
                     </Kbd>
                   )}
                 </Button>
-                {!hasRejectionReason && (
-                  <Button type="button" variant="emphasis" disabled={cannotApprove} onClick={() => void approve()}>
-                    {t(
-                      request.commandPolicy
-                        ? 'agent.toolPermission.button.allowOnce'
-                        : 'agent.toolPermission.button.allow'
-                    )}
-                    {keyboardShortcuts && (
-                      <Kbd aria-hidden="true" className="bg-current/10 text-current">
-                        Enter
-                      </Kbd>
-                    )}
-                  </Button>
-                )}
+                <Button type="button" variant="emphasis" disabled={cannotApprove} onClick={() => void approve()}>
+                  {t(
+                    request.commandPolicy
+                      ? 'agent.toolPermission.button.allowOnce'
+                      : 'agent.toolPermission.button.allow'
+                  )}
+                  {keyboardShortcuts && !hasRejectionReason && (
+                    <Kbd aria-hidden="true" className="bg-current/10 text-current">
+                      Enter
+                    </Kbd>
+                  )}
+                </Button>
               </>
             )}
-          </div>
+          </ScrollArea>
         }>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-1 text-muted-foreground text-xs">
           <span>{t('agent.toolPermission.source')}</span>
@@ -987,7 +1010,7 @@ export default function PermissionRequestComposer({
             {optionWarnings.map((warning) => (
               <p key={warning} className="flex items-start gap-1.5 text-warning-subtle-foreground text-xs leading-4">
                 <TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
-                <span>{warning}</span>
+                <span>{localizeApprovalWarning(warning, t)}</span>
               </p>
             ))}
           </div>

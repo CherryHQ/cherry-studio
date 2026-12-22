@@ -3979,6 +3979,9 @@ describe('local protocol processes', () => {
     const sending = connection.send(input)
 
     const writeApproval = await waitForApproval(events)
+    expect(
+      ToolApprovalPromptSchema.parse(writeApproval.request.providerMetadata?.cherry?.approval).denialDelivery
+    ).toBeUndefined()
     const writeSessionOpt = ToolApprovalPromptSchema.parse(
       writeApproval.request.providerMetadata?.cherry?.approval
     ).options.find((option) => option.decision === 'acceptForSession')
@@ -4209,6 +4212,9 @@ describe('local protocol processes', () => {
     await agyWarn.connection.start(cwd)
     const sending = agyWarn.connection.send(input)
     const approval = await waitForApproval(agyWarn.events)
+    expect(ToolApprovalPromptSchema.parse(approval.request.providerMetadata?.cherry?.approval).denialDelivery).toBe(
+      'followUp'
+    )
     const options = ToolApprovalPromptSchema.parse(approval.request.providerMetadata?.cherry?.approval).options
     expect(options).toContainEqual({
       optionId: 'always-native',

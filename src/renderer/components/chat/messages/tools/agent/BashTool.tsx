@@ -14,7 +14,7 @@ interface BashToolProps {
   input?: BashToolInputType
   output?: BashToolOutputType
   hasError?: boolean
-  terminal?: { truncated?: boolean; exitCode?: number; signal?: string }
+  terminal?: { truncated?: boolean; signal?: string }
 }
 
 function ShellPreview({ text }: { text: string }) {
@@ -43,8 +43,8 @@ export function BashTool({ input, output, terminal }: BashToolProps): ResolvedAg
     key: AgentToolsType.Bash,
     header: <ToolHeader toolName={AgentToolsType.Bash} args={input} variant="collapse-label" showStatus={false} />,
     headerTrailing:
-      terminal && (terminal.exitCode !== undefined || terminal.signal || terminal.truncated) ? (
-        <TerminalMetadataBadges exitCode={terminal.exitCode} signal={terminal.signal} truncated={terminal.truncated} />
+      terminal && (terminal.signal || terminal.truncated) ? (
+        <TerminalMetadataBadges signal={terminal.signal} truncated={terminal.truncated} />
       ) : null,
     preview: text ? <ShellPreview text={text} /> : undefined,
     bodyInput: command ? <ShellCommand command={command} /> : undefined,
