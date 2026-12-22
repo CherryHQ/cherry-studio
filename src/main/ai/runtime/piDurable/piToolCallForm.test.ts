@@ -155,6 +155,18 @@ describe('resolvePiToolCallForm', () => {
     expect(longer.length).toBeLessThanOrEqual(64)
   })
 
+  // Catches same-prefix overlong tools collapsing to one truncated, indistinguishable stub.
+  it('keeps same-prefix overlong tools distinguishable', () => {
+    const prefix = 'a'.repeat(60)
+    const first = buildPiMcpToolName('srv', `${prefix}_alpha`, false, 'srv-1')
+    const second = buildPiMcpToolName('srv', `${prefix}_omega`, false, 'srv-1')
+    expect(first).not.toBe(second)
+    expect(first).toContain('alpha')
+    expect(second).toContain('omega')
+    expect(first.length).toBeLessThanOrEqual(64)
+    expect(second.length).toBeLessThanOrEqual(64)
+  })
+
   it('resolves a migrated exclusion by stable server ID after its display name changes', () => {
     const tool = { serverName: 'Renamed server', serverId: 'srv-1', name: 'run_query' }
     const runtimeName = buildPiMcpToolName(tool.serverId, tool.name)
