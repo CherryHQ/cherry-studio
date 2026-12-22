@@ -41,11 +41,11 @@ describe('MCP server DTO schemas', () => {
 
     const update = UpdateMcpServerSchema.parse({
       isActive: true,
-      disabledTools: ['tool']
+      toolSettings: { tool: { enabled: false } }
     })
     expect(update).toEqual({
       isActive: true,
-      disabledTools: ['tool']
+      toolSettings: { tool: { enabled: false } }
     })
   })
 })

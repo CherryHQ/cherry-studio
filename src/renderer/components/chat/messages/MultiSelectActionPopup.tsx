@@ -129,11 +129,14 @@ const MultiSelectActionPopup: FC<Props> = ({
             </Tooltip>
           )}
         </ActionButtons>
-        <Tooltip content={t('chat.navigation.close')}>
-          <Button className="rounded-full" variant="ghost" onClick={onClose} size="icon">
-            <X size={16} />
-          </Button>
-        </Tooltip>
+        <Button
+          className="rounded-full"
+          variant="ghost"
+          aria-label={t('chat.navigation.close')}
+          onClick={onClose}
+          size="icon">
+          <X size={16} />
+        </Button>
       </ActionBar>
     </Container>
   )

@@ -37,6 +37,8 @@ export type ToolApprovalOption = z.infer<typeof ToolApprovalOptionSchema>
 export const ToolApprovalPromptSchema = z.object({
   /** The adapter delivers a free-text reason with a temporary denial. */
   acceptsDenialReason: z.boolean().optional(),
+  /** The composer sends feedback as a separate instruction after a temporary denial. */
+  denialDelivery: z.enum(['steer', 'followUp']).optional(),
   options: z.array(ToolApprovalOptionSchema)
 })
 export type ToolApprovalPrompt = z.infer<typeof ToolApprovalPromptSchema>
@@ -453,7 +455,7 @@ export function stripCanonicalToolOutput<T extends CanonicalToolCall>(canonical:
 
 const UNSAFE_SHELL_TOKEN_RE = /[\s"'\\$`|&;<>()!*?[\]{}~#]/
 
-function quoteShellToken(token: string): string {
+export function quoteShellToken(token: string): string {
   if (token.length === 0) return "''"
   if (!UNSAFE_SHELL_TOKEN_RE.test(token)) return token
   return `'${token.replaceAll("'", "'\\''")}'`

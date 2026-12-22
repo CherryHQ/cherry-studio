@@ -701,6 +701,7 @@ export function AgentResourceList({
         onAdd={onAddAgent ?? (() => onShowMissingAgentSelection?.())}
         headerActions={
           <SessionListOptionsMenu
+            placement="agent-rail"
             historyRecordsActive={historyRecordsActive}
             manageAgentsActive={manageAgentsActive}
             mode={sessionDisplayMode}

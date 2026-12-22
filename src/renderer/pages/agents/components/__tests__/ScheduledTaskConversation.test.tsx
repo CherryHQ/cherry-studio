@@ -58,6 +58,7 @@ describe('scheduled task conversation', () => {
     const next = {
       ...task('idle', 'active', 'conv'),
       nextRun: new Date(2026, 11, 17, 15, 0).toISOString(),
+      reuseRevision: 0,
       runSummary: null
     }
     render(
@@ -97,6 +98,15 @@ describe('scheduled task conversation', () => {
     expect(status).not.toHaveTextContent(i18next.t('agent.tasks.runSummary.running'))
     expect(status.querySelector(spinner)).toBeNull()
     expect(within(status).getByRole('img', { name: i18next.t('message.tools.status.done') })).toBeVisible()
+  })
+
+  it('uses the readable dark-theme foreground for the queued label', () => {
+    render(<TaskConversationStatus bindings={[queued]} />)
+    // The tertiary foreground falls below 4.5:1 on a selected dark conversation row (#28976).
+    expect(screen.getByText(i18next.t('scheduledTasks.conversation.queued'))).toHaveClass(
+      'text-foreground-tertiary',
+      'dark:text-foreground'
+    )
   })
 
   it('prioritizes running over queued and queued over the next scheduled run', () => {

@@ -88,7 +88,7 @@ interface GeminiThinkingConfig {
   includeThoughts?: boolean
   thinkingBudget?: number
   /** Gemini 3 reasoning level (`low` / `high`), an alternative to `thinkingBudget`. */
-  thinkingLevel?: string
+  thinkingLevel?: string | number
 }
 
 interface GeminiGenerationConfig extends Pick<

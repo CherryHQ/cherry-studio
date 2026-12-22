@@ -15,22 +15,14 @@ import { NotificationTitle } from './NotificationTitle'
 
 const logger = loggerService.withContext('ConversationNotificationRuntime')
 
-/** Foreground-only presentation of main-prepared conversation notifications. */
-export function ConversationNotificationRuntime(): null {
-  const { activeTab } = useTabs()
-  const { t } = useTranslation()
-
+export function useMarkConversationRead(conversationType: 'agent' | 'assistant', conversationId?: string | null) {
   useEffect(() => {
-    if (activeTab?.type !== 'route') return
-    const appId = resolveSidebarActiveItem(activeTab.url)
-    if (appId !== 'agents' && appId !== 'assistants') return
-    const conversationId = getSidebarApp(appId)?.conversationRoute?.keyFromUrl(activeTab.url)
     if (!conversationId) return
     const markRead = () => {
       if (!document.hasFocus() || document.visibilityState !== 'visible') return
       void dataApiService
         .post('/notifications/read-conversation', {
-          body: { conversationType: appId === 'agents' ? 'agent' : 'assistant', conversationId }
+          body: { conversationType, conversationId }
         })
         .catch((error) => logger.error('Failed to mark conversation notifications read', error as Error))
     }
@@ -41,7 +33,21 @@ export function ConversationNotificationRuntime(): null {
       window.removeEventListener('focus', markRead)
       document.removeEventListener('visibilitychange', markRead)
     }
-  }, [activeTab?.type, activeTab?.url])
+  }, [conversationType, conversationId])
+}
+
+/** Foreground-only presentation of main-prepared conversation notifications. */
+export function ConversationNotificationRuntime(): null {
+  const { activeTab } = useTabs()
+  const { t } = useTranslation()
+
+  const url = activeTab?.type === 'route' ? activeTab.url : undefined
+  const appId = url ? resolveSidebarActiveItem(url) : undefined
+  const conversationId =
+    url && (appId === 'agents' || appId === 'assistants')
+      ? getSidebarApp(appId)?.conversationRoute?.keyFromUrl(url)
+      : undefined
+  useMarkConversationRead(appId === 'agents' ? 'agent' : 'assistant', conversationId)
 
   useIpcOn('notification.completion_sound', () => {
     playCompletionSound()

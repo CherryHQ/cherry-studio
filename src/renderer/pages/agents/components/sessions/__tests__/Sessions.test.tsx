@@ -1,5 +1,6 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Activity, type ComponentProps, type HTMLAttributes, type ReactNode } from 'react'
@@ -153,6 +154,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       return <div {...triggerProps}>{children}</div>
     },
     DropdownMenu: actual.DropdownMenu,
+    DropdownMenuCheckboxItem: actual.DropdownMenuCheckboxItem,
     DropdownMenuContent: actual.DropdownMenuContent,
     DropdownMenuItem: actual.DropdownMenuItem,
     DropdownMenuPortal: actual.DropdownMenuPortal,
@@ -639,6 +641,10 @@ vi.mock('react-i18next', () => ({
     type: '3rdParty'
   },
   useTranslation: stableReferences.once(() => ({
+    i18n: {
+      language: 'en-US',
+      t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key
+    },
     t: (key: string, options?: Record<string, unknown>) => {
       const labels: Record<string, string> = {
         'agent.session.add.title': 'Add task',
@@ -687,11 +693,16 @@ vi.mock('react-i18next', () => ({
         'agent.session.get.error.failed': 'Failed to get tasks',
         'agent.session.group.collapse': 'Collapse display',
         'agent.session.group.collapse_all': 'Collapse all',
+        'agent.session.display.status': 'Status',
         'agent.session.group.conversation': 'Conversations',
         'agent.session.group.earlier': 'Earlier',
         'agent.session.group.expand_all': 'Expand all',
         'agent.session.group.no_workdir': 'No work directory',
         'agent.session.group.show_more': 'Expand display',
+        'agent.session.group.status.active': 'Active',
+        'agent.session.group.status.idle': 'Idle',
+        'agent.session.group.status.done': 'Done',
+        'agent.session.group.status.needs_you': 'Needs you',
         'agent.session.group.tasks': 'Tasks',
         'agent.session.group.this_week': 'This week',
         'agent.session.group.today': 'Today',
@@ -699,6 +710,8 @@ vi.mock('react-i18next', () => ({
         'agent.session.group.unknown_agent_tip': 'Historical sessions without an agent',
         'agent.session.group.yesterday': 'Yesterday',
         'agent.session.list.title': 'Tasks',
+        'agent.session.mark_active': 'Mark as active',
+        'agent.session.mark_done': 'Mark as done',
         'agent.session.new': 'New task',
         'agent.pin.title': 'Pin Agent',
         'agent.session.pin.title': 'Pin task',
@@ -1187,10 +1200,10 @@ describe('Sessions', () => {
     const hoverCard = activity.closest('[data-slot="hover-card-content"]')!
 
     expect(hoverCard).toHaveTextContent('A task name long enough that the truncated row can never show it in full')
-    expect(hoverCard).toHaveTextContent('Last activity: 2026-03-05 06:30')
+    expect(hoverCard).toHaveTextContent('Last activity: 3/5/2026, 6:30 AM')
     // Last activity, not creation or last update.
-    expect(hoverCard).not.toHaveTextContent('2026-01-02')
-    expect(hoverCard).not.toHaveTextContent('2026-01-03')
+    expect(hoverCard).not.toHaveTextContent('1/2/2026')
+    expect(hoverCard).not.toHaveTextContent('1/3/2026')
     expect(hoverCard).toHaveTextContent('Embedded Project A')
 
     await user.click(hoverCard)
@@ -2224,6 +2237,7 @@ describe('Sessions', () => {
   it('keeps rows stable through same-day refreshes and regroups them after midnight', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(new Date(2026, 0, 7, 23, 58))
+    preferenceMocks.values.set('agent.session.show', { time: true })
     preferenceMocks.values.set('agent.session.display_mode', 'time')
     setupSessions({
       sessions: [
@@ -2237,6 +2251,8 @@ describe('Sessions', () => {
     })
     render(<SessionsForTest />)
     expect(screen.getByText('Today')).toBeInTheDocument()
+    expect(screen.getByText('12:00 PM')).toBeInTheDocument()
+    expect(screen.getByText('12/1/2025, 12:00 AM')).toBeInTheDocument()
     const rowRenders = topicStreamStatusMocks.useTopicStreamStatus.mock.calls.length
 
     await act(async () => {
@@ -2249,6 +2265,7 @@ describe('Sessions', () => {
       vi.advanceTimersByTime(120_000)
     })
     expect(screen.queryByText('Today')).not.toBeInTheDocument()
+    expect(screen.getByText('1/7, 12:00 PM')).toBeInTheDocument()
     expect(screen.getByText('Yesterday')).toBeInTheDocument()
   })
 
@@ -5767,6 +5784,174 @@ describe('Sessions', () => {
 
     preferenceMocks.values.set('agent.session.display_mode', 'time')
     render(<SessionsForTest />)
+    expect(screen.getAllByTestId('agent-session-agent-icon')).toHaveLength(2)
+  })
+
+  it('renders enabled Show metadata fields and suppresses the active grouping dimension', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [{ id: 'agent-a', name: 'Alpha agent', model: 'provider-a::model-a', modelName: 'Model A' }],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-meta',
+          name: 'Meta session',
+          lastActivityAt: new Date(2020, 0, 1, 14, 35).toISOString(),
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/work/alpha', { id: 'ws-a', name: 'Alpha Repo', type: 'user' }),
+          orderKey: 'a'
+        })
+      ]
+    })
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: true,
+      project: true,
+      model: true,
+      slots: {}
+    })
+
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    const timeView = render(<SessionsForTest />)
+    expect(screen.getByTestId('agent-session-agent-icon')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-project')).toHaveTextContent('Alpha Repo')
+    expect(screen.getByTestId('agent-session-meta-time')).toHaveTextContent('1/1/2020, 2:35 PM')
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+    timeView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
+    const workdirView = render(<SessionsForTest />)
+    expect(screen.getByTestId('agent-session-agent-icon')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-session-meta-project')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-time')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+    workdirView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    render(<SessionsForTest />)
     expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-project')).toHaveTextContent('Alpha Repo')
+    expect(screen.getByTestId('agent-session-meta-time')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+  })
+
+  it('gates the /models catalog fetch on agent.session.show.model without filtering enabled models', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [{ id: 'agent-a', name: 'Alpha agent', model: 'provider-a::model-a', modelName: 'Model A' }],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-model-gate',
+          name: 'Model gate session',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/work/alpha', { id: 'ws-a', name: 'Alpha Repo', type: 'user' }),
+          orderKey: 'a'
+        })
+      ]
+    })
+
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: false,
+      project: false,
+      model: false,
+      slots: {}
+    })
+    dataApiMocks.useQuery.mockClear()
+    const offView = render(<SessionsForTest />)
+    const offModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
+    expect(offModelCalls.length).toBeGreaterThan(0)
+    expect(offModelCalls.every(([, options]) => options?.enabled === false && options?.query === undefined)).toBe(true)
+    offView.unmount()
+
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: false,
+      project: false,
+      model: true,
+      slots: {}
+    })
+    dataApiMocks.useQuery.mockClear()
+    render(<SessionsForTest />)
+    const onModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
+    expect(onModelCalls.length).toBeGreaterThan(0)
+    expect(onModelCalls.every(([, options]) => options?.enabled === true && options?.query === undefined)).toBe(true)
+  })
+
+  it('groups sessions by status with Done collapsed by default and toggles completion via context menu', async () => {
+    const user = userEvent.setup()
+    MockUseCacheUtils.setSharedCacheValue('topic.stream.statuses.agent-session:session-needs', {
+      status: 'error',
+      activeExecutions: [],
+      awaitingApprovalAnchors: []
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-needs',
+          name: 'Needs attention task',
+          orderKey: 'a',
+          lastActivityAt: '2026-12-19T12:00:00.000Z'
+        }),
+        createSession({
+          id: 'session-active',
+          name: 'Active task',
+          orderKey: 'b',
+          lastActivityAt: '2026-12-19T11:00:00.000Z'
+        }),
+        createSession({
+          id: 'session-done',
+          name: 'Finished task',
+          orderKey: 'c',
+          lastActivityAt: '2026-12-19T10:00:00.000Z',
+          completedAt: '2026-12-19T10:05:00.000Z'
+        })
+      ]
+    })
+    preferenceMocks.values.set('agent.session.display_mode', 'status')
+    topicStreamStatusMocks.useTopicStreamStatus.mockImplementation((topicId: string) =>
+      createTopicStreamStatusMock(topicId === 'agent-session:session-needs' ? { status: 'error' } : {})
+    )
+
+    try {
+      const view = render(<SessionsForTest />)
+      for (const label of ['Needs you', 'Idle', 'Done']) {
+        const headerButton = screen.getByRole('button', { name: label })
+        expect(headerButton.parentElement).toHaveClass('text-muted-foreground')
+        const groupContainer = headerButton.closest('[class*="group/resource-list-group"]') as HTMLElement
+        expect(within(groupContainer).queryByRole('button', { name: 'New task' })).not.toBeInTheDocument()
+      }
+      expect(screen.getByText('Needs attention task')).toBeInTheDocument()
+      expect(screen.getByText('Active task')).toBeInTheDocument()
+      // Done group is collapsed by default.
+      expect(screen.queryByText('Finished task')).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: /Done/ }))
+      expect(cacheMocks.values.get('ui.agent.session.expansion.status')).toEqual([])
+      view.rerender(<SessionsForTest key="expanded-done" />)
+      expect(screen.getByText('Finished task')).toBeInTheDocument()
+
+      const activeLabel = screen.getByText('Active task')
+      fireEvent.contextMenu(activeLabel)
+      const activeMenuContent = activeLabel
+        .closest('[data-testid="context-menu"]')
+        ?.querySelector('[data-testid="context-menu-content"]') as HTMLElement
+      fireEvent.click(within(activeMenuContent).getByRole('menuitem', { name: 'Mark as done' }))
+      await vi.waitFor(() =>
+        expect(sessionDataMocks.updateSession).toHaveBeenCalledWith(
+          { id: 'session-active', completed: true },
+          { showSuccessToast: false }
+        )
+      )
+    } finally {
+      MockUseCacheUtils.setSharedCacheValue('topic.stream.statuses.agent-session:session-needs', null)
+    }
   })
 })

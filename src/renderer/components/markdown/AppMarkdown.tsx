@@ -22,6 +22,7 @@ import { EXTERNAL_LINK_PROTOCOLS } from '@shared/utils/externalUrlSafety'
 import { useMarkdownComponents } from './MarkdownRenderers'
 import { createLatexMarkdownBlockParser } from './parseLatexMarkdownBlocks'
 import { remarkLiteralAutolinkFix } from './remarkLiteralAutolinkFix'
+import { StreamingBlock } from './StreamingBlock'
 import { useMarkdownHost } from './useMarkdownHost'
 import { MarkdownStreamingContext } from './useMarkdownStreaming'
 
@@ -86,21 +87,29 @@ function MarkdownContent({
   const [hasStreamed, setHasStreamed] = useState(isStreaming)
   if (isStreaming && !hasStreamed) setHasStreamed(true)
 
-  const parseMarkdownBlocks = useMemo(createLatexMarkdownBlockParser, [])
+  const parseLatexBlocks = useMemo(createLatexMarkdownBlockParser, [])
   const codeStyle = use(CodeStyleContext)
   const code = useMemo(
     () => createCodeHighlightPlugin({ execute: codeHighlightService.highlightSnapshot, themes: codeStyle?.codeThemes }),
     [codeStyle?.codeThemes]
   )
+  // Keep plugin identities stable through completion for replies without math.
+  const streamingMath = isStreaming && /[$\\]|^ {0,3}(?:`{3,}|~{3,})[ \t]*math\b/m.test(children)
   const plugins = useMemo(
-    () => ({ ...defaultMarkdownPlugins, code, math: withMath({ singleDollar: singleDollarMath }) }),
-    [singleDollarMath, code]
+    () => ({
+      ...defaultMarkdownPlugins,
+      code,
+      math: withMath({ singleDollar: singleDollarMath, streaming: streamingMath })
+    }),
+    [singleDollarMath, code, streamingMath]
   )
   const content = useMemo(() => {
     if (isStreaming && children.length > MAX_STREAMING_TRANSFORM_LENGTH) return children
     const source = transformSource(children)
     return isStreaming ? previewTail(source) : source
   }, [children, isStreaming, transformSource])
+  // Streamdown can reuse repaired prefixes only with its default splitter.
+  const parseBlocks = content.includes('\\[') ? parseLatexBlocks : undefined
   const resolvedRemarkPlugins = useMemo(
     () => (remarkPlugins ? [...REMARK_PLUGINS, ...remarkPlugins] : REMARK_PLUGINS),
     [remarkPlugins]
@@ -126,7 +135,8 @@ function MarkdownContent({
           preserveRelativeImageSrcs={Boolean(resolveImageSrc)}
           animated={false}
           parseIncompleteMarkdown={isStreaming}
-          parseMarkdownIntoBlocksFn={parseMarkdownBlocks}>
+          BlockComponent={components?.p || components?.table || components?.tbody ? undefined : StreamingBlock}
+          parseMarkdownIntoBlocksFn={parseBlocks}>
           {content}
         </StreamingMarkdown>
       ) : (

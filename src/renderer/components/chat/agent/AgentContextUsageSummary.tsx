@@ -17,7 +17,9 @@ import { cn } from '@renderer/utils/style'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 
-const CATEGORY_KEYS: Record<ContextCategoryKey | 'buffer' | 'free', string> = {
+import { useOverviewDisclosure } from './useOverviewDisclosure'
+
+const CATEGORY_KEYS: Record<ContextCategoryKey | 'output' | 'used' | 'buffer' | 'free', string> = {
   'system-prompt': 'agent.right_pane.info.context_categories.system_prompt',
   'system-tools': 'agent.right_pane.info.context_categories.system_tools',
   'mcp-tools': 'agent.right_pane.info.context_categories.mcp_tools',
@@ -27,10 +29,12 @@ const CATEGORY_KEYS: Record<ContextCategoryKey | 'buffer' | 'free', string> = {
   messages: 'agent.right_pane.info.context_categories.messages',
   skills: 'agent.right_pane.info.context_categories.skills',
   other: 'agent.right_pane.info.context_categories.plugins',
+  output: 'agent.right_pane.info.context_categories.output',
+  used: 'agent.right_pane.info.context_categories.used',
   buffer: 'agent.right_pane.info.context_categories.compact_buffer',
   free: 'agent.right_pane.info.context_categories.free_space'
 }
-const CATEGORY_KIND_ORDER = { used: 0, buffer: 1, free: 2, deferred: 3 }
+const CATEGORY_KIND_ORDER = { total: -1, used: 0, output: 1, buffer: 2, free: 3, deferred: 4 }
 const RESOURCE_GROUP_ORDER: ContextCategoryKey[] = [
   'mcp-tools',
   'memory-files',
@@ -100,6 +104,7 @@ export function AgentContextUsageSummary({
   tokenFormat
 }: AgentContextUsageSummaryProps) {
   const { t, i18n } = useTranslation()
+  const disclosure = useOverviewDisclosure('context')
   const costFormatter = cost
     ? new Intl.NumberFormat(i18n.resolvedLanguage, {
         style: 'currency',
@@ -111,6 +116,9 @@ export function AgentContextUsageSummary({
     : undefined
   const formatExact = (tokens: number) => tokens.toLocaleString(i18n.resolvedLanguage)
   const windowTokens = usage?.contextWindow ?? 0
+  const hasUsedCategories = usage?.breakdown?.categories.some(
+    (category) => category.occupancy === 'included' && category.tokens > 0
+  )
   const categories: UsageCategory[] = showCategories
     ? [
         ...(usage?.breakdown?.categories ?? []).map((category) => ({
@@ -121,15 +129,19 @@ export function AgentContextUsageSummary({
           precision: category.precision,
           color: CATEGORY_COLORS[category.key] ?? 'var(--muted-foreground)'
         })),
-        ...(['reserved', 'free'] as const).flatMap((key) => {
+        ...(['used', 'outputReservation', 'reserved', 'free'] as const).flatMap((key): UsageCategory[] => {
+          if (key === 'used' && (!usage?.outputReservation || hasUsedCategories)) return []
           const count = usage?.[key]
-          const kind = key === 'reserved' ? ('buffer' as const) : ('free' as const)
+          const kind =
+            key === 'used' ? 'total' : key === 'outputReservation' ? 'output' : key === 'reserved' ? 'buffer' : 'free'
+          const color =
+            kind === 'output' ? 'var(--chart-4)' : kind === 'total' ? 'var(--primary)' : 'var(--border-strong)'
           return count
-            ? [{ id: key, label: categoryLabel(t, kind), kind, ...count, color: 'var(--border-strong)' }]
+            ? [{ id: key, label: categoryLabel(t, kind === 'total' ? 'used' : kind), kind, ...count, color }]
             : []
         })
       ]
-        .filter((category) => category.tokens > 0)
+        .filter((category) => category.tokens > 0 || category.kind === 'free')
         .sort((a, b) => CATEGORY_KIND_ORDER[a.kind] - CATEGORY_KIND_ORDER[b.kind] || b.tokens - a.tokens)
     : []
   const data =
@@ -140,7 +152,13 @@ export function AgentContextUsageSummary({
           maxTokens: windowTokens,
           percentage,
           modelName: modelName || usage.model,
-          segments: categories.filter((category) => category.kind === 'used' || category.kind === 'buffer')
+          segments: categories.filter(
+            (category) =>
+              category.kind === 'output' ||
+              category.kind === 'buffer' ||
+              category.kind === 'total' ||
+              category.kind === 'used'
+          )
         }
       : null
   return (
@@ -158,7 +176,7 @@ export function AgentContextUsageSummary({
       data={data}
       className={className}
       summaryClassName={showCategories ? 'px-3' : undefined}
-      collapsible={showCategories}
+      disclosure={showCategories ? disclosure : undefined}
       tokenFormat={tokenFormat}
       description={[
         usage?.breakdown?.coverage === 'partial' && t('agent.right_pane.info.context_details.partial'),
@@ -173,8 +191,8 @@ export function AgentContextUsageSummary({
       {cost && costFormatter ? (
         <div
           className={cn(
-            'flex items-center justify-between gap-3 border-t border-border-subtle pt-2 text-muted-foreground',
-            showCategories && 'mx-3'
+            'flex items-center justify-between gap-3 text-muted-foreground',
+            showCategories ? 'mx-3' : 'border-t border-border-subtle pt-2'
           )}>
           <span>{t('agent.right_pane.info.session_cost')}</span>
           <span className="shrink-0 tabular-nums">

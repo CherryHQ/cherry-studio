@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - ".changeset/**"
+      - "packages/agent-runtime*/**"
       - "packages/provider-registry/**"
       - "packages/web-search/**"
       - "packages/aiCore/**"

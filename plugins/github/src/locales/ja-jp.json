@@ -418,6 +418,7 @@
   "setup.login_hint": "GitHub CLI はインストールされていますが、認証されていません。ターミナルで `gh auth login` を実行してから、「再確認」をクリックしてください。",
   "setup.login_title": "GitHub CLI でサインイン",
   "setup.open_docs": "gh CLI ドキュメント",
+  "sidebar.badge.pr_status.label": "PR ステータス",
   "toast.action_failed": "GitHub の操作に失敗しました",
   "toast.action_success": "操作が完了しました",
   "toast.agent_prompt_rejected": "Agent にタスクを送信できませんでした",

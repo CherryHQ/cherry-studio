@@ -135,7 +135,7 @@ function isReportToolPart(part: CherryMessagePart): boolean {
   )
 }
 
-function isAskUserQuestionPart(part: CherryMessagePart): boolean {
+export function isAskUserQuestionPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part)) return false
   const canonical = readCachedCherryMeta(part)?.canonicalTool
   if (canonical?.kind === 'ask_user_question') return true
@@ -167,6 +167,7 @@ export function isSubagentSessionMessagePart(part: CherryMessagePart): boolean {
 
 function isVisibleProcessPart(part: CherryMessagePart): boolean {
   return (
+    (part.type === 'data-compaction-anchor' && part.data.phase === 'in-loop' && part.data.status !== 'skipped') ||
     isVisibleReasoningPart(part) ||
     isProcessToolPart(part) ||
     isSubagentSessionMessagePart(part) ||
