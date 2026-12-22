@@ -66,15 +66,19 @@ export function isPiToolDisabled(
     if (entry.startsWith(LEGACY_DSH_TOOL_PREFIX)) strippedLegacy.add(entry.slice(LEGACY_DSH_TOOL_PREFIX.length))
   }
   return (
-    disabledTools.has(functionCallName) || disabledTools.has(legacyFunctionCallName) ||
+    disabledTools.has(functionCallName) ||
+    disabledTools.has(legacyFunctionCallName) ||
     legacyRuntimeNames.some((name) => disabledTools.has(name)) ||
     readableRuntimeNames.some((name) => disabledTools.has(name)) ||
     isAgentMcpToolDisabled(serverToolName, disabledTools, serverId) ||
     (strippedLegacy.size > 0 &&
       (isAgentMcpToolDisabled(serverToolName, strippedLegacy, serverId) ||
         legacyRuntimeNames.some((name) => strippedLegacy.has(name)) ||
-        readableRuntimeNames.some((name) => strippedLegacy.has(name)) || strippedLegacy.has(functionCallName) || strippedLegacy.has(legacyFunctionCallName))) ||
-    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${functionCallName}`) || disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${legacyFunctionCallName}`) ||
+        readableRuntimeNames.some((name) => strippedLegacy.has(name)) ||
+        strippedLegacy.has(functionCallName) ||
+        strippedLegacy.has(legacyFunctionCallName))) ||
+    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${functionCallName}`) ||
+    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${legacyFunctionCallName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverToolName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`)
   )
