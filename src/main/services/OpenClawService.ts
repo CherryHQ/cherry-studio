@@ -346,7 +346,10 @@ function isSecretRefObject(value: unknown): boolean {
   )
 }
 
-function containsEnvVarReference(value: string): boolean {
+function scanEnvTemplates(value: string): { hasSubstitution: boolean; resolved: string } {
+  let hasSubstitution = false
+  const chunks: string[] = []
+  let lastEnd = 0
   for (let index = value.indexOf('$'); index !== -1; index = value.indexOf('$', index + 1)) {
     const escaped = value[index + 1] === '$' && value[index + 2] === '{'
     if (!escaped && value[index + 1] !== '{') continue
@@ -358,10 +361,17 @@ function containsEnvVarReference(value: string): boolean {
     const name = defaultIndex === -1 ? body : body.slice(0, defaultIndex)
     const defaultValue = defaultIndex === -1 ? undefined : body.slice(defaultIndex + 2)
     if (!ENV_VAR_NAME_RE.test(name) || defaultValue?.includes('$') || defaultValue?.includes('{')) continue
-    if (!escaped) return true
+    if (escaped) {
+      chunks.push(value.slice(lastEnd, index), `\${${body}}`)
+      lastEnd = end + 1
+    } else {
+      hasSubstitution = true
+    }
     index = end
   }
-  return false
+  if (!chunks.length) return { hasSubstitution, resolved: value }
+  chunks.push(value.slice(lastEnd))
+  return { hasSubstitution, resolved: chunks.join('') }
 }
 
 function isEnvTemplateSecretString(value: string): boolean {
@@ -370,7 +380,7 @@ function isEnvTemplateSecretString(value: string): boolean {
     ENV_SECRET_SHORTHAND_RE.test(trimmed) ||
     trimmed.startsWith('secretref-env:') ||
     trimmed.startsWith('__env__:') ||
-    containsEnvVarReference(value)
+    scanEnvTemplates(value).hasSubstitution
   )
 }
 
@@ -385,7 +395,7 @@ function hasConfiguredSecretInput(value: unknown): boolean {
 
 function extractLiteralSecret(value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || isEnvTemplateSecretString(value)) return ''
-  return value
+  return scanEnvTemplates(value).resolved
 }
 
 function resolveGatewayAuthMode(auth: OpenClawGatewayAuthConfig | undefined): string {
@@ -1168,11 +1178,13 @@ export class OpenClawService extends BaseService {
       }
       const lease = Symbol()
       this.gatewayLeases.add(lease)
-      const { usesConfigCredentials } = this.loadAuthTokenFromConfig()
+      const privateConfigPath = this.getLiveOwnedGateway()?.launch?.configPath
+      const { usesConfigCredentials } = this.loadAuthTokenFromConfig(privateConfigPath ?? openclawConfigPath())
       return {
-        // Omit URL override when credentials live in openclaw.json (password/SecretRef) so ACP reads them from config.
+        // Omit URL override when credentials live in config so ACP resolves them from OPENCLAW_CONFIG_PATH.
         url: usesConfigCredentials ? undefined : this.gatewayUrl,
         token: this.gatewayAuthToken,
+        ...(usesConfigCredentials && privateConfigPath ? { configPath: privateConfigPath } : {}),
         dispose: async () => {
           await this.gatewayLifecycleMutex.runExclusive(async () => {
             if (!this.gatewayLeases.delete(lease) || this.gatewayLeases.size || this.gatewayProcess?.retained) return
@@ -1609,7 +1621,7 @@ export class OpenClawService extends BaseService {
   public getDashboardUrl(): string {
     // Ensure we have the token (may have been lost after app restart)
     if (!this.gatewayAuthToken) {
-      this.loadAuthTokenFromConfig()
+      this.loadAuthTokenFromConfig(this.getLiveOwnedGateway()?.launch?.configPath ?? openclawConfigPath())
     }
     let url = `http://127.0.0.1:${this.gatewayPort}`
     if (this.gatewayAuthToken) {
@@ -1621,12 +1633,14 @@ export class OpenClawService extends BaseService {
   }
 
   /**
-   * Load auth token from the config file (for recovery after app restart).
+   * Load auth token from the active gateway config file (for recovery after app restart).
    */
-  private loadAuthTokenFromConfig(): { usesConfigCredentials: boolean } {
+  private loadAuthTokenFromConfig(configPath: AbsoluteFilePath = openclawConfigPath()): {
+    usesConfigCredentials: boolean
+  } {
     try {
-      if (fs.existsSync(openclawConfigPath())) {
-        const content = fs.readFileSync(openclawConfigPath(), 'utf-8')
+      if (fs.existsSync(configPath)) {
+        const content = fs.readFileSync(configPath, 'utf-8')
         const config = JSON.parse(content) as OpenClawConfig
         const auth = asPlainObject(config.gateway?.auth)
         const authMode = resolveGatewayAuthMode(auth)
@@ -2084,10 +2098,18 @@ export class OpenClawService extends BaseService {
     } else if (isSecretRefInput(existingAuth?.token)) {
       config.gateway.auth = { ...existingAuth, ...disambiguateTokenMode }
     } else {
-      const existingToken = extractLiteralSecret(existingAuth?.token)
-      // Preserve an existing formal or cached token before generating a new one.
-      token = existingToken || this.gatewayAuthToken || this.generateAuthToken()
-      config.gateway.auth = { ...existingAuth, ...disambiguateTokenMode, token }
+      const existingRawToken =
+        typeof existingAuth?.token === 'string' && existingAuth.token.trim() ? existingAuth.token : ''
+      if (existingRawToken) {
+        // Keep authored escapes intact on disk while publishing the runtime-unescaped token.
+        config.gateway.auth = { ...existingAuth, ...disambiguateTokenMode, token: existingRawToken }
+        token = extractLiteralSecret(existingRawToken)
+      } else {
+        const reusableCachedToken =
+          this.gatewayAuthToken && !isEnvTemplateSecretString(this.gatewayAuthToken) ? this.gatewayAuthToken : ''
+        token = reusableCachedToken || this.generateAuthToken()
+        config.gateway.auth = { ...existingAuth, ...disambiguateTokenMode, token }
+      }
     }
 
     // Silence OpenClaw's update banner. Its "Update now" button swaps the binary

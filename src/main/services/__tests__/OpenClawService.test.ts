@@ -3755,6 +3755,112 @@ describe('OpenClawService gateway status state machine', () => {
       }
     )
 
+    it.each([
+      { raw: '$${TOKEN}', runtime: '${TOKEN}' },
+      { raw: 'prefix-$${TOKEN:-fallback}-end', runtime: 'prefix-${TOKEN:-fallback}-end' }
+    ])(
+      'preserves escaped env-template token $raw on disk while publishing unescaped runtime token',
+      async ({ raw, runtime }) => {
+        const configPath = path.join(configDir, 'openclaw.json')
+        fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { token: raw } } }), 'utf-8')
+        ;(service as any).gatewayAuthToken = ''
+
+        const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+        const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+        expect(result).toEqual({ success: true })
+        expect(written.gateway.auth.token).toBe(raw)
+        expect((service as any).gatewayAuthToken).toBe(runtime)
+        expect(service.getDashboardUrl()).toBe(
+          `http://127.0.0.1:${(service as any).gatewayPort}#token=${encodeURIComponent(runtime)}`
+        )
+
+        vi.spyOn(service, 'startGateway').mockResolvedValueOnce({ success: true })
+        vi.spyOn(service, 'stopGateway').mockResolvedValueOnce({ success: true })
+        const launch = {
+          args: [] as string[],
+          env: { OPENCLAW_STATE_DIR: configDir, OPENCLAW_CONFIG_PATH: configPath } as Record<string, string>
+        }
+
+        const lease = await attachOpenClawGateway({}, launch, () =>
+          service.acquireGateway(new AbortController().signal)
+        )
+        expect(lease).toBeDefined()
+        expect(launch.env.OPENCLAW_GATEWAY_URL).toBe('ws://127.0.0.1:18790/ws')
+        expect(launch.env.OPENCLAW_GATEWAY_TOKEN).toBe(runtime)
+        await lease!.dispose()
+      }
+    )
+
+    it('resolves lease and Dashboard auth from a retained private gateway config when formal auth changes', async () => {
+      const formalConfigPath = path.join(configDir, 'openclaw.json')
+      const privateConfigPath = path.join(configDir, 'private-openclaw.json')
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'oldtoken' } } }),
+        'utf-8'
+      )
+      fs.writeFileSync(
+        formalConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { password: 'new-password' } } }),
+        'utf-8'
+      )
+      const child = Object.assign(createSpawnChild(), { exitCode: null, signalCode: null })
+      ;(service as any).gatewayProcess = {
+        child,
+        port: 18790,
+        retained: true,
+        launch: {
+          configPath: privateConfigPath,
+          selection: 'openai:gpt-4o',
+          dispose: vi.fn().mockResolvedValue(undefined)
+        }
+      }
+      ;(service as any).gatewayAuthToken = ''
+
+      const launch = {
+        args: [] as string[],
+        env: { OPENCLAW_STATE_DIR: configDir, OPENCLAW_CONFIG_PATH: formalConfigPath } as Record<string, string>
+      }
+      const lease = await attachOpenClawGateway({}, launch, () => service.acquireGateway(new AbortController().signal))
+
+      expect(lease).toBeDefined()
+      expect(launch.env.OPENCLAW_GATEWAY_URL).toBe('ws://127.0.0.1:18790/ws')
+      expect(launch.env.OPENCLAW_GATEWAY_TOKEN).toBe('oldtoken')
+      expect(launch.env.OPENCLAW_CONFIG_PATH).toBe(formalConfigPath)
+      expect(service.getDashboardUrl()).toBe('http://127.0.0.1:18790#token=oldtoken')
+      await lease!.dispose()
+
+      // When the retained private gateway itself uses config-backed password auth, point ACP at that private file.
+      fs.writeFileSync(
+        privateConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { password: 'private-password' } } }),
+        'utf-8'
+      )
+      fs.writeFileSync(
+        formalConfigPath,
+        JSON.stringify({ gateway: { mode: 'local', port: 18790, auth: { token: 'formal-token' } } }),
+        'utf-8'
+      )
+      const passwordLaunch = {
+        args: [] as string[],
+        env: {
+          OPENCLAW_STATE_DIR: configDir,
+          OPENCLAW_CONFIG_PATH: formalConfigPath,
+          OPENCLAW_GATEWAY_URL: 'ws://192.0.2.1:9999/ws'
+        } as Record<string, string>
+      }
+      const passwordLease = await attachOpenClawGateway({}, passwordLaunch, () =>
+        service.acquireGateway(new AbortController().signal)
+      )
+
+      expect(passwordLease).toBeDefined()
+      expect(passwordLaunch.env.OPENCLAW_GATEWAY_URL).toBeUndefined()
+      expect(passwordLaunch.env.OPENCLAW_GATEWAY_TOKEN).toBeUndefined()
+      expect(passwordLaunch.env.OPENCLAW_CONFIG_PATH).toBe(privateConfigPath)
+      await passwordLease!.dispose()
+    })
+
     it('redacts and limits external validation issues returned in the operation result', async () => {
       const firstSecret = 'sk-first-sensitive'
       const secondSecret = 'bearer-second-sensitive'
