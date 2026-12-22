@@ -243,7 +243,7 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
       throw new Error('server removed')
     })
     expect(access().enabled).toBe(false)
-    })
+  })
 
   it('does not transfer approval between names that collapse to one SDK identifier', async () => {
     mocks.listMcpTools.mockReturnValue([{ name: 'docs.search' }, { name: 'docs_search' }])
