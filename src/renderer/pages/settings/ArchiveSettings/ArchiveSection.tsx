@@ -254,7 +254,7 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
           {items.length === 0 ? (
             <EmptyState title={t('settings.data.trash.empty.section')} />
           ) : (
-            <ItemGroup>
+            <ItemGroup className="@container/archive-list">
               {items.map((item, index) => (
                 <Fragment key={item.id}>
                   {index > 0 && (
