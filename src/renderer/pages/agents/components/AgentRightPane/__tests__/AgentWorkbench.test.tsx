@@ -13,7 +13,11 @@ import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
-import { useRightPanelActions, useRightPanelState } from '@renderer/components/chat/panes/Shell'
+import {
+  ResourcePaneCountButton,
+  useRightPanelActions,
+  useRightPanelState
+} from '@renderer/components/chat/panes/Shell'
 import type { RightPaneSizingPolicy } from '@renderer/components/chat/shell/RightPaneHost'
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
@@ -2188,5 +2192,70 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     } finally {
       errorSpy.mockRestore()
     }
+  })
+
+  it('opens the right workbench from an active right resource pane when it was previously closed', async () => {
+    const user = userEvent.setup()
+    render(
+      <TestWorkbenchHarness
+        sessionList={<div data-testid="right-session-list">Right sessions</div>}
+        extraChildren={<ResourcePaneCountButton label="Sessions" count={2} />}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+    expect(screen.getByTestId('right-session-list')).toBeVisible()
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('workbench-launcher')
+    expect(screen.getByTestId('workbench-tool-tile-files')).toBeVisible()
+  })
+
+  it('clears the active toggle state on switching to resources and re-opens the right workbench cleanly', async () => {
+    const user = userEvent.setup()
+    render(
+      <TestWorkbenchHarness
+        sessionList={<div data-testid="right-session-list">Right sessions</div>}
+        extraChildren={<ResourcePaneCountButton label="Sessions" count={2} />}
+      />
+    )
+
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-files'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('files')
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('files')
+    expect(screen.getByTestId('probe-right-active').textContent).toBeTruthy()
+  })
+
+  it('switches from the right resource pane to a pinned workbench tool and back without ping-ponging', async () => {
+    const user = userEvent.setup()
+    prefStore.setPref('agent.workbench.config', {
+      ...DEFAULT_CONFIG,
+      pinnedIds: ['files']
+    })
+    render(
+      <TestWorkbenchHarness
+        sessionList={<div data-testid="right-session-list">Right sessions</div>}
+        extraChildren={<ResourcePaneCountButton label="Sessions" count={2} />}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+
+    await user.click(screen.getByTestId('workbench-pin-files'))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('files')
+
+    await user.click(screen.getByRole('button', { name: 'Sessions 2' }))
+    expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('resources')
+    expect(screen.getByTestId('right-session-list')).toBeVisible()
   })
 })
