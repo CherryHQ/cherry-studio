@@ -320,13 +320,39 @@ export interface HealthInfo {
 
 type GatewayHealthProbeResult = { status: 'healthy' } | { status: 'unhealthy'; error: string }
 
+export interface OpenClawGatewayAuthConfig {
+  mode?: string
+  token?: unknown
+  password?: unknown
+  [key: string]: unknown
+}
+
+function asPlainObject(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+}
+
+function hasConfiguredSecretInput(value: unknown): boolean {
+  if (typeof value === 'string') return value.trim().length > 0
+  const record = asPlainObject(value)
+  if (!record) return false
+  return (
+    (record.source === 'env' || record.source === 'file' || record.source === 'exec') &&
+    typeof record.id === 'string' &&
+    record.id.trim().length > 0
+  )
+}
+
+function resolveGatewayAuthMode(auth: OpenClawGatewayAuthConfig | undefined): string {
+  const explicitMode = typeof auth?.mode === 'string' ? auth.mode.trim() : ''
+  if (explicitMode) return explicitMode
+  return hasConfiguredSecretInput(auth?.password) && !hasConfiguredSecretInput(auth?.token) ? 'password' : 'token'
+}
+
 export interface OpenClawConfig {
   gateway?: {
     mode?: 'local' | 'remote'
     port?: number
-    auth?: {
-      token?: string
-    }
+    auth?: OpenClawGatewayAuthConfig
   }
   agents?: {
     defaults?: {
@@ -1555,7 +1581,12 @@ export class OpenClawService extends BaseService {
       if (fs.existsSync(openclawConfigPath())) {
         const content = fs.readFileSync(openclawConfigPath(), 'utf-8')
         const config = JSON.parse(content) as OpenClawConfig
-        const token = config.gateway?.auth?.token
+        const auth = asPlainObject(config.gateway?.auth)
+        if (resolveGatewayAuthMode(auth) !== 'token') {
+          this.gatewayAuthToken = ''
+          return
+        }
+        const token = typeof auth?.token === 'string' && auth.token.trim() ? auth.token : ''
         if (token) {
           this.gatewayAuthToken = token
           logger.info('Recovered auth token from config file')
@@ -1979,21 +2010,27 @@ export class OpenClawService extends BaseService {
     }
   }
 
-  /** Cherry-managed gateway mode, port and auth token; returns the token to publish once written. */
+  /** Cherry-managed gateway mode, port and auth settings; returns the plaintext token to publish once written. */
   private applyGatewaySettings(config: OpenClawConfig): string {
     // Set gateway mode to local (required for gateway to start)
     config.gateway = config.gateway || {}
     config.gateway.mode = 'local'
     config.gateway.port = this.gatewayPort
-    const existingAuth =
-      config.gateway.auth && typeof config.gateway.auth === 'object' && !Array.isArray(config.gateway.auth)
-        ? config.gateway.auth
-        : undefined
-    const existingToken = typeof existingAuth?.token === 'string' && existingAuth.token.trim() ? existingAuth.token : ''
-    // Preserve an existing formal token or cached token before generating a new one.
-    // Publish it in memory only after the candidate is valid and the formal config write succeeds.
-    const token = existingToken || this.gatewayAuthToken || this.generateAuthToken()
-    config.gateway.auth = { ...existingAuth, token }
+    const existingAuth = asPlainObject(config.gateway.auth)
+    const effectiveMode = resolveGatewayAuthMode(existingAuth)
+    let token = ''
+    if (effectiveMode !== 'token') {
+      // Preserve non-token auth without injecting a token that makes mode ambiguous.
+      config.gateway.auth = { ...existingAuth }
+    } else if (existingAuth && typeof existingAuth.token !== 'string' && hasConfiguredSecretInput(existingAuth.token)) {
+      config.gateway.auth = { ...existingAuth }
+    } else {
+      const existingToken =
+        typeof existingAuth?.token === 'string' && existingAuth.token.trim() ? existingAuth.token : ''
+      // Preserve an existing formal or cached token before generating a new one.
+      token = existingToken || this.gatewayAuthToken || this.generateAuthToken()
+      config.gateway.auth = { ...existingAuth, token }
+    }
 
     // Silence OpenClaw's update banner. Its "Update now" button swaps the binary
     // BinaryManager installed and version-tracks; the hint has no env kill switch

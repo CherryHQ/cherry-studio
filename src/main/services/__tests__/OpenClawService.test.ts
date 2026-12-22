@@ -3616,6 +3616,46 @@ describe('OpenClawService gateway status state machine', () => {
       expect((service as any).gatewayAuthToken).toBe(written.gateway.auth.token)
     })
 
+    it('preserves an implicit password-only gateway auth config without injecting or publishing a token', async () => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth: { password: 'gateway-password' } } }), 'utf-8')
+      ;(service as any).gatewayAuthToken = 'stale-cached-token'
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual({ password: 'gateway-password' })
+      expect('token' in written.gateway.auth).toBe(false)
+      expect((service as any).gatewayAuthToken).toBe('')
+      expect(service.getDashboardUrl()).toBe(`http://127.0.0.1:${(service as any).gatewayPort}`)
+    })
+
+    it.each([
+      { label: 'explicit password mode', auth: { mode: 'password', password: 'explicit-password' } },
+      { label: 'explicit none mode', auth: { mode: 'none' } },
+      {
+        label: 'implicit SecretRef password',
+        auth: { password: { source: 'env', provider: 'default', id: 'OPENCLAW_GATEWAY_PASSWORD' } }
+      },
+      {
+        label: 'SecretRef token',
+        auth: { token: { source: 'env', provider: 'default', id: 'OPENCLAW_GATEWAY_TOKEN' } }
+      }
+    ])('preserves $label gateway auth without injecting a plaintext token', async ({ auth }) => {
+      const configPath = path.join(configDir, 'openclaw.json')
+      fs.writeFileSync(configPath, JSON.stringify({ gateway: { auth } }), 'utf-8')
+      ;(service as any).gatewayAuthToken = 'stale-cached-token'
+
+      const result = await service.syncProviderConfig(legacyProvider, legacyModel)
+      const written = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+
+      expect(result).toEqual({ success: true })
+      expect(written.gateway.auth).toEqual(auth)
+      expect((service as any).gatewayAuthToken).toBe('')
+      expect(service.getDashboardUrl()).toBe(`http://127.0.0.1:${(service as any).gatewayPort}`)
+    })
+
     it('redacts and limits external validation issues returned in the operation result', async () => {
       const firstSecret = 'sk-first-sensitive'
       const secondSecret = 'bearer-second-sensitive'
