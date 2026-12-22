@@ -3,11 +3,60 @@ import { VoiceRuntimeError } from '../../contracts/errors'
 import type { SttBatchAdapter, SttBatchInput, SttBatchResult, VoiceTransportDeps } from '../../contracts/sessions'
 import type { VoiceCredential, VoiceVendorId } from '../../contracts/vendors'
 import { buildHeaders, normalizeBaseUrl, requestStreamResponse } from '../../internal/http'
+import { createUuid } from '../../internal/uuid'
 
 interface OpenAiTranscriptionJson {
   readonly text?: string
   readonly language?: string
   readonly duration?: number
+}
+
+const textEncoder = new TextEncoder()
+
+function sanitizeFilename(value: string): string {
+  const cleaned = value.replace(/[\r\n"\\]/g, '_').trim()
+  return cleaned || 'speech.wav'
+}
+
+function sanitizeMediaType(value: string): string {
+  const cleaned = value.split(/[\r\n]/, 1)[0]?.trim()
+  return cleaned || 'application/octet-stream'
+}
+
+function buildMultipartBody(
+  fields: ReadonlyArray<readonly [string, string]>,
+  file: { name: string; filename: string; mimeType: string; data: Uint8Array }
+): { body: Uint8Array<ArrayBuffer>; contentType: string } {
+  const boundary = `----cherrystudio-voice-${createUuid().replace(/-/g, '')}`
+  const parts: Uint8Array[] = []
+
+  for (const [name, value] of fields) {
+    parts.push(
+      textEncoder.encode(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`)
+    )
+  }
+
+  parts.push(
+    textEncoder.encode(
+      `--${boundary}\r\nContent-Disposition: form-data; name="${file.name}"; filename="${sanitizeFilename(file.filename)}"\r\nContent-Type: ${sanitizeMediaType(file.mimeType)}\r\n\r\n`
+    )
+  )
+  parts.push(file.data)
+  parts.push(textEncoder.encode(`\r\n--${boundary}--\r\n`))
+
+  let totalLength = 0
+  for (const part of parts) {
+    totalLength += part.byteLength
+  }
+
+  const body = new Uint8Array(new ArrayBuffer(totalLength))
+  let offset = 0
+  for (const part of parts) {
+    body.set(part, offset)
+    offset += part.byteLength
+  }
+
+  return { body, contentType: `multipart/form-data; boundary=${boundary}` }
 }
 
 export function createOpenAiSttBatchAdapter(
@@ -28,22 +77,33 @@ export function createOpenAiSttBatchAdapter(
         throw new VoiceRuntimeError('invalid-config', 'Missing API key for openai.', { vendorId })
       }
 
-      const form = new FormData()
-      const copy = new Uint8Array(input.audio)
-      form.append('file', new Blob([copy], { type: input.mimeType }), input.filename ?? 'speech.wav')
-      form.append('model', input.model ?? 'gpt-4o-mini-transcribe')
-      form.append('response_format', 'json')
-      if (input.language) form.append('language', input.language)
-      if (input.model?.startsWith('gpt-4o-transcribe-diarize')) form.append('chunking_strategy', 'auto')
-      else if (input.prompt) form.append('prompt', input.prompt)
+      const fields: Array<readonly [string, string]> = [
+        ['model', input.model ?? 'gpt-4o-mini-transcribe'],
+        ['response_format', 'json']
+      ]
+      if (input.language) fields.push(['language', input.language])
+      if (input.model?.startsWith('gpt-4o-transcribe-diarize')) fields.push(['chunking_strategy', 'auto'])
+      else if (input.prompt) fields.push(['prompt', input.prompt])
+
+      const { body, contentType } = buildMultipartBody(fields, {
+        name: 'file',
+        filename: input.filename ?? 'speech.wav',
+        mimeType: input.mimeType,
+        data: input.audio
+      })
 
       const headers = buildHeaders(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, credential.headers)
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'content-type') delete headers[key]
+      }
+      headers['Content-Type'] = contentType
+
       const response = await requestStreamResponse(
         {
           url: `${baseUrl}/audio/transcriptions`,
           method: 'POST',
           headers,
-          body: form,
+          body,
           vendorId,
           signal: input.signal
         },
