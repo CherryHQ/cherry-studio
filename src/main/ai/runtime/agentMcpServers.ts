@@ -36,6 +36,7 @@ import {
   resolveLinkedNotifyChannel,
   type LinkedChannelSnapshot
 } from './linkedNotifyChannel'
+import { createMountedServerNameClaimer } from './mountedServerNames'
 
 const logger = loggerService.withContext('AgentMcpServers')
 
