@@ -30,7 +30,8 @@ vi.mock('@application', () => ({
         return {
           isInternalRequest: vi.fn(() => mockGetAgentSessionId() !== undefined),
           resolveAgentSessionUsage: vi.fn(() => undefined),
-          getAgentSessionId: mockGetAgentSessionId
+          getAgentSessionId: mockGetAgentSessionId,
+          getCredentialScope: () => undefined
         }
       return undefined
     })

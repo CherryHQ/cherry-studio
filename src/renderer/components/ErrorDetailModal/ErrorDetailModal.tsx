@@ -16,7 +16,7 @@ import i18n from '@renderer/i18n/resolver'
 import { operationIncident, operationSubject } from '@renderer/services/AppErrorContextService'
 import { appUpdateCheckService } from '@renderer/services/AppUpdateCheckService'
 import { captureDiagnosticAiDiagnosis } from '@renderer/services/diagnosticAiSnapshot'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { createPopup, POPUP_EXIT_MS, type PopupInjectedProps, popupService } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { SerializedAiSdkError, SerializedAiSdkErrorUnion, SerializedError } from '@renderer/types/error'
@@ -54,7 +54,7 @@ import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
 import { isSafeErrorCode } from '@shared/utils/appError'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { selectDiagnosticAiAttachment } from '@shared/utils/diagnosticAi'
-import { doctorScopeKey } from '@shared/utils/doctor'
+import { doctorScopeKey, isOperationIncident } from '@shared/utils/doctor'
 
 import {
   buildDiagnosticReportDescription,
@@ -203,6 +203,15 @@ const BuiltinError = memo(({ error }: { error: SerializedError }) => {
           <ErrorDetailValue className="selectable">{error.code}</ErrorDetailValue>
         </ErrorDetailItem>
       )}
+      {typeof error.statusCode === 'number' &&
+        Number.isInteger(error.statusCode) &&
+        error.statusCode >= 100 &&
+        error.statusCode <= 599 && (
+          <ErrorDetailItem>
+            <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
+            <ErrorDetailValue className="selectable">{error.statusCode}</ErrorDetailValue>
+          </ErrorDetailItem>
+        )}
       {hasDetail && (
         <ErrorDetailItem>
           <ErrorDetailLabel>{t('common.detail')}:</ErrorDetailLabel>
@@ -266,13 +275,6 @@ const AiSdkError = memo(({ error }: { error: SerializedAiSdkErrorUnion }) => {
 
       {isSerializedAiSdkApiCallError(error) && error.responseBody && (
         <TruncatedCodeViewer value={error.responseBody} label={t('error.responseBody')} />
-      )}
-
-      {(isSerializedAiSdkApiCallError(error) || isSerializedAiSdkDownloadError(error)) && error.statusCode && (
-        <ErrorDetailItem>
-          <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
-          <ErrorDetailValue className="selectable">{error.statusCode}</ErrorDetailValue>
-        </ErrorDetailItem>
       )}
 
       {isSerializedAiSdkApiCallError(error) && (
@@ -537,21 +539,10 @@ function technicalError(
 
 const DiagnosticScalars = memo(({ error }: { error: SerializedError }) => {
   const { t } = useTranslation()
-  const statusCode = typeof error.statusCode === 'number' ? error.statusCode : undefined
   const responseBody =
     typeof error.responseBody === 'string' && error.responseBody.length > 0 ? error.responseBody : undefined
-  if (statusCode === undefined && !responseBody) return null
-  return (
-    <>
-      {responseBody ? <TruncatedCodeViewer value={responseBody} label={t('error.responseBody')} /> : null}
-      {statusCode !== undefined ? (
-        <ErrorDetailItem>
-          <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
-          <ErrorDetailValue className="selectable">{statusCode}</ErrorDetailValue>
-        </ErrorDetailItem>
-      ) : null}
-    </>
-  )
+  if (!responseBody) return null
+  return <TruncatedCodeViewer value={responseBody} label={t('error.responseBody')} />
 })
 
 const ErrorDetailContent: React.FC<ErrorDetailContentInternalProps> = ({
@@ -872,7 +863,7 @@ export function showErrorDetailPopup(params: ErrorDetailPopupParams): Promise<vo
       ...params,
       incident,
       subject,
-      onDoctorNavigate: (target) => finishHandoff(() => openSettingsTab(target)),
+      onDoctorNavigate: (target) => finishHandoff(() => openRoute(target)),
       onOpenDiagnosticReport: (initialDescription, reportedContext, reportedDiagnosis) =>
         finishHandoff(() => {
           const reportContext = reportedContext ?? params.errorContext
@@ -880,7 +871,7 @@ export function showErrorDetailPopup(params: ErrorDetailPopupParams): Promise<vo
           void DoctorPopup.show({
             initialPanel: 'report',
             initialDescription,
-            ...(incident && 'topicId' in incident ? { chatTopicId: incident.topicId } : {}),
+            ...(incident && !isOperationIncident(incident) ? { incident } : {}),
             ...(reportContext ? { errorContext: reportContext } : {}),
             ...(snapshot ? { aiDiagnosis: snapshot } : {})
           })

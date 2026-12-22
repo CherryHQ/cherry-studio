@@ -431,7 +431,7 @@ export type DoctorNavigateTarget =
   | '/settings/data'
   | '/settings/dependencies'
   | '/settings/general'
-  | '/settings/mcp'
+  | '/app/marketplace/mcp'
   | '/settings/provider'
   | '/settings/provider?id=claude-code'
 

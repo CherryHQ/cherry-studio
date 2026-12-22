@@ -405,7 +405,8 @@ const AddKnowledgeItemDialog = ({ open, onOpenChange }: AddKnowledgeItemDialogPr
         <Dialog open={open} onOpenChange={handleOpenChange}>
           <DialogContent closeOnOverlayClick={false} size="lg" className="flex max-h-[70vh] flex-col overflow-hidden">
             <AddKnowledgeItemDialogHeader title={t('knowledge.data_source.add_dialog.title')} />
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pr-1">
+            {/* The cancelled 3px top and left padding keeps control halos inside the body's overflow clip. */}
+            <div className="-mt-[3px] -ml-[3px] flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pt-[3px] pr-1 pl-[3px]">
               {activeSource === 'url' && urlAcceptedCount !== null ? (
                 <p role="status" className="mb-2 shrink-0 text-xs text-muted-foreground">
                   {t('knowledge.data_source.add_dialog.url.partial_success', {

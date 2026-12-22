@@ -20,7 +20,8 @@ const messageIncidentSchema = z
   .object({
     topicId: z.string().min(1),
     messageId: z.string().min(1),
-    errorId: z.string().min(1).optional()
+    errorId: z.string().min(1).optional(),
+    traceAttemptId: z.uuid().optional()
   })
   .strict()
 const operationIncidentSchema = z

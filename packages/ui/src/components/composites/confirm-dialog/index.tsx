@@ -82,6 +82,7 @@ function ConfirmDialog({
         guardDismiss={busy}
         motion="fade-scale"
         showCloseButton={false}
+        size="compact"
         className={contentClassName}
         overlayClassName={overlayClassName}>
         <DialogHeader>
@@ -96,7 +97,7 @@ function ConfirmDialog({
             </Button>
           </DialogClose>
           <Button
-            variant={destructive ? 'destructive' : 'default'}
+            variant={destructive ? 'destructive' : 'emphasis'}
             onClick={handleConfirm}
             loading={busy}
             disabled={confirmDisabled || busy}>

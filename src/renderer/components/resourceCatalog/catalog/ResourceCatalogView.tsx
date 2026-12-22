@@ -31,8 +31,14 @@ export type ResourceCatalogViewProps = {
   title?: ReactNode
   description?: ReactNode
   headerActions?: ReactNode
+  addActions?: ReactNode
   toolbarFooter?: ReactNode
   filterResource?: (resource: ResourceItem) => boolean
+  splitSecondarySection?: {
+    title: string
+    predicate: (resource: ResourceItem) => boolean
+  }
+  onManagePlugin?: (pluginId?: string) => void
 }
 
 export function ResourceCatalogView({
@@ -47,8 +53,11 @@ export function ResourceCatalogView({
   title,
   description,
   headerActions,
+  addActions,
   toolbarFooter,
-  filterResource
+  filterResource,
+  splitSecondarySection,
+  onManagePlugin
 }: ResourceCatalogViewProps) {
   const { t } = useTranslation()
   const { resourceError, refetch, gridProps, dialogs } = useResourceCatalogController(resourceType, {
@@ -115,8 +124,11 @@ export function ResourceCatalogView({
             resources={visibleResources}
             hasHiddenResources={hasHiddenResources}
             headerActions={headerActions}
+            addActions={addActions}
             toolbarFooter={toolbarFooter}
+            splitSecondarySection={splitSecondarySection}
             onOpenSystemSkills={resourceType === 'skill' ? gridProps.onOpenSystemSkills : undefined}
+            onManagePlugin={onManagePlugin}
             toolbarLeading={toolbarLeading}
             variant={variant}
             title={title}

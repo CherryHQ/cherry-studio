@@ -2,7 +2,7 @@ import { AlertCircle, ChevronRight, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 
 import type { FallbackProps } from '@cherrystudio/ui'
-import { Button, formatErrorDetails } from '@cherrystudio/ui'
+import { Button, formatErrorDetails, ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
@@ -94,7 +94,9 @@ export const WindowFatalFallback = ({ error }: FallbackProps) => {
   ]
 
   return (
-    <div className="flex h-screen w-screen items-center justify-center overflow-auto bg-card p-3">
+    <ScrollArea
+      className="h-screen w-screen bg-card"
+      contentProps={{ className: 'flex min-h-full items-center justify-center p-3' }}>
       <div
         role="alert"
         className="group grid w-full max-w-xl grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-lg border border-border-subtle bg-background-subtle px-3 py-2.5 text-foreground">
@@ -152,6 +154,6 @@ export const WindowFatalFallback = ({ error }: FallbackProps) => {
           </p>
         ) : null}
       </div>
-    </div>
+    </ScrollArea>
   )
 }
