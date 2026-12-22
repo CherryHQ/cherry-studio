@@ -10,7 +10,7 @@ Usage statistics live only under Settings › Usage, which is deep and cannot be
 
 ## Decision
 
-The launchpad includes a `usage` tile that opens `/app/usage` and can be pinned through the existing sidebar shortcut mechanism. `/app/usage` renders the same `UsageSettings` component as Settings › Usage; the Settings route stays in place. The tile and title reuse the existing `settings.usage.title` translation, so no new keys are added and usage records, aggregation, IPC and tables are unchanged.
+The launchpad includes a `usage` tile that opens `/app/usage` and can be pinned through the existing sidebar shortcut mechanism. `/app/usage` renders the same `UsageSettings` component as Settings › Usage; the Settings route stays in place. The tile and title reuse the existing `settings.usage.title` translation, so no new keys are added and usage records, aggregation, IPC and tables are unchanged. Partially superseded: the Launchpad no longer shows the usage tile, Settings › Usage is back in the Settings menu, and `/app/usage` stays only for existing sidebar pins — see [Usage: Settings entry instead of a Launchpad tile](2026-12-21-usage-settings-entry.md).
 
 ## Alternatives considered
 
@@ -22,8 +22,8 @@ The usage overview, charts and entries render identically from both entry points
 
 ## Verification
 
-- AC1 — src/renderer/pages/launchpad/__tests__/LaunchpadPage.test.tsx: catches a missing usage tile or an incorrect `/app/usage` destination.
+- AC1 — superseded: src/renderer/pages/launchpad/__tests__/LaunchpadPage.test.tsx now catches a usage tile that reappears.
 - AC2 — src/renderer/components/app/sidebarShortcuts/__tests__/providers.test.tsx: catches a wrong `settings.usage.title` label or a missing active state on `/app/usage`.
 - AC3 — src/renderer/utils/__tests__/routeTitle.test.ts: catches a missing route title or top-level recognition for `/app/usage`.
-- AC4 — tests/e2e/smoke/launchpadUsage.test.ts: exercises the tile, pin/unpin and sidebar navigation to the usage page.
-- AC5 — tests/e2e/smoke/launchpadUsage.test.ts: records light and dark screenshots of the usage page.
+- AC4 — tests/e2e/smoke/settingsUsage.test.ts: exercises an existing sidebar pin that opens the usage page.
+- AC5 — tests/e2e/smoke/settingsUsage.test.ts: records light and dark screenshots of the usage page.

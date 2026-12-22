@@ -413,24 +413,31 @@ export function isSidebarShortcutPinned(
 // order. Mini app tiles are ordered by their global `orderKey` instead, so the
 // launchpad never reads or writes `ui.sidebar_shortcut`.
 
+/** Usage opens from Settings; `/app/usage` stays registered so existing sidebar pins still resolve. */
+export type LaunchpadAppId = Exclude<SidebarAppId, 'usage'>
+
+function isLaunchpadAppId(id: SidebarAppId): id is LaunchpadAppId {
+  return id !== 'usage'
+}
+
 /**
  * The ordered launchpad app ids. Stored order is filtered to valid app ids and
  * deduped; any app missing from storage (e.g. an empty default or a newly added
  * app) is appended in canonical order, so a partial or empty store still yields
  * every app exactly once.
  */
-export function getOrderedLaunchpadApps(stored: readonly string[] | undefined): SidebarAppId[] {
-  const seen = new Set<SidebarAppId>()
-  const ordered: SidebarAppId[] = []
+export function getOrderedLaunchpadApps(stored: readonly string[] | undefined): LaunchpadAppId[] {
+  const seen = new Set<LaunchpadAppId>()
+  const ordered: LaunchpadAppId[] = []
 
   for (const id of stored ?? []) {
-    if (isSidebarAppId(id) && !seen.has(id)) {
+    if (isSidebarAppId(id) && isLaunchpadAppId(id) && !seen.has(id)) {
       seen.add(id)
       ordered.push(id)
     }
   }
   for (const id of SIDEBAR_FAVORITE_ORDER) {
-    if (!seen.has(id)) {
+    if (isLaunchpadAppId(id) && !seen.has(id)) {
       seen.add(id)
       if (id === 'marketplace' && ordered.includes('paintings')) {
         ordered.splice(ordered.indexOf('paintings') + 1, 0, id)
@@ -451,14 +458,14 @@ export function getOrderedLaunchpadApps(stored: readonly string[] | undefined): 
 export function reorderLaunchpadApps(
   stored: readonly string[] | undefined,
   orderedIds: readonly string[]
-): SidebarAppId[] {
+): LaunchpadAppId[] {
   const current = getOrderedLaunchpadApps(stored)
-  const currentSet = new Set(current)
-  const seen = new Set<SidebarAppId>()
-  const next: SidebarAppId[] = []
+  const currentSet = new Set<string>(current)
+  const seen = new Set<LaunchpadAppId>()
+  const next: LaunchpadAppId[] = []
 
   for (const id of orderedIds) {
-    if (isSidebarAppId(id) && currentSet.has(id) && !seen.has(id)) {
+    if (isSidebarAppId(id) && isLaunchpadAppId(id) && currentSet.has(id) && !seen.has(id)) {
       seen.add(id)
       next.push(id)
     }

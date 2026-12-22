@@ -43,6 +43,7 @@ Cherry Studio 的设置面板覆盖 **模型配置、工具能力、界面偏好
 | 通知 | [通知](notification.md) | 助手消息、备份、知识库完成提醒 |
 | 数据 | [数据设置](../data-settings/) | WebDAV / S3 备份与第三方集成 |
 | 归档 | [文件 → 归档](../../cherrystudio/preview/files.md) | 已删除文件、助手、话题等的恢复与自动清理 |
+| 用量 | [用量统计](usage.md) | 模型请求、Token 用量和预估费用 |
 
 ### 效率
 
