@@ -141,6 +141,7 @@ import type { PiConnectionSnapshot } from './piConnectionSignature'
 import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 import { buildPiMcpToolName } from './piMcpExtension'
+import { isPiObservationError } from './piObservationError'
 
 const modelId = 'test::test-model'
 const RESULT = '{"summary":"Checked 3 PRs.","report":"PR #12 needs review."}'
@@ -6172,6 +6173,63 @@ Instructions.
       expect(script.calls).toHaveLength(0)
     }
   )
+
+  // #21901 (DSH bridge successor): a mid-turn durable observation loss must name
+  // the durable runtime, stay retryable, and force a rebuild on reconcile.
+  it.each([
+    ['gap', { events: [{ type: 'gap', reason: 'disconnected' }] }],
+    ['closed', { events: [{ type: 'closed', reason: 'source-lost' }] }]
+  ] as const)('reports a durable %s observation loss as a retryable error that rebuilds', async (_kind, partial) => {
+    const { connection, events } = await connect()
+    await (connection as unknown as { onObservation: (batch: unknown) => Promise<void> }).onObservation({
+      aliases: {},
+      live: [],
+      backgroundResults: { status: 'confirmed', value: { active: false, pending: [], notification: [] } },
+      ...partial
+    })
+    await expect.poll(() => events.some((event) => event.type === 'error')).toBe(true)
+    const failure = events.find((event) => event.type === 'error')
+    expect(failure?.type).toBe('error')
+    if (failure?.type !== 'error') throw new Error('Missing error event')
+    expect(isPiObservationError(failure.error)).toBe(true)
+    expect(String((failure.error as Error).message)).toContain('Pi durable runtime')
+    expect((failure.error as { isRetryable?: unknown }).isRetryable).toBe(true)
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('rebuild')
+  })
+
+  // A policy edit that arrives while observation-loss teardown is still
+  // closing this connection must reach the live desktop approval closure
+  // before the rebuild: in a shared store another connection can keep the
+  // backend (and background children) alive under this root's policy.
+  it('applies a live policy edit during observation-loss teardown before rebuilding', async () => {
+    snapshot.agent.disabledTools = []
+    const { connection } = await connect()
+    const desktop = (
+      connection as unknown as {
+        desktop?: { approval: { isDisabled(name: string): boolean; getPermissionMode(): string } }
+      }
+    ).desktop
+    if (!desktop) throw new Error('Missing desktop')
+    expect(desktop.approval.isDisabled('write')).toBe(false)
+    expect(desktop.approval.getPermissionMode()).toBe('bypassPermissions')
+
+    // `fail()` runs synchronously inside onObservation and starts close();
+    // editing policy and reconciling in the same tick lands the reconcile
+    // while teardown is still draining.
+    const observing = (connection as unknown as { onObservation: (batch: unknown) => Promise<void> }).onObservation({
+      aliases: {},
+      live: [],
+      backgroundResults: { status: 'confirmed', value: { active: false, pending: [], notification: [] } },
+      events: [{ type: 'gap', reason: 'disconnected' }]
+    })
+    snapshot.agent.disabledTools = ['write']
+    snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'default' }
+    expect(await connection.reconcile({ modelId: input.modelId })).toBe('rebuild')
+    await observing
+
+    expect(desktop.approval.isDisabled('write')).toBe(true)
+    expect(desktop.approval.getPermissionMode()).toBe('default')
+  })
 
   // Catches a finished child kept loaded because its run end arrives as an activity change, not a snapshot.
   it('releases a background child after its run ends and keeps its final answer', async () => {

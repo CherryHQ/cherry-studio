@@ -96,6 +96,51 @@ it('keeps Cloud rate limits retryable even when their text mentions quota', asyn
   expect(retry).toHaveBeenCalledOnce()
 })
 
+describe('app-owned localized toasts', () => {
+  it('renders retired-history validation with translated headline and session detail', () => {
+    const key = toast.errorFromException({
+      name: 'PiRetiredHistoryValidationError',
+      message:
+        'Pi runtime retired-session migration failed validation for session session-abc; the migrated history was not saved. Retry opening the session — migration will be attempted again automatically.',
+      i18nKey: 'pi_retired_history_validation_failed',
+      detailI18nKey: 'pi_retired_history_validation_failed_detail',
+      detailI18nValues: { sessionId: 'session-abc' },
+      sessionId: 'session-abc'
+    })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.title).toBe(enUS['error.pi_retired_history_validation_failed'])
+    // The localized detail wins over the English fallback, with the session id interpolated.
+    expect(shown.details).toBe(
+      enUS['error.pi_retired_history_validation_failed_detail'].replace('{{sessionId}}', 'session-abc')
+    )
+  })
+
+  it('renders a stream-categorized Pi Durable interruption with its localized copy, not the generic stream diagnosis', async () => {
+    await i18n.changeLanguage('es')
+    const key = toast.errorFromException({
+      name: 'PiObservationError',
+      message:
+        'Pi durable runtime observation ended (source-lost). The turn stopped with an unknown outcome; if the original message does not resume automatically, send it again — the session reconnects automatically.',
+      providerErrorCategory: 'stream',
+      isRetryable: true,
+      runtime: 'pi-durable',
+      kind: 'closed',
+      sessionId: 'session-abc',
+      i18nKey: 'pi_durable_observation_interrupted',
+      detailI18nKey: 'pi_observation_interrupted_detail',
+      detailI18nValues: { reason: 'source-lost' }
+    })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    // The classifier buckets this app-owned loss as `stream`; the throwing
+    // code's localized headline/detail must still win over the generic
+    // stream diagnosis and the English fallback message.
+    expect(shown.title).toBe(esES['error.pi_durable_observation_interrupted'])
+    expect(shown.details).toBe(esES['error.pi_observation_interrupted_detail'].replace('{{reason}}', 'source-lost'))
+  })
+})
+
 describe('DSH runtime startup toasts', () => {
   it('renders the runtime-startup guidance and a retry action when the caller supplies one', () => {
     const bareKey = toast.errorFromException({

@@ -56,7 +56,35 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const outputLimit = serialized.i18nKey === 'output_token_limit_reached'
   const presentation: ErrorToastPresentation =
     planQuota || outputLimit ? { type: 'warning' } : errorToastPresentations[category]
-  const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
+  // App-owned errors carry localized headline/detail via i18nKey/detailI18nKey.
+  // Prefer them over the diagnosis heading for unclassified errors. Also
+  // prefer them when the throwing code did not attribute the error to a
+  // provider (no `error.providerId`) and the key carries no `<provider>`
+  // placeholder, mirroring ErrorBlock: an app-owned interruption that the
+  // classifier buckets into a concrete category (e.g. Pi observation loss →
+  // stream) would otherwise lose its localized recovery copy to the generic
+  // diagnosis and the English fallback message. Provider-attributed errors
+  // keep classifier copy (the managed-provider sign-in picks its own key
+  // there), and `<provider>` keys stay on the classification path so raw
+  // tags never render.
+  const record = serialized as Record<string, unknown>
+  const appOwnedKey = typeof record.i18nKey === 'string' ? `error.${record.i18nKey}` : ''
+  const keyExists = (key: string): boolean =>
+    key !== '' &&
+    (typeof (i18n as unknown as { exists?: (key: string) => boolean }).exists === 'function'
+      ? (i18n as unknown as { exists: (key: string) => boolean }).exists(key)
+      : i18n.t(key) !== key)
+  const hasAppOwnedKey = keyExists(appOwnedKey)
+  const attributedToProvider = typeof record.providerId === 'string' && record.providerId !== ''
+  const useAppOwnedCopy =
+    category === 'unknown' || (hasAppOwnedKey && !attributedToProvider && !i18n.t(appOwnedKey).includes('<provider>'))
+  const detailKey = typeof record.detailI18nKey === 'string' ? `error.${record.detailI18nKey}` : ''
+  const hasAppOwnedDetail = useAppOwnedCopy && keyExists(detailKey)
+  const appOwnedTitle = useAppOwnedCopy && hasAppOwnedKey ? i18n.t(appOwnedKey) : undefined
+  const appOwnedDetails = hasAppOwnedDetail
+    ? i18n.t(detailKey, (record.detailI18nValues as Record<string, string> | undefined) ?? undefined)
+    : undefined
+  const details = planQuota ? cloudPresentation.text : (appOwnedDetails ?? providerErrorText(serialized))
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
   const configure = provider
@@ -85,11 +113,12 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     key: context.key,
     title: outputLimit
       ? i18n.t('error.output_token_limit_reached')
-      : planQuota
-        ? i18n.t('models.detail.quota_insufficient_for_request')
-        : category === 'unknown'
-          ? details || i18n.t('error.unknown')
-          : i18n.t(diagnosisKey),
+      : (appOwnedTitle ??
+        (planQuota
+          ? i18n.t('models.detail.quota_insufficient_for_request')
+          : category === 'unknown'
+            ? details || i18n.t('error.unknown')
+            : i18n.t(diagnosisKey))),
     description:
       [
         context.mcpServer?.name ?? provider?.name,
@@ -100,7 +129,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       ]
         .filter(Boolean)
         .join(' · ') || undefined,
-    details: category === 'unknown' && !outputLimit ? undefined : details,
+    details: appOwnedDetails ?? (category === 'unknown' && !outputLimit ? undefined : details),
     action:
       run && actionKind
         ? {

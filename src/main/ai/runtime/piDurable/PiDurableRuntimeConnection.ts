@@ -67,6 +67,7 @@ import { PiChildTasks } from './PiChildTasks'
 import { expandPiSkillPrompt } from './piCommandCatalog'
 import { PiInvalidConnectionSnapshotError } from './piConnectionSignature'
 import { PiMessageMetadata } from './PiMessageMetadata'
+import { isPiObservationError, PiObservationError, type PiObservationFailureKind } from './piObservationError'
 import { PiTurnUsage } from './PiTurnUsage'
 
 const logger = loggerService.withContext('PiDurableRuntimeConnection')
@@ -784,6 +785,30 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         }
   }
 
+  private observationIdentity(): { backendId?: string; nativeThreadId?: string } {
+    return {
+      backendId: this.context?.durableStoreId ?? undefined,
+      nativeThreadId: this.context?.nativeThreadId ?? this.handle?.thread.id ?? undefined
+    }
+  }
+
+  private observationFailure(
+    kind: PiObservationFailureKind,
+    reason: string,
+    causeMessage?: string
+  ): PiObservationError {
+    const failure = new PiObservationError({
+      runtime: 'pi-durable',
+      kind,
+      reason,
+      sessionId: this.input.sessionId,
+      ...this.observationIdentity(),
+      ...(causeMessage ? { causeMessage } : {})
+    })
+    logger.error('Pi durable observation interrupted', failure.toLogContext())
+    return failure
+  }
+
   private onObservation(batch: DurableObservation): void {
     const placements: string[] = []
     try {
@@ -834,11 +859,17 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           } else if (event.type === 'activity.changed') this.active = event.activity.state === 'active'
           else if (event.type === 'input.changed') this.captureInput(event.input, placements)
           else if (event.type === 'subagent.upsert' && event.subagent.child) this.attachChild(event.subagent.child.id)
-          // Durable follows each gap with a recovery snapshot; neither a gap nor a diagnostic ends native work.
-          else if (event.type === 'diagnostic' || (event.type === 'gap' && event.reason === 'disconnected'))
-            logger.warn('Durable observation fault', { sessionId: this.input.sessionId, event })
+          else if (
+            event.type === 'diagnostic' ||
+            (event.type === 'gap' && !['overflow', 'mapping-reset'].includes(event.reason))
+          )
+            throw this.observationFailure(
+              event.type === 'gap' ? 'gap' : 'diagnostic',
+              event.type === 'gap' ? event.reason : event.error.message,
+              event.type === 'gap' ? undefined : event.error.message
+            )
           else if (event.type === 'closed' && event.reason !== 'shutdown' && !this.closing)
-            throw new Error(`Durable observation ended: ${event.reason}`)
+            throw this.observationFailure('closed', event.reason)
           if (event.type === 'snapshot' || event.type === 'activity.changed') {
             const retry = projectRetryChange(this.modelRetry, event.activity.modelRetry)
             this.modelRetry = event.activity.modelRetry
@@ -891,7 +922,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         this.finishTurn(aborted ? undefined : completion.entryId, aborted, nativeRun)
       }
     } catch (error) {
-      this.fail(error)
+      this.fail(
+        isPiObservationError(error) || error instanceof Error
+          ? error
+          : this.observationFailure('diagnostic', 'unknown', String(error))
+      )
     }
   }
 
@@ -1288,17 +1323,34 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   reconcile(input: Parameters<AgentRuntimeConnection['reconcile']>[0]): Promise<AgentRuntimeReconcileResult> {
+    // Capture the live desktop/handle at call time: teardown may clear the
+    // fields while this work is queued, and `finishClose` drains this chain
+    // before releasing them, so captured references stay valid for the policy
+    // update below (a released handle reports `permissionModeChanged` as a
+    // rejected result rather than throwing).
+    const desktop = this.desktop
+    const handle = this.handle
+    const runtime = this.runtime
     const work = this.reconcileChain.then(async (): Promise<AgentRuntimeReconcileResult> => {
+      // Only a connection whose resources are already gone has nothing left
+      // to reconcile. A retained failure — and a connection already tearing
+      // down after an observation loss — must still reconcile live policy
+      // first so disabled-tool/permission changes reach the backend before
+      // the rebuild: when another connection keeps the same Durable store
+      // open, background children can otherwise keep running with stale
+      // policy. The failure/closing checks below still force the rebuild.
+      if (!desktop || !handle) return 'rebuild'
       try {
         const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
-        const next = await this.desktop!.reconcile(nextInput, this.active)
+        const next = await desktop.reconcile(nextInput, this.active)
         if (next.permissionChanged) {
-          await this.handle!.durable.permissionModeChanged()
+          await handle.durable.permissionModeChanged()
           await toolApprovalRegistry.reevaluate(this.input.sessionId, this.context?.id)
         }
         if (
           this.failure ||
-          next.signature !== this.desktop!.snapshot.signature ||
+          this.closing ||
+          next.signature !== desktop.snapshot.signature ||
           (input.reasoningEffort ?? 'default') !== (this.input.reasoningEffort ?? 'default') ||
           (input.serviceTier ?? 'standard') !== (this.input.serviceTier ?? 'standard') ||
           Boolean(input.fastMode) !== Boolean(this.input.fastMode)
@@ -1308,7 +1360,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           nextInput.permissionModeOverride !== this.input.permissionModeOverride ||
           nextInput.headless !== this.input.headless
         ) {
-          await saveDurableRequest(this.runtime!, this.handle!.thread.id, nextInput)
+          await saveDurableRequest(runtime!, handle.thread.id, nextInput)
           this.input.permissionModeOverride = nextInput.permissionModeOverride
           this.input.headless = nextInput.headless
         }
@@ -1327,8 +1379,21 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   private fail(error: unknown) {
-    this.failure = error
-    this.events.push({ type: 'error', error })
+    const failure =
+      isPiObservationError(error) || error instanceof Error
+        ? error
+        : this.observationFailure('diagnostic', 'unknown', String(error))
+    if (!isPiObservationError(failure)) {
+      logger.error('Pi durable observation interrupted', {
+        sessionId: this.input.sessionId,
+        ...this.observationIdentity(),
+        error: failure
+      })
+    }
+    // Retain the failure so `reconcile()` reports `rebuild`: the next turn
+    // reconnects fresh instead of reusing this retired observation.
+    this.failure = failure
+    this.events.push({ type: 'error', error: failure })
     void this.close().catch((cause) => logger.error('Durable shutdown failed', { error: cause }))
   }
 
@@ -1352,12 +1417,34 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }))
   }
 
+  private async drainReconciles(): Promise<void> {
+    let chain = this.reconcileChain
+    await chain
+    while (chain !== this.reconcileChain) {
+      chain = this.reconcileChain
+      await chain
+    }
+  }
+
   private async finishClose() {
     if (!this.access) {
       this.events.close()
       return
     }
+    // No await before `access.release`: `close()` must enqueue the release
+    // on the store queue synchronously, ahead of any sibling `connect()`
+    // queued after it, so the sibling observes this closing connection (and
+    // a stopping owner) and retry-closes it instead of opening beside a
+    // half-released connection. Policy reconciles already queued (or queued
+    // while teardown drains) are drained at the start of the flush below,
+    // before approvals are aborted and the handle/desktop are released: in
+    // a shared Durable store, surviving background work reads that approval
+    // closure, so a disabled-tool/permission edit arriving during teardown
+    // must reach it instead of being dropped by the rebuild that follows.
     await this.access.release(async () => {
+      // A reconcile queued while the release waited on the store queue must
+      // also land before approvals are aborted and the handle is released.
+      await this.drainReconciles()
       toolApprovalRegistry.abort(this.input.sessionId, 'durable-access-closed', this.access!.root.context.id)
       await this.observation?.drain()
       for (const [key, entry] of this.children) {
