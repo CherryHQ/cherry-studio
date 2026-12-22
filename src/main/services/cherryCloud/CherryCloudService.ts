@@ -79,8 +79,8 @@ const PORTAL_SIGN_IN_TTL_MS = 10 * 60_000
 // `catalog=full` asks for every published model; servers keep the legacy entitled-only list for older clients.
 const CLOUD_MODEL_CATALOG_PATH = '/v1/models?limit=1000&catalog=full'
 const CLOUD_GATEWAY_CATALOG_PATH = '/v1/gateway/models'
-// The gateway catalog is optional: it waits at most 5 s and settles as null 1 s before the sync deadline, even after
-// queueing, so a stalled read never fails the entitlement sync in-app use needs.
+// The gateway catalog is optional: it waits at most 5 s and settles as null 1 s before the sync deadline,
+// so a stalled read never fails the entitlement sync in-app use needs.
 const CLOUD_GATEWAY_CATALOG_TIMEOUT_MS = 5_000
 const CLOUD_GATEWAY_CATALOG_DEADLINE_MARGIN_MS = 1_000
 const AMD_MODEL_PROVIDER = 'amd'
@@ -307,6 +307,7 @@ export class CherryCloudService extends BaseService {
   private revision = 0
   private readonly accountRefreshQueue = new Sequencer()
   private readonly accountRefreshes = new Set<AbortController>()
+  private queuedAccountRefresh: { scopeId: string; promise: Promise<CherryCloudAccountRefreshResult> } | null = null
   private receiptReason: CherryCloudRefreshReason = 'initial'
   private accountFact: CherryCloudAccountReceipt['account'] = { freshness: 'unknown', error: null }
   private modelFact: CherryCloudAccountReceipt['models'] = { freshness: 'unknown', error: null }
@@ -866,21 +867,41 @@ export class CherryCloudService extends BaseService {
     reason: Exclude<CherryCloudRefreshReason, 'models'>
     signal?: AbortSignal
   }): Promise<CherryCloudAccountRefreshResult> {
+    const interrupted = (): CherryCloudAccountRefreshResult => ({
+      outcome: !this.isCurrentScope(scopeId) ? 'superseded' : 'aborted',
+      status: this.currentStatus()
+    })
+    if (signal?.aborted) return interrupted()
+    // A refresh that has not started yet reads after every caller asked, so later callers share it.
+    const queued = this.queuedAccountRefresh
+    const run = queued?.scopeId === scopeId ? queued.promise : this.queueAccountRefresh(scopeId, reason)
+    if (!signal) return run
+    try {
+      return await abortable(run, signal)
+    } catch (error) {
+      if (signal.aborted) return interrupted()
+      throw error
+    }
+  }
+
+  private queueAccountRefresh(
+    scopeId: string,
+    reason: Exclude<CherryCloudRefreshReason, 'models'>
+  ): Promise<CherryCloudAccountRefreshResult> {
     const controller = new AbortController()
     this.accountRefreshes.add(controller)
-    const deadlineAt = performance.now() + CLOUD_CONTROL_REQUEST_TIMEOUT_MS
-    const deadline = AbortSignal.any([
-      controller.signal,
-      AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS),
-      ...(signal ? [signal] : [])
-    ])
+    let deadline = controller.signal
     const interrupted = (): CherryCloudAccountRefreshResult => ({
       outcome: !this.isCurrentScope(scopeId) ? 'superseded' : 'aborted',
       status: this.currentStatus()
     })
     const task = this.accountRefreshQueue.queue(async (): Promise<CherryCloudAccountRefreshResult> => {
+      if (this.queuedAccountRefresh?.promise === run) this.queuedAccountRefresh = null
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
-      if (deadline.aborted) return interrupted()
+      if (controller.signal.aborted) return interrupted()
+      // The budget starts at the head of the queue, so waiting behind a slow Cloud read cannot spend it.
+      const deadlineAt = performance.now() + CLOUD_CONTROL_REQUEST_TIMEOUT_MS
+      deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)])
       await this.pruneExpiredState()
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
       if (!this.cloudState.session) return { outcome: 'signed-out', status: this.currentStatus() }
@@ -945,14 +966,18 @@ export class CherryCloudService extends BaseService {
       const receipt = this.publishAccountReceipt(reason)
       return { outcome: succeeded ? 'refreshed' : 'failed', receipt }
     })
-    try {
-      return await abortable(task, deadline)
-    } catch (error) {
-      if (deadline.aborted || !this.isCurrentScope(scopeId)) return interrupted()
-      throw error
-    } finally {
-      this.accountRefreshes.delete(controller)
-    }
+    const run = (async (): Promise<CherryCloudAccountRefreshResult> => {
+      try {
+        return await abortable(task, controller.signal)
+      } catch (error) {
+        if (deadline.aborted || !this.isCurrentScope(scopeId)) return interrupted()
+        throw error
+      } finally {
+        this.accountRefreshes.delete(controller)
+      }
+    })()
+    this.queuedAccountRefresh = { scopeId, promise: run }
+    return run
   }
 
   public async startSubscription(senderId: WindowId | null): Promise<void> {
@@ -1063,6 +1088,7 @@ export class CherryCloudService extends BaseService {
   private invalidateAccountRefreshes(): void {
     for (const controller of this.accountRefreshes) controller.abort()
     this.accountRefreshes.clear()
+    this.queuedAccountRefresh = null
   }
 
   private invalidateModelSync(): void {
@@ -1078,11 +1104,16 @@ export class CherryCloudService extends BaseService {
     if (!this.isCurrentScope(scopeId)) throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
     if (this.modelSyncPromise?.generation === generation) return this.modelSyncPromise.promise
     const controller = new AbortController()
-    const deadlineAt = performance.now() + CLOUD_CONTROL_REQUEST_TIMEOUT_MS
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)])
+    const requestedAt = performance.now()
     const task = this.accountRefreshQueue.queue(async () => {
-      signal.throwIfAborted()
+      controller.signal.throwIfAborted()
       if (!this.isCurrentScope(scopeId)) throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
+      // A full refresh that ran ahead in the queue has just read the same account and catalog.
+      const cached = this.modelSyncCache
+      if (cached?.generation === generation && cached.syncedAt > requestedAt) return cached.result
+      // The budget starts at the head of the queue, so waiting behind a slow Cloud read cannot spend it.
+      const deadlineAt = performance.now() + CLOUD_CONTROL_REQUEST_TIMEOUT_MS
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)])
       try {
         const result = await abortable(this.syncEntitledModelsOnce(generation, signal, deadlineAt), signal)
         signal.throwIfAborted()
@@ -1104,7 +1135,7 @@ export class CherryCloudService extends BaseService {
         throw error
       }
     })
-    const sync = abortable(task, signal).finally(() => {
+    const sync = abortable(task, controller.signal).finally(() => {
       if (this.modelSyncPromise?.promise === sync) this.modelSyncPromise = null
     })
     this.modelSyncPromise = { controller, generation, promise: sync }

@@ -1701,9 +1701,11 @@ describe('CherryCloudService', () => {
   })
 
   describe('after waiting behind a slow refresh', () => {
-    // The 30 s deadline starts when a sync is queued; a slow refresh ahead leaves it two seconds once it runs.
+    // The 30 s deadline starts when a read reaches the head of the queue, so 28 s spent behind a slow refresh
+    // costs it nothing; performance.now() stays fractional, as in production.
     async function queueBehindSlowRefresh(service: CherryCloudService, start: () => Promise<unknown>) {
-      let now = 0
+      // The clock is monotonic, so it continues from the snapshot sign-in already took.
+      let now = Math.ceil(performance.now())
       const timers: { dueAt: number; controller: AbortController }[] = []
       const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
       const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
@@ -1721,9 +1723,10 @@ describe('CherryCloudService', () => {
       mockCloudRoute('/v1/gateway/models', () => new Promise<Response>(() => undefined))
 
       const pending = start()
-      await vi.waitFor(() => expect(timers).toHaveLength(1))
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(timers).toHaveLength(0)
       // performance.now() is fractional, so the time left is too.
-      now = 28_000.25
+      now += 28_000.25
       releaseSlowRefresh()
       await vi.waitFor(() => expect(requestCalls('/v1/gateway/models')).toHaveLength(1))
       // The first timer due fires; the account, model and plan reads have already answered.
@@ -2513,6 +2516,139 @@ describe('CherryCloudService', () => {
     } finally {
       timeout.mockRestore()
     }
+  })
+
+  describe('behind a slow Cloud', () => {
+    const entitledModelIds = ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go']
+    const plansPath = '/api/v1/account/plans'
+    const catalogPath = '/v1/models?limit=1000&catalog=full'
+    /** A reply the server sends only after `ms`, the way a loaded Cloud answers. */
+    const after =
+      (ms: number, response: () => Response): RouteReply =>
+      () =>
+        new Promise<Response>((resolve) => setTimeout(() => resolve(response()), ms))
+    let timeout: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      // Node's own timeout timer ignores fake time; this one runs on it with the same 30-second budget.
+      timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+        const controller = new AbortController()
+        setTimeout(
+          () => controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')),
+          ms
+        )
+        return controller.signal
+      })
+    })
+
+    afterEach(() => {
+      timeout.mockRestore()
+      vi.useRealTimers()
+    })
+
+    it('gives a model sync queued behind a failing refresh its own 30 seconds', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => cloudErrorResponse(503, 'SERVICE_UNAVAILABLE')),
+        after(20_000, () => jsonResponse(accountSnapshot))
+      )
+      mockCloudRoute(
+        catalogPath,
+        jsonResponse(cloudModelCatalog),
+        after(20_000, () => jsonResponse(cloudModelCatalog))
+      )
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const settled = Promise.allSettled([
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' }),
+        service['syncEntitledModels']()
+      ])
+      await vi.advanceTimersByTimeAsync(40_000)
+      const [refresh, sync] = await settled
+
+      expect(refresh).toMatchObject({ status: 'fulfilled', value: { outcome: 'failed' } })
+      expect(sync).toMatchObject({ status: 'fulfilled', value: { entitledModelIds } })
+    })
+
+    it('gives a full refresh queued behind a failing model sync its own 30 seconds', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => cloudErrorResponse(503, 'SERVICE_UNAVAILABLE')),
+        after(20_000, () => jsonResponse(accountSnapshot))
+      )
+      mockCloudRoute(catalogPath, jsonResponse(cloudModelCatalog), jsonResponse(cloudModelCatalog))
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const pendingSync = service['syncEntitledModels']()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(requestCalls('/api/v1/account')).toHaveLength(1)
+      const settled = Promise.allSettled([
+        pendingSync,
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      ])
+      await vi.advanceTimersByTimeAsync(40_000)
+      const [sync, refresh] = await settled
+
+      expect(sync).toMatchObject({ status: 'rejected' })
+      expect(refresh).toMatchObject({
+        status: 'fulfilled',
+        value: { outcome: 'refreshed', receipt: { plans: { freshness: 'fresh' } } }
+      })
+    })
+
+    it('answers a model sync from the refresh that ran ahead of it in the queue', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => jsonResponse(accountSnapshot))
+      )
+      mockCloudRoute(catalogPath, jsonResponse(cloudModelCatalog))
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const settled = Promise.allSettled([
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' }),
+        service['syncEntitledModels']()
+      ])
+      await vi.advanceTimersByTimeAsync(20_000)
+      const [refresh, sync] = await settled
+
+      expect(refresh).toMatchObject({ status: 'fulfilled', value: { outcome: 'refreshed' } })
+      expect(sync).toMatchObject({ status: 'fulfilled', value: { entitledModelIds } })
+      expect(requestCalls(catalogPath)).toHaveLength(1)
+    })
+
+    it('reads once for full refreshes that queue up before one starts', async () => {
+      const service = await createSignedInService()
+      const scopeId = service.getCurrentScopeId()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => jsonResponse(accountSnapshot)),
+        jsonResponse(accountSnapshot)
+      )
+      mockCloudRoute(catalogPath, jsonResponse(cloudModelCatalog), jsonResponse(cloudModelCatalog))
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const pendingSync = service['syncEntitledModels']()
+      await vi.advanceTimersByTimeAsync(0)
+      const leaving = new AbortController()
+      const settled = Promise.allSettled([
+        pendingSync,
+        service.refreshAccount({ scopeId, reason: 'notification', signal: leaving.signal }),
+        service.refreshAccount({ scopeId, reason: 'initial' }),
+        service.refreshAccount({ scopeId, reason: 'focus_refresh' })
+      ])
+      leaving.abort()
+      await vi.advanceTimersByTimeAsync(20_000)
+      const [, left, initial, focus] = await settled
+
+      expect(left).toMatchObject({ status: 'fulfilled', value: { outcome: 'aborted' } })
+      expect(initial).toMatchObject({ status: 'fulfilled', value: { outcome: 'refreshed' } })
+      expect(focus).toEqual(initial)
+      expect(requestCalls(plansPath)).toHaveLength(1)
+    })
   })
 
   it('cancels model sync requests when the service stops', async () => {

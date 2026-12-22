@@ -15,8 +15,14 @@ These independent endpoint observations have no common server transaction versio
 
 One `Sequencer` orders lightweight account/model synchronization and full
 account/model/plan refreshes. Provider authorization keeps the lightweight path;
-token refresh remains independent. Full refresh callers receive their own result,
-and account changes or shutdown prevent old work from publishing. Notifications
+token refresh remains independent. Each queued read gets its 30-second budget when
+it reaches the head of the queue, so waiting behind a slow read cannot spend it.
+A model sync returns the model result of a full refresh that finished after the
+sync was requested instead of reading again. Full refresh callers that arrive
+before a queued refresh starts share it, because its reads follow every request;
+a caller that started after a refresh began gets a new one. A caller's signal
+stops only its own wait. Account changes or shutdown prevent old work from
+publishing. Notifications
 commit refresh-dependent cursors and reset reconnect backoff only after the
 corresponding full refresh succeeds in the same connection and account scope.
 
