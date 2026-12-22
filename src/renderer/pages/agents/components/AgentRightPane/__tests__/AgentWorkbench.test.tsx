@@ -1695,6 +1695,36 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     fireEvent.blur(window)
     expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
 
+    // Pressing an ordinary key chord clears badges immediately while the modifier is still held
+    fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+    expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+    fireEvent.keyDown(window, { key: 'c', code: 'KeyC', ...primaryMod })
+    expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+    fireEvent.keyUp(window, { key: primaryKey, metaKey: false, ctrlKey: false })
+
+    // Capture-phase stopPropagation from sibling window listeners (e.g., dictation shortcuts) must not strand badges
+    const stopPropagationListener = (event: KeyboardEvent) => event.stopPropagation()
+    window.addEventListener('keydown', stopPropagationListener, true)
+    window.addEventListener('keyup', stopPropagationListener, true)
+    try {
+      const target = composerRef.current ?? launcher
+      fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+      expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+      fireEvent.keyDown(target, { key: 'Alt', code: 'AltLeft', altKey: true, ...primaryMod })
+      expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+      fireEvent.keyUp(target, { key: 'Alt', code: 'AltLeft', altKey: false, ...primaryMod })
+      fireEvent.keyUp(target, { key: primaryKey, metaKey: false, ctrlKey: false })
+      expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+
+      fireEvent.keyDown(window, { key: primaryKey, ...primaryMod })
+      expect(screen.getByTestId('workbench-tool-shortcut-files')).toHaveTextContent('F')
+      fireEvent.keyUp(target, { key: primaryKey, metaKey: false, ctrlKey: false })
+      expect(screen.queryByTestId('workbench-tool-shortcut-files')).not.toBeInTheDocument()
+    } finally {
+      window.removeEventListener('keydown', stopPropagationListener, true)
+      window.removeEventListener('keyup', stopPropagationListener, true)
+    }
+
     // Tool hover/focus Tooltips expose live global chords while Launcher <Kbd> stays purely local single keys
     // and screen-reader local single key lives in .sr-only without duplicating visible <Kbd>
     const terminalTile = screen.getByTestId('workbench-tool-tile-terminal')

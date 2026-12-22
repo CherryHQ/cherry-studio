@@ -200,23 +200,23 @@ export function AgentWorkbenchLauncher({
     const reset = () => setShowQuickKeys(false)
     const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
       const onlyPrimary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
-      if (!onlyPrimary || event.altKey || event.shiftKey || event.isComposing) {
+      if (!onlyPrimary || event.altKey || event.shiftKey || event.isComposing || event.key !== modifierKey) {
         reset()
         return
       }
-      if (event.key === modifierKey) setShowQuickKeys(true)
+      setShowQuickKeys(true)
     }
     const handleWindowKeyUp = (event: globalThis.KeyboardEvent) => {
       if (!(isMac ? event.metaKey : event.ctrlKey)) reset()
     }
-    window.addEventListener('keydown', handleWindowKeyDown)
-    window.addEventListener('keyup', handleWindowKeyUp)
+    window.addEventListener('keydown', handleWindowKeyDown, true)
+    window.addEventListener('keyup', handleWindowKeyUp, true)
     window.addEventListener('blur', reset)
     document.addEventListener('visibilitychange', reset)
     return () => {
       reset()
-      window.removeEventListener('keydown', handleWindowKeyDown)
-      window.removeEventListener('keyup', handleWindowKeyUp)
+      window.removeEventListener('keydown', handleWindowKeyDown, true)
+      window.removeEventListener('keyup', handleWindowKeyUp, true)
       window.removeEventListener('blur', reset)
       document.removeEventListener('visibilitychange', reset)
     }
