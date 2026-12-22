@@ -122,14 +122,21 @@ describe('useModelSelectorData', () => {
     )
     act(() => result.current.toggleTag('free'))
     expect(result.current.canReorderPinned).toBe(true)
-    await act(async () => {
-      expect(await result.current.reorderPinnedModel(a, b, 'after')).toBe(true)
+    const pending = Promise.withResolvers<void>()
+    write.mockReturnValueOnce(pending.promise)
+    let move!: Promise<boolean>
+    act(() => {
+      move = result.current.reorderPinnedModel(a, b, 'after')
     })
     expect(write).toHaveBeenCalledExactlyOnceWith(a, { after: 'pin-' + b })
     expect(result.current.modelItems.map((row) => row.modelId)).toEqual([b, a])
     act(() => result.current.resetTags())
     expect(result.current.modelItems.map((row) => row.modelId)).toEqual([hidden, b, a])
     wireDeps({ providers, models, pinnedIds: [b, hidden, a] })
+    await act(async () => {
+      pending.resolve()
+      expect(await move).toBe(true)
+    })
     rerender({ searchText: '' })
     expect(result.current.modelItems.map((row) => row.modelId)).toEqual([b, hidden, a])
     act(() => result.current.toggleTag('reasoning'))
@@ -137,6 +144,27 @@ describe('useModelSelectorData', () => {
     act(() => result.current.resetTags())
     rerender({ searchText: 'a' })
     expect(result.current.canReorderPinned).toBe(false)
+  })
+
+  it('accepts the original server order when another window undoes the move before refresh', async () => {
+    const models = ['a', 'b', 'c'].map((id) => makeModel(id, 'p'))
+    const pinnedIds = models.map((model) => model.id)
+    const [a, b, c] = pinnedIds
+    const pending = Promise.withResolvers<void>()
+    const write = wireDeps({ providers: [makeProvider('p')], models, pinnedIds })
+    write.mockReturnValueOnce(pending.promise)
+    const { result, rerender } = renderHook(() => useModelSelectorData({ searchText: '' }))
+    let move!: Promise<boolean>
+    act(() => {
+      move = result.current.reorderPinnedModel(c, a, 'before')
+    })
+    expect(result.current.modelItems.map((row) => row.modelId)).toEqual([c, a, b])
+    await act(async () => {
+      pending.resolve()
+      expect(await move).toBe(true)
+    })
+    rerender()
+    expect(result.current.modelItems.map((row) => row.modelId)).toEqual(pinnedIds)
   })
 
   it.each(['isPinsRefreshing', 'isPinsMutating'] as const)('blocks a reorder during %s', async (flag) => {

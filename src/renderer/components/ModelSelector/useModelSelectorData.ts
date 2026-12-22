@@ -1,5 +1,5 @@
 import { sortBy } from 'es-toolkit/compat'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { getModelDisplayTags } from '@renderer/components/tags/Model'
 import { useModels } from '@renderer/hooks/useModel'
@@ -132,13 +132,16 @@ export function useModelSelectorData({
   const pinnedIds = useMemo(() => rawPinnedIds.filter(isUniqueModelId), [rawPinnedIds])
 
   const [optimisticPinnedIds, setOptimisticPinnedIds] = useState<readonly UniqueModelId[] | null>(null)
+  const optimisticRequestIdRef = useRef(0)
   const effectivePinnedIds = optimisticPinnedIds ?? pinnedIds
   const pinnedSignature = pinnedIds.join('\0')
   useEffect(() => {
+    optimisticRequestIdRef.current++
     setOptimisticPinnedIds(null)
   }, [enabled, pinnedSignature])
   const togglePin = useCallback(
     (modelId: UniqueModelId) => {
+      optimisticRequestIdRef.current++
       setOptimisticPinnedIds(null)
       return toggleModelPin(modelId)
     },
@@ -462,13 +465,13 @@ export function useModelSelectorData({
         side
       })
       if (!result) return false
+      const requestId = ++optimisticRequestIdRef.current
       setOptimisticPinnedIds(result.nextPinnedIds)
       try {
         await reorderPin(activeModelId, result.anchor)
         return true
-      } catch (error) {
-        setOptimisticPinnedIds(null)
-        throw error
+      } finally {
+        if (optimisticRequestIdRef.current === requestId) setOptimisticPinnedIds(null)
       }
     },
     [canReorderPinned, isPinActionDisabled, visiblePinnedIds, effectivePinnedIds, pinIdByEntityId, reorderPin]

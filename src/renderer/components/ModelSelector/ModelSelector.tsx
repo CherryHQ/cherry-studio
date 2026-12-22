@@ -1,10 +1,16 @@
-import { DragOverlay, useDragDropManager, type DragEndEvent, type DragStartEvent } from '@dnd-kit/react'
+import {
+  DragOverlay,
+  useDragDropManager,
+  type DragMoveEvent,
+  type DragEndEvent,
+  type DragStartEvent
+} from '@dnd-kit/react'
 import { useComputed } from '@dnd-kit/react/hooks'
 import { useSortable } from '@dnd-kit/react/sortable'
 import { first } from 'es-toolkit/compat'
 import { CircleSlash, GripVertical, Maximize2, Minimize2, ListFilter, Star, Settings2 } from 'lucide-react'
 import {
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEventHandler,
   type ReactNode,
   startTransition,
@@ -30,7 +36,7 @@ import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/compon
 import { useCommandHandler } from '@renderer/hooks/command'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
-import { getInsertionSide, ROW_STEP_SORTABLE_PLUGINS } from '@renderer/utils/dragDrop'
+import { getInsertionSide } from '@renderer/utils/dragDrop'
 import { getModelLogoRef } from '@renderer/utils/model'
 import { isDev } from '@renderer/utils/platform'
 import { isUniqueModelId, type Model, type UniqueModelId } from '@shared/data/types/model'
@@ -201,14 +207,49 @@ function useTextOverflow<T extends HTMLElement>() {
   return [setElement, overflowing] as const
 }
 
+// Virtual rows use transforms, so the stock keyboard plugin cannot scroll by offsetTop.
+const PINNED_SORTABLE_PLUGINS: never[] = []
+
+function keyboardInsertionSide(sourceIndex: number, targetIndex: number) {
+  if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return null
+  return targetIndex < sourceIndex ? 'before' : 'after'
+}
+
+function PinnedDragController({ active, target }: { active: boolean; target: UniqueModelId | null }) {
+  const manager = useDragDropManager()
+  useLayoutEffect(() => {
+    if (!manager || active) return
+    // A lazy-keep popover retains the document-level sensor listeners while hidden.
+    if (!manager.dragOperation.status.idle) manager.actions.stop({ canceled: true })
+    manager.sensors.forEach((sensor) => sensor.destroy())
+  }, [active, manager])
+
+  useLayoutEffect(() => {
+    if (!active || !manager || !target) return
+    const id = `pinned:${target}`
+    const droppable = manager.registry.droppables.get(id)
+    if (!droppable) return
+    void manager.actions.setDropTarget(id)
+    const rect = droppable.element?.getBoundingClientRect()
+    const shape = manager.dragOperation.shape?.current
+    if (rect?.height && shape) {
+      const y = rect.top + rect.height / 2 - shape.center.y
+      manager.actions.move({ by: { x: 0, y }, propagate: false })
+    }
+  }, [active, manager, target])
+  return null
+}
+
 function SortablePinnedModelRow({
   item,
   index,
+  keyboardSide,
   disabled,
   children
 }: {
   item: ModelSelectorModelItem
   index: number
+  keyboardSide?: 'before' | 'after' | null
   disabled?: boolean
   children: ReactNode
 }) {
@@ -220,14 +261,15 @@ function SortablePinnedModelRow({
     type: 'pinned-model',
     accept: 'pinned-model',
     data: { modelId: item.modelId },
-    plugins: ROW_STEP_SORTABLE_PLUGINS,
+    plugins: PINNED_SORTABLE_PLUGINS,
     transition: null
   })
   const manager = useDragDropManager()
   const dropSide = useComputed(() => {
     const operation = manager?.dragOperation
-    return operation?.target?.id === id ? getInsertionSide(operation) : null
-  }, [manager, id]).value
+    if (operation?.target?.id !== id) return null
+    return keyboardSide === undefined ? getInsertionSide(operation) : keyboardSide
+  }, [manager, id, keyboardSide]).value
   // A dedicated wrapper unmounts with the sortable, taking dnd-kit attributes with it.
   return (
     <div
@@ -787,36 +829,89 @@ export function ModelSelector(props: ModelSelectorProps) {
   const suppressSelectAfterDragRef = useRef(false)
   const resetSuppressionTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(resetSuppressionTimer.current), [])
-  const draggedIndex = isDraggingPinned
-    ? listItems.findIndex(
-        (item) => item.type === 'model' && item.groupKind === 'pinned' && item.modelId === activeDraggedPinnedId
-      )
-    : -1
+  const [keyboardTarget, setKeyboardTarget] = useState<UniqueModelId | null>(null)
+  const keyboardTargetRef = useRef<UniqueModelId | null>(null)
+  const resetKeyboardDrag = useCallback(() => {
+    keyboardTargetRef.current = null
+    setKeyboardTarget(null)
+  }, [])
+
+  const pinnedIndexes = useMemo(() => {
+    const indexes = new Map<UniqueModelId, number>()
+    listItems.forEach((item, index) => {
+      if (item.type === 'model' && item.groupKind === 'pinned') indexes.set(item.modelId, index)
+    })
+    return indexes
+  }, [listItems])
+  const visiblePinnedIds = useMemo(() => Array.from(pinnedIndexes.keys()), [pinnedIndexes])
+  const draggedIndex = activeDraggedPinnedId ? (pinnedIndexes.get(activeDraggedPinnedId) ?? -1) : -1
+  const targetIndex = keyboardTarget ? (pinnedIndexes.get(keyboardTarget) ?? -1) : -1
   const draggedItem = listItems[draggedIndex]
   const keepMountedIndexes = useMemo(() => {
-    const indexes = focusedListItemIndex >= 0 ? [focusedListItemIndex] : []
-    if (draggedIndex >= 0 && draggedIndex !== focusedListItemIndex) indexes.push(draggedIndex)
-    return indexes
-  }, [focusedListItemIndex, draggedIndex])
+    return [...new Set([focusedListItemIndex, draggedIndex, targetIndex].filter((index) => index >= 0))]
+  }, [focusedListItemIndex, draggedIndex, targetIndex])
 
-  const handleDragStart = useCallback(({ operation }: DragStartEvent) => {
-    const modelId = operation.source?.data.modelId
-    if (!isUniqueModelId(modelId)) return
-    window.clearTimeout(resetSuppressionTimer.current)
-    suppressSelectAfterDragRef.current = true
-    setActiveDraggedPinnedId(modelId)
-  }, [])
+  const revealPin = useCallback(
+    (id: UniqueModelId) => {
+      const index = pinnedIndexes.get(id)
+      if (index === undefined) return
+      markProgrammaticScroll()
+      virtualList?.scrollToIndex(index, { align: 'auto' })
+    },
+    [markProgrammaticScroll, pinnedIndexes, virtualList]
+  )
+
+  const handleDragStart = useCallback(
+    ({ operation }: DragStartEvent) => {
+      const modelId = operation.source?.data.modelId
+      if (!isUniqueModelId(modelId)) return
+      window.clearTimeout(resetSuppressionTimer.current)
+      resetKeyboardDrag()
+      const keyboard = operation.activatorEvent instanceof KeyboardEvent
+      suppressSelectAfterDragRef.current = !keyboard
+      setActiveDraggedPinnedId(modelId)
+      if (keyboard) revealPin(modelId)
+    },
+    [resetKeyboardDrag, revealPin]
+  )
+
+  const handleDragMove = useCallback(
+    (event: DragMoveEvent) => {
+      if (!(event.nativeEvent instanceof KeyboardEvent) || !event.by) return
+      event.preventDefault()
+      const current = keyboardTargetRef.current ?? event.operation.source?.data.modelId
+      if (!event.by.y || !isUniqueModelId(current)) return
+      const index = visiblePinnedIds.indexOf(current)
+      if (index < 0) return
+      const next = visiblePinnedIds[index + Math.sign(event.by.y)] ?? current
+      keyboardTargetRef.current = next
+      setKeyboardTarget(next)
+      revealPin(next)
+    },
+    [visiblePinnedIds, revealPin]
+  )
+
   const handleDragEnd = useCallback(
     ({ operation, canceled }: DragEndEvent) => {
+      const stepTarget = keyboardTargetRef.current
+      resetKeyboardDrag()
       setActiveDraggedPinnedId(null)
-      resetSuppressionTimer.current = window.setTimeout(() => {
+      window.clearTimeout(resetSuppressionTimer.current)
+      if (canceled || operation.activatorEvent instanceof KeyboardEvent) {
         suppressSelectAfterDragRef.current = false
-      }, 250)
+      } else {
+        resetSuppressionTimer.current = window.setTimeout(() => {
+          suppressSelectAfterDragRef.current = false
+        }, 250)
+      }
       if (canceled) return
       const source = operation.source?.data.modelId
-      const target = operation.target?.data.modelId
-      const side = getInsertionSide(operation)
-      if (!side || !isUniqueModelId(source) || !isUniqueModelId(target)) return
+      const target = stepTarget ?? operation.target?.data.modelId
+      if (!isUniqueModelId(source) || !isUniqueModelId(target)) return
+      const side = stepTarget
+        ? keyboardInsertionSide(pinnedIndexes.get(source) ?? -1, pinnedIndexes.get(target) ?? -1)
+        : getInsertionSide(operation)
+      if (!side) return
       skipNextFocusScroll.current = true
       reorderPinnedModel(source, target, side)
         .then((written) => {
@@ -828,7 +923,7 @@ export function ModelSelector(props: ModelSelectorProps) {
           toast.error(t('common.error'))
         })
     },
-    [reorderPinnedModel, t]
+    [pinnedIndexes, reorderPinnedModel, resetKeyboardDrag, t]
   )
 
   const emitSelection = useCallback(
@@ -896,7 +991,12 @@ export function ModelSelector(props: ModelSelectorProps) {
 
   const handleSelectItem = useCallback(
     (item: ModelSelectorNavigableItem) => {
-      if (suppressSelectAfterDragRef.current) return
+      if (isDraggingPinned) return
+      if (suppressSelectAfterDragRef.current) {
+        suppressSelectAfterDragRef.current = false
+        window.clearTimeout(resetSuppressionTimer.current)
+        return
+      }
       if (item.type === 'action') {
         setOpen(false)
         item.onAction()
@@ -927,7 +1027,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       emitSelection([item.modelId])
       setOpen(false)
     },
-    [emitSelection, getModelPresentation, isSelectionDisabled, multiple, rawSelectedModelIds, setOpen]
+    [emitSelection, getModelPresentation, isDraggingPinned, isSelectionDisabled, multiple, rawSelectedModelIds, setOpen]
   )
 
   const handleClose = useCallback(() => {
@@ -1172,13 +1272,17 @@ export function ModelSelector(props: ModelSelectorProps) {
   useEffect(() => {
     if (!open) {
       resetScroll()
+      resetKeyboardDrag()
+      setActiveDraggedPinnedId(null)
+      suppressSelectAfterDragRef.current = false
+      window.clearTimeout(resetSuppressionTimer.current)
       skipNextFocusScroll.current = false
       setSearchText('')
       setFocusedItemKey('')
       setFilterExpandedOverride(null)
       resetTags()
     }
-  }, [open, resetScroll, resetTags, setFocusedItemKey])
+  }, [open, resetKeyboardDrag, resetScroll, resetTags, setFocusedItemKey])
 
   useEffect(() => {
     if (open) {
@@ -1311,7 +1415,11 @@ export function ModelSelector(props: ModelSelectorProps) {
         />
       )
       return canReorderPinned && item.groupKind === 'pinned' ? (
-        <SortablePinnedModelRow item={item} index={index - 1} disabled={isPinActionDisabled}>
+        <SortablePinnedModelRow
+          item={item}
+          index={index - 1}
+          keyboardSide={index === targetIndex ? keyboardInsertionSide(draggedIndex, targetIndex) : undefined}
+          disabled={isPinActionDisabled}>
           {row}
         </SortablePinnedModelRow>
       ) : (
@@ -1320,6 +1428,8 @@ export function ModelSelector(props: ModelSelectorProps) {
     },
     [
       canReorderPinned,
+      draggedIndex,
+      targetIndex,
       isDraggingPinned,
       focusedItemKey,
       handleNavigateToProviderSettings,
@@ -1339,7 +1449,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     ]
   )
 
-  const handleSearchKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
+  const handleSearchKeyDown = useCallback((event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (MODEL_SELECTOR_NAVIGATION_KEYS.has(event.key)) {
       event.preventDefault()
     }
@@ -1500,7 +1610,14 @@ export function ModelSelector(props: ModelSelectorProps) {
               }}
               aria-multiselectable={multiple && multiSelectMode}
               style={{ height: visibleListHeight }}>
-              <DragDropRoot onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+              <DragDropRoot
+                onCollision={(event, manager) => {
+                  // Scrolling can move another row under the keyboard drag's initial coordinates.
+                  if (manager.dragOperation.activatorEvent instanceof KeyboardEvent) event.preventDefault()
+                }}
+                onDragStart={handleDragStart}
+                onDragMove={handleDragMove}
+                onDragEnd={handleDragEnd}>
                 <DynamicVirtualList
                   ref={setVirtualList}
                   enabled={open}
@@ -1516,6 +1633,7 @@ export function ModelSelector(props: ModelSelectorProps) {
                   overscan={6}>
                   {(item, index) => rowRenderer(item, index, detailPortalContainer)}
                 </DynamicVirtualList>
+                <PinnedDragController active={open && canReorderPinned} target={keyboardTarget} />
                 {createPortal(
                   <DragOverlay dropAnimation={null}>
                     {draggedItem?.type === 'model' ? (
