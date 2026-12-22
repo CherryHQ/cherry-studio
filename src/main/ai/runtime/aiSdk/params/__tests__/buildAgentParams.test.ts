@@ -371,6 +371,45 @@ describe('buildAgentParams provider resolution', () => {
     })
   })
 
+  it.each([
+    ['opencode-go', 'openai-codex', 'x-cherry-codex-topic', 'topic-1:clear-1'],
+    ['openai-codex', 'opencode-go', 'x-opencode-session', 'topic-1'],
+    ['openai-codex', 'command-code', 'CommandCode-Session-Id', 'topic-1']
+  ])('derives the clear boundary for %s falling back to %s', async (primary, id, header, expected) => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai-compatible', providerSettings: {}, conversationHeader: header },
+      credentialReceipt: { attribution: 'explicit', id: 'key', masked: 'sk-****' }
+    })
+    const conversation = { id: 'topic-1', topicId: 'topic-1', clearContextMarkerId: 'clear-1' }
+    const result = await buildAgentParams({
+      request: { conversation, uniqueModelId: `${primary}::primary` },
+      signal: undefined,
+      provider: makeProvider({ id }),
+      model: makeModel({ id: `${id}::fallback`, providerId: id, apiModelId: 'fallback' })
+    })
+    expect(result.options.headers?.[header.toLowerCase()]).toBe(expected)
+  })
+
+  it('leaves non-Codex Responses fetch options and headers unchanged for a one-shot probe', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response())
+    const endpoint = ENDPOINT_TYPE.OPENAI_RESPONSES
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai', endpoint, providerSettings: { fetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const conversation = { id: 'check:health', singleShot: true }
+    const built = await buildAgentParams({
+      request: { conversation },
+      signal: undefined,
+      provider: makeProvider({ id: 'openai', defaultChatEndpoint: endpoint }),
+      model: makeModel({ providerId: 'openai', endpointTypes: [endpoint] })
+    })
+    const init = { method: 'POST', headers: { accept: 'text/event-stream' }, body: '{"stream":true}' }
+    await built.sdkConfig.providerSettings.fetch!('https://example.test/responses', init)
+    expect(fetch.mock.calls[0][1]).toStrictEqual(init)
+    expect(built.options.headers?.['session-id']).toBeUndefined()
+  })
+
   it('fills the conversation header a provider declares from the request conversation', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: { providerId: 'openai-compatible', providerSettings: {}, conversationHeader: 'x-opencode-session' },

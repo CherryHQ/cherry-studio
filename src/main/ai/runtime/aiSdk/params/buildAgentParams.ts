@@ -61,6 +61,7 @@ import {
   type ProviderExchangeAttempt,
   resolveHttpTraceAttempt
 } from '../../../observability'
+import { CODEX_SKIP_WEBSOCKET } from '../../../provider/codex'
 import { buildConversationHeaders } from '../../../provider/conversationHeader'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
@@ -921,6 +922,13 @@ function buildAgentOptions(
       chatCompletions
     )
   }
+  if (request.conversation.singleShot && isCodexProviderId(provider.id) && sdkConfig.providerSettings.fetch) {
+    const fetch = sdkConfig.providerSettings.fetch
+    sdkConfig.providerSettings.fetch = (input, init) => {
+      const probeInit = { ...init, [CODEX_SKIP_WEBSOCKET]: true }
+      return fetch(input, probeInit)
+    }
+  }
   const finalProviderOptions =
     chatCompletions && !resolveEndpointDialect(provider, endpointType).streamOptions
       ? withoutChatStreamUsage(sanitized.providerOptions)
@@ -928,9 +936,11 @@ function buildAgentOptions(
   const hasProviderOptions = Object.values(finalProviderOptions).some((ns) => Object.keys(ns ?? {}).length > 0)
 
   const { headers: callerHeaders, maxRetries } = request.requestOptions ?? {}
+  const { id, clearContextMarkerId } = request.conversation
+  const conversationId = clearContextMarkerId && isCodexProviderId(provider.id) ? `${id}:${clearContextMarkerId}` : id
   // A provider that keys on the conversation declared the header; the caller's own headers win.
   const headers = sdkConfig.conversationHeader
-    ? mergeHeaders(buildConversationHeaders(sdkConfig.conversationHeader, request.conversation.id), callerHeaders)
+    ? mergeHeaders(buildConversationHeaders(sdkConfig.conversationHeader, conversationId), callerHeaders)
     : callerHeaders
   const toolCallLimit = resolveToolCallLimit(assistant)
   const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)
