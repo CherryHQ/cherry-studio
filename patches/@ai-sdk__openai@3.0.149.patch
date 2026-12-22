@@ -1,7 +1,8 @@
 diff --git a/dist/index.d.mts b/dist/index.d.mts
+index aa69e0308bbaab7bfbf97160a9bbf1e098a25863..47ac441f2383126f401524c078a4aafcf91ce4ff 100644
 --- a/dist/index.d.mts
 +++ b/dist/index.d.mts
-@@ -7,6 +7,7 @@
+@@ -7,6 +7,7 @@ import { z } from 'zod/v4';
  type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6.2-astra' | 'gpt-6.2-sol' | 'gpt-6.3-astra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
  declare const openaiLanguageModelChatOptions: _ai_sdk_provider_utils.LazySchema<{
      logitBias?: Record<number, number> | undefined;
@@ -9,7 +10,7 @@ diff --git a/dist/index.d.mts b/dist/index.d.mts
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
-@@ -1767,6 +1768,7 @@
+@@ -1767,6 +1768,7 @@ type ResponsesProviderMetadata = {
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
      reasoningEncryptedContent?: string | null;
@@ -18,9 +19,10 @@ diff --git a/dist/index.d.mts b/dist/index.d.mts
  type OpenaiResponsesReasoningProviderMetadata = {
      openai: ResponsesReasoningProviderMetadata;
 diff --git a/dist/index.d.ts b/dist/index.d.ts
+index aa69e0308bbaab7bfbf97160a9bbf1e098a25863..47ac441f2383126f401524c078a4aafcf91ce4ff 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -7,6 +7,7 @@
+@@ -7,6 +7,7 @@ import { z } from 'zod/v4';
  type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6.2-astra' | 'gpt-6.2-sol' | 'gpt-6.3-astra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
  declare const openaiLanguageModelChatOptions: _ai_sdk_provider_utils.LazySchema<{
      logitBias?: Record<number, number> | undefined;
@@ -28,7 +30,7 @@ diff --git a/dist/index.d.ts b/dist/index.d.ts
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
-@@ -1767,6 +1768,7 @@
+@@ -1767,6 +1768,7 @@ type ResponsesProviderMetadata = {
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
      reasoningEncryptedContent?: string | null;
@@ -37,9 +39,27 @@ diff --git a/dist/index.d.ts b/dist/index.d.ts
  type OpenaiResponsesReasoningProviderMetadata = {
      openai: ResponsesReasoningProviderMetadata;
 diff --git a/dist/index.js b/dist/index.js
+index 66b562b41e036d760702b9835ba7bbd461e109b7..d5641098def33e4e4cc7c95927327ff9157a16e5 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -868,6 +868,7 @@
+@@ -782,13 +782,13 @@ var openaiChatChunkSchema = (0, import_provider_utils3.lazySchema)(
+               refusal: import_v42.z.string().nullish(),
+               tool_calls: import_v42.z.array(
+                 import_v42.z.object({
+-                  index: import_v42.z.number(),
++                  index: import_v42.z.number().nullish(),
+                   id: import_v42.z.string().nullish(),
+-                  type: import_v42.z.literal("function").nullish(),
++                  type: import_v42.z.string().nullish(),
+                   function: import_v42.z.object({
+                     name: import_v42.z.string().nullish(),
+                     arguments: import_v42.z.string().nullish()
+-                  })
++                  }).nullish()
+                 })
+               ).nullish(),
+               annotations: import_v42.z.array(
+@@ -868,6 +868,7 @@ var openaiLanguageModelChatOptions = (0, import_provider_utils4.lazySchema)(
         * the GPT tokenizer) to an associated bias value from -100 to 100.
         */
        logitBias: import_v43.z.record(import_v43.z.coerce.number(), import_v43.z.number()).optional(),
@@ -47,7 +67,7 @@ diff --git a/dist/index.js b/dist/index.js
        /**
         * Return the log probabilities of the tokens.
         *
-@@ -1159,7 +1160,7 @@
+@@ -1159,7 +1160,7 @@ var OpenAIChatLanguageModel = class {
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -56,7 +76,7 @@ diff --git a/dist/index.js b/dist/index.js
        if (openaiOptions.reasoningEffort !== "none" || !modelCapabilities.supportsNonReasoningParameters) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -1361,9 +1362,7 @@
+@@ -1361,9 +1362,7 @@ var OpenAIChatLanguageModel = class {
      const body = {
        ...args,
        stream: true,
@@ -67,7 +87,23 @@ diff --git a/dist/index.js b/dist/index.js
      };
      const url = this.config.url({
        path: "/chat/completions",
-@@ -2156,7 +2155,8 @@
+@@ -1509,7 +1508,6 @@ var OpenAIChatLanguageModel = class {
+             if (isActiveText) {
+               controller.enqueue({ type: "text-end", id: "0" });
+             }
+-            toolCallTracker.flush();
+             if (rawFinishReason != null) {
+               finishReason = {
+                 unified: mapOpenAIFinishReason({
+@@ -1519,6 +1517,7 @@ var OpenAIChatLanguageModel = class {
+                 raw: rawFinishReason
+               };
+             }
++            toolCallTracker.flush({ finishReason: rawFinishReason != null ? finishReason.unified : void 0 });
+             if (hasLogprobs) {
+               providerMetadata.openai.logprobs = streamedLogprobs;
+             }
+@@ -2156,7 +2155,8 @@ var openaiImageResponseSchema = (0, import_provider_utils12.lazySchema)(
        created: import_v48.z.number().nullish(),
        data: import_v48.z.array(
          import_v48.z.object({
@@ -77,7 +113,7 @@ diff --git a/dist/index.js b/dist/index.js
            revised_prompt: import_v48.z.string().nullish()
          })
        ),
-@@ -2394,7 +2394,11 @@
+@@ -2394,7 +2394,11 @@ var OpenAIImageModel = class {
          fetch: this.config.fetch
        });
        return {
@@ -90,7 +126,7 @@ diff --git a/dist/index.js b/dist/index.js
          warnings,
          usage: response2.usage != null ? {
            inputTokens: (_e = response2.usage.input_tokens) != null ? _e : void 0,
-@@ -2465,7 +2469,11 @@
+@@ -2465,7 +2469,11 @@ var OpenAIImageModel = class {
        fetch: this.config.fetch
      });
      return {
@@ -103,7 +139,7 @@ diff --git a/dist/index.js b/dist/index.js
        warnings,
        usage: response.usage != null ? {
          inputTokens: (_i = response.usage.input_tokens) != null ? _i : void 0,
-@@ -4278,6 +4286,9 @@
+@@ -4278,6 +4286,9 @@ function isFileId(data, prefixes) {
    if (!prefixes) return false;
    return prefixes.some((prefix) => data.startsWith(prefix));
  }
@@ -113,7 +149,7 @@ diff --git a/dist/index.js b/dist/index.js
  async function convertToOpenAIResponsesInput({
    prompt,
    toolNameMapping,
-@@ -4621,7 +4632,8 @@
+@@ -4621,7 +4632,8 @@ async function convertToOpenAIResponsesInput({
            switch (part.type) {
              case "text": {
                const providerOpts = (_a2 = part.providerOptions) == null ? void 0 : _a2[providerOptionsName];
@@ -123,7 +159,7 @@ diff --git a/dist/index.js b/dist/index.js
                const phase = providerOpts == null ? void 0 : providerOpts.phase;
                if (hasConversation && id != null) {
                  break;
-@@ -4632,10 +4644,11 @@
+@@ -4632,10 +4644,11 @@ async function convertToOpenAIResponsesInput({
                  break;
                }
                input.push({
@@ -136,7 +172,7 @@ diff --git a/dist/index.js b/dist/index.js
                  ...phase != null && { phase }
                });
                break;
-@@ -4975,20 +4988,32 @@
+@@ -4975,21 +4988,33 @@ async function convertToOpenAIResponsesInput({
                  providerOptions: part.providerOptions,
                  schema: openaiResponsesReasoningProviderOptionsSchema
                });
@@ -161,7 +197,7 @@ diff --git a/dist/index.js b/dist/index.js
                        id: reasoningId,
                        summary: []
                      };
-+                  }
+                   }
 +                } else if ((providerOptions2 == null ? void 0 : providerOptions2.rawReasoningContent) && part.text.length > 0) {
 +                  const item = reasoningMessage ?? { type: "reasoning", summary: [] };
 +                  (item.content ??= []).push({ type: "reasoning_text", text: part.text });
@@ -171,10 +207,11 @@ diff --git a/dist/index.js b/dist/index.js
 +                  if (reasoningMessage === void 0) {
 +                    reasoningMessages[reasoningKey] = item;
 +                    input.push(item);
-                   }
++                  }
                  } else {
                    const summaryParts = [];
-@@ -5004,13 +5029,13 @@
+                   if (part.text.length > 0) {
+@@ -5004,13 +5029,13 @@ async function convertToOpenAIResponsesInput({
                      });
                    }
                    if (reasoningMessage === void 0) {
@@ -190,7 +227,7 @@ diff --git a/dist/index.js b/dist/index.js
                    } else {
                      reasoningMessage.summary.push(...summaryParts);
                      if ((providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent) != null) {
-@@ -5020,7 +5045,14 @@
+@@ -5020,7 +5045,14 @@ async function convertToOpenAIResponsesInput({
                  }
                } else {
                  const encryptedContent = providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent;
@@ -206,7 +243,7 @@ diff --git a/dist/index.js b/dist/index.js
                    const summaryParts = [];
                    if (part.text.length > 0) {
                      summaryParts.push({
-@@ -5371,14 +5403,14 @@
+@@ -5371,14 +5403,14 @@ ${text}`,
      }
    }
    if (!store && input.some(
@@ -223,7 +260,7 @@ diff --git a/dist/index.js b/dist/index.js
      );
    }
    if (droppedAdditionalToolNames.size > 0) {
-@@ -5394,7 +5426,8 @@
+@@ -5394,7 +5426,8 @@ var openaiResponsesReasoningProviderOptionsSchema = (0, import_provider_utils29.
    () => (0, import_provider_utils29.zodSchema)(
      import_v424.z.object({
        itemId: import_v424.z.string().nullish(),
@@ -233,7 +270,7 @@ diff --git a/dist/index.js b/dist/index.js
      })
    )
  );
-@@ -5847,11 +5880,11 @@
+@@ -5847,11 +5880,11 @@ var openaiResponsesChunkSchema = (0, import_provider_utils30.lazySchema)(
        }),
        import_v425.z.object({
          type: import_v425.z.literal("response.failed"),
@@ -247,7 +284,7 @@ diff --git a/dist/index.js b/dist/index.js
              message: import_v425.z.string()
            }).nullish(),
            incomplete_details: import_v425.z.object({ reason: import_v425.z.string() }).nullish(),
-@@ -5865,9 +5898,9 @@
+@@ -5865,9 +5898,9 @@ var openaiResponsesChunkSchema = (0, import_provider_utils30.lazySchema)(
        import_v425.z.object({
          type: import_v425.z.literal("response.created"),
          response: import_v425.z.object({
@@ -260,7 +297,7 @@ diff --git a/dist/index.js b/dist/index.js
            service_tier: import_v425.z.string().nullish()
          })
        }),
-@@ -5883,14 +5916,15 @@
+@@ -5883,14 +5916,15 @@ var openaiResponsesChunkSchema = (0, import_provider_utils30.lazySchema)(
            import_v425.z.object({
              type: import_v425.z.literal("reasoning"),
              id: import_v425.z.string(),
@@ -278,7 +315,7 @@ diff --git a/dist/index.js b/dist/index.js
              async: import_v425.z.boolean().nullish(),
              namespace: import_v425.z.string().nullish()
            }),
-@@ -5982,7 +6016,8 @@
+@@ -5982,7 +6016,8 @@ var openaiResponsesChunkSchema = (0, import_provider_utils30.lazySchema)(
            import_v425.z.object({
              type: import_v425.z.literal("compaction"),
              id: import_v425.z.string(),
@@ -288,7 +325,7 @@ diff --git a/dist/index.js b/dist/index.js
            }),
            import_v425.z.object({
              type: import_v425.z.literal("shell_call_output"),
-@@ -6037,7 +6072,8 @@
+@@ -6037,7 +6072,8 @@ var openaiResponsesChunkSchema = (0, import_provider_utils30.lazySchema)(
            import_v425.z.object({
              type: import_v425.z.literal("reasoning"),
              id: import_v425.z.string(),
@@ -298,7 +335,7 @@ diff --git a/dist/index.js b/dist/index.js
            }),
            import_v425.z.object({
              type: import_v425.z.literal("function_call"),
-@@ -6292,8 +6328,8 @@
+@@ -6292,8 +6328,8 @@ var openaiResponsesChunkSchema = (0, import_provider_utils30.lazySchema)(
          annotation: import_v425.z.discriminatedUnion("type", [
            import_v425.z.object({
              type: import_v425.z.literal("url_citation"),
@@ -309,7 +346,8 @@ diff --git a/dist/index.js b/dist/index.js
              url: import_v425.z.string(),
              title: import_v425.z.string()
            }),
-@@ -6327,6 +6363,11 @@
+@@ -6326,7 +6362,12 @@ var openaiResponsesChunkSchema = (0, import_provider_utils30.lazySchema)(
+       import_v425.z.object({
          type: import_v425.z.literal("response.reasoning_summary_text.delta"),
          item_id: import_v425.z.string(),
 -        summary_index: import_v425.z.number(),
@@ -322,7 +360,7 @@ diff --git a/dist/index.js b/dist/index.js
          delta: import_v425.z.string()
        }),
        import_v425.z.object({
-@@ -6400,8 +6441,8 @@
+@@ -6400,8 +6441,8 @@ var openaiResponsesResponseSchema = (0, import_provider_utils30.lazySchema)(
                      import_v425.z.discriminatedUnion("type", [
                        import_v425.z.object({
                          type: import_v425.z.literal("url_citation"),
@@ -333,7 +371,7 @@ diff --git a/dist/index.js b/dist/index.js
                          url: import_v425.z.string(),
                          title: import_v425.z.string()
                        }),
-@@ -6425,7 +6466,7 @@
+@@ -6425,7 +6466,7 @@ var openaiResponsesResponseSchema = (0, import_provider_utils30.lazySchema)(
                          index: import_v425.z.number()
                        })
                      ])
@@ -342,7 +380,7 @@ diff --git a/dist/index.js b/dist/index.js
                  }),
                  import_v425.z.object({
                    type: import_v425.z.literal("refusal"),
-@@ -6525,6 +6566,7 @@
+@@ -6525,6 +6566,7 @@ var openaiResponsesResponseSchema = (0, import_provider_utils30.lazySchema)(
              type: import_v425.z.literal("reasoning"),
              id: import_v425.z.string(),
              encrypted_content: import_v425.z.string().nullish(),
@@ -350,7 +388,7 @@ diff --git a/dist/index.js b/dist/index.js
              summary: import_v425.z.array(
                import_v425.z.object({
                  type: import_v425.z.literal("summary_text"),
-@@ -7761,7 +7803,7 @@
+@@ -7761,7 +7803,7 @@ var OpenAIResponsesLanguageModel = class {
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -359,7 +397,7 @@ diff --git a/dist/index.js b/dist/index.js
        if (!((openaiOptions == null ? void 0 : openaiOptions.reasoningEffort) === "none" && modelCapabilities.supportsNonReasoningParameters)) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -7908,6 +7950,21 @@
+@@ -7908,6 +7950,21 @@ var OpenAIResponsesLanguageModel = class {
      for (const part of response.output) {
        switch (part.type) {
          case "reasoning": {
@@ -381,7 +419,7 @@ diff --git a/dist/index.js b/dist/index.js
            if (part.summary.length === 0) {
              part.summary.push({ type: "summary_text", text: "" });
            }
-@@ -7918,6 +7975,7 @@
+@@ -7918,6 +7975,7 @@ var OpenAIResponsesLanguageModel = class {
                providerMetadata: {
                  [providerOptionsName]: {
                    itemId: part.id,
@@ -389,7 +427,7 @@ diff --git a/dist/index.js b/dist/index.js
                    reasoningEncryptedContent: (_c = part.encrypted_content) != null ? _c : null
                  }
                }
-@@ -8507,6 +8565,19 @@
+@@ -8507,6 +8565,19 @@ var OpenAIResponsesLanguageModel = class {
      let hasFunctionCall = false;
      let hasRefusal = false;
      const activeReasoning = {};
@@ -409,7 +447,7 @@ diff --git a/dist/index.js b/dist/index.js
      let serviceTier;
      let reasoningContext;
      let promptCacheDiagnostics;
-@@ -8735,6 +8806,7 @@
+@@ -8735,6 +8806,7 @@ var OpenAIResponsesLanguageModel = class {
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item.id,
@@ -417,7 +455,7 @@ diff --git a/dist/index.js b/dist/index.js
                        reasoningEncryptedContent: (_c = value.item.encrypted_content) != null ? _c : null
                      }
                    }
-@@ -9242,7 +9314,25 @@
+@@ -9242,7 +9314,25 @@ var OpenAIResponsesLanguageModel = class {
                    }
                  });
                } else if (value.item.type === "reasoning") {
@@ -444,7 +482,7 @@ diff --git a/dist/index.js b/dist/index.js
                  const summaryPartIndices = Object.entries(
                    activeReasoningPart.summaryParts
                  ).filter(
-@@ -9255,6 +9345,7 @@
+@@ -9255,6 +9345,7 @@ var OpenAIResponsesLanguageModel = class {
                      providerMetadata: {
                        [providerOptionsName]: {
                          itemId: value.item.id,
@@ -452,7 +490,7 @@ diff --git a/dist/index.js b/dist/index.js
                          reasoningEncryptedContent: (_r = value.item.encrypted_content) != null ? _r : null
                        }
                      }
-@@ -9377,11 +9468,11 @@
+@@ -9377,11 +9468,11 @@ var OpenAIResponsesLanguageModel = class {
                  });
                }
              } else if (isResponseCreatedChunk(value)) {
@@ -466,7 +504,7 @@ diff --git a/dist/index.js b/dist/index.js
                  modelId: value.response.model
                });
              } else if (isTextDeltaChunk(value)) {
-@@ -9415,7 +9506,8 @@
+@@ -9415,7 +9506,8 @@ var OpenAIResponsesLanguageModel = class {
                        id: `${value.item_id}:${summaryIndex}`,
                        providerMetadata: {
                          [providerOptionsName]: {
@@ -476,7 +514,7 @@ diff --git a/dist/index.js b/dist/index.js
                          }
                        }
                      });
-@@ -9428,6 +9520,7 @@
+@@ -9428,6 +9520,7 @@ var OpenAIResponsesLanguageModel = class {
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -484,7 +522,7 @@ diff --git a/dist/index.js b/dist/index.js
                        reasoningEncryptedContent: (_w = (_v = activeReasoning[value.item_id]) == null ? void 0 : _v.encryptedContent) != null ? _w : null
                      }
                    }
-@@ -9440,10 +9533,13 @@
+@@ -9440,10 +9533,13 @@ var OpenAIResponsesLanguageModel = class {
                  delta: value.delta,
                  providerMetadata: {
                    [providerOptionsName]: {
@@ -499,7 +537,7 @@ diff --git a/dist/index.js b/dist/index.js
              } else if (value.type === "response.reasoning_summary_part.done") {
                if (store) {
                  controller.enqueue({
-@@ -9451,7 +9547,8 @@
+@@ -9451,7 +9547,8 @@ var OpenAIResponsesLanguageModel = class {
                    id: `${value.item_id}:${value.summary_index}`,
                    providerMetadata: {
                      [providerOptionsName]: {
@@ -510,9 +548,27 @@ diff --git a/dist/index.js b/dist/index.js
                    }
                  });
 diff --git a/dist/index.mjs b/dist/index.mjs
+index 8793bdc531ab0121adb7123cff09dbeb69ef865a..de2f065a6c7a7c5ae4a48b8e6977eff4e0277377 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -871,6 +871,7 @@
+@@ -782,13 +782,13 @@ var openaiChatChunkSchema = lazySchema2(
+               refusal: z2.string().nullish(),
+               tool_calls: z2.array(
+                 z2.object({
+-                  index: z2.number(),
++                  index: z2.number().nullish(),
+                   id: z2.string().nullish(),
+-                  type: z2.literal("function").nullish(),
++                  type: z2.string().nullish(),
+                   function: z2.object({
+                     name: z2.string().nullish(),
+                     arguments: z2.string().nullish()
+-                  })
++                  }).nullish()
+                 })
+               ).nullish(),
+               annotations: z2.array(
+@@ -871,6 +871,7 @@ var openaiLanguageModelChatOptions = lazySchema3(
         * the GPT tokenizer) to an associated bias value from -100 to 100.
         */
        logitBias: z3.record(z3.coerce.number(), z3.number()).optional(),
@@ -520,7 +576,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
        /**
         * Return the log probabilities of the tokens.
         *
-@@ -1164,7 +1165,7 @@
+@@ -1164,7 +1165,7 @@ var OpenAIChatLanguageModel = class {
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -529,7 +585,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
        if (openaiOptions.reasoningEffort !== "none" || !modelCapabilities.supportsNonReasoningParameters) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -1366,9 +1367,7 @@
+@@ -1366,9 +1367,7 @@ var OpenAIChatLanguageModel = class {
      const body = {
        ...args,
        stream: true,
@@ -540,7 +596,23 @@ diff --git a/dist/index.mjs b/dist/index.mjs
      };
      const url = this.config.url({
        path: "/chat/completions",
-@@ -2198,7 +2197,8 @@
+@@ -1514,7 +1513,6 @@ var OpenAIChatLanguageModel = class {
+             if (isActiveText) {
+               controller.enqueue({ type: "text-end", id: "0" });
+             }
+-            toolCallTracker.flush();
+             if (rawFinishReason != null) {
+               finishReason = {
+                 unified: mapOpenAIFinishReason({
+@@ -1524,6 +1522,7 @@ var OpenAIChatLanguageModel = class {
+                 raw: rawFinishReason
+               };
+             }
++            toolCallTracker.flush({ finishReason: rawFinishReason != null ? finishReason.unified : void 0 });
+             if (hasLogprobs) {
+               providerMetadata.openai.logprobs = streamedLogprobs;
+             }
+@@ -2198,7 +2197,8 @@ var openaiImageResponseSchema = lazySchema8(
        created: z8.number().nullish(),
        data: z8.array(
          z8.object({
@@ -550,7 +622,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
            revised_prompt: z8.string().nullish()
          })
        ),
-@@ -2439,7 +2439,11 @@
+@@ -2439,7 +2439,11 @@ var OpenAIImageModel = class {
          fetch: this.config.fetch
        });
        return {
@@ -563,7 +635,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
          warnings,
          usage: response2.usage != null ? {
            inputTokens: (_e = response2.usage.input_tokens) != null ? _e : void 0,
-@@ -2510,7 +2514,11 @@
+@@ -2510,7 +2514,11 @@ var OpenAIImageModel = class {
        fetch: this.config.fetch
      });
      return {
@@ -576,7 +648,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
        warnings,
        usage: response.usage != null ? {
          inputTokens: (_i = response.usage.input_tokens) != null ? _i : void 0,
-@@ -4402,6 +4410,9 @@
+@@ -4402,6 +4410,9 @@ function isFileId(data, prefixes) {
    if (!prefixes) return false;
    return prefixes.some((prefix) => data.startsWith(prefix));
  }
@@ -586,7 +658,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
  async function convertToOpenAIResponsesInput({
    prompt,
    toolNameMapping,
-@@ -4745,7 +4756,8 @@
+@@ -4745,7 +4756,8 @@ async function convertToOpenAIResponsesInput({
            switch (part.type) {
              case "text": {
                const providerOpts = (_a2 = part.providerOptions) == null ? void 0 : _a2[providerOptionsName];
@@ -596,7 +668,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                const phase = providerOpts == null ? void 0 : providerOpts.phase;
                if (hasConversation && id != null) {
                  break;
-@@ -4756,10 +4768,11 @@
+@@ -4756,10 +4768,11 @@ async function convertToOpenAIResponsesInput({
                  break;
                }
                input.push({
@@ -609,7 +681,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                  ...phase != null && { phase }
                });
                break;
-@@ -5099,20 +5112,32 @@
+@@ -5099,21 +5112,33 @@ async function convertToOpenAIResponsesInput({
                  providerOptions: part.providerOptions,
                  schema: openaiResponsesReasoningProviderOptionsSchema
                });
@@ -634,7 +706,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                        id: reasoningId,
                        summary: []
                      };
-+                  }
+                   }
 +                } else if ((providerOptions2 == null ? void 0 : providerOptions2.rawReasoningContent) && part.text.length > 0) {
 +                  const item = reasoningMessage ?? { type: "reasoning", summary: [] };
 +                  (item.content ??= []).push({ type: "reasoning_text", text: part.text });
@@ -644,10 +716,11 @@ diff --git a/dist/index.mjs b/dist/index.mjs
 +                  if (reasoningMessage === void 0) {
 +                    reasoningMessages[reasoningKey] = item;
 +                    input.push(item);
-                   }
++                  }
                  } else {
                    const summaryParts = [];
-@@ -5128,13 +5153,13 @@
+                   if (part.text.length > 0) {
+@@ -5128,13 +5153,13 @@ async function convertToOpenAIResponsesInput({
                      });
                    }
                    if (reasoningMessage === void 0) {
@@ -663,7 +736,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                    } else {
                      reasoningMessage.summary.push(...summaryParts);
                      if ((providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent) != null) {
-@@ -5144,7 +5169,14 @@
+@@ -5144,7 +5169,14 @@ async function convertToOpenAIResponsesInput({
                  }
                } else {
                  const encryptedContent = providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent;
@@ -679,7 +752,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                    const summaryParts = [];
                    if (part.text.length > 0) {
                      summaryParts.push({
-@@ -5495,14 +5527,14 @@
+@@ -5495,14 +5527,14 @@ ${text}`,
      }
    }
    if (!store && input.some(
@@ -696,7 +769,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
      );
    }
    if (droppedAdditionalToolNames.size > 0) {
-@@ -5518,7 +5550,8 @@
+@@ -5518,7 +5550,8 @@ var openaiResponsesReasoningProviderOptionsSchema = lazySchema23(
    () => zodSchema23(
      z24.object({
        itemId: z24.string().nullish(),
@@ -706,7 +779,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
      })
    )
  );
-@@ -5974,11 +6007,11 @@
+@@ -5974,11 +6007,11 @@ var openaiResponsesChunkSchema = lazySchema24(
        }),
        z25.object({
          type: z25.literal("response.failed"),
@@ -720,7 +793,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
              message: z25.string()
            }).nullish(),
            incomplete_details: z25.object({ reason: z25.string() }).nullish(),
-@@ -5992,9 +6025,9 @@
+@@ -5992,9 +6025,9 @@ var openaiResponsesChunkSchema = lazySchema24(
        z25.object({
          type: z25.literal("response.created"),
          response: z25.object({
@@ -733,7 +806,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
            service_tier: z25.string().nullish()
          })
        }),
-@@ -6010,14 +6043,15 @@
+@@ -6010,14 +6043,15 @@ var openaiResponsesChunkSchema = lazySchema24(
            z25.object({
              type: z25.literal("reasoning"),
              id: z25.string(),
@@ -751,7 +824,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
              async: z25.boolean().nullish(),
              namespace: z25.string().nullish()
            }),
-@@ -6109,7 +6143,8 @@
+@@ -6109,7 +6143,8 @@ var openaiResponsesChunkSchema = lazySchema24(
            z25.object({
              type: z25.literal("compaction"),
              id: z25.string(),
@@ -761,7 +834,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
            }),
            z25.object({
              type: z25.literal("shell_call_output"),
-@@ -6164,7 +6199,8 @@
+@@ -6164,7 +6199,8 @@ var openaiResponsesChunkSchema = lazySchema24(
            z25.object({
              type: z25.literal("reasoning"),
              id: z25.string(),
@@ -771,7 +844,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
            }),
            z25.object({
              type: z25.literal("function_call"),
-@@ -6419,8 +6455,8 @@
+@@ -6419,8 +6455,8 @@ var openaiResponsesChunkSchema = lazySchema24(
          annotation: z25.discriminatedUnion("type", [
            z25.object({
              type: z25.literal("url_citation"),
@@ -782,7 +855,8 @@ diff --git a/dist/index.mjs b/dist/index.mjs
              url: z25.string(),
              title: z25.string()
            }),
-@@ -6454,6 +6490,11 @@
+@@ -6453,7 +6489,12 @@ var openaiResponsesChunkSchema = lazySchema24(
+       z25.object({
          type: z25.literal("response.reasoning_summary_text.delta"),
          item_id: z25.string(),
 -        summary_index: z25.number(),
@@ -795,7 +869,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
          delta: z25.string()
        }),
        z25.object({
-@@ -6527,8 +6568,8 @@
+@@ -6527,8 +6568,8 @@ var openaiResponsesResponseSchema = lazySchema24(
                      z25.discriminatedUnion("type", [
                        z25.object({
                          type: z25.literal("url_citation"),
@@ -806,7 +880,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                          url: z25.string(),
                          title: z25.string()
                        }),
-@@ -6552,7 +6593,7 @@
+@@ -6552,7 +6593,7 @@ var openaiResponsesResponseSchema = lazySchema24(
                          index: z25.number()
                        })
                      ])
@@ -815,7 +889,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                  }),
                  z25.object({
                    type: z25.literal("refusal"),
-@@ -6652,6 +6693,7 @@
+@@ -6652,6 +6693,7 @@ var openaiResponsesResponseSchema = lazySchema24(
              type: z25.literal("reasoning"),
              id: z25.string(),
              encrypted_content: z25.string().nullish(),
@@ -823,7 +897,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
              summary: z25.array(
                z25.object({
                  type: z25.literal("summary_text"),
-@@ -7890,7 +7932,7 @@
+@@ -7890,7 +7932,7 @@ var OpenAIResponsesLanguageModel = class {
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -832,7 +906,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
        if (!((openaiOptions == null ? void 0 : openaiOptions.reasoningEffort) === "none" && modelCapabilities.supportsNonReasoningParameters)) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -8037,6 +8079,21 @@
+@@ -8037,6 +8079,21 @@ var OpenAIResponsesLanguageModel = class {
      for (const part of response.output) {
        switch (part.type) {
          case "reasoning": {
@@ -854,7 +928,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
            if (part.summary.length === 0) {
              part.summary.push({ type: "summary_text", text: "" });
            }
-@@ -8047,6 +8104,7 @@
+@@ -8047,6 +8104,7 @@ var OpenAIResponsesLanguageModel = class {
                providerMetadata: {
                  [providerOptionsName]: {
                    itemId: part.id,
@@ -862,7 +936,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                    reasoningEncryptedContent: (_c = part.encrypted_content) != null ? _c : null
                  }
                }
-@@ -8636,6 +8694,19 @@
+@@ -8636,6 +8694,19 @@ var OpenAIResponsesLanguageModel = class {
      let hasFunctionCall = false;
      let hasRefusal = false;
      const activeReasoning = {};
@@ -882,7 +956,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
      let serviceTier;
      let reasoningContext;
      let promptCacheDiagnostics;
-@@ -8864,6 +8935,7 @@
+@@ -8864,6 +8935,7 @@ var OpenAIResponsesLanguageModel = class {
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item.id,
@@ -890,7 +964,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                        reasoningEncryptedContent: (_c = value.item.encrypted_content) != null ? _c : null
                      }
                    }
-@@ -9371,7 +9443,25 @@
+@@ -9371,7 +9443,25 @@ var OpenAIResponsesLanguageModel = class {
                    }
                  });
                } else if (value.item.type === "reasoning") {
@@ -917,7 +991,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                  const summaryPartIndices = Object.entries(
                    activeReasoningPart.summaryParts
                  ).filter(
-@@ -9384,6 +9474,7 @@
+@@ -9384,6 +9474,7 @@ var OpenAIResponsesLanguageModel = class {
                      providerMetadata: {
                        [providerOptionsName]: {
                          itemId: value.item.id,
@@ -925,7 +999,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                          reasoningEncryptedContent: (_r = value.item.encrypted_content) != null ? _r : null
                        }
                      }
-@@ -9506,11 +9597,11 @@
+@@ -9506,11 +9597,11 @@ var OpenAIResponsesLanguageModel = class {
                  });
                }
              } else if (isResponseCreatedChunk(value)) {
@@ -939,7 +1013,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                  modelId: value.response.model
                });
              } else if (isTextDeltaChunk(value)) {
-@@ -9544,7 +9635,8 @@
+@@ -9544,7 +9635,8 @@ var OpenAIResponsesLanguageModel = class {
                        id: `${value.item_id}:${summaryIndex}`,
                        providerMetadata: {
                          [providerOptionsName]: {
@@ -949,7 +1023,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                          }
                        }
                      });
-@@ -9557,6 +9649,7 @@
+@@ -9557,6 +9649,7 @@ var OpenAIResponsesLanguageModel = class {
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -957,7 +1031,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                        reasoningEncryptedContent: (_w = (_v = activeReasoning[value.item_id]) == null ? void 0 : _v.encryptedContent) != null ? _w : null
                      }
                    }
-@@ -9569,10 +9662,13 @@
+@@ -9569,10 +9662,13 @@ var OpenAIResponsesLanguageModel = class {
                  delta: value.delta,
                  providerMetadata: {
                    [providerOptionsName]: {
@@ -972,7 +1046,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
              } else if (value.type === "response.reasoning_summary_part.done") {
                if (store) {
                  controller.enqueue({
-@@ -9580,7 +9676,8 @@
+@@ -9580,7 +9676,8 @@ var OpenAIResponsesLanguageModel = class {
                    id: `${value.item_id}:${value.summary_index}`,
                    providerMetadata: {
                      [providerOptionsName]: {
@@ -983,9 +1057,10 @@ diff --git a/dist/index.mjs b/dist/index.mjs
                    }
                  });
 diff --git a/dist/internal/index.d.mts b/dist/internal/index.d.mts
+index 2840809631b33c70af5eecb6dde51349b6c5a02f..a2d195948cfdaafb7f9d14ab6e752320237ef62e 100644
 --- a/dist/internal/index.d.mts
 +++ b/dist/internal/index.d.mts
-@@ -6,6 +6,7 @@
+@@ -6,6 +6,7 @@ import { z } from 'zod/v4';
  type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6.2-astra' | 'gpt-6.2-sol' | 'gpt-6.3-astra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
  declare const openaiLanguageModelChatOptions: _ai_sdk_provider_utils.LazySchema<{
      logitBias?: Record<number, number> | undefined;
@@ -993,7 +1068,7 @@ diff --git a/dist/internal/index.d.mts b/dist/internal/index.d.mts
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
-@@ -1179,6 +1180,7 @@
+@@ -1179,6 +1180,7 @@ type ResponsesProviderMetadata = {
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
      reasoningEncryptedContent?: string | null;
@@ -1002,9 +1077,10 @@ diff --git a/dist/internal/index.d.mts b/dist/internal/index.d.mts
  type OpenaiResponsesReasoningProviderMetadata = {
      openai: ResponsesReasoningProviderMetadata;
 diff --git a/dist/internal/index.d.ts b/dist/internal/index.d.ts
+index 2840809631b33c70af5eecb6dde51349b6c5a02f..a2d195948cfdaafb7f9d14ab6e752320237ef62e 100644
 --- a/dist/internal/index.d.ts
 +++ b/dist/internal/index.d.ts
-@@ -6,6 +6,7 @@
+@@ -6,6 +6,7 @@ import { z } from 'zod/v4';
  type OpenAIChatModelId = 'o1' | 'o1-2024-12-17' | 'o3-mini' | 'o3-mini-2025-01-31' | 'o3' | 'o3-2025-04-16' | 'o4-mini' | 'o4-mini-2025-04-16' | 'gpt-4.1' | 'gpt-4.1-2025-04-14' | 'gpt-4.1-mini' | 'gpt-4.1-mini-2025-04-14' | 'gpt-4.1-nano' | 'gpt-4.1-nano-2025-04-14' | 'gpt-4o' | 'gpt-4o-2024-05-13' | 'gpt-4o-2024-08-06' | 'gpt-4o-2024-11-20' | 'gpt-4o-audio-preview' | 'gpt-4o-audio-preview-2024-12-17' | 'gpt-4o-audio-preview-2025-06-03' | 'gpt-4o-mini' | 'gpt-4o-mini-2024-07-18' | 'gpt-4o-mini-audio-preview' | 'gpt-4o-mini-audio-preview-2024-12-17' | 'gpt-4o-search-preview' | 'gpt-4o-search-preview-2025-03-11' | 'gpt-4o-mini-search-preview' | 'gpt-4o-mini-search-preview-2025-03-11' | 'gpt-3.5-turbo-0125' | 'gpt-3.5-turbo' | 'gpt-3.5-turbo-1106' | 'gpt-3.5-turbo-16k' | 'gpt-5' | 'gpt-5-2025-08-07' | 'gpt-5-mini' | 'gpt-5-mini-2025-08-07' | 'gpt-5-nano' | 'gpt-5-nano-2025-08-07' | 'gpt-5-chat-latest' | 'gpt-5.1' | 'gpt-5.1-2025-11-13' | 'gpt-5.1-chat-latest' | 'gpt-5.2' | 'gpt-5.2-2025-12-11' | 'gpt-5.2-chat-latest' | 'gpt-5.2-pro' | 'gpt-5.2-pro-2025-12-11' | 'gpt-5.3-chat-latest' | 'gpt-5.4' | 'gpt-5.4-2026-03-05' | 'gpt-5.4-mini' | 'gpt-5.4-mini-2026-03-17' | 'gpt-5.4-nano' | 'gpt-5.4-nano-2026-03-17' | 'gpt-5.4-pro' | 'gpt-5.4-pro-2026-03-05' | 'gpt-5.5' | 'gpt-5.5-2026-04-23' | 'gpt-5.6' | 'gpt-5.6-luna' | 'gpt-5.6-sol' | 'gpt-5.6-terra' | 'gpt-6-astra' | 'gpt-6.1-sol' | 'gpt-6.1-terra' | 'gpt-6.2-astra' | 'gpt-6.2-sol' | 'gpt-6.3-astra' | 'gpt-6-luna' | 'gpt-6-sol' | (string & {});
  declare const openaiLanguageModelChatOptions: _ai_sdk_provider_utils.LazySchema<{
      logitBias?: Record<number, number> | undefined;
@@ -1012,7 +1088,7 @@ diff --git a/dist/internal/index.d.ts b/dist/internal/index.d.ts
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
-@@ -1179,6 +1180,7 @@
+@@ -1179,6 +1180,7 @@ type ResponsesProviderMetadata = {
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
      reasoningEncryptedContent?: string | null;
@@ -1021,9 +1097,10 @@ diff --git a/dist/internal/index.d.ts b/dist/internal/index.d.ts
  type OpenaiResponsesReasoningProviderMetadata = {
      openai: ResponsesReasoningProviderMetadata;
 diff --git a/dist/internal/index.js b/dist/internal/index.js
+index 9ec942bd05daa14e5999793392493ee7ed197e3c..7df275814ec01eac0b96a9cd7e9cf55dc67967de 100644
 --- a/dist/internal/index.js
 +++ b/dist/internal/index.js
-@@ -908,6 +908,7 @@
+@@ -908,6 +908,7 @@ var openaiLanguageModelChatOptions = (0, import_provider_utils4.lazySchema)(
         * the GPT tokenizer) to an associated bias value from -100 to 100.
         */
        logitBias: import_v43.z.record(import_v43.z.coerce.number(), import_v43.z.number()).optional(),
@@ -1031,7 +1108,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
        /**
         * Return the log probabilities of the tokens.
         *
-@@ -1199,7 +1200,7 @@
+@@ -1199,7 +1200,7 @@ var OpenAIChatLanguageModel = class {
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -1040,7 +1117,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
        if (openaiOptions.reasoningEffort !== "none" || !modelCapabilities.supportsNonReasoningParameters) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -1401,9 +1402,7 @@
+@@ -1401,9 +1402,7 @@ var OpenAIChatLanguageModel = class {
      const body = {
        ...args,
        stream: true,
@@ -1051,7 +1128,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
      };
      const url = this.config.url({
        path: "/chat/completions",
-@@ -2196,7 +2195,8 @@
+@@ -2196,7 +2195,8 @@ var openaiImageResponseSchema = (0, import_provider_utils12.lazySchema)(
        created: import_v48.z.number().nullish(),
        data: import_v48.z.array(
          import_v48.z.object({
@@ -1061,7 +1138,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
            revised_prompt: import_v48.z.string().nullish()
          })
        ),
-@@ -2434,7 +2434,11 @@
+@@ -2434,7 +2434,11 @@ var OpenAIImageModel = class {
          fetch: this.config.fetch
        });
        return {
@@ -1074,7 +1151,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
          warnings,
          usage: response2.usage != null ? {
            inputTokens: (_e = response2.usage.input_tokens) != null ? _e : void 0,
-@@ -2505,7 +2509,11 @@
+@@ -2505,7 +2509,11 @@ var OpenAIImageModel = class {
        fetch: this.config.fetch
      });
      return {
@@ -1087,7 +1164,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
        warnings,
        usage: response.usage != null ? {
          inputTokens: (_i = response.usage.input_tokens) != null ? _i : void 0,
-@@ -4291,6 +4299,9 @@
+@@ -4291,6 +4299,9 @@ function isFileId(data, prefixes) {
    if (!prefixes) return false;
    return prefixes.some((prefix) => data.startsWith(prefix));
  }
@@ -1097,7 +1174,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
  async function convertToOpenAIResponsesInput({
    prompt,
    toolNameMapping,
-@@ -4634,7 +4645,8 @@
+@@ -4634,7 +4645,8 @@ async function convertToOpenAIResponsesInput({
            switch (part.type) {
              case "text": {
                const providerOpts = (_a2 = part.providerOptions) == null ? void 0 : _a2[providerOptionsName];
@@ -1107,7 +1184,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                const phase = providerOpts == null ? void 0 : providerOpts.phase;
                if (hasConversation && id != null) {
                  break;
-@@ -4645,10 +4657,11 @@
+@@ -4645,10 +4657,11 @@ async function convertToOpenAIResponsesInput({
                  break;
                }
                input.push({
@@ -1120,7 +1197,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                  ...phase != null && { phase }
                });
                break;
-@@ -4988,20 +5001,32 @@
+@@ -4988,21 +5001,33 @@ async function convertToOpenAIResponsesInput({
                  providerOptions: part.providerOptions,
                  schema: openaiResponsesReasoningProviderOptionsSchema
                });
@@ -1145,7 +1222,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                        id: reasoningId,
                        summary: []
                      };
-+                  }
+                   }
 +                } else if ((providerOptions2 == null ? void 0 : providerOptions2.rawReasoningContent) && part.text.length > 0) {
 +                  const item = reasoningMessage ?? { type: "reasoning", summary: [] };
 +                  (item.content ??= []).push({ type: "reasoning_text", text: part.text });
@@ -1155,10 +1232,11 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
 +                  if (reasoningMessage === void 0) {
 +                    reasoningMessages[reasoningKey] = item;
 +                    input.push(item);
-                   }
++                  }
                  } else {
                    const summaryParts = [];
-@@ -5017,13 +5042,13 @@
+                   if (part.text.length > 0) {
+@@ -5017,13 +5042,13 @@ async function convertToOpenAIResponsesInput({
                      });
                    }
                    if (reasoningMessage === void 0) {
@@ -1174,7 +1252,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                    } else {
                      reasoningMessage.summary.push(...summaryParts);
                      if ((providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent) != null) {
-@@ -5033,7 +5058,14 @@
+@@ -5033,7 +5058,14 @@ async function convertToOpenAIResponsesInput({
                  }
                } else {
                  const encryptedContent = providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent;
@@ -1190,7 +1268,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                    const summaryParts = [];
                    if (part.text.length > 0) {
                      summaryParts.push({
-@@ -5384,14 +5416,14 @@
+@@ -5384,14 +5416,14 @@ ${text}`,
      }
    }
    if (!store && input.some(
@@ -1207,7 +1285,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
      );
    }
    if (droppedAdditionalToolNames.size > 0) {
-@@ -5407,7 +5439,8 @@
+@@ -5407,7 +5439,8 @@ var openaiResponsesReasoningProviderOptionsSchema = (0, import_provider_utils28.
    () => (0, import_provider_utils28.zodSchema)(
      import_v421.z.object({
        itemId: import_v421.z.string().nullish(),
@@ -1217,7 +1295,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
      })
    )
  );
-@@ -5860,11 +5893,11 @@
+@@ -5860,11 +5893,11 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
        }),
        import_v422.z.object({
          type: import_v422.z.literal("response.failed"),
@@ -1231,7 +1309,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
              message: import_v422.z.string()
            }).nullish(),
            incomplete_details: import_v422.z.object({ reason: import_v422.z.string() }).nullish(),
-@@ -5878,9 +5911,9 @@
+@@ -5878,9 +5911,9 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
        import_v422.z.object({
          type: import_v422.z.literal("response.created"),
          response: import_v422.z.object({
@@ -1244,7 +1322,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
            service_tier: import_v422.z.string().nullish()
          })
        }),
-@@ -5896,14 +5929,15 @@
+@@ -5896,14 +5929,15 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
            import_v422.z.object({
              type: import_v422.z.literal("reasoning"),
              id: import_v422.z.string(),
@@ -1262,7 +1340,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
              async: import_v422.z.boolean().nullish(),
              namespace: import_v422.z.string().nullish()
            }),
-@@ -5995,7 +6029,8 @@
+@@ -5995,7 +6029,8 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
            import_v422.z.object({
              type: import_v422.z.literal("compaction"),
              id: import_v422.z.string(),
@@ -1272,7 +1350,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
            }),
            import_v422.z.object({
              type: import_v422.z.literal("shell_call_output"),
-@@ -6050,7 +6085,8 @@
+@@ -6050,7 +6085,8 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
            import_v422.z.object({
              type: import_v422.z.literal("reasoning"),
              id: import_v422.z.string(),
@@ -1282,7 +1360,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
            }),
            import_v422.z.object({
              type: import_v422.z.literal("function_call"),
-@@ -6305,8 +6341,8 @@
+@@ -6305,8 +6341,8 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
          annotation: import_v422.z.discriminatedUnion("type", [
            import_v422.z.object({
              type: import_v422.z.literal("url_citation"),
@@ -1293,7 +1371,8 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
              url: import_v422.z.string(),
              title: import_v422.z.string()
            }),
-@@ -6340,6 +6376,11 @@
+@@ -6339,7 +6375,12 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
+       import_v422.z.object({
          type: import_v422.z.literal("response.reasoning_summary_text.delta"),
          item_id: import_v422.z.string(),
 -        summary_index: import_v422.z.number(),
@@ -1306,7 +1385,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
          delta: import_v422.z.string()
        }),
        import_v422.z.object({
-@@ -6413,8 +6454,8 @@
+@@ -6413,8 +6454,8 @@ var openaiResponsesResponseSchema = (0, import_provider_utils29.lazySchema)(
                      import_v422.z.discriminatedUnion("type", [
                        import_v422.z.object({
                          type: import_v422.z.literal("url_citation"),
@@ -1317,7 +1396,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                          url: import_v422.z.string(),
                          title: import_v422.z.string()
                        }),
-@@ -6438,7 +6479,7 @@
+@@ -6438,7 +6479,7 @@ var openaiResponsesResponseSchema = (0, import_provider_utils29.lazySchema)(
                          index: import_v422.z.number()
                        })
                      ])
@@ -1326,7 +1405,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                  }),
                  import_v422.z.object({
                    type: import_v422.z.literal("refusal"),
-@@ -6538,6 +6579,7 @@
+@@ -6538,6 +6579,7 @@ var openaiResponsesResponseSchema = (0, import_provider_utils29.lazySchema)(
              type: import_v422.z.literal("reasoning"),
              id: import_v422.z.string(),
              encrypted_content: import_v422.z.string().nullish(),
@@ -1334,7 +1413,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
              summary: import_v422.z.array(
                import_v422.z.object({
                  type: import_v422.z.literal("summary_text"),
-@@ -8043,7 +8085,7 @@
+@@ -8043,7 +8085,7 @@ var OpenAIResponsesLanguageModel = class {
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -1343,7 +1422,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
        if (!((openaiOptions == null ? void 0 : openaiOptions.reasoningEffort) === "none" && modelCapabilities.supportsNonReasoningParameters)) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -8190,6 +8232,21 @@
+@@ -8190,6 +8232,21 @@ var OpenAIResponsesLanguageModel = class {
      for (const part of response.output) {
        switch (part.type) {
          case "reasoning": {
@@ -1365,7 +1444,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
            if (part.summary.length === 0) {
              part.summary.push({ type: "summary_text", text: "" });
            }
-@@ -8200,6 +8257,7 @@
+@@ -8200,6 +8257,7 @@ var OpenAIResponsesLanguageModel = class {
                providerMetadata: {
                  [providerOptionsName]: {
                    itemId: part.id,
@@ -1373,7 +1452,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                    reasoningEncryptedContent: (_c = part.encrypted_content) != null ? _c : null
                  }
                }
-@@ -8789,6 +8847,19 @@
+@@ -8789,6 +8847,19 @@ var OpenAIResponsesLanguageModel = class {
      let hasFunctionCall = false;
      let hasRefusal = false;
      const activeReasoning = {};
@@ -1393,7 +1472,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
      let serviceTier;
      let reasoningContext;
      let promptCacheDiagnostics;
-@@ -9017,6 +9088,7 @@
+@@ -9017,6 +9088,7 @@ var OpenAIResponsesLanguageModel = class {
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item.id,
@@ -1401,7 +1480,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                        reasoningEncryptedContent: (_c = value.item.encrypted_content) != null ? _c : null
                      }
                    }
-@@ -9524,7 +9596,25 @@
+@@ -9524,7 +9596,25 @@ var OpenAIResponsesLanguageModel = class {
                    }
                  });
                } else if (value.item.type === "reasoning") {
@@ -1428,7 +1507,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                  const summaryPartIndices = Object.entries(
                    activeReasoningPart.summaryParts
                  ).filter(
-@@ -9537,6 +9627,7 @@
+@@ -9537,6 +9627,7 @@ var OpenAIResponsesLanguageModel = class {
                      providerMetadata: {
                        [providerOptionsName]: {
                          itemId: value.item.id,
@@ -1436,7 +1515,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                          reasoningEncryptedContent: (_r = value.item.encrypted_content) != null ? _r : null
                        }
                      }
-@@ -9659,11 +9750,11 @@
+@@ -9659,11 +9750,11 @@ var OpenAIResponsesLanguageModel = class {
                  });
                }
              } else if (isResponseCreatedChunk(value)) {
@@ -1450,7 +1529,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                  modelId: value.response.model
                });
              } else if (isTextDeltaChunk(value)) {
-@@ -9697,7 +9788,8 @@
+@@ -9697,7 +9788,8 @@ var OpenAIResponsesLanguageModel = class {
                        id: `${value.item_id}:${summaryIndex}`,
                        providerMetadata: {
                          [providerOptionsName]: {
@@ -1460,7 +1539,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                          }
                        }
                      });
-@@ -9710,6 +9802,7 @@
+@@ -9710,6 +9802,7 @@ var OpenAIResponsesLanguageModel = class {
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -1468,7 +1547,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                        reasoningEncryptedContent: (_w = (_v = activeReasoning[value.item_id]) == null ? void 0 : _v.encryptedContent) != null ? _w : null
                      }
                    }
-@@ -9722,10 +9815,13 @@
+@@ -9722,10 +9815,13 @@ var OpenAIResponsesLanguageModel = class {
                  delta: value.delta,
                  providerMetadata: {
                    [providerOptionsName]: {
@@ -1483,7 +1562,7 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
              } else if (value.type === "response.reasoning_summary_part.done") {
                if (store) {
                  controller.enqueue({
-@@ -9733,7 +9829,8 @@
+@@ -9733,7 +9829,8 @@ var OpenAIResponsesLanguageModel = class {
                    id: `${value.item_id}:${value.summary_index}`,
                    providerMetadata: {
                      [providerOptionsName]: {
@@ -1494,9 +1573,10 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
                    }
                  });
 diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
+index 1eb991177af272f0cec9b9df3a0c7a05fea212fb..ab2f062c64a41e6dedb1e8c6bbd68669550f4e02 100644
 --- a/dist/internal/index.mjs
 +++ b/dist/internal/index.mjs
-@@ -863,6 +863,7 @@
+@@ -863,6 +863,7 @@ var openaiLanguageModelChatOptions = lazySchema3(
         * the GPT tokenizer) to an associated bias value from -100 to 100.
         */
        logitBias: z3.record(z3.coerce.number(), z3.number()).optional(),
@@ -1504,7 +1584,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
        /**
         * Return the log probabilities of the tokens.
         *
-@@ -1156,7 +1157,7 @@
+@@ -1156,7 +1157,7 @@ var OpenAIChatLanguageModel = class {
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -1513,7 +1593,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
        if (openaiOptions.reasoningEffort !== "none" || !modelCapabilities.supportsNonReasoningParameters) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -1358,9 +1359,7 @@
+@@ -1358,9 +1359,7 @@ var OpenAIChatLanguageModel = class {
      const body = {
        ...args,
        stream: true,
@@ -1524,7 +1604,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
      };
      const url = this.config.url({
        path: "/chat/completions",
-@@ -2190,7 +2189,8 @@
+@@ -2190,7 +2189,8 @@ var openaiImageResponseSchema = lazySchema8(
        created: z8.number().nullish(),
        data: z8.array(
          z8.object({
@@ -1534,7 +1614,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
            revised_prompt: z8.string().nullish()
          })
        ),
-@@ -2431,7 +2431,11 @@
+@@ -2431,7 +2431,11 @@ var OpenAIImageModel = class {
          fetch: this.config.fetch
        });
        return {
@@ -1547,7 +1627,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
          warnings,
          usage: response2.usage != null ? {
            inputTokens: (_e = response2.usage.input_tokens) != null ? _e : void 0,
-@@ -2502,7 +2506,11 @@
+@@ -2502,7 +2506,11 @@ var OpenAIImageModel = class {
        fetch: this.config.fetch
      });
      return {
@@ -1560,7 +1640,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
        warnings,
        usage: response.usage != null ? {
          inputTokens: (_i = response.usage.input_tokens) != null ? _i : void 0,
-@@ -4361,6 +4369,9 @@
+@@ -4361,6 +4369,9 @@ function isFileId(data, prefixes) {
    if (!prefixes) return false;
    return prefixes.some((prefix) => data.startsWith(prefix));
  }
@@ -1570,7 +1650,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
  async function convertToOpenAIResponsesInput({
    prompt,
    toolNameMapping,
-@@ -4704,7 +4715,8 @@
+@@ -4704,7 +4715,8 @@ async function convertToOpenAIResponsesInput({
            switch (part.type) {
              case "text": {
                const providerOpts = (_a2 = part.providerOptions) == null ? void 0 : _a2[providerOptionsName];
@@ -1580,7 +1660,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                const phase = providerOpts == null ? void 0 : providerOpts.phase;
                if (hasConversation && id != null) {
                  break;
-@@ -4715,10 +4727,11 @@
+@@ -4715,10 +4727,11 @@ async function convertToOpenAIResponsesInput({
                  break;
                }
                input.push({
@@ -1593,7 +1673,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                  ...phase != null && { phase }
                });
                break;
-@@ -5058,20 +5071,32 @@
+@@ -5058,21 +5071,33 @@ async function convertToOpenAIResponsesInput({
                  providerOptions: part.providerOptions,
                  schema: openaiResponsesReasoningProviderOptionsSchema
                });
@@ -1618,7 +1698,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                        id: reasoningId,
                        summary: []
                      };
-+                  }
+                   }
 +                } else if ((providerOptions2 == null ? void 0 : providerOptions2.rawReasoningContent) && part.text.length > 0) {
 +                  const item = reasoningMessage ?? { type: "reasoning", summary: [] };
 +                  (item.content ??= []).push({ type: "reasoning_text", text: part.text });
@@ -1628,10 +1708,11 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
 +                  if (reasoningMessage === void 0) {
 +                    reasoningMessages[reasoningKey] = item;
 +                    input.push(item);
-                   }
++                  }
                  } else {
                    const summaryParts = [];
-@@ -5087,13 +5112,13 @@
+                   if (part.text.length > 0) {
+@@ -5087,13 +5112,13 @@ async function convertToOpenAIResponsesInput({
                      });
                    }
                    if (reasoningMessage === void 0) {
@@ -1647,7 +1728,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                    } else {
                      reasoningMessage.summary.push(...summaryParts);
                      if ((providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent) != null) {
-@@ -5103,7 +5128,14 @@
+@@ -5103,7 +5128,14 @@ async function convertToOpenAIResponsesInput({
                  }
                } else {
                  const encryptedContent = providerOptions2 == null ? void 0 : providerOptions2.reasoningEncryptedContent;
@@ -1663,7 +1744,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                    const summaryParts = [];
                    if (part.text.length > 0) {
                      summaryParts.push({
-@@ -5454,14 +5486,14 @@
+@@ -5454,14 +5486,14 @@ ${text}`,
      }
    }
    if (!store && input.some(
@@ -1680,7 +1761,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
      );
    }
    if (droppedAdditionalToolNames.size > 0) {
-@@ -5477,7 +5509,8 @@
+@@ -5477,7 +5509,8 @@ var openaiResponsesReasoningProviderOptionsSchema = lazySchema20(
    () => zodSchema20(
      z21.object({
        itemId: z21.string().nullish(),
@@ -1690,7 +1771,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
      })
    )
  );
-@@ -5933,11 +5966,11 @@
+@@ -5933,11 +5966,11 @@ var openaiResponsesChunkSchema = lazySchema21(
        }),
        z22.object({
          type: z22.literal("response.failed"),
@@ -1704,7 +1785,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
              message: z22.string()
            }).nullish(),
            incomplete_details: z22.object({ reason: z22.string() }).nullish(),
-@@ -5951,9 +5984,9 @@
+@@ -5951,9 +5984,9 @@ var openaiResponsesChunkSchema = lazySchema21(
        z22.object({
          type: z22.literal("response.created"),
          response: z22.object({
@@ -1717,7 +1798,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
            service_tier: z22.string().nullish()
          })
        }),
-@@ -5969,14 +6002,15 @@
+@@ -5969,14 +6002,15 @@ var openaiResponsesChunkSchema = lazySchema21(
            z22.object({
              type: z22.literal("reasoning"),
              id: z22.string(),
@@ -1735,7 +1816,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
              async: z22.boolean().nullish(),
              namespace: z22.string().nullish()
            }),
-@@ -6068,7 +6102,8 @@
+@@ -6068,7 +6102,8 @@ var openaiResponsesChunkSchema = lazySchema21(
            z22.object({
              type: z22.literal("compaction"),
              id: z22.string(),
@@ -1745,7 +1826,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
            }),
            z22.object({
              type: z22.literal("shell_call_output"),
-@@ -6123,7 +6158,8 @@
+@@ -6123,7 +6158,8 @@ var openaiResponsesChunkSchema = lazySchema21(
            z22.object({
              type: z22.literal("reasoning"),
              id: z22.string(),
@@ -1755,7 +1836,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
            }),
            z22.object({
              type: z22.literal("function_call"),
-@@ -6378,8 +6414,8 @@
+@@ -6378,8 +6414,8 @@ var openaiResponsesChunkSchema = lazySchema21(
          annotation: z22.discriminatedUnion("type", [
            z22.object({
              type: z22.literal("url_citation"),
@@ -1766,7 +1847,8 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
              url: z22.string(),
              title: z22.string()
            }),
-@@ -6413,6 +6449,11 @@
+@@ -6412,7 +6448,12 @@ var openaiResponsesChunkSchema = lazySchema21(
+       z22.object({
          type: z22.literal("response.reasoning_summary_text.delta"),
          item_id: z22.string(),
 -        summary_index: z22.number(),
@@ -1779,7 +1861,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
          delta: z22.string()
        }),
        z22.object({
-@@ -6486,8 +6527,8 @@
+@@ -6486,8 +6527,8 @@ var openaiResponsesResponseSchema = lazySchema21(
                      z22.discriminatedUnion("type", [
                        z22.object({
                          type: z22.literal("url_citation"),
@@ -1790,7 +1872,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                          url: z22.string(),
                          title: z22.string()
                        }),
-@@ -6511,7 +6552,7 @@
+@@ -6511,7 +6552,7 @@ var openaiResponsesResponseSchema = lazySchema21(
                          index: z22.number()
                        })
                      ])
@@ -1799,7 +1881,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                  }),
                  z22.object({
                    type: z22.literal("refusal"),
-@@ -6611,6 +6652,7 @@
+@@ -6611,6 +6652,7 @@ var openaiResponsesResponseSchema = lazySchema21(
              type: z22.literal("reasoning"),
              id: z22.string(),
              encrypted_content: z22.string().nullish(),
@@ -1807,7 +1889,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
              summary: z22.array(
                z22.object({
                  type: z22.literal("summary_text"),
-@@ -8142,7 +8184,7 @@
+@@ -8142,7 +8184,7 @@ var OpenAIResponsesLanguageModel = class {
          details: "promptCacheRetention is not supported by GPT-6 and later models; use promptCacheOptions instead"
        });
      }
@@ -1816,7 +1898,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
        if (!((openaiOptions == null ? void 0 : openaiOptions.reasoningEffort) === "none" && modelCapabilities.supportsNonReasoningParameters)) {
          if (baseArgs.temperature != null) {
            baseArgs.temperature = void 0;
-@@ -8289,6 +8331,21 @@
+@@ -8289,6 +8331,21 @@ var OpenAIResponsesLanguageModel = class {
      for (const part of response.output) {
        switch (part.type) {
          case "reasoning": {
@@ -1838,7 +1920,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
            if (part.summary.length === 0) {
              part.summary.push({ type: "summary_text", text: "" });
            }
-@@ -8299,6 +8356,7 @@
+@@ -8299,6 +8356,7 @@ var OpenAIResponsesLanguageModel = class {
                providerMetadata: {
                  [providerOptionsName]: {
                    itemId: part.id,
@@ -1846,7 +1928,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                    reasoningEncryptedContent: (_c = part.encrypted_content) != null ? _c : null
                  }
                }
-@@ -8888,6 +8946,19 @@
+@@ -8888,6 +8946,19 @@ var OpenAIResponsesLanguageModel = class {
      let hasFunctionCall = false;
      let hasRefusal = false;
      const activeReasoning = {};
@@ -1866,7 +1948,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
      let serviceTier;
      let reasoningContext;
      let promptCacheDiagnostics;
-@@ -9116,6 +9187,7 @@
+@@ -9116,6 +9187,7 @@ var OpenAIResponsesLanguageModel = class {
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item.id,
@@ -1874,7 +1956,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                        reasoningEncryptedContent: (_c = value.item.encrypted_content) != null ? _c : null
                      }
                    }
-@@ -9623,7 +9695,25 @@
+@@ -9623,7 +9695,25 @@ var OpenAIResponsesLanguageModel = class {
                    }
                  });
                } else if (value.item.type === "reasoning") {
@@ -1901,7 +1983,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                  const summaryPartIndices = Object.entries(
                    activeReasoningPart.summaryParts
                  ).filter(
-@@ -9636,6 +9726,7 @@
+@@ -9636,6 +9726,7 @@ var OpenAIResponsesLanguageModel = class {
                      providerMetadata: {
                        [providerOptionsName]: {
                          itemId: value.item.id,
@@ -1909,7 +1991,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                          reasoningEncryptedContent: (_r = value.item.encrypted_content) != null ? _r : null
                        }
                      }
-@@ -9758,11 +9849,11 @@
+@@ -9758,11 +9849,11 @@ var OpenAIResponsesLanguageModel = class {
                  });
                }
              } else if (isResponseCreatedChunk(value)) {
@@ -1923,7 +2005,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                  modelId: value.response.model
                });
              } else if (isTextDeltaChunk(value)) {
-@@ -9796,7 +9887,8 @@
+@@ -9796,7 +9887,8 @@ var OpenAIResponsesLanguageModel = class {
                        id: `${value.item_id}:${summaryIndex}`,
                        providerMetadata: {
                          [providerOptionsName]: {
@@ -1933,7 +2015,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                          }
                        }
                      });
-@@ -9809,6 +9901,7 @@
+@@ -9809,6 +9901,7 @@ var OpenAIResponsesLanguageModel = class {
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -1941,7 +2023,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                        reasoningEncryptedContent: (_w = (_v = activeReasoning[value.item_id]) == null ? void 0 : _v.encryptedContent) != null ? _w : null
                      }
                    }
-@@ -9821,10 +9914,13 @@
+@@ -9821,10 +9914,13 @@ var OpenAIResponsesLanguageModel = class {
                  delta: value.delta,
                  providerMetadata: {
                    [providerOptionsName]: {
@@ -1956,7 +2038,7 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
              } else if (value.type === "response.reasoning_summary_part.done") {
                if (store) {
                  controller.enqueue({
-@@ -9832,7 +9928,8 @@
+@@ -9832,7 +9928,8 @@ var OpenAIResponsesLanguageModel = class {
                    id: `${value.item_id}:${value.summary_index}`,
                    providerMetadata: {
                      [providerOptionsName]: {
@@ -1967,9 +2049,10 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
                    }
                  });
 diff --git a/src/chat/openai-chat-language-model.ts b/src/chat/openai-chat-language-model.ts
+index 1b92139e6d392c8e853c5a765d61ad24eb993bfe..9c6d08fc5b3eae2e64b8879914be515d44896018 100644
 --- a/src/chat/openai-chat-language-model.ts
 +++ b/src/chat/openai-chat-language-model.ts
-@@ -222,7 +222,7 @@
+@@ -222,7 +222,7 @@ export class OpenAIChatLanguageModel implements LanguageModelV3 {
  
      // remove unsupported settings for reasoning models
      // see https://platform.openai.com/docs/guides/reasoning#limitations
@@ -1978,7 +2061,7 @@ diff --git a/src/chat/openai-chat-language-model.ts b/src/chat/openai-chat-langu
        // when reasoning effort is none, gpt-5.1 models allow temperature, topP, logprobs
        //  https://platform.openai.com/docs/guides/latest-model#gpt-5-1-parameter-compatibility
        if (
-@@ -482,9 +482,10 @@
+@@ -482,9 +482,10 @@ export class OpenAIChatLanguageModel implements LanguageModelV3 {
      const body = {
        ...args,
        stream: true,
@@ -1993,9 +2076,10 @@ diff --git a/src/chat/openai-chat-language-model.ts b/src/chat/openai-chat-langu
  
      const url = this.config.url({
 diff --git a/src/chat/openai-chat-options.ts b/src/chat/openai-chat-options.ts
+index 769d65cb63431cca5d7455e1859a3c546a07597b..885825ff3ac17a5fdc9dba6ab0951821e132fe5c 100644
 --- a/src/chat/openai-chat-options.ts
 +++ b/src/chat/openai-chat-options.ts
-@@ -91,6 +91,9 @@
+@@ -91,6 +91,9 @@ export const openaiLanguageModelChatOptions = lazySchema(() =>
         */
        logitBias: z.record(z.coerce.number<string>(), z.number()).optional(),
  
@@ -2006,9 +2090,10 @@ diff --git a/src/chat/openai-chat-options.ts b/src/chat/openai-chat-options.ts
         * Return the log probabilities of the tokens.
         *
 diff --git a/src/image/openai-image-api.ts b/src/image/openai-image-api.ts
+index de779ca46aa2102cc5bef4a733ef6b6807260731..14b724785e15ab95f4cd2ff4d35d35c2ca7605c7 100644
 --- a/src/image/openai-image-api.ts
 +++ b/src/image/openai-image-api.ts
-@@ -9,7 +9,8 @@
+@@ -9,7 +9,8 @@ export const openaiImageResponseSchema = lazySchema(() =>
        created: z.number().nullish(),
        data: z.array(
          z.object({
@@ -2019,9 +2104,10 @@ diff --git a/src/image/openai-image-api.ts b/src/image/openai-image-api.ts
          }),
        ),
 diff --git a/src/image/openai-image-model.ts b/src/image/openai-image-model.ts
+index 21b9e150cc4f17ec1e57b4d90abcc3919c6fd8d0..f25a8e18361fe78facb9f1edaacb4e38fd92e164 100644
 --- a/src/image/openai-image-model.ts
 +++ b/src/image/openai-image-model.ts
-@@ -146,7 +146,11 @@
+@@ -146,7 +146,11 @@ export class OpenAIImageModel implements ImageModelV3 {
        });
  
        return {
@@ -2034,7 +2120,7 @@ diff --git a/src/image/openai-image-model.ts b/src/image/openai-image-model.ts
          warnings,
          usage:
            response.usage != null
-@@ -225,7 +229,11 @@
+@@ -225,7 +229,11 @@ export class OpenAIImageModel implements ImageModelV3 {
      });
  
      return {
@@ -2048,13 +2134,13 @@ diff --git a/src/image/openai-image-model.ts b/src/image/openai-image-model.ts
        usage:
          response.usage != null
 diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/convert-to-openai-responses-input.ts
+index 1ce609541c6bd8bef4507fe174d80e9e19406011..409a9aacea655a5112b79025eaf7b7dc6532511d 100644
 --- a/src/responses/convert-to-openai-responses-input.ts
 +++ b/src/responses/convert-to-openai-responses-input.ts
-@@ -723,6 +723,14 @@
-     }
+@@ -724,6 +724,14 @@ type AdditionalToolResolver = (
    | undefined
  >;
-+
+ 
 +/** Responses item ids are prefix-tagged (`msg_…`, `rs_…`); UUIDs 400. */
 +function toResponsesItemId(
 +  id: unknown,
@@ -2062,10 +2148,11 @@ diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/
 +): string | undefined {
 +  return typeof id === 'string' && id.startsWith(prefix) ? id : undefined;
 +}
- 
++
  export async function convertToOpenAIResponsesInput({
    prompt,
-@@ -1210,7 +1218,11 @@
+   toolNameMapping,
+@@ -1210,7 +1218,11 @@ export async function convertToOpenAIResponsesInput({
            switch (part.type) {
              case 'text': {
                const providerOpts = part.providerOptions?.[providerOptionsName];
@@ -2078,7 +2165,7 @@ diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/
                const phase = providerOpts?.phase as
                  | 'commentary'
                  | 'final_answer'
-@@ -1234,10 +1246,11 @@
+@@ -1234,10 +1246,11 @@ export async function convertToOpenAIResponsesInput({
                }
  
                input.push({
@@ -2091,7 +2178,7 @@ diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/
                  ...(phase != null && { phase }),
                });
  
-@@ -1768,7 +1781,11 @@
+@@ -1768,7 +1781,11 @@ export async function convertToOpenAIResponsesInput({
                  schema: openaiResponsesReasoningProviderOptionsSchema,
                });
  
@@ -2104,7 +2191,7 @@ diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/
  
                if (
                  (hasConversation || hasPreviousResponseId) &&
-@@ -1777,21 +1794,34 @@
+@@ -1777,22 +1794,35 @@ export async function convertToOpenAIResponsesInput({
                  break;
                }
  
@@ -2127,7 +2214,7 @@ diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/
                        id: reasoningId,
                        summary: [],
                      };
-+                  }
+                   }
 +                } else if (
 +                  providerOptions?.rawReasoningContent &&
 +                  part.text.length > 0
@@ -2140,10 +2227,11 @@ diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/
 +                  if (reasoningMessage === undefined) {
 +                    reasoningMessages[reasoningKey] = item;
 +                    input.push(item);
-                   }
++                  }
                  } else {
                    const summaryParts: Array<{
-@@ -1812,14 +1842,14 @@
+                     type: 'summary_text';
+@@ -1812,14 +1842,14 @@ export async function convertToOpenAIResponsesInput({
                    }
  
                    if (reasoningMessage === undefined) {
@@ -2160,7 +2248,7 @@ diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/
                    } else {
                      reasoningMessage.summary.push(...summaryParts);
  
-@@ -1839,7 +1869,17 @@
+@@ -1839,7 +1869,17 @@ export async function convertToOpenAIResponsesInput({
                  const encryptedContent =
                    providerOptions?.reasoningEncryptedContent;
  
@@ -2179,7 +2267,7 @@ diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/
                    const summaryParts: Array<{
                      type: 'summary_text';
                      text: string;
-@@ -2284,7 +2324,8 @@
+@@ -2284,7 +2324,8 @@ export async function convertToOpenAIResponsesInput({
        item =>
          'type' in item &&
          item.type === 'reasoning' &&
@@ -2189,7 +2277,7 @@ diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/
      )
    ) {
      warnings.push({
-@@ -2296,7 +2337,8 @@
+@@ -2296,7 +2337,8 @@ export async function convertToOpenAIResponsesInput({
        item =>
          !('type' in item) ||
          item.type !== 'reasoning' ||
@@ -2199,7 +2287,7 @@ diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/
      );
    }
  
-@@ -2316,6 +2358,7 @@
+@@ -2316,6 +2358,7 @@ const openaiResponsesReasoningProviderOptionsSchema = lazySchema(() =>
      z.object({
        itemId: z.string().nullish(),
        reasoningEncryptedContent: z.string().nullish(),
@@ -2208,9 +2296,10 @@ diff --git a/src/responses/convert-to-openai-responses-input.ts b/src/responses/
    ),
  );
 diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-responses-api.ts
+index bb5ee57ce1c2801b140d1b37b4f3007cddd0147b..f52fb2c7577a770191e98f6faa20322c4c2089d1 100644
 --- a/src/responses/openai-responses-api.ts
 +++ b/src/responses/openai-responses-api.ts
-@@ -855,6 +855,7 @@
+@@ -855,6 +855,7 @@ export type OpenAIResponsesReasoning = {
    type: 'reasoning';
    id?: string;
    encrypted_content?: string | null;
@@ -2218,7 +2307,7 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
    summary: Array<{
      type: 'summary_text';
      text: string;
-@@ -878,7 +879,7 @@
+@@ -878,7 +879,7 @@ const openaiResponsesNestedErrorChunkSchema = () =>
      sequence_number: z.number(),
      error: z.object({
        type: z.string(),
@@ -2227,7 +2316,7 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
        message: z.string(),
        param: z.string().nullish(),
      }),
-@@ -891,7 +892,7 @@
+@@ -891,7 +892,7 @@ const openaiResponsesErrorChunkSchema = () =>
    z.object({
      type: z.literal('error'),
      sequence_number: z.number(),
@@ -2236,7 +2325,7 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
      message: z.string(),
      param: z.string().nullish(),
    });
-@@ -1032,13 +1033,13 @@
+@@ -1032,13 +1033,13 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
        }),
        z.object({
          type: z.literal('response.failed'),
@@ -2252,7 +2341,7 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
                message: z.string(),
              })
              .nullish(),
-@@ -1055,9 +1056,9 @@
+@@ -1055,9 +1056,9 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
        z.object({
          type: z.literal('response.created'),
          response: z.object({
@@ -2265,7 +2354,7 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
            service_tier: z.string().nullish(),
          }),
        }),
-@@ -1080,7 +1081,7 @@
+@@ -1080,7 +1081,7 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
              id: z.string(),
              call_id: z.string(),
              name: z.string(),
@@ -2274,7 +2363,7 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
              async: z.boolean().nullish(),
              namespace: z.string().nullish(),
            }),
-@@ -1230,6 +1231,7 @@
+@@ -1230,6 +1231,7 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
              type: z.literal('reasoning'),
              id: z.string(),
              encrypted_content: z.string().nullish(),
@@ -2282,7 +2371,7 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
            }),
            z.object({
              type: z.literal('function_call'),
-@@ -1500,8 +1502,8 @@
+@@ -1500,8 +1502,8 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
          annotation: z.discriminatedUnion('type', [
            z.object({
              type: z.literal('url_citation'),
@@ -2293,7 +2382,8 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
              url: z.string(),
              title: z.string(),
            }),
-@@ -1535,6 +1537,11 @@
+@@ -1534,7 +1536,12 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
+       z.object({
          type: z.literal('response.reasoning_summary_text.delta'),
          item_id: z.string(),
 -        summary_index: z.number(),
@@ -2306,7 +2396,7 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
          delta: z.string(),
        }),
        z.object({
-@@ -1635,8 +1642,8 @@
+@@ -1635,8 +1642,8 @@ export const openaiResponsesResponseSchema = lazySchema(() =>
                        z.discriminatedUnion('type', [
                          z.object({
                            type: z.literal('url_citation'),
@@ -2317,7 +2407,7 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
                            url: z.string(),
                            title: z.string(),
                          }),
-@@ -1660,7 +1667,7 @@
+@@ -1660,7 +1667,7 @@ export const openaiResponsesResponseSchema = lazySchema(() =>
                            index: z.number(),
                          }),
                        ]),
@@ -2326,7 +2416,7 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
                    }),
                    z.object({
                      type: z.literal('refusal'),
-@@ -1768,6 +1775,7 @@
+@@ -1768,6 +1775,7 @@ export const openaiResponsesResponseSchema = lazySchema(() =>
                type: z.literal('reasoning'),
                id: z.string(),
                encrypted_content: z.string().nullish(),
@@ -2335,9 +2425,10 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
                  z.object({
                    type: z.literal('summary_text'),
 diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/openai-responses-language-model.ts
+index 9805cc99b78653fb630f11346020bd56a2bde6c9..f222035c66c7c60e04e196abb9760d928ee5832e 100644
 --- a/src/responses/openai-responses-language-model.ts
 +++ b/src/responses/openai-responses-language-model.ts
-@@ -750,7 +750,7 @@
+@@ -750,7 +750,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
  
      // remove unsupported settings for reasoning models
      // see https://platform.openai.com/docs/guides/reasoning#limitations
@@ -2346,7 +2437,7 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
        // when reasoning effort is none, gpt-5.1 models allow temperature, topP, logprobs
        //  https://platform.openai.com/docs/guides/latest-model#gpt-5-1-parameter-compatibility
        if (
-@@ -952,6 +952,22 @@
+@@ -952,6 +952,22 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
      for (const part of response.output!) {
        switch (part.type) {
          case 'reasoning': {
@@ -2369,7 +2460,7 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
            // when there are no summary parts, we need to add an empty reasoning part:
            if (part.summary.length === 0) {
              part.summary.push({ type: 'summary_text', text: '' });
-@@ -964,6 +980,7 @@
+@@ -964,6 +980,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                providerMetadata: {
                  [providerOptionsName]: {
                    itemId: part.id,
@@ -2377,7 +2468,7 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
                    reasoningEncryptedContent: part.encrypted_content ?? null,
                  } satisfies ResponsesReasoningProviderMetadata,
                },
-@@ -1702,10 +1719,29 @@
+@@ -1702,11 +1719,30 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
        string,
        {
          encryptedContent?: string | null;
@@ -2386,7 +2477,7 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
          summaryParts: Record<string, 'active' | 'can-conclude' | 'concluded'>;
        }
      > = {};
-+
+ 
 +    const emitRawReasoning = (
 +      controller: TransformStreamDefaultController<LanguageModelV3StreamPart>,
 +      itemId: string,
@@ -2404,10 +2495,11 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
 +      }
 +      controller.enqueue({ type: 'reasoning-delta', id, delta, providerMetadata });
 +    };
- 
++
      let serviceTier: string | undefined;
      let reasoningContext: ResponsesProviderMetadata['reasoningContext'];
-@@ -1985,6 +2021,7 @@
+     let promptCacheDiagnostics: ResponsesProviderMetadata['promptCacheDiagnostics'];
+@@ -1985,6 +2021,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item.id,
@@ -2415,7 +2507,7 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
                        reasoningEncryptedContent:
                          value.item.encrypted_content ?? null,
                      } satisfies ResponsesReasoningProviderMetadata,
-@@ -2586,7 +2623,26 @@
+@@ -2586,7 +2623,26 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                    } satisfies InferSchema<typeof shellOutputSchema>,
                  });
                } else if (value.item.type === 'reasoning') {
@@ -2443,7 +2535,7 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
  
                  // get all active or can-conclude summary parts' ids
                  // to conclude ongoing reasoning parts:
-@@ -2606,6 +2662,7 @@
+@@ -2606,6 +2662,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                      providerMetadata: {
                        [providerOptionsName]: {
                          itemId: value.item.id,
@@ -2451,7 +2543,7 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
                          reasoningEncryptedContent:
                            value.item.encrypted_content ?? null,
                        } satisfies ResponsesReasoningProviderMetadata,
-@@ -2745,11 +2802,14 @@
+@@ -2745,11 +2802,14 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                  });
                }
              } else if (isResponseCreatedChunk(value)) {
@@ -2468,7 +2560,7 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
                  modelId: value.response.model,
                });
              } else if (isTextDeltaChunk(value)) {
-@@ -2797,6 +2857,7 @@
+@@ -2797,6 +2857,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                        providerMetadata: {
                          [providerOptionsName]: {
                            itemId: value.item_id,
@@ -2476,7 +2568,7 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
                          } satisfies ResponsesReasoningProviderMetadata,
                        },
                      });
-@@ -2811,6 +2872,7 @@
+@@ -2811,6 +2872,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -2484,7 +2576,7 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
                        reasoningEncryptedContent:
                          activeReasoning[value.item_id]?.encryptedContent ??
                          null,
-@@ -2826,9 +2888,12 @@
+@@ -2826,9 +2888,12 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                  providerMetadata: {
                    [providerOptionsName]: {
                      itemId: value.item_id,
@@ -2497,7 +2589,7 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
              } else if (value.type === 'response.reasoning_summary_part.done') {
                // when OpenAI stores the message data, we can immediately conclude the reasoning part
                // since we do not need to send the encrypted content.
-@@ -2839,6 +2904,7 @@
+@@ -2839,6 +2904,7 @@ export class OpenAIResponsesLanguageModel implements LanguageModelV3 {
                    providerMetadata: {
                      [providerOptionsName]: {
                        itemId: value.item_id,
@@ -2506,9 +2598,10 @@ diff --git a/src/responses/openai-responses-language-model.ts b/src/responses/op
                    },
                  });
 diff --git a/src/responses/openai-responses-provider-metadata.ts b/src/responses/openai-responses-provider-metadata.ts
+index da60b5cdd7d431717264beec2737f904f842561a..cffca176135f580d22fdeebd693e52b990a68ea4 100644
 --- a/src/responses/openai-responses-provider-metadata.ts
 +++ b/src/responses/openai-responses-provider-metadata.ts
-@@ -23,6 +23,7 @@
+@@ -23,6 +23,7 @@ export type ResponsesProviderMetadata = {
  export type ResponsesReasoningProviderMetadata = {
    itemId: string;
    reasoningEncryptedContent?: string | null;

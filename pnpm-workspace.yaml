@@ -99,6 +99,9 @@ overrides:
   "@ai-sdk/provider-utils": "4.0.69"
   # Keep Vertex and workspace consumers on the same patched Google adapter.
   "@ai-sdk/google": "3.0.146"
+  # Keep every OpenAI-compatible and DeepSeek consumer on the single patched build.
+  "@ai-sdk/openai-compatible": "2.0.96"
+  "@ai-sdk/deepseek": "2.0.79"
   # Keep every OpenAI consumer on the single patched build, including Azure's transitive copy.
   "@ai-sdk/openai": "3.0.149"
   # Share one patched Anthropic build across direct, Bedrock, and Vertex consumers.
@@ -139,7 +142,6 @@ patchedDependencies:
   onnxruntime-node@1.25.1: patches/onnxruntime-node@1.25.1.patch
   sherpa-onnx-node@2.0.3: patches/sherpa-onnx-node@2.0.3.patch
   emoji-picker-react@4.19.1: patches/emoji-picker-react@4.19.1.patch
-  "@ai-sdk/openai-compatible@2.0.72": patches/@ai-sdk__openai-compatible@2.0.72.patch
   "@ai-sdk/open-responses@1.0.34": patches/@ai-sdk__open-responses@1.0.34.patch
   ai@6.0.185: patches/ai@6.0.185.patch
   ppu-paddle-ocr@6.0.0: patches/ppu-paddle-ocr@6.0.0.patch
@@ -188,6 +190,12 @@ patchedDependencies:
   # Drop task validators after terminal reads, pushed completion or abandoned waits.
   # Remove when the SDK handles those paths without releaseTaskOutputCheck.
   "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch
+  # Tolerate non-standard streaming tool_calls deltas (blank/late function.name, ID swap, cumulative args, truncated streams; #12397).
+  "@ai-sdk/provider-utils@4.0.69": patches/@ai-sdk__provider-utils@4.0.69.patch
+  "@ai-sdk/openai-compatible@2.0.96": patches/@ai-sdk__openai-compatible@2.0.96.patch
+  "@ai-sdk/deepseek@2.0.79": patches/@ai-sdk__deepseek@2.0.79.patch
+  "@ai-sdk/groq@3.0.35": patches/@ai-sdk__groq@3.0.35.patch
+  "@ai-sdk/xai@3.0.126": patches/@ai-sdk__xai@3.0.126.patch
 
 allowBuilds:
   "@google/genai": false
@@ -227,7 +235,7 @@ minimumReleaseAgeExclude:
   - "@ai-sdk/open-responses@1.0.34"
   - "@ai-sdk/google-vertex@4.0.188"
   - "@ai-sdk/google@3.0.146"
-  - "@ai-sdk/openai-compatible@2.0.72"
+  - "@ai-sdk/openai-compatible@2.0.96"
   - "@ai-sdk/cerebras@2.0.78"
   - "@ai-sdk/huggingface@1.0.74"
   - "@ai-sdk/togetherai@2.0.78"

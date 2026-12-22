@@ -1,0 +1,188 @@
+diff --git a/dist/index.js b/dist/index.js
+index bd47db8e90da2177225b8b09855778a7b7ea3a88..4bb519a270f908545c8fdcab350880d3cc190335 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -706,6 +706,8 @@ var XaiChatLanguageModel = class {
+       abortSignal: options.abortSignal,
+       fetch: this.config.fetch
+     });
++    let toolCallTracker;
++    let hasFinishReason = false;
+     let finishReason = {
+       unified: "other",
+       raw: void 0
+@@ -721,6 +723,9 @@ var XaiChatLanguageModel = class {
+       stream: response.pipeThrough(
+         new TransformStream({
+           start(controller) {
++            toolCallTracker = new import_provider_utils3.StreamingToolCallTracker(controller, {
++              generateId: () => self.config.generateId()
++            });
+             controller.enqueue({ type: "stream-start", warnings });
+           },
+           transform(chunk, controller) {
+@@ -757,6 +762,7 @@ var XaiChatLanguageModel = class {
+             }
+             const choice = value.choices[0];
+             if ((choice == null ? void 0 : choice.finish_reason) != null) {
++              hasFinishReason = true;
+               finishReason = {
+                 unified: mapXaiFinishReason(choice.finish_reason),
+                 raw: choice.finish_reason
+@@ -825,27 +831,7 @@ var XaiChatLanguageModel = class {
+                 activeReasoningBlockId = void 0;
+               }
+               for (const toolCall of delta.tool_calls) {
+-                const toolCallId = toolCall.id;
+-                controller.enqueue({
+-                  type: "tool-input-start",
+-                  id: toolCallId,
+-                  toolName: toolCall.function.name
+-                });
+-                controller.enqueue({
+-                  type: "tool-input-delta",
+-                  id: toolCallId,
+-                  delta: toolCall.function.arguments
+-                });
+-                controller.enqueue({
+-                  type: "tool-input-end",
+-                  id: toolCallId
+-                });
+-                controller.enqueue({
+-                  type: "tool-call",
+-                  toolCallId,
+-                  toolName: toolCall.function.name,
+-                  input: toolCall.function.arguments
+-                });
++                toolCallTracker.processDelta(toolCall);
+               }
+             }
+           },
+@@ -858,6 +844,9 @@ var XaiChatLanguageModel = class {
+                 });
+               }
+             }
++            toolCallTracker.flush({
++              finishReason: hasFinishReason ? finishReason.unified : void 0
++            });
+             controller.enqueue({
+               type: "finish",
+               finishReason,
+@@ -943,12 +932,13 @@ var xaiChatChunkSchema = import_v44.z.object({
+         reasoning_content: import_v44.z.string().nullish(),
+         tool_calls: import_v44.z.array(
+           import_v44.z.object({
+-            id: import_v44.z.string(),
+-            type: import_v44.z.literal("function"),
++            index: import_v44.z.number().nullish(),
++            id: import_v44.z.string().nullish(),
++            type: import_v44.z.string().nullish(),
+             function: import_v44.z.object({
+-              name: import_v44.z.string(),
+-              arguments: import_v44.z.string()
+-            })
++              name: import_v44.z.string().nullish(),
++              arguments: import_v44.z.string().nullish()
++            }).nullish()
+           })
+         ).nullish()
+       }),
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 0548a32eae5762a04cc2e437a068b09e7b27be4d..4704d15b0e60c13f74b179c5cccb49ba7ae2c715 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -20,7 +20,8 @@ import {
+   extractResponseHeaders,
+   parseProviderOptions as parseProviderOptions2,
+   postJsonToApi,
+-  safeParseJSON
++  safeParseJSON,
++  StreamingToolCallTracker
+ } from "@ai-sdk/provider-utils";
+ import { z as z4 } from "zod/v4";
+ 
+@@ -692,6 +693,8 @@ var XaiChatLanguageModel = class {
+       abortSignal: options.abortSignal,
+       fetch: this.config.fetch
+     });
++    let toolCallTracker;
++    let hasFinishReason = false;
+     let finishReason = {
+       unified: "other",
+       raw: void 0
+@@ -707,6 +710,9 @@ var XaiChatLanguageModel = class {
+       stream: response.pipeThrough(
+         new TransformStream({
+           start(controller) {
++            toolCallTracker = new StreamingToolCallTracker(controller, {
++              generateId: () => self.config.generateId()
++            });
+             controller.enqueue({ type: "stream-start", warnings });
+           },
+           transform(chunk, controller) {
+@@ -743,6 +749,7 @@ var XaiChatLanguageModel = class {
+             }
+             const choice = value.choices[0];
+             if ((choice == null ? void 0 : choice.finish_reason) != null) {
++              hasFinishReason = true;
+               finishReason = {
+                 unified: mapXaiFinishReason(choice.finish_reason),
+                 raw: choice.finish_reason
+@@ -811,27 +818,7 @@ var XaiChatLanguageModel = class {
+                 activeReasoningBlockId = void 0;
+               }
+               for (const toolCall of delta.tool_calls) {
+-                const toolCallId = toolCall.id;
+-                controller.enqueue({
+-                  type: "tool-input-start",
+-                  id: toolCallId,
+-                  toolName: toolCall.function.name
+-                });
+-                controller.enqueue({
+-                  type: "tool-input-delta",
+-                  id: toolCallId,
+-                  delta: toolCall.function.arguments
+-                });
+-                controller.enqueue({
+-                  type: "tool-input-end",
+-                  id: toolCallId
+-                });
+-                controller.enqueue({
+-                  type: "tool-call",
+-                  toolCallId,
+-                  toolName: toolCall.function.name,
+-                  input: toolCall.function.arguments
+-                });
++                toolCallTracker.processDelta(toolCall);
+               }
+             }
+           },
+@@ -844,6 +831,9 @@ var XaiChatLanguageModel = class {
+                 });
+               }
+             }
++            toolCallTracker.flush({
++              finishReason: hasFinishReason ? finishReason.unified : void 0
++            });
+             controller.enqueue({
+               type: "finish",
+               finishReason,
+@@ -929,12 +919,13 @@ var xaiChatChunkSchema = z4.object({
+         reasoning_content: z4.string().nullish(),
+         tool_calls: z4.array(
+           z4.object({
+-            id: z4.string(),
+-            type: z4.literal("function"),
++            index: z4.number().nullish(),
++            id: z4.string().nullish(),
++            type: z4.string().nullish(),
+             function: z4.object({
+-              name: z4.string(),
+-              arguments: z4.string()
+-            })
++              name: z4.string().nullish(),
++              arguments: z4.string().nullish()
++            }).nullish()
+           })
+         ).nullish()
+       }),
