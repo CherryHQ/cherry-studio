@@ -2089,6 +2089,8 @@
   "error.http.502": "Chyba brány. Zkuste to prosím později",
   "error.http.503": "Služba není dostupná. Zkuste to prosím později",
   "error.http.504": "Vypršel časový limit brány. Zkuste to prosím později",
+  "error.image_resize_failed": "Cherry Studio nedokázalo změnit velikost přiloženého obrázku. Změňte jeho velikost nebo ho odeberte a zkuste to znovu.",
+  "error.image_resize_failed_detail": "Příloha „{{filename}}“ má rozměry {{width}} × {{height}} px. Nejdelší strana smí v Cherry Studio měřit nejvýše {{maxEdge}} px.",
   "error.image_unreadable_for_non_vision_model": "Vybraný model nemá nastavený vstup obrázků a Cherry Studio z přílohy nedokázalo extrahovat čitelný text. Zapněte pro tento model funkci Vision v nastavení poskytovatele, vyberte jiný model s podporou vidění, nebo obrázek odeberte a zkuste to znovu.",
   "error.lastError": "Poslední chyba",
   "error.maxEmbeddingsPerCall": "Maximum embeddingů na volání",
