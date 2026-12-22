@@ -46,7 +46,7 @@ import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { formatApiHost, withoutTrailingApiVersion } from '@shared/utils/api'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
-import { isVisionModel, supportsDynamicallyLoadedTools } from '@shared/utils/model'
+import { isAnthropicModel, isVisionModel, supportsDynamicallyLoadedTools } from '@shared/utils/model'
 import { isExternalCliProvider, isSupportFastMode } from '@shared/utils/provider'
 import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
@@ -106,6 +106,7 @@ interface ClaudeCodeRouteFacts {
    * model in `deriveRouteFacts`, not `agent.model` — a per-turn connection can override it.
    */
   toolSearchCompatible: boolean
+  supportsDocuments: boolean
   /** Configured model identities keyed by every SDK alias that can appear in `result.modelUsage`. */
   usageModels: Extract<AgentSessionUsageCapture, { owner: 'agent-sdk' }>['frozenModels']
 }
@@ -629,6 +630,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
         builtinMcp,
         knowledgeBaseIds: selectedKnowledgeBaseIds,
         supportsImages: Array.isArray(model.capabilities) && isVisionModel(model),
+        supportsDocuments: route.supportsDocuments,
         thinkingOptions:
           route.branch === 'external-cli' ? resolveClaudeCodeThinkingOptions(model, reasoningEffort) : undefined,
         fastMode: nativeFastMode,
@@ -742,6 +744,10 @@ function resolveClaudeCodeThinkingOptions(
   }
 }
 
+function resolveModelDocumentSupport(model: Model | undefined, baseUrl: string | undefined): boolean {
+  return Boolean(model && isAnthropicOfficialHost(baseUrl) && isAnthropicModel(model))
+}
+
 /**
  * Pure (read-only) half of the route resolution: branch decision, model-id slots, baseUrl and the
  * credentials fingerprint — everything the staleness signature needs. MUST stay side-effect free:
@@ -797,6 +803,7 @@ function deriveRouteFacts(
       branch: 'external-cli',
       credentialsFingerprint: 'external-cli',
       toolSearchCompatible,
+      supportsDocuments: Object.values(externalRefs).every((ref) => resolveModelDocumentSupport(ref.model, undefined)),
       modelIds,
       usageModels: buildUsageModels([
         { sdkModelId: modelIds.primary, ref: externalRefs.primary },
@@ -814,6 +821,7 @@ function deriveRouteFacts(
     baseUrl: application.get('ApiGatewayService').getInternalGatewayOrigin(),
     credentialsFingerprint: gatewayCredentialsFingerprint(),
     toolSearchCompatible,
+    supportsDocuments: false,
     modelIds: {
       primary: slotModelId(primaryRef),
       opus: slotModelId(opusRef),
@@ -869,6 +877,7 @@ function toConnectionRouteFacts(route: ClaudeCodeRuntimeRoute): ClaudeCodeRouteF
     baseUrl: route.baseUrl,
     credentialsFingerprint: route.credentialsFingerprint,
     toolSearchCompatible: route.toolSearchCompatible,
+    supportsDocuments: route.supportsDocuments,
     modelIds: route.modelIds,
     usageModels: route.usageModels
   }
