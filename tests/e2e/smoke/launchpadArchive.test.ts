@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
 
 import uiLocale from '../../../src/renderer/i18n/locales/en-us.json'
 import { ThemeMode } from '../../../src/shared/data/preference/preferenceTypes'
@@ -196,12 +196,7 @@ async function checkBatchToolbar(page: Page, count: 0 | 1) {
   return { restore, remove, done }
 }
 
-test('a selected assistant keeps its name and actions reachable in a narrow detached Archive', async ({
-  mainWindow: page,
-  electronApp
-}) => {
-  const name = 'MCV compact batch sample'
-  await archiveAssistant(page, name)
+async function openDetachedArchive(page: Page, electronApp: ElectronApplication) {
   await openLaunchpad(page)
   await tile(page).click({ button: 'right' })
   await page.getByRole('menuitem', { name: uiLocale['tab.open_in_new_window'], exact: true }).click()
@@ -220,6 +215,98 @@ test('a selected assistant keeps its name and actions reachable in a narrow deta
     .toBe(true)
   if (!detached) throw new Error('Detached Archive window did not open')
 
+  return detached
+}
+
+test('a selected topic and its inline actions fit together at minimum Archive height', async ({
+  mainWindow: page,
+  electronApp
+}) => {
+  const name = '空会话'
+  const parentName = '默认助手'
+  await page.evaluate(
+    async ({ name, parentName }) => {
+      const assistant = await window.api.dataApi.request({
+        id: crypto.randomUUID(),
+        method: 'POST',
+        path: '/assistants',
+        body: { name: parentName }
+      })
+      if (assistant.error) throw new Error(assistant.error.message)
+      const topic = await window.api.dataApi.request({
+        id: crypto.randomUUID(),
+        method: 'POST',
+        path: '/topics',
+        body: { name, assistantId: (assistant.data as { id: string }).id }
+      })
+      if (topic.error) throw new Error(topic.error.message)
+      await window.api.ipcApi.request('trash.topic.archive', { topicIds: [(topic.data as { id: string }).id] })
+    },
+    { name, parentName }
+  )
+
+  const detached = await openDetachedArchive(page, electronApp)
+  const win = await electronApp.browserWindow(detached)
+  const row = detached.getByRole('listitem').filter({ hasText: name })
+  const title = row.getByText(name, { exact: true })
+  const restore = row.getByRole('button', { name: uiLocale['settings.data.trash.restore.label'], exact: true })
+  const remove = row.getByRole('button', { name: uiLocale['settings.data.trash.permanent_delete.label'], exact: true })
+  await expect(row.getByTitle(parentName)).toBeAttached()
+  for (const width of [400, 440, 560]) {
+    await win.evaluate((window, width) => {
+      window.setContentSize(width, 300)
+      window.webContents.setZoomFactor(2)
+    }, width)
+    await expect.poll(() => detached.evaluate(() => [innerWidth, innerHeight])).toEqual([width / 2, 150])
+    await detached.getByRole('button', { name: uiLocale['settings.data.trash.selection.manage'] }).click()
+    const selection = row.getByRole('checkbox')
+    await selection.check()
+    await expect(selection).toBeChecked()
+    await title.hover()
+    await expect(title).toHaveAttribute('title', name)
+    await remove.evaluate((el) => el.scrollIntoView({ block: 'end' }))
+    const viewport = await row.evaluate((el) => {
+      const bounds = el.closest('[data-slot="scroll-area-viewport"]')!.getBoundingClientRect()
+      return { top: bounds.top, bottom: bounds.bottom, height: bounds.height }
+    })
+    const [heading, left, right] = await Promise.all(
+      [title, restore, remove].map((locator) =>
+        locator.evaluate((el) => {
+          const { top, bottom, left, right, width, height } = el.getBoundingClientRect()
+          return { top, bottom, left, right, width, height, clipped: el.scrollWidth > el.clientWidth }
+        })
+      )
+    )
+    expect(viewport.height).toBe(112)
+    expect(Math.max(left.bottom, right.bottom) - heading.top).toBeLessThanOrEqual(viewport.height)
+    expect(heading.width).toBeGreaterThan(0)
+    expect(heading.clipped).toBe(false)
+    for (const box of [heading, left, right]) {
+      expect(box.top).toBeGreaterThanOrEqual(viewport.top)
+      expect(box.bottom).toBeLessThanOrEqual(viewport.bottom)
+      expect(box.left).toBeGreaterThanOrEqual(0)
+      expect(box.right).toBeLessThanOrEqual(width / 2)
+    }
+    expect(left.right).toBeLessThanOrEqual(right.left)
+    for (const button of [left, right]) {
+      expect(button.width).toBe(32)
+      expect(button.height).toBe(32)
+    }
+    for (const action of [restore, remove]) {
+      await expect(action).toBeInViewport({ ratio: 1 })
+      await action.click({ trial: true })
+    }
+    await detached.getByRole('button', { name: uiLocale['settings.data.trash.selection.done'] }).click()
+  }
+})
+
+test('a selected assistant keeps its name and actions reachable in a narrow detached Archive', async ({
+  mainWindow: page,
+  electronApp
+}) => {
+  const name = 'MCV compact batch sample'
+  await archiveAssistant(page, name)
+  const detached = await openDetachedArchive(page, electronApp)
   const manage = detached.getByRole('button', { name: uiLocale['settings.data.trash.selection.manage'] })
   const win = await electronApp.browserWindow(detached)
   await manage.click()
