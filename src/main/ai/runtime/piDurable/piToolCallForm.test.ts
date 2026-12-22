@@ -132,6 +132,29 @@ describe('resolvePiToolCallForm', () => {
     expect(isPiToolDisabled(new Set([namesakeHashed]), runtimeName, tool)).toBe(false)
   })
 
+  // Catches a pre-rename function-call exclusion (camel-cased UUID segment) re-enabling
+  // after the readable rename because only the readable alias was reconstructed.
+  it('keeps a UUID function-call exclusion disabled after the readable rename', () => {
+    const serverId = 'd9f15cd1-db0b-435a-9237-ce33999e6880'
+    const tool = { serverName: 'crm', serverId, name: 'sync_write' }
+    const runtimeName = buildPiMcpToolName(tool.serverName, tool.name, false, serverId)
+    const legacyFunctionCall = buildFunctionCallToolName(serverId, 'sync_write')
+    expect(isPiToolDisabled(new Set([legacyFunctionCall]), runtimeName, tool)).toBe(true)
+    expect(isPiToolDisabled(new Set([`legacy-dsh:${legacyFunctionCall}`]), runtimeName, tool)).toBe(true)
+    const otherFunctionCall = buildFunctionCallToolName('11111111-1111-4111-8111-111111111111', 'sync_write')
+    expect(isPiToolDisabled(new Set([otherFunctionCall]), runtimeName, tool)).toBe(false)
+  })
+
+  // Catches a long server name truncating the tool segment out of the 64-char Pi name.
+  it('keeps the full tool name when the server name is long', () => {
+    const name = buildPiMcpToolName('@modelcontextprotocol/server-filesystem', 'read_multiple_files', false, 'srv-1')
+    expect(name).toContain('__read_multiple_files_')
+    expect(name.length).toBeLessThanOrEqual(64)
+    const longer = buildPiMcpToolName('x'.repeat(48), 'read_multiple_files', false, 'srv-1')
+    expect(longer).toContain('__read_multiple_files_')
+    expect(longer.length).toBeLessThanOrEqual(64)
+  })
+
   it('resolves a migrated exclusion by stable server ID after its display name changes', () => {
     const tool = { serverName: 'Renamed server', serverId: 'srv-1', name: 'run_query' }
     const runtimeName = buildPiMcpToolName(tool.serverId, tool.name)
