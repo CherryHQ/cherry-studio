@@ -22,6 +22,76 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships NodeHelix as a built-in OpenAI-compatible and Anthropic Messages provider', () => {
+    const registry = createRegistry(bundledCatalog)
+    const provider = registry.findProvider('nodehelix')
+
+    expect(provider).toMatchObject({
+      name: 'NodeHelix',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://nodehelix.io/api/v1'
+        },
+        'anthropic-messages': {
+          adapterFamily: 'anthropic',
+          baseUrl: 'https://nodehelix.io'
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://nodehelix.io/dashboard/ai',
+          docs: 'https://nodehelix.io/docs',
+          models: 'https://nodehelix.io/models',
+          official: 'https://nodehelix.io'
+        }
+      }
+    })
+    expect(provider?.endpointConfigs).not.toHaveProperty('openai-responses')
+
+    expect(
+      registry
+        .getOverridesForProvider('nodehelix')
+        .map((o) => o.apiModelId ?? o.modelId)
+        .sort()
+    ).toEqual([
+      'deepseek-v4-flash',
+      'deepseek-v4-pro',
+      'deepseek-v4.1-flash',
+      'deepseek-v4.1-flash-economy',
+      'glm-5.2',
+      'glm-5.3-flash',
+      'glm-5.4',
+      'seed-2.0-code',
+      'seed-2.0-lite',
+      'seed-2.0-mini',
+      'seed-2.0-pro',
+      'seed-2.1-turbo'
+    ])
+    expect(registry.findOverride('nodehelix', 'deepseek-v4-1-flash')).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash',
+      limits: { contextWindow: 1024000, maxOutputTokens: 32768 },
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 0.21 },
+        output: { currency: 'USD', perMillionTokens: 0.84 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.0042 }
+      }
+    })
+    expect(registry.findOverride('nodehelix', 'seed-2.0-code')).toMatchObject({
+      modelId: 'seed-2-0-code',
+      apiModelId: 'seed-2.0-code',
+      name: 'Seed 2.0 Code',
+      limits: { contextWindow: 262144, maxOutputTokens: 32768 },
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 0.6 },
+        output: { currency: 'USD', perMillionTokens: 3.6 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.12 }
+      }
+    })
+  })
+
   it('ships AMD GPU Cloud (Global) (AMD Token Lab) next to AMD GPU Cloud as a separate OpenAI-compatible provider', () => {
     const registry = createRegistry(bundledCatalog)
     const provider = registry.findProvider('amd-tokenlab')

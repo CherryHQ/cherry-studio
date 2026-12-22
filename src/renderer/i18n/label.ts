@@ -59,6 +59,7 @@ const providerKeyMap = {
   modelscope: 'provider.modelscope',
   moonshot: 'provider.moonshot',
   'new-api': 'provider.new-api',
+  nodehelix: 'provider.nodehelix',
   nvidia: 'provider.nvidia',
   o3: 'provider.o3',
   ocoolai: 'provider.ocoolai',

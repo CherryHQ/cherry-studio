@@ -4,7 +4,7 @@
  * Do not edit manually
  *
  * Generated at: 2026-12-11T08:45:21.090Z
- * Total icons: 178
+ * Total icons: 179
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -118,6 +118,7 @@ export { NamiAiIcon as NamiAi } from './nami-ai'
 export { NapkinIcon as Napkin } from './napkin/napkin'
 export { NeteaseYoudaoIcon as NeteaseYoudao } from './netease-youdao'
 export { NewapiIcon as Newapi } from './newapi'
+export { NodehelixIcon as Nodehelix } from './nodehelix'
 export { NomicIcon as Nomic } from './nomic'
 export { NotebooklmIcon as Notebooklm } from './notebooklm'
 export { NousresearchIcon as Nousresearch } from './nousresearch'

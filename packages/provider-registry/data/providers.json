@@ -3026,7 +3026,32 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "NodeHelix - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://nodehelix.io"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://nodehelix.io/api/v1"
+        }
+      },
+      "id": "nodehelix",
+      "metadata": {
+        "website": {
+          "apiKey": "https://nodehelix.io/dashboard/ai",
+          "docs": "https://nodehelix.io/docs",
+          "models": "https://nodehelix.io/models",
+          "official": "https://nodehelix.io"
+        }
+      },
+      "name": "NodeHelix"
     }
   ],
-  "version": "4a5c189a267b8c77"
+  "version": "832c43c15edce7fc"
 }

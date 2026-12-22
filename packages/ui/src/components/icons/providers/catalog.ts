@@ -5,7 +5,7 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 178
+ * Total icons: 179
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -121,6 +121,7 @@ import { NamiAiIcon } from './nami-ai'
 import { NapkinIcon } from './napkin/napkin'
 import { NeteaseYoudaoIcon } from './netease-youdao'
 import { NewapiIcon } from './newapi'
+import { NodehelixIcon } from './nodehelix'
 import { NomicIcon } from './nomic'
 import { NotebooklmIcon } from './notebooklm'
 import { NousresearchIcon } from './nousresearch'
@@ -301,6 +302,7 @@ export const PROVIDER_ICON_CATALOG = {
   napkin: NapkinIcon,
   'netease-youdao': NeteaseYoudaoIcon,
   newapi: NewapiIcon,
+  nodehelix: NodehelixIcon,
   nomic: NomicIcon,
   notebooklm: NotebooklmIcon,
   nousresearch: NousresearchIcon,

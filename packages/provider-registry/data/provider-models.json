@@ -29238,6 +29238,328 @@
       "providerId": "moonshot-global"
     },
     {
+      "apiModelId": "deepseek-v4.1-flash",
+      "limits": {
+        "contextWindow": 1024000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0042
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.21
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.84
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
+      "apiModelId": "deepseek-v4.1-flash-economy",
+      "capabilities": {
+        "force": ["function-call", "image-recognition", "structured-output"]
+      },
+      "family": "deepseek-flash",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1024000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "deepseek-v4-1-flash-economy",
+      "name": "DeepSeek V4.1 Flash Economy",
+      "outputModalities": ["text"],
+      "ownedBy": "deepseek",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.00336
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.168
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.672
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "deepseek-v4-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0168
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.528
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.584
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
+      "limits": {
+        "contextWindow": 1024000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "deepseek-v4-pro",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.0264
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.792
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.376
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
+      "apiModelId": "glm-5.2",
+      "limits": {
+        "contextWindow": 1024000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "glm-5-2",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.156
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.84
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.64
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
+      "apiModelId": "glm-5.3-flash",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1024000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "glm-5-3-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.03
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.15
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.5
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
+      "apiModelId": "glm-5.4",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1024000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "glm-5-4",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.234
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.26
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.96
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
+      "apiModelId": "seed-2.0-code",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "family": "seed",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "seed-2-0-code",
+      "name": "Seed 2.0 Code",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.12
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.6
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 3.6
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
+      "apiModelId": "seed-2.0-lite",
+      "capabilities": {
+        "force": ["image-recognition"]
+      },
+      "family": "seed",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 256000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "seed-2-0-lite",
+      "name": "Seed 2.0 Lite",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.045
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.225
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.8
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
+      "apiModelId": "seed-2.0-mini",
+      "capabilities": {
+        "force": ["image-recognition"]
+      },
+      "family": "seed",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 256000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "seed-2-0-mini",
+      "name": "Seed 2.0 Mini",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.018
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.09
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0.36
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
+      "apiModelId": "seed-2.0-pro",
+      "capabilities": {
+        "force": ["function-call", "image-recognition"]
+      },
+      "family": "seed",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 256000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "seed-2-0-pro",
+      "name": "Seed 2.0 Pro",
+      "outputModalities": ["text"],
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.09
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.45
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.7
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
+      "apiModelId": "seed-2.1-turbo",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 256000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "seed-2-1-turbo",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.09
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.45
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 2.25
+        }
+      },
+      "providerId": "nodehelix"
+    },
+    {
       "apiModelId": "nvidia/active-speaker-detection",
       "modelId": "active-speaker-detection",
       "pricing": {
@@ -59661,5 +59983,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "1cb92befc7ce5393"
+  "version": "5a34b41d3940a1c2"
 }
