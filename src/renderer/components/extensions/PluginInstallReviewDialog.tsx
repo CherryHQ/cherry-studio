@@ -235,6 +235,7 @@ export function PluginInstallReviewDialog({
       {preview && (
         <DialogContent
           size="lg"
+          className="flex max-h-[calc(100dvh-2rem)] flex-col"
           closeLabel={t('common.close')}
           closeOnOverlayClick={!confirming}
           data-testid="plugin-install-review-dialog">
