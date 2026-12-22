@@ -45,11 +45,15 @@ export function AgentTasksPage({
   agentId,
   agentName,
   agentType,
+  agentModel,
+  agentModelName,
   onCreateWithAgent
 }: {
   agentId: string
   agentName: string
   agentType: AgentType
+  agentModel?: string | null
+  agentModelName?: string | null
   onCreateWithAgent: () => void
 }) {
   const { t } = useTranslation()
@@ -65,7 +69,7 @@ export function AgentTasksPage({
   // Kept mounted after first use so the form can finish its exit animation.
   const [editing, setEditing] = useState<Editing>()
   const [formOpen, setFormOpen] = useState(false)
-  const agents = [{ id: agentId, name: agentName, type: agentType }]
+  const agents = [{ id: agentId, name: agentName, type: agentType, model: agentModel, modelName: agentModelName }]
   const open = (next: Editing) => {
     setEditing(next)
     setFormOpen(true)

@@ -34,10 +34,14 @@ import { readTaskRunResult } from '@main/ai/agents/taskRunResult'
 import { openTaskRunSession } from '@main/ai/agents/taskRunSession'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { JobContext } from '@main/core/job/types'
+import { t } from '@main/i18n'
 import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import {
+  type AGENT_TASK_RUN_COALESCED_REASON,
+  AGENT_TASK_RUN_NO_MODEL_REASON
+} from '@shared/data/api/schemas/agentTaskRuns'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
@@ -141,6 +145,17 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   let boundSessionId: string | null = null
   let replyParts: string[] = []
   try {
+    if (agent.type !== 'local' && !agent.model) {
+      await ctx.patchMetadata({
+        taskFailureReason: AGENT_TASK_RUN_NO_MODEL_REASON,
+        sessionId: null,
+        contextSource: null,
+        contextReason: null
+      })
+      const name = agent.name.trim() || t('agent.session.unnamed_agent')
+      throw new Error(t('agent.session.no_model', { name }))
+    }
+
     const opened = await openTaskRunSession({
       agent,
       scheduleId,

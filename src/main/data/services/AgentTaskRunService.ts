@@ -52,6 +52,7 @@ import type { AgentTaskRunAttention, TaskRecentOutcomes } from '@shared/data/api
 import {
   ACTIVE_AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_COALESCED_REASON,
+  AGENT_TASK_RUN_NO_MODEL_REASON,
   AGENT_TASK_RUN_PROBLEM_STATUSES,
   type AgentTaskRunFilter,
   type AgentTaskRunStatus,
@@ -228,11 +229,13 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
       }
     case 'failed': {
       // A user stop or a lost turn ends the job as failed; the run records why.
+      const failure = metadata?.taskFailureReason
       const paused = metadata?.taskResultStatus
       return {
         ...base,
         status: paused === 'interrupted' || paused === 'cancelled' ? paused : 'failed',
-        reasonCode: metadata?.taskFailureReason === 'timeout' ? 'timeout' : (job.error?.code ?? null),
+        reasonCode:
+          failure === 'timeout' || failure === AGENT_TASK_RUN_NO_MODEL_REASON ? failure : (job.error?.code ?? null),
         reason: job.error?.message ?? null
       }
     }

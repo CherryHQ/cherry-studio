@@ -33,6 +33,7 @@ export const isActiveAgentTaskRunStatus = (status: AgentTaskRunStatus): boolean 
 
 /** The skip reason a run of a task gets while another run of that task is running. */
 export const AGENT_TASK_RUN_COALESCED_REASON = 'run-in-progress'
+export const AGENT_TASK_RUN_NO_MODEL_REASON = 'no-model'
 
 /**
  * Delivery state of the run's report: `pending` from acceptance until its relay turn settles,

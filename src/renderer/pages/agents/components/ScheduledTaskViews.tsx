@@ -3,6 +3,7 @@ import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  Alert,
   Button,
   DropdownMenu,
   DropdownMenuContent,
@@ -12,6 +13,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
+import { type AgentInfo, isAgentMissingModel } from '@renderer/components/ScheduledTask/TaskFormDialog'
 import { useDeleteTask, useRunTask, useSetTaskEnabled, useUpdateTask } from '@renderer/hooks/agent/useTasks'
 import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
@@ -32,6 +34,7 @@ type RunListProps = Pick<
   | 'onRetry'
   | 'onLoadMore'
   | 'onViewConversation'
+  | 'onConfigureAgent'
   | 'onViewProcess'
   | 'tasks'
   | 'agentLabels'
@@ -97,10 +100,12 @@ export function RecentRunsView({
 /** Run now, pause or resume, edit and delete, for the task shown in the detail view. */
 export function TaskDetailActions({
   task,
+  agent,
   agentName,
   onDeleted
 }: {
   task: ScheduledTaskListItem
+  agent?: AgentInfo
   agentName: string
   onDeleted: () => void | Promise<void>
 }) {
@@ -171,7 +176,7 @@ export function TaskDetailActions({
           <SelectableTaskFormDialog
             open={editOpen}
             task={task}
-            agents={[{ id: task.agentId, name: agentName }]}
+            agents={[agent ?? { id: task.agentId, name: agentName }]}
             onOpenChange={setEditOpen}
             onUpdate={async (patch) => !!(await updateTask(task.agentId, task.id, patch))}
           />
@@ -216,6 +221,7 @@ function taskStateLine(task: ScheduledTaskListItem, t: ReturnType<typeof useTran
 
 /** One task: its settings at a glance, its bound conversation, and its run history. */
 export function TaskDetailView({
+  agent,
   task,
   agentLabel,
   runs,
@@ -223,6 +229,7 @@ export function TaskDetailView({
   onOpenConversation,
   ...listProps
 }: RunListProps & {
+  agent?: AgentInfo
   task: ScheduledTaskDetail
   agentLabel: ReactNode
   runs: AgentTaskRunListItem[]
@@ -269,6 +276,24 @@ export function TaskDetailView({
             </Button>
           )}
         </section>
+        {agent && isAgentMissingModel(agent) && (
+          <Alert
+            type="warning"
+            showIcon
+            description={t('agent.tasks.agent.noModelWarning', { name: agent.name })}
+            action={
+              listProps.onConfigureAgent && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => listProps.onConfigureAgent?.(task.agentId)}>
+                  {t('scheduledTasks.configureModel')}
+                </Button>
+              )
+            }
+          />
+        )}
         <h2 className="px-2.5 text-xs font-medium text-foreground-tertiary">{t('scheduledTasks.detail.runs')}</h2>
         <TaskRunList runs={runs} showTask={false} focusRunId={focusRunId} {...listProps} />
       </div>

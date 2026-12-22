@@ -33,6 +33,11 @@ const SelectableTaskFormDialog = lazy(() =>
     default: module.SelectableTaskFormDialog
   }))
 )
+const ResourceEditDialogHost = lazy(() =>
+  import('@renderer/components/resourceCatalog/dialogs/edit').then((module) => ({
+    default: module.ResourceEditDialogHost
+  }))
+)
 const routeApi = getRouteApi('/app/scheduled-tasks')
 
 export default function ScheduledTasksPage() {
@@ -77,13 +82,14 @@ export default function ScheduledTasksPage() {
     return map
   }, [allTasks, selectedTask])
   const ids = useMemo(
-    () => [...new Set([...allTasks, ...upcoming].map((item) => item.agentId))].sort(),
-    [allTasks, upcoming]
+    () => [...new Set([...tasksById.values(), ...upcoming].map((item) => item.agentId))].sort(),
+    [tasksById, upcoming]
   )
-  const { data: owners } = useQuery('/agents', {
+  const { data: owners, refetch: refetchOwners } = useQuery('/agents', {
     query: { ids, limit: Math.max(3 * TASKS_PAGE_LIMIT, ids.length) },
     enabled: ids.length > 0
   })
+  const ownersById = useMemo(() => new Map(owners?.items.map((agent) => [agent.id, agent])), [owners])
   const names = useMemo(() => new Map(owners?.items.map((agent) => [agent.id, agent.name])), [owners])
   const agentLabels = useMemo(
     () =>
@@ -157,6 +163,12 @@ export default function ScheduledTasksPage() {
     enabled: createOpen === true
   })
 
+  const [editTarget, setEditTarget] = useState<{ kind: 'agent'; id: string } | null>(null)
+  useDataChange('/agents', () => {
+    if (ids.length > 0) void refetchOwners()
+    if (createOpen) void refreshAgents()
+  })
+
   const showRecent = () => {
     setConversation(null)
     void navigate({ to: '/app/scheduled-tasks', search: {}, replace: true })
@@ -186,6 +198,7 @@ export default function ScheduledTasksPage() {
     tasks: tasksById,
     agentLabels,
     onViewConversation: viewConversation,
+    onConfigureAgent: (id: string) => setEditTarget({ kind: 'agent', id }),
     onViewProcess: setProcessRun
   }
 
@@ -233,6 +246,7 @@ export default function ScheduledTasksPage() {
             status={status}
             source={source}
             selectedTaskId={taskId}
+            owners={ownersById}
             agents={names}
             onSelect={selectTask}
             onDeleted={handleTaskDeleted}
@@ -278,6 +292,7 @@ export default function ScheduledTasksPage() {
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{selectedTask?.name}</h1>
         {selectedTask && (
           <TaskDetailActions
+            agent={ownersById.get(selectedTask.agentId)}
             task={selectedTask}
             agentName={names.get(selectedTask.agentId) ?? selectedTask.agentId}
             onDeleted={() => handleTaskDeleted(selectedTask.id)}
@@ -287,6 +302,7 @@ export default function ScheduledTasksPage() {
     )
     center = selectedTask ? (
       <TaskDetailView
+        agent={ownersById.get(selectedTask.agentId)}
         task={selectedTask}
         agentLabel={agentLabels.get(selectedTask.agentId) ?? selectedTask.agentId}
         runs={taskRuns.runs}
@@ -362,6 +378,16 @@ export default function ScheduledTasksPage() {
         }
       />
       <RunProcessDialog run={processRun} onClose={() => setProcessRun(null)} />
+      {editTarget && (
+        <Suspense fallback={null}>
+          <ResourceEditDialogHost
+            target={editTarget}
+            onOpenChange={(open) => {
+              if (!open) setEditTarget(null)
+            }}
+          />
+        </Suspense>
+      )}
       {createOpen !== undefined && (
         <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
           <SelectableTaskFormDialog

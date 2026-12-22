@@ -23,6 +23,7 @@ import { modelService } from '@data/services/ModelService'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
+import { t } from '@main/i18n'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
@@ -193,11 +194,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
       }
     }
     if (!providerUniqueModelId && agent.type !== 'local') {
+      const name = agent.name.trim() || t('agent.session.unnamed_agent')
       throw new AgentSessionDeliveryRoutingError(
         'TARGET_UNAVAILABLE',
         useAgentDefaultModel && session.model
-          ? `Agent ${agent.id} has no model configured (scheduled runs use the agent default)`
-          : `Agent ${agent.id} has no model configured`
+          ? t('agent.session.no_model_scheduled_default', { name })
+          : t('agent.session.no_model', { name })
       )
     }
 

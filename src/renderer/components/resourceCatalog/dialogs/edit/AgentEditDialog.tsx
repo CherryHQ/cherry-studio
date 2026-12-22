@@ -702,6 +702,8 @@ function AgentEditDialogContent({
           agentId={resource.id}
           agentName={values.name.trim() || resource.name}
           agentType={resource.type}
+          agentModel={resource.model}
+          agentModelName={resource.modelName}
           onCreateWithAgent={createTaskWithAgent}
         />
       ) : null}
