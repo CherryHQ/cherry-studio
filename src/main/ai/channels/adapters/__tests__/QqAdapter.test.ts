@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events'
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@logger', () => ({
@@ -17,6 +19,8 @@ vi.mock('ws', () => {
   Object.assign(Ctor, { OPEN: 1, CONNECTING: 0, CLOSED: 3, CLOSING: 2 })
   return { default: Ctor, WebSocket: Ctor }
 })
+
+import WebSocket from 'ws'
 
 import { createQqAdapter } from '../qq/QqAdapter'
 
@@ -57,11 +61,38 @@ function createAdapter(): any {
   })
 }
 
+class FakeWebSocket extends EventEmitter {
+  readyState: number = WebSocket.OPEN
+  send = vi.fn()
+  close = vi.fn(() => {
+    this.readyState = WebSocket.CLOSING
+  })
+}
+
+function mockGatewayStartupFetch() {
+  mockNetFetch.mockImplementation(async (url: string) => {
+    if (url.includes('getAppAccessToken')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: 'tok', expires_in: 7200 })
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ url: 'wss://gateway.qq.test' })
+    }
+  })
+}
+
 describe('QqAdapter connection lifecycle', () => {
   beforeEach(() => {
     mockNetFetch.mockReset()
+    vi.mocked(WebSocket).mockReset()
   })
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -85,6 +116,485 @@ describe('QqAdapter connection lifecycle', () => {
     if (!observedSignal) rejectStartup(new Error('test cleanup'))
     await expect(connecting).resolves.toBeUndefined()
     expect(observedSignal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('ignores late close events from a retired socket after OP_RECONNECT', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    await adapter.connect()
+    expect(sockets).toHaveLength(1)
+    const ws1 = sockets[0]
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws1.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } } })
+      )
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.connected).toBe(true)
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 7 })))
+    await vi.advanceTimersByTimeAsync(1_000)
+
+    expect(sockets).toHaveLength(2)
+    const ws2 = sockets[1]
+    ws2.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws2.emit('message', Buffer.from(JSON.stringify({ op: 0, s: 2, t: 'RESUMED', d: {} })))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.connected).toBe(true)
+
+    // Delayed TCP close from the retired first socket must not tear down ws2.
+    ws1.readyState = WebSocket.CLOSED
+    ws1.emit('close', 1000, Buffer.from('normal closure'))
+    expect(adapter.connected).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sockets).toHaveLength(2)
+    expect(ws2.close).not.toHaveBeenCalled()
+
+    await adapter.disconnect()
+  })
+
+  it('does not leak a duplicate reconnect timer when OP_INVALID_SESSION is followed by socket close', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    await adapter.connect()
+    const ws1 = sockets[0]
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws1.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } } })
+      )
+    )
+    await vi.advanceTimersByTimeAsync(0)
+
+    ws1.emit('message', Buffer.from(JSON.stringify({ op: 9 })))
+    ws1.readyState = WebSocket.CLOSED
+    ws1.emit('close', 4009, Buffer.from('invalid session'))
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(sockets).toHaveLength(2)
+    const ws2 = sockets[1]
+    ws2.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    ws2.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-2', user: { id: '1', username: 'bot' } } })
+      )
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.connected).toBe(true)
+
+    // No leaked second reconnect timer should fire and replace ws2.
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sockets).toHaveLength(2)
+    expect(ws2.close).not.toHaveBeenCalled()
+
+    await adapter.disconnect()
+  })
+
+  it('replaces any existing heartbeat interval on repeated OP_HELLO frames', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    await adapter.connect()
+    const ws = sockets[0]
+
+    ws.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 1_000 } })))
+    ws.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 1_000 } })))
+    await vi.advanceTimersByTimeAsync(0)
+    ws.send.mockClear()
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    const heartbeats = ws.send.mock.calls.map(([raw]) => JSON.parse(String(raw))).filter((payload) => payload.op === 1)
+    expect(heartbeats).toHaveLength(1)
+
+    await adapter.disconnect()
+  })
+
+  it('aborts an in-flight reconnect fetch on disconnect() and abortConnect()', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter1 = createAdapter()
+    try {
+      await adapter1.connect()
+      const ws1 = sockets[0]
+      ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+      ws1.emit(
+        'message',
+        Buffer.from(
+          JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } } })
+        )
+      )
+      await vi.advanceTimersByTimeAsync(0)
+
+      let tokenSignal: AbortSignal | undefined
+      let gatewaySignal: AbortSignal | undefined
+      mockNetFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.includes('getAppAccessToken')) {
+          tokenSignal = init?.signal ?? undefined
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ access_token: 'tok-re', expires_in: 7200 })
+          }
+        }
+        gatewaySignal = init?.signal ?? undefined
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })),
+            { once: true }
+          )
+        })
+      })
+
+      ws1.readyState = WebSocket.CLOSED
+      ws1.emit('close', 1006, Buffer.from('drop'))
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(tokenSignal).toBeInstanceOf(AbortSignal)
+      expect(gatewaySignal).toBeInstanceOf(AbortSignal)
+      expect(gatewaySignal!.aborted).toBe(false)
+
+      const logSpy = vi.fn()
+      adapter1.on('log', logSpy)
+      await adapter1.disconnect()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(gatewaySignal!.aborted).toBe(true)
+      expect(logSpy).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+      expect(vi.getTimerCount()).toBe(0)
+      expect(sockets).toHaveLength(1)
+    } finally {
+      await adapter1.disconnect()
+    }
+
+    mockGatewayStartupFetch()
+    const adapter2 = createAdapter()
+    try {
+      await adapter2.connect()
+      const ws2 = sockets[1]
+      ws2.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+      ws2.emit(
+        'message',
+        Buffer.from(
+          JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-2', user: { id: '1', username: 'bot' } } })
+        )
+      )
+      await vi.advanceTimersByTimeAsync(0)
+
+      let capturedSignal: AbortSignal | undefined
+      mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes('getAppAccessToken')) {
+          capturedSignal = init?.signal ?? undefined
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              'abort',
+              () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })),
+              { once: true }
+            )
+          })
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ url: 'wss://gateway.qq.test' })
+        })
+      })
+
+      ws2.readyState = WebSocket.CLOSED
+      ws2.emit('close', 1006, Buffer.from('drop'))
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(capturedSignal).toBeInstanceOf(AbortSignal)
+      expect(capturedSignal!.aborted).toBe(false)
+
+      const logSpy = vi.fn()
+      adapter2.on('log', logSpy)
+      adapter2.abortConnect()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(capturedSignal!.aborted).toBe(true)
+      expect(logSpy).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+      expect(vi.getTimerCount()).toBe(0)
+      expect(sockets).toHaveLength(2)
+    } finally {
+      await adapter2.disconnect()
+    }
+  })
+
+  it('allows a fresh connect() after disconnect() while an earlier reconnect fetch is still unsettled and keeps a newer reconnect abortable', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    try {
+      await adapter.connect()
+      const ws1 = sockets[0]
+      ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+      ws1.emit(
+        'message',
+        Buffer.from(
+          JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } } })
+        )
+      )
+      await vi.advanceTimersByTimeAsync(0)
+
+      let staleSignal: AbortSignal | undefined
+      let resolveStaleGateway!: (value: Response) => void
+      mockNetFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.includes('getAppAccessToken')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ access_token: 'tok-stale', expires_in: 7200 })
+          }
+        }
+        staleSignal = init?.signal ?? undefined
+        return new Promise<Response>((resolve) => {
+          resolveStaleGateway = resolve
+        })
+      })
+
+      ws1.readyState = WebSocket.CLOSED
+      ws1.emit('close', 1006, Buffer.from('drop'))
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(staleSignal).toBeInstanceOf(AbortSignal)
+      expect(staleSignal!.aborted).toBe(false)
+
+      await adapter.disconnect()
+      expect(staleSignal!.aborted).toBe(true)
+
+      mockGatewayStartupFetch()
+      await adapter.connect()
+      expect(sockets).toHaveLength(2)
+      const ws2 = sockets[1]
+      ws2.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+      ws2.emit(
+        'message',
+        Buffer.from(
+          JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-2', user: { id: '1', username: 'bot' } } })
+        )
+      )
+      await vi.advanceTimersByTimeAsync(0)
+
+      let signal2: AbortSignal | undefined
+      mockNetFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.includes('getAppAccessToken')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ access_token: 'tok-2', expires_in: 7200 })
+          }
+        }
+        signal2 = init?.signal ?? undefined
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })),
+            { once: true }
+          )
+        })
+      })
+
+      ws2.readyState = WebSocket.CLOSED
+      ws2.emit('close', 1006, Buffer.from('drop-2'))
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(signal2).toBeInstanceOf(AbortSignal)
+      expect(signal2!.aborted).toBe(false)
+
+      const logSpy = vi.fn()
+      adapter.on('log', logSpy)
+      resolveStaleGateway({
+        ok: true,
+        status: 200,
+        json: async () => ({ url: 'wss://stale.qq.test' })
+      } as unknown as Response)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(sockets).toHaveLength(2)
+
+      await adapter.disconnect()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(signal2!.aborted).toBe(true)
+      expect(logSpy).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+      expect(vi.getTimerCount()).toBe(0)
+      expect(sockets).toHaveLength(2)
+    } finally {
+      await adapter.disconnect()
+    }
+  })
+
+  it('backs off and reaches maxReconnectAttempts after a prior READY without resetting on stale connectedAt, then resets on fresh connect()', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    const statusEvents: Array<{ connected: boolean; error?: string }> = []
+    adapter.on('statusChange', (event: { connected: boolean; error?: string }) =>
+      statusEvents.push({ connected: event.connected, error: event.error })
+    )
+
+    try {
+      await adapter.connect()
+      const ws1 = sockets[0]
+      ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+      ws1.emit(
+        'message',
+        Buffer.from(
+          JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } } })
+        )
+      )
+      await vi.advanceTimersByTimeAsync(0)
+
+      await vi.advanceTimersByTimeAsync(35_000)
+
+      let failCount = 0
+      mockNetFetch.mockImplementation(() => {
+        failCount++
+        return Promise.reject(new Error('gateway unavailable'))
+      })
+
+      ws1.readyState = WebSocket.CLOSED
+      ws1.emit('close', 1006, Buffer.from('drop'))
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(failCount).toBe(1)
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(failCount).toBe(1)
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(failCount).toBe(2)
+
+      for (let i = 0; i < 100; i++) {
+        await vi.advanceTimersByTimeAsync(60_000)
+      }
+
+      expect(statusEvents).toContainEqual({ connected: false, error: 'Max reconnect attempts reached' })
+      expect(vi.getTimerCount()).toBe(0)
+
+      await adapter.disconnect()
+
+      mockGatewayStartupFetch()
+      await adapter.connect()
+      expect(sockets).toHaveLength(2)
+      const ws2 = sockets[1]
+
+      statusEvents.length = 0
+      ws2.readyState = WebSocket.CLOSED
+      ws2.emit('close', 1006, Buffer.from('drop-before-ready'))
+      expect(statusEvents).not.toContainEqual({ connected: false, error: 'Max reconnect attempts reached' })
+      expect(vi.getTimerCount()).toBe(1)
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(sockets).toHaveLength(3)
+    } finally {
+      await adapter.disconnect()
+    }
+  })
+
+  it('preserves sessionId across failed HTTP reconnect fetches after a single rapid disconnect', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    const adapter = createAdapter()
+    try {
+      await adapter.connect()
+      const ws1 = sockets[0]
+      ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+      ws1.emit(
+        'message',
+        Buffer.from(
+          JSON.stringify({ op: 0, s: 1, t: 'READY', d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } } })
+        )
+      )
+      await vi.advanceTimersByTimeAsync(0)
+
+      await vi.advanceTimersByTimeAsync(5_000)
+      mockNetFetch.mockImplementation(() => Promise.reject(new Error('network error')))
+
+      ws1.readyState = WebSocket.CLOSED
+      ws1.emit('close', 1006, Buffer.from('drop'))
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      await vi.advanceTimersByTimeAsync(2_000)
+      await vi.advanceTimersByTimeAsync(5_000)
+
+      mockGatewayStartupFetch()
+      await vi.advanceTimersByTimeAsync(10_000)
+
+      expect(sockets).toHaveLength(2)
+      const ws2 = sockets[1]
+      ws2.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+      await vi.advanceTimersByTimeAsync(0)
+
+      const firstSent = JSON.parse(String(ws2.send.mock.calls[0][0]))
+      expect(firstSent).toEqual({
+        op: 6,
+        d: { token: 'QQBot tok', session_id: 'sess-1', seq: 1 }
+      })
+    } finally {
+      await adapter.disconnect()
+    }
   })
 })
 

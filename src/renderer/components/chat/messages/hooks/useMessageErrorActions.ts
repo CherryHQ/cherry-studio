@@ -96,6 +96,7 @@ export function useMessageErrorActions(options: MessageErrorActionOptions): Mess
       const modelId = model?.id
       // A segment row records the fault against its durable owner message.
       const recordId = input.message.sourceMessageId ?? input.message.id
+      const traceAttemptId = input.error?.traceAttemptId
       const errorContext = rememberMessageFault(faultKey, () =>
         contextFromUnknown(input.error ?? message, {
           source: errorSource,
@@ -113,7 +114,12 @@ export function useMessageErrorActions(options: MessageErrorActionOptions): Mess
           error: input.error,
           errorContext,
           subject,
-          incident: { topicId: input.message.topicId, messageId: recordId, errorId: errorContext.id },
+          incident: {
+            topicId: input.message.topicId,
+            messageId: recordId,
+            errorId: errorContext.id,
+            ...(typeof traceAttemptId === 'string' && { traceAttemptId })
+          },
           diagnosisContext: { providerId: model?.provider, modelId: model?.id },
           localizedErrorMessage: input.localizedErrorMessage,
           diagnosticReport

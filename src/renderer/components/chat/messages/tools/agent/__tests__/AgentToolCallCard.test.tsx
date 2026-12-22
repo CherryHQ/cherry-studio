@@ -13,7 +13,8 @@ vi.mock('react-i18next', () => ({
 }))
 vi.mock('../../../MessageListProvider', () => ({
   useOptionalMessageListActions: () => actions,
-  useOptionalMessageListTopicId: () => undefined
+  useOptionalMessageListTopicId: () => undefined,
+  useOptionalIsAgentToolFlowActive: () => undefined
 }))
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: (...args: unknown[]) => ipcRequest(...args), on: () => () => {} }

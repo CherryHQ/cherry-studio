@@ -30,8 +30,8 @@ const mocks = vi.hoisted(() => ({
     'settings.about.diagnostics.report.acknowledgement':
       'Upload logs for troubleshooting only. They may contain device information and other data.',
     'settings.about.diagnostics.report.ai_diagnosis_included': 'The AI diagnostic result is included.',
-    'settings.about.diagnostics.report.include_chat_history':
-      'Include chat history from this conversation (last 24 hours) to help us diagnose and fix the issue.',
+    'settings.about.diagnostics.report.include_incident_context':
+      'Include this conversation’s history and the failed turn’s model requests and responses, if available.',
     'settings.about.diagnostics.report.copy_id': 'Copy feedback ID',
     'settings.about.diagnostics.report.copy_url': 'Copy status link',
     'settings.about.diagnostics.report.description_label': 'Problem description',
@@ -146,14 +146,14 @@ function TestDiagnosticUploadPanel({
   aiDiagnosis,
   errorContext,
   initialDescription = '',
-  chatTopicId,
+  incident,
   onBusyChange,
   onClose = () => undefined
 }: {
   readonly aiDiagnosis?: DiagnosticAiDiagnosis
   readonly errorContext?: AppErrorContext
   readonly initialDescription?: string
-  readonly chatTopicId?: string
+  readonly incident?: { topicId: string; messageId: string }
   readonly onBusyChange?: (busy: boolean) => void
   readonly onClose?: () => void
 }) {
@@ -161,7 +161,7 @@ function TestDiagnosticUploadPanel({
   return (
     <DiagnosticUploadPanel
       aiDiagnosis={aiDiagnosis}
-      chatTopicId={chatTopicId}
+      incident={incident}
       description={description}
       errorContext={errorContext}
       onBusyChange={onBusyChange}
@@ -320,10 +320,15 @@ describe('DiagnosticUploadPanel', () => {
 
   it.each([false, true])('attaches the errored conversation only with opt-in (%s)', async (optIn) => {
     const user = userEvent.setup()
-    render(<TestDiagnosticUploadPanel initialDescription="A model request failed" chatTopicId="errored-conversation" />)
+    render(
+      <TestDiagnosticUploadPanel
+        initialDescription="A model request failed"
+        incident={{ topicId: 'errored-conversation', messageId: 'failed-message' }}
+      />
+    )
 
     const chatHistory = screen.getByRole('checkbox', {
-      name: 'Include chat history from this conversation (last 24 hours) to help us diagnose and fix the issue.'
+      name: 'Include this conversation’s history and the failed turn’s model requests and responses, if available.'
     })
     expect(chatHistory).not.toBeChecked()
     if (optIn) await user.click(chatHistory)
@@ -332,9 +337,10 @@ describe('DiagnosticUploadPanel', () => {
     expect(await screen.findByText(reportId)).toBeInTheDocument()
     expect(mocks.request).toHaveBeenCalledWith('diagnostics.bundle.upload', {
       description: 'A model request failed',
-      ...(optIn ? { chatTopicId: 'errored-conversation' } : {}),
+      incident: { topicId: 'errored-conversation', messageId: 'failed-message' },
+      includeIncidentContext: optIn,
       includeLogs: true,
-      includeTraces: true,
+      includeTraces: false,
       range: '24h'
     })
   })
@@ -352,7 +358,7 @@ describe('DiagnosticUploadPanel', () => {
       <TestDiagnosticUploadPanel
         aiDiagnosis={aiDiagnosis}
         initialDescription="A model request failed"
-        chatTopicId="errored-conversation"
+        incident={{ topicId: 'errored-conversation', messageId: 'failed-message' }}
       />
     )
 
@@ -360,7 +366,7 @@ describe('DiagnosticUploadPanel', () => {
     if (optIn) {
       await user.click(
         screen.getByRole('checkbox', {
-          name: 'Include chat history from this conversation (last 24 hours) to help us diagnose and fix the issue.'
+          name: 'Include this conversation’s history and the failed turn’s model requests and responses, if available.'
         })
       )
       expect(screen.getByText('The AI diagnostic result is included.')).toBeInTheDocument()

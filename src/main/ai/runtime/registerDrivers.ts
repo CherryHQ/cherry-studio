@@ -59,7 +59,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
 
   private implementationPromise: Promise<AgentSessionRuntimeDriver> | undefined
 
-  validateSession(session: AgentSessionEntity, opts?: { headless?: boolean }): Promise<void> {
+  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): Promise<void> {
     return this.loadImplementation().then((driver) => driver.validateSession(session, opts))
   }
 
@@ -73,6 +73,10 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     input.signal.throwIfAborted()
     if (!driver.fork) throw new AgentSessionForkError('unsupported_checkpoint')
     return driver.fork(input)
+  }
+
+  retryWorkspaceCleanup(usageId: string): Promise<boolean> {
+    return application.get('ClaudeCodeWarmQueryManager').retryWorkspaceCleanup(usageId)
   }
 
   onSessionIdle(sessionId: string): void {

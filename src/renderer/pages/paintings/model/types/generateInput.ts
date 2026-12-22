@@ -1,3 +1,5 @@
+import type { Model } from '@shared/data/types/model'
+
 import type { PaintingData } from './paintingData'
 import type { PaintingProviderRuntime } from './paintingProviderRuntime'
 
@@ -11,6 +13,7 @@ import type { PaintingProviderRuntime } from './paintingProviderRuntime'
  */
 export interface GenerateInput<T extends PaintingData = PaintingData> {
   painting: T
+  model?: Pick<Model, 'endpointTypes'>
   provider: PaintingProviderRuntime
   tab: string
   abortController: AbortController

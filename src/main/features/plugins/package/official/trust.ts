@@ -1,0 +1,151 @@
+import { createHash, type KeyObject } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+
+import { Ajv2020 } from 'ajv/dist/2020'
+import { flattenedVerify } from 'jose'
+import semver from 'semver'
+import * as z from 'zod'
+
+import { readOfficialArchive, maxTarballBytes, npmPackage } from './archive'
+import { type Catalog, catalogSchema, type Release } from './contracts'
+import { isReleaseVersion, type PluginTarget, readOfficialJson } from './manifest'
+
+export const maxCatalogBytes = 2 * 1024 * 1024
+export const distributionRepo = 'CherryHQ/cherry-studio-plugins'
+export const catalogUrl = `https://raw.githubusercontent.com/${distributionRepo}/catalog/catalog.json`
+const validate = new Ajv2020({ ownProperties: true }).compile<Catalog>(catalogSchema)
+export const catalogHeader = { alg: 'Ed25519', typ: 'cherry-catalog-v1' } as const
+const encoded = z.string().regex(/^[A-Za-z0-9_-]+$/)
+const envelope = z.strictObject({ protected: encoded, signature: encoded, payload: encoded })
+type Archive = Pick<ReturnType<typeof readOfficialArchive>, 'manifest'>
+
+type Target = Pick<Release, 'pluginId' | 'version'>
+
+export function assetUrl(target: Target) {
+  const name = npmPackage(target)
+  return `https://registry.npmjs.org/${name}/-/${name.split('/')[1]}-${target.version}.tgz`
+}
+
+export function capabilityDigest({ manifest: { extension } }: Archive) {
+  const access = {
+    hostAccess: [...extension.hostAccess].sort(),
+    native: Object.keys(extension.native).sort(),
+    hosted: Object.keys(extension.contributes?.mcpServers ?? {}).sort()
+  }
+  return createHash('sha256').update(JSON.stringify(access)).digest('hex')
+}
+
+async function authenticate(signed: z.infer<typeof envelope>, key: KeyObject) {
+  if (key.type !== 'public' || key.asymmetricKeyType !== 'ed25519')
+    throw new Error('Expected a pinned public Ed25519 key')
+  const expected = catalogHeader
+  if (signed.protected !== Buffer.from(JSON.stringify(expected)).toString('base64url'))
+    throw new Error('Unexpected signature header')
+  if (Buffer.from(signed.signature, 'base64url').toString('base64url') !== signed.signature)
+    throw new Error('Noncanonical signature')
+  const { payload } = await flattenedVerify(signed, key, { algorithms: [expected.alg] })
+  return payload
+}
+
+function checkCatalog(value: unknown) {
+  if (!validate(value)) throw new Error('Invalid release catalog')
+  const seen = new Set<string>()
+  for (const release of value.releases) {
+    const { version, pluginId, engines } = release
+    const tag = assetUrl(release)
+    if (
+      seen.has(tag) ||
+      release.assetUrl !== tag ||
+      release.tarballLength > maxTarballBytes ||
+      !isReleaseVersion(version) ||
+      !(pluginId in value.minimumSafeVersions) ||
+      !semver.validRange(engines.cherry) ||
+      !semver.validRange(engines.sdk) ||
+      (release.channel === 'stable' && semver.prerelease(version))
+    )
+      throw new Error('Invalid release target')
+    seen.add(tag)
+  }
+  for (const version of Object.values(value.minimumSafeVersions)) {
+    if (!isReleaseVersion(version)) throw new Error('Invalid security floor')
+  }
+  return value
+}
+
+function revoked(catalog: Catalog, item: Catalog['revocations'][number]) {
+  return catalog.revocations.some((r) => r.pluginId === item.pluginId && r.integrity === item.integrity)
+}
+
+// A cached, expired catalog still constrains the next update. Never use it for admission.
+export async function readCatalogCheckpoint(raw: Uint8Array, key: KeyObject) {
+  const signed = envelope.parse(readOfficialJson(raw, maxCatalogBytes))
+  const bytes = await authenticate(signed, key)
+  return checkCatalog(readOfficialJson(bytes, maxCatalogBytes))
+}
+
+function checkProgress(current: Catalog, previous: Catalog) {
+  if (
+    current.sequence < previous.sequence ||
+    (current.sequence === previous.sequence && !isDeepStrictEqual(current, previous))
+  ) {
+    throw new Error('Catalog sequence rollback or conflict')
+  }
+  for (const [id, floor] of Object.entries(previous.minimumSafeVersions)) {
+    const next = current.minimumSafeVersions[id]
+    if (!next || semver.lt(next, floor)) throw new Error('Security floor rollback')
+  }
+  if (previous.revocations.some((item) => !revoked(current, item))) throw new Error('Revocation rollback')
+  // Retain old targets, including revoked versions, so deletion cannot reset the digest pin.
+  const targets = new Map(current.releases.map((r) => [assetUrl(r), r]))
+  for (const release of previous.releases) {
+    if (!isDeepStrictEqual(release, targets.get(assetUrl(release)))) throw new Error('Removed or replaced release')
+  }
+}
+
+export async function verifyCatalog(raw: Uint8Array, key: KeyObject, previous?: Uint8Array) {
+  const current = await readCatalogCheckpoint(raw, key)
+  if (previous) checkProgress(current, await readCatalogCheckpoint(previous, key))
+  if (current.expiresAt <= Date.now() / 1000) throw new Error('Expired catalog')
+  return current
+}
+
+export interface ReleaseRequest extends PluginTarget {
+  pluginId: string
+  version: string
+  channel: Release['channel']
+  platform: Exclude<Release['platform'], 'universal'>
+}
+
+/** Verify a candidate before preview. Only host configuration supplies the key and prior checkpoint. */
+export async function verifyOfficialRelease(input: {
+  key: KeyObject
+  catalog: Uint8Array
+  previous?: Uint8Array
+  request: ReleaseRequest
+  bytes: Uint8Array
+}) {
+  const { key, request, bytes } = input
+  const current = await verifyCatalog(input.catalog, key, input.previous)
+  const release = current.releases.find((r) => r.pluginId === request.pluginId && r.version === request.version)
+  if (
+    !release ||
+    release.channel !== request.channel ||
+    (release.platform !== 'universal' && release.platform !== request.platform) ||
+    revoked(current, release) ||
+    semver.lt(release.version, current.minimumSafeVersions[release.pluginId])
+  ) {
+    throw new Error('Release unavailable')
+  }
+  if (bytes.byteLength !== release.tarballLength) throw new Error('Release length mismatch')
+  const archive = readOfficialArchive(bytes, { integrity: release.integrity, target: request })
+  const { manifest } = archive
+  if (
+    manifest.pluginId !== release.pluginId ||
+    manifest.version !== release.version ||
+    !isDeepStrictEqual(manifest.extension.engines, release.engines) ||
+    capabilityDigest(archive) !== release.capabilityDigest
+  ) {
+    throw new Error('Release metadata mismatch')
+  }
+  return archive
+}

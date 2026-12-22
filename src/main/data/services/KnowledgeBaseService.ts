@@ -37,11 +37,13 @@ import {
 
 import { registerDataService } from './dataServiceRegistry'
 import { groupService } from './GroupService'
+import { pluginStorageService } from './PluginStorageService'
 import { asNumericKey, asStringKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
 import { applyMoves, insertWithOrderKey } from './utils/orderKey'
 import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:KnowledgeBaseService')
+const SQLITE_INARRAY_CHUNK = 500
 
 type KnowledgeBaseRow = typeof knowledgeBaseTable.$inferSelect
 type KnowledgeBaseEntitySearchItem = Extract<EntitySearchItem, { type: 'knowledge-base' }>
@@ -252,6 +254,27 @@ export class KnowledgeBaseService {
     )
   }
 
+  private getItemCountsByBaseIds(baseIds: readonly string[]): Map<string, number> {
+    const counts = new Map<string, number>()
+    if (baseIds.length === 0) return counts
+    for (let i = 0; i < baseIds.length; i += SQLITE_INARRAY_CHUNK) {
+      const chunk = baseIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+      const rows = this.db
+        .select({
+          baseId: knowledgeItemTable.baseId,
+          itemCount: sql<number>`count(*)`
+        })
+        .from(knowledgeItemTable)
+        .where(and(inArray(knowledgeItemTable.baseId, chunk), ne(knowledgeItemTable.status, 'deleting')))
+        .groupBy(knowledgeItemTable.baseId)
+        .all()
+      for (const row of rows) {
+        counts.set(row.baseId, row.itemCount)
+      }
+    }
+    return counts
+  }
+
   list(query: KnowledgeBaseOffsetListQuery): OffsetPaginationResponse<KnowledgeBaseListItem> {
     const { page, limit } = query
     const offset = (page - 1) * limit
@@ -262,16 +285,8 @@ export class KnowledgeBaseService {
     const orderFn = sortOrder === 'asc' ? asc : desc
     const sortColumn = getListSortColumn(sortBy)
     const rows = this.db
-      .select({
-        base: knowledgeBaseTable,
-        itemCount: sqlCount(knowledgeItemTable.id)
-      })
+      .select()
       .from(knowledgeBaseTable)
-      .leftJoin(
-        knowledgeItemTable,
-        and(eq(knowledgeItemTable.baseId, knowledgeBaseTable.id), ne(knowledgeItemTable.status, 'deleting'))
-      )
-      .groupBy(knowledgeBaseTable.id)
       .where(whereClause)
       .orderBy(orderFn(sortColumn), orderFn(knowledgeBaseTable.id))
       .limit(limit)
@@ -282,9 +297,10 @@ export class KnowledgeBaseService {
       .from(knowledgeBaseTable)
       .where(whereClause)
       .all()
+    const itemCounts = this.getItemCountsByBaseIds(rows.map((row) => row.id))
 
     return {
-      items: rows.map(rowToKnowledgeBaseListItem),
+      items: rows.map((base) => rowToKnowledgeBaseListItem({ base, itemCount: itemCounts.get(base.id) ?? 0 })),
       total: count,
       page
     }
@@ -335,16 +351,8 @@ export class KnowledgeBaseService {
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined
     const filterWhereClause = filterConditions.length > 0 ? and(...filterConditions) : undefined
     const rows = this.db
-      .select({
-        base: knowledgeBaseTable,
-        itemCount: sqlCount(knowledgeItemTable.id)
-      })
+      .select()
       .from(knowledgeBaseTable)
-      .leftJoin(
-        knowledgeItemTable,
-        and(eq(knowledgeItemTable.baseId, knowledgeBaseTable.id), ne(knowledgeItemTable.status, 'deleting'))
-      )
-      .groupBy(knowledgeBaseTable.id)
       .where(whereClause)
       .orderBy(...ordering.orderBy)
       .limit(limit + 1)
@@ -356,12 +364,12 @@ export class KnowledgeBaseService {
       .all()
     const pageRows = rows.slice(0, limit)
     const tail = pageRows.at(-1)
+    const itemCounts = this.getItemCountsByBaseIds(pageRows.map((row) => row.id))
 
     return {
-      items: pageRows.map(rowToKnowledgeBaseListItem),
+      items: pageRows.map((base) => rowToKnowledgeBaseListItem({ base, itemCount: itemCounts.get(base.id) ?? 0 })),
       total: count,
-      nextCursor:
-        rows.length > limit && tail ? encodeCursor(getListSortValue(tail.base, sortBy), tail.base.id) : undefined
+      nextCursor: rows.length > limit && tail ? encodeCursor(getListSortValue(tail, sortBy), tail.id) : undefined
     }
   }
 
@@ -626,6 +634,7 @@ export class KnowledgeBaseService {
     let affectedAgentIds: string[] = []
     application.get('DbService').withWriteTx((tx) => {
       affectedAgentIds = agentService.removeKnowledgeBaseFromAllAgentsTx(tx, id)
+      pluginStorageService.purgeForEntityTx(tx, 'knowledge', id)
       tx.delete(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, id)).run()
     })
 

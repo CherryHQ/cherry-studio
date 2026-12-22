@@ -17,7 +17,7 @@ import { autoDiscoverGitBash, findExecutableInEnv } from '@main/utils/commandRes
 import { getEnvironmentValue, mergeEnvironment } from '@main/utils/env'
 import { getRawShellEnv } from '@main/utils/shellEnv'
 import { getLocalAgentPreset, type LocalAgentConfiguration } from '@shared/ai/localAgent'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
+import type { CliConfigTarget } from '@shared/cliConfig'
 
 import { readModelProfile, type CliModelBinding, type CliModelProfile } from './cliModelProfile'
 import { getClaudeSdkFallback, type InstalledBinary, selectAvailableInstallation } from './installedCli'
