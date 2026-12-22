@@ -1147,6 +1147,42 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('agent tool flow action', () => {
+    it('uses the assigned agent avatar and keeps a stable fallback for ambiguous roles', () => {
+      const original = mockUseQuery.getMockImplementation()
+      onTestFinished(() => {
+        if (original) mockUseQuery.mockImplementation(original)
+      })
+      MockUseDataApiUtils.mockQueryData('/agents', {
+        items: [
+          { id: 'reviewer', name: 'Review', avatarSrc: 'file:///review.webp' },
+          { id: 'other', name: 'Review', avatarSrc: 'file:///other.webp' },
+          { id: 'author', name: 'Author', configuration: { avatar: '✨' } }
+        ]
+      } as never)
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow: vi.fn() })
+      const task = (args: Record<string, string>) => (
+        <AgentExecutionTimeline
+          view={createToolResponse({
+            tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
+            status: 'done',
+            arguments: { description: 'Review changes', ...args },
+            response: 'ok'
+          })}
+        />
+      )
+      const { container, rerender } = render(task({ agentId: 'reviewer', subagent_type: 'Review' }))
+      expect(container.querySelector('img')).toHaveAttribute('src', 'file:///review.webp')
+      rerender(task({ subagent_type: 'Author' }))
+      expect(container).toHaveTextContent('✨')
+      rerender(task({ subagent_type: 'Review' }))
+      expect(container.querySelector('img')).toBeNull()
+      const fallback = () => container.querySelector('[data-cherry-ip-outfit]')?.getAttribute('data-cherry-ip-outfit')
+      const outfit = fallback()
+      expect(outfit).toBeTruthy()
+      rerender(task({ description: 'Updated description' }))
+      expect(fallback()).toBe(outfit)
+    })
+
     it.each(['Task', 'Agent'])(
       'shows the requested model and routes a nested %s click through the renderer chain',
       async (toolName) => {
