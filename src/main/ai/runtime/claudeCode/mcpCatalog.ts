@@ -179,7 +179,7 @@ export async function buildMcpToolMetadata(
   for (const mcpId of mcpIds) {
     try {
       const server = mcpServerService.findByIdOrName(mcpId)
-      if (!server) continue
+      if (!server || server.isActive === false) continue
       const claimedName = claimMountedName(server.name || mcpId, server.id)
 
       const tools = mcpService.listTools(server.id, { audience: 'model' })
