@@ -296,6 +296,7 @@ releaseInfo:
     - [Agent] Fixed missing translations for finished tasks in the right pane and for the built-in terminal and background shell tools.
     - [Markdown] Plain Markdown lists, task lists, and built-in release notes no longer fail to render when Markdown hardening mutates trees in place.
     - [Agent] Prevent Claude Code sessions from prematurely closing active or autonomous turns on coalesced empty background results or mismatched turn results.
+    - [Chat] Aligned the Thinking indicator with other progress labels.
 
     💄 Improvements
     - [Sidebar] New installs pin Work, Chat, Translation, Paintings and Extensions; Scheduled Tasks, Knowledge Base and Phone Remote open from the Launchpad and can be pinned from its context menu. Existing sidebars lose the once-pinned Phone Remote and can re-pin it, and Extensions uses an unplugged-plug icon.
@@ -341,6 +342,7 @@ releaseInfo:
     - [Agent] 修复右侧栏已完成任务以及内置终端和后台 Shell 任务工具缺少翻译的问题。
     - [Markdown] 修复普通 Markdown 列表、任务列表和内置发行说明在 Markdown 加固插件原地修改树时渲染失败的问题。
     - [智能体] 修复 Claude Code 会话在收到合并空后台结果或失配回合结果时提前结束当前回合的问题。
+    - [聊天] 统一了“思考中”和其他处理状态的文字及图标灰度与流光效果。
 
     💄 改进
     - [侧边栏] 全新安装会固定「工作」「对话」「翻译」「绘画」和「扩展」；「定时任务」「知识库」「手机遥控」从启动台打开，并可在其右键菜单中固定。已有侧边栏会移除一次已固定的「手机遥控」，可再从启动台重新固定；「扩展」改用拔插头图标。
