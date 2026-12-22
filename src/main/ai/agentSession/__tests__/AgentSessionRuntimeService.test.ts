@@ -160,6 +160,7 @@ vi.mock('@data/services/AgentSessionMessageService', async (importOriginal) => {
       replaceMessageParts: mocks.replaceMessageParts,
       markAssistantMessageTerminalError: vi.fn(),
       getSessionMessage: mocks.getSessionMessage,
+      settlePendingAssistant: () => false,
       getStoredMessagePart: mocks.getStoredMessagePart,
       getStoredMessageParts: mocks.getStoredMessageParts,
       findStoredToolOwners: mocks.findStoredToolOwners,
