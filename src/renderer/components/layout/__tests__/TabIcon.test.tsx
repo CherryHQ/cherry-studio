@@ -36,6 +36,22 @@ it('uses the same glyph for the gateway tab and Launchpad tile', () => {
   expect(tabIcon.container.querySelector('svg path')).toHaveAttribute('d', tilePath)
 })
 
+it('shows the Archive glyph on the Archive tab', () => {
+  const tab: Tab = { id: 'archive', type: 'route', url: '/app/archive', title: 'Archive' }
+  const { container } = render(<TabIcon tab={tab} size={16} />)
+  expect(container.querySelector('svg.lucide-archive')).toBeInTheDocument()
+})
+
+it('uses the sidebar glyph for the phone remote tab', () => {
+  const tab: Tab = { id: 'phone-remote', type: 'route', url: '/app/phone-remote', title: 'Phone Remote' }
+  const tabIcon = render(<TabIcon tab={tab} size={16} />)
+  const sidebarIcon = render(<SidebarIcon icon="phone_remote" size={16} />)
+
+  const sidebarPath = sidebarIcon.container.querySelector('svg path')?.getAttribute('d')
+  expect(sidebarPath).toBeTruthy()
+  expect(tabIcon.container.querySelector('svg path')).toHaveAttribute('d', sidebarPath)
+})
+
 it('uses the settings robot glyph for the Agents tab', () => {
   const tab: Tab = { id: 'local-agents', type: 'route', url: '/app/local-agents?id=codex', title: 'Agents' }
   const { container } = render(<TabIcon tab={tab} size={16} />)

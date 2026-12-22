@@ -1321,6 +1321,90 @@ describe('AgentSessionRuntimeService', () => {
       })
     }
 
+    it('delegates /context to Claude before the model capacity is known', async () => {
+      useLiveCatalog()
+      connection.getSupportedCommands.mockResolvedValue([{ ...goal, name: 'context' }])
+      Object.assign(connection, {
+        getContextUsage: vi.fn().mockResolvedValue({
+          status: 'confirmed',
+          value: {
+            model: 'model',
+            revision: 'r',
+            basis: 'current-context',
+            used: { tokens: 123, precision: 'estimated' }
+          }
+        })
+      })
+      const notice = { severity: 'info', title: 'Native context' } as const
+      connection.executeCommand.mockResolvedValue(notice)
+      expect(await service.runSlashCommand('session-1', '/context')).toMatchObject({ accepted: true, notice })
+      expect(connection.executeCommand).toHaveBeenCalledOnce()
+    })
+
+    it('serializes /context with a hover and publishes only the current reading', async () => {
+      useLiveCatalog()
+      connection.getSupportedCommands.mockResolvedValue([{ ...goal, name: 'context' }])
+      const gate = Promise.withResolvers<void>()
+      const result = {
+        status: 'confirmed',
+        value: {
+          model: 'model',
+          revision: 'new',
+          basis: 'current-context',
+          contextWindow: 262144,
+          used: { tokens: 96000, precision: 'estimated' }
+        }
+      }
+      let reads = 0
+      const getContextUsage = vi.fn(async () => {
+        const read = ++reads
+        await gate.promise
+        return reads === read ? result : { status: 'unknown', error: { code: 'context-changed' } }
+      })
+      Object.assign(connection, { getContextUsage })
+      const command = service.runSlashCommand('session-1', '/context')
+      await vi.waitFor(() => expect(getContextUsage).toHaveBeenCalledOnce())
+      service.refreshContextUsageOnDemand('session-1')
+      expect.soft(reads).toBe(1)
+      gate.resolve()
+      expect((await command).notice?.description).toMatch(/96000.*262144.*37%/)
+      expect(mocks.cacheSetShared).toHaveBeenCalledWith(
+        'agent.session.context_usage.session-1',
+        expect.objectContaining({ result })
+      )
+      expect(mocks.cacheSetShared).not.toHaveBeenCalledWith(
+        'agent.session.context_usage.session-1',
+        expect.objectContaining({ result: expect.objectContaining({ status: 'unknown' }) })
+      )
+    })
+
+    it('answers Claude /context from the same full-window reading it publishes', async () => {
+      useLiveCatalog()
+      connection.getSupportedCommands.mockResolvedValue([{ ...goal, name: 'context' }])
+      const result = {
+        status: 'confirmed',
+        value: {
+          model: 'model',
+          revision: 'r',
+          basis: 'current-context',
+          contextWindow: 262144,
+          used: { tokens: 96000, precision: 'estimated' },
+          outputReservation: { tokens: 32000, precision: 'reported' },
+          reserved: { tokens: 33000, precision: 'estimated' },
+          free: { tokens: 101144, precision: 'estimated' }
+        }
+      }
+      Object.assign(connection, { getContextUsage: vi.fn().mockResolvedValue(result) })
+      const response = await service.runSlashCommand('session-1', '/context')
+      expect(connection.executeCommand).not.toHaveBeenCalled()
+      expect(response.accepted).toBe(true)
+      expect(response.notice?.description).toMatch(/96000.*262144.*37%.*32000.*33000.*101144/s)
+      expect(mocks.cacheSetShared).toHaveBeenCalledWith(
+        'agent.session.context_usage.session-1',
+        expect.objectContaining({ result })
+      )
+    })
+
     function startTurn() {
       service.beginTurn({ ...baseTurnInput, agentType: 'claude-code', assistantMessageId: 'assistant-2' })
     }

@@ -123,6 +123,18 @@ writes those defaults in one synchronous step, so a choice the user saves
 meanwhile is never overwritten. See the
 [default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md).
 
+Each sync also reads `GET /v1/gateway/models`, the models the deployment opens
+to the API gateway, with the same signed-out or signed-in signing and an empty
+body. The sync exposes the intersection with the account's usable models as
+`gatewayAvailableModelIds`. Public clients and all scoped credentials, including
+Code tools and BabelDOC PDF translation, use this set. Work agent sessions keep
+their existing access. Token estimates only read model metadata. A failed
+read, or one that takes longer than five seconds or runs into the last second
+before the sync deadline (which starts when the sync is queued), sets the field
+to null. That opens no Cloud model to the gateway without failing or delaying
+the rest of the sync beyond that bound. See the
+[gateway catalog Spec](../../../../.agents/notes/proposed/feature/2026-12-06-cloud-gateway-model-catalog.md).
+
 ## Signed-out request signing
 
 Requests made while signed out (the model catalog and standalone models) carry

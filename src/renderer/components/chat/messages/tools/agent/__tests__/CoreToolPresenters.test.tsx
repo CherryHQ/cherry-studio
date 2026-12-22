@@ -12,7 +12,8 @@ import { resolveCanonicalToolPresentation } from '../toolRendererRegistry'
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => ({}),
-  useOptionalMessageListTopicId: () => undefined
+  useOptionalMessageListTopicId: () => undefined,
+  useOptionalMessageListUiSelectors: () => undefined
 }))
 
 vi.mock('@renderer/components/CodeViewer', () => ({
@@ -111,7 +112,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
         status="done"
       />
     )
-    expect(screen.getByText('hello')).toBeVisible()
+    expect(screen.queryByText('hello')).not.toBeInTheDocument()
     expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button'))
     const terminalOutputs = await screen.findAllByTestId('terminal-output')
@@ -143,6 +144,78 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     rerender(shell(log + 'next'))
     expect(screen.getByText(/next/)).toBeVisible()
     expect(screen.queryByTestId('terminal-output')).toBeNull()
+  })
+
+  it('hides the shell preview once a command finishes or fails and reveals output only on expand', async () => {
+    const user = userEvent.setup()
+    const log = 'Exit code 1\nHTTP 502: Bad Gateway'
+    const { rerender } = render(
+      <AgentToolCallCard
+        toolCallId="shell-settle"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'gh pr list' }}
+        output={log}
+        status="invoking"
+        isStreaming
+      />
+    )
+    expect(screen.getByText(/HTTP 502/)).toBeVisible()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="shell-settle"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'gh pr list' }}
+        output={log}
+        status="done"
+      />
+    )
+    expect(screen.queryByText(/HTTP 502/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="shell-settle"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'gh pr list' }}
+        output={log}
+        status="error"
+        hasError
+      />
+    )
+    expect(screen.queryByText(/HTTP 502/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByText(/HTTP 502/)).toHaveAttribute('data-testid', 'terminal-output')
+  })
+
+  it('uses compact ToolHeader for collapsed long Bash commands and reveals full command plus output on expand', async () => {
+    const user = userEvent.setup()
+    const command =
+      'gh pr list --repo CherryHQ/cherry-studio --state open --limit 100 --json number,title,author --search "provider OR model"'
+    const output = 'Exit code 1\nHTTP 502: Bad Gateway'
+
+    render(
+      <AgentToolCallCard
+        toolCallId="bash-long-compact"
+        toolName={AgentToolsType.Bash}
+        input={{ command }}
+        output={output}
+        status="error"
+        hasError
+      />
+    )
+
+    const preview = screen.getByTestId('tool-command-preview')
+    expect(preview).toHaveAttribute('title', command)
+    expect(screen.queryByText(/HTTP 502/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button'))
+    const expanded = screen.getByTestId('collapse-content-Bash')
+    expect(within(expanded).getByText(command)).toBeVisible()
+    expect(await within(expanded).findByText(/HTTP 502/)).toHaveAttribute('data-testid', 'terminal-output')
   })
 
   it('AC8: restores Read offset/limit line jump, Edit replace_all, and TaskOutput/TaskStop taskId', () => {

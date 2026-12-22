@@ -9,7 +9,11 @@ import { MessageGenUi } from '../genUi/MessageGenUi'
 import { MessageKnowledgeSearchToolTitle } from '../knowledge/MessageKnowledgeSearch'
 import MessageMcpTool from '../mcp/MessageMcpTool'
 import MessageMetaTool from '../meta/MessageMetaTool'
-import { type ToolApprovalOutcome as ToolApprovalOutcomeValue, type ToolCallView } from '../model/toolCallView'
+import {
+  toolDisplayTitle,
+  type ToolApprovalOutcome as ToolApprovalOutcomeValue,
+  type ToolCallView
+} from '../model/toolCallView'
 import { MessageGenerateImageToolTitle } from '../painting/MessageGenerateImage'
 import { resolveToolRoute } from '../registry/resolveToolRoute'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
@@ -44,11 +48,10 @@ function InlineCardWithPreview({ view }: { view: ToolCallView }) {
   return <MessageMcpTool view={previewView} />
 }
 
-function getAbortedDisplayLabel(view: ToolCallView): string {
-  const { canonical, identity } = view
+function getAbortedDisplayLabel({ canonical }: ToolCallView, fallback: string): string {
   if (canonical?.kind === 'generic' && canonical.title.trim()) return canonical.title.trim()
   if (canonical?.kind === 'custom' && canonical.fallback.title.trim()) return canonical.fallback.title.trim()
-  return identity.displayName
+  return fallback
 }
 
 interface ToolPartRendererProps {
@@ -60,6 +63,7 @@ interface ToolPartRendererProps {
  * Enforces consistent 7-state lifecycle behavior across all tool families before leaf dispatch.
  */
 const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPartRendererProps) {
+  const { t } = useTranslation()
   const route = useMemo(() => resolveToolRoute(view), [view])
 
   if (route.placement === 'hidden' || route.kind === 'report-artifacts') {
@@ -93,7 +97,7 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
         data-testid="tool-call-denied-row"
         header={
           <div className="flex min-w-0 items-center gap-1.5">
-            <ToolIdentity identity={view.identity} label={view.identity.displayName} />
+            <ToolIdentity identity={view.identity} label={toolDisplayTitle(view.identity, t)} />
             {route.kind === 'agent-tool' && <DeniedToolTarget view={view} />}
             <ToolStatusBadge phase="denied" />
           </div>
@@ -115,7 +119,10 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
         data-testid="tool-call-aborted-row"
         header={
           <div className="flex min-w-0 items-center gap-1.5">
-            <ToolIdentity identity={view.identity} label={getAbortedDisplayLabel(view)} />
+            <ToolIdentity
+              identity={view.identity}
+              label={getAbortedDisplayLabel(view, toolDisplayTitle(view.identity, t))}
+            />
             <ToolStatusBadge phase="aborted" showLabel />
           </div>
         }

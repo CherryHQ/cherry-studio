@@ -376,9 +376,18 @@ function mockAuthorizationFlow(exchange: unknown = exchangeResponse(), apiOrigin
   mocks.portal.entries.push({ exchange })
 }
 
-function mockModelSync(account: unknown = accountSnapshot, catalog: unknown = cloudModelCatalog): void {
+function gatewayCatalogOf(catalog: unknown) {
+  return { data: (catalog as { data: { id: string }[] }).data.map(({ id }) => ({ id })) }
+}
+
+function mockModelSync(
+  account: unknown = accountSnapshot,
+  catalog: unknown = cloudModelCatalog,
+  gatewayCatalog: unknown = gatewayCatalogOf(catalog)
+): void {
   mockCloudRoute('/api/v1/account', jsonResponse(account))
   mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(catalog))
+  mockCloudRoute('/v1/gateway/models', jsonResponse(gatewayCatalog))
 }
 
 async function createService(): Promise<CherryCloudService> {
@@ -516,11 +525,12 @@ describe('CherryCloudService', () => {
     CherryCloudService.resetInstances()
     const restarted = await createService()
     expect(await restarted.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(4))
     expect(mocks.netFetch.mock.calls.map(([url]) => url)).toEqual([
       'https://cloud.cherryai.com/api/v1/product-sessions/refresh',
       'https://cloud.cherryai.com/api/v1/account',
-      'https://cloud.cherryai.com/v1/models?limit=1000&catalog=full'
+      'https://cloud.cherryai.com/v1/models?limit=1000&catalog=full',
+      'https://cloud.cherryai.com/v1/gateway/models'
     ])
   })
 
@@ -564,7 +574,7 @@ describe('CherryCloudService', () => {
       const restarted = await createService()
 
       expect(await restarted.getStatus()).toMatchObject({ phase: 'signed-in', accountId })
-      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
+      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(4))
       const entitlementId = '00000000-0000-4000-8000-000000000050'
       mockModelSync()
       mockCloudRoute('/api/v1/account/plans', accountPlansWith([entitlementId]))
@@ -719,6 +729,27 @@ describe('CherryCloudService', () => {
       expect(headers.get('X-Signature')).toBe(
         createHmac('sha256', 'cloud-login-test-secret')
           .update(`GET\n/v1/models\nlimit=1000&catalog=full\ncherry-studio\n${timestamp}\n`)
+          .digest('hex')
+      )
+    })
+
+    it('signs the gateway catalog with the client HMAC over its exact path and an empty query', async () => {
+      const service = await createService()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(guestCatalog))
+      mockCloudRoute('/v1/gateway/models', jsonResponse({ data: [{ id: 'guest-model', gateway_enabled: true }] }))
+
+      const result = await service['syncEntitledModels']()
+
+      expect(result.gatewayAvailableModelIds).toEqual(['cherryai-subscription::guest-model'])
+      const [, init] = requestCalls('/v1/gateway/models')[0]
+      const headers = new Headers(init.headers)
+      const timestamp = headers.get('X-Timestamp')
+      expect(init.body).toBeUndefined()
+      expect(headers.has('Authorization')).toBe(false)
+      expect(headers.has('Idempotency-Key')).toBe(false)
+      expect(headers.get('X-Signature')).toBe(
+        createHmac('sha256', 'cloud-login-test-secret')
+          .update(`GET\n/v1/gateway/models\n\ncherry-studio\n${timestamp}\n`)
           .digest('hex')
       )
     })
@@ -1352,7 +1383,8 @@ describe('CherryCloudService', () => {
         data: cloudModelCatalog.data.map((model) =>
           model.id === 'deepseek-go' ? { ...model, endpoint_type: 'openai-chat-completions' } : model
         )
-      }
+      },
+      { data: [{ id: 'deepseek-go', gateway_enabled: true }] }
     )
 
     await expect(service['syncEntitledModels']()).resolves.toEqual({
@@ -1370,7 +1402,8 @@ describe('CherryCloudService', () => {
         'cherryai-subscription::deepseek-free',
         'cherryai-subscription::deepseek-go',
         'cherryai-subscription::deepseek-inactive'
-      ]
+      ],
+      gatewayAvailableModelIds: ['cherryai-subscription::deepseek-go']
     })
 
     expect(mocks.modelCreate).toHaveBeenCalledWith([
@@ -1619,10 +1652,119 @@ describe('CherryCloudService', () => {
       quotaExhaustedModelIds: [],
       amdActivationRequiredModels: [],
       signInRequiredModels: [],
-      catalogModelIds: ['cherryai-subscription::deepseek-free']
+      catalogModelIds: ['cherryai-subscription::deepseek-free'],
+      gatewayAvailableModelIds: ['cherryai-subscription::deepseek-free']
     })
     expect(mocks.modelCreate).not.toHaveBeenCalled()
     expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
+  })
+
+  it('opens no model to the gateway when its catalog fails, without failing the model sync', async () => {
+    const service = await createSignedInService()
+    mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+    mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+    mockCloudRoute('/v1/gateway/models', cloudErrorResponse(404, 'NOT_FOUND'))
+
+    await expect(service['syncEntitledModels']()).resolves.toMatchObject({
+      entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+      gatewayAvailableModelIds: null
+    })
+    const headers = new Headers(requestCalls('/v1/gateway/models')[0][1].headers)
+    expect(headers.get('Authorization')).toMatch(/^Bearer /)
+    expect(headers.get('Cherry-Signature-Version')).toBe('2')
+    expect(headers.has('Idempotency-Key')).toBe(false)
+  })
+
+  it('settles the model sync without the gateway catalog when that request stalls', async () => {
+    const service = await createSignedInService()
+    const gatewayTimeout = new AbortController()
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal)
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms: number) => (ms === 5_000 ? gatewayTimeout.signal : realTimeout(ms)))
+    try {
+      mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+      mockCloudRoute('/v1/gateway/models', () => new Promise<Response>(() => undefined))
+
+      const sync = service['syncEntitledModels']()
+      await vi.waitFor(() => expect(requestCalls('/v1/gateway/models')).toHaveLength(1))
+      gatewayTimeout.abort(new DOMException('The operation timed out', 'TimeoutError'))
+
+      await expect(sync).resolves.toMatchObject({
+        entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+        gatewayAvailableModelIds: null
+      })
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
+  describe('after waiting behind a slow refresh', () => {
+    // The 30 s deadline starts when a sync is queued; a slow refresh ahead leaves it two seconds once it runs.
+    async function queueBehindSlowRefresh(service: CherryCloudService, start: () => Promise<unknown>) {
+      let now = 0
+      const timers: { dueAt: number; controller: AbortController }[] = []
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+        // Native AbortSignal.timeout rejects fractional delays the same way.
+        if (!Number.isInteger(ms)) throw new RangeError(`The value of "delay" is out of range. Received ${ms}`)
+        const controller = new AbortController()
+        timers.push({ dueAt: now + ms, controller })
+        return controller.signal
+      })
+      let releaseSlowRefresh!: () => void
+      void service['accountRefreshQueue'].queue(() => new Promise<void>((resolve) => (releaseSlowRefresh = resolve)))
+      mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(cloudModelCatalog))
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute('/v1/gateway/models', () => new Promise<Response>(() => undefined))
+
+      const pending = start()
+      await vi.waitFor(() => expect(timers).toHaveLength(1))
+      // performance.now() is fractional, so the time left is too.
+      now = 28_000.25
+      releaseSlowRefresh()
+      await vi.waitFor(() => expect(requestCalls('/v1/gateway/models')).toHaveLength(1))
+      // The first timer due fires; the account, model and plan reads have already answered.
+      const next = timers.filter((timer) => !timer.controller.signal.aborted).sort((a, b) => a.dueAt - b.dueAt)[0]
+      now = next.dueAt
+      next.controller.abort(new DOMException('The operation timed out', 'TimeoutError'))
+      return pending.finally(() => {
+        clock.mockRestore()
+        timeout.mockRestore()
+      })
+    }
+
+    it('settles the model sync without the stalled gateway catalog before the sync deadline', async () => {
+      const service = await createSignedInService()
+
+      await expect(queueBehindSlowRefresh(service, () => service['syncEntitledModels']())).resolves.toMatchObject({
+        entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+        gatewayAvailableModelIds: null
+      })
+    })
+
+    it('settles the account refresh without the stalled gateway catalog before the refresh deadline', async () => {
+      const service = await createSignedInService()
+
+      const result = await queueBehindSlowRefresh(service, () =>
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      )
+
+      expect(result).toMatchObject({
+        outcome: 'refreshed',
+        receipt: {
+          models: {
+            freshness: 'fresh',
+            value: {
+              entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
+              gatewayAvailableModelIds: null
+            }
+          }
+        }
+      })
+    })
   })
 
   it('reports the catalog default only when the account can use it', async () => {
@@ -1677,7 +1819,8 @@ describe('CherryCloudService', () => {
         }
       ],
       signInRequiredModels: [],
-      catalogModelIds: ['cherryai-subscription::amd/linked', 'cherryai-subscription::amd/locked']
+      catalogModelIds: ['cherryai-subscription::amd/linked', 'cherryai-subscription::amd/locked'],
+      gatewayAvailableModelIds: ['cherryai-subscription::amd/linked']
     })
     const created = mocks.modelCreate.mock.calls.flatMap(([rows]) => rows.map((row: any) => row.dto.modelId))
     expect(created).toEqual(['amd/linked'])
@@ -1714,7 +1857,7 @@ describe('CherryCloudService', () => {
   })
 
   it('keeps managed models while signed out', async () => {
-    // No pre-login catalog route is mocked here, so the catalog stays unknown (null).
+    // No pre-login catalog routes are mocked here, so both catalogs stay unknown (null).
     mocks.modelList.mockReturnValue([
       {
         id: 'cherryai-subscription::deepseek-go',
@@ -1738,7 +1881,8 @@ describe('CherryCloudService', () => {
       quotaExhaustedModelIds: [],
       amdActivationRequiredModels: [],
       signInRequiredModels: [],
-      catalogModelIds: null
+      catalogModelIds: null,
+      gatewayAvailableModelIds: null
     })
     expect(mocks.modelCreate).not.toHaveBeenCalled()
     expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
@@ -1783,9 +1927,10 @@ describe('CherryCloudService', () => {
           'cherryai-subscription::deepseek-free',
           'cherryai-subscription::deepseek-go',
           'cherryai-subscription::deepseek-inactive'
-        ]
+        ],
+        gatewayAvailableModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go']
       })
-      expect(mocks.netFetch).toHaveBeenCalledTimes(2)
+      expect(mocks.netFetch).toHaveBeenCalledTimes(3)
     } finally {
       vi.useRealTimers()
     }
@@ -1850,8 +1995,9 @@ describe('CherryCloudService', () => {
     const catalogRequest = deferred<Response>()
     mockCloudRoute('/api/v1/account', accountRequest.promise)
     mockCloudRoute('/v1/models?limit=1000&catalog=full', catalogRequest.promise)
+    mockCloudRoute('/v1/gateway/models', jsonResponse(gatewayCatalogOf(cloudModelCatalog)))
     const waiting = service['syncEntitledModels']()
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
 
     mockModelSync()
     mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
@@ -2353,10 +2499,11 @@ describe('CherryCloudService', () => {
 
       const sync = service['syncEntitledModels']()
       const syncFailure = expect(sync).rejects.toMatchObject({ name: 'TimeoutError' })
-      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
       const requestSignals = mocks.netFetch.mock.calls.map(([, init]) => init.signal)
 
       expect(timeout).toHaveBeenCalledWith(30_000)
+      // Account and catalog share the sync deadline; the gateway catalog adds its own shorter bound to it.
       expect(requestSignals[0]).toBe(requestSignals[1])
       timeoutController.abort(new DOMException('The operation timed out', 'TimeoutError'))
 
@@ -2378,7 +2525,7 @@ describe('CherryCloudService', () => {
 
     const sync = service['syncEntitledModels']()
     const syncFailure = expect(sync).rejects.toMatchObject({ name: 'AbortError' })
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
     const requestSignals = mocks.netFetch.mock.calls.map(([, init]) => init.signal)
 
     await service._doStop()
@@ -2393,12 +2540,13 @@ describe('CherryCloudService', () => {
     const catalogRequest = deferred<Response>()
     mockCloudRoute('/api/v1/account', accountRequest.promise)
     mockCloudRoute('/v1/models?limit=1000&catalog=full', catalogRequest.promise)
+    mockCloudRoute('/v1/gateway/models', jsonResponse(gatewayCatalogOf(cloudModelCatalog)))
     mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
     mockCloudRoute('/api/v1/product-sessions/refresh', cloudErrorResponse(401, 'REAUTH_REQUIRED'))
 
     const sync = service['syncEntitledModels']()
     const syncFailure = expect(sync).rejects.toMatchObject({ name: 'AbortError' })
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
     await service.authenticatedFetch('/v1/messages', { method: 'POST' })
 
     accountRequest.resolve(jsonResponse(accountSnapshot))
@@ -2415,12 +2563,13 @@ describe('CherryCloudService', () => {
     const oldCatalogRequest = deferred<Response>()
     mockCloudRoute('/api/v1/account', oldAccountRequest.promise)
     mockCloudRoute('/v1/models?limit=1000&catalog=full', oldCatalogRequest.promise)
+    mockCloudRoute('/v1/gateway/models', jsonResponse(gatewayCatalogOf(cloudModelCatalog)))
     mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
     mockCloudRoute('/api/v1/product-sessions/refresh', cloudErrorResponse(401, 'REAUTH_REQUIRED'))
 
     const oldSync = service['syncEntitledModels']()
     const oldSyncFailure = expect(oldSync).rejects.toMatchObject({ name: 'AbortError' })
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(3))
     await service.authenticatedFetch('/v1/messages', { method: 'POST' })
 
     mockAuthorizationFlow()
@@ -2428,7 +2577,7 @@ describe('CherryCloudService', () => {
     await startAuthorization(service)
     await loopbackCallback()(portalCallback())
 
-    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(6))
+    await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledTimes(8))
     oldAccountRequest.resolve(
       jsonResponse({
         ...accountSnapshot,
@@ -2865,6 +3014,169 @@ describe('CherryCloudService', () => {
 
       expect(response.status).toBe(429)
       expect(requestCalls('/api/v1/account')).toHaveLength(0)
+    })
+
+    // The server's `is_default` free model: standalone, with a request-count pool the account snapshot never lists.
+    describe('standalone default model', () => {
+      const freeDefault = 'cherryai-subscription::free-default'
+      const standaloneCatalog = {
+        data: [
+          {
+            ...cloudModelCatalog.data[1],
+            id: 'free-default',
+            display_name: 'Free Default',
+            standalone: true,
+            requires_login: true,
+            is_default: true
+          },
+          cloudModelCatalog.data[1]
+        ]
+      }
+      const unsubscribed = (quotaPools: unknown[] = []) => ({
+        ...accountSnapshot,
+        entitlements: accountSnapshot.entitlements.filter((entitlement) => entitlement.is_free),
+        quota_pools: quotaPools
+      })
+      const quotaRefusal = (retryAfter: string | null) => {
+        const response = cloudErrorResponse(429, 'QUOTA_EXHAUSTED')
+        if (retryAfter !== null) response.headers.set('Retry-After', retryAfter)
+        return response
+      }
+      const modelBody = (model: string) => JSON.stringify({ model, messages: [], max_tokens: 8 })
+      const signedInWithCatalog = async () => {
+        const service = await createSignedInService()
+        mockModelSync(unsubscribed(), standaloneCatalog)
+        const synced = await service['syncEntitledModels']()
+        expect(synced).toMatchObject({ defaultModelId: freeDefault, quotaExhaustedModelIds: [] })
+        expect(synced.freeModelIds).toContain(freeDefault)
+        return service
+      }
+      const stallAccountRefresh = () => {
+        const stalled = new Promise<Response>(() => undefined)
+        mockCloudRoute('/api/v1/account', stalled)
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', stalled)
+        mockCloudRoute('/api/v1/account/plans', stalled)
+      }
+      const exhaustedModelIds = (service: CherryCloudService) => {
+        const { models } = service.getAccountReceipt()
+        return models.freshness === 'fresh' ? models.value.quotaExhaustedModelIds : undefined
+      }
+
+      it.each(['/v1/messages', '/v1/chat/completions'])(
+        'reports a refused %s request as exhausted before the account refresh answers',
+        async (path) => {
+          const service = await signedInWithCatalog()
+          mockCloudRoute(path, quotaRefusal('3600'))
+          stallAccountRefresh()
+
+          const response = await service.modelFetch(path, { method: 'POST', body: modelBody('free-default') })
+
+          expect(response.status).toBe(429)
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+          expect(mocks.broadcast).toHaveBeenLastCalledWith(
+            'cherry_cloud.account_changed',
+            expect.objectContaining({ reason: 'quota_refusal' })
+          )
+        }
+      )
+
+      it('keeps the model exhausted through later syncs until Retry-After passes, then republishes', async () => {
+        vi.useFakeTimers()
+        try {
+          vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
+          const service = await signedInWithCatalog()
+          mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+          mockModelSync(unsubscribed(), standaloneCatalog)
+          mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+
+          await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+          await vi.waitFor(() => expect(service.getAccountReceipt().plans.freshness).toBe('fresh'))
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+
+          mockModelSync(unsubscribed(), standaloneCatalog)
+          expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([freeDefault])
+
+          await vi.advanceTimersByTimeAsync(3_600_000)
+          expect(exhaustedModelIds(service)).toEqual([])
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it.each([
+        ['is missing', null],
+        ['is not a number of seconds', 'Wed, 21 Oct 2030 07:28:00 GMT']
+      ])('holds the model for a minute when Retry-After %s', async (_case, retryAfter) => {
+        vi.useFakeTimers()
+        try {
+          const service = await signedInWithCatalog()
+          mockCloudRoute('/v1/messages', quotaRefusal(retryAfter))
+          stallAccountRefresh()
+
+          await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+          await vi.advanceTimersByTimeAsync(59_000)
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(exhaustedModelIds(service)).toEqual([])
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('leaves an is_default model served by a free plan pool to the account snapshot', async () => {
+        const service = await createSignedInService()
+        const planCatalog = {
+          data: standaloneCatalog.data.map((model) => ({ ...model, standalone: false }))
+        }
+        const freePlan = (used: number) => ({
+          ...accountSnapshot,
+          entitlements: [{ ...accountSnapshot.entitlements[0], model_ids: ['free-default'] }],
+          quota_pools: [
+            {
+              model_ids: ['free-default'],
+              windows: [{ limit_units: 100, used_units: used, active_reserved_units: 0, remaining_units: 100 - used }]
+            }
+          ]
+        })
+        mockModelSync(freePlan(10), planCatalog)
+        expect(await service['syncEntitledModels']()).toMatchObject({
+          defaultModelId: freeDefault,
+          freeModelIds: [freeDefault]
+        })
+        const account = deferred<Response>()
+        mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+        mockCloudRoute('/api/v1/account', account.promise)
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(planCatalog))
+        mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+
+        await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+        expect(exhaustedModelIds(service)).toEqual([])
+        account.resolve(jsonResponse(freePlan(10)))
+        await vi.waitFor(() => expect(service.getAccountReceipt().plans.freshness).toBe('fresh'))
+
+        expect(exhaustedModelIds(service)).toEqual([])
+        mockModelSync(freePlan(100), planCatalog)
+        expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([freeDefault])
+      })
+
+      it('forgets the refusal when the user signs out', async () => {
+        const service = await signedInWithCatalog()
+        mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+        stallAccountRefresh()
+        await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+        expect(exhaustedModelIds(service)).toEqual([freeDefault])
+        await vi.waitFor(() => expect(requestCalls('/api/v1/account/plans')).toHaveLength(1))
+
+        mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
+        await service.revokeCurrentSession()
+        mockAuthorizationFlow()
+        mockModelSync(unsubscribed(), standaloneCatalog)
+        await startAuthorization(service)
+        await loopbackCallback()(portalCallback())
+
+        expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([])
+      })
     })
   })
 

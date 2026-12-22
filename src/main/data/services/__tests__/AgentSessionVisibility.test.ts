@@ -188,6 +188,9 @@ describe('background session isolation', () => {
         query: { agentId: 'agent', limit: '1', cursor }
       })
       const page = 'data' in response ? response.data : response
+      for (const row of page.items) {
+        expect(row.linkedSource).toBe(row.id === ordinary.id ? undefined : 'scheduled')
+      }
       ids.push(...page.items.map((row) => row.id))
       cursor = page.nextCursor
     } while (cursor)
