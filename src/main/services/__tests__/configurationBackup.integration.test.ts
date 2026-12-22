@@ -247,9 +247,27 @@ describe('real configuration archives', () => {
       ['Configuration/configuration.json', JSON.stringify(payload)]
     ])
 
-  it('preserves destination permissions, identity and backup settings in SQLite and the restarted preference cache', async () => {
+  const rows = (values: Record<string, unknown>) => Object.entries(values).map(([key, value]) => ({ key, value }))
+  const sourcePreferences = {
+    'feature.voice.auto_read.enabled': true,
+    'feature.voice.auto_read.disclosure_confirmed': true,
+    'feature.code_cli.configs': {
+      cli: {
+        providers: {},
+        current: null,
+        directory: '/source/secret-cli-dir',
+        directoryHistory: ['/source/secret-cli-dir']
+      }
+    }
+  }
+
+  it('keeps archived chats and local settings through ZIP restore and preference cache restart', async () => {
     const portable = { 'ui.theme_mode': 'dark', 'chat.message.font_size': 19 }
     const local = {
+      'data.trash.retention_days': 0,
+      'feature.code_cli.configs': {
+        cli: { providers: {}, current: null, directory: '/local', directoryHistory: ['/previous'] }
+      },
       'data.backup.s3.auto_sync': false,
       'data.backup.s3.endpoint': 'target',
       'data.backup.s3.bucket': 'local',
@@ -262,7 +280,6 @@ describe('real configuration archives', () => {
       'app.launch_on_boot': false,
       'feature.api_gateway.enabled': false
     }
-    const rows = (values: Record<string, unknown>) => Object.entries(values).map(([key, value]) => ({ key, value }))
     const source = new Database(dbh.sqlite.serialize())
     let output: string
     try {
@@ -272,6 +289,7 @@ describe('real configuration archives', () => {
         .values(
           rows({
             ...portable,
+            ...sourcePreferences,
             'data.backup.s3.auto_sync': true,
             'data.backup.s3.endpoint': 'source',
             'data.backup.s3.bucket': 'remote',
@@ -291,6 +309,13 @@ describe('real configuration archives', () => {
       MockMainDbServiceUtils.setDb(dbh.db)
       source.close()
     }
+    seed()
+    dbh.db
+      .update(topicTable)
+      .set({ deletedAt: Date.now() - 60 * 86_400_000 })
+      .where(eq(topicTable.id, 'topic'))
+      .run()
+    const before = snapshot()
     dbh.db
       .insert(preferenceTable)
       .values(rows({ ...local, 'ui.theme_mode': 'light', 'chat.message.font_size': 14 }))
@@ -307,6 +332,12 @@ describe('real configuration archives', () => {
         .all()
         .map(({ key, value }) => [key, value])
     )
+    expect.soft(service.get('feature.voice.auto_read.enabled')).toBe(false)
+    expect(service.get('feature.voice.auto_read.disclosure_confirmed')).toBe(false)
+    expect.soft(service.get('data.trash.retention_days')).toBe(0)
+    const after = snapshot()
+    expect(after.topic).toEqual(before.topic)
+    expect(after.message).toEqual(before.message)
     expect(saved).toMatchObject(expected)
     for (const key of Object.keys(expected) as (keyof typeof expected)[])
       expect(service.get(key), key).toEqual(expected[key])
@@ -350,6 +381,7 @@ describe('real configuration archives', () => {
 
   it('inflates every entry and proves history, FTS, attachments, deleted pages and runtime files are absent', async () => {
     seed()
+    dbh.db.insert(preferenceTable).values(rows(sourcePreferences)).run()
     const privateFiles = {
       'Data/Files/attachment': Buffer.from('privatefilebytesentinel'),
       'cache.json': Buffer.from('privatecachesentinel'),
@@ -374,6 +406,10 @@ describe('real configuration archives', () => {
       const inflated = await Promise.all(entries.map((name) => zip.entryData(name)))
       const bytes = Buffer.concat(inflated).toString()
       for (const sentinel of [
+        'secret-cli-dir',
+        'feature.voice.auto_read.enabled',
+        'feature.voice.auto_read.disclosure_confirmed',
+        'data.trash.retention_days',
         'privatetopicsentinel',
         'privatemessagesentinel',
         'privatecompactionsentinel',
@@ -587,6 +623,13 @@ describe('real configuration archives', () => {
       'INVALID'
     ],
     [
+      'object instead of CSS text',
+      (p: ConfigurationPayload) => {
+        p.tables.preference.find((row) => row.key === 'ui.custom_css')!.value = { bad: true }
+      },
+      'INVALID'
+    ],
+    [
       'missing preference key',
       (p: ConfigurationPayload) => {
         p.tables.preference.pop()
@@ -598,11 +641,11 @@ describe('real configuration archives', () => {
     const payload = captureConfiguration(dbh.db, 'global')
     mutate(payload)
     const output = await candidate(payload)
-    const before = snapshot()
+    const before = dbh.sqlite.serialize()
     await expect(manager.restore({} as Electron.IpcMainInvokeEvent, output)).rejects.toThrow(
       `BACKUP_CONFIGURATION_${code}`
     )
-    expect(snapshot()).toEqual(before)
+    expect(dbh.sqlite.serialize().equals(before)).toBe(true)
     expect(application.get('DbService').withWriteTx).not.toHaveBeenCalled()
     expect(application.relaunch).not.toHaveBeenCalled()
   })

@@ -1,10 +1,24 @@
-import { eq, sql } from 'drizzle-orm'
-import { omit } from 'es-toolkit'
+import { and, eq, sql } from 'drizzle-orm'
+import { isPlainObject, omit } from 'es-toolkit'
 import * as z from 'zod'
 
 import { AgentConfigurationSchema, AgentTypeSchema } from '@shared/data/api/schemas/agents'
-import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
+import { DefaultPreferences, type PreferenceSchemas } from '@shared/data/preference/preferenceSchemas'
+import {
+  FILE_PROCESSOR_FEATURES,
+  FILE_PROCESSOR_IDS,
+  SelectionFilterMode,
+  SelectionTriggerMode,
+  SIDEBAR_FAVORITES,
+  ThemeMode,
+  TranslateLangCodeSchema,
+  UpgradeChannel,
+  WEB_SEARCH_CAPABILITIES,
+  WEB_SEARCH_PROVIDER_IDS
+} from '@shared/data/preference/preferenceTypes'
+import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
 import { AssistantSettingsSchema } from '@shared/data/types/assistant'
+import { AgentSessionShowConfigSchema, ConversationListSortSchema } from '@shared/data/types/conversationList'
 import {
   CustomParametersSchema,
   ENDPOINT_TYPE,
@@ -13,7 +27,8 @@ import {
   objectValues,
   ParameterSupportDbSchema,
   ReasoningConfigSchema,
-  RuntimeModelPricingSchema
+  RuntimeModelPricingSchema,
+  UniqueModelIdSchema
 } from '@shared/data/types/model'
 import { PromptBindingTargetTypeSchema, PromptVisibilitySchema } from '@shared/data/types/prompt'
 import {
@@ -22,8 +37,12 @@ import {
   EndpointConfigOverrideSchema,
   ProviderSettingsSchema
 } from '@shared/data/types/provider'
+import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 import type { AppEdition } from '@shared/types/appEdition'
 import { BACKUP_CONFIGURATION_CONFLICT, BACKUP_CONFIGURATION_INVALID } from '@shared/types/backup'
+import { SelectionActionSchema } from '@shared/types/selection'
+import { languageEnglishNameMap } from '@shared/utils/languages'
+import { isShortcutBinding, type ShortcutBinding } from '@shared/utils/shortcut'
 
 import { agentTable } from '../schemas/agent'
 import { assistantTable } from '../schemas/assistant'
@@ -36,302 +55,364 @@ import { userProviderTable } from '../schemas/userProvider'
 import type { DbOrTx } from '../types'
 import type { AppliedMigration } from './appliedChain'
 
+const text = z.string()
+const shortcutBindingSchema = z.custom<ShortcutBinding>(isShortcutBinding)
+const shortcutSchema = z.object({ binding: shortcutBindingSchema, enabled: z.boolean() })
+// Pre-2.0 composer bindings are still read by normalizeComposerShortcut.
+const legacyComposerShortcutSchema = z.enum(['Enter', 'Shift+Enter', 'Alt+Enter', 'Command+Enter', 'Ctrl+Enter'])
+const composerShortcutSchema = z.union([shortcutBindingSchema, legacyComposerShortcutSchema])
+const sessionFiltersSchema = z.array(
+  z.enum(['ordinary', 'scheduled', 'channel', 'imported', 'active', 'needs-you', 'done', 'system', 'user'])
+)
+const cliProviderConfigSchema = z.object({
+  modelId: UniqueModelIdSchema.nullable(),
+  config: z.record(text, z.json()).optional(),
+  sortIndex: z.number().optional()
+})
+const portableCodeCliToolStateSchema = z.strictObject({
+  providers: z.record(text, cliProviderConfigSchema),
+  current: text.nullable(),
+  terminal: text.optional()
+})
+const portableCodeCliConfigsSchema = z.record(text, portableCodeCliToolStateSchema)
+
+type PreferenceKey = keyof PreferenceSchemas['default']
+type PortablePreferenceValue<K extends PreferenceKey> =
+  | PreferenceSchemas['default'][K]
+  | (K extends 'chat.input.send_message_shortcut' | 'chat.input.newline_shortcut' | 'chat.input.steer_shortcut'
+      ? z.infer<typeof legacyComposerShortcutSchema>
+      : never)
+
 // New preferences stay local until reviewed for portability, consent and device permissions.
-type PreferenceKey = keyof typeof DefaultPreferences.default
-export const CONFIGURATION_PREFERENCE_KEYS: readonly PreferenceKey[] = Object.freeze([
-  'agent.commit_attribution.enabled',
-  'agent.details.sections',
-  'agent.icon_type',
-  'agent.input.suggestions.enabled',
-  'agent.input.toolbar.pinned_tools',
-  'agent.language',
-  'agent.session.display_mode',
-  'agent.session.hidden_filters',
-  'agent.session.panel_hidden_filters',
-  'agent.session.position',
-  'agent.session.show',
-  'agent.session.sort',
-  'agent.workbench.config',
-  'app.browser.auto_open_panel',
-  'app.browser.open_links_in_browser',
-  'app.browser.start_page.custom_url',
-  'app.browser.start_page.mode',
-  'app.developer_mode.enabled',
-  'app.dist.auto_update.enabled',
-  'app.dist.test_plan.channel',
-  'app.dist.test_plan.enabled',
-  'app.language',
-  'app.logs.retention_days',
-  'app.notification.assistant.enabled',
-  'app.notification.backup.enabled',
-  'app.notification.center.official.enabled',
-  'app.notification.center.system.enabled',
-  'app.notification.center.usage.enabled',
-  'app.notification.completion_sound.enabled',
-  'app.notification.daily_budget.threshold',
-  'app.notification.daily_budget.tokens',
-  'app.notification.knowledge.enabled',
-  'app.notification.mini_app.enabled',
-  'app.notification.update.enabled',
-  'app.notification.usage.os.enabled',
-  'app.power.prevent_sleep_when_busy',
-  'app.spell_check.enabled',
-  'app.spell_check.languages',
-  'app.tray.enabled',
-  'app.tray.on_close',
-  'app.tray.on_launch',
-  'app.use_system_title_bar',
-  'app.zoom_factor',
-  'assistant.archive.related_topics',
-  'assistant.icon_type',
-  'assistant.tab.sort_type',
-  'chat.code.collapsible',
-  'chat.code.editor.autocompletion',
-  'chat.code.editor.enabled',
-  'chat.code.editor.fold_gutter',
-  'chat.code.editor.highlight_active_line',
-  'chat.code.editor.keymap',
-  'chat.code.editor.theme_dark',
-  'chat.code.editor.theme_light',
-  'chat.code.execution.enabled',
-  'chat.code.execution.timeout_minutes',
-  'chat.code.fancy_block',
-  'chat.code.html_artifact.default_view',
-  'chat.code.image_tools',
-  'chat.code.preview.theme_dark',
-  'chat.code.preview.theme_light',
-  'chat.code.show_line_numbers',
-  'chat.code.viewer.theme_dark',
-  'chat.code.viewer.theme_light',
-  'chat.code.wrappable',
-  'chat.context_settings.compress.enabled',
-  'chat.context_settings.compress.model_id',
-  'chat.context_settings.compress.threshold_percent',
-  'chat.context_settings.enabled',
-  'chat.context_settings.max_messages',
-  'chat.context_settings.truncate_threshold',
-  'chat.default_model_id',
-  'chat.gen_ui.enabled',
-  'chat.input.context_usage_format',
-  'chat.input.newline_shortcut',
-  'chat.input.paste_long_text_as_file',
-  'chat.input.paste_long_text_threshold',
-  'chat.input.send_message_shortcut',
-  'chat.input.show_estimated_tokens',
-  'chat.input.steer_shortcut',
-  'chat.input.toolbar.pinned_tools',
-  'chat.input.translate.auto_translate_with_space',
-  'chat.input.translate.show_confirm',
-  'chat.input.translate.target_language',
-  'chat.message.confirm_delete',
-  'chat.message.confirm_regenerate',
-  'chat.message.font',
-  'chat.message.font_size',
-  'chat.message.keep_intermediate_text',
-  'chat.message.math.single_dollar',
-  'chat.message.multi_model.fold_display_mode',
-  'chat.message.multi_model.grid_columns',
-  'chat.message.multi_model.grid_popover_trigger',
-  'chat.message.multi_model.style',
-  'chat.message.navigation_mode',
-  'chat.message.render_as_markdown',
-  'chat.message.scroll_to_bottom_on_send',
-  'chat.message.show_divider',
-  'chat.message.show_outline',
-  'chat.message.style',
-  'chat.message.thought.auto_collapse',
-  'chat.message.user_content.default_expanded',
-  'chat.narrow_mode',
-  'chat.narrow_mode.resizable',
-  'chat.retry.backoff_enabled',
-  'chat.retry.enabled',
-  'chat.retry.fallback_model_ids',
-  'chat.retry.max_attempts',
-  'chat.topics.sort',
-  'chat.web_search.compression.cutoff_limit',
-  'chat.web_search.compression.method',
-  'chat.web_search.default_fetch_urls_provider',
-  'chat.web_search.default_search_keywords_provider',
-  'chat.web_search.exclude_domains',
-  'chat.web_search.max_results',
-  'chat.web_search.model_tools_preferred',
-  'chat.web_search.provider_overrides',
-  'data.backup.general.skip_backup_file',
-  'data.export.markdown.exclude_citations',
-  'data.export.markdown.force_dollar_math',
-  'data.export.markdown.show_model_name',
-  'data.export.markdown.show_model_provider',
-  'data.export.markdown.standardize_citations',
-  'data.export.markdown.use_topic_naming_for_message_title',
-  'data.export.menus.docx',
-  'data.export.menus.image',
-  'data.export.menus.joplin',
-  'data.export.menus.markdown',
-  'data.export.menus.markdown_reason',
-  'data.export.menus.notion',
-  'data.export.menus.obsidian',
-  'data.export.menus.plain_text',
-  'data.export.menus.siyuan',
-  'data.export.menus.yuque',
-  'data.trash.retention_days',
-  'feature.agent.file_pane.auto_save',
-  'feature.agent.file_pane.indent_guides',
-  'feature.agent.file_pane.scroll_past_end',
-  'feature.agent.file_pane.show_whitespace',
-  'feature.agent.file_pane.tab_indent',
-  'feature.agent.file_pane.tab_size',
-  'feature.agent.file_pane.tree_position',
-  'feature.agent.file_pane.word_wrap',
-  'feature.agent.terminal.cursor_blink',
-  'feature.agent.terminal.cursor_style',
-  'feature.binary.tools',
-  'feature.code_cli.agent_order',
-  'feature.code_cli.configs',
-  'feature.file_processing.default_document_to_markdown',
-  'feature.file_processing.default_image_to_text',
-  'feature.file_processing.overrides',
-  'feature.local_model.hardware_acceleration.enabled',
-  'feature.mini_app.check_updates_on_open',
-  'feature.mini_app.max_keep_alive',
-  'feature.mini_app.open_link_external',
-  'feature.mini_app.region',
-  'feature.notes.default_edit_mode',
-  'feature.notes.default_view_mode',
-  'feature.notes.font_family',
-  'feature.notes.font_size',
-  'feature.notes.full_width',
-  'feature.notes.line_breaks',
-  'feature.notes.show_tab_status',
-  'feature.notes.show_table_of_contents',
-  'feature.notes.show_workspace',
-  'feature.notes.sort_type',
-  'feature.openclaw.gateway_port',
-  'feature.openclaw.selected_model_id',
-  'feature.paintings.default_model_id',
-  'feature.paintings.default_provider',
-  'feature.quick_assistant.assistant_id',
-  'feature.quick_assistant.click_tray_to_show',
-  'feature.quick_assistant.enabled',
-  'feature.quick_assistant.model_id',
-  'feature.quick_assistant.read_clipboard_at_startup',
-  'feature.screenshot.auto_ocr',
-  'feature.screenshot.enabled',
-  'feature.selection.action_items',
-  'feature.selection.action_window_opacity',
-  'feature.selection.auto_close',
-  'feature.selection.auto_pin',
-  'feature.selection.compact',
-  'feature.selection.enabled',
-  'feature.selection.filter_list',
-  'feature.selection.filter_mode',
-  'feature.selection.follow_toolbar',
-  'feature.selection.remember_win_size',
-  'feature.selection.trigger_mode',
-  'feature.translate.action.alter_lang',
-  'feature.translate.action.preferred_lang',
-  'feature.translate.auto_detection_method',
-  'feature.translate.enable_temperature',
-  'feature.translate.enable_top_p',
-  'feature.translate.mini_window.target_lang',
-  'feature.translate.model_id',
-  'feature.translate.model_prompt',
-  'feature.translate.page.auto_copy',
-  'feature.translate.page.bidirectional_enabled',
-  'feature.translate.page.bidirectional_pair',
-  'feature.translate.page.enable_markdown',
-  'feature.translate.page.scroll_sync',
-  'feature.translate.page.source_language',
-  'feature.translate.page.target_language',
-  'feature.translate.reasoning_effort',
-  'feature.translate.temperature',
-  'feature.translate.top_p',
-  'feature.voice.auto_read.enabled',
-  'feature.voice.dictation.hold_shortcut',
-  'feature.voice.dictation.mouse_hold_enabled',
-  'feature.voice.dictation.toggle_shortcut',
-  'feature.voice.recognition.language',
-  'feature.voice.recognition.model_id',
-  'feature.voice.speech.language',
-  'feature.voice.speech.model_id',
-  'feature.voice.speech.speed',
-  'feature.voice.speech.voice_id',
-  'image.retry.max_attempts',
-  'menu.presentation_mode',
-  'shortcut.agent.workbench.new_tab',
-  'shortcut.agent.workbench.open_browser',
-  'shortcut.agent.workbench.open_changes',
-  'shortcut.agent.workbench.open_files',
-  'shortcut.agent.workbench.open_terminal',
-  'shortcut.agent.workbench.open_trace',
-  'shortcut.agent.workbench.toggle_bottom',
-  'shortcut.agent.workspace.open',
-  'shortcut.app.fullscreen.exit',
-  'shortcut.app.print',
-  'shortcut.app.search',
-  'shortcut.app.settings.open',
-  'shortcut.app.sidebar.open_1',
-  'shortcut.app.sidebar.open_2',
-  'shortcut.app.sidebar.open_3',
-  'shortcut.app.sidebar.open_4',
-  'shortcut.app.sidebar.open_5',
-  'shortcut.app.sidebar.open_6',
-  'shortcut.app.sidebar.open_7',
-  'shortcut.app.sidebar.open_8',
-  'shortcut.app.sidebar.open_9',
-  'shortcut.app.sidebar.toggle',
-  'shortcut.app.window.close',
-  'shortcut.app.window.show',
-  'shortcut.app.zoom.in',
-  'shortcut.app.zoom.out',
-  'shortcut.app.zoom.reset',
-  'shortcut.assistant.next',
-  'shortcut.assistant.prev',
-  'shortcut.chat.context.toggle_new',
-  'shortcut.chat.input.focus',
-  'shortcut.chat.message.copy_last',
-  'shortcut.chat.message.edit_last_user',
-  'shortcut.chat.message.quote_selection',
-  'shortcut.chat.message.search',
-  'shortcut.chat.model.select',
-  'shortcut.quick_assistant.toggle',
-  'shortcut.resource.delete_permanently',
-  'shortcut.screenshot.capture',
-  'shortcut.selection.capture_text',
-  'shortcut.selection.toggle',
-  'shortcut.tab.close',
-  'shortcut.tab.next',
-  'shortcut.tab.open_1',
-  'shortcut.tab.open_2',
-  'shortcut.tab.open_3',
-  'shortcut.tab.open_4',
-  'shortcut.tab.open_5',
-  'shortcut.tab.open_6',
-  'shortcut.tab.open_7',
-  'shortcut.tab.open_8',
-  'shortcut.tab.open_9',
-  'shortcut.tab.prev',
-  'shortcut.topic.clear_messages',
-  'shortcut.topic.create',
-  'shortcut.topic.next',
-  'shortcut.topic.prev',
-  'shortcut.topic.rename',
-  'shortcut.topic.sidebar.toggle',
-  'topic.naming.enabled',
-  'topic.naming_prompt',
-  'topic.tab.display_mode',
-  'topic.tab.position',
-  'topic.tab.show',
-  'ui.custom_css',
-  'ui.launchpad.app_order',
-  'ui.marketplace.skill_sources',
-  'ui.navbar.position',
-  'ui.tabs.connected',
-  'ui.theme_mode',
-  'ui.theme_user.code_font_family',
-  'ui.theme_user.color_primary',
-  'ui.theme_user.font_family',
-  'ui.window_style'
-] as const satisfies readonly PreferenceKey[])
+const CONFIGURATION_PREFERENCE_VALUE_SCHEMAS = Object.freeze({
+  'agent.commit_attribution.enabled': z.boolean(),
+  'agent.details.sections': z.array(z.object({ id: text, visible: z.boolean() })),
+  'agent.icon_type': z.enum(['model', 'emoji', 'none']),
+  'agent.input.suggestions.enabled': z.boolean(),
+  'agent.input.toolbar.pinned_tools': z.array(text),
+  'agent.language': AgentLanguageSchema.nullable(),
+  'agent.session.display_mode': z.enum(['time', 'agent', 'workdir', 'status']),
+  'agent.session.hidden_filters': sessionFiltersSchema,
+  'agent.session.panel_hidden_filters': sessionFiltersSchema,
+  'agent.session.position': z.enum(['left', 'right']),
+  'agent.session.show': AgentSessionShowConfigSchema,
+  'agent.session.sort': ConversationListSortSchema,
+  'agent.workbench.config': z.object({
+    order: z.array(text),
+    pinnedIds: z.array(text),
+    hiddenIds: z.array(text),
+    dockPosition: z.enum(['right', 'bottom'])
+  }),
+  'app.browser.auto_open_panel': z.boolean(),
+  'app.browser.open_links_in_browser': z.boolean(),
+  'app.browser.start_page.custom_url': text,
+  'app.browser.start_page.mode': z.enum(['blank', 'last', 'custom']),
+  'app.developer_mode.enabled': z.boolean(),
+  'app.dist.auto_update.enabled': z.boolean(),
+  'app.dist.test_plan.channel': z.enum(UpgradeChannel),
+  'app.dist.test_plan.enabled': z.boolean(),
+  'app.language': z.enum(Object.keys(languageEnglishNameMap) as (keyof typeof languageEnglishNameMap)[]).nullable(),
+  'app.logs.retention_days': z.number(),
+  'app.notification.assistant.enabled': z.boolean(),
+  'app.notification.backup.enabled': z.boolean(),
+  'app.notification.center.official.enabled': z.boolean(),
+  'app.notification.center.system.enabled': z.boolean(),
+  'app.notification.center.usage.enabled': z.boolean(),
+  'app.notification.completion_sound.enabled': z.boolean(),
+  'app.notification.daily_budget.threshold': z.number(),
+  'app.notification.daily_budget.tokens': z.number(),
+  'app.notification.knowledge.enabled': z.boolean(),
+  'app.notification.mini_app.enabled': z.boolean(),
+  'app.notification.update.enabled': z.boolean(),
+  'app.notification.usage.os.enabled': z.boolean(),
+  'app.power.prevent_sleep_when_busy': z.boolean(),
+  'app.spell_check.enabled': z.boolean(),
+  'app.spell_check.languages': z.array(text),
+  'app.tray.enabled': z.boolean(),
+  'app.tray.on_close': z.boolean(),
+  'app.tray.on_launch': z.boolean(),
+  'app.use_system_title_bar': z.boolean(),
+  'app.zoom_factor': z.number(),
+  'assistant.archive.related_topics': z.boolean(),
+  'assistant.icon_type': z.enum(['model', 'emoji', 'none']),
+  'assistant.tab.sort_type': z.enum(['tags', 'list']),
+  'chat.code.collapsible': z.boolean(),
+  'chat.code.editor.autocompletion': z.boolean(),
+  'chat.code.editor.enabled': z.boolean(),
+  'chat.code.editor.fold_gutter': z.boolean(),
+  'chat.code.editor.highlight_active_line': z.boolean(),
+  'chat.code.editor.keymap': z.boolean(),
+  'chat.code.editor.theme_dark': text,
+  'chat.code.editor.theme_light': text,
+  'chat.code.execution.enabled': z.boolean(),
+  'chat.code.execution.timeout_minutes': z.number(),
+  'chat.code.fancy_block': z.boolean(),
+  'chat.code.html_artifact.default_view': z.enum(['preview', 'code']),
+  'chat.code.image_tools': z.boolean(),
+  'chat.code.preview.theme_dark': text,
+  'chat.code.preview.theme_light': text,
+  'chat.code.show_line_numbers': z.boolean(),
+  'chat.code.viewer.theme_dark': text,
+  'chat.code.viewer.theme_light': text,
+  'chat.code.wrappable': z.boolean(),
+  'chat.context_settings.compress.enabled': z.boolean(),
+  'chat.context_settings.compress.model_id': text.nullable(),
+  'chat.context_settings.compress.threshold_percent': z.number(),
+  'chat.context_settings.enabled': z.boolean(),
+  'chat.context_settings.max_messages': z.number().nullable(),
+  'chat.context_settings.truncate_threshold': z.number(),
+  'chat.default_model_id': text.nullable(),
+  'chat.gen_ui.enabled': z.boolean(),
+  'chat.input.context_usage_format': z.enum(['compact', 'exact']),
+  'chat.input.newline_shortcut': composerShortcutSchema.nullable(),
+  'chat.input.paste_long_text_as_file': z.boolean(),
+  'chat.input.paste_long_text_threshold': z.number(),
+  'chat.input.send_message_shortcut': composerShortcutSchema,
+  'chat.input.show_estimated_tokens': z.boolean(),
+  'chat.input.steer_shortcut': composerShortcutSchema.nullable(),
+  'chat.input.toolbar.pinned_tools': z.array(text),
+  'chat.input.translate.auto_translate_with_space': z.boolean(),
+  'chat.input.translate.show_confirm': z.boolean(),
+  'chat.input.translate.target_language': TranslateLangCodeSchema,
+  'chat.message.confirm_delete': z.boolean(),
+  'chat.message.confirm_regenerate': z.boolean(),
+  'chat.message.font': text,
+  'chat.message.font_size': z.number(),
+  'chat.message.keep_intermediate_text': z.boolean(),
+  'chat.message.math.single_dollar': z.boolean(),
+  'chat.message.multi_model.fold_display_mode': z.enum(['expanded', 'compact']),
+  'chat.message.multi_model.grid_columns': z.number(),
+  'chat.message.multi_model.grid_popover_trigger': z.enum(['hover', 'click']),
+  'chat.message.multi_model.style': z.enum(['horizontal', 'vertical', 'fold', 'grid']),
+  'chat.message.navigation_mode': z.enum(['none', 'buttons', 'anchor']),
+  'chat.message.render_as_markdown': z.boolean(),
+  'chat.message.scroll_to_bottom_on_send': z.boolean(),
+  'chat.message.show_divider': z.boolean(),
+  'chat.message.show_outline': z.boolean(),
+  'chat.message.style': z.enum(['plain', 'bubble']),
+  'chat.message.thought.auto_collapse': z.boolean(),
+  'chat.message.user_content.default_expanded': z.boolean(),
+  'chat.narrow_mode': z.boolean(),
+  'chat.narrow_mode.resizable': z.boolean(),
+  'chat.retry.backoff_enabled': z.boolean(),
+  'chat.retry.enabled': z.boolean(),
+  'chat.retry.fallback_model_ids': z.array(UniqueModelIdSchema),
+  'chat.retry.max_attempts': z.number(),
+  'chat.topics.sort': ConversationListSortSchema,
+  'chat.web_search.compression.cutoff_limit': z.number(),
+  'chat.web_search.compression.method': z.enum(['none', 'cutoff']),
+  'chat.web_search.default_fetch_urls_provider': z.enum(WEB_SEARCH_PROVIDER_IDS),
+  'chat.web_search.default_search_keywords_provider': z.enum(WEB_SEARCH_PROVIDER_IDS),
+  'chat.web_search.exclude_domains': z.array(text),
+  'chat.web_search.max_results': z.number(),
+  'chat.web_search.model_tools_preferred': z.boolean(),
+  'chat.web_search.provider_overrides': z.partialRecord(
+    z.enum(WEB_SEARCH_PROVIDER_IDS),
+    z.object({
+      apiKeys: z.array(text).optional(),
+      capabilities: z.partialRecord(z.enum(WEB_SEARCH_CAPABILITIES), z.object({ apiHost: text.optional() })).optional(),
+      engines: z.array(text).optional(),
+      basicAuthUsername: text.optional(),
+      basicAuthPassword: text.optional()
+    })
+  ),
+  'data.backup.general.skip_backup_file': z.boolean(),
+  'data.export.markdown.exclude_citations': z.boolean(),
+  'data.export.markdown.force_dollar_math': z.boolean(),
+  'data.export.markdown.show_model_name': z.boolean(),
+  'data.export.markdown.show_model_provider': z.boolean(),
+  'data.export.markdown.standardize_citations': z.boolean(),
+  'data.export.markdown.use_topic_naming_for_message_title': z.boolean(),
+  'data.export.menus.docx': z.boolean(),
+  'data.export.menus.image': z.boolean(),
+  'data.export.menus.joplin': z.boolean(),
+  'data.export.menus.markdown': z.boolean(),
+  'data.export.menus.markdown_reason': z.boolean(),
+  'data.export.menus.notion': z.boolean(),
+  'data.export.menus.obsidian': z.boolean(),
+  'data.export.menus.plain_text': z.boolean(),
+  'data.export.menus.siyuan': z.boolean(),
+  'data.export.menus.yuque': z.boolean(),
+  'feature.agent.file_pane.auto_save': z.boolean(),
+  'feature.agent.file_pane.indent_guides': z.boolean(),
+  'feature.agent.file_pane.scroll_past_end': z.boolean(),
+  'feature.agent.file_pane.show_whitespace': z.boolean(),
+  'feature.agent.file_pane.tab_indent': z.boolean(),
+  'feature.agent.file_pane.tab_size': z.number(),
+  'feature.agent.file_pane.tree_position': z.enum(['left', 'right']),
+  'feature.agent.file_pane.word_wrap': z.boolean(),
+  'feature.agent.terminal.cursor_blink': z.boolean(),
+  'feature.agent.terminal.cursor_style': z.enum(['block', 'bar', 'underline']),
+  'feature.binary.tools': z.array(z.object({ name: text, tool: text, requestedVersion: text.optional() })),
+  'feature.code_cli.agent_order': z.array(text),
+  'feature.code_cli.configs': portableCodeCliConfigsSchema,
+  'feature.file_processing.default_document_to_markdown': z.enum(FILE_PROCESSOR_IDS).nullable(),
+  'feature.file_processing.default_image_to_text': z.enum(FILE_PROCESSOR_IDS).nullable(),
+  'feature.file_processing.overrides': z.partialRecord(
+    z.enum(FILE_PROCESSOR_IDS),
+    z.object({
+      apiKeys: z.array(text).optional(),
+      capabilities: z
+        .partialRecord(
+          z.enum(FILE_PROCESSOR_FEATURES),
+          z.object({
+            apiHost: text.optional(),
+            modelId: text.optional(),
+            formulaLevel: z.literal([0, 1, 2]).optional(),
+            mergeCrossPageForms: z.boolean().optional()
+          })
+        )
+        .optional(),
+      options: z.object({ langs: z.array(text).optional() }).optional()
+    })
+  ),
+  'feature.local_model.hardware_acceleration.enabled': z.boolean(),
+  'feature.mini_app.check_updates_on_open': z.boolean(),
+  'feature.mini_app.max_keep_alive': z.number(),
+  'feature.mini_app.open_link_external': z.boolean(),
+  'feature.mini_app.region': z.enum(['auto', 'CN', 'Global']),
+  'feature.notes.default_edit_mode': text,
+  'feature.notes.default_view_mode': text,
+  'feature.notes.font_family': text,
+  'feature.notes.font_size': z.number(),
+  'feature.notes.full_width': z.boolean(),
+  'feature.notes.line_breaks': z.boolean(),
+  'feature.notes.show_tab_status': z.boolean(),
+  'feature.notes.show_table_of_contents': z.boolean(),
+  'feature.notes.show_workspace': z.boolean(),
+  'feature.notes.sort_type': text,
+  'feature.openclaw.gateway_port': z.number(),
+  'feature.openclaw.selected_model_id': text.nullable(),
+  'feature.paintings.default_model_id': text.nullable(),
+  'feature.paintings.default_provider': text,
+  'feature.quick_assistant.assistant_id': text,
+  'feature.quick_assistant.click_tray_to_show': z.boolean(),
+  'feature.quick_assistant.enabled': z.boolean(),
+  'feature.quick_assistant.model_id': text.nullable(),
+  'feature.quick_assistant.read_clipboard_at_startup': z.boolean(),
+  'feature.screenshot.auto_ocr': z.boolean(),
+  'feature.screenshot.enabled': z.boolean(),
+  'feature.selection.action_items': z.array(SelectionActionSchema),
+  'feature.selection.action_window_opacity': z.number(),
+  'feature.selection.auto_close': z.boolean(),
+  'feature.selection.auto_pin': z.boolean(),
+  'feature.selection.compact': z.boolean(),
+  'feature.selection.enabled': z.boolean(),
+  'feature.selection.filter_list': z.array(text),
+  'feature.selection.filter_mode': z.enum(SelectionFilterMode),
+  'feature.selection.follow_toolbar': z.boolean(),
+  'feature.selection.remember_win_size': z.boolean(),
+  'feature.selection.trigger_mode': z.enum(SelectionTriggerMode),
+  'feature.translate.action.alter_lang': TranslateLangCodeSchema,
+  'feature.translate.action.preferred_lang': TranslateLangCodeSchema,
+  'feature.translate.auto_detection_method': z.enum(['franc', 'llm', 'auto']),
+  'feature.translate.enable_temperature': z.boolean(),
+  'feature.translate.enable_top_p': z.boolean(),
+  'feature.translate.mini_window.target_lang': TranslateLangCodeSchema,
+  'feature.translate.model_id': text.nullable(),
+  'feature.translate.model_prompt': text,
+  'feature.translate.page.auto_copy': z.boolean(),
+  'feature.translate.page.bidirectional_enabled': z.boolean(),
+  'feature.translate.page.bidirectional_pair': z.tuple([TranslateLangCodeSchema, TranslateLangCodeSchema]),
+  'feature.translate.page.enable_markdown': z.boolean(),
+  'feature.translate.page.scroll_sync': z.boolean(),
+  'feature.translate.page.source_language': z.union([TranslateLangCodeSchema, z.literal('auto')]),
+  'feature.translate.page.target_language': TranslateLangCodeSchema,
+  'feature.translate.reasoning_effort': ReasoningEffortOptionSchema,
+  'feature.translate.temperature': z.number(),
+  'feature.translate.top_p': z.number(),
+  'feature.voice.dictation.hold_shortcut': text,
+  'feature.voice.dictation.mouse_hold_enabled': z.boolean(),
+  'feature.voice.dictation.toggle_shortcut': text,
+  'feature.voice.recognition.language': text,
+  'feature.voice.recognition.model_id': text,
+  'feature.voice.speech.language': text,
+  'feature.voice.speech.model_id': text,
+  'feature.voice.speech.speed': z.number(),
+  'feature.voice.speech.voice_id': text,
+  'image.retry.max_attempts': z.number(),
+  'menu.presentation_mode': z.enum(['native', 'cherry']),
+  'shortcut.agent.workbench.new_tab': shortcutSchema,
+  'shortcut.agent.workbench.open_browser': shortcutSchema,
+  'shortcut.agent.workbench.open_changes': shortcutSchema,
+  'shortcut.agent.workbench.open_files': shortcutSchema,
+  'shortcut.agent.workbench.open_terminal': shortcutSchema,
+  'shortcut.agent.workbench.open_trace': shortcutSchema,
+  'shortcut.agent.workbench.toggle_bottom': shortcutSchema,
+  'shortcut.agent.workspace.open': shortcutSchema,
+  'shortcut.app.fullscreen.exit': shortcutSchema,
+  'shortcut.app.print': shortcutSchema,
+  'shortcut.app.search': shortcutSchema,
+  'shortcut.app.settings.open': shortcutSchema,
+  'shortcut.app.sidebar.open_1': shortcutSchema,
+  'shortcut.app.sidebar.open_2': shortcutSchema,
+  'shortcut.app.sidebar.open_3': shortcutSchema,
+  'shortcut.app.sidebar.open_4': shortcutSchema,
+  'shortcut.app.sidebar.open_5': shortcutSchema,
+  'shortcut.app.sidebar.open_6': shortcutSchema,
+  'shortcut.app.sidebar.open_7': shortcutSchema,
+  'shortcut.app.sidebar.open_8': shortcutSchema,
+  'shortcut.app.sidebar.open_9': shortcutSchema,
+  'shortcut.app.sidebar.toggle': shortcutSchema,
+  'shortcut.app.window.close': shortcutSchema,
+  'shortcut.app.window.show': shortcutSchema,
+  'shortcut.app.zoom.in': shortcutSchema,
+  'shortcut.app.zoom.out': shortcutSchema,
+  'shortcut.app.zoom.reset': shortcutSchema,
+  'shortcut.assistant.next': shortcutSchema,
+  'shortcut.assistant.prev': shortcutSchema,
+  'shortcut.chat.context.toggle_new': shortcutSchema,
+  'shortcut.chat.input.focus': shortcutSchema,
+  'shortcut.chat.message.copy_last': shortcutSchema,
+  'shortcut.chat.message.edit_last_user': shortcutSchema,
+  'shortcut.chat.message.quote_selection': shortcutSchema,
+  'shortcut.chat.message.search': shortcutSchema,
+  'shortcut.chat.model.select': shortcutSchema,
+  'shortcut.quick_assistant.toggle': shortcutSchema,
+  'shortcut.resource.delete_permanently': shortcutSchema,
+  'shortcut.screenshot.capture': shortcutSchema,
+  'shortcut.selection.capture_text': shortcutSchema,
+  'shortcut.selection.toggle': shortcutSchema,
+  'shortcut.tab.close': shortcutSchema,
+  'shortcut.tab.next': shortcutSchema,
+  'shortcut.tab.open_1': shortcutSchema,
+  'shortcut.tab.open_2': shortcutSchema,
+  'shortcut.tab.open_3': shortcutSchema,
+  'shortcut.tab.open_4': shortcutSchema,
+  'shortcut.tab.open_5': shortcutSchema,
+  'shortcut.tab.open_6': shortcutSchema,
+  'shortcut.tab.open_7': shortcutSchema,
+  'shortcut.tab.open_8': shortcutSchema,
+  'shortcut.tab.open_9': shortcutSchema,
+  'shortcut.tab.prev': shortcutSchema,
+  'shortcut.topic.clear_messages': shortcutSchema,
+  'shortcut.topic.create': shortcutSchema,
+  'shortcut.topic.next': shortcutSchema,
+  'shortcut.topic.prev': shortcutSchema,
+  'shortcut.topic.rename': shortcutSchema,
+  'shortcut.topic.sidebar.toggle': shortcutSchema,
+  'topic.naming.enabled': z.boolean(),
+  'topic.naming_prompt': text,
+  'topic.tab.display_mode': z.enum(['time', 'assistant']),
+  'topic.tab.position': z.enum(['left', 'right']),
+  'topic.tab.show': z.boolean(),
+  'ui.custom_css': text,
+  'ui.launchpad.app_order': z.array(z.enum(SIDEBAR_FAVORITES)),
+  'ui.marketplace.skill_sources': z.array(
+    z.object({ id: text, url: text, name: text, kind: z.enum(['github', 'rss', 'json']), createdAt: z.number() })
+  ),
+  'ui.navbar.position': z.enum(['left', 'top']),
+  'ui.tabs.connected': z.boolean(),
+  'ui.theme_mode': z.enum(ThemeMode),
+  'ui.theme_user.code_font_family': text,
+  'ui.theme_user.color_primary': text,
+  'ui.theme_user.font_family': text,
+  'ui.window_style': z.enum(['transparent', 'opaque'])
+} satisfies Partial<{ [K in PreferenceKey]: z.ZodType<PortablePreferenceValue<K>> }>)
+type ConfigurationPreferenceKey = keyof typeof CONFIGURATION_PREFERENCE_VALUE_SCHEMAS
+export const CONFIGURATION_PREFERENCE_KEYS = Object.freeze(
+  Object.keys(CONFIGURATION_PREFERENCE_VALUE_SCHEMAS) as ConfigurationPreferenceKey[]
+)
 
 const agentConfigurationSchema = AgentConfigurationSchema.pick({
   avatar: true,
@@ -342,7 +423,6 @@ const agentConfigurationSchema = AgentConfigurationSchema.pick({
   language: true
 }).strict()
 const agentConfigurationKeys = Object.freeze(Object.keys(agentConfigurationSchema.shape))
-const text = z.string()
 const timestamp = z.number().int().nonnegative()
 const timestamps = { createdAt: timestamp, updatedAt: timestamp }
 const endpoint = z.enum(objectValues(ENDPOINT_TYPE))
@@ -507,6 +587,10 @@ function parseConfigurationPayload(raw: unknown): ConfigurationPayload {
     !CONFIGURATION_PREFERENCE_KEYS.every((key) => preferenceKeys.has(key))
   )
     invalid('Incomplete preference key set')
+  for (const { key, value } of tables.preference) {
+    if (!CONFIGURATION_PREFERENCE_VALUE_SCHEMAS[key as ConfigurationPreferenceKey].safeParse(value).success)
+      invalid('Invalid preference value')
+  }
   const providers = new Set(identities.user_provider)
   const models = new Set(identities.user_model)
   const groups = new Set(identities.group)
@@ -543,6 +627,47 @@ function project<T extends object>(row: T, keys: readonly string[]): Record<stri
   return Object.fromEntries(keys.filter((key) => Object.hasOwn(row, key)).map((key) => [key, row[key as keyof T]]))
 }
 
+const cliKey = 'feature.code_cli.configs'
+const portableCliFields = Object.keys(portableCodeCliToolStateSchema.shape)
+
+function sanitizeCodeCliConfigs(raw: unknown): unknown {
+  if (!isPlainObject(raw)) return raw
+  return Object.fromEntries(
+    Object.entries(raw).map(([toolId, state]) => {
+      if (!isPlainObject(state)) return [toolId, state]
+      const portable = project(state, portableCliFields)
+      if (isPlainObject(state.providers)) {
+        portable.providers = Object.fromEntries(
+          Object.entries(state.providers).map(([id, provider]) => [
+            id,
+            isPlainObject(provider) && provider.modelId === '' ? { ...provider, modelId: null } : provider
+          ])
+        )
+      }
+      return [toolId, portable]
+    })
+  )
+}
+
+// The terminal dialog still reads per-tool directories until the local workspace is initialized.
+function mergeCodeCliConfigs(existing: unknown, imported: z.infer<typeof portableCodeCliConfigsSchema>) {
+  const merged = new Map(Object.entries(imported).map(([id, state]) => [id, { ...state }]))
+  if (isPlainObject(existing)) {
+    for (const [id, state] of Object.entries(existing)) {
+      if (!isPlainObject(state)) continue
+      const { directory, directoryHistory } = state
+      const fallback = {
+        ...(typeof directory === 'string' && { directory }),
+        ...(Array.isArray(directoryHistory) &&
+          directoryHistory.every((path) => typeof path === 'string') && { directoryHistory })
+      }
+      if (Object.keys(fallback).length)
+        merged.set(id, { ...(merged.get(id) ?? { providers: {}, current: null }), ...fallback })
+    }
+  }
+  return Object.fromEntries(merged)
+}
+
 export function captureConfiguration(db: DbOrTx, edition: AppEdition): ConfigurationPayload {
   const preferences = new Map(
     db
@@ -552,6 +677,7 @@ export function captureConfiguration(db: DbOrTx, edition: AppEdition): Configura
       .all()
       .map((row) => [row.key, row.value])
   )
+  if (preferences.has(cliKey)) preferences.set(cliKey, sanitizeCodeCliConfigs(preferences.get(cliKey)))
   const rows = {
     user_provider: db.select().from(userProviderTable).all(),
     user_model: db.select().from(userModelTable).all(),
@@ -678,14 +804,24 @@ export function applyConfigurationTx(tx: DbOrTx, payload: ConfigurationPayload):
       .values(row)
       .onConflictDoUpdate({ target: translateLanguageTable.langCode, set: updateFields(row) })
       .run()
-  for (const row of tables.preference)
+  const existingCli = tx
+    .select({ value: preferenceTable.value })
+    .from(preferenceTable)
+    .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, cliKey)))
+    .get()
+  for (const row of tables.preference) {
+    const value =
+      row.key === cliKey
+        ? mergeCodeCliConfigs(existingCli?.value, row.value as z.infer<typeof portableCodeCliConfigsSchema>)
+        : row.value
     tx.insert(preferenceTable)
-      .values(row)
+      .values({ ...row, value })
       .onConflictDoUpdate({
         target: [preferenceTable.scope, preferenceTable.key],
-        set: { value: row.value, updatedAt: Date.now() }
+        set: { value, updatedAt: Date.now() }
       })
       .run()
+  }
   if (tx.all(sql`PRAGMA foreign_key_check`).length)
     throw new Error(`${BACKUP_CONFIGURATION_CONFLICT}: Relational integrity check failed`)
   const targets = {

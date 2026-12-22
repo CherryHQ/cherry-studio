@@ -290,6 +290,8 @@ describe('configuration backup projection and merge', () => {
         'app.browser.agent_control.enabled',
         'app.fetch.allow_private_network',
         'agent.skills.external_export.enabled',
+        'data.trash.retention_days',
+        'feature.voice.auto_read.enabled',
         'feature.voice.auto_read.disclosure_confirmed',
         'app.launch_on_boot',
         'feature.voice.input.device_id',
@@ -315,11 +317,11 @@ describe('configuration backup projection and merge', () => {
 
   it('materializes every supported preference, preserving explicit null, false, empty and nested values through restore', () => {
     const values = {
-      'chat.code.fancy_block': null,
+      'chat.default_model_id': null,
       'chat.code.collapsible': false,
       'chat.code.editor.theme_dark': '',
       'chat.input.toolbar.pinned_tools': [],
-      'chat.input.send_message_shortcut': { key: 'Enter', modifiers: { ctrl: true }, alternatives: [] }
+      'shortcut.topic.create': { binding: ['Ctrl', 'K'], enabled: false }
     }
     for (const [key, value] of Object.entries(values)) dbh.db.insert(preferenceTable).values({ key, value }).run()
     for (const key of [...localKeys, 'target.unknown']) {
@@ -347,11 +349,11 @@ describe('configuration backup projection and merge', () => {
     expect(exported).toMatchObject(values)
     expect(exported['chat.code.editor.enabled']).toBe(DefaultPreferences.default['chat.code.editor.enabled'])
     expect(payload.tables.preference.every((row) => Object.keys(row).sort().join(',') === 'key,scope,value')).toBe(true)
-    dbh.db.delete(preferenceTable).where(eq(preferenceTable.key, 'chat.code.fancy_block')).run()
+    dbh.db.delete(preferenceTable).where(eq(preferenceTable.key, 'chat.default_model_id')).run()
     dbh.db
       .update(preferenceTable)
       .set({ value: { targetOnlyNested: true }, createdAt: 77 })
-      .where(eq(preferenceTable.key, 'chat.input.send_message_shortcut'))
+      .where(eq(preferenceTable.key, 'shortcut.topic.create'))
       .run()
     apply(payload)
     const restored = Object.fromEntries(
@@ -365,8 +367,7 @@ describe('configuration backup projection and merge', () => {
     expect(restored['target.unknown']).toBe('local-only')
     for (const key of localKeys) expect(restored[key], key).toBe('local-only')
     expect(
-      dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, 'chat.input.send_message_shortcut')).get()
-        ?.createdAt
+      dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, 'shortcut.topic.create')).get()?.createdAt
     ).toBe(77)
   })
 
@@ -660,7 +661,71 @@ describe('configuration backup projection and merge', () => {
     expect(snapshot()).toEqual(before)
   })
 
-  it('exports a complete preference set even when there are no persisted preference rows', () => {
-    expect(captureConfiguration(dbh.db, 'global').tables.preference).toHaveLength(CONFIGURATION_PREFERENCE_KEYS.length)
+  it('validates all 290 portable defaults when no preferences have been persisted', () => {
+    const payload = captureConfiguration(dbh.db, 'global')
+    expect(payload.tables.preference).toHaveLength(290)
+    expect(validateConfigurationPayload(payload).tables.preference).toEqual(
+      CONFIGURATION_PREFERENCE_KEYS.map((key) => ({ scope: 'default', key, value: DefaultPreferences.default[key] }))
+    )
+  })
+
+  it.each(['Enter', 'Shift+Enter', 'Alt+Enter', 'Command+Enter', 'Ctrl+Enter'])(
+    'preserves pre-2.0 composer shortcut %s through capture and restore',
+    (value) => {
+      const key = 'chat.input.send_message_shortcut'
+      dbh.db.insert(preferenceTable).values({ key, value }).run()
+      const payload = captureConfiguration(dbh.db, 'global')
+      dbh.db.delete(preferenceTable).run()
+      apply(payload)
+      expect(dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, key)).get()?.value).toBe(value)
+    }
+  )
+
+  it('exports portable CLI settings and restores only local directory fallback for shared and target-only tools', () => {
+    const key = 'feature.code_cli.configs'
+    const state = {
+      current: 'p',
+      terminal: 'term',
+      providers: { p: { modelId: '', config: { verbose: true }, sortIndex: 2 } }
+    }
+    dbh.db
+      .insert(preferenceTable)
+      .values({ key, value: { cli: { ...state, directory: '/source', directoryHistory: ['/source'] } } })
+      .run()
+    const payload = captureConfiguration(dbh.db, 'global')
+    const portable = { ...state, providers: { p: { ...state.providers.p, modelId: null } } }
+    expect.soft(payload.tables.preference.find((row) => row.key === key)?.value).toEqual({ cli: portable })
+    const local = { directory: '/local', directoryHistory: ['/previous'] }
+    const other = { directory: '/other', directoryHistory: ['/older'] }
+    dbh.db
+      .update(preferenceTable)
+      .set({ value: { cli: { providers: {}, current: null, ...local }, other: { ...state, ...other } } })
+      .run()
+    apply(payload)
+    expect(dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, key)).get()?.value).toEqual({
+      cli: { ...portable, ...local },
+      other: { providers: {}, current: null, ...other }
+    })
+  })
+
+  it.each([
+    ['ui.custom_css', {}],
+    ['feature.translate.page.bidirectional_pair', {}],
+    ['ui.theme_mode', 'invalid'],
+    ['chat.retry.fallback_model_ids', [123]],
+    ['chat.input.send_message_shortcut', 'Ctrl+X'],
+    ['chat.input.newline_shortcut', {}],
+    ['chat.input.steer_shortcut', 42],
+    ['feature.code_cli.configs', { cli: { providers: {}, current: null, directory: '/private' } }],
+    ['feature.code_cli.configs', { cli: { providers: {}, current: null, directoryHistory: ['/private'] } }]
+  ] as const)('rejects malformed %s without changing SQLite', (key, value) => {
+    const payload = seed()
+    const before = snapshot()
+    Object.assign(
+      payload.tables.preference.find((row) => row.key === key)!,
+      { value }
+    )
+    expect(() => validateConfigurationPayload(payload)).toThrow('BACKUP_CONFIGURATION_INVALID')
+    expect(snapshot()).toEqual(before)
   })
 })
