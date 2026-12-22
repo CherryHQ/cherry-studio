@@ -303,6 +303,7 @@
   "dialog.screenshot_failed.title": "Échec de la capture d’écran",
   "dialog.select_folder": "Sélectionner un dossier",
   "dialog.word_document": "Document Word",
+  "error.adaptive_thinking_budget": "Le raisonnement adaptatif n’accepte pas budget_tokens. Supprimez thinking.budget_tokens ou utilisez le raisonnement en mode enabled si le modèle le prend en charge.",
   "file_processing.errors.document_size_limit_exceeded": "Le service actuel d’analyse de documents exige des fichiers inférieurs à {{maxSize}}. Compressez ou fractionnez ce fichier, puis ajoutez-le à nouveau.",
   "file_processing.errors.local_ocr_model_not_downloaded": "Le modèle OCR local n’a pas encore été téléchargé. Téléchargez-le dans Paramètres → Modèles locaux → OCR local, puis sélectionnez « Réindexer ». Les paramètres de langue de l’OCR du système n’ont aucun effet sur l’analyse locale des documents, qui utilise le modèle PaddleOCR.",
   "file_processing.errors.open_mineru_endpoint_changed": "L’adresse du serveur Open MinerU a changé. Relancez le traitement du document pour utiliser le nouveau serveur.",

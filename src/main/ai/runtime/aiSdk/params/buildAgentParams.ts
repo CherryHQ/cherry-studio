@@ -919,7 +919,8 @@ function buildAgentOptions(
     sdkConfig.providerSettings.fetch = createCustomParamsFetch(
       sdkConfig.providerSettings.fetch ?? globalThis.fetch,
       customBodyParams,
-      chatCompletions
+      chatCompletions,
+      endpointType
     )
   }
   if (request.conversation.singleShot && isCodexProviderId(provider.id) && sdkConfig.providerSettings.fetch) {
