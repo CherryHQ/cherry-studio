@@ -224,6 +224,21 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
         expect(snapshot.disallowedToolNames()).not.toContain('mcp__docs-706f9c9b__search')
       }
     )
+
+    // Catches a cold catalog (discovery past the bounded warm window) leaving legacy
+    // exclusions untranslated, so the SDK disallowed list misses the claimed name.
+    it.each([
+      ['mcp__mcp-a__*', 'mcp__docs__*'],
+      ['mcp__mcp-a', 'mcp__docs'],
+      ['mcp__mcp-a__search', 'mcp__docs__search']
+    ])('translates %s before tool discovery lands', async (rule, translated) => {
+      mocks.listMcpTools.mockReturnValue([])
+      const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([rule], ['mcp-a', 'mcp-b']))
+
+      expect(snapshot.disallowedToolNames()).toContain(translated)
+      expect(snapshot.isDisabled('mcp__docs__search')).toBe(true)
+      expect(snapshot.isDisabled('mcp__docs-706f9c9b__search')).toBe(false)
+    })
   })
 
   it('resolves the runtime name Claude Code derives from the SDK server key', async () => {
@@ -249,5 +264,25 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     mocks.listMcpTools.mockReturnValue([{ name: 'docs.search' }, { name: 'docs_search' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
     expect(accessFor(snapshot, 'mcp__server__docs_search').enabled).toBe(false)
+  })
+
+  // Catches server `docs__report`/tool `list` collapsing onto server `docs`/tool
+  // `report__list`: the `__`-carrying server name is claimed with a hash suffix.
+  it('keeps server/tool pairs distinct across the double-underscore boundary', async () => {
+    const servers: Record<string, { id: string; name: string; isActive: boolean }> = {
+      'mcp-a': { id: 'mcp-a', name: 'docs', isActive: true },
+      'mcp-b': { id: 'mcp-b', name: 'docs__report', isActive: true }
+    }
+    mocks.findMcpServer.mockImplementation((id: string) => servers[id])
+    mocks.getById.mockImplementation((id: string) => servers[id])
+    mocks.listMcpTools.mockImplementation((serverId: string) =>
+      serverId === 'mcp-a' ? [{ name: 'report__list' }] : [{ name: 'list' }]
+    )
+    const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-a', 'mcp-b']))
+
+    expect(accessFor(snapshot, 'mcp__docs__report__list')).toMatchObject({ enabled: true })
+    expect(accessFor(snapshot, 'mcp__docs__report-706f9c9b__list')).toMatchObject({ enabled: true })
+    expect(snapshot.mcpIdentity('mcp__docs__report__list')?.serverId).toBe('mcp-a')
+    expect(snapshot.mcpIdentity('mcp__docs__report-706f9c9b__list')?.serverId).toBe('mcp-b')
   })
 })
