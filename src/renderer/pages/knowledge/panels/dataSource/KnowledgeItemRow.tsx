@@ -341,6 +341,7 @@ const KnowledgeItemRow = ({
     <CommandContextMenu location="resource.context" target={{ resourceId: item.id }} contributions={contextMenuItems}>
       <div
         role="row"
+        data-knowledge-item-id={item.id}
         data-state={selected ? 'selected' : undefined}
         tabIndex={canActivate ? 0 : undefined}
         aria-label={canActivate ? t('knowledge.data_source.table.open_row', { title }) : undefined}
