@@ -13,6 +13,20 @@ describe('getModelLogoRef', () => {
     expect(getModelLogoRef(model)).toMatchObject({ kind, key })
   })
 
+  it.each([
+    ['openai/gpt-6.2-solar', 'provider', 'openai'],
+    ['openai/gpt-6-2-solar', 'provider', 'openai'],
+    ['gpt-6.2-solstice', 'provider', 'openai'],
+    ['local/solar-pro', 'model', 'upstage'],
+    ['upstage/solar-pro', 'model', 'upstage'],
+    ['openai/gpt-6-2-sol', 'model', 'gpt-6-2-sol'],
+    ['openai/gpt-5-6-sol', 'model', 'gpt-5-6-sol']
+  ])('distinguishes Solar model brands for %s', (apiModelId, kind, key) => {
+    const providerId = 'qa-custom'
+    const model = { id: `${providerId}::${apiModelId}`, apiModelId, name: 'QA model', providerId }
+    expect(getModelLogoRef(model)).toMatchObject({ kind, key })
+  })
+
   it('shows the Cherry mark for Cherry Cloud Auto instead of a letter fallback', () => {
     expect(
       getModelLogoRef({
