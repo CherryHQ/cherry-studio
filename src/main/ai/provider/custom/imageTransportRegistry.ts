@@ -29,6 +29,16 @@ function createLazyTransport(registration: TransportRegistration, providerSettin
   }
 }
 
+const dashScopeTransport: TransportRegistration = {
+  supports: () => true,
+  poll: true,
+  cancel: true,
+  load: async (settings) => {
+    const { buildDashScopeTransport } = await import('./dashscope/dashscopeProvider')
+    return buildDashScopeTransport(settings as Parameters<typeof buildDashScopeTransport>[0])
+  }
+}
+
 const TRANSPORTS: Record<string, TransportRegistration> = {
   ppio: {
     supports: () => true,
@@ -38,27 +48,10 @@ const TRANSPORTS: Record<string, TransportRegistration> = {
       return buildPpioTransport(settings as Parameters<typeof buildPpioTransport>[0])
     }
   },
-  dashscope: {
-    supports: () => true,
-    poll: true,
-    cancel: true,
-    load: async (settings) => {
-      const { buildDashScopeTransport } = await import('./dashscope/dashscopeProvider')
-      return buildDashScopeTransport(settings as Parameters<typeof buildDashScopeTransport>[0])
-    }
-  },
-  // QwenCloud (international) serves the same DashScope AIGC endpoints under
-  // its own origin — the transport is identical, only the origin differs
-  // (derived into `imageBaseURL` by the provider config builder).
-  qwencloud: {
-    supports: () => true,
-    poll: true,
-    cancel: true,
-    load: async (settings) => {
-      const { buildDashScopeTransport } = await import('./dashscope/dashscopeProvider')
-      return buildDashScopeTransport(settings as Parameters<typeof buildDashScopeTransport>[0])
-    }
-  },
+  // The provider config supplies each Qwen preset's own image origin.
+  dashscope: dashScopeTransport,
+  qwencloud: dashScopeTransport,
+  'qwen-token-plan': dashScopeTransport,
   modelscope: {
     supports: () => true,
     poll: true,

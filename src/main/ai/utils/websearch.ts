@@ -69,7 +69,7 @@ export function getWebSearchParams(model: Model, provider: Provider | undefined)
     }
   }
 
-  if (provider && matchesPreset(provider, 'qwencloud')) {
+  if (provider && (matchesPreset(provider, 'qwencloud') || matchesPreset(provider, 'qwen-token-plan'))) {
     // Qwen3.8 text models reject agent search on Chat; Omni Flash requires it.
     // https://docs.qwencloud.com/developer-guides/tool-calling/web-search
     const apiModelId = getRawModelId(model)
@@ -173,7 +173,7 @@ export function buildProviderBuiltinWebSearchConfig(
         // truthy config, so an empty object would still attach it.
         return servesResponsesWebSearch(model) ? { openai: {} } : undefined
       }
-      if (model && provider && matchesPreset(provider, 'qwencloud')) {
+      if (model && provider && (matchesPreset(provider, 'qwencloud') || matchesPreset(provider, 'qwen-token-plan'))) {
         // Qwen Cloud and Token Plan share the wire format but declare different Responses models.
         return isBuiltinWebSearchAvailable(model, provider, ENDPOINT_TYPE.OPENAI_RESPONSES) ? { openai: {} } : undefined
       }

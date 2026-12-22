@@ -21,6 +21,7 @@ import { PhoneRemoteShortcutSeeder } from './seeders/phoneRemoteShortcutSeeder'
 import { PoeChatEndpointUpgradeSeeder } from './seeders/PoeChatEndpointUpgradeSeeder'
 import { PreferenceSeeder } from './seeders/preferenceSeeder'
 import { PresetProviderSeeder } from './seeders/presetProviderSeeder'
+import { QwenTokenPlanPresetUpgradeSeeder } from './seeders/QwenTokenPlanPresetUpgradeSeeder'
 import { RetiredAgentRuntimeSeeder } from './seeders/RetiredAgentRuntimeSeeder'
 import { ScheduledTasksShortcutSeeder } from './seeders/scheduledTasksShortcutSeeder'
 import { SelectionActionItemsUpgradeSeeder } from './seeders/selectionActionItemsUpgradeSeeder'
@@ -44,6 +45,7 @@ export const seeders: ISeeder[] = [
   new BrowserCapabilityUpgradeSeeder(),
   new LegacyFileCleanupPolicySeeder(),
   new PresetProviderSeeder(),
+  new QwenTokenPlanPresetUpgradeSeeder(),
   new PoeChatEndpointUpgradeSeeder(),
   new CherryAiDefaultModelSeeder(),
   new CherryAssistantSeeder(),
