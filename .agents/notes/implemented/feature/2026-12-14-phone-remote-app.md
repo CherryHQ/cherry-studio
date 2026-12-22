@@ -33,9 +33,11 @@ Main keeps one invitation and at most one pending claim, and creating an invitat
 
 - A panel creates an invitation only when the user starts a scan or clicks Refresh QR code. Hiding a panel ends its scan, so showing it again returns to the idle state without creating an invitation.
 - `RemoteAccessService.createInvitation()` broadcasts `api_gateway.remote.invitation_created` with the new invitation id. Every visible panel refreshes its pending claims; a panel that shows a different invitation drops its QR code and shows `deviceConnections.pairing.replaced` ("QR code replaced in another tab or window") with the Refresh QR code button.
-- The Settings menu entry remains in the group labelled Efficiency (效率, key `settings.menuGroups.automation`) at `/settings/device-connections` with the `MonitorSmartphone` icon and the new name.
+- The Settings menu entry remains in the group labelled Efficiency (效率, key `settings.menuGroups.automation`) at `/settings/device-connections` with the `MonitorSmartphone` icon and the new name. Superseded: the Settings menu entry is removed and the route redirects to `/app/phone-remote` — see [Phone Remote: Launchpad-only entry](2026-12-21-phone-remote-launchpad-only.md).
 
 ### Default pin and upgrade
+
+Superseded: new installs no longer pin Phone Remote and the upgrade seeder below is replaced by a one-time removal — see [Phone Remote: Launchpad-only entry](2026-12-21-phone-remote-launchpad-only.md).
 
 - New installs: `phone_remote` is the last item of the default `ui.sidebar_shortcut`, defined in the data-classify source definitions and generated with `pnpm data:generate`.
 - Existing users: the run-on-change seeder `phone-remote-shortcut` (`PhoneRemoteShortcutSeeder`, manual version `1`), registered after `ScheduledTasksShortcutSeeder`, appends the shortcut to the end of the stored `ui.sidebar_shortcut` once. It leaves all other items and their order untouched, does nothing when a `core.app` `phone_remote` shortcut is already present or the preference row does not exist yet (the default then applies), and the seed journal prevents it from running again, so an unpinned entry stays unpinned.

@@ -15,7 +15,6 @@ import { isPathInside } from '../../../../scripts/e2e/regression/paths'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { expect, test } from '../fixture'
 import { openLaunchpad, openLaunchpadApp, resizeGlobalSidebar, selectSidebarApp } from '../helpers/navigation'
-import { openSettingsSection } from '../helpers/settings'
 import { launchpadPinning } from '../scenarios/launchpadPinning'
 
 test(...caseDefinition('MP-130'), async ({ app, mainWindow }, testInfo) => {
@@ -235,14 +234,14 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
       port
     )
     expect(await devices()).toEqual([])
-    await openSettingsSection(page, 'Phone Remote')
-    const settings = () => page.locator('[data-ui~="settings.view"]:visible')
+    await openLaunchpadApp(page, 'Phone Remote')
+    const remote = () => page.locator('[data-ui~="phone-remote.view"]:visible')
     const connectionHelp =
       'Connect mobile devices over a local, company or VPN network. Connections are encrypted and bound to each paired device.'
     // #26278 renders the settings description as body text; the help icon and its tooltip are gone.
-    await expect(settings().getByText(connectionHelp, { exact: true })).toBeVisible()
-    const continueButton = settings().getByRole('button', { name: 'Already installed, pair device', exact: true })
-    const downloadButton = settings().getByRole('button', { name: 'Download mobile app', exact: true })
+    await expect(remote().getByText(connectionHelp, { exact: true })).toBeVisible()
+    const continueButton = remote().getByRole('button', { name: 'Already installed, pair device', exact: true })
+    const downloadButton = remote().getByRole('button', { name: 'Download mobile app', exact: true })
     await expect(continueButton.or(downloadButton)).toBeVisible()
     if (await downloadButton.isVisible()) await downloadButton.click()
     await expect(continueButton).toBeVisible()
@@ -256,12 +255,12 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await page.getByRole('option', { name: 'Custom', exact: true }).click()
     await page.getByRole('radio', { name: 'LAN / VPN connection', exact: true }).click()
     const qr = () =>
-      settings()
+      remote()
         .locator('svg')
         .filter({ has: page.locator('title', { hasText: /^Pair a phone$/ }) })
     const toggleDescription =
       'This starts the gateway if needed. Devices must pair and receive your approval to access this computer.'
-    await expect(settings().getByText(toggleDescription, { exact: true })).toBeVisible()
+    await expect(remote().getByText(toggleDescription, { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toBeVisible()
     await expect(qr()).toHaveCount(0)
     await page.getByRole('button', { name: 'Allow network access', exact: true }).click()
@@ -272,20 +271,20 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await expect(qr()).toHaveCount(0)
     await scanButton().click()
     await expect(
-      settings().getByText('Scan the code in Device Connections on your phone.', { exact: true })
+      remote().getByText('Scan the code in Device Connections on your phone.', { exact: true })
     ).toBeVisible()
     await expect(qr()).toBeVisible()
     // The devices group is hidden while the paired-device list is empty (#26278).
-    await expect(settings().getByText('Paired devices', { exact: true })).toHaveCount(0)
+    await expect(remote().getByText('Paired devices', { exact: true })).toHaveCount(0)
 
     const createdAt = Date.now()
-    await expect(settings().getByText('QR code expired', { exact: true })).toBeVisible({ timeout: 130_000 })
+    await expect(remote().getByText('QR code expired', { exact: true })).toBeVisible({ timeout: 130_000 })
     expect(Date.now() - createdAt).toBeGreaterThanOrEqual(115_000)
     await expect(qr()).toHaveCount(0)
     await screenshot('MP-141 invitation expired after two minutes')
     await page.getByRole('button', { name: 'Refresh QR code', exact: true }).click()
     await expect(qr()).toBeVisible()
-    await expect(settings().getByText('QR code expired', { exact: true })).toHaveCount(0)
+    await expect(remote().getByText('QR code expired', { exact: true })).toHaveCount(0)
     const refreshedQr = await qr().innerHTML()
     await backButton().click()
     await expect(qr()).toHaveCount(0)
@@ -304,7 +303,7 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     await page.getByRole('button', { name: 'Refresh addresses', exact: true }).click()
     await expect(connectionAddress()).toBeEnabled()
     await expect(qr()).toHaveCount(0)
-    const unavailable = settings().getByText('The selected address is no longer available. Choose another address.', {
+    const unavailable = remote().getByText('The selected address is no longer available. Choose another address.', {
       exact: true
     })
     if (await unavailable.isVisible()) {
@@ -336,7 +335,7 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
 
     await backButton().click()
     await page.getByRole('button', { name: 'Disable network access', exact: true }).click()
-    await expect(settings().getByText(toggleDescription, { exact: true })).toBeVisible()
+    await expect(remote().getByText(toggleDescription, { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Allow network access', exact: true })).toBeVisible()
     await expect(qr()).toHaveCount(0)
     const blockedPairing = await page.evaluate(() => window.api.ipcApi.request('api_gateway.remote.create_invitation'))
@@ -345,9 +344,9 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     expect(savedHost).toBe('127.0.0.1')
     await screenshot('MP-141 network access disabled and no paired devices')
     page = await app.restart()
-    await openSettingsSection(page, 'Phone Remote')
+    await openLaunchpadApp(page, 'Phone Remote')
     expect(await page.evaluate(() => window.api.preference.get('feature.api_gateway.lan_http_enabled'))).toBe(false)
-    await expect(settings().getByText('Paired devices', { exact: true })).toHaveCount(0)
+    await expect(remote().getByText('Paired devices', { exact: true })).toHaveCount(0)
     expect(await devices()).toEqual([])
     expect(await page.evaluate(() => window.api.preference.get('feature.api_gateway.host'))).toBe(savedHost)
     await expect(qr()).toHaveCount(0)

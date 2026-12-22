@@ -1,7 +1,7 @@
-import { createFileRoute } from '@tanstack/react-router'
-
-import { DeviceConnectionsPanel } from '@renderer/components/DeviceConnectionsPanel'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/settings/device-connections')({
-  component: DeviceConnectionsPanel
+  beforeLoad: () => {
+    throw redirect({ to: '/app/phone-remote' })
+  }
 })

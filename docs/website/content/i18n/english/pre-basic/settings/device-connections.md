@@ -6,7 +6,7 @@ icon: monitor-smartphone
 
 **Phone Remote** pairs Cherry Studio on your phone with this computer. Once paired, the phone can [use the agents on your computer](../../mobile/remote-chat.md) (view sessions, send tasks, handle approvals) and [import your model configuration](../../mobile/desktop-sync.md). Tasks always run on the computer; the phone is just where you control them.
 
-Open **Phone Remote** from the left sidebar or the Launchpad (or open `Settings → Phone Remote`). The page has two parts: **Connection setup** at the top decides how your phone reaches the computer, and **Paired devices** below manages the phones already connected.
+Open **Phone Remote** from the Launchpad (right-click its tile to pin it to the sidebar if you use it often). The page has two parts: **Connection setup** at the top decides how your phone reaches the computer, and **Paired devices** below manages the phones already connected.
 
 {% hint style="info" %}
 The **Connection method** option is available from **v2.2.7**. Earlier versions only connect directly over a LAN or VPN. Connecting across networks needs desktop v2.2.7 or later and mobile v0.7.0 or later.

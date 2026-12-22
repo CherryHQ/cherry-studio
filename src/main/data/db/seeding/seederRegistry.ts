@@ -17,7 +17,7 @@ import { LocalModelSeeder } from './seeders/LocalModelSeeder'
 import { LongTextPastePreferenceUpgradeSeeder } from './seeders/longTextPastePreferenceUpgradeSeeder'
 import { MessageNavigationUpgradeSeeder } from './seeders/MessageNavigationUpgradeSeeder'
 import { MiniAppSeeder } from './seeders/miniAppSeeder'
-import { PhoneRemoteShortcutSeeder } from './seeders/phoneRemoteShortcutSeeder'
+import { PhoneRemoteShortcutRemovalSeeder } from './seeders/phoneRemoteShortcutRemovalSeeder'
 import { PoeChatEndpointUpgradeSeeder } from './seeders/PoeChatEndpointUpgradeSeeder'
 import { PreferenceSeeder } from './seeders/preferenceSeeder'
 import { PresetProviderSeeder } from './seeders/presetProviderSeeder'
@@ -57,7 +57,7 @@ export const seeders: ISeeder[] = [
   new SidebarShortcutMigrationSeeder(),
   new ScheduledTasksShortcutSeeder(),
   new ExtensionsShortcutSeeder(),
-  new PhoneRemoteShortcutSeeder(),
+  new PhoneRemoteShortcutRemovalSeeder(),
   new SelectionActionItemsUpgradeSeeder(),
   new MessageNavigationUpgradeSeeder(),
   new ConversationListSortSeeder(),

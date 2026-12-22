@@ -4,7 +4,6 @@ import type { Locator } from '@playwright/test'
 
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { expect, test } from './fixtures/electron.fixture'
-import { openSettings } from './utils/navigation'
 import { uiLocator } from './utils/uiLocator'
 
 test('Phone Remote fits the entire iOS download code in a short detached window', async ({
@@ -103,10 +102,6 @@ test('Phone Remote fits the entire iOS download code in a short detached window'
   const normal = await checkQr(panel, 'normal')
   expect(normal.card).toMatchObject({ width: 200, height: 200 })
   expect(normal.svg.width).toBe(152)
-
-  await openSettings(mainWindow)
-  await uiLocator(mainWindow, 'settings.navigation').getByRole('button', { name: 'Phone Remote' }).click()
-  await checkQr(uiLocator(mainWindow, 'settings.content'), 'settings')
 
   await resize(400, 300, 2)
   const description = panel.getByText('Scan the QR code to download', { exact: false })
