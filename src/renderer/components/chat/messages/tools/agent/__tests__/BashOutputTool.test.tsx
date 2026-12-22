@@ -117,6 +117,12 @@ describe('BashOutput history', () => {
     expect(within(body).getByText('not-a-date')).toBeVisible()
   })
 
+  // #29211: legacy history stores some exit codes as hex literals; the pre-#28972 renderer parsed them as 16.
+  it('keeps a legacy hexadecimal exit code readable as its decimal value', async () => {
+    await expandOutput(`<status>completed</status><exit_code>0x10</exit_code><timestamp>${timestamp}</timestamp>`)
+    expect(screen.getByText('Exit Code: 16')).toBeVisible()
+  })
+
   it('allows expansion of metadata alone and keeps exit code zero', async () => {
     const body = await expandOutput(`<exit_code>0</exit_code><timestamp>${timestamp}</timestamp>`)
     expect(screen.getByText('Exit Code: 0')).toBeVisible()
