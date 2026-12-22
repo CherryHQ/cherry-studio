@@ -240,7 +240,7 @@ describe('cloud voice execution', () => {
     })
     const [url, request] = fetchMock.mock.calls[0]
     expect(url).toBe('https://stt.example/v1/audio/transcriptions')
-    const form = request?.body as FormData
+    const form = await new Response(request?.body, { headers: request?.headers }).formData()
     expect(form.get('model')).toBe('whisper-1')
     expect(form.get('language')).toBe('en')
     const file = form.get('file') as File
