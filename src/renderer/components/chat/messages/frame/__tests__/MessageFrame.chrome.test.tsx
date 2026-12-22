@@ -20,13 +20,15 @@ vi.mock('../../blocks/CompactionAnchorBlock', () => ({ default: () => null }))
 vi.mock('../../blocks/MessageImageBlock', () => ({ default: () => null }))
 vi.mock('../../blocks/MessageTimelineMarker', () => ({ default: () => null }))
 vi.mock('../../list/ScrollOwnershipContext', () => ({ useScrollRuntimeNavigation: () => () => false }))
-vi.mock('../../list/SiblingNavigator', () => ({ default: () => <button>Next version</button> }))
-vi.mock('../MessageHeader', () => ({ default: () => null, AgentSessionDeliveryBadge: () => null }))
+vi.mock('../../list/SiblingNavigator', () => ({ default: () => <button type="button">Next version</button> }))
 vi.mock('../MessageContent', () => ({ default: () => <p>Message body</p> }))
 vi.mock('../MessageAttachments', () => ({ default: () => null }))
-vi.mock('../MessageMenuBar', () => ({ default: () => <button>Copy message</button> }))
+vi.mock('../MessageMenuBar', () => ({ default: () => <button type="button">Copy message</button> }))
 vi.mock('../MessageAvatar', () => ({ default: () => <span data-testid="user-avatar">P</span> }))
 vi.mock('@renderer/components/HorizontalScrollContainer', () => ({ default: () => null }))
+vi.mock('@cherrystudio/ui/icons', () => ({ useIcon: () => undefined }))
+vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }) }))
+vi.mock('@renderer/hooks/useProvider', () => ({ useProviderById: () => ({ provider: undefined }) }))
 vi.mock('@renderer/hooks/useTimer', () => ({ useTimer: () => ({ setTimeoutTimer: vi.fn() }) }))
 vi.mock('@cherrystudio/ui', () => ({ Button: () => null, ScrollArea: () => null }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -61,10 +63,10 @@ it('keeps message content and actions when both user chrome preferences are disa
   expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument()
 })
 
-it('keeps the system Bubble avatar and timestamp when user chrome is hidden', () => {
+it('renders system identity and timestamp independently of user chrome preferences', () => {
   state.showUserAvatar = false
   state.showUserTimestamp = false
   render(<MessageFrame message={{ ...message, id: 'system-message', role: 'system' }} />)
-  expect(screen.getByTestId('user-avatar')).toBeInTheDocument()
+  expect(screen.getByText('common.you')).toBeInTheDocument()
   expect(screen.getByText(TIMESTAMP_PATTERN)).toBeInTheDocument()
 })
