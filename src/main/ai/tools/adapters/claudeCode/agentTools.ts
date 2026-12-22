@@ -163,7 +163,14 @@ export async function createClaudeAgentToolPolicySnapshot(
   const boundTool = (runtimeName: string) => {
     const tool = identities.get(runtimeName)
     const original = mounted.get(runtimeName)
-    return tool && original?.serverId === tool.serverId && original.name === tool.name ? tool : undefined
+    if (tool && original?.serverId === tool.serverId && original.name === tool.name) return tool
+    // Removing an earlier same-name mount mid-turn re-claims the survivor under the bare
+    // name; its running registration still asks under the hash-suffixed name. Bind by
+    // server id + tool name so the refresh does not invalidate the live identity.
+    if (!original) return undefined
+    return [...identities.values()].find(
+      (candidate) => candidate != null && candidate.serverId === original.serverId && candidate.name === original.name
+    )
   }
 
   return {
@@ -186,8 +193,17 @@ export async function createClaudeAgentToolPolicySnapshot(
                 (key) => buildClaudeMcpRuntimeToolName(key, candidate.name) === runtimeName
               )
           )
+      const bound = boundTool(runtimeName)
       return (
-        (mounted.has(runtimeName) && !boundTool(runtimeName)) ||
+        (mounted.has(runtimeName) && !bound) ||
+        // Exclusions stored under the survivor's re-claimed name still gate its running
+        // hash-suffixed registration.
+        (bound != null &&
+          isAgentMcpToolDisabled(
+            buildClaudeMcpRuntimeToolName(bound.serverKey, bound.name),
+            disallowed,
+            bound.serverKey
+          )) ||
         isAgentMcpToolDisabled(runtimeName, disallowed, identity?.serverKey) ||
         (identity != null && isLegacyDisabled(identity, disallowed)) ||
         (legacyIdentity != null && isLegacyDisabled(legacyIdentity, disallowed)) ||
