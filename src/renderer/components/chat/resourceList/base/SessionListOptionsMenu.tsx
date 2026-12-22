@@ -18,6 +18,7 @@ import { usePreference } from '@renderer/data/hooks/usePreference'
 import { usePluginsI18nVersion } from '@renderer/services/plugins/uiPluginRegistry'
 import {
   getSidebarBadgeSlotPreferenceKey,
+  getSuppressedShowFieldForDisplayMode,
   isSessionShowSlotEnabled,
   normalizeAgentSessionShowConfig
 } from '@renderer/utils/chat/sessionShowHelpers'
@@ -48,7 +49,7 @@ const SESSION_SHOW_FIELD_LABEL_KEYS: Record<AgentSessionShowField, string> = {
 
 const FILTER_SECTIONS = [
   ['agent.session.filter.source', ['ordinary', 'scheduled', 'channel', 'imported']],
-  ['agent.session.display.status', ['needs-you', 'active', 'done']],
+  ['agent.session.display.status', ['needs-you', 'active', 'idle', 'done']],
   ['chat.profile_pane.workspace.title', ['system', 'user']]
 ] as const
 const FILTER_LABELS: Record<AgentSessionFilter, string> = {
@@ -57,6 +58,7 @@ const FILTER_LABELS: Record<AgentSessionFilter, string> = {
   channel: 'agent.session.filter.channel',
   imported: 'agent.session.filter.imported',
   active: 'agent.session.group.status.active',
+  idle: 'agent.session.group.status.idle',
   'needs-you': 'agent.session.group.status.needs_you',
   done: 'agent.session.group.status.done',
   system: 'agent.session.filter.system',
@@ -78,7 +80,13 @@ function SessionFilterMenu({ panel }: { panel: boolean }) {
         {customized && <span className="text-muted-foreground text-xs">{t('agent.session.filter.custom')}</span>}
       </DropdownMenuSubTrigger>
       <DropdownMenuPortal>
-        <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) min-w-44 overflow-x-hidden overflow-y-auto overscroll-contain">
+        <DropdownMenuSubContent
+          // Radix can flip side menus but cannot shift them horizontally when neither side fits.
+          className={
+            'max-h-(--radix-dropdown-menu-content-available-height) max-w-dvw min-w-[min(11rem,100dvw)] overflow-x-hidden overflow-y-auto overscroll-contain wrap-anywhere ' +
+            'data-[side=left]:translate-x-[max(0px,calc(100%_-_var(--radix-dropdown-menu-content-available-width)))] ' +
+            'data-[side=right]:translate-x-[min(0px,calc(var(--radix-dropdown-menu-content-available-width)_-_100%))]'
+          }>
           {FILTER_SECTIONS.map(([label, ids], index) => (
             <Fragment key={label}>
               {index > 0 && <DropdownMenuSeparator />}
@@ -114,11 +122,12 @@ function SessionFilterMenu({ panel }: { panel: boolean }) {
 }
 
 type SessionListOptionsMenuProps = {
-  panel?: boolean
+  placement?: 'sidebar' | 'agent-rail' | 'right-panel'
+  hasAgentFilter?: boolean
   historyRecordsActive?: boolean
   manageAgentsActive?: boolean
   mode: AgentSessionDisplayMode
-  onChange: (mode: AgentSessionDisplayMode) => void
+  onChange?: (mode: AgentSessionDisplayMode) => void
   onCreateGroup?: () => void
   onManageAgents?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
@@ -126,7 +135,8 @@ type SessionListOptionsMenuProps = {
 }
 
 export function SessionListOptionsMenu({
-  panel = false,
+  placement = 'sidebar',
+  hasAgentFilter = false,
   historyRecordsActive,
   manageAgentsActive,
   mode,
@@ -179,10 +189,12 @@ export function SessionListOptionsMenu({
   )
 
   const language = i18n.language
-  const showMenu = useMemo<ConversationListShowMenu>(() => {
+  const showMenu = useMemo<ConversationListShowMenu | undefined>(() => {
     // Hidden Activities miss language events, so refresh when their language changes.
     void language
     void pluginI18nVersion
+    if (placement === 'agent-rail') return undefined
+    const suppressedField = getSuppressedShowFieldForDisplayMode(mode)
     const groupedHint = t('agent.session.show.grouped_hint')
     const toggleBuiltin = (field: AgentSessionShowField, checked: boolean) => {
       updateShowConfig((current) => ({
@@ -190,21 +202,16 @@ export function SessionListOptionsMenu({
         [field]: checked
       }))
     }
-    const builtinOptions = (
-      [
-        { field: 'agentAvatar', suppressed: mode === 'agent' },
-        { field: 'time', suppressed: mode === 'time' },
-        { field: 'project', suppressed: mode === 'workdir' },
-        { field: 'model', suppressed: false }
-      ] as const
-    ).map(({ field, suppressed }) => ({
-      id: field,
-      label: t(SESSION_SHOW_FIELD_LABEL_KEYS[field]),
-      checked: displayShowConfig[field],
-      suppressedByGroup: suppressed,
-      suppressedLabel: suppressed ? groupedHint : undefined,
-      onToggle: (checked: boolean) => toggleBuiltin(field, checked)
-    }))
+    const builtinOptions = (['agentAvatar', 'time', 'project', 'model'] as const)
+      .filter((field) => field !== 'agentAvatar' || !hasAgentFilter)
+      .map((field) => ({
+        id: field,
+        label: t(SESSION_SHOW_FIELD_LABEL_KEYS[field]),
+        checked: displayShowConfig[field],
+        suppressedByGroup: field === suppressedField,
+        suppressedLabel: field === suppressedField ? groupedHint : undefined,
+        onToggle: (checked: boolean) => toggleBuiltin(field, checked)
+      }))
 
     const pluginOptions = badgeContributions.map((entry) => {
       const slotKey = getSidebarBadgeSlotPreferenceKey(entry.pluginId, entry.contribution.id)
@@ -249,15 +256,26 @@ export function SessionListOptionsMenu({
         ...(pluginOptions.length > 0 ? [{ id: 'plugins', options: pluginOptions }] : [])
       ]
     }
-  }, [badgeContributions, displayShowConfig, i18n, language, mode, pluginI18nVersion, t, updateShowConfig])
+  }, [
+    badgeContributions,
+    displayShowConfig,
+    hasAgentFilter,
+    i18n,
+    language,
+    mode,
+    placement,
+    pluginI18nVersion,
+    t,
+    updateShowConfig
+  ])
 
   return (
     <ConversationListOptionsMenu
-      sort={sort}
+      sort={placement === 'agent-rail' ? undefined : sort}
       onSortChange={(next) => {
         void setSort(next)
       }}
-      filterMenu={<SessionFilterMenu panel={panel} />}
+      filterMenu={placement !== 'agent-rail' && <SessionFilterMenu panel={placement === 'right-panel'} />}
       showMenu={showMenu}
       title={t('agent.session.display.title')}
       mode={mode}

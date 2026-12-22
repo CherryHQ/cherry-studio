@@ -6,6 +6,7 @@ import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiSta
 import type { MessageListItem } from '../../types'
 import { MessagePartsScopeProvider } from '../MessagePartsContext'
 import MessageProcessGroup from '../MessageProcessGroup'
+import { digestToolItems } from '../toolGroupDigest'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -75,6 +76,52 @@ describe('MessageProcessGroup', () => {
 
     void act(() => vi.advanceTimersByTime(1000))
     expect(screen.getByTestId('process-header')).toHaveTextContent('2 seconds')
+  })
+
+  it('keeps a fast read visible between calls and clears it when the turn ends', () => {
+    const message = {
+      id: 'message-1',
+      role: 'assistant',
+      topicId: 'topic-1',
+      createdAt: new Date().toISOString(),
+      status: 'pending'
+    } as MessageListItem
+    const read = {
+      id: 'read',
+      view: {
+        id: 'read',
+        identity: { toolCallId: 'read', wireName: 'Read', displayName: 'Read', toolType: 'builtin' },
+        input: { file_path: 'a.ts' },
+        execution: { phase: 'done', output: { storage: 'inline', raw: 'ok', isError: false } },
+        turnEnded: false
+      }
+    } as const
+    const bash = {
+      ...read,
+      id: 'bash',
+      view: {
+        ...read.view,
+        identity: { ...read.view.identity, toolCallId: 'bash', wireName: 'Bash', displayName: 'Bash' },
+        execution: { phase: 'running' }
+      }
+    } as const
+    const group = (phase: 'active' | 'completed', items: Parameters<typeof digestToolItems>[0]) => (
+      <MessageProcessGroup
+        phase={phase}
+        message={message}
+        toolItems={[]}
+        digest={digestToolItems(items)}
+        defaultExpanded={false}>
+        {() => null}
+      </MessageProcessGroup>
+    )
+    const { rerender } = render(group('active', [read]))
+    expect(screen.getByTestId('process-header')).toHaveTextContent('message.tools.labels.readFile')
+    rerender(group('active', [read, bash]))
+    expect(screen.getByTestId('process-header')).toHaveTextContent('message.tools.labels.bash')
+    expect(screen.getByTestId('process-header')).not.toHaveTextContent('message.tools.labels.readFile')
+    rerender(group('completed', [read]))
+    expect(screen.getByTestId('process-header')).not.toHaveTextContent('message.tools.labels.readFile')
   })
 
   it('excludes overlapping approval waits from the completed processing time', () => {

@@ -237,9 +237,8 @@ export function WorkbenchHeaderTrailing({
             </NavbarIcon>
           </Tooltip>
         )}
-        {group === 'right' ? (
-          <WorkbenchDockToggles />
-        ) : (
+        {group === 'right' && isMaximized && <WorkbenchDockToggles />}
+        {group === 'bottom' && (
           <Tooltip content={closeLabel} delay={800}>
             <NavbarIcon
               tone="conversation"

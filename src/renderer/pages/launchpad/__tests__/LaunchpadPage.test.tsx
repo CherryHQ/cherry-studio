@@ -273,7 +273,7 @@ describe('LaunchpadPage', () => {
       beforeEach(() => {
         installDndDomStubs()
         mocks.useRealSortable = true
-        mocks.appOrder = ['api_gateway', 'assistants', 'usage']
+        mocks.appOrder = ['api_gateway', 'assistants', 'notes']
       })
 
       afterEach(() => {
@@ -299,7 +299,7 @@ describe('LaunchpadPage', () => {
           expect(screen.getByRole('tooltip')).toHaveTextContent(gateway)
           expect(button).toHaveAttribute('aria-roledescription', 'draggable')
 
-          for (const name of ['Chat', 'Uso']) {
+          for (const name of ['Chat', 'Notes']) {
             await user.tab()
             expect(screen.getByRole('button', { name })).toHaveFocus()
             await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
@@ -472,10 +472,10 @@ describe('LaunchpadPage', () => {
     expect(mocks.setSidebarFavorites).toHaveBeenLastCalledWith(existing)
   })
 
-  it('opens the usage page from its launchpad tile', async () => {
+  it('omits the usage tile even when legacy launchpad order contains usage', () => {
+    mocks.appOrder = ['usage' as SidebarAppId, 'api_gateway']
     render(<LaunchpadPage />)
-    await userEvent.click(screen.getByRole('button', { name: 'Usage' }))
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/usage' })
+    expect(screen.queryByRole('button', { name: 'Usage' })).not.toBeInTheDocument()
   })
 
   it('opens the marketplace from its launchpad tile', async () => {
