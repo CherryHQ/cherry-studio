@@ -6,6 +6,7 @@ import { Alert, Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
+import { useActiveComposerOverride } from '@renderer/components/composer/ComposerContext'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useCurrentTabId, useIsActiveTab, useOptionalTabsContext } from '@renderer/hooks/tab'
 import { toast } from '@renderer/services/toast'
@@ -16,6 +17,7 @@ import {
   voiceService
 } from '@renderer/services/voice'
 
+import { RealtimeCallControls } from './RealtimeCallControls'
 import { RealtimeVoiceOrb } from './RealtimeVoiceVisualizer'
 
 const PHASE_LABELS = {
@@ -47,6 +49,7 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
   const currentTabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
   const inlineVisible = tabs && currentTabId ? isActiveTab : true
+  const hasComposerOverride = Boolean(useActiveComposerOverride())
 
   const { controller, busy, primer } = call
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
@@ -177,6 +180,11 @@ export function RealtimeVoiceDock({ call, className }: RealtimeVoiceDockProps) {
               {phaseLabel}
             </span>
           </motion.div>
+        )}
+        {hasComposerOverride && (
+          <div className="pointer-events-auto mt-1.5 inline-flex items-center gap-0.5 rounded-full border border-border/60 bg-background/95 px-1.5 py-1 shadow-sm backdrop-blur-sm">
+            <RealtimeCallControls call={call} showEndButton />
+          </div>
         )}
       </div>
     </NarrowLayout>

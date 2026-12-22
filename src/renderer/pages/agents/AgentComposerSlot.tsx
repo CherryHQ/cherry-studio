@@ -50,6 +50,7 @@ interface AgentComposerSlotProps {
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
   steerWhileBusy?: boolean
   providerQuotaExhausted?: boolean
+  allowRealtimeVoice?: boolean
   aboveControls?: ReactNode
   belowControls?: ReactNode
 }
@@ -79,6 +80,7 @@ function AgentComposerSlot({
   resendEditedMessage,
   steerWhileBusy,
   providerQuotaExhausted,
+  allowRealtimeVoice = false,
   aboveControls,
   belowControls
 }: AgentComposerSlotProps) {
@@ -195,6 +197,7 @@ function AgentComposerSlot({
         onEditQueuedFollowup={editing ? undefined : startQueuedEdit}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={!isEditing && providerQuotaExhausted}
+        allowRealtimeVoice={allowRealtimeVoice}
         aboveControls={isEditing ? undefined : aboveControls}
         belowControls={isEditing ? undefined : belowControls}
       />
@@ -202,7 +205,7 @@ function AgentComposerSlot({
       <MissingAgentHomeComposer onAgentChange={onAgentChange} agentChanging={agentChanging} />
     )
   const sessionTopicId = buildAgentSessionTopicId(sessionId)
-  const activeRealtimeVoice = useActiveRealtimeVoice(sessionTopicId)
+  const activeRealtimeVoice = useActiveRealtimeVoice(allowRealtimeVoice ? sessionTopicId : undefined)
   const context: ComposerContextValue = {
     ...composerContext,
     overrides: [
@@ -222,7 +225,7 @@ function AgentComposerSlot({
         topicId={streamTopic}
         composerContext={context}
         dock={
-          !isMultiSelectMode && activeRealtimeVoice ? (
+          allowRealtimeVoice && !isMultiSelectMode && activeRealtimeVoice ? (
             <RealtimeVoiceDock key={activeRealtimeVoice.id} call={activeRealtimeVoice} />
           ) : undefined
         }

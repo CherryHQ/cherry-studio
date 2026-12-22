@@ -268,6 +268,7 @@ type Props = {
   steerWhileBusy?: boolean
   /** The latest reply failed because a provider other than Cherry Cloud ran out of quota. */
   providerQuotaExhausted?: boolean
+  allowRealtimeVoice?: boolean
   aboveControls?: React.ReactNode
   belowControls?: React.ReactNode
 }
@@ -305,6 +306,7 @@ const AgentComposerRoot = ({
   onEditQueuedFollowup,
   steerWhileBusy = false,
   providerQuotaExhausted = false,
+  allowRealtimeVoice = false,
   aboveControls,
   belowControls,
   renderControls,
@@ -547,6 +549,7 @@ const AgentComposerRoot = ({
         onEditQueuedFollowup={onEditQueuedFollowup}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={providerQuotaExhausted}
+        allowRealtimeVoice={allowRealtimeVoice}
         aboveControls={aboveControls}
         belowControls={belowControls}
         renderControls={renderControls}
@@ -605,6 +608,7 @@ interface InnerProps {
   onEditQueuedFollowup?: (topicId: string, item: AgentSessionFollowup) => void
   steerWhileBusy: boolean
   providerQuotaExhausted: boolean
+  allowRealtimeVoice: boolean
   aboveControls?: React.ReactNode
   belowControls?: React.ReactNode
   renderControls: AgentComposerControlsRenderer
@@ -704,6 +708,7 @@ const AgentComposerInner = ({
   onEditQueuedFollowup,
   steerWhileBusy,
   providerQuotaExhausted,
+  allowRealtimeVoice,
   aboveControls,
   belowControls,
   renderControls,
@@ -2418,7 +2423,7 @@ const AgentComposerInner = ({
     [agent?.type, isStreaming, launchOptions?.editing, localEffort, sessionId]
   )
 
-  const hasActiveRealtimeVoice = useHasActiveRealtimeVoice(sessionTopicId)
+  const hasActiveRealtimeVoice = useHasActiveRealtimeVoice(allowRealtimeVoice ? sessionTopicId : undefined)
   const composerSendDisabled =
     sendDisabled ||
     isDirectSending ||
@@ -2449,7 +2454,7 @@ const AgentComposerInner = ({
         />
         <AgentComposerContextUsage model={model} sessionId={sessionId} />
         {!hasActiveRealtimeVoice && <ComposerDictationButton inputAdapter={inputAdapter} />}
-        {!launchOptions?.editing && (
+        {allowRealtimeVoice && !launchOptions?.editing && (
           <ComposerRealtimeButton topicId={sessionTopicId} showInlineEndButton={!showEndInSendSlot} />
         )}
       </>
@@ -2457,6 +2462,7 @@ const AgentComposerInner = ({
     [
       agent,
       agentModelFilter,
+      allowRealtimeVoice,
       canChangeModel,
       handleModelSelect,
       hasActiveRealtimeVoice,
@@ -2610,7 +2616,7 @@ const AgentComposerInner = ({
           onToolLauncherSelect={(launcher, options) => dispatchLauncher(launcher, options)}
           sendAccessory={sendAccessory}
           idleSendAction={
-            !launchOptions?.editing && hasActiveRealtimeVoice && showEndInSendSlot ? (
+            allowRealtimeVoice && !launchOptions?.editing && hasActiveRealtimeVoice && showEndInSendSlot ? (
               <ComposerRealtimeEndButton topicId={sessionTopicId} />
             ) : undefined
           }

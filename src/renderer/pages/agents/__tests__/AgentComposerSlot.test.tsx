@@ -28,6 +28,9 @@ async function openCall() {
   const snapshot = { ...controller.getSnapshot(), phase: 'listening' as const }
   vi.spyOn(controller, 'getSnapshot').mockReturnValue(snapshot)
   vi.spyOn(controller, 'start').mockResolvedValue(undefined)
+  const setOutputMuted = vi.spyOn(controller, 'setOutputMuted').mockImplementation(() => {})
+  const setMuted = vi.spyOn(controller, 'setMuted').mockImplementation(() => {})
+  const end = vi.spyOn(controller, 'end').mockResolvedValue({})
   vi.spyOn(voiceService, 'getMicrophoneStatus').mockResolvedValueOnce('granted')
   await realtimeVoiceService.openCall(
     {
@@ -37,6 +40,7 @@ async function openCall() {
     },
     () => controller
   )
+  return { controller, setOutputMuted, setMuted, end }
 }
 
 vi.mock('@renderer/components/composer/variants/AgentComposer', () => ({
@@ -77,7 +81,8 @@ const baseProps = {
   sendDisabled: true,
   cancelEditing: vi.fn(),
   resendEditedMessage: vi.fn(),
-  composerContext: {}
+  composerContext: {},
+  allowRealtimeVoice: true
 }
 
 describe('AgentComposerSlot', () => {
@@ -91,11 +96,14 @@ describe('AgentComposerSlot', () => {
     rightPanelPresentationMock.maximized = false
   })
 
-  it('keeps the normal composer interactive below the voice orb and preserves the orb during permission or question overrides', async () => {
-    await openCall()
+  it('keeps the normal composer interactive below the voice orb and surfaces clickable call controls during permission, question, and edit overrides', async () => {
+    const user = userEvent.setup()
+    const { setOutputMuted, setMuted, end } = await openCall()
     const { rerender } = render(<AgentComposerSlot {...baseProps} />)
     expect(screen.getByTestId('agent-composer')).toBeVisible()
     const voiceRegion = screen.getByRole('region', { name: 'Realtime conversation' })
+    expect(screen.queryByRole('button', { name: 'End conversation' })).not.toBeInTheDocument()
+
     for (const id of ['permission', 'question']) {
       const composerContext: ComposerContextValue = {
         overrides: [{ id, priority: 100, render: () => <button type="button">{id}</button> }]
@@ -103,7 +111,52 @@ describe('AgentComposerSlot', () => {
       rerender(<AgentComposerSlot {...baseProps} composerContext={composerContext} />)
       expect(screen.getByRole('button', { name: id })).toBeVisible()
       expect(screen.getByRole('region', { name: 'Realtime conversation' })).toBe(voiceRegion)
+      expect(screen.getByRole('button', { name: 'Mute audio output' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Mute microphone' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'End conversation' })).toBeEnabled()
     }
+
+    await user.click(screen.getByRole('button', { name: 'Mute audio output' }))
+    expect(setOutputMuted).toHaveBeenCalledWith(true)
+    await user.click(screen.getByRole('button', { name: 'Mute microphone' }))
+    expect(setMuted).toHaveBeenCalledWith(true)
+
+    rerender(
+      <AgentComposerSlot
+        {...baseProps}
+        editing={{
+          messageId: 'msg-edit',
+          version: 'v1',
+          parts: []
+        }}
+      />
+    )
+    expect(screen.getByRole('button', { name: 'Mute audio output' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Mute microphone' })).toBeEnabled()
+    const endButton = screen.getByRole('button', { name: 'End conversation' })
+    expect(endButton).toBeEnabled()
+
+    rerender(<AgentComposerSlot {...baseProps} />)
+    expect(screen.queryByRole('button', { name: 'End conversation' })).not.toBeInTheDocument()
+
+    rerender(
+      <AgentComposerSlot
+        {...baseProps}
+        composerContext={{
+          overrides: [{ id: 'permission', priority: 100, render: () => <button type="button">approve</button> }]
+        }}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'End conversation' }))
+    await waitFor(() => expect(end).toHaveBeenCalledTimes(1))
+  })
+
+  it('does not mount realtime voice dock or enable composer entry when allowRealtimeVoice is omitted', async () => {
+    await openCall()
+    render(<AgentComposerSlot {...baseProps} allowRealtimeVoice={undefined} />)
+    expect(screen.getByTestId('agent-composer')).toBeVisible()
+    expect(agentComposerPropsMock.last.allowRealtimeVoice).toBe(false)
+    expect(screen.queryByRole('region', { name: 'Realtime conversation' })).not.toBeInTheDocument()
   })
 
   it('keeps the normal composer interactive while streaming during an active call', async () => {

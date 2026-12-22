@@ -1054,6 +1054,7 @@ const AgentChatSessionCenter = ({
           cancelEditing={runtime.cancelEditing}
           resendEditedMessage={runtime.resendEditedMessage}
           providerQuotaExhausted={runtime.providerQuotaExhausted}
+          allowRealtimeVoice
           aboveControls={
             canChangeWorkspace && !provisioning.activity ? (
               <WorkspaceEnvironmentComposerBar
