@@ -292,16 +292,17 @@ export function AgentToolCallCard({
     hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, Boolean(renderBody))
       ? (propErrorText ?? extractToolErrorText(output))
       : undefined
-  const canShowInlineDetails = showInlineDetails && Boolean(renderBody)
+  const canShowInlineDetails = showInlineDetails && Boolean(renderBody || (hasError && errorText?.trim()))
   const trailing =
     presentation.key === AgentToolsType.Write && phase === 'done' && !canonicalTool?.turnEnded && !changes.length ? (
       <span className="text-xs text-muted-foreground">{t('agent.diff.baseline_missing')}</span>
     ) : (
       presentation.headerTrailing
     )
-  const shellExecutionAction = toolTaskId ? (
-    <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
-  ) : null
+  const shellExecutionAction =
+    toolTaskId && phase === 'running' ? (
+      <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
+    ) : null
   const hasMultipleActions = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean).length > 1
   const combinedActions =
     hasMultipleActions || shellExecutionAction ? (

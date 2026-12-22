@@ -59,7 +59,7 @@ export function SubtasksSection({
   }, [viewingSubagent, setSubagentsExpanded])
 
   return (
-    <MessageDisclosure.Root expanded={showSubagents} onExpandedChange={setSubagentsExpanded} className="-mx-2 mb-3">
+    <MessageDisclosure.Root expanded={showSubagents} onExpandedChange={setSubagentsExpanded} className="mb-3">
       <MessageDisclosure.Header>
         <MessageDisclosure.Trigger
           chevron="none"
@@ -100,7 +100,7 @@ export function SubtasksSection({
           )}
         </MessageDisclosure.Trigger>
       </MessageDisclosure.Header>
-      <MessageDisclosure.Content lazy className="mt-1 flex flex-col gap-1">
+      <MessageDisclosure.Content lazy className="mt-1 flex flex-col gap-1 ps-7.5">
         {entries.map(renderEntry)}
       </MessageDisclosure.Content>
     </MessageDisclosure.Root>

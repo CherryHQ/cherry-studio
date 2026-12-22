@@ -545,7 +545,7 @@ describe('AgentExecutionTimeline', () => {
       expect(mockGetToolResult).not.toHaveBeenCalled()
     })
 
-    it('shows Read error details without expansion', async () => {
+    it('keeps Read failure details behind the disclosure', async () => {
       const errorText = "ENOENT: no such file or directory, open '/nonexistent.ts'"
       const toolResponse = createToolResponse({
         tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
@@ -556,6 +556,8 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { expanded: false }))
       expect(await screen.findByRole('alert')).toHaveTextContent(errorText)
     })
 
