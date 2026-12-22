@@ -514,9 +514,9 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
         server.registerTool('config_update', { description: id, inputSchema: z.object({}) }, async () => ({
           content: [{ type: 'text', text: id }]
         }))
-      return serveStdio(() => server, { transport })
+        return serveStdio(() => server, { transport })
       }
-      })
+    })
     const externalId = '11111111-1111-4111-8111-111111111111'
     const bridge = await createDurableMcp({
       [externalId]: serveConfigUpdate(externalId, claim('workspace', externalId)),
@@ -533,7 +533,7 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
       await bridge.close()
     }
   })
-  
+
   it('activates SEP-2663 task coordination on production domain mount', async () => {
     const steps: string[] = []
     const coordinateInMemoryTask = vi.fn(async () => ({
@@ -541,7 +541,7 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
     }))
     MockApplicationUtils.setService('McpTaskService', { coordinateInMemoryTask })
     onTestFinished(() => MockApplicationUtils.resetServices())
-  
+
     const bridge = await createDurableMcp(
       {
         [CHERRY_MCP_SERVER.IMAGE_GENERATION]: {
@@ -610,6 +610,6 @@ return await tools.mcp__workspace__memory({ text: 'PRE_LOAD' });`
       })
     } finally {
       await bridge.close()
-    }
-    })
+      }
   })
+})
