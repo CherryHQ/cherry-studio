@@ -42,6 +42,14 @@ describe('createMountedServerNameClaimer', () => {
     expect(claim('crm', 'srv-1')).toBe('crm')
   })
 
+  // Catches server `docs__report`/tool `list` collapsing onto server `docs`/tool
+  // `report__list` in the `mcp__<server>__<tool>` runtime form.
+  it('suffixes names containing a double underscore', () => {
+    const claim = createMountedServerNameClaimer()
+    expect(claim('docs', 'srv-1')).toBe('docs')
+    expect(claim('docs__report', 'srv-2')).toMatch(/^docs__report-[0-9a-f]{8}$/)
+  })
+
   it('treats names that sanitize to the same form as colliding', () => {
     const claim = createMountedServerNameClaimer()
     expect(claim('my server', 'srv-1')).toBe('my server')
