@@ -7,7 +7,11 @@ Claude SDK, Electron, or application dependency and does not schedule agent exec
 The `/cli` entry describes executable components, resolved installations, install plans and
 native account probes. A resolved installation can be shared by discovery, post-install
 verification and launch.
-The `/stdio` entry describes the host capability to spawn a resolved command and join its shutdown.
+The Node `/stdio` entry provides `spawnLocalAgentStdio(launch)` for local commands.
+Supply the executable, argument list, working directory and complete child environment.
+Call `closeAndJoin()` during cleanup. The launcher handles Windows command shims,
+process groups and forced termination. Hosts can inject a custom `SpawnStdio`.
+SDKs that own shutdown can use `spawnAgentChild` to access the raw child.
 A runtime adapter owns any process it requests through this capability. Thread access remains a
 separate lifetime.
 Native CLI login uses the same stdio capability, forwards parsed login prompts and joins the

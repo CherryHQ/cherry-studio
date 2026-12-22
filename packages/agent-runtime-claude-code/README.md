@@ -228,3 +228,7 @@ This is the C1 package layer of the
 The desktop driver uses this package for execution and observation. Cherry owns
 desktop contexts, approval/question callbacks, provider routes, prewarm ownership,
 billing, fork/edit, and shared message projections; child content has its own writer.
+
+Local launches and model or usage probes use the common Node launcher by default.
+Hosts can pass a custom spawn callback and its matching join callback to probes.
+The Claude SDK retains control of its protocol and shutdown sequence.

@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -27,6 +26,7 @@ import {
   type ThreadContextUsage,
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
+import { spawnAgentChild } from '@cherrystudio/agent-runtime/stdio'
 
 import { readArchive, type NativeArchiveEntry } from './archive'
 import { normalizeContextUsage } from './contextUsage'
@@ -264,12 +264,10 @@ export class ClaudeOwner {
             spawnClaudeCodeProcess: (options) => {
               const child = nativeSpawn
                 ? nativeSpawn(options)
-                : spawn(options.command, options.args, {
+                : spawnAgentChild(options.command, options.args, {
                     cwd: options.cwd,
                     env: options.env,
-                    signal: options.signal,
-                    stdio: ['pipe', 'pipe', 'pipe'],
-                    windowsHide: true
+                    signal: options.signal
                   })
               if (!nativeSpawn && 'stderr' in child) {
                 const stderr = child.stderr as NodeJS.ReadableStream

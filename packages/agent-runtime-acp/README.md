@@ -1,6 +1,6 @@
 # ACP v1 runtime
 
-`@cherrystudio/agent-runtime-acp/v1` adapts stable ACP v1 to the [common runtime](../agent-runtime/README.md). The SDK owns protocol framing. The host supplies an exclusive transport lease or a platform spawn operation, native session configuration, credentials, and supported callbacks.
+`@cherrystudio/agent-runtime-acp/v1` adapts stable ACP v1 to the [common runtime](../agent-runtime/README.md). The SDK owns protocol framing. The host supplies native session configuration, credentials and supported callbacks. Use `launchAcpStdio(spec, attach, onExit)` for local Node processes. Hosts can still pass a custom launcher as the second argument or supply an exclusive transport lease.
 
 Implementation follows the [ACP Spec](../../.agents/notes/implemented/architecture/2026-11-09-agent-runtime-acp-v1.md). Desktop protocol extensions share the `AcpHarnessAdapter` contract. Each harness with native extensions owns its adapter in an independent `@cherrystudio/agent-runtime-<harness>-acp` package. Ordinary ACP commands use the common adapter.
 

@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -10,6 +9,7 @@ import type { RpcCommand } from '@earendil-works/pi-coding-agent'
 import { expect, expectTypeOf, it } from 'vitest'
 
 import { runtimeId, type ObservationPayload } from '@cherrystudio/agent-runtime'
+import { spawnLocalAgentStdio } from '@cherrystudio/agent-runtime/stdio'
 
 import { startPiSession, startPiRpc, type PiCommands, type PiSessionOptions } from '../src'
 
@@ -151,32 +151,25 @@ it('exercises every native Pi command and keeps HTTP knowledge tools across sess
     mcpServers: [{ name: 'kb', url: baseUrl + '/mcp', headers: { 'x-knowledge': header } }],
     spawn(spec) {
       expect(spec.args.join(' ')).not.toContain('local-only')
-      const child = spawn(spec.executable, spec.args, { cwd, env: spec.env, stdio: 'pipe' })
+      const child = spawnLocalAgentStdio(spec, true)
       const stdin = new PassThrough()
       stdin.pipe(child.stdin)
       stdin.on('data', (chunk) => {
         const command: RpcCommand = JSON.parse(String(chunk))
         exercised.add(command.type)
       })
-      const closed = new Promise<{ kind: 'exited'; code: number | null; signal: string | null }>((resolve) =>
-        child.on('close', (code, signal) => resolve({ kind: 'exited', code, signal }))
-      )
-      return {
-        stdin,
-        stdout: child.stdout,
-        stderr: child.stderr,
-        closed,
-        async closeAndJoin() {
-          stdin.end()
-          const timer = setTimeout(() => child.kill('SIGKILL'), 3000)
-          await closed
-          clearTimeout(timer)
-        }
-      }
+      return { ...child, stdin }
     }
   })
   const start = (header: string) => startPiSession(options(header))
   try {
+    const direct = await startPiRpc({ ...options('local-only'), spawn: undefined })
+    try {
+      expect((await direct.commands.get_state()).model?.id).toBe('fixture')
+    } finally {
+      await direct.close()
+    }
+    expect(await direct.closed).toMatchObject({ kind: 'exited' })
     const session = await start('local-only')
     try {
       const events: ObservationPayload[] = []

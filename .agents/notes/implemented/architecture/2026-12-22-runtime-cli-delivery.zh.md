@@ -16,6 +16,10 @@ MIT 包 `@cherrystudio/agent-runtime-pi` 为每个句柄启动一个已安装的
 
 进程级客户端提供 Pi 1.7.0 全部 33 条命令。客户端负责会话切换，避免改变存活线程句柄的身份。执行 Bash、终止 Bash 和导出 HTML 必须由宿主显式调用，文本和图片输入不会选择这些操作。
 
+公共 stdio 入口负责本地 Node 启动、进程树终止和退出等待。ACP、Codex、Pi 和 CLI 登录使用这个入口。Claude 使用原始子进程接口，保留 SDK 和桌面宿主的退出跟踪与诊断。宿主仍可替换启动器。
+
+Pi 从官方 RpcClient 和 RpcCommand 声明推导参数，从 RpcResponse 推导返回数据。声明构建会移除无关的供应商 JSON 目录。Pi 1.7.0 的 RpcClient 内部自行启动 Node 进程，因此适配器保留支持宿主注入的传输实现。
+
 ## 考虑过的替代方案
 
 移除全部可选依赖会影响无关的原生包。仅把 SDK 改为对等依赖会把安装问题转给消费者。升级到 pi-acp 0.0.36 仍然无法传递 MCP 配置。内嵌 Agent 会失去复用宿主 CLI 的能力。
@@ -31,3 +35,4 @@ MIT 包 `@cherrystudio/agent-runtime-pi` 为每个句柄启动一个已安装的
 - AC3 — `packages/agent-runtime-pi/tests/session.test.ts` 使用本地模拟模型与 HTTP 知识库工具运行 Pi，校验返回结果并拒绝错误请求头。释放时等待进程结束。
 - AC4 — 隔离部署目录无需 pi-acp 即可加载两个 Pi 入口。部署的适配器与未打补丁的 Pi 1.7.0 通过相同的 HTTP 测试。原 ACP 包构建与测试通过。
 - AC5 — 类型检查对照 Pi 命令联合类型核对公开方法。原生测试记录全部 33 条命令，验证图片传输、队列控制、模型选择、压缩、会话恢复和显式终止 Bash，并读取导出的对话。普通线程输入不会发送 Bash 或导出请求。
+- AC6 — 在仓库外安装五个包的压缩包。严格模式 TypeScript 客户端无需安装 Pi SDK 即可解析 RPC 声明。无需注入进程回调即可启动 Pi 并探测 Claude。使用本地测试子进程连接 ACP 和 Codex。公共启动器测试验证可执行文件缺失、并发关闭和强制退出。

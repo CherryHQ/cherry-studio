@@ -14,23 +14,24 @@ import {
   type Thread
 } from '@cherrystudio/agent-runtime'
 import {
+  spawnLocalAgentStdio,
   withStartupSignal,
   type LaunchSpec,
   type StdioProcess,
   type SpawnStdio
 } from '@cherrystudio/agent-runtime/stdio'
 
-import { commands } from './commands'
-import type { PiImage, PiCommands } from './protocol'
+import { commands, type PiImage, type PiCommands } from './commands'
 import { connectRpc, PiRejection } from './rpc'
 import { createTurn } from './turn'
 
-export type { PiCommands, PiImage } from './protocol'
+export type { PiCommands, PiImage } from './commands'
+export type { RpcCommand, RpcResponse, RpcSessionState } from '@earendil-works/pi-coding-agent'
 
 export interface PiSessionOptions {
   backendId: BackendId
   launch: LaunchSpec
-  spawn: SpawnStdio
+  spawn?: SpawnStdio
   signal?: AbortSignal
   mcpServers?: readonly { name: string; url: string; headers?: Readonly<Record<string, string>> }[]
   onEvent?: (event: Readonly<Record<string, unknown>>) => void
@@ -63,7 +64,8 @@ async function openPi(
     args.push('--extension', fileURLToPath(new URL('../dist/extension.mjs', import.meta.url)))
     env.CHERRY_PI_MCP = JSON.stringify({ nonce, servers: options.mcpServers })
   }
-  const child = spawn({ ...launch, args, env })
+  const spec = { ...launch, args, env }
+  const child = spawn ? spawn(spec) : spawnLocalAgentStdio(spec, true)
   let ready = !mcp
   let closing: Promise<void> | undefined
   let lost = false

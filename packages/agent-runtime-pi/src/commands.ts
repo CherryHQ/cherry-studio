@@ -1,11 +1,19 @@
-import type { RpcCommand, RpcResponse } from '@earendil-works/pi-coding-agent'
+import type { RpcClient, RpcCommand, RpcResponse } from '@earendil-works/pi-coding-agent'
 
-import type { PiCommands } from './protocol'
+export type PiImage = NonNullable<Extract<RpcCommand, { type: 'prompt' }>['images']>[number]
+type Method<K extends string> = K extends `${infer First}_${infer Rest}` ? `${First}${Capitalize<Method<Rest>>}` : K
 type Result<T> = T extends { data: infer D } ? D : void
-// Keep CLI types in development only. Check every response against the public projection.
+type Response<K> = Result<Extract<RpcResponse, { command: K; success: true }>>
+
+// The wire command supports excludeFromContext, which RpcClient.bash omits.
+type Args<K extends RpcCommand['type']> = K extends 'bash'
+  ? [command: string, excludeFromContext?: Extract<RpcCommand, { type: 'bash' }>['excludeFromContext']]
+  : Parameters<RpcClient[Method<K>]>
+export type PiCommands = { [K in RpcCommand['type']]: (...args: Args<K>) => Promise<Response<K>> }
+
 export function commands(request: (command: RpcCommand) => Promise<unknown>): PiCommands {
   function send<T extends RpcCommand['type']>(command: RpcCommand & { type: T }) {
-    return request(command) as Promise<Result<Extract<RpcResponse, { command: T; success: true }>>>
+    return request(command) as Promise<Response<T>>
   }
   return {
     prompt: (message, images, streamingBehavior) => send({ type: 'prompt', message, images, streamingBehavior }),
@@ -41,5 +49,5 @@ export function commands(request: (command: RpcCommand) => Promise<unknown>): Pi
     set_session_name: (name) => send({ type: 'set_session_name', name }),
     get_messages: () => send({ type: 'get_messages' }),
     get_commands: () => send({ type: 'get_commands' })
-  } satisfies PiCommands & Record<RpcCommand['type'], unknown>
+  }
 }

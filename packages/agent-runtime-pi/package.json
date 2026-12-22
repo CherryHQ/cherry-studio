@@ -27,7 +27,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsdown src/index.ts src/extension.ts --format esm --dts --clean",
+    "build": "tsdown",
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-pi/tsconfig.json"
   },
   "dependencies": {

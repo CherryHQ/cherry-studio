@@ -12,13 +12,13 @@ import { startPiSession } from '@cherrystudio/agent-runtime-pi'
 const handle = await startPiSession({
   backendId: runtimeId('local-pi'),
   launch: { executable: piPath, args: ['--no-session'], cwd, env },
-  spawn: spawnStdio,
   report: reportError,
   mcpServers: [{ name: 'kb', url: knowledgeUrl, headers: knowledgeHeaders }]
 })
 ```
 
-The host supplies a `SpawnStdio` from the common runtime contract. Its
+Node starts the specified executable by default. Hosts can supply a custom
+`SpawnStdio` for sandboxing or process tracking. Its
 `closeAndJoin` should end stdin, wait for process exit and handle a stalled
 child. Use the returned handle's `observe`, `input.submit`, `interrupt`,
 `compact`, `contextUsage` and `release` operations. One handle owns one process. Use
@@ -68,7 +68,9 @@ try {
 }
 ```
 
-Each method in `PiCommands` uses its wire name and returns Pi's response data.
+The package bundles the official Pi RPC declarations at build time. Consumers
+can import `RpcCommand`, `RpcResponse` and `RpcSessionState` as types without
+installing the SDK. Each method in `PiCommands` uses its wire name and returns Pi's response data.
 Rejected commands throw. A prompt accepts text, optional images (base64 data
 without a URL prefix, MIME type and `type: 'image'`) and an optional streaming
 behavior. Thread input accepts the same images in the `images` field.

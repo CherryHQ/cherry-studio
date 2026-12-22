@@ -18,6 +18,7 @@ sources:
   - src/main/ai/runtime/cursor
   - packages/agent-runtime-acp/src
   - packages/agent-runtime/src/cliLogin.ts
+  - packages/agent-runtime/src/process.ts
   - packages/agent-runtime/src/permissionMode.ts
   - packages/agent-runtime-amp-acp/src
   - packages/agent-runtime-antigravity-acp/src
@@ -126,16 +127,16 @@ while retaining CLI installations and per-Agent skill choices.
   and sign-in only perform the handshake and the requested authentication. Model
   discovery opens a temporary session, reads its reported catalog and closes it when
   supported. Settings connections expose no host files, terminals or browser MCP.
-  The ACP package owns the stdio process lifecycle for chat and Settings. Main
-  supplies the platform spawn operation, releases desktop leases and reads history
-  from Cherry's archive.
+  The ACP package uses the common Node launcher for chat and Settings. The launcher
+  starts the process, terminates its process tree on shutdown and waits for exit.
+  Main releases desktop leases and reads history from Cherry's archive.
   For a harness with its own ACP adapter, settings and launch read its CLI declaration
   from the same package. Main binds desktop services in `acpPresets.ts`. The adapter
   translates the native model, permission and session formats it supports.
 - Codex chat and Settings share the [Codex App Server launcher](../../../../packages/agent-runtime-codex/README.md).
   Main resolves the executable with the same component selection used by installation and passes
-  the workspace, environment and cross-platform process operations. The Codex package assembles the
-  stdio command and owns the launched server. Connection checks only initialize, and model discovery
+  the workspace and environment. The Codex package assembles the stdio command,
+  starts it with the common Node launcher and owns the server. Connection checks only initialize, and model discovery
   follows the catalog cursor. Chat opens or resumes the thread. Main supplies attachments and browser
   access, routes approval decisions and publishes incremental updates to the Cherry run.
 - Local Claude Code and built-in Claude Code share the Claude Agent SDK session reader,
@@ -143,7 +144,8 @@ while retaining CLI installations and per-Agent skill choices.
   workspace and account configuration. When discovery finds no Claude CLI, Agent Services
   and Code CLI can use the verified executable already downloaded for the built-in
   Claude Agent SDK. The Claude runtime package derives SDK
-  spawn options from that installation for both chat and Settings. Permission mode
+  spawn options from that installation for both chat and Settings. The desktop process
+  manager uses the common child launcher and tracks diagnostics and exit for the SDK. Permission mode
   and effort apply to the current query. Settings reads the initialization catalog
   without sending a message or creating a transcript.
 - Streams use `runtime:<agent-id>` as execution identity. It belongs to the stream.
