@@ -1214,8 +1214,8 @@ const UNCENSORED_LABS_SUPPORTED_ENDPOINTS: readonly EndpointType[] = [
 
 const UNCENSORED_LABS_ENDPOINT_SUFFIX_RE = /\/(?:chat\/completions|responses|messages)$/i
 
-function isPositiveInteger(value: number | undefined): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value > 0
+function isPositiveSafeInteger(value: number | undefined): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
 function stripUncensoredLabsEndpointSuffix(rawBaseUrl: string): string {
@@ -1275,22 +1275,22 @@ function resolveUncensoredLabsEndpointTypes(
   usesRegistryHost: boolean,
   effectiveBaseUrl: string
 ): EndpointType[] | undefined {
-  const supported = usesRegistryHost
-    ? UNCENSORED_LABS_SUPPORTED_ENDPOINTS
-    : UNCENSORED_LABS_SUPPORTED_ENDPOINTS.filter((ep) => {
-        const epBaseUrl = provider.endpointConfigs?.[ep]?.baseUrl
-        return Boolean(epBaseUrl && normalizeUncensoredLabsBaseUrl(epBaseUrl) === effectiveBaseUrl)
-      })
+  const supported = UNCENSORED_LABS_SUPPORTED_ENDPOINTS.filter((ep) => {
+    const epBaseUrl = provider.endpointConfigs?.[ep]?.baseUrl?.trim()
+    if (epBaseUrl) {
+      return normalizeUncensoredLabsBaseUrl(epBaseUrl) === effectiveBaseUrl
+    }
+    return usesRegistryHost
+  })
 
   const defaultEndpoint = provider.defaultChatEndpoint
+  const defaultEndpointBaseUrl = defaultEndpoint
+    ? provider.endpointConfigs?.[defaultEndpoint]?.baseUrl?.trim()
+    : undefined
   const hasConfiguredDefault =
     defaultEndpoint != null &&
     (supported.includes(defaultEndpoint) ||
-      Boolean(
-        provider.endpointConfigs?.[defaultEndpoint]?.baseUrl &&
-        (usesRegistryHost ||
-          normalizeUncensoredLabsBaseUrl(provider.endpointConfigs[defaultEndpoint].baseUrl) === effectiveBaseUrl)
-      ))
+      Boolean(defaultEndpointBaseUrl && normalizeUncensoredLabsBaseUrl(defaultEndpointBaseUrl) === effectiveBaseUrl))
 
   const ordered = [...new Set([...(hasConfiguredDefault ? [defaultEndpoint] : []), ...supported])]
   return ordered.length > 0 ? ordered : undefined
@@ -1317,8 +1317,8 @@ const uncensoredLabsFetcher: ModelFetcher = {
           name: m.name || m.id,
           ownedBy: m.owned_by,
           ...(m.description ? { description: m.description } : {}),
-          ...(isPositiveInteger(m.context_length) ? { contextWindow: m.context_length } : {}),
-          ...(isPositiveInteger(m.max_output_tokens) ? { maxOutputTokens: m.max_output_tokens } : {}),
+          ...(isPositiveSafeInteger(m.context_length) ? { contextWindow: m.context_length } : {}),
+          ...(isPositiveSafeInteger(m.max_output_tokens) ? { maxOutputTokens: m.max_output_tokens } : {}),
           ...(endpointTypes ? { endpointTypes } : {})
         })
       ),

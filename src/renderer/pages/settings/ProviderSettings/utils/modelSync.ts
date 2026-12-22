@@ -51,8 +51,8 @@ function getRawModelId(model: Pick<Partial<Model>, 'apiModelId' | 'id'>): string
   return model.apiModelId ?? (model.id ? parseUniqueModelId(model.id).modelId : '')
 }
 
-function isPositiveInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value > 0
+function isPositiveSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
 export function toCreateModelDto(
@@ -74,9 +74,9 @@ export function toCreateModelDto(
     // Preserve discovered limits (e.g. Ollama `/api/show`, oMLX, UncensoredLabs `/v1/models`)
     // through creation; for preset-backed models matching the registry baseline, ModelService
     // strips baseline-equal fields from the stored delta so registry defaults stay inherited.
-    ...(isPositiveInteger(model.contextWindow) ? { contextWindow: model.contextWindow } : {}),
-    ...(isPositiveInteger(model.maxInputTokens) ? { maxInputTokens: model.maxInputTokens } : {}),
-    ...(isPositiveInteger(model.maxOutputTokens) ? { maxOutputTokens: model.maxOutputTokens } : {})
+    ...(isPositiveSafeInteger(model.contextWindow) ? { contextWindow: model.contextWindow } : {}),
+    ...(isPositiveSafeInteger(model.maxInputTokens) ? { maxInputTokens: model.maxInputTokens } : {}),
+    ...(isPositiveSafeInteger(model.maxOutputTokens) ? { maxOutputTokens: model.maxOutputTokens } : {})
   }
 }
 
@@ -151,7 +151,7 @@ async function enrichFetchedModels(providerId: string, fetchedModels: Partial<Mo
       }
       if (
         (field === 'contextWindow' || field === 'maxInputTokens' || field === 'maxOutputTokens') &&
-        isPositiveInteger(base[field])
+        isPositiveSafeInteger(base[field])
       ) {
         continue
       }

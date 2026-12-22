@@ -303,11 +303,11 @@ const tolerantOptionalString = z
     return trimmed ? trimmed : undefined
   })
 
-const tolerantOptionalNumber = z
+const tolerantOptionalPositiveSafeInt = z
   .unknown()
   .optional()
   .transform((v) => {
-    return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+    return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : undefined
   })
 
 const UncensoredLabsModelSchema = z.looseObject({
@@ -315,8 +315,8 @@ const UncensoredLabsModelSchema = z.looseObject({
   name: tolerantOptionalString,
   owned_by: tolerantOptionalString,
   description: tolerantOptionalString,
-  context_length: tolerantOptionalNumber,
-  max_output_tokens: tolerantOptionalNumber,
+  context_length: tolerantOptionalPositiveSafeInt,
+  max_output_tokens: tolerantOptionalPositiveSafeInt,
   status: nullableOptionalString
 })
 

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createRegistry } from '@cherrystudio/provider-registry'
 import { getModelDisplayTags } from '@renderer/utils/model/tags'
-import { CreateModelSchema } from '@shared/data/api/schemas/models'
+import { CreateModelSchema, CreateModelsSchema } from '@shared/data/api/schemas/models'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
@@ -372,10 +372,10 @@ describe('toCreateModelDto', () => {
 
   it('forwards discovered contextWindow and maxOutputTokens in the create payload', () => {
     const dto = toCreateModelDto('uncensoredlabs', {
-      id: 'uncensoredlabs::deepseek-v4.1-flash-1017-abliterated',
+      id: 'uncensoredlabs::deepseek-v4.1-flash-1214-abliterated',
       providerId: 'uncensoredlabs',
-      apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
-      name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+      apiModelId: 'deepseek-v4.1-flash-1214-abliterated',
+      name: 'DeepSeek V4.1 Flash 1214 Abliterated',
       capabilities: [],
       contextWindow: 1_048_576,
       maxOutputTokens: 131_072,
@@ -386,10 +386,52 @@ describe('toCreateModelDto', () => {
 
     expect(CreateModelSchema.parse(dto)).toMatchObject({
       providerId: 'uncensoredlabs',
-      modelId: 'deepseek-v4.1-flash-1017-abliterated',
+      modelId: 'deepseek-v4.1-flash-1214-abliterated',
       contextWindow: 1_048_576,
       maxOutputTokens: 131_072
     })
+  })
+
+  it('omits unsafe integer token limits so mixed batches still validate against CreateModelsSchema', async () => {
+    listModelsMock.mockResolvedValueOnce({
+      models: [
+        {
+          id: 'uncensoredlabs::mistral-5-nano-abliterated',
+          providerId: 'uncensoredlabs',
+          apiModelId: 'mistral-5-nano-abliterated',
+          name: 'Mistral 5 Nano Abliterated',
+          contextWindow: 1_048_576,
+          maxOutputTokens: 9_007_199_254_740_992
+        },
+        {
+          id: 'uncensoredlabs::qwen4-35b-a3b-abliterated',
+          providerId: 'uncensoredlabs',
+          apiModelId: 'qwen4-35b-a3b-abliterated',
+          name: 'Qwen4 35B A3B Abliterated',
+          contextWindow: 1_048_576,
+          maxOutputTokens: 131_072
+        }
+      ]
+    })
+    dataApiGetMock.mockResolvedValueOnce([])
+
+    const { models } = await fetchResolvedProviderModels('uncensoredlabs')
+    const dtos = models.map((model) => toCreateModelDto('uncensoredlabs', model))
+
+    expect(CreateModelsSchema.parse(dtos)).toMatchObject([
+      {
+        providerId: 'uncensoredlabs',
+        modelId: 'mistral-5-nano-abliterated',
+        contextWindow: 1_048_576
+      },
+      {
+        providerId: 'uncensoredlabs',
+        modelId: 'qwen4-35b-a3b-abliterated',
+        contextWindow: 1_048_576,
+        maxOutputTokens: 131_072
+      }
+    ])
+    expect(dtos[0]).not.toHaveProperty('maxOutputTokens')
   })
 
   it('keeps registry capabilities inherited for a preset-backed thinking model', () => {

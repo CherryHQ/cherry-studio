@@ -2400,8 +2400,8 @@ describe('listModels — UncensoredLabs catalog limits and endpoints', () => {
       value: {
         data: [
           {
-            id: 'deepseek-v4.1-flash-1017-abliterated',
-            name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+            id: 'deepseek-v4.1-flash-1214-abliterated',
+            name: 'DeepSeek V4.1 Flash 1214 Abliterated',
             owned_by: 'DeepSeek',
             description: 'Abliterated model weights.',
             context_length: 1048576,
@@ -2423,8 +2423,8 @@ describe('listModels — UncensoredLabs catalog limits and endpoints', () => {
     expect(aiSdkGetFromApiMock.mock.calls[0][0].url).toBe('https://uncensoredlabs.dev/v1/models')
     expect(models).toHaveLength(1)
     expect(models[0]).toMatchObject({
-      apiModelId: 'deepseek-v4.1-flash-1017-abliterated',
-      name: 'DeepSeek V4.1 Flash 1017 Abliterated',
+      apiModelId: 'deepseek-v4.1-flash-1214-abliterated',
+      name: 'DeepSeek V4.1 Flash 1214 Abliterated',
       ownedBy: 'DeepSeek',
       description: 'Abliterated model weights.',
       contextWindow: 1048576,
@@ -2435,6 +2435,94 @@ describe('listModels — UncensoredLabs catalog limits and endpoints', () => {
       ENDPOINT_TYPE.OPENAI_RESPONSES,
       ENDPOINT_TYPE.ANTHROPIC_MESSAGES
     ])
+  })
+
+  it('filters out secondary endpoints pointed at a different host even when discovery uses the official UncensoredLabs host', async () => {
+    const mixedHostProvider = makeProvider({
+      id: 'uncensoredlabs',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://uncensoredlabs.dev/v1',
+          modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+        },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://uncensoredlabs.dev/v1' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://relay.example.com/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'qwen4-35b-a3b-abliterated',
+            name: 'Qwen4 35B A3B Abliterated',
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            status: 'available'
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(mixedHostProvider, undefined, { throwOnError: true })
+
+    expect(models).toHaveLength(1)
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_RESPONSES])
+    const discovered = makeModel({ ...models[0] })
+    // Even if a caller (such as Pi gateway binding) prefers Anthropic Messages when both Chat
+    // Completions and Messages are advertised, excluding the relay-bound Messages endpoint keeps
+    // routing on the discovery host.
+    const piPreferredEndpoint =
+      discovered.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) &&
+      discovered.endpointTypes.includes(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+        ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        : undefined
+    expect(piPreferredEndpoint).toBeUndefined()
+    expect(resolveEffectiveEndpoint(mixedHostProvider, discovered, piPreferredEndpoint)).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://uncensoredlabs.dev/v1'
+    })
+  })
+
+  it('drops unsafe integer token limits while keeping the row and valid siblings intact', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        object: 'list',
+        data: [
+          {
+            id: 'mistral-5-nano-abliterated',
+            name: 'Mistral 5 Nano Abliterated',
+            context_length: 1048576,
+            max_output_tokens: 9007199254740992,
+            status: 'available'
+          },
+          {
+            id: 'qwen4-35b-a3b-abliterated',
+            name: 'Qwen4 35B A3B Abliterated',
+            context_length: 1048576,
+            max_output_tokens: 131072,
+            status: 'available'
+          }
+        ]
+      })
+    )
+    aiSdkGetFromApiMock.mockImplementationOnce((options) => actual.getFromApi({ ...options, fetch: fetchMock }))
+
+    const result = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(result.isPartial).toBeUndefined()
+    expect(result.models).toHaveLength(2)
+    expect(result.models[0]).toMatchObject({
+      apiModelId: 'mistral-5-nano-abliterated',
+      contextWindow: 1048576
+    })
+    expect(result.models[0].maxOutputTokens).toBeUndefined()
+    expect(result.models[1]).toMatchObject({
+      apiModelId: 'qwen4-35b-a3b-abliterated',
+      contextWindow: 1048576,
+      maxOutputTokens: 131072
+    })
   })
 
   it.each([
