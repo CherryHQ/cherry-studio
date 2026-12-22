@@ -1,6 +1,5 @@
 import { ArrowUpRight, Bot, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { type ComponentType, useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
 import useSWRImmutable from 'swr/immutable'
 
@@ -57,15 +56,6 @@ const AGENT_CONFIG_TITLE_KEYS: Record<AgentConfigToolKind, string> = {
   create_assistant: 'agent.toolPermission.agent_config.title.create_assistant',
   update: 'agent.toolPermission.agent_config.title.update',
   self_update: 'agent.toolPermission.agent_config.title.self_update'
-}
-
-function isHandledElsewhere(event: KeyboardEvent) {
-  return (
-    event.defaultPrevented ||
-    event.isComposing ||
-    (event.target instanceof Element && !!event.target.closest('textarea, input, [contenteditable=true]')) ||
-    (event.key === 'Enter' && event.target instanceof Element && !!event.target.closest('button, [role="button"]'))
-  )
 }
 
 const LOCAL_PERMISSION_LABEL_KEYS = {
@@ -756,36 +746,28 @@ export default function PermissionRequestComposer({
     )
   }, [isSubmitting, primaryRejectOption, rejectionReason, request.match, respond])
 
-  useHotkeys(
-    'enter',
-    () => {
-      if (hasRejectionReason) return void deny()
-      if (localOptions) {
-        if (!cannotApprove && primaryAllowOption) {
-          void respond(
-            {
-              match: request.match,
-              approved: true,
-              updatedInput: { localPermissionOption: primaryAllowOption.optionId }
-            },
-            'approve'
-          )
-        }
-        return
-      }
+  function handlePermissionShortcut(key: 'Enter' | 'Escape') {
+    if (isSubmitting) return false
+    if (key === 'Escape' || hasRejectionReason) {
+      if (localOptions && !primaryRejectOption) return false
+      void deny()
+    } else if (cannotApprove) {
+      return false
+    } else if (localOptions) {
+      if (!primaryAllowOption) return false
+      void respond(
+        {
+          match: request.match,
+          approved: true,
+          updatedInput: { localPermissionOption: primaryAllowOption.optionId }
+        },
+        'approve'
+      )
+    } else {
       void approve()
-    },
-    { enabled: keyboardShortcuts, preventDefault: true, ignoreEventWhen: isHandledElsewhere },
-    [approve, deny, hasRejectionReason, cannotApprove, localOptions, primaryAllowOption, request.match, respond]
-  )
-  useHotkeys(
-    'esc',
-    () => {
-      if (!localOptions || primaryRejectOption) void deny()
-    },
-    { enabled: keyboardShortcuts, preventDefault: true, ignoreEventWhen: isHandledElsewhere },
-    [deny, localOptions, primaryRejectOption]
-  )
+    }
+    return true
+  }
 
   return (
     <div
@@ -794,6 +776,7 @@ export default function PermissionRequestComposer({
       // composers re-enable interaction on their own root.
       className={cn('pointer-events-auto relative z-2 flex min-w-0 flex-col px-4.5 pt-0 pb-4.5', className)}>
       <DecisionDock
+        onPermissionShortcut={keyboardShortcuts ? handlePermissionShortcut : undefined}
         title={
           <>
             <h2 className="flex shrink-0 items-center gap-2 font-semibold text-foreground text-sm leading-5">
