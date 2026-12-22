@@ -6,7 +6,7 @@ vi.mock('@application', async () => {
   return mockApplicationFactory()
 })
 
-const { readImageMaxRetries, readRetryPolicy } = await import('../retryPolicy')
+const { readAgentObjectMaxRetries, readImageMaxRetries, readRetryPolicy } = await import('../retryPolicy')
 
 describe('readRetryPolicy', () => {
   beforeEach(() => {
@@ -29,6 +29,31 @@ describe('readRetryPolicy', () => {
       backoffEnabled: true,
       fallbackModelIds: ['anthropic::claude']
     })
+  })
+})
+
+describe('readAgentObjectMaxRetries', () => {
+  beforeEach(() => MockMainPreferenceServiceUtils.resetMocks())
+
+  it('uses the default retry count when enabled without a custom limit', () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.enabled', true)
+    expect(readAgentObjectMaxRetries()).toBe(3)
+  })
+
+  it.each([
+    [10, 10],
+    [0, 1],
+    [99, 10],
+    [3.8, 3]
+  ])('uses the normalized retry limit %s when enabled', (configured, expected) => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.enabled', true)
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.max_attempts', configured)
+    expect(readAgentObjectMaxRetries()).toBe(expected)
+  })
+
+  it('keeps three agent retries when chat retries are disabled', () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.max_attempts', 10)
+    expect(readAgentObjectMaxRetries()).toBe(3)
   })
 })
 

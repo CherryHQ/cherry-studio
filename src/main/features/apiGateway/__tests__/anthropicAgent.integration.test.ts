@@ -10,9 +10,10 @@ import { obj, opt, str } from '@earendil-works/pi-schema'
 import { setupTestDatabase } from '@test-helpers/db'
 import { tempDir } from '@test-helpers/piGateway'
 import { createTestBehavior } from '@test-helpers/piTestSupport'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
 import sharp from 'sharp'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { type InputState, runtimeId } from '@cherrystudio/agent-runtime'
@@ -364,6 +365,52 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       mocks.transport.mock.calls.map(([, init]) => new Headers(init?.headers).get('CommandCode-Session-Id'))
     ).toEqual(['agent-session', 'agent-session', 'other-session', 'other-session'])
   })
+
+  it.each([
+    { enabled: true, maxAttempts: 10, requests: 11, recovers: false },
+    { enabled: true, maxAttempts: 3, requests: 4, recovers: false },
+    { enabled: false, maxAttempts: 10, requests: 4, recovers: false },
+    { enabled: true, maxAttempts: 10, requests: 6, recovers: true }
+  ])(
+    'Pi Durable 503 with enabled=$enabled and maxAttempts=$maxAttempts makes $requests requests',
+    async ({ enabled, maxAttempts, requests, recovers }) => {
+      onTestFinished(() => {
+        vi.useRealTimers()
+        MockMainPreferenceServiceUtils.resetMocks()
+      })
+      MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.enabled', enabled)
+      MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.max_attempts', maxAttempts)
+      MockMainPreferenceServiceUtils.setPreferenceValue('chat.retry.backoff_enabled', false)
+      addModel(cacheModelId, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+      mocks.transport.mockImplementation(async () =>
+        recovers && mocks.transport.mock.calls.length === requests
+          ? anthropicResponse(false)
+          : new Response('Service Temporarily Unavailable', { status: 503 })
+      )
+      const onRetry = vi.fn()
+      const binding = await createPiGatewayModelBinding(
+        { sessionId: mocks.sessionId },
+        providerService.getByProviderId('wire'),
+        modelService.getByKey('wire', cacheModelId),
+        undefined,
+        undefined,
+        onRetry
+      )
+      const context = normalizeContext({ messages: [{ role: 'user', content: 'Hi', timestamp: 1 }] })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const pending = binding.modelRuntime.streamSimple(binding.model, context, { sessionId: mocks.sessionId }).result()
+      await vi.waitFor(() => expect(mocks.transport).toHaveBeenCalled(), { timeout: 10000 })
+      await vi.advanceTimersByTimeAsync(11_000)
+      const result = await pending
+      expect(mocks.transport).toHaveBeenCalledTimes(requests)
+      expect(onRetry.mock.calls.map(([event]) => event)).toMatchObject([
+        ...Array.from({ length: requests - 1 }, (_, i) => ({ state: 'retrying', attempt: i + 2 })),
+        { state: 'settled' }
+      ])
+      expect(result.stopReason).toBe(recovers ? 'stop' : 'error')
+      if (!recovers) expect(result.errorMessage).toContain('503')
+    }
+  )
 
   it('applies configured 1h cache ttl to Pi Durable anthropic-messages breakpoints through object transport', async () => {
     setUpCacheRequest(cacheSettings)

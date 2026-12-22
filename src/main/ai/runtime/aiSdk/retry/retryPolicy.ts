@@ -50,6 +50,11 @@ export function readRetryPolicy(): RetryPolicy {
   }
 }
 
+export function readAgentObjectMaxRetries(): number {
+  const policy = readRetryPolicy()
+  return policy.enabled ? policy.maxAttempts : DefaultPreferences.default['chat.retry.max_attempts']
+}
+
 /** Direct image-generation retries: 0 disables (each retry may bill again). */
 export function readImageMaxRetries(): number {
   const preferences = application.get('PreferenceService')

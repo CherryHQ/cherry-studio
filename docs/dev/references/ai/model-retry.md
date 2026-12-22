@@ -232,8 +232,9 @@ per-batch retry handles residual 429s. The degrade-to-vector-results fallback in
 
 Pi Durable internal object requests reuse `createRetryableWrap` through the
 caller-owned single-step path. `RuntimeExecutor.streamText` / `generateText` apply the
-wrapper after provider middleware. An explicit request count enables three retries,
-independently of the chat retry toggle and count; backoff uses `chat.retry.backoff_enabled`.
+wrapper after provider middleware. When `chat.retry.enabled` is on, Pi Durable uses
+`chat.retry.max_attempts` retries after the initial request. When off, Pi Durable
+keeps its default of three retries. Both use `chat.retry.backoff_enabled` for backoff.
 The Gateway selects the serving key once per request. Its retries use that key and
 model before the first content chunk is forwarded. AI SDK built-in retries remain
 disabled. The AI SDK integration sets the retry budget and backoff for recognized transport failures

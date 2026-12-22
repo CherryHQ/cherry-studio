@@ -5,6 +5,7 @@ import type { ObjectTransportResponse, ObjectTransports } from '@earendil-works/
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { readAgentObjectMaxRetries } from '@main/ai/runtime/aiSdk'
 import type { StreamListener } from '@main/ai/streamManager'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { RetryPartDataSchema } from '@shared/data/types/uiParts'
@@ -300,7 +301,7 @@ async function openObjectMessage<T>(
   try {
     manager.streamPrompt({
       ...gatewayPromptOptions(request, usageContext, config.timeoutMs),
-      maxRetries: 3,
+      maxRetries: readAgentObjectMaxRetries(),
       onModelTransportFailure: config.agentContext?.onModelTransportFailure,
       streamId,
       listener
