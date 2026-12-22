@@ -7,6 +7,7 @@ import sharp from 'sharp'
 import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import type { OutputFor } from '../../../src/shared/ipc/types'
 import { type MockChatRequest, startMockChatServer } from '../../helpers/http/mockChatServer'
+import { selectChatModel } from '../regression/helpers/chat'
 import { selectSidebarApp } from '../regression/navigation'
 import { expect, test } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
@@ -167,7 +168,7 @@ test('HEIF chat displays PNG renditions, preserves originals and rejects unsuppo
       })
       await page.getByRole('button', { name: 'Send', exact: true }).click()
     }
-    const pick = async (name: string) => {
+    const pickWithDialog = async (name: string, verify: () => Promise<void>) => {
       await expect(editor).toHaveText('')
       await expect(composer.locator('[data-composer-token-kind="file"]')).toHaveCount(0)
       await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
@@ -184,17 +185,21 @@ test('HEIF chat displays PNG renditions, preserves originals and rejects unsuppo
           await composer.getByRole('button', { name: 'Input Quick Panel', exact: true }).click()
           await page.getByRole('button', { name: /^Upload attachment\b/ }).click()
         }
-        await expect(composer.getByText(name, { exact: true })).toBeVisible()
-        await expect(activeAttachment(name)).toBeVisible()
-        await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
-        await expect(page.getByText('Model does not support this file type', { exact: true })).toHaveCount(0)
-        await expect(page.getByText(/\d+ files are not supported/)).toHaveCount(0)
+        await verify()
       } finally {
         await electronApp.evaluate(({ dialog }, original) => {
           dialog.showOpenDialog = original
         }, originalDialog)
       }
     }
+    const pick = async (name: string) =>
+      pickWithDialog(name, async () => {
+        await expect(composer.getByText(name, { exact: true })).toBeVisible()
+        await expect(activeAttachment(name)).toBeVisible()
+        await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+        await expect(page.getByText('Model does not support this file type', { exact: true })).toHaveCount(0)
+        await expect(page.getByText(/\d+ files? (?:is|are) not supported/)).toHaveCount(0)
+      })
     const sendImage = async (name: string, marker: string) => {
       await pick(name)
       await editor.press('ControlOrMeta+End')
@@ -303,6 +308,24 @@ test('HEIF chat displays PNG renditions, preserves originals and rejects unsuppo
     })
 
     await test.step('Non-vision model rejects HEIF with localized OCR limitation', async () => {
+      await newChat()
+      await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(server.modelId)
+      await pick('quadrants.heic')
+      await editor.press('ControlOrMeta+End')
+      await editor.type('Reject HEIF OCR')
+      await selectChatModel(page, 'mock-text', providerId)
+      await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText('mock-text')
+      const beforeSwitchSend = requests.length
+      await send('quadrants.heic')
+      await expect(page.getByText('OCR for HEIC/HEIF images is not supported yet.', { exact: false })).toBeVisible()
+      await expect(page.locator('[data-ui~="chat.composer.action.pause"]')).toBeHidden()
+      expect(requests.length - beforeSwitchSend, 'Non-vision HEIF must produce zero chat requests').toBe(0)
+      await testInfo.attach('ocr-observation-gap', {
+        body: 'mockChatServer exposes chat completion requests only; zero OCR invocations require separate runtime instrumentation. See attachmentRouting.test.ts for the before-OCR regression assertion.',
+        contentType: 'text/plain'
+      })
+      await screenshot('heif-non-vision-error')
+
       const changed = await page.evaluate(
         async ({ assistantId, modelId }) =>
           window.api.dataApi.request({
@@ -317,19 +340,14 @@ test('HEIF chat displays PNG renditions, preserves originals and rejects unsuppo
       await page.reload()
       await newChat()
       await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText('mock-text')
-      await pick('quadrants.heic')
-      await editor.press('ControlOrMeta+End')
-      await editor.type('Reject HEIF OCR')
-      const before = requests.length
-      await send('quadrants.heic')
-      await expect(page.getByText('OCR for HEIC/HEIF images is not supported yet.', { exact: false })).toBeVisible()
-      await expect(page.locator('[data-ui~="chat.composer.action.pause"]')).toBeHidden()
-      expect(requests.length - before, 'Non-vision HEIF must produce zero chat requests').toBe(0)
-      await testInfo.attach('ocr-observation-gap', {
-        body: 'mockChatServer exposes chat completion requests only; zero OCR invocations require separate runtime instrumentation. See attachmentRouting.test.ts for the before-OCR regression assertion.',
-        contentType: 'text/plain'
+      const beforePick = requests.length
+      await pickWithDialog('quadrants.heic', async () => {
+        await expect(page.getByText('1 file is not supported', { exact: true }).first()).toBeVisible()
+        await expect(composer.locator('[data-composer-token-kind="file"]')).toHaveCount(0)
+        await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
       })
-      await screenshot('heif-non-vision-error')
+      expect(requests.length - beforePick, 'Rejected HEIF pick must produce zero chat requests').toBe(0)
+      await screenshot('heif-non-vision-picker-rejected')
     })
 
     await test.step('Ordinary PNG still reaches the vision wire', async () => {

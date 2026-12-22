@@ -7,7 +7,7 @@ import fr from '@renderer/i18n/locales/fr-fr.json'
 import { anyFileExt } from '@renderer/utils/file'
 import { type Model, ENDPOINT_TYPE, MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
+import { audioExts, documentExts, heifImageExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 
 import { useComposerFileCapabilities } from '../useComposerFileCapabilities'
 
@@ -80,6 +80,39 @@ describe('useComposerFileCapabilities', () => {
       const { result } = renderHook(() => useComposerFileCapabilities({ models: [], fallbackModel }))
 
       expect(containsAll(result.current.supportedExts, audioExts)).toBe(true)
+    })
+
+    it('gates HEIF/HEIC extensions on vision capability while keeping other image formats', () => {
+      const nonHeifImages = imageExts.filter((ext) => !heifImageExts.includes(ext))
+      const textOnly = model('text')
+      const vision = model('vision', [MODEL_CAPABILITY.IMAGE_RECOGNITION])
+
+      const { result: textResult } = renderHook(() =>
+        useComposerFileCapabilities({ models: [], fallbackModel: textOnly })
+      )
+      expect(containsAll(textResult.current.supportedExts, nonHeifImages)).toBe(true)
+      expect(textResult.current.supportedExts).not.toContain('.heic')
+      expect(textResult.current.supportedExts).not.toContain('.heif')
+      expect(textResult.current.acceptsFile({ ext: '.HEIC', size: 1024 })).toBe(false)
+      expect(textResult.current.acceptsFile({ ext: '.heif', size: 1024 })).toBe(false)
+      expect(textResult.current.acceptsFile({ ext: '.png', size: 1024 })).toBe(true)
+
+      const { result: visionResult } = renderHook(() =>
+        useComposerFileCapabilities({ models: [], fallbackModel: vision })
+      )
+      expect(containsAll(visionResult.current.supportedExts, heifImageExts)).toBe(true)
+      expect(visionResult.current.acceptsFile({ ext: '.HEIC', size: 1024 })).toBe(true)
+      expect(visionResult.current.acceptsFile({ ext: '.heif', size: 1024 })).toBe(true)
+
+      const { result: mixedResult } = renderHook(() =>
+        useComposerFileCapabilities({ models: [vision, textOnly], fallbackModel: undefined })
+      )
+      expect(mixedResult.current.supportedExts).not.toContain('.heic')
+      expect(mixedResult.current.acceptsFile({ ext: '.heic', size: 1024 })).toBe(false)
+
+      const { result: agentResult } = renderHook(() => useComposerFileCapabilities(textOnly))
+      expect(containsAll(agentResult.current.supportedExts, heifImageExts)).toBe(true)
+      expect(agentResult.current.acceptsFile({ ext: '.heic', size: 1024 })).toBe(true)
     })
   })
 })

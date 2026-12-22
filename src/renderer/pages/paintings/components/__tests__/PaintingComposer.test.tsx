@@ -275,10 +275,10 @@ describe('PaintingComposer', () => {
     mockIsEditImageModel.mockReturnValue(false)
   })
 
-  it('offers only the image formats edit-image providers accept as painting references', () => {
+  it('keeps non-HEIF image formats including GIF and BMP as painting references', () => {
     renderComposer()
 
-    expect(captured.extensions).toEqual(['.jpg', '.jpeg', '.png', '.webp'])
+    expect(captured.extensions).toEqual(['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'])
     expect(captured.extensions).not.toContain('.heic')
     expect(captured.extensions).not.toContain('.heif')
     expect(imageExts).toContain('.heic')

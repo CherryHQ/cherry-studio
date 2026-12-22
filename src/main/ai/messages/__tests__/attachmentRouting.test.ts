@@ -523,6 +523,70 @@ describe('HEIF routing', () => {
     })
     expect(ocrMock).not.toHaveBeenCalled()
   })
+  it('omits a historical non-vision HEIF so a later text-only turn succeeds', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: '.heic' })
+    const past = userMessage([fileWithEntry('heif-old', 'photo.heic', 'image/heic')])
+    const current = userMessage([{ type: 'text', text: 'follow-up question' }])
+    const messages = [past, current] as UIMessage[]
+
+    const out = await prepareChatMessages(messages, {
+      attachments: collectFileAttachments(messages),
+      nativeSupport: NONE,
+      isToolCapable: true
+    })
+
+    expect(textOf(out[0].parts)).toEqual([
+      '[image attachment "photo.heic" omitted: this model does not accept image input]'
+    ])
+    expect(textOf(out[1].parts)).toEqual(['follow-up question'])
+    expect(ocrMock).not.toHaveBeenCalled()
+  })
+  it('keeps a non-vision HEIF as a file part for a path-forwarding caller', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: '.heic' })
+    const part = fileWithEntry('heif-entry', 'photo.heic', 'image/heic')
+
+    const [out] = await prepareChatMessages([userMessage([part])] as UIMessage[], {
+      attachments: [{ fileEntryId: 'heif-entry', handle: 'photo.heic', displayName: 'photo.heic' }],
+      nativeSupport: NONE,
+      isToolCapable: true,
+      keepUnroutableFileParts: true
+    })
+
+    expect(out.parts).toEqual([part])
+    expect(ocrMock).not.toHaveBeenCalled()
+  })
+  it('keeps a HEIF file part when conversion fails for a path-forwarding caller', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: '.heif' })
+    resolveMock.mockRejectedValueOnce(new HeifAttachmentError())
+    const part = fileWithEntry('heif-entry', 'photo.heif', 'image/heif')
+
+    const [out] = await prepareChatMessages([userMessage([part])] as UIMessage[], {
+      attachments: [{ fileEntryId: 'heif-entry', handle: 'photo.heif', displayName: 'photo.heif' }],
+      nativeSupport: ALL,
+      isToolCapable: true,
+      keepUnroutableFileParts: true
+    })
+
+    expect(out.parts).toEqual([part])
+  })
+  it('rethrows abort errors for a path-forwarding caller even on HEIF parts', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    getByIdMock.mockResolvedValueOnce({ ext: '.heic' })
+    const abortError = new DOMException('Aborted', 'AbortError')
+    resolveMock.mockRejectedValueOnce(abortError)
+    const part = fileWithEntry('heif-entry', 'photo.heic', 'image/heic')
+
+    await expect(
+      prepareChatMessages([userMessage([part])] as UIMessage[], {
+        attachments: [{ fileEntryId: 'heif-entry', handle: 'photo.heic', displayName: 'photo.heic' }],
+        nativeSupport: ALL,
+        isToolCapable: true,
+        keepUnroutableFileParts: true,
+        signal: controller.signal
+      })
+    ).rejects.toThrow('Aborted')
+  })
   it('lets a conversion failure stop vision dispatch rather than becoming a generic note', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: '.heif' })
     resolveMock.mockRejectedValueOnce(new HeifAttachmentError())

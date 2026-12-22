@@ -70,6 +70,8 @@ import { isMac } from '@main/core/platform'
 import { aiHandlers } from '@main/ipc/handlers/ai'
 import { assertQuadrants } from '@main/utils/__tests__/heifFixture'
 import { transcodeHeifToPng } from '@main/utils/image'
+import { fileErrorCodes } from '@shared/ipc/errors/file'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { ClaudeFeed } from '../../../../../../packages/agent-runtime-claude-code/src/observation'
@@ -1845,6 +1847,135 @@ it('sends a first-party HEIC attachment as a PNG image block through the native 
   request.reply.finish()
   await test.wait('turn-complete')
 }, 30000)
+
+it('falls back to the local path for a first-party HEIC attachment on a non-vision model', async () => {
+  const test = await desktop()
+  const attachment = path.resolve('tests/fixtures/heif/quadrants.heic')
+  const bytes = readFileSync(attachment)
+  const modelId = 'native-test::text-only'
+  dbh.db.insert(userProviderTable).values({ providerId: 'native-test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: modelId,
+      providerId: 'native-test',
+      modelId: 'text-only',
+      name: 'Text Only',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  BaseService.resetInstances()
+  const getRendition = vi.fn()
+  MockApplicationUtils.setService('FileManager', {
+    getPhysicalPath: vi.fn().mockReturnValue(attachment),
+    getById: vi.fn().mockResolvedValue({ ext: 'heic' }),
+    read: vi.fn().mockResolvedValue({ content: bytes.toString('base64'), mime: 'image/heic' })
+  })
+  MockApplicationUtils.setService('HeifRenditionService', { getRendition })
+  const input = {
+    message: messages.saveMessage({
+      sessionId: test.sessionId,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: {
+          parts: [
+            { type: 'text', text: 'inspect by path' },
+            {
+              type: 'file',
+              url: '',
+              mediaType: 'image/heic',
+              filename: 'quadrants.heic',
+              providerMetadata: { cherry: { fileEntryId: 'entry-heic-text' } }
+            }
+          ]
+        }
+      }
+    })
+  }
+  const connection = await test.connect(undefined, undefined, true, {
+    sessionId: test.sessionId,
+    agentId: randomUUID(),
+    modelId
+  })
+  await connection.send(input)
+  const request = await test.request()
+  const content = request.body.messages.flatMap((message) => (Array.isArray(message.content) ? message.content : []))
+  const sentText = content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
+  expect(sentText).toContain('inspect by path')
+  expect(sentText).toContain(`"quadrants.heic": ${attachment}`)
+  expect(content.some((part) => part.type === 'image')).toBe(false)
+  expect(getRendition).not.toHaveBeenCalled()
+  request.reply.block({ type: 'text', text: 'Path received' })
+  request.reply.finish()
+  await test.wait('turn-complete')
+}, 30000)
+
+it.each([
+  { label: 'first-party image/heic', firstParty: true, mediaType: 'image/heic', code: fileErrorCodes.HEIF_INVALID },
+  {
+    label: 'first-party octet-stream HEIC',
+    firstParty: true,
+    mediaType: 'application/octet-stream',
+    code: fileErrorCodes.HEIF_TOO_LARGE
+  },
+  {
+    label: 'external octet-stream HEIC',
+    firstParty: false,
+    mediaType: 'application/octet-stream',
+    code: fileErrorCodes.HEIF_INVALID
+  }
+])(
+  'falls back to the local path when HEIC conversion fails for $label on a vision model',
+  async ({ firstParty, mediaType, code }) => {
+    const test = await desktop()
+    const attachment = path.resolve('tests/fixtures/heif/quadrants-truncated.heic')
+    const bytes = readFileSync(attachment)
+    const getRendition = vi.fn().mockRejectedValue(new IpcError(code))
+    MockApplicationUtils.setService('FileManager', {
+      getPhysicalPath: vi.fn().mockReturnValue(attachment),
+      getById: vi.fn().mockResolvedValue({ ext: 'heic' }),
+      read: vi.fn().mockResolvedValue({ content: bytes.toString('base64'), mime: mediaType })
+    })
+    MockApplicationUtils.setService('HeifRenditionService', { getRendition })
+    const input = {
+      message: messages.saveMessage({
+        sessionId: test.sessionId,
+        message: {
+          role: 'user',
+          status: 'success',
+          data: {
+            parts: [
+              { type: 'text', text: 'fallback check' },
+              {
+                type: 'file',
+                url: firstParty ? '' : pathToFileURL(attachment).href,
+                mediaType,
+                filename: 'quadrants-truncated.heic',
+                ...(firstParty ? { providerMetadata: { cherry: { fileEntryId: 'entry-heic-fail' } } } : {})
+              }
+            ]
+          }
+        }
+      })
+    }
+    const connection = await test.connect()
+    await connection.send(input)
+    const request = await test.request()
+    const content = request.body.messages.flatMap((message) => (Array.isArray(message.content) ? message.content : []))
+    const sentText = content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
+    expect(sentText).toContain('fallback check')
+    expect(sentText).toContain(`"quadrants-truncated.heic": ${attachment}`)
+    expect(content.some((part) => part.type === 'image')).toBe(false)
+    expect(getRendition).toHaveBeenCalledTimes(1)
+    request.reply.block({ type: 'text', text: 'Fallback received' })
+    request.reply.finish()
+    await test.wait('turn-complete')
+  },
+  30000
+)
 
 // Switching input ownership to the package must retain native images and tool-readable attachment paths.
 it('submits native image blocks and local document paths through the common owner', async () => {

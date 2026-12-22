@@ -30,17 +30,17 @@ iPhone 的 HEIC/HEIF 照片在聊天预览和视觉发送前需要手动转换�
 
 | 界面                     | 契约                                                                                                                                |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| 选择器/拖放/既有文件粘贴 | 放行 `.heic`/`.heif`，不区分大小写；保留模态门控                                                                                    |
+| 选择器/拖放/既有文件粘贴 | 在视觉 Chat 模型和 Agent 上放行 `.heic`/`.heif`（不区分大小写）；非视觉 Chat 模型在入口门控排除（切换模型后发送时弹出 `error.heif_non_vision_unsupported`）；绘画/翻译仅排除 `heifImageExts` |
 | 编辑器令牌               | 可编辑/恢复/排队/只读悬停使用 PNG；激活保留面板优先与弹窗回退                                                                       |
 | 已发送图像               | 单张/分组缩略图和灯箱使用 PNG，包括重载/编辑/重发                                                                                   |
 | 文件预览                 | 桌面专用 HEIF 面板/标签页插件；可移植包有意保持不变                                                                                 |
 | 文件页                   | 网格显示图标，通过 ImagePreviewService 打开；缩略图暂缓，因为无法显示原始 HEIF，且尚未定义网格呈现所有权                            |
 | 视觉传输                 | 规范条目/文件 URL/声明为 HEIF 的内联输入转为临时 `image/png` 数据和 PNG 基础文件名；持久化原件不变；第一方 Claude Code 共享准备流程 |
-| 非视觉                   | 在 OCR 前以本地化 HEIF 错误拒绝；建议转换 JPEG/PNG 或选择视觉模型；跨 OCR 后端规范化暂缓                                            |
-| 外部/仅路径 Claude Code  | 保留现有路径回退；因绕过第一方准备，规范化暂缓                                                                                      |
+| 非视觉                   | Chat 上当前轮次在 OCR 前以本地化 HEIF 错误拒绝，历史轮次降级为省略说明以便后续纯文本轮次继续；路径转发 Agent 运行时回退到本地路径；跨 OCR 后端规范化暂缓 |
+| 外部/仅路径 Claude Code  | 非视觉与转换失败均保留现有路径回退；本地 Agent 运行时（Codex/Cursor/ACP）在路径可用时同样回退到本地路径                              |
 | 远程 HEIF                | 获取/规范化不在此本地契约内                                                                                                         |
 
-转换失败阻止发送，包括活动历史中的损坏 HEIF：必须移除/排除它，后续轮次才能继续。`HeifAttachmentError` 携带固定应用消息和本地化键，绝不携带原始解码诊断或路径。IPC 区分 `FILE_HEIF_INVALID`、`FILE_HEIF_UNAVAILABLE`、`FILE_HEIF_TOO_LARGE`、`FILE_HEIF_TIMEOUT`、`FILE_HEIF_BUSY`、`FILE_HEIF_READ_FAILED`；大小详情可指定 `input_bytes`、`dimensions`、`pixels`、`output_bytes`。中止保持中止语义，其他附件失败保留既有行为。
+在 Chat 上，转换失败阻止发送；非视觉模型遇到历史 HEIF 时降级为省略说明，使后续纯文本轮次仍可发送。路径转发 Agent 运行时（Claude Code、Codex、Cursor、ACP）在非视觉 HEIC 或转换失败时回退到本地文件路径，而不是中止回合。`HeifAttachmentError` 携带固定应用消息和本地化键，绝不携带原始解码诊断或路径。IPC 区分 `FILE_HEIF_INVALID`、`FILE_HEIF_UNAVAILABLE`、`FILE_HEIF_TOO_LARGE`、`FILE_HEIF_TIMEOUT`、`FILE_HEIF_BUSY`、`FILE_HEIF_READ_FAILED`；大小详情可指定 `input_bytes`、`dimensions`、`pixels`、`output_bytes`。中止保持中止语义，其他附件失败保留既有行为。
 
 ## Alternatives considered
 

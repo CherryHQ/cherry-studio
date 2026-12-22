@@ -37,7 +37,8 @@ Decided per file part in `prepareChatMessages`
 | Attachment | Native when | What the model receives |
 |---|---|---|
 | HEIF/HEIC | model is vision | transient PNG image part (inline) |
-| HEIF/HEIC | non-vision | localized HEIF-specific rejection; no OCR or provider request |
+| HEIF/HEIC | non-vision, current turn | localized HEIF-specific rejection; no OCR or provider request |
+| HEIF/HEIC | non-vision, historical turn | omission note so later text-only turns are not blocked |
 | other image | model is vision | native image part (inline) |
 | other image | non-vision, OCR finds text | OCR text, inline (capped) |
 | other image | non-vision, no OCR text (or OCR unconfigured/failed) | user-facing error; no provider request |
@@ -115,9 +116,11 @@ Decided per file part in `prepareChatMessages`
   model that accepts images must have **Vision** enabled under Provider Settings
   → model input modalities; that user override takes precedence over the catalog
   and sends the native image without running OCR.
-- HEIF conversion failures raise a localized, actionable error and stop dispatch.
-  This includes historical attachments in active context: remove or exclude the
-  failing attachment before a later turn can proceed. Originals remain intact.
+- Chat HEIF conversion failures raise a localized, actionable error and stop dispatch.
+  Historical HEIF attachments on a non-vision model degrade to an omission note so
+  later text-only turns remain sendable; path-forwarding agent runtimes (Claude Code,
+  Codex, Cursor, ACP) fall back to local file paths instead of aborting the turn.
+  Originals remain intact.
 - Any other per-file failure (missing entry, parse error, failed materialization)
   degrades to a `[could not read this file].` note rather than dropping the
   file or failing the request.
@@ -134,11 +137,15 @@ gateway/external file types keep their existing behavior.
 Images include `.heic` and `.heif`, case-insensitively.
 
 What the composer lets the user pick is `imageExts`, `documentExts`, and
-`textExts` (`src/shared/utils/file/fileExtensions.ts`) — images and documents
-always, plus every linguist-recognized code extension and the `customTextExts`
-additions (dotfiles, config, log, and domain formats such as `.conf`,
-`.config`, `.yaml`, `.toml`, `.ini`) — with `audioExts`/`videoExts` added only
-when the active model(s) support that modality. That union covers C# (`.cs`),
+`textExts` (`src/shared/utils/file/fileExtensions.ts`) — non-HEIF images and
+documents always, plus every linguist-recognized code extension and the
+`customTextExts` additions (dotfiles, config, log, and domain formats such as
+`.conf`, `.config`, `.yaml`, `.toml`, `.ini`) — with `.heic`/`.heif` gated on
+vision models (`error.heif_non_vision_unsupported` if sent after switching to a
+non-vision model) and `audioExts`/`videoExts` added only when the active
+model(s) support that modality. Painting and Translate composers exclude
+`heifImageExts` while keeping the rest of `imageExts`. That union covers C#
+(`.cs`),
 stylesheets (`.css`), shell scripts (`.sh`, `.bash`), and common configuration
 files. Unknown extensions are not rejected outright — `isSupportedFile`
 (`src/renderer/utils/file.ts`) falls back to a content sniff that accepts text
@@ -153,12 +160,12 @@ above).
 
 | Boundary | Invariant |
 |---|---|
-| Admission | `.heic` and `.heif` are image extensions, case-insensitively; existing modality gates apply. |
+| Admission | `.heic` and `.heif` are image extensions, case-insensitively; Chat gates them on vision models (showing `error.heif_non_vision_unsupported` if sent after switching away), while Agent keeps all extensions and Painting/Translate exclude only `heifImageExts`. |
 | Storage | Original identity, filename and bytes stay unchanged. No derived FileEntry or persistent PNG is created. |
 | Display | Composer hover, sent images and lightbox, desktop file-preview pane/tab and Files image activation use a main-process PNG rendition through `file.get_heif_rendition`. Chromium never receives raw HEIF for display. |
 | Wire | Local entry, file URL and declared inline HEIF input become transient `image/png` data; a supplied filename becomes a PNG basename. First-party Claude Code vision input shares this preparation. |
-| Failure | Invalid input, unavailable decoder, size limits, busy queue, inconsistent reads and soft timeout stop dispatch with localized guidance to retry or convert to JPEG/PNG. |
-| Non-vision | HEIF OCR is not supported yet; reject before OCR. Ordinary image OCR is unchanged. |
+| Failure | On Chat, invalid input, unavailable decoder, size limits, busy queue, inconsistent reads and soft timeout stop dispatch with localized guidance to retry or convert to JPEG/PNG. Path-forwarding agent runtimes (Claude Code, Codex, Cursor, ACP) fall back to the local file path (terminal errors skip retry backoff in `localContent`). |
+| Non-vision | HEIF OCR is not supported yet. On Chat, the current turn rejects before OCR while historical turns degrade to an omission note so later text-only turns remain sendable. Path-forwarding agent runtimes retain the local file path fallback. Ordinary image OCR is unchanged. |
 | Files grid | Uses an icon. Thumbnails are deferred because Chromium cannot decode raw HEIF and the grid has no rendition lifecycle. Image activation still resolves a rendition. |
 | External Claude Code | Path-only HEIF normalization is unsupported; the existing fallback forwards paths outside first-party preparation. Remote HEIF fetching is outside this contract. |
 
