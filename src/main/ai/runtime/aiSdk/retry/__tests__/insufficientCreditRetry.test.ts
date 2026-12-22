@@ -69,6 +69,32 @@ describe('insufficientCreditRetry (#25536)', () => {
     expect(budgets).toEqual([65536, 64571])
   })
 
+  it.each([32000, 4000, 3000])(
+    'respects the thinking budget when a clipped request can afford %i',
+    async (affordable) => {
+      const failure = new APICallError({
+        message: `You requested up to 64000 tokens, but can only afford ${affordable}.`,
+        url: 'https://provider.test/v1/messages',
+        requestBodyValues: {
+          model: 'claude-sonnet-4-5',
+          max_tokens: 64000,
+          thinking: { type: 'enabled', budget_tokens: 4000 }
+        },
+        statusCode: 402
+      })
+      const generate = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(okResult)
+      const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 3 })!
+      const result = wrap(makeFakeModel(generate)).doGenerate({ prompt: [], maxOutputTokens: 64000 })
+      if (affordable <= 4000) {
+        await expect(result).rejects.toBe(failure)
+        expect(generate).toHaveBeenCalledTimes(1)
+      } else {
+        await expect(result).resolves.toMatchObject({ content: okResult.content })
+        expect(generate).toHaveBeenNthCalledWith(2, expect.objectContaining({ maxOutputTokens: 28000 }))
+      }
+    }
+  )
+
   it('does not retry a bare 402 without affordable numbers', async () => {
     const failure = new APICallError({
       message: 'Payment Required',

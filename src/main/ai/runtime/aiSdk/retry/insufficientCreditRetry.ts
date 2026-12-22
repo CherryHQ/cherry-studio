@@ -5,6 +5,7 @@ import { isPlainObject } from 'es-toolkit'
 import { parseInsufficientCreditMaxTokens } from '@shared/utils/errorCategory'
 
 import { getTerminalModelError } from '../../../utils/retryError'
+import { matchesOutputBudget } from './outputTokenRetry'
 
 const MAX_ERROR_LENGTH = 16 * 1024
 const OUTPUT_TOKEN_KEYS = ['max_tokens', 'max_completion_tokens', 'max_output_tokens', 'maxOutputTokens']
@@ -96,7 +97,7 @@ export function insufficientCreditRetry(maxRetries: number): Retryable<LanguageM
       budget === undefined ||
       !Number.isSafeInteger(budget) ||
       typeof wireBudget !== 'number' ||
-      wireBudget !== budget + thinkingBudget
+      !matchesOutputBudget(body.max_tokens, wireBudget, budget, thinkingBudget)
     )
       return
 

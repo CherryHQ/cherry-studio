@@ -543,6 +543,10 @@ describe('createRetryableWrap', () => {
     ['Invalid max_tokens value, the valid range of max_tokens is [1, 8192]', { max_tokens: 8192 }],
     ['Conversation exceeds the context window', { max_tokens: 8192 }],
     ['max_tokens must be at most 4096', { max_tokens: 16384 }],
+    ['max_tokens must be at most 4096', { max_tokens: 7000 }],
+    ['max_tokens must be at most 5000', { max_tokens: 13000, thinking: { budget_tokens: 4000 } }],
+    ['max_tokens must be at most 3000', { max_tokens: 8192, thinking: { budget_tokens: 4000 } }],
+    ['max_tokens must be at most 5000', { max_completion_tokens: 8192, thinking: { budget_tokens: 4000 } }],
     ['max_tokens must be at most 4096', { max_tokens: 13192, thinking: { budget_tokens: 5000 } }]
   ])('preserves a rejection that cannot be recovered by lowering the SDK budget: %s', async (message, body) => {
     const failure = budgetError(message, body)
