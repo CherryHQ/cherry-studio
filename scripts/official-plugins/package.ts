@@ -109,7 +109,10 @@ function resolveOutputDirectory(path: string): string {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     const parent = dirname(path)
     if (parent === path) throw error
-    return join(resolveOutputDirectory(parent), basename(path))
+    const candidate = join(resolveOutputDirectory(parent), basename(path))
+    // A dangling link also reports ENOENT. Preserve that failure before a later '..' erases the link.
+    if (lstatSync(candidate, { throwIfNoEntry: false })?.isSymbolicLink()) throw error
+    return candidate
   }
 }
 

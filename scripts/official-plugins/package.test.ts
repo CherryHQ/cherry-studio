@@ -90,6 +90,16 @@ describe('package directory', () => {
     }
   )
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- POSIX resolves symlinks before parent traversal.
+  it.skipIf(process.platform === 'win32')('does not publish through a dangling directory alias', async () => {
+    const { build, out } = fixture()
+    const link = build + '-link'
+    symlinkSync(join(build, 'removed'), link, 'dir')
+    await expect(packageDirectory(build, link + '/../out')).rejects.toThrow('ENOENT')
+    expect(existsSync(out)).toBe(false)
+    expect(readdirSync(build).sort()).toEqual(['com.cherryai.studio', 'plugin.json'])
+  })
+
   it('returns the caller-relative release path for a separate output directory', async () => {
     const { build, out } = fixture()
     const output = relative(process.cwd(), out)
