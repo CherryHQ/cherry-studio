@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "Dateibearbeitungen aus dieser Sitzung werden hier angezeigt.",
   "agent.diff.empty.title": "Noch keine Änderungen",
   "agent.diff.expand_full_file": "Vollständige Datei ausklappen",
+  "agent.diff.file_unavailable.description": "Diese Datei ist nicht mehr in der Liste der geänderten Dateien. Wähle eine andere Datei aus, um ihre Änderungen anzusehen.",
+  "agent.diff.file_unavailable.title": "Für diese Datei ist kein Diff verfügbar",
   "agent.diff.hide_file_tree": "Dateibaum ausblenden",
   "agent.diff.hunk_section_label": "Änderung {{index}} von {{total}}",
   "agent.diff.load_full_diff": "Vollständigen Diff laden",

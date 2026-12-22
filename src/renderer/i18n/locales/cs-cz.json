@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "Úpravy souborů z této relace se zobrazí zde.",
   "agent.diff.empty.title": "Zatím žádné změny",
   "agent.diff.expand_full_file": "Rozbalit celý soubor",
+  "agent.diff.file_unavailable.description": "Tento soubor už není v seznamu změněných souborů. Vyberte jiný soubor a zobrazte jeho změny.",
+  "agent.diff.file_unavailable.title": "Pro tento soubor není k dispozici žádný rozdíl",
   "agent.diff.hide_file_tree": "Skrýt strom souborů",
   "agent.diff.hunk_section_label": "Změna {{index}} z {{total}}",
   "agent.diff.load_full_diff": "Načíst celý diff",

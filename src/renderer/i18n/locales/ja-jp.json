@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "このセッションでのファイル編集がここに表示されます。",
   "agent.diff.empty.title": "変更はまだありません",
   "agent.diff.expand_full_file": "ファイル全体を展開",
+  "agent.diff.file_unavailable.description": "このファイルは変更されたファイルの一覧にありません。別のファイルを選択して差分を表示してください。",
+  "agent.diff.file_unavailable.title": "このファイルの差分はありません",
   "agent.diff.hide_file_tree": "ファイルツリーを隠す",
   "agent.diff.hunk_section_label": "変更 {{index}} / {{total}}",
   "agent.diff.load_full_diff": "すべての差分を読み込む",
