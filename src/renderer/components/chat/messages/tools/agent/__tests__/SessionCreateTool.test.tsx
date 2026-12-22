@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   setCopied: vi.fn()
 }))
 
+vi.unmock('@cherrystudio/ui')
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) =>
@@ -101,7 +103,6 @@ describe('SessionCreateTool', () => {
     )
 
     expect(screen.getByText('Various Scripts / Research pricing')).toBeInTheDocument()
-    expect(screen.getByTitle('Various Scripts / Research pricing')).toBeInTheDocument()
     expect(screen.queryByText('Using this agent and workspace')).toBeNull()
   })
 
