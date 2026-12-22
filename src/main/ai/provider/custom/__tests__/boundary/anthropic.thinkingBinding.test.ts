@@ -193,6 +193,30 @@ describe('Anthropic Messages thinking binding', () => {
     expect(headers.get('anthropic-beta')).toContain(beta)
   })
 
+  it('drops signed thinking before replaying history through a compatible Anthropic gateway', async () => {
+    const scope = {
+      request: {},
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      sdkConfig: {
+        providerId: 'custom-anthropic',
+        modelId,
+        providerSettings: { baseURL: 'https://gateway.example/v1' }
+      }
+    } as unknown as RequestScope
+    expect(anthropicThinkingBindingFeature.applies?.(scope)).toBe(true)
+    const context = { middlewares: [] } as unknown as AiRequestContext
+    for (const plugin of anthropicThinkingBindingFeature.contributeModelAdapters?.(scope) ?? []) {
+      await plugin.configureContext?.(context)
+    }
+    const middleware = context.middlewares?.[0]
+    const transformed = await middleware?.transformParams?.({ params: { prompt } as never } as never)
+    expect(transformed?.prompt).toEqual([
+      { ...question, content: [...question.content] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Earlier answer.' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Follow up.' }] }
+    ])
+  })
+
   it.each([
     { baseURL: 'https://gateway.example/v1' },
     { baseURL: 'https://api.anthropic.com.gateway.example/v1' },

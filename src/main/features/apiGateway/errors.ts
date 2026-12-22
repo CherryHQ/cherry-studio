@@ -257,6 +257,17 @@ function safeMessage(status: number | undefined, message: string | undefined): s
   return isDev && message && message.length > 0 ? message : fallback
 }
 
+function emptyBadRequestMessage(status: number, message: string, details: ProviderDetails | undefined): string {
+  if (
+    status !== 400 ||
+    !details ||
+    Object.keys(details.body).length > 0 ||
+    !/^(?:bad request|the request is invalid\.)$/i.test(message.trim())
+  )
+    return message
+  return `${message} The gateway returned no error details.`
+}
+
 function publicContextOverflowMessage(message: string | undefined): string {
   const detail =
     getSafeProviderErrorMessage({ message: redactSecretTokens(message ?? '') }) || 'Context length exceeded'
@@ -277,10 +288,13 @@ function normalizeProviderError(error: unknown): {
   if (status !== undefined)
     return {
       statusCode: status >= 200 && status < 300 ? 502 : status,
-      message:
+      message: emptyBadRequestMessage(
+        status,
         !details && status === 400 && category === 'context_length'
           ? publicContextOverflowMessage(message)
           : safeMessage(status, message),
+        details
+      ),
       type,
       category
     }
