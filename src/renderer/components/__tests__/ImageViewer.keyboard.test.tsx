@@ -4,6 +4,8 @@ import { t } from 'i18next'
 import { expect, it, vi } from 'vitest'
 
 import ImageViewer from '../ImageViewer'
+import { AppMarkdown } from '../markdown/AppMarkdown'
+import { MarkdownHostProvider } from '../markdown/MarkdownHostProvider'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => await importOriginal())
 
@@ -64,3 +66,33 @@ it.each([
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   await waitFor(() => expect(trigger).toHaveFocus())
 })
+
+it.each(['https://example.com/guide', './guide.md', '#section-1'])(
+  'separates keyboard navigation and preview for %s',
+  async (destination) => {
+    const user = userEvent.setup()
+    const openDestination = vi.fn()
+    render(
+      <MarkdownHostProvider openFilePath={openDestination} openExternalUrl={openDestination}>
+        <AppMarkdown>{`[![diagram](https://example.com/chart.png)](${destination})\n\n## Section 1`}</AppMarkdown>
+      </MarkdownHostProvider>
+    )
+    const scrollToSection = vi.fn()
+    screen.getByRole('heading', { name: 'Section 1' }).scrollIntoView = scrollToSection
+    const link = screen.getByRole('link', { name: 'diagram' })
+    const preview = screen.getByRole('button', { name: 'diagram' })
+    await user.tab()
+    expect(link).toHaveFocus()
+    await user.keyboard('{Enter}')
+    if (destination.startsWith('#')) expect(scrollToSection).toHaveBeenCalledWith({ block: 'start' })
+    else expect(openDestination).toHaveBeenCalledExactlyOnceWith(destination)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.tab()
+    expect(preview).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(openDestination).toHaveBeenCalledTimes(destination.startsWith('#') ? 0 : 1)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(preview).toHaveFocus())
+  }
+)
