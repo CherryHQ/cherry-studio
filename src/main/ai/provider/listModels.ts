@@ -1214,6 +1214,10 @@ const malibuFetcher: ModelFetcher = {
         .map((m) =>
           toModel(m.id, provider, {
             ownedBy: m.owned_by,
+            capabilities: [
+              ...(m.capabilities?.tools ? [MODEL_CAPABILITY.FUNCTION_CALL] : []),
+              ...(m.capabilities?.vision ? [MODEL_CAPABILITY.IMAGE_RECOGNITION] : [])
+            ],
             ...(m.context_length ? { contextWindow: m.context_length } : {}),
             ...(m.max_output_tokens ? { maxOutputTokens: m.max_output_tokens } : {})
           })
