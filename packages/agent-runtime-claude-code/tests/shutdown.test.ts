@@ -93,6 +93,47 @@ it('confirms shutdown without waiting 10s when cold-start spawn emits error with
   }
 })
 
+it('confirms shutdown when the synthetic Windows shell ENOENT arrives with a shell pid', async () => {
+  // cross-spawn replaces the `cmd.exe` shell's exit with this synthetic ENOENT:
+  // the shell pid exists even though the runtime executable never launched, so
+  // no `exit` event will ever arrive to settle the exit barrier.
+  const directory = await mkdtemp(join(tmpdir(), 'cherry-claude-shutdown-shell-enoent-'))
+  const wire = wireProcess()
+  wire.process.stdin.removeAllListeners('finish')
+  Object.defineProperty(wire.process, 'pid', { value: 42_424, configurable: true })
+  wire.process.kill = () => true
+  const runtime = createClaudeCodeRuntime({
+    backendId: runtimeId<'backend'>('shutdown-shell-enoent'),
+    configDir: directory
+  })
+  try {
+    const root = confirmed(
+      await runtime.create({
+        cwd: directory,
+        env: {},
+        spawnClaudeCodeProcess: () => {
+          queueMicrotask(() => {
+            wire.process.emit(
+              'error',
+              Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT', syscall: 'spawn claude' })
+            )
+          })
+          return wire.process
+        }
+      })
+    )
+    await root.claude.supportedCommands()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    expect(await runtime.shutdown()).toMatchObject({ status: 'confirmed' })
+    await runtime.settled()
+  } finally {
+    vi.useRealTimers()
+    wire.exit()
+    await runtime.shutdown()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 it('confirms shutdown when spawnClaudeCodeProcess throws synchronously before a child exists', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cherry-claude-shutdown-spawn-throw-'))
   const runtime = createClaudeCodeRuntime({

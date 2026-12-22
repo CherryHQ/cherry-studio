@@ -113,7 +113,10 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     })
   }
 
-  async validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): Promise<void> {
+  async validateSession(
+    session: AgentSessionEntity,
+    opts?: { useAgentDefaultModel?: boolean; headless?: boolean }
+  ): Promise<void> {
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     const effectiveModel = opts?.useAgentDefaultModel ? agent?.model : (session.model ?? agent?.model)
     if (!agent || !session.workspace?.path || !effectiveModel)

@@ -12,6 +12,8 @@ vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.
 vi.mock('@renderer/i18n/resolver', async () => ({ default: (await import('i18next')).createInstance() }))
 
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { toast } from '../toast'
 
@@ -94,6 +96,58 @@ it('keeps Cloud rate limits retryable even when their text mentions quota', asyn
   expect(shown.action?.label).toBe(enUS['toast.error.retry'])
   await shown.action!.onClick()
   expect(retry).toHaveBeenCalledOnce()
+})
+
+describe('admission runtime errors', () => {
+  const admissionPayload = {
+    name: 'ClaudeCodeRuntimeUnavailableError',
+    message: 'Claude Agent is not ready.',
+    stack: null,
+    i18nKey: 'claude_code_runtime_missing',
+    detailI18nKey: 'claude_code_runtime_missing_detail'
+  }
+
+  it('shows the localized runtime-missing recovery copy instead of the legacy message', () => {
+    const admissionError = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, admissionPayload.message, admissionPayload)
+    const key = toast.errorFromException(admissionError)
+    expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
+      title: enUS['error.claude_code_runtime_missing'],
+      details: enUS['error.claude_code_runtime_missing_detail']
+    })
+  })
+
+  it('prefers the runtime copy even when the failed message carries a model provider', () => {
+    const admissionError = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, admissionPayload.message, admissionPayload)
+    const key = toast.errorFromException(admissionError, {
+      provider: { id: 'anthropic', name: 'Anthropic' },
+      modelName: 'claude-sonnet-4-5'
+    })
+    expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
+      title: enUS['error.claude_code_runtime_missing'],
+      details: enUS['error.claude_code_runtime_missing_detail']
+    })
+  })
+
+  it('prefers other unattributed app-owned copy over the caller model provider, like ErrorBlock', () => {
+    // The presentation rule follows error attribution, not a Claude-specific
+    // key prefix: a non-Claude app-owned error with no `providerId` of its own
+    // keeps its localized title/detail even when the caller supplies the
+    // failed message's model provider as context.
+    const key = toast.errorFromException(
+      {
+        name: 'NonVisionImageOcrError',
+        message: 'Image unreadable',
+        i18nKey: 'image_unreadable_for_non_vision_model',
+        detailI18nKey: 'ocr_detail_failed',
+        detailI18nValues: { reason: 'processor exploded' }
+      },
+      { provider: { id: 'openai', name: 'OpenAI' }, modelName: 'gpt-test' }
+    )
+    expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
+      title: enUS['error.image_unreadable_for_non_vision_model'],
+      details: enUS['error.ocr_detail_failed'].replace('{{reason}}', 'processor exploded')
+    })
+  })
 })
 
 describe('DSH runtime startup toasts', () => {

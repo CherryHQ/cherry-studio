@@ -56,9 +56,29 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const outputLimit = serialized.i18nKey === 'output_token_limit_reached'
   const presentation: ErrorToastPresentation =
     planQuota || outputLimit ? { type: 'warning' } : errorToastPresentations[category]
-  const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
+  const providerDetails = planQuota ? cloudPresentation.text : providerErrorText(serialized)
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
+  // Errors carrying renderer-facing recovery copy in `i18nKey`/`detailI18nKey`
+  // (e.g. `ClaudeCodeRuntimeUnavailableError` via `AI_REQUEST_FAILED`, OCR
+  // fallback failures) would lose it to `providerErrorText` and the legacy
+  // message alone. Use the same presentation rule as `ErrorBlock`: app-owned
+  // copy wins unless the *error itself* is attributed to a provider
+  // (`error.providerId`) or its title needs `<provider>` interpolation that
+  // plain `t()` cannot supply. The caller's model provider is context, not
+  // attribution, so it never blocks app-owned copy on either surface.
+  const errorBag = serialized as unknown as Record<string, unknown>
+  const appOwnedKey = typeof errorBag.i18nKey === 'string' ? `error.${errorBag.i18nKey}` : ''
+  const hasAppOwnedKey = appOwnedKey !== '' && i18n.exists(appOwnedKey)
+  const errorProviderId = typeof errorBag.providerId === 'string' ? errorBag.providerId : undefined
+  const localizedAppOwnedTitle = hasAppOwnedKey ? i18n.t(appOwnedKey) : ''
+  const useAppOwnedCopy =
+    hasAppOwnedKey && (outputLimit || (!errorProviderId && !localizedAppOwnedTitle.includes('<provider>')))
+  const detailFullKey = typeof errorBag.detailI18nKey === 'string' ? `error.${errorBag.detailI18nKey}` : ''
+  const hasAppOwnedDetail = detailFullKey !== '' && i18n.exists(detailFullKey)
+  const detailValues = errorBag.detailI18nValues as Record<string, string> | undefined
+  const appOwnedTitle = useAppOwnedCopy ? localizedAppOwnedTitle : undefined
+  const appOwnedDetails = useAppOwnedCopy && hasAppOwnedDetail ? i18n.t(detailFullKey, detailValues) : undefined
   const configure = provider
     ? () =>
         openSettingsTab(
@@ -87,9 +107,8 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       ? i18n.t('error.output_token_limit_reached')
       : planQuota
         ? i18n.t('models.detail.quota_insufficient_for_request')
-        : category === 'unknown'
-          ? details || i18n.t('error.unknown')
-          : i18n.t(diagnosisKey),
+        : (appOwnedTitle ??
+          (category === 'unknown' ? providerDetails || i18n.t('error.unknown') : i18n.t(diagnosisKey))),
     description:
       [
         context.mcpServer?.name ?? provider?.name,
@@ -100,7 +119,9 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       ]
         .filter(Boolean)
         .join(' · ') || undefined,
-    details: category === 'unknown' && !outputLimit ? undefined : details,
+    details: planQuota
+      ? providerDetails
+      : (appOwnedDetails ?? (category === 'unknown' && !outputLimit ? undefined : providerDetails)),
     action:
       run && actionKind
         ? {
