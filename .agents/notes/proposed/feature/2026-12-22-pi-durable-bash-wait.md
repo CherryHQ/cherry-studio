@@ -33,6 +33,8 @@ After promotion, Agent Stop and runtime reconnection leave the task running. Exp
 
 ### Completion
 
+[Bash completion wakeups](2026-12-22-pi-durable-bash-wakeup.md) proposes replacing the idle rule below and in AC6 for eligible tasks. The remaining rules still apply.
+
 Update the existing task record immediately. For a running receipt, queue one bounded summary for the owning conversation’s next model request, including a subsequent step in the same turn. Include execution identity, actual exit status or stop reason, and the output cursor. Keep logs behind task reads. Deduplicate by execution across reconnects and replay. Never create a second tool result, wake an idle model or deliver to another conversation. Discard pending delivery when the conversation is deleted.
 
 ## Alternatives considered
