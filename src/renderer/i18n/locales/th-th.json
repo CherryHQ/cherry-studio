@@ -223,7 +223,6 @@
   "agent.input.placeholder_streaming": "เอเจนต์กำลังทำงาน — {{sendKey}} เพื่อส่งข้อความถัดไป {{steerKey}} เพื่อสั่งงานทันที",
   "agent.input.suggestions.hint": "คาดเดาข้อความถัดไปหลังจากเอเจนต์ตอบ กด Tab เพื่อเติมโดยไม่ส่ง ใช้คำขอโมเดลเพิ่มเติมขนาดเล็ก",
   "agent.input.suggestions.label": "การคาดเดาพรอมต์",
-  "agent.manage.title": "จัดการเอเจนต์",
   "agent.memory.button": "ความจำ",
   "agent.memory.conflict": "ไฟล์ถูกแก้ไขในเซสชันอื่นและโหลดใหม่แล้ว โปรดตรวจสอบเนื้อหาล่าสุดก่อนบันทึกอีกครั้ง",
   "agent.memory.copied": "คัดลอกแล้ว",

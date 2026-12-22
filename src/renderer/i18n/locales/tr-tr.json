@@ -223,7 +223,6 @@
   "agent.input.placeholder_streaming": "Ajan çalışıyor — {{sendKey}} bir takip iletisini sıraya alır, {{steerKey}} ise ajanı hemen yönlendirir.",
   "agent.input.suggestions.hint": "Ajan yanıtından sonra sonraki mesajı tahmin eder. Tab, göndermeden doldurur. Modele küçük bir ek istek gönderir.",
   "agent.input.suggestions.label": "İstem tahmini",
-  "agent.manage.title": "Ajanları Yönet",
   "agent.memory.button": "Bellek",
   "agent.memory.conflict": "Dosya başka bir oturumda değiştirildi ve yeniden yüklendi. Tekrar kaydetmeden önce en son içeriği kontrol edin.",
   "agent.memory.copied": "Kopyalandı",

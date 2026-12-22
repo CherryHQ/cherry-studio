@@ -223,7 +223,6 @@
   "agent.input.placeholder_streaming": "Agent pracuje — {{sendKey}} zařadí další zprávu do fronty, {{steerKey}} ji okamžitě nasměruje.",
   "agent.input.suggestions.hint": "Po odpovědi agenta navrhne jeden další prompt. Klávesa Tab jej vloží bez odeslání. Využívá jeden malý dodatečný požadavek na model.",
   "agent.input.suggestions.label": "Predikce promptů",
-  "agent.manage.title": "Spravovat agenty",
   "agent.memory.button": "Paměť",
   "agent.memory.conflict": "Tento soubor byl změněn v jiné relaci a byl znovu načten. Před dalším uložením si zkontrolujte nejnovější obsah.",
   "agent.memory.copied": "Zkopírováno",

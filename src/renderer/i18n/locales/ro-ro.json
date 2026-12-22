@@ -223,7 +223,6 @@
   "agent.input.placeholder_streaming": "Agentul lucrează — {{sendKey}} adaugă la coadă un mesaj, {{steerKey}} ghidează acum.",
   "agent.input.suggestions.hint": "Anticipează următorul mesaj după răspunsul agentului. Tab îl completează fără a-l trimite. Folosește o mică solicitare suplimentară către model.",
   "agent.input.suggestions.label": "Predicția prompturilor",
-  "agent.manage.title": "Gestionează agenți",
   "agent.memory.button": "Memorie",
   "agent.memory.conflict": "Fișierul a fost modificat într-o altă sesiune și a fost reîncărcat. Verifică cel mai recent conținut înainte de a salva din nou.",
   "agent.memory.copied": "Copiat",
