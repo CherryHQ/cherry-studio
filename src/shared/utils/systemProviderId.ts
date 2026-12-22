@@ -32,6 +32,7 @@ export const SystemProviderIdSchema = z.enum([
   'gpustack',
   'grok',
   'groq',
+  'hopscotch',
   'huggingface',
   'jina',
   'lanyun',
