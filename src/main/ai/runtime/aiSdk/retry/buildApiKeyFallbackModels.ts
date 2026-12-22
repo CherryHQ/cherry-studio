@@ -2,6 +2,7 @@ import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/ai-core'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
 import { providerService } from '@main/data/services/ProviderService'
 import type { CompactionSink } from '@shared/ai/compaction'
+import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -27,9 +28,14 @@ export interface BuildApiKeyFallbackModelsArgs {
 export function storedKeyGuard(providerId: string, id: string, key: string, signal?: AbortSignal) {
   return () => {
     signal?.throwIfAborted()
-    const entries = providerService.getApiKeys(providerId, { enabled: true })
-    const matches = entries.filter((entry) => entry.id === id)
-    return matches.length === 1 && matches[0].isEnabled && matches[0].key === key
+    try {
+      const entries = providerService.getApiKeys(providerId, { enabled: true })
+      const matches = entries.filter((entry) => entry.id === id)
+      return matches.length === 1 && matches[0].isEnabled && matches[0].key === key
+    } catch (error) {
+      if (isDataApiResourceNotFoundError(error, 'Provider') && error.details?.id === providerId) return false
+      throw error
+    }
   }
 }
 

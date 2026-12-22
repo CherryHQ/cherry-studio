@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DataApiErrorFactory } from '@shared/data/api/errors'
+
 import { makeModel, makeProvider } from '../../../../__tests__/fixtures'
 
 const resolveLanguageModel = vi.fn()
@@ -17,7 +19,7 @@ vi.mock('@main/data/services/ProviderService', () => ({
   providerService: { getApiKeys: (...args: unknown[]) => getApiKeys(...args) }
 }))
 
-const { buildApiKeyFallbackModels } = await import('../buildApiKeyFallbackModels')
+const { buildApiKeyFallbackModels, storedKeyGuard } = await import('../buildApiKeyFallbackModels')
 
 describe('buildApiKeyFallbackModels', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -123,6 +125,53 @@ describe('buildApiKeyFallbackModels', () => {
       if (condition !== 'during-resolution') expect(resolveLanguageModel).not.toHaveBeenCalled()
     }
   )
+
+  it('skips a provider removed during asynchronous setup before binding usage or resolving the model', async () => {
+    getApiKeys.mockReturnValue([
+      { id: 'one', key: 'synthetic-one', isEnabled: true },
+      { id: 'two', key: 'synthetic-two', isEnabled: true }
+    ])
+    const createUsagePlugin = vi.fn()
+    buildAgentParams.mockImplementationOnce(async () => {
+      getApiKeys.mockImplementation(() => {
+        throw DataApiErrorFactory.notFound('Provider', 'provider')
+      })
+      return { credentialReceipt: { attribution: 'matched', id: 'two', masked: '****' } }
+    })
+    const [resolve] = buildApiKeyFallbackModels({
+      request: { uniqueModelId: 'provider::model' } as never,
+      provider: makeProvider({ id: 'provider' }),
+      model: makeModel({ id: 'provider::model', providerId: 'provider' }),
+      assistant: undefined,
+      signal: undefined,
+      extraFeatures: [],
+      primaryCredentialReceipt: { attribution: 'explicit', id: 'one', masked: '****' },
+      createUsagePlugin
+    })
+
+    await expect(resolve()).resolves.toBeNull()
+    expect(buildAgentParams).toHaveBeenCalledTimes(1)
+    expect(createUsagePlugin).not.toHaveBeenCalled()
+    expect(resolveLanguageModel).not.toHaveBeenCalled()
+  })
+
+  it('does not swallow unrelated lookup failures or cancellation at dispatch', () => {
+    const controller = new AbortController()
+    const current = storedKeyGuard('provider', 'two', 'synthetic-two', controller.signal)
+    for (const failure of [
+      DataApiErrorFactory.notFound('Provider', 'other'),
+      DataApiErrorFactory.notFound('Model', 'provider'),
+      new Error('storage unavailable')
+    ]) {
+      getApiKeys.mockImplementationOnce(() => {
+        throw failure
+      })
+      expect(current).toThrow(failure)
+    }
+    controller.abort(new Error('cancelled before lookup'))
+    expect(current).toThrow('cancelled before lookup')
+    expect(getApiKeys).toHaveBeenCalledTimes(3)
+  })
 
   it('does not read the key pool for an override or an unknown serving credential', () => {
     const provider = makeProvider({ id: 'provider' })
