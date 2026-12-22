@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
-import { type ReactNode, useSyncExternalStore } from 'react'
+import { type ReactNode, type UIEvent, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,6 +16,7 @@ import { toast } from '@renderer/services/toast'
 import { formatRelativeTime } from '@renderer/utils/time'
 import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 
+import KnowledgeItemList from '../KnowledgeItemList'
 import KnowledgeItemRow from '../KnowledgeItemRow'
 import { createDirectoryItem, createFileItem, createNoteItem, createUrlItem } from './testUtils'
 
@@ -28,6 +29,36 @@ vi.mock('@data/hooks/useDataApi', () => ({
 
 vi.mock('@renderer/data/hooks/useCache', () => ({
   useSharedCacheValue: (...args: unknown[]) => mockUseSharedCacheValue(...args)
+}))
+
+vi.mock('@renderer/components/VirtualList', () => ({
+  DynamicVirtualList: <T,>({
+    list,
+    children,
+    keepMountedIndexes = [],
+    onScroll
+  }: {
+    list: T[]
+    children: (item: T) => ReactNode
+    keepMountedIndexes?: readonly number[]
+    onScroll?: (event: UIEvent<HTMLDivElement>) => void
+  }) => {
+    const [scrolled, setScrolled] = useState(false)
+    return (
+      <div
+        role="rowgroup"
+        onScroll={(event) => {
+          setScrolled(true)
+          onScroll?.(event)
+        }}>
+        {list.map((item, index) =>
+          !scrolled || index === 0 || keepMountedIndexes.includes(index) ? (
+            <div key={index}>{children(item)}</div>
+          ) : null
+        )}
+      </div>
+    )
+  }
 }))
 
 vi.mock('@renderer/utils/time', () => ({
@@ -234,6 +265,41 @@ describe('KnowledgeItemRow', () => {
       error: undefined
     })
     mockUseSharedCacheValue.mockReturnValue(undefined)
+  })
+
+  it('keeps focus on a real row outside the visible range until focus moves to another row', () => {
+    const items = Array.from({ length: 6 }, (_, index) =>
+      createNoteItem({ id: `note-${index}`, content: `Note ${index}` })
+    )
+    render(
+      <KnowledgeItemList
+        items={items}
+        isLoading={false}
+        hasMore={false}
+        isLoadingMore={false}
+        onLoadMore={() => undefined}
+        selectedIds={new Set()}
+        onToggleOne={() => undefined}
+        onToggleAll={() => undefined}
+        onActivate={() => undefined}
+        onDelete={() => undefined}
+        onPreviewSource={() => undefined}
+        onReindex={() => undefined}
+        onViewChunks={() => undefined}
+      />
+    )
+    const row = screen.getByText('Note 5').closest<HTMLElement>('[role="row"]')!
+    const checkbox = within(row).getByRole('checkbox')
+    act(() => checkbox.focus())
+
+    fireEvent.scroll(screen.getByRole('rowgroup'))
+
+    expect(checkbox).toHaveFocus()
+    expect(screen.getByText('Note 5')).toBeInTheDocument()
+    const firstRow = screen.getByText('Note 0').closest<HTMLElement>('[role="row"]')!
+    act(() => firstRow.focus())
+    expect(firstRow).toHaveFocus()
+    expect(screen.queryByText('Note 5')).not.toBeInTheDocument()
   })
 
   it.each([
