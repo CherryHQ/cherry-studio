@@ -187,7 +187,10 @@ describe('regression execution plan', () => {
 
   it.each([
     ['notes', ['N-01', 'MP-11', 'MP-74', 'MP-75', 'MP-76', 'MP-77', 'MP-78', 'MP-79']],
-    ['knowledge', ['K-01', 'MP-59', 'MP-60', 'MP-61', 'MP-62', 'MP-63', 'MP-64', 'MP-65', 'MP-66', 'MP-67', 'MP-176']],
+    [
+      'knowledge',
+      ['K-01', 'MP-59', 'MP-60', 'MP-61', 'MP-62', 'MP-63', 'MP-64', 'MP-65', 'MP-66', 'MP-67', 'MP-176', 'MP-178']
+    ],
     ['code-tools', ['CODE-01', 'CODE-03']],
     ['paintings', ['MP-91']],
     ['translation', ['T-01', 'T-02', 'MP-81', 'MP-82', 'MP-83', 'MP-85', 'MP-86']]
@@ -202,7 +205,7 @@ describe('regression execution plan', () => {
     ['knowledge-smoke', ['K-01']],
     ['mini-app-pinning', ['MP-103']],
     ['marketplace-smoke', ['MARKET-01']],
-    ['scheduled-tasks', ['MP-58']],
+    ['scheduled-tasks', ['MP-58', 'MP-145']],
     ['chat-error-recovery', ['MP-17']],
     ['chat-web-tools', ['MP-10', 'MP-35']],
     ['message-token-details', ['MP-39']],
