@@ -45,8 +45,8 @@ import { ENDPOINT_TYPE, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { formatApiHost, withoutTrailingApiVersion } from '@shared/utils/api'
-import { formatGatewayModelId } from '@shared/utils/apiGateway'
-import { isVisionModel, supportsDynamicallyLoadedTools } from '@shared/utils/model'
+import { formatGatewayModelId, getClaudeCodeGatewayApiModelId } from '@shared/utils/apiGateway'
+import { isGatewayRoutableModel, isVisionModel, supportsDynamicallyLoadedTools } from '@shared/utils/model'
 import { isExternalCliProvider, isSupportFastMode } from '@shared/utils/provider'
 import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
@@ -807,8 +807,15 @@ function deriveRouteFacts(
     }
   }
 
-  const slotModelId = (ref: RuntimeModelRef) =>
-    toGatewayModelId(ref, isFirstPartyAnthropicSlot(ref, primaryRef, primaryBaseUrl))
+  const siblingsByProvider = new Map<string, Model[]>()
+  const slotModelId = (ref: RuntimeModelRef) => {
+    let siblings = siblingsByProvider.get(ref.providerId)
+    if (!siblings) {
+      siblings = modelService.list({ providerId: ref.providerId, enabled: true }).filter(isGatewayRoutableModel)
+      siblingsByProvider.set(ref.providerId, siblings)
+    }
+    return toGatewayModelId(ref, isFirstPartyAnthropicSlot(ref, primaryRef, primaryBaseUrl), siblings)
+  }
   return {
     branch: 'gateway',
     baseUrl: application.get('ApiGatewayService').getInternalGatewayOrigin(),
@@ -908,24 +915,10 @@ function resolveRuntimeModelRef(
   }
 }
 
-/** Matches the internal gateway's endpoint preference without modifying the model catalog. */
-function usesAnthropicMessagesEndpoint(ref: RuntimeModelRef): boolean {
-  if (!ref.provider || !ref.model) return false
-  return (
-    resolveEffectiveEndpoint(ref.provider, ref.model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES).endpointType ===
-    ENDPOINT_TYPE.ANTHROPIC_MESSAGES
-  )
-}
-
-/**
- * Gateway-slotted id. Anthropic-dialect slots keep the `[1m]` marker, which raises
- * the CLI's local budget; the CLI strips it before egress and the gateway tolerates a stray marker.
- */
-function toGatewayModelId(ref: RuntimeModelRef, isAnthropicNative: boolean): string {
-  const apiModelId = usesAnthropicMessagesEndpoint(ref)
-    ? with1mSuffix(ref.apiModelId, ref.contextWindow, isAnthropicNative)
-    : ref.apiModelId
-  return formatGatewayModelId(ref.providerId, apiModelId)
+/** The CLI uses each slot's declared window for its local budget and strips the marker before egress. */
+function toGatewayModelId(ref: RuntimeModelRef, isAnthropicNative: boolean, siblings: readonly Model[]): string {
+  const alias = ref.model ? getClaudeCodeGatewayApiModelId(ref.model, siblings) : ref.apiModelId
+  return formatGatewayModelId(ref.providerId, with1mSuffix(alias, ref.contextWindow, isAnthropicNative))
 }
 
 /** Each gateway slot resolves its own provider for the first-party context-window policy. */

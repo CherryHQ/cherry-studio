@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-02-claude-code-copilot-opus-55-alias.md
+2026-11-02-claude-code-copilot-opus-55-alias.md: 2d0ab6839fa6760d4448e5be75cbea3d49f49de4
+2026-11-02-claude-code-copilot-opus-55-alias.zh.md: 64c15c39d94c722ce7d773634f17fceb5ab2c4e1
