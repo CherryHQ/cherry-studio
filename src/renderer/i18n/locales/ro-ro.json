@@ -605,8 +605,6 @@
   "agent.tasks.logs.label": "Istoric rulări",
   "agent.tasks.logs.loadError": "Nu s-a reușit încărcarea istoricului de execuție",
   "agent.tasks.logs.missed": "Ratată",
-  "agent.tasks.logs.runCancelled": "Această rulare a fost anulată",
-  "agent.tasks.logs.runFailed": "Această rulare a eșuat",
   "agent.tasks.logs.running": "Alergând...",
   "agent.tasks.logs.skipped": "Omisă",
   "agent.tasks.name.label": "Nume",

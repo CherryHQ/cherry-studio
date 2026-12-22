@@ -605,8 +605,6 @@
   "agent.tasks.logs.label": "Ιστορικό εκτελέσεων",
   "agent.tasks.logs.loadError": "Αποτυχία φόρτωσης ιστορικού εκτέλεσης",
   "agent.tasks.logs.missed": "Δεν εκτελέστηκε",
-  "agent.tasks.logs.runCancelled": "Αυτή η εκτέλεση ακυρώθηκε",
-  "agent.tasks.logs.runFailed": "Αυτή η εκτέλεση απέτυχε",
   "agent.tasks.logs.running": "Τρέχει...",
   "agent.tasks.logs.skipped": "Παραλείφθηκε",
   "agent.tasks.name.label": "Όνομα",

@@ -605,8 +605,6 @@
   "agent.tasks.logs.label": "Çalıştırma Geçmişi",
   "agent.tasks.logs.loadError": "Çalıştırma geçmişi yüklenemedi",
   "agent.tasks.logs.missed": "Kaçırıldı",
-  "agent.tasks.logs.runCancelled": "Bu çalıştırma iptal edildi",
-  "agent.tasks.logs.runFailed": "Bu çalıştırma başarısız oldu",
   "agent.tasks.logs.running": "Çalışıyor...",
   "agent.tasks.logs.skipped": "Atlandı",
   "agent.tasks.name.label": "Ad",

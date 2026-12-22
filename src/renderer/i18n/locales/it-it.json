@@ -605,8 +605,6 @@
   "agent.tasks.logs.label": "Cronologia delle esecuzioni",
   "agent.tasks.logs.loadError": "Impossibile caricare la cronologia delle esecuzioni",
   "agent.tasks.logs.missed": "Non eseguito",
-  "agent.tasks.logs.runCancelled": "Questa esecuzione è stata annullata",
-  "agent.tasks.logs.runFailed": "Questa esecuzione non è riuscita",
   "agent.tasks.logs.running": "In esecuzione...",
   "agent.tasks.logs.skipped": "Saltato",
   "agent.tasks.name.label": "Nome",

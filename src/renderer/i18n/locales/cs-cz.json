@@ -605,8 +605,6 @@
   "agent.tasks.logs.label": "Historie spuštění",
   "agent.tasks.logs.loadError": "Nepodařilo se načíst historii spuštění",
   "agent.tasks.logs.missed": "Zmeškáno",
-  "agent.tasks.logs.runCancelled": "Tento běh byl zrušen",
-  "agent.tasks.logs.runFailed": "Toto spuštění selhalo",
   "agent.tasks.logs.running": "Probíhá...",
   "agent.tasks.logs.skipped": "Přeskočeno",
   "agent.tasks.name.label": "Název",

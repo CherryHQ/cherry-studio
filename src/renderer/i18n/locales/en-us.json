@@ -605,8 +605,6 @@
   "agent.tasks.logs.label": "Run History",
   "agent.tasks.logs.loadError": "Failed to load run history",
   "agent.tasks.logs.missed": "Missed",
-  "agent.tasks.logs.runCancelled": "This run was cancelled",
-  "agent.tasks.logs.runFailed": "This run failed",
   "agent.tasks.logs.running": "Running...",
   "agent.tasks.logs.skipped": "Skipped",
   "agent.tasks.name.label": "Name",

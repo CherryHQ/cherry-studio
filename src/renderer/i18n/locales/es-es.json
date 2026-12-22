@@ -605,8 +605,6 @@
   "agent.tasks.logs.label": "Historial de ejecución",
   "agent.tasks.logs.loadError": "Error al cargar el historial de ejecución",
   "agent.tasks.logs.missed": "No ejecutado",
-  "agent.tasks.logs.runCancelled": "Esta ejecución se canceló",
-  "agent.tasks.logs.runFailed": "Esta ejecución falló",
   "agent.tasks.logs.running": "Corriendo...",
   "agent.tasks.logs.skipped": "Omitido",
   "agent.tasks.name.label": "Nombre",

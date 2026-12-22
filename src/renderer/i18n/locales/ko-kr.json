@@ -605,8 +605,6 @@
   "agent.tasks.logs.label": "실행 기록",
   "agent.tasks.logs.loadError": "실행 기록을 불러오지 못했습니다",
   "agent.tasks.logs.missed": "놓침",
-  "agent.tasks.logs.runCancelled": "이 실행이 취소되었습니다",
-  "agent.tasks.logs.runFailed": "이번 실행이 실패했습니다",
   "agent.tasks.logs.running": "실행 중...",
   "agent.tasks.logs.skipped": "건너뜀",
   "agent.tasks.name.label": "이름",

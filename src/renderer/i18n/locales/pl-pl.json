@@ -627,8 +627,6 @@
   "agent.tasks.logs.label": "Historia uruchomień",
   "agent.tasks.logs.loadError": "Nie udało się załadować historii uruchomień",
   "agent.tasks.logs.missed": "Nie uruchomiono",
-  "agent.tasks.logs.runCancelled": "To uruchomienie zostało anulowane",
-  "agent.tasks.logs.runFailed": "To uruchomienie nie powiodło się",
   "agent.tasks.logs.running": "Wykonywanie...",
   "agent.tasks.logs.skipped": "Pominięto",
   "agent.tasks.name.label": "Nazwa",

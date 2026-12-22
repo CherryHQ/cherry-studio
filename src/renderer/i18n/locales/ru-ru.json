@@ -627,8 +627,6 @@
   "agent.tasks.logs.label": "История запусков",
   "agent.tasks.logs.loadError": "Не удалось загрузить историю запусков",
   "agent.tasks.logs.missed": "Не выполнено",
-  "agent.tasks.logs.runCancelled": "Этот запуск был отменён",
-  "agent.tasks.logs.runFailed": "Этот запуск завершился ошибкой",
   "agent.tasks.logs.running": "Бежит...",
   "agent.tasks.logs.skipped": "Пропущено",
   "agent.tasks.name.label": "Название",

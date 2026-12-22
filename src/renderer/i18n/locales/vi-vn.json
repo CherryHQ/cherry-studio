@@ -605,8 +605,6 @@
   "agent.tasks.logs.label": "Lịch sử chạy",
   "agent.tasks.logs.loadError": "Không tải được lịch sử chạy",
   "agent.tasks.logs.missed": "Đã bỏ lỡ",
-  "agent.tasks.logs.runCancelled": "Lần chạy này đã bị hủy",
-  "agent.tasks.logs.runFailed": "Lần chạy này thất bại",
   "agent.tasks.logs.running": "Đang chạy...",
   "agent.tasks.logs.skipped": "Đã bỏ qua",
   "agent.tasks.name.label": "Tên",

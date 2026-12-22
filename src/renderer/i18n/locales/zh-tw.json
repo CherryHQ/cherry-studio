@@ -605,8 +605,6 @@
   "agent.tasks.logs.label": "執行歷史",
   "agent.tasks.logs.loadError": "載入執行歷史失敗",
   "agent.tasks.logs.missed": "已錯過",
-  "agent.tasks.logs.runCancelled": "本次執行已取消",
-  "agent.tasks.logs.runFailed": "本次執行失敗",
   "agent.tasks.logs.running": "執行中...",
   "agent.tasks.logs.skipped": "已略過",
   "agent.tasks.name.label": "名稱",

@@ -605,8 +605,6 @@
   "agent.tasks.logs.label": "ประวัติการรัน",
   "agent.tasks.logs.loadError": "ไม่สามารถโหลดประวัติการรัน",
   "agent.tasks.logs.missed": "พลาดการรัน",
-  "agent.tasks.logs.runCancelled": "การรันครั้งนี้ถูกยกเลิก",
-  "agent.tasks.logs.runFailed": "การเรียกใช้ครั้งนี้ล้มเหลว",
   "agent.tasks.logs.running": "กำลังรัน...",
   "agent.tasks.logs.skipped": "ข้าม",
   "agent.tasks.name.label": "ชื่อ",
