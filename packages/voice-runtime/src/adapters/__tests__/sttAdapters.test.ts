@@ -10,9 +10,57 @@ describe('STT adapters', () => {
       mimeType: 'audio/wav',
       prompt: 'ignored'
     })
-    const form = fetchMock.mock.calls[0]![1]!.body as FormData
+    const init = fetchMock.mock.calls[0]![1]!
+    expect(init.body).toBeInstanceOf(Uint8Array)
+    const form = await new Response(init.body, { headers: init.headers }).formData()
     expect(form.get('chunking_strategy')).toBe('auto')
     expect(form.has('prompt')).toBe(false)
+    const file = form.get('file') as File
+    expect(file.type).toBe('audio/wav')
+    expect(file.name).toBe('speech.wav')
+    expect(file.size).toBe(31 * 32000)
+  })
+
+  it('builds multipart upload bytes without relying on binary Blob construction', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ text: 'portable' }))
+    const OriginalBlob = globalThis.Blob
+    const audio = new Uint8Array([0x52, 0x49, 0x46, 0x46])
+    class NoBinaryBlob extends OriginalBlob {
+      constructor(parts?: BlobPart[], options?: BlobPropertyBag) {
+        if (parts?.some((part) => part instanceof Uint8Array || ArrayBuffer.isView(part))) {
+          throw new Error('Binary Blob is unavailable in this runtime')
+        }
+        super(parts, options)
+      }
+    }
+    vi.stubGlobal('Blob', NoBinaryBlob)
+    let result: Awaited<ReturnType<ReturnType<typeof createOpenAiSttBatchAdapter>['transcribe']>>
+    try {
+      const adapter = createOpenAiSttBatchAdapter(
+        { apiKey: 'test', headers: { 'content-type': 'application/json' } },
+        { fetch: fetchMock }
+      )
+      result = await adapter.transcribe({
+        audio,
+        filename: 'clip"\r\n.wav',
+        mimeType: 'audio/wav\r\nX-Injected: 1',
+        language: 'en',
+        prompt: 'hello'
+      })
+    } finally {
+      vi.stubGlobal('Blob', OriginalBlob)
+    }
+
+    expect(result).toEqual({ text: 'portable' })
+    const init = fetchMock.mock.calls[0]![1]!
+    expect(init.body).toBeInstanceOf(Uint8Array)
+    const form = await new Response(init.body, { headers: init.headers }).formData()
+    expect(form.get('language')).toBe('en')
+    expect(form.get('prompt')).toBe('hello')
+    const file = form.get('file') as File
+    expect(file.name).toBe('clip___.wav')
+    expect(file.type).toBe('audio/wav')
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(audio)
   })
 
   it('supports OpenAI batch multipart JSON and text/plain responses while rejecting malformed JSON', async () => {
