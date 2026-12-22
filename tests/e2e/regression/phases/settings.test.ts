@@ -26,6 +26,7 @@ import { selectVisibleModel } from '../helpers/models'
 import { selectSidebarApp, dismissOnboarding, openHelpMenu } from '../helpers/navigation'
 import { closeSettings, openSettingsSection } from '../helpers/settings'
 import { revealVirtualized } from '../helpers/virtualList'
+import { contextCompressModelWarning } from '../scenarios/contextCompressModelWarning'
 import { ctrlWheelZoom } from '../scenarios/ctrlWheelZoom'
 import { feishuChannelSettings } from '../scenarios/feishuChannelSettings'
 import { fontsAndZoom } from '../scenarios/fontsAndZoom'
@@ -1366,4 +1367,8 @@ test(...caseDefinition('MP-03'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-06'), async ({ app, mainWindow }, testInfo) => {
   await settingsPersistence(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-177'), async ({ app, mainWindow }, testInfo) => {
+  await contextCompressModelWarning(app, mainWindow, testInfo)
 })

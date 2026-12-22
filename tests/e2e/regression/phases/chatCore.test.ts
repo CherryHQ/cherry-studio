@@ -27,6 +27,7 @@ import { documentAttachments } from '../scenarios/documentAttachments'
 import { dragDropPasteAttachments } from '../scenarios/dragDropPasteAttachments'
 import { htmlArtifactPreview } from '../scenarios/htmlArtifactPreview'
 import { imageAttachments } from '../scenarios/imageAttachments'
+import { internalRouteLinks } from '../scenarios/internalRouteLinks'
 import { manageChatContext } from '../scenarios/manageChatContext'
 import { mcpPromptsAndResources } from '../scenarios/mcpPromptsAndResources'
 import { messageBranches } from '../scenarios/messageBranches'
@@ -35,6 +36,7 @@ import { messageTokenDetails } from '../scenarios/messageTokenDetails'
 import { polishPrompt } from '../scenarios/polishPrompt'
 import { searchAndFetch } from '../scenarios/searchAndFetch'
 import { searchChatMessages } from '../scenarios/searchChatMessages'
+import { unsupportedFileDropWording } from '../scenarios/unsupportedFileDropWording'
 
 test(...caseDefinition('MP-09'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(6 * 60_000)
@@ -901,4 +903,14 @@ test(...caseDefinition('MP-160'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-41'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(6 * 60_000)
   await htmlArtifactPreview(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-180'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await internalRouteLinks(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-183'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(3 * 60_000)
+  await unsupportedFileDropWording(app, mainWindow, testInfo)
 })
