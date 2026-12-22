@@ -181,30 +181,36 @@ describe('TaskFormDialog one-time schedule', () => {
     trigger: { kind: 'once', at: new Date(2026, 11, 22, 12, 49, 45, 550).getTime() }
   }
 
-  it('creates a task at the start of the displayed minute without selecting a day', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date(2026, 11, 22, 12, 48, 45, 550))
-    const user = userEvent.setup()
-    const onCreate = vi.fn(async () => true)
-    render(<TaskFormDialog open agents={agents} onOpenChange={vi.fn()} onCreate={onCreate} />)
+  it.each(['hour first', 'minute first', 'calendar first'])(
+    'creates a task at the start of the displayed minute with %s entry',
+    async (order) => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date(2026, 11, 22, 12, 48, 45, 550))
+      const user = userEvent.setup()
+      const onCreate = vi.fn(async () => true)
+      render(<TaskFormDialog open agents={agents} onOpenChange={vi.fn()} onCreate={onCreate} />)
 
-    await user.type(screen.getByPlaceholderText('agent.tasks.name.placeholder'), 'Summary')
-    await user.type(screen.getByLabelText('Prompt'), 'Summarize')
-    await user.click(screen.getByRole('combobox', { name: 'agent.tasks.frequency.label' }))
-    await user.click(screen.getByRole('option', { name: 'agent.tasks.schedule.once' }))
-    await user.click(screen.getByRole('button', { name: 'agent.tasks.oncePlaceholder' }))
-    await user.type(screen.getByLabelText('agent.tasks.schedule.hour'), '{Control>}a{/Control}12')
-    await user.type(screen.getByLabelText('agent.tasks.schedule.minute'), '{Control>}a{/Control}49')
-    await user.keyboard('{Escape}')
-    await user.click(screen.getByRole('button', { name: 'agent.tasks.save' }))
+      await user.type(screen.getByPlaceholderText('agent.tasks.name.placeholder'), 'Summary')
+      await user.type(screen.getByLabelText('Prompt'), 'Summarize')
+      await user.click(screen.getByRole('combobox', { name: 'agent.tasks.frequency.label' }))
+      await user.click(screen.getByRole('option', { name: 'agent.tasks.schedule.once' }))
+      await user.click(screen.getByRole('button', { name: 'agent.tasks.oncePlaceholder' }))
+      if (order === 'calendar first') await user.click(screen.getByText('22'))
+      const enterHour = () => user.type(screen.getByLabelText('agent.tasks.schedule.hour'), '{Control>}a{/Control}12')
+      if (order !== 'minute first') await enterHour()
+      await user.type(screen.getByLabelText('agent.tasks.schedule.minute'), '{Control>}a{/Control}49')
+      if (order === 'minute first') await enterHour()
+      await user.keyboard('{Escape}')
+      await user.click(screen.getByRole('button', { name: 'agent.tasks.save' }))
 
-    expect(onCreate).toHaveBeenCalledWith(
-      'agent-1',
-      expect.objectContaining({
-        trigger: { kind: 'once', at: new Date(2026, 11, 22, 12, 49).getTime() }
-      })
-    )
-  })
+      expect(onCreate).toHaveBeenCalledWith(
+        'agent-1',
+        expect.objectContaining({
+          trigger: { kind: 'once', at: new Date(2026, 11, 22, 12, 49).getTime() }
+        })
+      )
+    }
+  )
 
   it('clears hidden seconds and milliseconds when the minute changes', async () => {
     const user = userEvent.setup()
