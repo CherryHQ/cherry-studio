@@ -87,8 +87,8 @@ vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   buildAgentMcpServers: mocks.mcpServers
 }))
 vi.mock('@main/utils/shellEnv', () => ({
-  getShellEnv: vi.fn(async (): Promise<Record<string, string>> => ({})),
-  getPathFromEnvironment: () => undefined
+  getShellEnv: vi.fn(async (): Promise<Record<string, string>> => ({ PATH: '/usr/bin:/bin' })),
+  getPathFromEnvironment: () => '/usr/bin:/bin'
 }))
 
 beforeAll(() => checkCommand({ command: 'true', dialect: 'bash', permissionMode: 'default' }))
@@ -414,7 +414,8 @@ describe.skipIf(process.platform === 'win32')(
     }, 15_000)
 
     it('AC2a: active turn claims completion finished while foreground tool runs and spawns no extra idle turn', async () => {
-      const doneMarker = join(directory, 'bg-finished')
+      const foregroundStarted = join(directory, 'fg-started')
+      const releaseForeground = join(directory, 'release-fg')
       let step = 0
       const capturedRequests: string[] = []
       script = respondingModel((call) => {
@@ -424,11 +425,11 @@ describe.skipIf(process.platform === 'win32')(
           return assistantReply(
             [
               toolCallPart('bash-bg-active', 'bash', {
-                command: `printf BG_ACTIVE > "${doneMarker}"`,
+                command: `while [ ! -f "${foregroundStarted}" ]; do sleep 0.02; done; printf BG_ACTIVE`,
                 run_in_background: true
               }),
               toolCallPart('bash-fg-wait', 'bash', {
-                command: `while [ ! -f "${doneMarker}" ]; do sleep 0.02; done; sleep 0.15; printf FG_RESULT_OK`
+                command: `: > "${foregroundStarted}"; while [ ! -f "${releaseForeground}" ]; do sleep 0.02; done; printf FG_RESULT_OK`
               })
             ],
             'toolUse'
@@ -440,7 +441,22 @@ describe.skipIf(process.platform === 'win32')(
       const harness = setupHarness()
       try {
         await harness.init()
-        const { assistant } = await harness.sendTurn('Run background and foreground together')
+        const turn = harness.sendTurn('Run background and foreground together')
+        const conversationId = terminalConversationId.parse(input.sessionId)
+        try {
+          await vi.waitFor(
+            () => {
+              const background = terminalService
+                .listForView(conversationId)
+                .resources.find((r) => r.toolCallId === 'bash-bg-active')
+              expect(background && tasks.getShellWakeupState(conversationId, background.id)).toBe('pending')
+            },
+            { timeout: 5000 }
+          )
+        } finally {
+          await writeFile(releaseForeground, 'go')
+        }
+        const { assistant } = await turn
         expect(step).toBe(2)
 
         const secondReq = capturedRequests[1]
