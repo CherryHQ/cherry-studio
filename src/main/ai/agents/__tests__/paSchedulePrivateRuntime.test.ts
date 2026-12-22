@@ -11,14 +11,18 @@ import type { InputDraft, SubmitResult } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
+import { assistantProjectTable } from '@data/db/schemas/personalAssistant'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { reserveManagedScheduleContextTx } from '@data/services/managedScheduleContext'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import {
   assertScheduledReservationTx,
   finishManagedScheduleTurn,
@@ -27,6 +31,8 @@ import {
 } from '@main/ai/agents/paScheduleAdmission'
 import {
   assertOwnerScheduleWakeTx,
+  claimNextTurnScheduleAwareness,
+  listOwnerScheduleRunStatus,
   pendingOwnerScheduleWakesTx,
   readOwnerScheduleAwareness
 } from '@main/ai/agents/paScheduleAwareness'
@@ -61,7 +67,7 @@ describe('private scheduled execution and work-owner wake', () => {
     MockApplicationUtils.resetServices()
   })
 
-  async function seed() {
+  async function seed(workspaceId?: string) {
     const executor = seedCoordinatorTurn(dbh.db)
     dbh.db
       .insert(agentTable)
@@ -70,6 +76,7 @@ describe('private scheduled execution and work-owner wake', () => {
     const origin = executor.next('assign', 'Prepare the weekly report.')
     const work = await dispatchWork(origin, {
       target_agent_id: 'worker',
+      workspace_id: workspaceId,
       message: 'Prepare the weekly report.',
       item: 1
     })
@@ -373,8 +380,100 @@ describe('private scheduled execution and work-owner wake', () => {
     expect(schedules.getById(task.id)?.enabled).toBe(failures < 3)
   })
 
-  it('signals the separate owner once when recovery finds a missing execution reply', async ({ onTestFinished }) => {
-    const { executor, work } = await seed()
+  it.each(['next_turn', 'wake'] as const)(
+    'routes work-owned %s status only to the reporting coordinator on the current branch',
+    async (awareness) => {
+      const { executor, work, task, plan } = await seed()
+      schedules.update(task.id, {
+        metadata: {
+          paPlan: { ...plan, awareness, execution: 'remind', targetSessionId: undefined, targetAgentId: undefined }
+        }
+      })
+      dbh.db
+        .update(agentTaskRunTable)
+        .set({ status: 'completed', finishedAt: now })
+        .where(eq(agentTaskRunTable.id, runId))
+        .run()
+      const { sessionId, deliveryId } = work
+      const reply = messages.saveMessage({
+        sessionId,
+        parentId: deliveryId,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      dbh.db
+        .update(agentSessionMessageTable)
+        .set({ deliveryStatus: 'delivering', deliveryTurnRef: reply.id, replyId: reply.id })
+        .where(eq(agentSessionMessageTable.id, deliveryId))
+        .run()
+      const worker = { sessionId, inputId: deliveryId, turnRef: reply.id, interactive: false }
+      expect(listOwnerScheduleRunStatus(worker)).toEqual([])
+      claimNextTurnScheduleAwareness(worker)
+      expect(runs.getManagedRunTx(dbh.db, runId)?.ownerAwarenessInputId).toBeNull()
+
+      const turn = executor.next('check')
+      const input = { sessionId: executor.sessionId, inputId: turn.sourceRef, turnRef: turn.turnRef, interactive: true }
+      const status = () => readOwnerScheduleAwareness(input.sessionId, input.inputId, turn.contextId)
+      expect(listOwnerScheduleRunStatus(input)).toMatchObject([{ run_id: runId }])
+      claimNextTurnScheduleAwareness(input)
+      expect(status()).toMatchObject([{ run_id: runId }])
+      const sibling = messages.saveMessage({
+        sessionId,
+        parentId: seedSessionRoot(dbh.db, sessionId),
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Other branch' }] } }
+      })
+      messages.selectBranch(sessionId, sibling.id)
+      expect(listOwnerScheduleRunStatus(input)).toEqual([])
+      expect(status()).toEqual([])
+    }
+  )
+
+  it('revokes global access when a work plan loses its project but the workspace survives', async () => {
+    const workspaceId = agentWorkspaceService.findOrCreateByPath('/tmp/pa-removed-project').id
+    pa.enableProject({ workspaceId })
+    const { executor, task, plan } = await seed(workspaceId)
+    schedules.update(task.id, {
+      metadata: {
+        paPlan: { ...plan, workspaceId, execution: 'remind', targetSessionId: undefined, targetAgentId: undefined }
+      }
+    })
+    dbh.db
+      .update(agentTaskRunTable)
+      .set({ status: 'completed', finishedAt: now })
+      .where(eq(agentTaskRunTable.id, runId))
+      .run()
+    const turn = executor.next('check', undefined, (sessionId, id) =>
+      publications.recordInputTx(dbh.db, sessionId, id, undefined, workspaceId)
+    )
+    const input = { sessionId: executor.sessionId, inputId: turn.sourceRef, turnRef: turn.turnRef, interactive: true }
+    expect(listOwnerScheduleRunStatus(input)).toMatchObject([{ run_id: runId }])
+    claimNextTurnScheduleAwareness(input)
+    expect(runs.getManagedRunTx(dbh.db, runId)?.ownerAwarenessInputId).toBe(input.inputId)
+    dbh.db.delete(assistantProjectTable).where(eq(assistantProjectTable.workspaceId, workspaceId)).run()
+    expect(listOwnerScheduleRunStatus(input)).toEqual([])
+    expect(readOwnerScheduleAwareness(input.sessionId, input.inputId, turn.contextId)).toEqual([])
+  })
+
+  it('does not repeat a work plan execution already accepted by its reporting coordinator', async () => {
+    const { executor } = await seed()
+    const execution = reserve(executor.sessionId)
+    bind(execution)
+    finish(execution)
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ nativeInputId: 'accepted' })
+      .where(eq(agentSessionMessageTable.id, execution.managedSchedule.inputMessageId))
+      .run()
+    const turn = executor.next('check')
+    const input = { sessionId: executor.sessionId, inputId: turn.sourceRef, interactive: true }
+    expect(listOwnerScheduleRunStatus(input)).toMatchObject([{ run_id: runId }])
+    claimNextTurnScheduleAwareness(input)
+    expect(runs.getManagedRunTx(dbh.db, runId)?.ownerAwarenessInputId).toBeNull()
+  })
+
+  it('signals only the reporting coordinator once when recovery finds a missing execution reply', async ({
+    onTestFinished
+  }) => {
+    const { executor } = await seed()
     const { managedSchedule } = reserve(executor.sessionId)
     runs.markManagedExecutionStartedTx(dbh.db, runId, managedSchedule.inputMessageId, now)
     dbh.db
@@ -384,14 +483,13 @@ describe('private scheduled execution and work-owner wake', () => {
     idleRuntime()
     const seen = vi.fn()
     const subscription = onCoordinatorEvent((event) => {
-      if (event.kind === 'schedule' && event.sessionId === work.sessionId)
-        seen(event.ref, runs.getManagedRunTx(dbh.db, event.ref)?.status)
+      if (event.kind === 'schedule') seen(event.sessionId, event.ref, runs.getManagedRunTx(dbh.db, event.ref)?.status)
     })
     onTestFinished(() => subscription.dispose())
     await reconcileManagedScheduleTurn(executor.sessionId, listener, () => true)
     await reconcileManagedScheduleTurn(executor.sessionId, listener, () => true)
     expect(runs.getManagedRunTx(dbh.db, runId)?.reasonCode).toBe('turn-unavailable')
-    expect(seen).toHaveBeenCalledExactlyOnceWith(runId, 'interrupted')
+    expect(seen).toHaveBeenCalledExactlyOnceWith(executor.sessionId, runId, 'interrupted')
   })
 
   it.each(['removed', 'revised'] as const)('retires a %s reservation without wedging the next input', async (state) => {

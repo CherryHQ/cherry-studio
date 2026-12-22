@@ -89,8 +89,112 @@ describe('scheduled run owner awareness', () => {
         finishedAt: now + 20
       })
       .run()
-    return { owner, origin, task, plan }
+    return { global, owner, origin, task, plan }
   }
+
+  it('filters global run history by the live input selection and leaves project reminders to the project', () => {
+    const { global, origin, task } = seed('next_turn', project('alpha'))
+    const selected = {
+      sessionId: global.sessionId,
+      inputId: origin.sourceRef,
+      turnRef: origin.turnRef,
+      interactive: true
+    }
+    expect(listOwnerScheduleRunStatus(selected, { plan_id: task.id })).toMatchObject([{ run_id: 'run' }])
+    claimNextTurnScheduleAwareness(selected)
+    expect(dbh.db.select().from(runs).get()?.ownerAwarenessInputId).toBeNull()
+
+    const beta = project('beta')
+    const other = global.next('other', undefined, (sessionId, id) =>
+      publications.recordInputTx(dbh.db, sessionId, id, undefined, beta)
+    )
+    expect(listOwnerScheduleRunStatus({ ...selected, inputId: other.sourceRef, turnRef: other.turnRef })).toEqual([])
+    expect(listOwnerScheduleRunStatus(selected)).toEqual([])
+
+    const all = global.next('all')
+    const input = { ...selected, inputId: all.sourceRef, turnRef: all.turnRef }
+    expect(listOwnerScheduleRunStatus(input)).toMatchObject([{ run_id: 'run' }])
+    expect(listOwnerScheduleRunStatus({ ...input, interactive: false })).toEqual([])
+    dbh.db.update(runs).set({ operationKind: 'initialize' }).where(eq(runs.id, 'run')).run()
+    expect(listOwnerScheduleRunStatus(input)).toEqual([])
+  })
+
+  it.each(['claim', 'lookup'])(
+    'keeps unrelated project history out of a global %s even if its delivery data is corrupt',
+    (action) => {
+      const { global, origin } = seed('next_turn', project('alpha'))
+      // Decoding this row would fail before a late in-memory authorization check.
+      dbh.db
+        .update(runs)
+        .set({ requestedDelivery: sql`'invalid-json'` })
+        .where(eq(runs.id, 'run'))
+        .run()
+      if (action === 'claim') {
+        claimNextTurnScheduleAwareness({ sessionId: global.sessionId, inputId: origin.sourceRef, interactive: true })
+        expect(dbh.db.select({ inputId: runs.ownerAwarenessInputId }).from(runs).get()?.inputId).toBeNull()
+      } else {
+        const beta = project('beta')
+        const other = global.next('other', undefined, (sessionId, id) =>
+          publications.recordInputTx(dbh.db, sessionId, id, undefined, beta)
+        )
+        expect(
+          listOwnerScheduleRunStatus({ sessionId: global.sessionId, inputId: other.sourceRef, interactive: true })
+        ).toEqual([])
+      }
+    }
+  )
+
+  it('continues to authorized results after a full page of runs with revoked authority', () => {
+    const { origin, plan } = seed('next_turn')
+    const revoked = schedules.create({
+      type: 'agent.task',
+      name: 'revoked',
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {},
+      metadata: { paPlan: { ...plan, targetAuthoritySessionId: 'missing' } },
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    const previous = dbh.db.select().from(runs).get()!
+    dbh.db
+      .insert(runs)
+      .values(
+        Array.from({ length: 12 }, (_, index) => ({
+          ...previous,
+          id: 'revoked-' + index,
+          taskId: revoked.id,
+          scheduledAt: now + index + 1,
+          finishedAt: now + index + 2
+        }))
+      )
+      .run()
+    const input = { sessionId: origin.sessionId, inputId: origin.sourceRef, interactive: true }
+    expect(listOwnerScheduleRunStatus(input)).toMatchObject([{ run_id: 'run' }])
+    claimNextTurnScheduleAwareness(input)
+    expect(readOwnerScheduleAwareness(origin.sessionId, origin.sourceRef, origin.contextId)).toMatchObject([
+      { run_id: 'run' }
+    ])
+  })
+
+  it('keeps the newest unfinished run visible when the plan already has a full page of history', () => {
+    const { origin, task } = seed('lookup')
+    const previous = dbh.db.select().from(runs).get()!
+    dbh.db
+      .insert(runs)
+      .values([
+        ...Array.from({ length: 11 }, (_, index) => ({
+          ...previous,
+          id: 'older-' + index,
+          scheduledAt: now - index - 1,
+          finishedAt: now - index
+        })),
+        { ...previous, id: 'latest', scheduledAt: now + 60_000, status: 'running', finishedAt: null }
+      ])
+      .run()
+    const input = { sessionId: origin.sessionId, inputId: origin.sourceRef, turnRef: origin.turnRef, interactive: true }
+    const history = listOwnerScheduleRunStatus(input, { plan_id: task.id })
+    expect(history).toHaveLength(12)
+    expect(history[0]).toMatchObject({ run_id: 'latest', status: 'running' })
+  })
 
   it('looks up a project plan from its own admitted interactive input only', () => {
     const { owner, task, plan } = seed('lookup', project('alpha'))

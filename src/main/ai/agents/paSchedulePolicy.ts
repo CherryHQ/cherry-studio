@@ -19,6 +19,16 @@ function unavailable(): never {
   throw DataApiErrorFactory.notFound('Plan scope or target')
 }
 
+export function scopeAllowsPlanTx(tx: DbOrTx, plan: PaPlan, requestedWorkspaceId?: string): boolean {
+  const global = pa.getGlobalBindingTx(tx)
+  return Boolean(
+    global &&
+    plan.originSessionId === global.mainSessionId &&
+    (requestedWorkspaceId === undefined || requestedWorkspaceId === plan.workspaceId) &&
+    (plan.workspaceId === undefined || findProjectTx(tx, plan.workspaceId))
+  )
+}
+
 function activeProject(tx: DbOrTx, workspaceId: string) {
   const project = readProjectTx(tx, workspaceId)
   if (project.scope.binding !== 'bound' || !project.mainSessionId || project.state !== 'active') unavailable()
@@ -158,13 +168,13 @@ export function assertPaPlanScopeTx(tx: DbOrTx, plan: PaPlan): void {
     unavailable()
   if (plan.execution === 'remind' && plan.delivery === 'conditional') unavailable()
   if (plan.observeOnCreate && !plan.sources.length) unavailable()
-  if (plan.workspaceId) assertProjectWorkAllowedTx(tx, plan.workspaceId)
   if (plan.ownerWorkRef) {
     const work = currentWork(tx, plan.ownerWorkRef, plan.targetAuthoritySessionId, plan.workspaceId)
-    if (work.sessionId !== plan.ownerSessionId) unavailable()
-    const needsOwnerInput =
-      plan.awareness !== 'lookup' && (plan.execution === 'remind' || plan.targetSessionId !== plan.ownerSessionId)
-    if (needsOwnerInput && works.targetTx(tx, work.sessionId)?.agentType !== 'pi-durable') unavailable()
+    if (
+      work.sessionId !== plan.ownerSessionId ||
+      (plan.workspaceId && workspaceFor(tx, work.workspaceId) !== plan.workspaceId)
+    )
+      unavailable()
   } else {
     const coordinator = plan.workspaceId ? activeProject(tx, plan.workspaceId).mainSessionId : global.mainSessionId
     if (plan.ownerSessionId !== coordinator) unavailable()

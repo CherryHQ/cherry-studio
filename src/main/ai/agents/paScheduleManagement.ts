@@ -6,7 +6,6 @@ import type { DbOrTx } from '@data/db/types'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { findProjectTx } from '@data/services/assistantProjects'
 import { jobScheduleService } from '@data/services/JobScheduleService'
-import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { isActiveAgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 import { type JobScheduleSnapshot, triggersEqual } from '@shared/data/api/schemas/jobs'
@@ -21,19 +20,9 @@ import {
 import { notifyPaPlanCards } from './paScheduleNotifications'
 import { firstPaObservedAtTx } from './paScheduleObservation'
 import { paPlanActions, paPlanMetadata, rearmPaPlanTx, toPlanCard } from './paSchedulePlans'
-import { verifyPaPlanTx } from './paSchedulePolicy'
+import { scopeAllowsPlanTx, verifyPaPlanTx } from './paSchedulePolicy'
 import { changePaScheduleTx, recoverPlan } from './paScheduleRecovery'
 import { registerRunTx } from './paScheduleRuns'
-
-function scopeAllowsPlanTx(tx: DbOrTx, plan: PaPlan, requestedWorkspaceId?: string): boolean {
-  const global = pa.getGlobalBindingTx(tx)
-  return Boolean(
-    global &&
-    plan.originSessionId === global.mainSessionId &&
-    (requestedWorkspaceId === undefined || requestedWorkspaceId === plan.workspaceId) &&
-    (plan.workspaceId === undefined || findProjectTx(tx, plan.workspaceId))
-  )
-}
 
 export function listPaPlansTx(tx: DbOrTx, workspaceId?: string): PlanCardData[] {
   if (workspaceId !== undefined && !findProjectTx(tx, workspaceId))

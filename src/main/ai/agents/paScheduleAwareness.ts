@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 
 import { application } from '@application'
@@ -10,22 +10,22 @@ import { jobScheduleTable as schedules } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
-import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
-import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
 import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
 import { pendingScheduleAwareness, type ScheduleRunStatus } from './paScheduleAwarenessPolicy'
-import { verifyPaPlanTx } from './paSchedulePolicy'
+import { scopeAllowsPlanTx, verifyPaPlanTx } from './paSchedulePolicy'
 import { readManagedScheduleTx } from './paScheduleRuns'
 
 const replies = alias(messages, 'pa_awareness_reply')
 const MAX_STATUS_FACTS = 12
 
 type OwnerInput = { sessionId: string; inputId: string; turnRef?: string; interactive: boolean }
+type RunFilter = { plan_id?: string; run_id?: string }
 type OwnerReply = { inputMessageId: string; assistantMessageId: string }
 
 function unavailable(): never {
@@ -50,28 +50,13 @@ function ownerAgentTx(tx: DbOrTx, sessionId: string) {
 
 function readOwnerPlanTx(tx: DbOrTx, run: AgentTaskRunRow) {
   const schedule = jobScheduleService.getByIdTx(tx, run.taskId)
-  const plan = schedule && readPaPlan(schedule.metadata)
-  return schedule && plan && plan.revision === run.planRevision && verifyPaPlanTx(tx, schedule, plan) ? plan : null
+  if (!schedule || schedule.trigger.kind === 'external') return null
+  const plan = readPaPlan(schedule.metadata)
+  return plan && plan.revision === run.planRevision && verifyPaPlanTx(tx, schedule, plan) ? plan : null
 }
 
-function ownerRunsTx(tx: DbOrTx, sessionId: string, pending = false) {
-  return tx
-    .select({ run: runs })
-    .from(runs)
-    .innerJoin(schedules, eq(schedules.id, runs.taskId))
-    .where(
-      and(
-        isNotNull(runs.planRevision),
-        pending ? isNull(runs.ownerAwarenessInputId) : undefined,
-        pending ? isNotNull(runs.finishedAt) : undefined,
-        pending ? sql`${schedules.metadata} ->> '$.paPlan.awareness' IN ('next_turn', 'wake')` : undefined,
-        sql`${schedules.metadata} ->> '$.paPlan.ownerSessionId' = ${sessionId}`,
-        sql`${schedules.metadata} ->> '$.paPlan.revision' = ${runs.planRevision}`
-      )
-    )
-    .orderBy(asc(runs.finishedAt), asc(runs.id))
-    .all()
-    .map(({ run }) => run)
+function awarenessSessionId(plan: PaPlan) {
+  return plan.owner === 'work' ? plan.reportSessionId : plan.ownerSessionId
 }
 
 function isOwnerBranchTx(tx: DbOrTx, plan: PaPlan, head: string) {
@@ -84,16 +69,19 @@ function isOwnerBranchTx(tx: DbOrTx, plan: PaPlan, head: string) {
   )
 }
 
-function readOwnerInputPlanTx(tx: DbOrTx, plan: PaPlan, input: OwnerInput, claiming = false) {
+function coordinatorScopeTx(tx: DbOrTx, input: OwnerInput, claiming: boolean) {
+  const binding = pa.getCoordinatorBindingTx(tx, input.sessionId)
+  if (!binding) return
   const row = tx
-    .select({ data: messages.data, delivery: messages.delivery, replyId: messages.replyId })
+    .select({ data: messages.data, replyId: messages.replyId })
     .from(messages)
     .where(
       and(
         eq(messages.sessionId, input.sessionId),
         eq(messages.id, input.inputId),
         eq(messages.role, 'user'),
-        eq(messages.status, 'success')
+        eq(messages.status, 'success'),
+        sql`${messages.data} ->> '$.paScheduleWake' IS NULL`
       )
     )
     .get()
@@ -103,40 +91,80 @@ function readOwnerInputPlanTx(tx: DbOrTx, plan: PaPlan, input: OwnerInput, claim
     (input.turnRef && row.replyId !== input.turnRef) ||
     row.data.wakeupKind ||
     row.data.locallyHandled ||
-    row.data.stagedFollowup ||
-    !isOwnerBranchTx(tx, plan, input.inputId)
+    row.data.stagedFollowup
   )
-    return false
-  const binding = pa.getCoordinatorBindingTx(tx, input.sessionId)
-  if (binding?.workspaceId) {
-    if (!input.interactive) return Boolean(pa.projectTurnTx(tx, input.sessionId, input.inputId, row.replyId))
+    return
+  if (!input.interactive) {
+    if (!binding.workspaceId || !pa.projectTurnTx(tx, input.sessionId, input.inputId, row.replyId)) return
+  } else {
     const active = application.getExisting('AgentSessionRuntimeService')?.inspect(input.sessionId)
-    return (
-      active?.status === 'active' &&
-      active.assistantMessageId === row.replyId &&
-      pa.isProjectUserInputTx(tx, binding, input.inputId)
-    )
+    if (active?.status !== 'active' || active.assistantMessageId !== row.replyId) return
+    if (binding.workspaceId) {
+      if (!pa.isProjectUserInputTx(tx, binding, input.inputId)) return
+    } else if (!pa.isCoordinatorUserInput(input.sessionId, input.inputId, tx)) return
   }
-  if (binding) {
-    return (
-      input.interactive &&
-      pa.isCoordinatorUserInput(input.sessionId, input.inputId, tx) &&
-      publications.inputProjectTx(tx, input.sessionId, input.inputId)?.workspaceId === plan.workspaceId
+  return { global: !binding.workspaceId, workspaceId: binding.workspaceId ?? row.data.paInput?.project?.workspaceId }
+}
+
+// Lookup follows management scope for the global coordinator. Automatic facts stay with one recipient.
+function ownerRunsTx(tx: DbOrTx, input: OwnerInput, filter?: RunFilter): AgentTaskRunRow[] {
+  const pending = filter === undefined
+  const scope = coordinatorScopeTx(tx, input, pending)
+  if (!scope) return []
+  const recipientOnly = pending || !scope.global
+  const session = recipientOnly
+    ? sql`CASE ${schedules.metadata} ->> '$.paPlan.owner'
+        WHEN 'work' THEN ${schedules.metadata} ->> '$.paPlan.reportSessionId'
+        ELSE ${schedules.metadata} ->> '$.paPlan.ownerSessionId' END`
+    : sql`${schedules.metadata} ->> '$.paPlan.originSessionId'`
+  const candidates = tx
+    .select({ run: runs })
+    .from(runs)
+    .innerJoin(schedules, eq(schedules.id, runs.taskId))
+    .where(
+      and(
+        isNotNull(runs.planRevision),
+        sql`${runs.operationKind} IS NOT 'initialize'`,
+        filter?.plan_id !== undefined ? eq(runs.taskId, filter.plan_id) : undefined,
+        filter?.run_id !== undefined ? eq(runs.id, filter.run_id) : undefined,
+        pending ? isNull(runs.ownerAwarenessInputId) : undefined,
+        pending ? isNotNull(runs.finishedAt) : undefined,
+        pending ? sql`${schedules.metadata} ->> '$.paPlan.awareness' IN ('next_turn', 'wake')` : undefined,
+        sql`${session} = ${input.sessionId}`,
+        recipientOnly || scope.workspaceId !== undefined
+          ? sql`${schedules.metadata} ->> '$.paPlan.workspaceId' IS ${scope.workspaceId ?? null}`
+          : undefined,
+        sql`${schedules.metadata} ->> '$.paPlan.revision' = ${runs.planRevision}`
+      )
     )
-  }
-  if (!plan.ownerWorkRef) return false
-  if (!row.delivery) return input.interactive && !row.data.coordinatedWork
-  try {
-    pa.assertWorkDeliveryTx(tx, input.sessionId, input.inputId, 'delivering')
-    return true
-  } catch (error) {
-    if (
-      isDataApiError(error) &&
-      [ErrorCode.NOT_FOUND, ErrorCode.RESOURCE_LOCKED, ErrorCode.CONFLICT].some((code) => code === error.code)
-    ) {
-      return false
+    .orderBy(...(pending ? [asc(runs.finishedAt), asc(runs.id)] : [desc(runs.scheduledAt), desc(runs.id)]))
+    .limit(MAX_STATUS_FACTS)
+    .offset(sql.placeholder('offset'))
+    .prepare()
+
+  // All matching runs share the current revision. Recheck each plan once per call.
+  const plans = new Map<string, PaPlan | null>()
+  const authorized: AgentTaskRunRow[] = []
+  for (let offset = 0; ; offset += MAX_STATUS_FACTS) {
+    const page = candidates.all({ offset })
+    for (const { run } of page) {
+      let plan = plans.get(run.taskId)
+      if (plan === undefined) {
+        plan = pending ? readManagedScheduleTx(tx, run) : readOwnerPlanTx(tx, run)
+        if (plan && scope.global && !scopeAllowsPlanTx(tx, plan, scope.workspaceId)) plan = null
+        if (
+          plan &&
+          recipientOnly &&
+          (awarenessSessionId(plan) !== input.sessionId || plan.workspaceId !== scope.workspaceId)
+        )
+          plan = null
+        plans.set(run.taskId, plan)
+      }
+      if (!plan || (pending && !pendingPolicyTx(tx, run, plan))) continue
+      authorized.push(run)
+      if (authorized.length === MAX_STATUS_FACTS) return authorized
     }
-    throw error
+    if (page.length < MAX_STATUS_FACTS) return authorized
   }
 }
 
@@ -167,7 +195,7 @@ function pendingPolicyTx(tx: DbOrTx, run: AgentTaskRunRow, plan: PaPlan) {
     (plan.execution !== 'remind' && run.executionStartedAt === null)
   )
     return
-  return pendingScheduleAwareness(run, plan.awareness, ownerAlreadyAcceptedTx(tx, run, plan.ownerSessionId))
+  return pendingScheduleAwareness(run, plan.awareness, ownerAlreadyAcceptedTx(tx, run, awarenessSessionId(plan)))
 }
 
 function statusFact(run: AgentTaskRunRow): ScheduleRunStatus {
@@ -184,59 +212,21 @@ function statusFact(run: AgentTaskRunRow): ScheduleRunStatus {
 }
 
 /** Scope comes from the live root input; the reader never grants plan management. */
-export function listOwnerScheduleRunStatus(
-  input: OwnerInput,
-  filter: { plan_id?: string; run_id?: string } = {}
-): ScheduleRunStatus[] {
+export function listOwnerScheduleRunStatus(input: OwnerInput, filter: RunFilter = {}): ScheduleRunStatus[] {
   const tx = application.get('DbService').getDb()
-  if (!ownerAgentTx(tx, input.sessionId)) return []
-  return ownerRunsTx(tx, input.sessionId)
-    .filter(
-      (run) =>
-        (filter.plan_id === undefined || run.taskId === filter.plan_id) &&
-        (filter.run_id === undefined || run.id === filter.run_id)
-    )
-    .reverse()
-    .flatMap((run) => {
-      const plan = readOwnerPlanTx(tx, run)
-      return plan &&
-        plan.ownerSessionId === input.sessionId &&
-        run.operationKind !== 'initialize' &&
-        readOwnerInputPlanTx(tx, plan, input)
-        ? [statusFact(run)]
-        : []
-    })
-    .slice(0, MAX_STATUS_FACTS)
-}
-
-function claimTx(tx: DbOrTx, run: AgentTaskRunRow, inputId: string) {
-  return (
-    tx
-      .update(runs)
-      .set({ ownerAwarenessInputId: inputId })
-      .where(and(eq(runs.id, run.id), isNull(runs.ownerAwarenessInputId), isNotNull(runs.finishedAt)))
-      .run().changes === 1
-  )
+  return ownerRunsTx(tx, input, filter).map(statusFact)
 }
 
 /** A wake rechecks the queue immediately. Status alone joins the next authorized input, never a synthetic turn. */
 export function claimNextTurnScheduleAwareness(input: OwnerInput) {
   const db = application.get('DbService')
   db.withWriteTx((tx) => {
-    if (!ownerAgentTx(tx, input.sessionId)) return
-    let claimed = 0
-    for (const run of ownerRunsTx(tx, input.sessionId, true)) {
-      if (run.ownerAwarenessInputId !== null || run.finishedAt === null) continue
-      const plan = readManagedScheduleTx(tx, run)
-      if (
-        !plan ||
-        plan.ownerSessionId !== input.sessionId ||
-        !pendingPolicyTx(tx, run, plan) ||
-        !readOwnerInputPlanTx(tx, plan, input, true)
-      )
-        continue
-      if (claimTx(tx, run, input.inputId) && ++claimed === MAX_STATUS_FACTS) break
-    }
+    const ids = ownerRunsTx(tx, input).map((run) => run.id)
+    if (ids.length)
+      tx.update(runs)
+        .set({ ownerAwarenessInputId: input.inputId })
+        .where(and(inArray(runs.id, ids), isNull(runs.ownerAwarenessInputId), isNotNull(runs.finishedAt)))
+        .run()
   })
 }
 
@@ -247,13 +237,14 @@ export function readOwnerScheduleAwareness(
   contextId: string,
   tx: DbOrTx = application.get('DbService').getDb()
 ): ScheduleRunStatus[] {
-  const source = tx
+  return tx
     .select({
-      id: messages.id,
+      run: runs,
       wake: sql<string | null>`${messages.data} ->> '$.paScheduleWake'`,
-      contextId: messages.contextId
+      sourceContextId: messages.contextId
     })
     .from(messages)
+    .innerJoin(runs, eq(runs.ownerAwarenessInputId, messages.id))
     .where(
       and(
         eq(messages.sessionId, sessionId),
@@ -262,19 +253,16 @@ export function readOwnerScheduleAwareness(
         eq(messages.inputContextId, contextId)
       )
     )
-    .get()
-  if (!source) return []
-  return tx
-    .select()
-    .from(runs)
-    .where(eq(runs.ownerAwarenessInputId, inputId))
     .orderBy(asc(runs.finishedAt), asc(runs.id))
     .all()
-    .flatMap((run) => {
+    .flatMap(({ run, wake, sourceContextId }) => {
       const plan = readOwnerPlanTx(tx, run)
-      const anchor = source.wake ? getAgentSessionHead(tx, sessionId) : inputId
-      if (source.wake && (source.wake !== run.id || source.contextId !== contextId)) return []
-      return plan?.ownerSessionId === sessionId && anchor && isOwnerBranchTx(tx, plan, anchor) ? [statusFact(run)] : []
+      if (!plan) return []
+      if (!wake) return awarenessSessionId(plan) === sessionId ? [statusFact(run)] : []
+      // Older clients reserved private wakes on the original work branch.
+      if (wake !== run.id || sourceContextId !== contextId || plan.ownerSessionId !== sessionId) return []
+      const anchor = getAgentSessionHead(tx, sessionId)
+      return anchor && isOwnerBranchTx(tx, plan, anchor) ? [statusFact(run)] : []
     })
 }
 
@@ -360,7 +348,7 @@ export function publishSettledRun(run: AgentTaskRunRow) {
   const sessions = new Set([run.targetSessionId, run.reportSessionId])
   const tx = application.get('DbService').getDb()
   const plan = readManagedScheduleTx(tx, run)
-  if (plan && pendingPolicyTx(tx, run, plan) === 'wake') sessions.add(plan.ownerSessionId)
+  if (plan && pendingPolicyTx(tx, run, plan) === 'wake') sessions.add(awarenessSessionId(plan))
   for (const sessionId of sessions) {
     if (sessionId) publishCoordinatorEvent({ kind: 'schedule', sessionId, ref: run.id })
   }
