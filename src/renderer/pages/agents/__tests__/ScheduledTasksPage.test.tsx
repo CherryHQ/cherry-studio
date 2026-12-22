@@ -244,6 +244,14 @@ async function openBoundSession() {
   return { tab, open, user }
 }
 
+it('opens the bound conversation in place before the first run and returns to the empty history', async () => {
+  const { user } = await openBoundSession()
+  expectNoNewTab()
+  await user.click(screen.getByRole('button', { name: i18next.t('common.back') }))
+  expect(await screen.findByText(i18next.t('scheduledTasks.recent.empty'))).toBeVisible()
+  expectNoNewTab()
+})
+
 it('returns to the paused task immediately after saving New session and stays there across tab switches', async () => {
   const { tab, open } = await openBoundSession()
   const back = { name: i18next.t('common.back') }
