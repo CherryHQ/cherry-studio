@@ -148,7 +148,8 @@ export function ToolRowFrame({
             {header}
           </MessageDisclosure.Trigger>
         )}
-        {headerLink ? <div className="relative z-10 min-w-0 shrink truncate">{headerLink}</div> : null}
+        {/* Reserve the header's natural width before sizing the link. */}
+        {headerLink ? <div className="relative z-10 min-w-0 max-w-max grow basis-0 truncate">{headerLink}</div> : null}
         {headerTrailing ? <div className="min-w-0 shrink-0">{headerTrailing}</div> : null}
         {actions ? <div className={cn(hasSeparateHeaderControls && 'relative z-10', 'shrink-0')}>{actions}</div> : null}
       </MessageDisclosure.Header>
