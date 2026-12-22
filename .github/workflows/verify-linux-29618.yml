@@ -1,0 +1,32 @@
+name: Verify Linux terminal cleanup 29618
+on:
+  push:
+    branches: [t3/verify-29618-MoBaIK]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - uses: ./.github/actions/setup-validation
+      - name: Run real Linux PTY, pipe, Host and capacity tests
+        run: |
+          uname -a
+          node native/terminal-scope/build.cjs
+          pnpm exec vitest run --project main src/main/services/terminal/{__tests__/TerminalService.native.test.ts,utilityEntries/__tests__/{ManagedProcess,TerminalHost}.native.test.ts} --reporter=verbose
+      - name: Verify failures with original code
+        run: |
+          git restore --source=eb36a6f3881 -- native/terminal-scope/terminalScope.c src/main/services/terminal/utilityEntries/ManagedProcess.ts
+          rm resources/binaries/linux-x64/terminal-scope
+          node native/terminal-scope/build.cjs
+          if pnpm exec vitest run --project main src/main/services/terminal/utilityEntries/__tests__/ManagedProcess.native.test.ts -t 'before fork|interactive PTY on explicit' --reporter=json --outputFile=negative.json; then exit 1; fi
+          node <<'JS'
+          const failed = require('./negative.json').testResults.flatMap(r => r.assertionResults).filter(t => t.status === 'failed')
+          for (const t of failed) console.log(t.fullName, t.failureMessages[0])
+          if (failed.length !== 2 || !failed.every(t => t.failureMessages.join(' ').includes('unconfirmed'))) process.exit(1)
+          JS
