@@ -10,13 +10,9 @@ import type {
   DiffFileSummary,
   DiffScopeDescriptor
 } from '@cherrystudio/plugin-sdk/ui/agent'
-import {
-  getEditLineStats,
-  extractEditPayloads,
-  getCanonicalDiffBlocks
-} from '@renderer/components/chat/messages/tools/model/fileEdits'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
-import { isToolCallError } from '@renderer/components/chat/messages/tools/model/toolCallView'
+import { isToolCallError, getToolCallRawOutput } from '@renderer/components/chat/messages/tools/model/toolCallView'
+import { projectFileEdits, loadRecordedEdits, getCanonicalDiffBlocks } from '@renderer/services/agentDiff'
 import { messagePartsAt, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
@@ -56,6 +52,7 @@ export interface AgentFileEditStep {
   changeKind: DiffFileChangeKind
   hunks: readonly DiffFileHunk[]
   partial?: boolean
+  loadHunks?: () => Promise<DiffFileHunk[]>
 }
 
 export interface AgentSessionTurnDiffModel {
@@ -118,6 +115,7 @@ export function isAgentDiffToolPart(part: CherryMessagePart): boolean {
 }
 
 interface MutableFileAccumulator {
+  visible: boolean
   partial: boolean
   path: string
   kind: DiffFileChangeKind
@@ -131,13 +129,15 @@ function appendFileEdit(
   displayPath: string,
   changeKind: DiffFileChangeKind,
   hunks: readonly DiffFileHunk[],
-  stats: ReturnType<typeof getEditLineStats>
+  stats: { additions: number; deletions: number } | null,
+  visible: boolean
 ): void {
   const additions = stats?.additions ?? 0
   const deletions = stats?.deletions ?? 0
   const existing = map.get(displayPath)
   if (!existing) {
     map.set(displayPath, {
+      visible,
       path: displayPath,
       partial: !stats,
       kind: changeKind,
@@ -151,6 +151,7 @@ function appendFileEdit(
   if (changeKind === 'deleted') {
     existing.kind = 'deleted'
   }
+  existing.visible ||= visible
   existing.partial ||= !stats
   existing.hunks.push(...hunks)
   existing.additions += additions
@@ -172,7 +173,7 @@ function finalizeFileMap(map: Map<string, MutableFileAccumulator>): {
   let partial = false
   for (const entry of map.values()) {
     partial ||= entry.partial
-    if (!entry.hunks.length) continue
+    if (!entry.visible) continue
     const fingerprint = `${entry.path}:${entry.kind}:${entry.additions}:${entry.deletions}:${entry.hunks.length}:${entry.partial}`
     files.push({
       path: entry.path,
@@ -192,6 +193,101 @@ function finalizeFileMap(map: Map<string, MutableFileAccumulator>): {
   return { partial, files, fileHunks, totalAdditions, totalDeletions }
 }
 
+// The footer only needs a single turn. Immutable row identity invalidates replaced and paged parts.
+const turnCache = new WeakMap<readonly CherryMessagePart[], ReturnType<typeof projectTurn>>()
+
+function projectTurn(turnId: string, parts: readonly CherryMessagePart[], workspacePath?: string | null) {
+  const toolDiffById = new Map<string, AgentToolDiffEntry>()
+  const fileTimeline = new Map<string, AgentFileEditStep[]>()
+  const turnMap = new Map<string, MutableFileAccumulator>()
+  const toolCallIds: string[] = []
+
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
+    if (!isToolUIPart(part as never)) continue
+    const view = projectToolCall(part, `${turnId}:tool:${i}`)
+    if (!view || isToolCallError(view) || view.execution.phase !== 'done') continue
+
+    const payloads = projectFileEdits(view.canonical, view.identity.displayName || view.identity.wireName, view.input)
+    if (payloads.length === 0) continue
+
+    const toolMap = new Map<string, MutableFileAccumulator>()
+    for (const payload of payloads) {
+      const displayPath = normalizeDiffDisplayPath(payload.filePath, workspacePath)
+      const visible = Boolean(payload.hunks.length || payload.partial || payload.inOutput)
+      for (const map of [toolMap, turnMap]) {
+        appendFileEdit(map, displayPath, payload.changeKind, payload.hunks, payload.stats, visible)
+      }
+      const list = fileTimeline.get(displayPath) ?? []
+      const output = payload.inOutput ? getToolCallRawOutput(view) : undefined
+      list.push({
+        turnId,
+        toolCallId: view.id,
+        changeKind: payload.changeKind,
+        hunks: payload.hunks,
+        partial: payload.partial,
+        ...(payload.inOutput && { loadHunks: () => loadRecordedEdits(output) })
+      })
+      fileTimeline.set(displayPath, list)
+    }
+
+    const finalizedTool = finalizeFileMap(toolMap)
+    if (finalizedTool.files.length === 0) continue
+
+    const primaryFile = finalizedTool.files[0]
+    toolDiffById.set(view.id, {
+      toolCallId: view.id,
+      turnId,
+      filePath: payloads[0].filePath,
+      displayPath: primaryFile.path,
+      kind: primaryFile.kind,
+      hunks: finalizedTool.fileHunks.get(primaryFile.path) ?? [],
+      additions: finalizedTool.totalAdditions,
+      deletions: finalizedTool.totalDeletions,
+      files: finalizedTool.files,
+      fileHunks: finalizedTool.fileHunks
+    })
+    toolCallIds.push(view.id)
+  }
+
+  const finalizedTurn = finalizeFileMap(turnMap)
+
+  const fingerprint = [
+    turnId,
+    finalizedTurn.partial,
+    finalizedTurn.totalAdditions,
+    finalizedTurn.totalDeletions,
+    toolCallIds.join(','),
+    finalizedTurn.files.map((f) => f.fingerprint).join('|')
+  ].join('::')
+
+  const summary = {
+    turnId,
+    partial: finalizedTurn.partial,
+    files: finalizedTurn.files,
+    fileHunks: finalizedTurn.fileHunks,
+    totalAdditions: finalizedTurn.totalAdditions,
+    totalDeletions: finalizedTurn.totalDeletions,
+    toolCallIds,
+    fingerprint
+  }
+
+  return { turnId, workspacePath, summary, toolDiffById, fileTimeline, turnMap }
+}
+
+function readTurn(turnId: string, parts: readonly CherryMessagePart[], workspacePath?: string | null) {
+  const cached = turnCache.get(parts)
+  if (cached && cached.turnId === turnId && cached.workspacePath === workspacePath) return cached
+  const turn = projectTurn(turnId, parts, workspacePath)
+  turnCache.set(parts, turn)
+  return turn
+}
+
+export function getTurnDiffSummary(turnId: string, parts: readonly CherryMessagePart[], workspacePath?: string | null) {
+  const { summary } = readTurn(turnId, parts, workspacePath)
+  return summary.files.length ? summary : undefined
+}
+
 export function buildAgentSessionTurnDiffModel(
   messages: readonly CherryUIMessage[],
   partsByMessageId: MessagePartRows,
@@ -207,93 +303,20 @@ export function buildAgentSessionTurnDiffModel(
   for (const message of messages) {
     if (message.role !== 'assistant') continue
     const parts = messagePartsAt(partsByMessageId, message.id) ?? message.parts ?? []
-    const turnMap = new Map<string, MutableFileAccumulator>()
-    const toolCallIds: string[] = []
-
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i]
-      if (!isToolUIPart(part as never)) continue
-      const view = projectToolCall(part, `${message.id}:tool:${i}`)
-      if (!view || isToolCallError(view) || view.execution.phase !== 'done') continue
-
-      const payloads = extractEditPayloads(
-        view.canonical,
-        view.identity.displayName || view.identity.wireName,
-        view.input
-      )
-      if (payloads.length === 0) continue
-
-      const toolMap = new Map<string, MutableFileAccumulator>()
-      for (const payload of payloads) {
-        const displayPath = normalizeDiffDisplayPath(payload.filePath, workspacePath)
-        const stats = getEditLineStats(payload)
-        for (const map of [toolMap, turnMap, sessionMap]) {
-          appendFileEdit(map, displayPath, payload.changeKind, payload.hunks, stats)
-        }
-        // Keep unknown overwrites as reconstruction barriers without inventing a diff or line counts.
-        if (!payload.hunks.length) {
-          const list = fileTimeline.get(displayPath) ?? []
-          list.push({ turnId: message.id, toolCallId: view.id, changeKind: payload.changeKind, hunks: [] })
-          fileTimeline.set(displayPath, list)
-        }
-      }
-
-      const finalizedTool = finalizeFileMap(toolMap)
-      if (finalizedTool.files.length === 0) continue
-
-      for (const fileEntry of finalizedTool.files) {
-        const stepHunks = finalizedTool.fileHunks.get(fileEntry.path) ?? []
-        const list = fileTimeline.get(fileEntry.path) ?? []
-        list.push({
-          turnId: message.id,
-          toolCallId: view.id,
-          changeKind: fileEntry.kind,
-          hunks: stepHunks,
-          partial: fileEntry.partial
-        })
-        fileTimeline.set(fileEntry.path, list)
-      }
-
-      const primaryFile = finalizedTool.files[0]
-      toolDiffById.set(view.id, {
-        toolCallId: view.id,
-        turnId: message.id,
-        filePath: payloads[0].filePath,
-        displayPath: primaryFile.path,
-        kind: primaryFile.kind,
-        hunks: finalizedTool.fileHunks.get(primaryFile.path) ?? [],
-        additions: finalizedTool.totalAdditions,
-        deletions: finalizedTool.totalDeletions,
-        files: finalizedTool.files,
-        fileHunks: finalizedTool.fileHunks
-      })
-      toolCallIds.push(view.id)
+    const turn = readTurn(message.id, parts, workspacePath)
+    for (const entry of turn.turnMap.values()) {
+      appendFileEdit(sessionMap, entry.path, entry.kind, entry.hunks, entry, entry.visible)
+      if (entry.partial) sessionMap.get(entry.path)!.partial = true
     }
-
-    const finalizedTurn = finalizeFileMap(turnMap)
-    if (!finalizedTurn.files.length) continue
-    turnNumber += 1
-    const fingerprint = [
-      message.id,
-      finalizedTurn.partial,
-      finalizedTurn.totalAdditions,
-      finalizedTurn.totalDeletions,
-      toolCallIds.join(','),
-      finalizedTurn.files.map((f) => f.fingerprint).join('|')
-    ].join('::')
-
-    const summary: AgentTurnDiffSummary = {
-      turnId: message.id,
-      turnNumber,
-      label: `#${turnNumber}`,
-      partial: finalizedTurn.partial,
-      files: finalizedTurn.files,
-      fileHunks: finalizedTurn.fileHunks,
-      totalAdditions: finalizedTurn.totalAdditions,
-      totalDeletions: finalizedTurn.totalDeletions,
-      toolCallIds,
-      fingerprint
+    for (const [path, steps] of turn.fileTimeline) {
+      const list = fileTimeline.get(path) ?? []
+      list.push(...steps)
+      fileTimeline.set(path, list)
     }
+    for (const [id, tool] of turn.toolDiffById) toolDiffById.set(id, tool)
+    if (!turn.summary.files.length) continue
+    turnNumber++
+    const summary = { ...turn.summary, turnNumber, label: `#${turnNumber}` }
     turns.push(summary)
     turnById.set(message.id, summary)
   }
@@ -445,13 +468,32 @@ export function reconstructScopedFileContents(
     oldContents = unwound
   }
 
-  return oldContents === newContents ? null : { oldContents, newContents }
+  return { oldContents, newContents }
 }
 
 function formatDiffBadge(summary: AgentTurnDiffSummary | AgentSessionTurnDiffModel, partialLabel: string): string {
   const counts = `+${summary.totalAdditions} -${summary.totalDeletions}`
   if (!summary.partial) return counts
   return summary.totalAdditions || summary.totalDeletions ? `${partialLabel} ${counts}` : partialLabel
+}
+
+async function resolveFileSteps(
+  model: AgentSessionTurnDiffModel,
+  scopeId: string,
+  path: string,
+  signal: AbortSignal | undefined,
+  includeLater: boolean
+) {
+  const steps = model.fileTimeline.get(path) ?? []
+  const bounds = resolveScopeStepBounds(steps, scopeId)
+  if (!bounds) return []
+  const selected = steps.slice(bounds.startIdx, includeLater ? undefined : bounds.endIdx + 1)
+  for (const [index, step] of selected.entries()) {
+    signal?.throwIfAborted()
+    if (includeLater && step.partial) return []
+    if (step.loadHunks) selected[index] = { ...step, hunks: await step.loadHunks() }
+  }
+  return selected
 }
 
 export function createBuiltInSessionDiffSource(
@@ -465,11 +507,19 @@ export function createBuiltInSessionDiffSource(
     order: 100,
     ...(readWorkspaceFile
       ? {
-          loadFileContents: async (_ctx: AgentDiffSourceContext, scopeId: string, file: DiffFileSummary) => {
+          loadFileContents: async (ctx: AgentDiffSourceContext, scopeId: string, file: DiffFileSummary) => {
             if (file.binary || file.kind === 'deleted') return null
+            const steps = await resolveFileSteps(model, scopeId, file.path, ctx.signal, true)
+            if (!steps.length || steps.some((step) => step.partial || !step.hunks.length)) return null
+            ctx.signal?.throwIfAborted()
             const diskContent = await readWorkspaceFile(file.path)
             if (diskContent === null || diskContent.includes('\0')) return null
-            return reconstructScopedFileContents(model, scopeId, file.path, diskContent)
+            return reconstructScopedFileContents(
+              { ...model, fileTimeline: new Map([[file.path, steps]]) },
+              scopeId,
+              file.path,
+              diskContent
+            )
           }
         }
       : undefined),
@@ -511,18 +561,9 @@ export function createBuiltInSessionDiffSource(
       }
       return []
     },
-    loadFileDiff: async (_ctx, scopeId, file): Promise<DiffFileContent> => {
-      let hunks: DiffFileHunk[] = []
-      if (scopeId === SESSION_ALL_SCOPE_ID) {
-        hunks = model.sessionFileHunks.get(file.path) ?? []
-      } else if (scopeId.startsWith(TURN_SCOPE_PREFIX)) {
-        const turnId = scopeId.slice(TURN_SCOPE_PREFIX.length)
-        hunks = model.turnById.get(turnId)?.fileHunks.get(file.path) ?? []
-      } else if (scopeId.startsWith(TOOL_CALL_SCOPE_PREFIX)) {
-        const toolCallId = scopeId.slice(TOOL_CALL_SCOPE_PREFIX.length)
-        const entry = model.toolDiffById.get(toolCallId)
-        hunks = entry?.fileHunks.get(file.path) ?? []
-      }
+    loadFileDiff: async (ctx, scopeId, file): Promise<DiffFileContent> => {
+      const steps = await resolveFileSteps(model, scopeId, file.path, ctx.signal, false)
+      const hunks = steps.flatMap((step) => step.hunks)
       return {
         format: 'hunks',
         path: file.path,

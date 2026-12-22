@@ -95,6 +95,14 @@ describe('@cherrystudio/agent-runtime-pi-durable/tools', () => {
     })
   })
 
+  it('preserves the proposed edit before approval even when the completed fallback would be omitted', () => {
+    const newText = 'line\n'.repeat(14000)
+    expect(projectPiToolCall('edit', { edits: [{ oldText: 'before', newText }] })).toMatchObject({
+      kind: 'multi_edit',
+      edits: [{ oldString: 'before', newString: newText }]
+    })
+  })
+
   it('omits oversized arguments even for legacy edits and caps the combined fallback', () => {
     const big = 'x'.repeat(1024 * 1024)
     const replacement = { oldText: big, newText: big + '!' }

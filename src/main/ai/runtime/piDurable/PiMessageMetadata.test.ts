@@ -84,6 +84,30 @@ describe('Pi message display metadata', () => {
     expect(output(PI_TOOL_CALL_TOOL_NAME, { content: rich }).output).toEqual(rich)
   })
 
+  it('keeps a single recorded body and leaves counts in history when the output is archived', () => {
+    for (const size of [40, 12000]) {
+      const marker = 'recorded-only-' + 'x'.repeat(size)
+      const patch = ['@@ -2,2 +2,2 @@', ' ' + 'c'.repeat(size), '-before', '+' + marker].join('\n')
+      const part = output(
+        'edit',
+        { content: [], details: { patch } },
+        { path: 'a.ts', edits: [{ oldText: 'before', newText: 'after' }] }
+      )
+      expect(JSON.stringify(part).split(marker)).toHaveLength(2)
+      const history = projectMessagePartForRenderer(part, 'agent-session:test', 'message')
+      expect(history).toMatchObject({
+        callProviderMetadata: {
+          cherry: { canonicalTool: { filePath: 'a.ts', editStats: { additions: 1, deletions: 1 } } }
+        }
+      })
+      if (size === 12000) {
+        expect(JSON.stringify(history)).not.toContain(marker)
+        expect(history).toMatchObject({ output: { $deferredToolResult: { toolCallId: 'native-call' } } })
+        expect(part.output).toMatchObject({ recordedEdits: [{ oldStartLine: 2, newStartLine: 2 }] })
+      }
+    }
+  })
+
   it('keeps both metadata copies and renderer output compact for a truncated edit', () => {
     const details = {
       diffTruncated: true,

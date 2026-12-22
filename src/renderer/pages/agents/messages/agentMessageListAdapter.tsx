@@ -55,7 +55,7 @@ import { createFilePathHandle } from '@shared/utils/file'
 
 import type { ForkSource } from '../contributions/forkSession'
 import { useForkTargets } from '../contributions/forkTargets'
-import { buildAgentSessionTurnDiffModel } from '../diff/agentTurnDiffModel'
+import { getTurnDiffSummary } from '../diff/agentTurnDiffModel'
 import { AgentErrorUpgrade } from './AgentErrorUpgrade'
 import AgentSessionApiRetryStatus from './AgentSessionApiRetryStatus'
 import { agentSessionForkAvailability, agentSessionForkReasonLabel } from './agentSessionFork'
@@ -594,14 +594,6 @@ export function useAgentMessageListProviderValue({
     [renderConfig]
   )
 
-  const turnDiffModel = useMemo(
-    () =>
-      normalInteractionsEnabled && openDiffReview
-        ? buildAgentSessionTurnDiffModel(timelineMessages, displayPartsByMessageId, workspacePath)
-        : null,
-    [displayPartsByMessageId, normalInteractionsEnabled, openDiffReview, timelineMessages, workspacePath]
-  )
-
   const turnDiffBarCacheRef = useRef(
     new Map<
       string,
@@ -614,7 +606,7 @@ export function useAgentMessageListProviderValue({
   )
 
   const diffFooters = useMemo<ReadonlyMap<string, ReactNode> | undefined>(() => {
-    if (!normalInteractionsEnabled || !openDiffReview || !turnDiffModel || turnDiffModel.turns.length === 0) {
+    if (!normalInteractionsEnabled || !openDiffReview) {
       turnDiffBarCacheRef.current.clear()
       return undefined
     }
@@ -636,7 +628,11 @@ export function useAgentMessageListProviderValue({
       if (status === 'pending' || liveIds.has(row.id)) continue
 
       const turnId = row.sourceMessageId ?? row.id
-      const summary = turnDiffModel.turnById.get(turnId)
+      const summary = getTurnDiffSummary(
+        turnId,
+        messagePartsAt(displayPartsByMessageId, turnId) ?? row.message.parts ?? [],
+        workspacePath
+      )
       if (!summary) continue
 
       const cached = turnDiffBarCacheRef.current.get(row.id)
@@ -653,7 +649,14 @@ export function useAgentMessageListProviderValue({
 
     turnDiffBarCacheRef.current = nextCache
     return nextMap.size > 0 ? nextMap : undefined
-  }, [displayStreamingLayers?.liveMessageIds, normalInteractionsEnabled, openDiffReview, turnDiffModel, visibleRows])
+  }, [
+    displayStreamingLayers?.liveMessageIds,
+    normalInteractionsEnabled,
+    openDiffReview,
+    displayPartsByMessageId,
+    workspacePath,
+    visibleRows
+  ])
 
   const messageFooters = useMemo(() => {
     if (!firstTurnActivity || !normalInteractionsEnabled) return diffFooters

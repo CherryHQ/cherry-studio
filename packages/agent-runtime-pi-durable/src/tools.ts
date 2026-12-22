@@ -218,10 +218,10 @@ export function hasOversizedPatchLine(text: string): boolean {
 }
 
 // Pi repairs a copy of the arguments. The committed call still contains the original input.
-function extractBoundedFallbackEdits(input: Record<string, unknown>) {
+function extractFallbackEdits(input: Record<string, unknown>, completed: boolean) {
   let raw = input.edits
   if (typeof raw === 'string') {
-    if (raw.length > MAX_FALLBACK_EDIT_CHARS * 2) return { omitted: true } as const
+    if (completed && raw.length > MAX_FALLBACK_EDIT_CHARS * 2) return { omitted: true } as const
     try {
       raw = JSON.parse(raw)
     } catch {
@@ -238,7 +238,10 @@ function extractBoundedFallbackEdits(input: Record<string, unknown>) {
     const oldString = asString(entry.oldText ?? entry.old_string)
     const newString = asString(entry.newText ?? entry.new_string)
     remaining -= (oldString?.length ?? 0) + (newString?.length ?? 0)
-    if (remaining < 0 || hasOversizedLine(oldString ?? '', false) || hasOversizedLine(newString ?? '', false)) {
+    if (
+      completed &&
+      (remaining < 0 || hasOversizedLine(oldString ?? '', false) || hasOversizedLine(newString ?? '', false))
+    ) {
       return { omitted: true } as const
     }
     const replaceAll = asBoolean(entry.replaceAll ?? entry.replace_all)
@@ -258,7 +261,9 @@ function extractBoundedFallbackEdits(input: Record<string, unknown>) {
   return { omitted: false, edits } as const
 }
 
-function parsePiUnifiedPatch(patchText: string): PiParsedDiffHunk[] | null {
+function parsePiUnifiedPatch(patchText: string) {
+  let additions = 0
+  let deletions = 0
   if (patchText.length > MAX_PARSED_PATCH_CHARS || hasOversizedPatchLine(patchText)) return null
   if (!PI_PATCH_HEADER_RE.test(patchText)) return null
   const lines = patchText.split(/\r?\n/)
@@ -309,9 +314,11 @@ function parsePiUnifiedPatch(patchText: string): PiParsedDiffHunk[] | null {
       continue
     }
     if (line.startsWith('-')) {
+      deletions++
       current.oldLines.push(line.slice(1))
       if (current.oldRemaining > 0) current.oldRemaining--
     } else if (line.startsWith('+')) {
+      additions++
       current.newLines.push(line.slice(1))
       if (current.newRemaining > 0) current.newRemaining--
     } else {
@@ -324,7 +331,7 @@ function parsePiUnifiedPatch(patchText: string): PiParsedDiffHunk[] | null {
   }
 
   if (current) hunks.push(buildPiDiffHunk(current))
-  return hunks.length > 0 ? hunks : null
+  return hunks.length > 0 ? { hunks, editStats: { additions, deletions } } : null
 }
 
 function genericFallback(
@@ -381,12 +388,14 @@ function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
       if (!isErrorOutput && isPlainRecord(output)) {
         const details = isPlainRecord(output.details) ? output.details : output
         const patch = details.diffTruncated === true ? undefined : asString(details.patch)
-        const parsedHunks = patch ? parsePiUnifiedPatch(patch) : null
-        if (parsedHunks && parsedHunks.length > 0) {
+        const parsed = patch ? parsePiUnifiedPatch(patch) : null
+        if (parsed) {
+          const { hunks: parsedHunks, editStats } = parsed
           if (Array.isArray(call.input.edits) || parsedHunks.length > 1) {
             const inputEdits = Array.isArray(call.input.edits) ? call.input.edits : []
             return {
               kind: 'multi_edit',
+              editStats,
               rawName: call.name,
               ...(filePath && { filePath }),
               edits: parsedHunks.map((hunk, index) => {
@@ -408,6 +417,7 @@ function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
           const replaceAll = asBoolean(legacy.replaceAll ?? legacy.replace_all)
           return {
             kind: 'edit',
+            editStats,
             rawName: call.name,
             ...(filePath && { filePath }),
             oldString: only.oldString,
@@ -419,7 +429,8 @@ function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
           }
         }
       }
-      const fallback = extractBoundedFallbackEdits(legacy)
+      // Approval displays the proposed text. Only completed results need a bounded fallback.
+      const fallback = extractFallbackEdits(legacy, output !== undefined)
       // Requested text may differ from the actual lines replaced by fuzzy matching.
       const partial = fallback.omitted || (!isErrorOutput && output !== undefined)
       const common = {

@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { computeHunkLineStats, getCanonicalDiffBlocks } from '@renderer/components/chat/messages/tools/model/fileEdits'
+import { projectFileEdits, getCanonicalDiffBlocks } from '@renderer/services/agentDiff'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { withCherryCallMeta } from '@shared/data/types/uiParts'
@@ -51,6 +51,79 @@ function makeMessage(id: string, role: 'user' | 'assistant', parts: CherryMessag
 }
 
 describe('agentTurnDiffModel helpers', () => {
+  const computeHunkLineStats = (oldString: string, newString: string) =>
+    projectFileEdits({ kind: 'edit', filePath: 'test.ts', oldString, newString }, 'edit', {})[0].stats
+
+  it('lists archived edits from summaries and reads just the selected file on demand', async () => {
+    const read = vi.fn(async () => ({
+      status: 'ready',
+      purpose: 'full',
+      output: { recordedEdits: [{ oldString: 'before', newString: 'after' }] }
+    }))
+    vi.doMock('@renderer/services/aiTransport', () => ({ toolResultService: { read } }))
+    try {
+      const parts = ['a', 'b'].map((id) =>
+        makeToolPart({
+          toolCallId: id,
+          toolName: 'edit',
+          input: {},
+          output: { $deferredToolResult: { topicId: 'agent-session:s', messageId: 'm', toolCallId: id } },
+          canonicalTool: {
+            kind: 'multi_edit',
+            filePath: id + '.ts',
+            edits: [],
+            editStats: { additions: 1, deletions: 1, inOutput: true }
+          }
+        })
+      )
+      const model = buildAgentSessionTurnDiffModel([makeMessage('m', 'assistant', parts)], {})
+      const source = createBuiltInSessionDiffSource(model, {
+        sessionAll: 'All',
+        turnLabel: () => 'Turn',
+        emptyMessage: 'Empty',
+        partial: 'Partial'
+      })
+      const ctx = {
+        scope: { sessionId: 's', workspaceId: 'w', workspacePath: '/ws', isStreaming: false },
+        signal: new AbortController().signal
+      }
+      const files = await source.listFiles(ctx, SESSION_ALL_SCOPE_ID)
+      expect(files).toMatchObject([
+        { path: 'a.ts', additions: 1 },
+        { path: 'b.ts', deletions: 1 }
+      ])
+      expect(read).not.toHaveBeenCalled()
+      expect(await source.loadFileDiff(ctx, SESSION_ALL_SCOPE_ID, files[1])).toMatchObject({
+        hunks: [{ oldString: 'before', newString: 'after' }]
+      })
+      expect(read).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ toolCallId: 'b' }), { purpose: 'full' })
+    } finally {
+      vi.doUnmock('@renderer/services/aiTransport')
+    }
+  })
+
+  it('distinguishes a reverted edit from missing file context', () => {
+    const parts = ['a', 'b'].map((text, index) =>
+      makeToolPart({
+        toolName: 'Edit',
+        toolCallId: String(index),
+        input: { file_path: 'f.txt', old_string: text, new_string: index ? 'a' : 'b' }
+      })
+    )
+    const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', parts)], {})
+    expect(model).toMatchObject({ totalAdditions: 2, totalDeletions: 2 })
+    expect(reconstructScopedFileContents(model, SESSION_ALL_SCOPE_ID, 'f.txt', 'a')).toEqual({
+      oldContents: 'a',
+      newContents: 'a'
+    })
+    expect(reconstructScopedFileContents(model, SESSION_ALL_SCOPE_ID, 'f.txt', 'missing')).toBeNull()
+  })
+
+  it('does not report reordered lines as unchanged when exact counting exceeds budget', () => {
+    const lines = Array.from({ length: 1415 }, (_, i) => String(i))
+    expect(computeHunkLineStats(lines.join('\n'), lines.reverse().join('\n'))).toBeNull()
+  })
+
   it('computes accurate line additions and deletions across edits and writes', () => {
     expect(computeHunkLineStats('', 'a\nb\n')).toEqual({ additions: 2, deletions: 0 })
     expect(computeHunkLineStats('a\nb\nc', 'a\nx\nc')).toEqual({ additions: 1, deletions: 1 })
@@ -461,6 +534,8 @@ describe('buildAgentSessionTurnDiffModel', () => {
         input: {},
         canonicalTool: { ...canonical, filePath: 'f.txt', partial: true }
       })
+      const only = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', [omitted])], {})
+      expect(only.sessionFiles).toMatchObject([{ path: 'f.txt', partial: true }])
       const parts = [step('first', 'old', 'middle'), omitted, step('last', 'middle', 'new')]
       const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', parts)], {})
       expect(reconstructScopedFileContents(model, TOOL_CALL_SCOPE_PREFIX + 'last', 'f.txt', 'new')).toEqual({

@@ -11,7 +11,7 @@ import type { AgentTurnDiffSummary } from '../diff/agentTurnDiffModel'
 const MAX_VISIBLE_FILE_CHIPS = 3
 
 export interface AgentTurnDiffBarProps {
-  summary: AgentTurnDiffSummary
+  summary: Pick<AgentTurnDiffSummary, 'turnId' | 'files' | 'partial' | 'totalAdditions' | 'totalDeletions'>
   onReview: (target: DiffReviewTarget) => void
 }
 

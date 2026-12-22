@@ -674,7 +674,7 @@ describe('DiffReviewPanel', () => {
     })
   })
 
-  it('upgrades hunks to contents via loadFileContents and toggles expandUnchanged when available', async () => {
+  it('shows recorded hunks before loading full context on explicit expansion', async () => {
     const registry = new UiPluginRegistry()
     const baseSource = makeTurnBuiltInSource()
     const hydratedSource: AgentDiffSourceContribution = {
@@ -687,13 +687,15 @@ describe('DiffReviewPanel', () => {
     render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={hydratedSource} registry={registry} />)
 
     const diffView = await screen.findByTestId('styled-diff-view')
-    expect(diffView).toHaveAttribute('data-kind', 'contents')
-    expect(diffView).toHaveAttribute('data-expand-unchanged', 'false')
-    expect(diffView).toHaveTextContent('contents:full old a=>full new a')
-
+    expect(diffView).toHaveAttribute('data-kind', 'hunks')
+    expect(hydratedSource.loadFileContents).not.toHaveBeenCalled()
     const toggleBtn = screen.getByTestId('diff-expand-full-file-toggle')
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(toggleBtn)
+    await waitFor(() =>
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('contents:full old a=>full new a')
+    )
+    expect(hydratedSource.loadFileContents).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-expand-unchanged', 'true')
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'true')
 
@@ -717,7 +719,9 @@ describe('DiffReviewPanel', () => {
 
     const diffView = await screen.findByTestId('styled-diff-view')
     expect(diffView).toHaveAttribute('data-kind', 'hunks')
-    expect(screen.queryByTestId('diff-expand-full-file-toggle')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('diff-expand-full-file-toggle'))
+    await waitFor(() => expect(screen.queryByTestId('diff-expand-full-file-toggle')).not.toBeInTheDocument())
+    expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-kind', 'hunks')
   })
 
   it('exposes expand-full-file toggle for patch plugin sources with loadFileContents', async () => {

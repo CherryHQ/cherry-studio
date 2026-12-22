@@ -206,7 +206,7 @@ function SessionDiffReviewPanel({
   const [overflow, setOverflow] = useState<'scroll' | 'wrap'>('scroll')
   const [expandUnchanged, setExpandUnchanged] = useState(false)
   const [diffContent, setDiffContent] = useState<DiffFileContent | null>(null)
-  const [resolvedFullContents, setResolvedFullContents] = useState<DiffFileFullContents | null>(null)
+  const [resolvedFullContents, setResolvedFullContents] = useState<DiffFileFullContents | null | undefined>()
   const [diffLoading, setDiffLoading] = useState(false)
   const [diffError, setDiffError] = useState<string | null>(null)
   const [fullDiffForKey, setFullDiffForKey] = useState<string | null>(null)
@@ -489,7 +489,8 @@ function SessionDiffReviewPanel({
   useEffect(() => {
     if (!active || !selectedScope || !selectedFile) {
       setDiffContent(null)
-      setResolvedFullContents(null)
+      setResolvedFullContents(undefined)
+      setExpandUnchanged(false)
       setDiffError(null)
       setDiffLoading(false)
       return
@@ -500,7 +501,8 @@ function SessionDiffReviewPanel({
     const ctx = createSourceContext(selectedScope.pluginId, controller.signal)
 
     setDiffLoading(true)
-    setResolvedFullContents(null)
+    setResolvedFullContents(undefined)
+    setExpandUnchanged(false)
     setDiffError(null)
     void (async () => {
       try {
@@ -508,24 +510,15 @@ function SessionDiffReviewPanel({
           full: forceFull
         })
         if (controller.signal.aborted || seq !== diffSeqRef.current) return
-        let fullContents: DiffFileFullContents | null = null
-        if (content.format === 'hunks' && !content.binary && selectedScope.source.loadFileContents) {
-          try {
-            fullContents = await selectedScope.source.loadFileContents(ctx, selectedScope.descriptor.id, selectedFile)
-          } catch {
-            fullContents = null
-          }
-          if (controller.signal.aborted || seq !== diffSeqRef.current) return
-        }
         setDiffContent(content)
-        setResolvedFullContents(fullContents)
         setDiffLoading(false)
       } catch (error) {
         if (controller.signal.aborted || seq !== diffSeqRef.current) return
         const message = error instanceof Error ? error.message : String(error)
         logger.warn(`Diff source "${selectedScope.source.id}" loadFileDiff failed`, { error: message })
         setDiffContent(null)
-        setResolvedFullContents(null)
+        setResolvedFullContents(undefined)
+        setExpandUnchanged(false)
         setDiffError(message)
         setDiffLoading(false)
       }
@@ -535,6 +528,40 @@ function SessionDiffReviewPanel({
       controller.abort()
     }
   }, [active, selectedScope, selectedFile, createSourceContext, forceFull, refreshSeq])
+
+  // The recorded preview stays visible while optional workspace context is being reconstructed.
+  useEffect(() => {
+    if (
+      !active ||
+      !expandUnchanged ||
+      diffLoading ||
+      diffContent?.format !== 'hunks' ||
+      !selectedScope?.source.loadFileContents ||
+      !selectedFile ||
+      resolvedFullContents !== undefined
+    )
+      return
+    const controller = new AbortController()
+    const ctx = createSourceContext(selectedScope.pluginId, controller.signal)
+    const finish = (contents: DiffFileFullContents | null) => {
+      if (controller.signal.aborted) return
+      setResolvedFullContents(contents)
+      if (!contents) setExpandUnchanged(false)
+    }
+    void selectedScope.source
+      .loadFileContents(ctx, selectedScope.descriptor.id, selectedFile)
+      .then(finish, () => finish(null))
+    return () => controller.abort()
+  }, [
+    active,
+    expandUnchanged,
+    diffLoading,
+    diffContent,
+    selectedScope,
+    selectedFile,
+    resolvedFullContents,
+    createSourceContext
+  ])
 
   const loadDiffFiles = useMemo<FileDiffContentsLoader | undefined>(() => {
     const loader = selectedScope?.source.loadFileContents
@@ -656,7 +683,8 @@ function SessionDiffReviewPanel({
     selectedFile &&
     selectedFile.kind !== 'added' &&
     selectedFile.kind !== 'deleted' &&
-    (resolvedFullContents !== null || (diffContent.format === 'patch' && loadDiffFiles !== undefined))
+    loadDiffFiles !== undefined &&
+    resolvedFullContents !== null
   )
 
   const hasFiles = files.length > 0
@@ -779,7 +807,7 @@ function SessionDiffReviewPanel({
               onLineComment={handleLineComment}
               emptyMessage={t('agent.diff.no_patch_content')}
             />
-          ) : resolvedFullContents ? (
+          ) : resolvedFullContents && expandUnchanged ? (
             <StyledDiffView
               source={{
                 kind: 'contents',
