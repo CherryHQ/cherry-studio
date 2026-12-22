@@ -1,4 +1,4 @@
-import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { createMockCacheService, MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { createFollowupQueueHarness } from '@test-mocks/renderer/followupQueue'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
@@ -41,6 +41,7 @@ import { QueuedFollowupsDock } from '../../QueuedFollowupsDock'
 import type { ComposerSuggestionItem } from '../../quickPanel'
 import type { ComposerSerializedToken } from '../../tokens'
 import type { ComposerToolFooterAction } from '../../toolLauncher'
+import { readChatDraftPresence } from '../chat/chatDraftCache'
 import ChatComposer, { ChatHomeComposer, ChatPlacementComposer } from '../ChatComposer'
 
 const followupQueue = createFollowupQueueHarness()
@@ -3252,6 +3253,57 @@ describe('ChatComposer', () => {
         }
       }
     ])
+  })
+
+  it('keeps mounted draft protection after the cached draft expires and clears it with the editor', () => {
+    const expiringCache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(expiringCache.get)
+    vi.mocked(cacheService.set).mockImplementation(expiringCache.set)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    try {
+      act(() => mocks.surfaceProps?.onTextChange('Unsent draft'))
+      expect(readChatDraftPresence(topic.id)).toBe(true)
+
+      clock.mockReturnValue(1000 + 25 * 60 * 60 * 1000)
+      expect(cacheService.get('chat.composer_draft.topic-1')).toBeUndefined()
+      expect(mocks.surfaceProps?.text).toBe('Unsent draft')
+      expect(readChatDraftPresence(topic.id)).toBe(true)
+
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      expect(readChatDraftPresence(topic.id)).toBe(false)
+    } finally {
+      view.unmount()
+      clock.mockRestore()
+    }
+  })
+
+  it('protects a saved unsent draft while the visible message edit is empty after cache expiry', () => {
+    const expiringCache = createMockCacheService()
+    vi.mocked(cacheService.get).mockImplementation(expiringCache.get)
+    vi.mocked(cacheService.set).mockImplementation(expiringCache.set)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    mocks.getDraft.mockImplementation((props?: ComposerSurfaceProps) => ({ text: props?.text ?? '', tokens: [] }))
+    const message = { id: 'edit-target', role: 'user', topicId: topic.id, createdAt: '2026-01-01', status: 'success' }
+    const view = render(
+      <MessageEditingProvider>
+        <StartEditingButton message={message} parts={[{ type: 'text', text: 'Old message' }]} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    try {
+      act(() => mocks.surfaceProps?.onTextChange('Unsent draft'))
+      fireEvent.click(screen.getByRole('button', { name: 'start editing' }))
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      clock.mockReturnValue(1000 + 25 * 60 * 60 * 1000)
+      expect(cacheService.get('chat.composer_draft.topic-1')).toBeUndefined()
+      expect(mocks.surfaceProps?.text).toBe('')
+      expect(readChatDraftPresence(topic.id)).toBe(true)
+    } finally {
+      view.unmount()
+      clock.mockRestore()
+    }
   })
 
   it('isolates drafts when switching between topics', async () => {
