@@ -586,12 +586,11 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
 
     // Opening Workbench opens launcher grid listing localized names
     await user.click(screen.getByTestId('agent-workbench-toggle'))
-    const header = screen.getByTestId('agent-resource-header')
-    expect(within(toolbar).queryByTestId('agent-workbench-toggle')).toBeNull()
-    expect(within(toolbar).queryByTestId('agent-workbench-bottom-toggle')).toBeNull()
     expect(within(toolbar).getByRole('button', { name: enUs['agent.right_pane.tabs.details'] })).toBeVisible()
-    expect(within(header).getByTestId('agent-workbench-bottom-toggle')).toBeVisible()
-    expect(within(header).getByRole('button', { name: enUs['common.close_sidebar'] })).toBeVisible()
+    expect(
+      within(toolbar).getByRole('button', { name: enUs['settings.shortcuts.workbench_toggle_bottom'] })
+    ).toBeVisible()
+    expect(within(toolbar).getByRole('button', { name: enUs['common.close_sidebar'], pressed: true })).toBeVisible()
     expect(screen.getByTestId('agent-workbench-launcher')).toBeVisible()
     expect(screen.getByTestId('workbench-tool-tile-files')).toHaveTextContent(enUs['agent.right_pane.tabs.files'])
     expect(screen.getByTestId('workbench-tool-tile-browser')).toHaveTextContent(enUs['agent.right_pane.tabs.browser'])
@@ -1482,6 +1481,8 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
 
     // Toolbar hides while maximized, and switching to Launcher (canMaximize: false) restores dock first
     expect(screen.queryByTestId('agent-workbench-toolbar')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: enUs['common.close_sidebar'] })).toBeVisible()
+    expect(screen.getByRole('button', { name: enUs['settings.shortcuts.workbench_toggle_bottom'] })).toBeVisible()
     await openLauncherViaPlus(user, 'right')
     expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
     expect(screen.getByTestId('agent-workbench-toolbar')).toBeVisible()

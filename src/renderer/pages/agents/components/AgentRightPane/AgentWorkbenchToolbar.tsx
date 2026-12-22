@@ -32,7 +32,6 @@ import { useWorkbenchShortcutLabel } from './AgentWorkbenchShortcuts'
 const toolbarButtonClass = 'size-6.5 shrink-0 rounded-lg [corner-shape:superellipse(1.35)]'
 const TOPBAR_LEFT_RESERVED_WIDTH = 260
 const TOPBAR_FIXED_RIGHT_RESERVE = 124
-const DOCK_TOGGLES_WIDTH = 56
 
 function ToolbarPinButton({
   tool,
@@ -102,16 +101,8 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
   detailsContent: ReactNode
 }) {
   const { t } = useTranslation()
-  const {
-    dockState,
-    rightWorkbenchOpen,
-    pinnedTools,
-    openTool,
-    closeGroupAndRestoreFocus,
-    reorderPins,
-    togglePin,
-    setCustomizeOpen
-  } = useAgentWorkbench()
+  const { dockState, pinnedTools, openTool, closeGroupAndRestoreFocus, reorderPins, togglePin, setCustomizeOpen } =
+    useAgentWorkbench()
 
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [availablePinWidth, setAvailablePinWidth] = useState<number | null>(null)
@@ -128,8 +119,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
         setAvailablePinWidth(null)
         return
       }
-      const reserve = TOPBAR_FIXED_RIGHT_RESERVE - (rightWorkbenchOpen ? DOCK_TOGGLES_WIDTH : 0)
-      setAvailablePinWidth(Math.max(0, topbarWidth - TOPBAR_LEFT_RESERVED_WIDTH - reserve))
+      setAvailablePinWidth(Math.max(0, topbarWidth - TOPBAR_LEFT_RESERVED_WIDTH - TOPBAR_FIXED_RIGHT_RESERVE))
     }
 
     updateAvailableWidth()
@@ -137,7 +127,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
     const observer = new ResizeObserver(updateAvailableWidth)
     observer.observe(topbarEl)
     return () => observer.disconnect()
-  }, [rightWorkbenchOpen])
+  }, [])
 
   const { visiblePins, overflowPins } = useMemo(
     () => computeToolbarPinOverflow(pinnedTools, availablePinWidth),
@@ -243,7 +233,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
         {detailsContent}
       </AgentSessionDetailsToggle>
 
-      {!rightWorkbenchOpen && <WorkbenchDockToggles />}
+      <WorkbenchDockToggles />
     </div>
   )
 })
