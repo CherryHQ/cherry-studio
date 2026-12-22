@@ -1,8 +1,12 @@
+import type { Message } from '@anthropic-ai/sdk/resources/messages'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
+import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { SseListener, type StreamListener } from '@main/ai/streamManager'
+import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { SerializedError } from '@shared/types/error'
 
 import type { ISseFormatter, IStreamAdapter } from './adapters'
@@ -11,6 +15,11 @@ import { buildStreamErrorFrame, internalGatewayError } from './errors'
 import type { MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
 import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
+import {
+  AUTO_MODE_CLASSIFIER_TOTAL_BUDGET_MS,
+  finalizeClassifierAnthropicMessage,
+  inspectClassifierVerdict
+} from './utils/autoModeClassifier'
 
 export type { MessageConfig } from './gatewayRequest'
 
@@ -251,90 +260,231 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
   }
 
   // Non-streaming: drive the adapter to accumulate state; respond with JSON at the end.
-  // Terminal barrier: resolved on done/paused, rejected on error.
-  let resolveDone!: () => void
-  let rejectDone!: (error: unknown) => void
-  const done = new Promise<void>((resolve, reject) => {
-    resolveDone = resolve
-    rejectDone = reject
-  })
+  const classifier = request.autoModeClassifier
+  const startedAt = Date.now()
+  let budgetTimer: ReturnType<typeof setTimeout> | undefined
+  let budgetTimedOut = false
+  let removeCallerAbortListener: (() => void) | undefined
+  let effectiveSignal = signal
+  if (classifier) {
+    const budgetController = new AbortController()
+    effectiveSignal = budgetController.signal
+    const abortFromCaller = () => budgetController.abort()
+    if (signal?.aborted) {
+      budgetController.abort()
+    } else {
+      signal?.addEventListener('abort', abortFromCaller, { once: true })
+      removeCallerAbortListener = () => signal?.removeEventListener('abort', abortFromCaller)
+      budgetTimer = setTimeout(() => {
+        budgetTimedOut = true
+        budgetController.abort()
+      }, AUTO_MODE_CLASSIFIER_TOTAL_BUDGET_MS)
+    }
+  }
 
-  let aborted = false
-  let adapterFailed = false
   let callbackError: SerializedError | undefined
-  const onAbort = () => {
-    aborted = true
-    aiStreamManager.abort(streamId, 'gateway client disconnected')
-    resolveDone()
-  }
-  if (signal) {
-    if (signal.aborted) onAbort()
-    else signal.addEventListener('abort', onAbort, { once: true })
-  }
+  const runNonStreamingAttempt = async (
+    attemptRequest: Awaited<ReturnType<typeof prepareGatewayMessage>>,
+    attemptAdapter: IStreamAdapter,
+    attemptStreamId: string,
+    attemptIdleTimeoutMs?: number
+  ) => {
+    const attemptUsageContext = config.requestHeaders
+      ? application
+          .get('ApiGatewayService')
+          .resolveAgentSessionUsage(config.requestHeaders, attemptAdapter.getMessageId())
+      : undefined
+    const attemptPromptOptions = gatewayPromptOptions(attemptRequest, attemptUsageContext, attemptIdleTimeoutMs)
+    let resolveDone!: () => void
+    let rejectDone!: (error: unknown) => void
+    const done = new Promise<void>((resolve, reject) => {
+      resolveDone = resolve
+      rejectDone = reject
+    })
 
-  const listener: StreamListener = {
-    id: `gateway:${streamId}`,
-    onChunk: (chunk) => {
-      if (adapterFailed) return
-      try {
-        adapter.transformChunk(chunk)
-      } catch (error) {
-        adapterFailed = true
-        rejectDone(error)
-        aiStreamManager.abort(streamId, 'gateway adapter rejected upstream output')
+    let aborted = false
+    let adapterFailed = false
+    const onAbort = () => {
+      aborted = true
+      aiStreamManager.abort(
+        attemptStreamId,
+        budgetTimedOut ? 'auto-mode classifier total budget exceeded' : 'gateway client disconnected'
+      )
+      if (budgetTimedOut) rejectDone(streamInterruptedError())
+      else resolveDone()
+    }
+    if (effectiveSignal) {
+      if (effectiveSignal.aborted) onAbort()
+      else effectiveSignal.addEventListener('abort', onAbort, { once: true })
+    }
+
+    const listener: StreamListener = {
+      id: `gateway:${attemptStreamId}`,
+      onChunk: (chunk) => {
+        if (adapterFailed) return
+        try {
+          attemptAdapter.transformChunk(chunk)
+        } catch (error) {
+          adapterFailed = true
+          rejectDone(error)
+          aiStreamManager.abort(attemptStreamId, 'gateway adapter rejected upstream output')
+        }
+      },
+      onDone: () => resolveDone(),
+      onPaused: () => {
+        // Pause = idle-timeout / abort, not a clean completion. If the client
+        // disconnected (`aborted` without budget timeout), the response is moot;
+        // otherwise surface a 504 so a truncated reply is not returned as 200.
+        if (aborted && !budgetTimedOut) {
+          resolveDone()
+          return
+        }
+        logger.warn('Gateway non-streaming request paused before completion (idle timeout)', {
+          ...attemptRequest.logContext,
+          streamId: attemptStreamId,
+          ...(classifier && { requestKind: 'auto-mode-classifier', classifierStage: classifier.stage })
+        })
+        rejectDone(streamInterruptedError())
+      },
+      onError: (result, originalError) => {
+        callbackError = result.error
+        rejectDone(attemptRequest.internal ? internalGatewayError(originalError, result.error) : result.error)
+      },
+      isAlive: () => !aborted && !adapterFailed
+    }
+
+    try {
+      if (!aborted) {
+        aiStreamManager.streamPrompt({
+          ...attemptPromptOptions,
+          streamId: attemptStreamId,
+          listener
+        })
       }
-    },
-    onDone: () => resolveDone(),
-    onPaused: () => {
-      // Pause = idle-timeout / abort, not a clean completion. If the client
-      // disconnected (`aborted`), the response is moot and `done` is already
-      // resolved by `onAbort`; otherwise surface a 504 so a truncated reply is
-      // not returned as a successful 200.
-      if (aborted) {
-        resolveDone()
-        return
-      }
-      logger.warn('Gateway non-streaming request paused before completion (idle timeout)', {
-        ...logContext,
-        streamId
-      })
-      rejectDone(streamInterruptedError())
-    },
-    onError: (result, originalError) => {
-      callbackError = result.error
-      rejectDone(internal ? internalGatewayError(originalError, result.error) : result.error)
-    },
-    isAlive: () => !aborted && !adapterFailed
+      await done
+      attemptAdapter.finalizeEvents()
+      return { response: attemptAdapter.buildNonStreamingResponse(), aborted }
+    } finally {
+      effectiveSignal?.removeEventListener('abort', onAbort)
+    }
   }
 
   try {
-    if (!aborted) {
-      aiStreamManager.streamPrompt({
-        ...promptOptions,
-        streamId,
-        listener
+    const first = await runNonStreamingAttempt(request, adapter, streamId)
+    let responsePayload = first.response
+    let retriedEmptyOrMalformed = false
+    let retryModelAddress: string | undefined
+
+    if (classifier && !first.aborted && responsePayload && typeof responsePayload === 'object') {
+      let anthropicMsg = finalizeClassifierAnthropicMessage(responsePayload as Message, classifier)
+      let verdict = inspectClassifierVerdict(anthropicMsg, classifier.stage)
+
+      // Empty or unparseable 200 responses cause immediate fail-closed denials in Claude Code;
+      // give them one bounded retry (preferring a configured fallback model) within the 45s budget.
+      const remainingBudgetMs = AUTO_MODE_CLASSIFIER_TOTAL_BUDGET_MS - (Date.now() - startedAt)
+      if (verdict !== 'valid' && !effectiveSignal?.aborted && remainingBudgetMs > 3_000) {
+        retriedEmptyOrMalformed = true
+        const fallbackModelString = resolveClassifierFallbackModelAddress(request.uniqueModelId)
+        let retryRequest = request
+        if (fallbackModelString) {
+          try {
+            retryRequest = await prepareGatewayMessage({ ...config, modelString: fallbackModelString })
+            retryModelAddress = fallbackModelString
+          } catch (fallbackError) {
+            logger.debug('Classifier fallback model preparation failed; retrying primary', {
+              ...logContext,
+              fallbackModelString,
+              error: fallbackError
+            })
+            retryRequest = request
+          }
+        }
+        logger.warn('Auto-mode classifier returned empty or malformed verdict; retrying', {
+          ...logContext,
+          requestKind: 'auto-mode-classifier',
+          classifierStage: classifier.stage,
+          verdictStatus: verdict,
+          durationMs: Date.now() - startedAt,
+          retryModelAddress: retryModelAddress ?? request.modelAddress
+        })
+        const retryAdapter = StreamAdapterFactory.createAdapter(retryRequest.outputFormat, retryRequest.adapterOptions)
+        const retryResult = await runNonStreamingAttempt(
+          retryRequest,
+          retryAdapter,
+          `gateway-${uuidv4()}`,
+          Math.min(remainingBudgetMs, gatewayPromptOptions(retryRequest, undefined).idleTimeoutMs)
+        )
+        if (!retryResult.aborted && retryResult.response && typeof retryResult.response === 'object') {
+          anthropicMsg = finalizeClassifierAnthropicMessage(
+            retryResult.response as Message,
+            retryRequest.autoModeClassifier ?? classifier
+          )
+          verdict = inspectClassifierVerdict(anthropicMsg, classifier.stage)
+        }
+      }
+
+      responsePayload = anthropicMsg
+      logger.info('Auto-mode classifier completed', {
+        ...logContext,
+        requestKind: 'auto-mode-classifier',
+        classifierStage: classifier.stage,
+        verdictStatus: verdict,
+        retried: retriedEmptyOrMalformed,
+        ...(retryModelAddress && { fallbackModel: retryModelAddress }),
+        durationMs: Date.now() - startedAt
       })
     }
 
-    await done
-
-    // Flush the adapter's finalize step, then emit the accumulated response.
-    adapter.finalizeEvents()
-
-    if (!aborted) {
+    if (!first.aborted) {
       logger.info('Message completed', { ...logContext, streaming: false })
       onComplete?.()
     }
 
-    return new Response(JSON.stringify(adapter.buildNonStreamingResponse()), {
+    return new Response(JSON.stringify(responsePayload), {
       headers: { 'Content-Type': 'application/json' }
     })
   } catch (error) {
+    if (classifier) {
+      const errObj = error as { status?: number; statusCode?: number; providerErrorCategory?: string } | undefined
+      logger.warn('Auto-mode classifier request failed', {
+        ...logContext,
+        requestKind: 'auto-mode-classifier',
+        classifierStage: classifier.stage,
+        durationMs: Date.now() - startedAt,
+        statusCode: errObj?.status ?? errObj?.statusCode,
+        providerErrorCategory: errObj?.providerErrorCategory ?? callbackError?.providerErrorCategory
+      })
+    }
     logger.error('Error in message processing', error as Error, logContext)
     onError?.(callbackError ?? error)
     throw error
   } finally {
-    signal?.removeEventListener('abort', onAbort)
+    if (budgetTimer !== undefined) clearTimeout(budgetTimer)
+    removeCallerAbortListener?.()
     release?.()
   }
+}
+
+function resolveClassifierFallbackModelAddress(primaryUniqueModelId: UniqueModelId): string | undefined {
+  let fallbackIds: readonly unknown[] | undefined
+  try {
+    fallbackIds = application.get('PreferenceService')?.get('chat.retry.fallback_model_ids')
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(fallbackIds)) return undefined
+  for (const candidate of fallbackIds) {
+    if (typeof candidate !== 'string' || !isUniqueModelId(candidate) || candidate === primaryUniqueModelId) continue
+    try {
+      const { providerId, modelId } = parseUniqueModelId(candidate)
+      const provider = providerService.getByProviderId(providerId)
+      if (!provider.isEnabled) continue
+      const model = modelService.getByKey(providerId, modelId)
+      if (model.supportsChat === false) continue
+      return `${provider.id}:${model.apiModelId ?? modelId}`
+    } catch {
+      continue
+    }
+  }
+  return undefined
 }
