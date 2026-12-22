@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-对于 Codex，网关在有原生线程标识时用它派生 `prompt_cache_key`。只读分支每次使用独立标识。用量仍归属原智能体会话。两种传输都将缓存键写入 `session-id` 和 `x-client-request-id`。缺少缓存键时使用会话请求头的哈希值。聊天每次请求（包括回退）仅在实际提供商为 Codex 时将最近的清空标记附加到话题标识。显式配置的请求头仍优先。
+对于 Codex，网关在有原生线程标识时用它派生 `prompt_cache_key`。只读查询分支继承父线程标识，以读取父线程的提示缓存。分支用量不计入父回合，分支的重试和传输故障也不触发父回合的恢复逻辑。用量仍归属原智能体会话。两种传输都将缓存键写入 `session-id` 和 `x-client-request-id`。缺少缓存键时使用会话请求头的哈希值。聊天每次请求（包括回退）仅在实际提供商为 Codex 时将最近的清空标记附加到话题标识。显式配置的请求头仍优先。
 
 只有带会话标识的流式 Responses 请求可以复用 WebSocket。每轮发送完整请求。连接忙时，并发调用走 HTTP。Chromium 每轮为 WebSocket 选择路由，全局 Node 代理保留该选择，包括直连。一次性健康检查携带相同的路由头，直接走 HTTP SSE，避免静默连接耗尽探测时间。账号、凭据、URL、代理配置或所选路由变化后，旧连接不再复用。登出和应用退出时关闭连接池。停机期间完成的令牌刷新无法再发起请求。
 
@@ -24,6 +24,7 @@ Status: implemented
 
 ## Verification
 
+- Regression — `gatewayModelBinding.test.ts` 验证只读预测复用父线程的缓存标识，子代理使用独立标识，且只有父回合上报用量。
 - Regression — `AiService.test.ts` 验证 Codex 健康检查能在服务端接受升级但仅通过 HTTP SSE 返回数据时成功。
 - Regression — `codexWebSocket.test.ts` 用本地服务验证连接复用、隔离、用量传递、PAC 变化、升级挂起、重试时机、故障恢复、取消和 OAuth 重试。
 - Regression — `proxyStream.promptCacheKey.test.ts` 和 `PersistentChatContextProvider.compaction.test.ts` 检查线程和清空边界，并确认其他提供商行为保持不变。

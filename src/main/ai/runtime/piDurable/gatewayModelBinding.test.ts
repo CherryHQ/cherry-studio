@@ -749,9 +749,7 @@ it('preserves each model route and usage owner when a child shares the native ga
   )
   expect(prediction.stopReason).toBe('stop')
   const ids = gateway.requests.slice(-3).map((r) => r.cacheSessionId)
-  expect(ids.slice(0, 2)).toEqual(['native-child', 'child-session'])
-  expect(ids[2]).toBeTruthy()
-  expect(ids[2]).not.toBe('native-child')
+  expect(ids).toEqual(['native-child', 'child-session', 'native-child'])
   expect(requests[2]).toMatchObject({ body: { model: 'local:wire-name' } })
 
   expect(usages).toEqual([{ sessionId: 'native-child', responseId: 'r', tokens: 15 }])

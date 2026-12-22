@@ -177,7 +177,7 @@ export async function createPiGatewayModelBinding(
               options?.maxTokens ?? (model.api === 'anthropic-messages' && model.maxTokens === 0 ? 8_192 : undefined),
             objectTransports: gateway.createAgentObjectTransports({
               ...input,
-              cacheSessionId: options?.readOnlyFork ? randomUUID() : options?.sessionId,
+              cacheSessionId: options?.sessionId,
               replayRouteId: routeId,
               ...(model.api === 'google-generative-ai' && {
                 omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)

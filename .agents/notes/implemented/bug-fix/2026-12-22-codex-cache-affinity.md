@@ -10,7 +10,7 @@ In #29621, consecutive turns on OpenAI Codex often reported zero cached tokens e
 
 ## Decision
 
-For Codex, the gateway derives `prompt_cache_key` from the native thread when available. A read-only fork gets a fresh identity. Usage stays with the original Agent session. Both transports send the key as `session-id` and `x-client-request-id`. Without a key, they hash the session header. Each chat attempt, including a fallback, adds the latest clear marker to the topic only for Codex. Explicit headers still take precedence.
+For Codex, the gateway derives `prompt_cache_key` from the native thread when available. A read-only query fork inherits the parent thread’s identity to read its prompt cache. The parent turn excludes fork usage from its totals and ignores fork retries and transport failures during recovery. The gateway still attributes usage to the original Agent session. Both transports send the key as `session-id` and `x-client-request-id`. Without a key, they hash the session header. Each chat attempt, including a fallback, adds the latest clear marker to the topic only for Codex. Explicit headers still take precedence.
 
 Only streaming Responses requests with an identity can reuse a WebSocket. Each turn sends the full request. A busy connection leaves concurrent calls on HTTP. Chromium selects the WebSocket route each turn. The global Node proxy respects that choice, including direct connections. One-off health checks use HTTP SSE with the same routing headers so a silent socket cannot consume the probe deadline. A change to the account, credential, URL, proxy configuration or selected route prevents reuse. Logout and shutdown close the pool. A refresh finishing during shutdown cannot dispatch a request.
 
@@ -24,6 +24,7 @@ Proxy lookup and upgrade share five seconds. Once connected, the first event has
 
 ## Verification
 
+- Regression — `gatewayModelBinding.test.ts` checks that a read-only prediction shares the parent’s cache identity, a child has its own identity and only the parent turn reports usage.
 - Regression — `AiService.test.ts` checks a Codex probe against a server that accepts upgrades but sends data only over HTTP SSE.
 - Regression — `codexWebSocket.test.ts` exercises socket reuse, isolation, usage delivery, PAC changes, stalled upgrades, retry timing, recovery, cancellation and OAuth retry against local servers.
 - Regression — `proxyStream.promptCacheKey.test.ts` and `PersistentChatContextProvider.compaction.test.ts` check thread and clear boundaries while preserving other providers.
