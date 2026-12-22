@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
+import { bundledCatalog } from '@cherrystudio/provider-registry/data'
 import { ENDPOINT_TYPE, type EndpointType, type Model, MODEL_CAPABILITY, SERVER_TOOL } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { resolveWebToolRoutes } from '@shared/utils/provider'
 
+import { makeProvider } from '../../__tests__/fixtures/provider'
 import { buildCapabilityProviderOptions } from '../options'
 import { buildProviderBuiltinWebSearchConfig, getWebSearchParams } from '../websearch'
 
@@ -15,24 +17,29 @@ const preset = (presetProviderId: string): Provider => ({ id: presetProviderId, 
 const copyOf = (presetProviderId: string): Provider => ({ id: 'user-copy-1', presetProviderId }) as Provider
 
 describe('qwen-token-plan built-in web search', () => {
-  const provider = {
-    ...preset('qwen-token-plan'),
-    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-    serverTools: [
-      { id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent', endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] }
-    ]
-  } as Provider
-  const qwen = (endpointType: EndpointType) =>
+  const plan = bundledCatalog.providers.providers.find(({ id }) => id === 'qwen-token-plan')!
+  const provider = makeProvider({
+    id: plan.id,
+    presetProviderId: plan.presetProviderId,
+    defaultChatEndpoint: plan.defaultChatEndpoint ?? undefined,
+    serverTools: plan.serverTools
+  })
+  const planModel = (endpointType: EndpointType, apiModelId = 'qwen3.8-max') =>
     model({
-      id: 'qwen-token-plan::qwen3-8-max',
+      id: `qwen-token-plan::${apiModelId}`,
       providerId: provider.id,
-      apiModelId: 'qwen3.8-max',
+      apiModelId,
       capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
       endpointTypes: [endpointType]
     })
 
+  it('does not borrow Qwen Cloud Responses eligibility for a model absent from the plan search list', () => {
+    const m = planModel(ENDPOINT_TYPE.OPENAI_RESPONSES, 'deepseek-v4-pro')
+    expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, m, provider)).toBeUndefined()
+  })
+
   it('emits a bare Responses tool config without OpenAI-only searchContextSize', () => {
-    const m = qwen(ENDPOINT_TYPE.OPENAI_RESPONSES)
+    const m = planModel(ENDPOINT_TYPE.OPENAI_RESPONSES)
     expect(
       resolveWebToolRoutes(m, provider, {
         webSearchEnabled: true,
@@ -45,8 +52,8 @@ describe('qwen-token-plan built-in web search', () => {
     expect(buildProviderBuiltinWebSearchConfig('openai', webSearchConfig, m, provider)).toEqual({ openai: {} })
   })
 
-  it('falls back to client search on Chat Completions without native search params or a tool config', () => {
-    const m = qwen(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+  it('uses Qwen Cloud Chat search parameters on the subscription host', () => {
+    const m = planModel(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
     expect(
       resolveWebToolRoutes(m, provider, {
         webSearchEnabled: true,
@@ -55,8 +62,8 @@ describe('qwen-token-plan built-in web search', () => {
         clientFetchAvailable: false,
         endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
       }).webSearch
-    ).toBe('client')
-    expect(getWebSearchParams(m, provider)).toEqual({})
+    ).toBe('server')
+    expect(getWebSearchParams(m, provider)).toEqual({ enable_search: true, search_options: { forced_search: true } })
     expect(buildProviderBuiltinWebSearchConfig('openai-compatible', webSearchConfig, m, provider)).toEqual({})
   })
 })
@@ -312,7 +319,7 @@ describe('qwencloud built-in web search: enable_search + agent strategy subset',
   })
 
   // Siblings a broad family prefix would have claimed; the closed declaration keeps their search
-  // off entirely — the exact bug the anchored pattern + eligibility gate exist to prevent.
+  // off entirely — the exact bug the endpoint eligibility checks exist to prevent.
   it.each(['deepseek-v4-flash-vision-exp', 'glm-5-2-fast', 'glm-5.2-fast-preview'])(
     'injects nothing on chat for off-table sibling %s',
     (apiModelId) => {

@@ -64,6 +64,7 @@ const responsesSupport: ReasoningSupport = {
  */
 export default defineProvider({
   id: 'qwen-token-plan',
+  presetProviderId: 'qwencloud',
   name: 'Qwen Token Plan',
   availableInEditions: ['global', 'cn'],
   defaultChatEndpoint: 'openai-chat-completions',
@@ -90,7 +91,7 @@ export default defineProvider({
       id: 'web-search',
       modelScope: 'model-dependent',
       modelIds: ['qwen3-8-max', 'qwen3-8-flash', 'qwen3-7-max', 'qwen3-7-plus', 'qwen3-6-plus', 'qwen3-6-flash'],
-      endpointTypes: ['openai-responses']
+      endpointTypes: ['openai-chat-completions', 'openai-responses']
     }
   ],
   metadata: {

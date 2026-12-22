@@ -168,6 +168,7 @@ describe('aionly NewAPI relay endpoints (#21168)', () => {
  */
 describe('qwen-token-plan endpoint matrix', () => {
   it('declares the three subscription-host endpoints', () => {
+    expect(provider('qwen-token-plan').presetProviderId).toBe('qwencloud')
     expect(provider('qwen-token-plan').endpointConfigs).toEqual({
       'anthropic-messages': {
         adapterFamily: 'anthropic',
@@ -280,14 +281,14 @@ describe('qwen-token-plan endpoint matrix', () => {
     expect(offenders).toEqual([])
   })
 
-  it('offers only web search on the six Responses models', () => {
+  it('offers Chat and Responses search on the six subscription models', () => {
     const modelIds = ['qwen3-8-max', 'qwen3-8-flash', 'qwen3-7-max', 'qwen3-7-plus', 'qwen3-6-plus', 'qwen3-6-flash']
     expect(provider('qwen-token-plan').serverTools).toEqual([
       {
         id: 'web-search',
         modelScope: 'model-dependent',
         modelIds,
-        endpointTypes: ['openai-responses']
+        endpointTypes: ['openai-chat-completions', 'openai-responses']
       }
     ])
     const responsesModels = providerModelEntries(provider('qwen-token-plan'))

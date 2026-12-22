@@ -1205,7 +1205,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
     'web-search': [
       {
         ids: ['qwen3-6-flash', 'qwen3-6-plus', 'qwen3-7-max', 'qwen3-7-plus', 'qwen3-8-flash', 'qwen3-8-max'],
-        endpointTypes: ['openai-responses']
+        endpointTypes: ['openai-chat-completions', 'openai-responses']
       }
     ]
   },

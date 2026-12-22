@@ -1968,9 +1968,10 @@
         }
       },
       "name": "Qwen Token Plan",
+      "presetProviderId": "qwencloud",
       "serverTools": [
         {
-          "endpointTypes": ["openai-responses"],
+          "endpointTypes": ["openai-chat-completions", "openai-responses"],
           "id": "web-search",
           "modelScope": "model-dependent"
         }
@@ -3108,5 +3109,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "784bbf7bd7ea5707"
+  "version": "cb03111d996b1479"
 }
