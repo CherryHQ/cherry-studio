@@ -110,6 +110,7 @@ export default function ScheduledTasksPage() {
   const isActiveTab = useIsActiveTab()
   const [openedConversation, setConversation] = useState<{
     source: 'bound' | 'report'
+    reuseRevision?: number
     sessionId: string
     taskId: string
     title: string
@@ -119,7 +120,10 @@ export default function ScheduledTasksPage() {
   const bindingChanged =
     openedConversation?.source === 'bound' &&
     conversationTask !== undefined &&
-    (!conversationTask.reuseSession || conversationTask.reuseSessionId !== openedConversation.sessionId)
+    (!conversationTask.reuseSession ||
+      conversationTask.reuseSessionId !== openedConversation.sessionId ||
+      (openedConversation.reuseRevision !== undefined &&
+        conversationTask.reuseRevision !== openedConversation.reuseRevision))
   const conversation = bindingChanged ? null : openedConversation
   // Rebinding the same session later should not reopen it.
   useEffect(() => {
@@ -169,6 +173,7 @@ export default function ScheduledTasksPage() {
     const isReport = conversationId === run.reportSessionId
     setConversation({
       source: isReport ? 'report' : 'bound',
+      reuseRevision: tasksById.get(run.scheduleId)?.reuseRevision,
       sessionId: conversationId,
       taskId: run.scheduleId,
       title: run.taskName,
@@ -297,7 +302,13 @@ export default function ScheduledTasksPage() {
         onRetry={() => void taskRuns.refetch()}
         onLoadMore={taskRuns.loadMore}
         onOpenConversation={(sessionId) =>
-          setConversation({ source: 'bound', sessionId, taskId: selectedTask.id, title: selectedTask.name })
+          setConversation({
+            source: 'bound',
+            sessionId,
+            taskId: selectedTask.id,
+            title: selectedTask.name,
+            reuseRevision: selectedTask.reuseRevision
+          })
         }
         {...listProps}
       />

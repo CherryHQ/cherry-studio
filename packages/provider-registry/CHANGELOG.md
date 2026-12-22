@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.11.1
+
+### Patch Changes
+
+- [#29581](https://github.com/CherryHQ/cherry-studio/pull/29581) [`07db14c`](https://github.com/CherryHQ/cherry-studio/commit/07db14c389598bbfd2c41a50078a75ca721eda97) Thanks [@ousugo](https://github.com/ousugo)! - Add Kimi Code K3.2 Flash model capabilities and reasoning levels.
+
 ## 0.11.0
 
 ### Minor Changes

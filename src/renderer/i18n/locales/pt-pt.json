@@ -2169,6 +2169,7 @@
   "extensions.install.dropzone_hint": "mcp.json muda automaticamente para importação JSON de MCP",
   "extensions.install.dropzone_label": "Largue ou escolha .zip, .dxt, .mcpb ou mcp.json",
   "extensions.install.file_placeholder": "Escolha o caminho de um ficheiro .zip, .dxt, .mcpb ou mcp.json",
+  "extensions.install.repreview": "Pré-visualizar novamente",
   "extensions.install.skill.description": "Instalar a partir de um URL Git, ligação de competência, pasta local ou arquivo .zip",
   "extensions.install.skill.dropzone_hint": "O arquivo deve conter um diretório SKILL.md",
   "extensions.install.skill.dropzone_label": "Largue ou escolha um arquivo .zip de competência",
