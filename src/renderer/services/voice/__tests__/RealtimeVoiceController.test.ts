@@ -1159,4 +1159,55 @@ describe('RealtimeVoiceController', () => {
     await starting
     expect(controller.getSnapshot().phase).toBe('listening')
   })
+
+  it('defers WebRTC assistant turn IPC until an earlier reserved user transcript finishes', async () => {
+    mocks.request.mockImplementation(async (name, input) => {
+      if (name === 'ai.voice.realtime.start') {
+        sessionId = input.sessionId
+        return {
+          sessionId,
+          transport: 'webrtc',
+          callsUrl: 'https://api.openai.com/v1/realtime/calls',
+          clientSecret: 'ephemeral'
+        }
+      }
+      return undefined
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('remote-answer'))
+    )
+
+    await controller.start({ modelId })
+    const channel = Peer.latest.channel
+
+    channel.receive({ type: 'input_audio_buffer.committed', item_id: 'item-u1' })
+    channel.receive({ type: 'response.created', response: { id: 'resp-a1' } })
+    channel.receive({
+      type: 'response.audio_transcript.done',
+      item_id: 'item-a1',
+      transcript: '你好！'
+    })
+    channel.receive({ type: 'response.done', response: { id: 'resp-a1', status: 'completed' } })
+
+    // UI shows the finalized assistant turn immediately, while persistence waits for item-u1.
+    expect(controller.getSnapshot().turns.map((turn) => turn.id)).toEqual(['resp-a1'])
+    expect(mocks.request.mock.calls.filter(([name]) => name === 'ai.voice.realtime.turn')).toHaveLength(0)
+
+    channel.receive({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'item-u1',
+      transcript: '你好'
+    })
+
+    await vi.waitFor(() => {
+      const turnCalls = mocks.request.mock.calls
+        .filter(([name]) => name === 'ai.voice.realtime.turn')
+        .map(([, payload]) => payload.turn)
+      expect(turnCalls.map((turn) => [turn.id, turn.role, turn.text])).toEqual([
+        ['item-u1', 'user', '你好'],
+        ['resp-a1', 'assistant', '你好！']
+      ])
+    })
+  })
 })

@@ -22,6 +22,7 @@ import { createUniqueModelId, ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/da
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { createRealtimeSession } from '../realtimeSession'
+import { createRealtimeTranscript } from '../realtimeTranscript'
 
 const boundary = vi.hoisted(() => {
   class FakeSocket extends EventTarget {
@@ -919,10 +920,10 @@ describe('Realtime Main transport', () => {
       })
     }
     expect([...liveTurnsById.values()]).toEqual([
+      { role: 'user', text: 'Check build status' },
       { role: 'assistant', text: 'Working on it now' },
       { role: 'assistant', text: 'One moment', interrupted: true },
-      { role: 'assistant', text: 'Almost done', interrupted: true },
-      { role: 'user', text: 'Check build status' }
+      { role: 'assistant', text: 'Almost done', interrupted: true }
     ])
     boundary.recordVoiceTurn.mockClear()
     boundary.recordVoiceSessionMarker.mockClear().mockReturnValue({ messageId: 'voice-msg-2' })
@@ -1240,6 +1241,62 @@ describe('Realtime Main transport', () => {
       await unboundSession.close()
     } finally {
       await rm(wsDir, { recursive: true, force: true })
+    }
+  })
+
+  it('defers WS assistant persistence until an earlier reserved user transcript completes', async () => {
+    const session = createRealtimeSession(
+      { ...openai, sessionId: 'call-order', topicId: 'agent-session:order-1' },
+      vi.fn()
+    )
+    const [, socket] = await Promise.all([session.connect(false), readySocket()])
+
+    boundary.recordVoiceTurn.mockClear()
+    socket.receive({ type: 'input_audio_buffer.committed', item_id: 'item-u1' })
+    socket.receive({ type: 'response.created', response: { id: 'resp-a1' } })
+    socket.receive({ type: 'response.audio_transcript.done', item_id: 'item-a1', transcript: '你好！' })
+    socket.receive({ type: 'response.done', response: { id: 'resp-a1', status: 'completed' } })
+
+    expect(boundary.recordVoiceTurn).not.toHaveBeenCalled()
+
+    socket.receive({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'item-u1',
+      transcript: '你好'
+    })
+
+    expect(boundary.recordVoiceTurn.mock.calls.map(([arg]) => [arg.turnId, arg.role, arg.text])).toEqual([
+      ['item-u1', 'user', '你好'],
+      ['resp-a1', 'assistant', '你好！']
+    ])
+    await session.close()
+  })
+
+  it('flushes deferred assistant turn after timeout if reserved input transcript never arrives', async () => {
+    vi.useFakeTimers()
+    try {
+      const committed: Array<{ id: string; role: string; text: string }> = []
+      const transcript = createRealtimeTranscript(
+        (turn) => {
+          committed.push({ id: turn.id, role: turn.role, text: turn.text })
+          return true
+        },
+        { deferredCommitTimeoutMs: 100 }
+      )
+      transcript.setTransport('ws')
+      transcript.reserve('missing-user')
+      transcript.assistant({
+        type: 'assistant_transcript',
+        fullText: '回复',
+        final: true,
+        responseId: 'resp-only'
+      })
+      expect(committed).toEqual([])
+      vi.advanceTimersByTime(100)
+      expect(committed).toEqual([{ id: 'resp-only', role: 'assistant', text: '回复' }])
+      transcript.dispose()
+    } finally {
+      vi.useRealTimers()
     }
   })
 })

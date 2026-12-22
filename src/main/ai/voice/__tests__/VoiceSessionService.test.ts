@@ -2725,4 +2725,50 @@ describe('VoiceSessionService file and admission contract', () => {
     await expect(pendingLookup).rejects.toMatchObject({ reason: 'aborted' })
     expect(stalledSignal?.aborted).toBe(true)
   })
+
+  it.each([WindowType.SelectionAgent, WindowType.QuickAssistant])(
+    'rejects startRealtime from non-conversation %s windows',
+    async (type) => {
+      managedWindows.get(a.windowId)!.type = type
+      await expect(
+        service.startRealtime(a, {
+          sessionId: randomUUID(),
+          modelId: createUniqueModelId('openai', 'gpt-realtime'),
+          preferWebRtc: true
+        })
+      ).rejects.toMatchObject({ reason: 'forbidden_owner' })
+    }
+  )
+
+  it.each([WindowType.Main, WindowType.SubWindow])(
+    'allows startRealtime from conversation %s windows',
+    async (type) => {
+      const subOwner = owner()
+      managedWindows.get(subOwner.windowId)!.type = type
+      const realtimeConnect = vi.fn(async () => ({ sessionId: 'rt-ok', transport: 'ws' as const }))
+      const realtimeMod = await import('../realtimeSession')
+      const spy = vi.spyOn(realtimeMod, 'createRealtimeSession').mockReturnValue({
+        connect: realtimeConnect,
+        sendAudio: vi.fn(),
+        interrupt: vi.fn(),
+        work: vi.fn(),
+        recordTurn: vi.fn(),
+        archive: undefined,
+        persist: vi.fn(() => ({})),
+        close: vi.fn(async () => undefined)
+      })
+      try {
+        await expect(
+          service.startRealtime(subOwner, {
+            sessionId: 'rt-ok',
+            modelId: createUniqueModelId('openai', 'gpt-realtime'),
+            preferWebRtc: false
+          })
+        ).resolves.toEqual({ sessionId: 'rt-ok', transport: 'ws' })
+        expect(realtimeConnect).toHaveBeenCalledTimes(1)
+      } finally {
+        spy.mockRestore()
+      }
+    }
+  )
 })

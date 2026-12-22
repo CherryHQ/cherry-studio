@@ -141,6 +141,14 @@ export class RealtimeTurnOrder {
     if (!this.inputs.has(itemId)) this.inputs.set(itemId, this.next++)
   }
 
+  earliestPendingSequence(): number | undefined {
+    let earliest: number | undefined
+    for (const sequence of this.inputs.values()) {
+      if (earliest === undefined || sequence < earliest) earliest = sequence
+    }
+    return earliest
+  }
+
   // A final transcript can precede the end of the response. Keep only that open turn addressable.
   updateAssistant(event: Extract<VoiceRealtimeEvent, { type: 'assistant_transcript' }>) {
     const text = event.fullText.trim()
