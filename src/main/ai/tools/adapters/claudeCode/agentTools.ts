@@ -16,39 +16,63 @@ import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/
 
 const logger = loggerService.withContext('ClaudeCodeAgentTools')
 
-// Claude Code keys an SDK MCP tool by its `mcpServers` record key (the `agent.mcps` entry, not the
-// display name) and replaces every character outside [A-Za-z0-9_-] with `_`.
+// Claude Code keys an SDK MCP tool by its `mcpServers` record key — the claimed readable server
+// name — and replaces every character outside [A-Za-z0-9_-] with `_`.
 const normalize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_')
 function buildClaudeMcpRuntimeToolName(serverKey: string, toolName: string): string {
   return `mcp__${normalize(serverKey)}__${normalize(toolName)}`
 }
 
-type McpIdentity = { serverId: string; serverKey: string; name: string }
+type McpIdentity = {
+  serverId: string
+  /** Normalized claimed readable name: the SDK registration key segment. */
+  serverKey: string
+  /** Normalized mount reference (`agent.mcps` entry): the pre-rename registration key segment. */
+  legacyServerKey: string
+  name: string
+}
 
 function mcpIdentities(ids: readonly string[], previous: ReadonlyMap<string, McpIdentity | null>) {
   const tools = new Map<string, McpIdentity | null>()
   // Two wire names can collapse to the same SDK name. Neither grant applies in that case.
   const add = (key: string, identity: McpIdentity) => tools.set(key, tools.has(key) ? null : identity)
+  // Same mount-order claiming as registration, so identity keys match the SDK runtime names.
+  const claimMountedName = createMountedServerNameClaimer()
+  const mountedServerIds = new Set<string>()
   for (const id of ids) {
     const server = mcpServerService.findByIdOrName(id)
-    if (!server?.isActive) continue
+    // Registration mounts a server once even if referenced by both id and name; mirror that
+    // here or the second entry would collapse the identity to null.
+    if (!server?.isActive || mountedServerIds.has(server.id)) continue
+    mountedServerIds.add(server.id)
+    const claimedName = claimMountedName(server.name || id, server.id)
     try {
       for (const tool of application.get('McpCatalogService').listTools(server.id, { audience: 'model' })) {
-        add(buildClaudeMcpRuntimeToolName(id, tool.name), {
+        add(buildClaudeMcpRuntimeToolName(claimedName, tool.name), {
           serverId: server.id,
-          serverKey: normalize(id),
+          serverKey: normalize(claimedName),
+          legacyServerKey: normalize(id),
           name: tool.name
         })
       }
     } catch (error) {
       // Keep identities through a transient cache error. Consent is always read live.
       for (const [key, tool] of previous) {
-        if (tool?.serverId === server.id && key === buildClaudeMcpRuntimeToolName(id, tool.name)) add(key, tool)
+        if (tool?.serverId === server.id && key === buildClaudeMcpRuntimeToolName(claimedName, tool.name))
+          add(key, tool)
       }
       logger.warn('Failed to list MCP tools for agent catalog', { id, serverId: server.id, error })
     }
   }
   return tools
+}
+
+// Stored exclusions may carry the pre-readable-name runtime form keyed by mount reference
+// or server id (exact tool, `mcp__<id>`, or `mcp__<id>__*`).
+function isLegacyDisabled(identity: McpIdentity, disallowed: ReadonlySet<string>): boolean {
+  return [identity.legacyServerKey, normalize(identity.serverId)].some((key) =>
+    isAgentMcpToolDisabled(buildClaudeMcpRuntimeToolName(key, identity.name), disallowed, key)
+  )
 }
 
 function findRuntimeDescriptor(
@@ -90,6 +114,11 @@ export async function createClaudeAgentToolPolicySnapshot(
   const rebuild = (nextAgent: Pick<AgentEntity, 'mcps' | 'disabledTools'>) => {
     identities = mcpIdentities(nextAgent.mcps ?? [], identities)
     disallowed = new Set(resolveDisallowedTools(nextAgent, options.conditionContext))
+    // Translate legacy exclusions onto the claimed-name runtime name so the rename cannot
+    // re-enable a tool or a whole server.
+    for (const [runtimeName, identity] of identities) {
+      if (identity && isLegacyDisabled(identity, disallowed)) disallowed.add(runtimeName)
+    }
   }
 
   rebuild(agent)
@@ -109,9 +138,22 @@ export async function createClaudeAgentToolPolicySnapshot(
     mcpIdentity: boundTool,
 
     isDisabled(runtimeName) {
+      const identity = mounted.get(runtimeName)
+      // A warm handle may still ask under the pre-rename runtime name.
+      const legacyIdentity = identity
+        ? undefined
+        : [...mounted.values()].find(
+            (candidate) =>
+              candidate != null &&
+              [candidate.legacyServerKey, normalize(candidate.serverId)].some(
+                (key) => buildClaudeMcpRuntimeToolName(key, candidate.name) === runtimeName
+              )
+          )
       return (
         (mounted.has(runtimeName) && !boundTool(runtimeName)) ||
-        isAgentMcpToolDisabled(runtimeName, disallowed, mounted.get(runtimeName)?.serverKey) ||
+        isAgentMcpToolDisabled(runtimeName, disallowed, identity?.serverKey) ||
+        (identity != null && isLegacyDisabled(identity, disallowed)) ||
+        (legacyIdentity != null && isLegacyDisabled(legacyIdentity, disallowed)) ||
         disallowed.has(runtimeName) ||
         disallowed.has(normalizeClaudeBuiltinName(runtimeName))
       )
