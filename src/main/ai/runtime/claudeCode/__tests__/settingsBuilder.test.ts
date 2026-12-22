@@ -968,7 +968,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       )
       expect(settings.mcpServers?.automation).toBeDefined()
       expect(settings.mcpServers?.['legacy-browser']).toBeUndefined()
-      expect(settings.mcpServers?.['@cherry/browser']).toBeDefined()
+      expect(settings.mcpServers?.['cherry-browser']).toBeDefined()
       expect(settings.allowedTools).toEqual(expect.arrayContaining(['mcp__automation__js', 'mcp__automation__reset']))
       expect(settings.allowedTools).not.toContain('mcp__browser__*')
     } finally {
