@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
-import { dismissOnboarding, openLaunchpad, openLaunchpadApp, selectSidebarApp } from './navigation'
+import { dismissOnboarding, extensionsNavigation, openLaunchpad, openMarketplace, selectSidebarApp } from './navigation'
 
 export async function openUsage(page: Page): Promise<void> {
   await openLaunchpad(page)
@@ -9,17 +9,34 @@ export async function openUsage(page: Page): Promise<void> {
   else await openSettingsSection(page, 'Usage')
 }
 
-export async function openMcpServers(page: Page): Promise<void> {
-  await openLaunchpadApp(page, 'Marketplace')
-  const marketplace = page.getByTestId('marketplace-page').filter({ visible: true })
-  await marketplace
-    .getByRole('complementary', { name: 'Resource types' })
-    .getByRole('button', { name: /\bMCP\b/ })
-    .click()
-  await marketplace.getByRole('button', { name: 'Manage MCP', exact: true }).click()
-  await expect(
-    page.locator('[data-ui~="settings.content"]:visible').getByRole('button', { name: 'Add', exact: true })
-  ).toBeVisible()
+async function openExtensionSection(page: Page, section: 'MCP' | 'Skills'): Promise<Locator> {
+  const extensions = page.locator('[data-ui~="extensions.view"]:visible')
+  const marketplace = (await extensions.isVisible()) ? undefined : await openMarketplace(page)
+  let management = extensions
+  if (marketplace && !(await extensions.isVisible())) {
+    const resourceTypes = marketplace.getByRole('complementary', { name: 'Resource types', exact: true })
+    await resourceTypes.getByTestId(section === 'MCP' ? 'marketplace-type-mcp' : 'marketplace-type-skill').click()
+    await marketplace
+      .getByRole('button', { name: section === 'MCP' ? 'Manage MCP' : 'Manage skills', exact: true })
+      .click()
+    management = page.locator('[data-ui~="settings.content"]:visible')
+  } else {
+    await extensionsNavigation(page)
+      .getByRole('button', { name: new RegExp(`^${section}(?: \\d+)?$`) })
+      .click()
+    await expect(extensions.getByTestId('marketplace-page')).toBeHidden()
+  }
+  await expect(management.getByRole('heading', { name: section, exact: true })).toBeVisible()
+  await expect(management.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
+  return management
+}
+
+export async function openMcpServers(page: Page): Promise<Locator> {
+  return openExtensionSection(page, 'MCP')
+}
+
+export async function openSkillsLibrary(page: Page): Promise<Locator> {
+  return openExtensionSection(page, 'Skills')
 }
 
 export async function closeOpenSettingsDrawer(page: Page): Promise<void> {

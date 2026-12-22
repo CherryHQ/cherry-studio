@@ -17,24 +17,11 @@ import { observeExternalResource, registerExternalResource } from '../../../../s
 import { createRedactor } from '../../../../scripts/e2e/regression/redaction'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import { expect, test } from '../fixture'
+import { openCodeTool } from '../helpers/codeTools'
 import { CUSTOM_CHAT_PROVIDER, ensureCustomChatProvider } from '../helpers/models'
-import { openLaunchpad } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
-
-async function openCodeTool(page: Page, name: string): Promise<void> {
-  await openLaunchpad(page)
-  await page
-    .locator('[data-ui~="app.content"]:visible')
-    .getByRole('button', { name: /^(Agents|Agent services|Code|Code Mate)$/ })
-    .last()
-    .click()
-  await page
-    .locator('[data-ui~="code.navigation"]:visible')
-    .getByRole('button', { name: new RegExp(`^${name}(?:\\s|$)`) })
-    .first()
-    .click()
-}
+import { apiGatewayLifecycle } from '../scenarios/apiGatewayLifecycle'
 
 async function configureTool(page: Page, model: string, provider: string): Promise<void> {
   const codeView = page.locator('[data-ui~="code.view"]:visible').first()
@@ -416,4 +403,8 @@ test(...caseDefinition('CODE-03'), async ({ app, mainWindow: page }, testInfo) =
       )
     }
   }
+})
+
+test(...caseDefinition('MP-96'), async ({ app, mainWindow }, testInfo) => {
+  await apiGatewayLifecycle(app, mainWindow, testInfo)
 })
