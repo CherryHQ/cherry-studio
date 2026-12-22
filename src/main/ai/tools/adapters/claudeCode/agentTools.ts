@@ -168,9 +168,12 @@ export async function createClaudeAgentToolPolicySnapshot(
     // name; its running registration still asks under the hash-suffixed name. Bind by
     // server id + tool name so the refresh does not invalidate the live identity.
     if (!original) {
-      // Prewarm snapshot: no mounted identity to contradict the current one, and any
-      // rename/removal is already reflected in `identities`, so bind the exact match.
-      return tool ?? undefined
+      // Prewarm snapshot: bind only when nothing was mounted yet, or the same server was
+      // already mounted and this tool was merely discovered late. Otherwise a server that
+      // takes over a removed mount's claimed name would inherit its approvals.
+      if (!tool) return undefined
+      const serverWasMounted = [...mounted.values()].some((candidate) => candidate?.serverId === tool.serverId)
+      return mounted.size === 0 || serverWasMounted ? tool : undefined
     }
     return [...identities.values()].find(
       (candidate): candidate is McpIdentity =>
