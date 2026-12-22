@@ -1509,3 +1509,21 @@ it('activates the executing fixed-pageId browser tab and clears opposite maximiz
     'true'
   )
 })
+
+it('pins conversation only while maximized and can return to the same resource', async () => {
+  const user = userEvent.setup()
+  mount()
+  const conversation = { name: t('agent.session.group.conversation') }
+  const file = await screen.findByRole('tab', { name: 'README.md' })
+  await user.click(file)
+  expect(screen.queryByRole('button', conversation)).not.toBeInTheDocument()
+  await user.click(screen.getByTestId('probe-maximize-right'))
+  await user.click(screen.getByRole('button', conversation))
+  expect(file).toHaveAttribute('aria-selected', 'false')
+  await user.click(file)
+  expect(file).toHaveAttribute('aria-selected', 'true')
+  await user.click(screen.getByRole('button', conversation))
+  await user.click(screen.getByTestId('probe-maximize-right'))
+  expect(screen.queryByRole('button', conversation)).not.toBeInTheDocument()
+  expect(file).toHaveAttribute('aria-selected', 'true')
+})
