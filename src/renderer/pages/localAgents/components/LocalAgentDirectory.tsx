@@ -50,6 +50,7 @@ import { useLocalAgentVersion } from '@renderer/hooks/agent/useLocalAgentVersion
 import { useCloseConversationTabs, useCurrentTabId, useOptionalTabsContext } from '@renderer/hooks/tab'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import type { InlineErrorDetailInput } from '@renderer/services/AppErrorDetailService'
 import { createAgentAndRefresh } from '@renderer/services/createAgent'
 import { loggerService } from '@renderer/services/LoggerService'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
@@ -84,7 +85,7 @@ import { LOCAL_AGENT_WEB_UI_IDS } from '@shared/types/managedTool'
 
 import { LocalAgentAdvancedSettings } from './LocalAgentAdvancedSettings'
 import { LocalAgentLogin } from './LocalAgentLogin'
-import { LocalAgentTerminalDialog } from './LocalAgentTerminalDialog'
+import { LocalAgentTerminalDialog, type TerminalLaunchOutcome } from './LocalAgentTerminalDialog'
 import { LocalAgentWebUiActions } from './LocalAgentWebUiActions'
 
 const installErrorKeys = {
@@ -727,8 +728,8 @@ export function LocalAgentDetails({
   useEffect(() => {
     if (pendingSelection && !editing && (!busy || installing)) onNavigate()
   }, [pendingSelection, editing, busy, installing, onNavigate])
-  const openTerminal = async (options: { directory: string; terminal?: string }) => {
-    if (busy) return false
+  const openTerminal = async (options: { directory: string; terminal?: string }): Promise<TerminalLaunchOutcome> => {
+    if (busy) return { ok: false }
     setBusyAction('terminal')
     try {
       if (preset?.terminalCli) {
@@ -741,15 +742,20 @@ export function LocalAgentDetails({
               okText: t('code.install')
             }))
           )
-            return false
+            return { ok: false }
           const installed = await onInstall(preset.id)
           if (!installed.ok) {
-            toast.error(
-              [t(installErrorKeys[installed.reason], { manager: installed.manager ?? '' }), installed.detail]
-                .filter(Boolean)
-                .join('\n')
-            )
-            return false
+            const message = t(installErrorKeys[installed.reason], { manager: installed.manager ?? '' })
+            return {
+              ok: false,
+              failure: {
+                error: new Error(installed.detail || message),
+                message,
+                source: 'local_agents',
+                operation: 'local_agent.install',
+                recordId: preset.id
+              }
+            }
           }
         }
       }
@@ -759,15 +765,22 @@ export function LocalAgentDetails({
         ...(agent && { agentId: agent.id }),
         directory: AbsoluteFilePathSchema.parse(options.directory)
       })
-      if (!response.success) toast.error(response.message ?? t('common.error'))
-      return response.success
+      if (response.success) return { ok: true }
+      return { ok: false, failure: terminalLaunchFailure(new Error(response.message ?? 'Terminal launch failed')) }
     } catch (error) {
-      toast.error(getErrorMessage(error))
-      return false
+      return { ok: false, failure: terminalLaunchFailure(error) }
     } finally {
       setBusyAction(undefined)
     }
   }
+  // The launch dialog stays open for a retry and traps focus, so it shows the failure itself.
+  const terminalLaunchFailure = (error: unknown): InlineErrorDetailInput => ({
+    error,
+    message: t('code.launch.error'),
+    source: 'local_agents',
+    operation: 'local_agent.open_terminal',
+    ...(agent ? { recordId: agent.id } : {})
+  })
   const terminalButton = preset?.terminalArgs && (
     <Tooltip content={t('local_agents.open_terminal')}>
       <Button

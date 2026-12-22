@@ -46,6 +46,11 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigation.navigate
 }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() }, useIpcOn: vi.fn() }))
+const errorDetail = vi.hoisted(() => ({ open: vi.fn().mockResolvedValue('opened') }))
+vi.mock('@renderer/services/AppErrorDetailService', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  appErrorDetailService: { openAppErrorDetail: errorDetail.open }
+}))
 vi.mock('@renderer/hooks/useModel', () => ({ useModels: () => ({ models: [] }) }))
 vi.mock('@renderer/hooks/useProvider', () => ({
   useProviders: () => ({ providers: [] }),
@@ -821,6 +826,38 @@ describe('local agent settings navigation', () => {
         directory: '/test/project'
       })
     )
+  })
+
+  // The launch dialog traps focus, so a window toast's Details would force dismissing the retry flow.
+  it('keeps a rejected terminal launch inside the dialog with keyboard-reachable Details and retry', async () => {
+    const user = userEvent.setup()
+    const base = vi.mocked(ipcApi.request).getMockImplementation()!
+    vi.mocked(ipcApi.request).mockImplementation(async (route, ...rest) =>
+      route === 'ai.local_agents.open_terminal'
+        ? { success: false, message: 'ENOENT: /test/project was removed' }
+        : base(route, ...rest)
+    )
+    errorDetail.open.mockClear()
+    vi.mocked(toast.error).mockClear()
+    render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '在终端打开命令行' }))
+    await user.click(screen.getByRole('button', { name: '选择文件夹' }))
+    await user.click(screen.getByRole('button', { name: '启动' }))
+
+    const dialog = screen.getByRole('dialog')
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).not.toHaveTextContent(/ENOENT/)
+    const details = within(alert).getByRole('button', { name: '详情' })
+    for (let step = 0; step < 30 && document.activeElement !== details; step++) await user.tab()
+    expect(details).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(errorDetail.open).toHaveBeenCalledTimes(1))
+    expect(errorDetail.open.mock.calls[0][0].context).toMatchObject({
+      message: 'ENOENT: /test/project was removed',
+      operation: 'local_agent.open_terminal'
+    })
+    expect(within(dialog).getByRole('button', { name: '启动' })).toBeEnabled()
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it.each(['success', 'cancel'])('repairs the missing Amp CLI through the Agent installer (%s)', async (outcome) => {

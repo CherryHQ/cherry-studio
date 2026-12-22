@@ -67,7 +67,7 @@ it('reuses Code Mate settings and preserves provider/model configuration when ch
     codex: { providers: {}, current: null, directory: '/unrelated' }
   })
   const user = userEvent.setup()
-  const launch = vi.fn().mockResolvedValue(true)
+  const launch = vi.fn().mockResolvedValue({ ok: true })
   render(<Harness launch={launch} />)
   expect(await screen.findByRole('combobox', { name: '终端' })).toHaveTextContent('iTerm2')
   expect(screen.getByDisplayValue('/projects/old')).toBeVisible()
@@ -92,7 +92,7 @@ it('reuses Code Mate settings and preserves provider/model configuration when ch
 
 it('prefills another Agent with the shared directory while preserving its terminal app', async () => {
   const user = userEvent.setup()
-  const launch = vi.fn().mockResolvedValue(true)
+  const launch = vi.fn().mockResolvedValue({ ok: true })
   const view = render(<Harness presetId="kilo" launch={launch} />)
   expect(screen.getByRole('button', { name: '启动' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: '选择文件夹' }))
@@ -132,7 +132,7 @@ it('selects a recent directory and moves it to the front without duplicating it'
     }
   })
   const user = userEvent.setup()
-  const launch = vi.fn().mockResolvedValue(true)
+  const launch = vi.fn().mockResolvedValue({ ok: true })
   render(<Harness presetId="kilo" launch={launch} />)
   await user.click(screen.getByRole('button', { name: '最近使用的目录' }))
   await user.click(screen.getByRole('button', { name: /^\/projects\/中文 folder$/ }))
