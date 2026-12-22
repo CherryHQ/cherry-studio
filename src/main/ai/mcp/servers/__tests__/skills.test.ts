@@ -60,6 +60,18 @@ describe('skills MCP server', () => {
       }
     )
 
+    it(`searches marketplaces for keyword queries containing a colon label`, async () => {
+      mockMarketplace([])
+
+      const result = await callTool(createServer(), `search_skills`, { query: `TypeScript: AST refactoring` })
+
+      expect(result.isError).toBeFalsy()
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(
+        expect.arrayContaining([expect.stringContaining(`TypeScript`)])
+      )
+    })
+
     it('returns matches with an install_source built from the real directoryPath', async () => {
       mockMarketplace([
         {
