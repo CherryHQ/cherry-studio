@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   extensionsContext: {
     standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
   } as {
+    pluginsCatalogStatus?: 'loading' | 'ready' | 'error'
     pluginsCatalog?: {
       id: string
       installState: 'installed-enabled' | 'installed-disabled'
@@ -210,6 +211,7 @@ describe('SkillDetails', () => {
     vi.clearAllMocks()
     MockUsePreferenceUtils.resetMocks()
     mocks.query = { data: createSkill(), error: undefined, isLoading: false }
+    mocks.extensionsContext = { standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d']) }
     mocks.search = {}
     mocks.folder = {
       data: { rootPath: '/managed/skills/writer', access: 'read_only', readOnlyReason: 'builtin' },
@@ -233,6 +235,20 @@ describe('SkillDetails', () => {
     expect(screen.getByText('settings.skills.externalExportOverridden')).toBeInTheDocument()
     fireEvent.click(toggle)
     expect(mocks.setMirrorEnabled).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['loading', 'common.loading'],
+    ['error', 'marketplace.catalog_load_failed']
+  ] as const)('prevents changes while the parent plugin catalog state is %s', async (pluginsCatalogStatus, reason) => {
+    mocks.query.data = createSkill({ source: 'builtin', sourcePluginId: 'files', isGlobalEnabled: false })
+    mocks.extensionsContext = { pluginsCatalogStatus, standaloneSkillWrapperIds: new Set() }
+    render(<SkillDetails skillId="skill-1" />)
+    const toggle = screen.getByRole('switch', { name: 'settings.skills.globalToggle' })
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAccessibleDescription(reason)
+    await userEvent.setup().click(toggle)
+    expect(mocks.updateGlobalEnabled).not.toHaveBeenCalled()
   })
 
   it('locks the global toggle while its parent plugin is disabled without changing the saved skill preference', async () => {
