@@ -5,6 +5,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { Dialog, DialogContent, DialogTitle } from '@cherrystudio/ui'
+import enUs from '@renderer/i18n/locales/en-us.json'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import type { InstalledSkill } from '@shared/data/types/agent'
 
 import { SkillCatalogPicker } from '../SkillCatalogPicker'
@@ -12,7 +14,9 @@ import { SkillCatalogPicker } from '../SkillCatalogPicker'
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key })
+  useTranslation: () => ({
+    t: (key: string) => (key.startsWith('agent.skills.builtin.') ? zhCn[key as keyof typeof zhCn] : key)
+  })
 }))
 
 vi.mock('../ImportSkillDialog', () => ({
@@ -73,6 +77,37 @@ function SkillPickerDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
 }
 
 describe('SkillCatalogPicker', () => {
+  it('finds a translated skill by its original English description', async () => {
+    const user = userEvent.setup()
+    const key = 'agent.skills.builtin.cherry-agent-management.description'
+    const skill = {
+      id: 'management',
+      name: 'Management',
+      folderName: 'cherry-agent-management',
+      source: 'builtin',
+      isGlobalEnabled: true,
+      description: enUs[key]
+    } as InstalledSkill
+    render(
+      <SkillCatalogPicker
+        mode="edit"
+        skills={[skill]}
+        loading={false}
+        selectedIds={[]}
+        onSelectedIdsChange={vi.fn()}
+        emptyLabel="No skills"
+        portalContainer={null}
+      />
+    )
+    const search = screen.getByRole('textbox', { name: 'library.config.dialogs.create.capability.search' })
+    await user.type(search, 'no match')
+    expect(screen.queryByText(zhCn[key])).not.toBeInTheDocument()
+    await user.clear(search)
+    await user.type(search, 'messaging channels')
+    expect(screen.getByText(zhCn[key])).toBeVisible()
+    expect(screen.queryByText(enUs[key])).not.toBeInTheDocument()
+  })
+
   it('hides globally disabled skills from Agent selection and bulk enablement', async () => {
     const user = userEvent.setup()
     const onSelectedIdsChange = vi.fn()

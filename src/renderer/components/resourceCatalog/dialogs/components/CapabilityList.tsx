@@ -20,6 +20,7 @@ export type CapabilityItem = {
   id: string
   name: string
   description?: string | null
+  searchText?: string | null
   icon?: ReactNode
   badge?: string
   /** Always on and not switchable (builtin skills). */
@@ -137,7 +138,9 @@ export function CapabilityList({
   const allOn = bulkIds.length > 0 && bulkIds.every((id) => selected.has(id))
   const keyword = query.trim().toLowerCase()
   const shown = keyword
-    ? items.filter((item) => `${item.name} ${item.description ?? ''}`.toLowerCase().includes(keyword))
+    ? items.filter((item) =>
+        `${item.name} ${item.description ?? ''} ${item.searchText ?? ''}`.toLowerCase().includes(keyword)
+      )
     : items
   const enableAllLabel = t('library.config.agent.section.tools.skills_enable_all')
 

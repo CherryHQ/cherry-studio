@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { getSkillDescriptionForDisplay } from '@renderer/utils/builtinSkill'
 import type { InstalledSkill } from '@shared/data/types/agent'
 
 import { CapabilityIconTile, type CapabilityItem, CapabilityList } from '../components/CapabilityList'
@@ -54,7 +55,8 @@ export function SkillCatalogPicker({
         return {
           id: skill.id,
           name: skill.name,
-          description: skill.description,
+          description: getSkillDescriptionForDisplay(skill, t) || null,
+          searchText: skill.description,
           icon: skillIcon,
           locked: builtin && (mode === 'create' || selected.has(skill.id)),
           badge: builtin ? t('library.config.dialogs.create.capability.builtin_badge') : undefined

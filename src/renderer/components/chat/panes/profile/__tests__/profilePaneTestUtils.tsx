@@ -1,6 +1,7 @@
 import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { render } from '@testing-library/react'
 import type { PropsWithChildren, ReactElement } from 'react'
+import { SWRConfig } from 'swr'
 import { vi } from 'vitest'
 
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -41,9 +42,11 @@ const NO_SCOPE = {}
 export function renderInRightPane(ui: ReactElement) {
   function Wrapper({ children }: PropsWithChildren) {
     return (
-      <RightPanelProvider capabilities={NO_CAPABILITIES} scope={NO_SCOPE}>
-        {children}
-      </RightPanelProvider>
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <RightPanelProvider capabilities={NO_CAPABILITIES} scope={NO_SCOPE}>
+          {children}
+        </RightPanelProvider>
+      </SWRConfig>
     )
   }
   return render(ui, { wrapper: Wrapper })

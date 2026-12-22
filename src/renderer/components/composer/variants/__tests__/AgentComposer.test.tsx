@@ -20,6 +20,7 @@ import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
+import { defaultFilterFn } from '@renderer/components/QuickPanel/defaultStrategies'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
 import enUs from '@renderer/i18n/locales/en-us.json'
@@ -45,7 +46,7 @@ import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { FileUIPart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
-import type { LocalSkill } from '@shared/types/skill'
+import type { InstalledSkill, LocalSkill } from '@shared/types/skill'
 
 import { installSyncRafMock } from '../../../../../../tests/__mocks__/requestAnimationFrame'
 import * as ComposerDraftModule from '../../composerDraft'
@@ -109,7 +110,8 @@ const mocks = vi.hoisted(() => ({
   insertToken: vi.fn(),
   replaceDraft: vi.fn(),
   toggleExpanded: vi.fn(),
-  availableSkills: [] as LocalSkill[],
+  installedSkills: [] as Pick<InstalledSkill, 'folderName' | 'source' | 'isEnabled'>[],
+  availableSkills: [] as (LocalSkill & { rawDescription?: string })[],
   availableSkillsLoading: false,
   availableSkillsError: null as string | null,
   availableSkillsRefresh: vi.fn(),
@@ -583,6 +585,10 @@ vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
 }))
 
 vi.mock('@renderer/hooks/useSkills', () => ({
+  useInstalledSkills: (_agentId: string, { enabled }: { enabled: boolean }) => ({
+    skills: enabled ? mocks.installedSkills : [],
+    loading: false
+  }),
   useAvailableSkills: () => ({
     skills: mocks.availableSkills,
     loading: mocks.availableSkillsLoading,
@@ -994,6 +1000,7 @@ describe('AgentComposer', () => {
     mocks.insertToken.mockReset()
     mocks.replaceDraft.mockReset()
     mocks.toggleExpanded.mockReset()
+    mocks.installedSkills = []
     mocks.availableSkills = []
     mocks.availableSkillsLoading = false
     mocks.availableSkillsError = null
@@ -3343,6 +3350,33 @@ describe('AgentComposer', () => {
       mocks.translate = (key, fallback) => chinese.t(key, { defaultValue: fallback ?? key })
     })
 
+    it.each([
+      { source: 'builtin', isEnabled: true, localized: true },
+      { source: 'local', isEnabled: true, localized: false },
+      { source: 'builtin', isEnabled: false, localized: false }
+    ] as const)(
+      'resolves Pi skill descriptions for $source with enabled=$isEnabled',
+      ({ source, isEnabled, localized }) => {
+        const folderName = 'cherry-agent-management'
+        const key = 'agent.skills.builtin.cherry-agent-management.description'
+        const description = localized ? enUs[key] : 'Workspace management'
+        mocks.installedSkills = [{ folderName, source, isEnabled }]
+        MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('session-1'), [
+          { name: `skill:${folderName}`, description, argumentHint: '', builtin: false, skill: true }
+        ])
+        render(<AgentComposer {...props} resolvedAgent={{ ...createControlledAgent(), type: 'pi-durable' }} />)
+        expect(mocks.surfaceProps?.agentSlashCommands).toContainEqual(
+          expect.objectContaining({
+            command: `/skill:${folderName}`,
+            skill: true,
+            builtin: false,
+            description: localized ? zhCn[key] : description,
+            ...(localized && { rawDescription: enUs[key] })
+          })
+        )
+      }
+    )
+
     it('localizes the Pi builtin fallback before the session catalog arrives', () => {
       render(<AgentComposer {...props} resolvedAgent={{ ...createControlledAgent(), type: 'pi-durable' }} />)
 
@@ -4799,6 +4833,66 @@ describe('AgentComposer', () => {
 
     expect(inputAdapter.insertToken).not.toHaveBeenCalled()
   })
+
+  it.each(['insert', 'launch', 'same workspace'] as const)(
+    'refreshes localized skill chips after %s',
+    async (entry) => {
+      const key = 'agent.skills.builtin.cherry-agent-management.description'
+      const filename = 'cherry-agent-management'
+      const skill = { name: filename, filename, description: enUs[key] }
+      const promptText = `Use the ${filename} skill.`
+      const initialDraft = {
+        text: promptText,
+        tokens: [
+          {
+            kind: 'skill' as const,
+            id: `skill:${filename}`,
+            label: filename,
+            promptText,
+            description: enUs[key],
+            payload: skill,
+            index: 0,
+            textOffset: 0
+          }
+        ]
+      }
+      if (entry === 'same workspace') {
+        vi.mocked(cacheService.get).mockReturnValue({
+          ...initialDraft,
+          agentId: 'agent-1',
+          workspaceKey: 'workspace-1\0/workspace',
+          files: [],
+          knowledgeBaseIds: []
+        })
+      }
+      const props = {
+        agentId: 'agent-1',
+        sessionId: 'session-1',
+        sendMessage: mocks.sendMessage,
+        stop: mocks.stop,
+        isStreaming: false,
+        launchOptions: entry === 'launch' ? { initialDraft } : undefined
+      }
+      mocks.availableSkills = [{ ...skill, description: zhCn[key], rawDescription: enUs[key] }]
+      const view = render(<AgentComposer {...props} />)
+      if (entry === 'insert') {
+        const item = getAgentSkillsPanelItems()[0]
+        expect(item.description).toBe(zhCn[key])
+        expect(defaultFilterFn(item, 'messaging channels', /messaging channels/i, new WeakMap())).toBe(true)
+        await act(async () => {
+          item.action({ item, action: 'enter', context: {}, inputAdapter: { insertToken: vi.fn(), focus: vi.fn() } })
+        })
+      }
+      expect(mocks.surfaceProps?.tokens).toMatchObject([
+        { promptText, description: zhCn[key], payload: { description: zhCn[key] } }
+      ])
+      mocks.availableSkills = [skill]
+      view.rerender(<AgentComposer {...props} />)
+      expect(mocks.surfaceProps?.tokens).toMatchObject([
+        { promptText, description: enUs[key], payload: { description: enUs[key] } }
+      ])
+    }
+  )
 
   it('restores cached skill draft tokens after composer remount', () => {
     vi.mocked(cacheService.get).mockReturnValue({

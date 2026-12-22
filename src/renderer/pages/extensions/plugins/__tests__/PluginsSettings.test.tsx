@@ -12,6 +12,7 @@ import { cacheService } from '@data/CacheService'
 import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { ipcApi } from '@renderer/ipc'
 import type * as BuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import {
@@ -563,6 +564,74 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(toggle()).toBeChecked()
     expect(toggle()).toBeEnabled()
     error.mockRestore()
+  })
+
+  it('switches Workspace skill descriptions with the UI language and keeps MCP labels localized', async () => {
+    const id = 'builtin.workspace'
+    const management = 'Configure Agents, create Assistants and connect or troubleshoot messaging channels.'
+    const collaboration = 'Find, read and rename sessions, contact other Agents and track delegated tasks.'
+    const item = {
+      id,
+      version: '1.0.0',
+      builtin: true,
+      source: 'builtin',
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      display: { displayName: 'Workspace' },
+      skills: [
+        { name: 'cherry-agent-management', description: management },
+        { name: 'cherry-agent-collaboration', description: collaboration }
+      ].map((skill) => ({ ...skill, id: skill.name, relativeDir: skill.name })),
+      mcpServers: [{ key: 'mcp', name: 'workspace', type: 'inMemory', sourceFile: id, tools: ['agent_list'] }]
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.get') return item
+      if (route === 'plugin.access.get')
+        return { disabledSkills: [], servers: { workspace: { enabled: true, toolSettings: {} } } }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    await i18n.changeLanguage('zh-CN')
+    render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
+    expect(await screen.findByText('cherry-agent-management')).toBeVisible()
+    expect(screen.getByText('cherry-agent-collaboration')).toBeVisible()
+    expect(screen.getByText('可用工具')).toBeVisible()
+    expect(screen.getByText('列出智能体')).toBeVisible()
+    expect(screen.getByText(zhCn['agent.skills.builtin.cherry-agent-management.description'])).toBeVisible()
+    expect(screen.getByText(zhCn['agent.skills.builtin.cherry-agent-collaboration.description'])).toBeVisible()
+    expect(screen.queryByText(management)).not.toBeInTheDocument()
+    expect(screen.queryByText(collaboration)).not.toBeInTheDocument()
+
+    await act(async () => {
+      await i18n.changeLanguage('en-US')
+    })
+    expect(screen.getByText(management)).toBeVisible()
+    expect(screen.getByText(collaboration)).toBeVisible()
+  })
+
+  it('keeps external plugin descriptions for skills with built-in IDs', async () => {
+    const id = 'external.workspace'
+    const name = 'cherry-agent-management'
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.get')
+        return {
+          id,
+          builtin: false,
+          source: 'local',
+          version: '1.0.0',
+          generation: 1,
+          installState: 'installed-enabled',
+          runtimeState: 'active',
+          display: { displayName: 'External workspace' },
+          skills: [{ id: name, name, relativeDir: name, description: 'Custom management' }],
+          mcpServers: []
+        }
+      return undefined
+    }) as typeof ipcApi.request)
+    await i18n.changeLanguage('zh-CN')
+    render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
+    expect(await screen.findByText('Custom management')).toBeVisible()
   })
 
   it('retains individual tool choices through server toggles and allows opting into auto-approval', async () => {

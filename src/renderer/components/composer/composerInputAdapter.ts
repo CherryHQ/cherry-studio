@@ -52,18 +52,22 @@ export function updateComposerToken(editor: Editor, token: ComposerDraftToken) {
   if (transaction.docChanged) editor.view.dispatch(transaction)
 }
 
-/**
- * Restored drafts can carry an older serialized label for the same token. Refresh only the display
- * label in place, preserving the stored prompt text and the token's document position.
- */
-export function refreshComposerTokenLabel(editor: Editor, token: ComposerDraftToken) {
+// Display updates must preserve the original prompt and document position, including in restored drafts.
+export function refreshComposerTokenDisplay(editor: Editor, token: ComposerDraftToken) {
   const transaction = editor.state.tr
   editor.state.doc.descendants((node, position) => {
-    if (node.type.name === COMPOSER_TOKEN_NODE_NAME && node.attrs.id === token.id && node.attrs.label !== token.label) {
-      transaction.setNodeMarkup(position, undefined, { ...node.attrs, label: token.label })
+    if (node.type.name !== COMPOSER_TOKEN_NODE_NAME || node.attrs.id !== token.id) return
+    const attrs = {
+      ...node.attrs,
+      label: token.label,
+      description: token.description ?? null,
+      ...(token.kind === 'skill' && token.payload !== undefined && { payload: token.payload })
+    }
+    if (!node.hasMarkup(node.type, attrs, node.marks)) {
+      transaction.setNodeMarkup(position, undefined, attrs)
     }
   })
-  if (transaction.docChanged) editor.view.dispatch(transaction)
+  if (transaction.docChanged) editor.view.dispatch(transaction.setMeta('addToHistory', false))
 }
 
 export function insertComposerTokenAtCursor(

@@ -30,6 +30,7 @@ import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
 import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { getSkillDescriptionForDisplay } from '@renderer/utils/builtinSkill'
 import { cn } from '@renderer/utils/style'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { skillErrorCodes } from '@shared/ipc/errors/skill'
@@ -210,7 +211,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
     )
   }
 
-  const descriptionText = skill.description || t('library.skill_detail.no_description')
+  const descriptionText = getSkillDescriptionForDisplay(skill, t) || t('library.skill_detail.no_description')
 
   return (
     <SettingsContentBody

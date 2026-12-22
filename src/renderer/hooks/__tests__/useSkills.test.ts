@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
+import i18n from 'i18next'
 import { createElement, type ReactNode } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -54,6 +55,8 @@ function stubSkillRoutes() {
   })
 }
 
+import enUs from '@renderer/i18n/locales/en-us.json'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
 import type { InstalledSkill, SystemSkillCandidate } from '@shared/types/skill'
 
@@ -229,6 +232,29 @@ describe('useInstalledSkills', () => {
     expect(result.current.loading).toBe(true)
     await act(async () => resolveLocalSkills({ success: true, data: [] }))
     await waitFor(() => expect(result.current.loading).toBe(false))
+  })
+
+  it('updates built-in descriptions on language changes while keeping the English search text', async () => {
+    const key = 'agent.skills.builtin.cherry-agent-management.description'
+    listAgentSkillsMock.mockResolvedValue([
+      createSkill({ folderName: 'cherry-agent-management', description: enUs[key], isEnabled: true })
+    ])
+    const previous = i18n.language
+    try {
+      await i18n.changeLanguage('zh-CN')
+      const { result } = renderHook(() => useAvailableSkills('agent-1'), { wrapper: swrWrapper })
+      await waitFor(() =>
+        expect(result.current.skills[0]).toMatchObject({ description: zhCn[key], rawDescription: enUs[key] })
+      )
+      await act(async () => {
+        await i18n.changeLanguage('en-US')
+      })
+      expect(result.current.skills[0].description).toBe(enUs[key])
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage(previous)
+      })
+    }
   })
 
   it('dedupes local skills already represented by enabled global skills', async () => {

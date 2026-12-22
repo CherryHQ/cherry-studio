@@ -78,7 +78,7 @@ import {
   createComposerInputAdapter,
   insertKnowledgeBaseTokenAtStart,
   insertComposerTokenAtCursor,
-  refreshComposerTokenLabel,
+  refreshComposerTokenDisplay,
   updateComposerToken
 } from './composerInputAdapter'
 import {
@@ -487,9 +487,9 @@ function addMissingToken(
 ): boolean {
   const existing = existingTokens.find((existingToken) => existingToken.id === token.id)
   if (existing) {
-    // A restored draft can carry an older serialized label for the same token: refresh the display
-    // label in place so the chip picks up wording changes, preserving its stored prompt and position.
-    if (existing.label !== token.label) refreshComposerTokenLabel(editor, token)
+    if (existing.label !== token.label || existing.description !== token.description || token.kind === 'skill') {
+      refreshComposerTokenDisplay(editor, token)
+    }
     return true
   }
   if (token.kind === 'knowledge') {
@@ -2203,6 +2203,13 @@ export default function ComposerSurfaceRuntime({
     let rejectedManagedToken = false
 
     try {
+      for (const token of draft.tokens) {
+        if (!isComposerSkillCommandToken(token)) continue
+        const command = agentSlashCommands?.find((item) => item.skill && item.command === token.promptText)
+        if (command && command.description !== token.description) {
+          refreshComposerTokenDisplay(editor, { ...token, description: command.description })
+        }
+      }
       for (const token of tokens) {
         if (!addMissingToken(editor, token, draft.tokens)) rejectedManagedToken = true
       }
@@ -2225,7 +2232,7 @@ export default function ComposerSurfaceRuntime({
     if (rejectedManagedToken) {
       onTokensChange(serializeComposerDocument(editor).tokens)
     }
-  }, [editor, managedTokenKindSet, onTokensChange, tokens])
+  }, [agentSlashCommands, editor, managedTokenKindSet, onTokensChange, tokens])
 
   const inputAdapter = useMemo<QuickPanelInputAdapter | undefined>(() => {
     if (!editor) return undefined

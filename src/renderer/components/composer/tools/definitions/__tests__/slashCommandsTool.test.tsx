@@ -60,6 +60,24 @@ describe('slashCommandsTool', () => {
     }
   )
 
+  it('finds a translated native skill by English description and inserts the localized chip', () => {
+    const key = 'agent.skills.builtin.cherry-agent-management.description'
+    const command = '/skill:cherry-agent-management'
+    const launchers = slashCommandsTool.composer!.menuItems!.createItems({
+      actions: { onTextChange: vi.fn() },
+      session: { slashCommands: [{ command, skill: true, description: zhCn[key], rawDescription: enUs[key] }] },
+      t: (key: string) => key
+    } as any)
+    const root = createUnifiedQuickPanelOpenOptions(launchers, { quickPanel: {} as QuickPanelContextType })
+    const matches = root.list.filter((item) =>
+      root.filterFn!(item, 'messaging channels', /messaging channels/i, new WeakMap())
+    )
+    expect(matches).toMatchObject([{ label: command, description: zhCn[key] }])
+    const insertToken = vi.fn()
+    launchers[0].action?.({ inputAdapter: { insertToken, focus: vi.fn() } } as any)
+    expect(insertToken).toHaveBeenCalledWith(expect.objectContaining({ promptText: command, description: zhCn[key] }))
+  })
+
   it('offers Goal independently at the root and preserves its native command', async () => {
     mockGetBuiltinSlashCommands.mockReturnValue([{ command: '/goal', description: 'Set a goal' }])
     const english = createInstance()
