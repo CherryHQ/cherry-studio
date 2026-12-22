@@ -902,6 +902,14 @@ export const REGRESSION_CASES = [
     tasks: ['settings', 'daily-1222', 'daily-20261222'],
     phase: 'modelsAndAssistants',
     capabilities: []
+  },
+  {
+    id: 'MP-185',
+    title:
+      'Agent workbench New tab launcher restores keyboard focus despite closed dialogs and menus, so tool quick keys work',
+    tasks: ['agents', 'daily-1222', 'daily-20261222'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 

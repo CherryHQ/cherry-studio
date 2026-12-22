@@ -34,6 +34,7 @@ import { agentSessionList } from '../scenarios/agentSessionList'
 import { agentStatusPanel } from '../scenarios/agentStatusPanel'
 import { agentStopTaskCleanup } from '../scenarios/agentStopTaskCleanup'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
+import { agentWorkbenchLauncherFocus } from '../scenarios/agentWorkbenchLauncherFocus'
 import { agentWorkspaceBinding } from '../scenarios/agentWorkspaceBinding'
 import { fileEditConflictRecovery } from '../scenarios/fileEditConflictRecovery'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
@@ -178,4 +179,9 @@ test(...caseDefinition('MP-56'), async ({ app, mainWindow: page }, testInfo) => 
 test(...caseDefinition('MP-57'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(12 * 60_000)
   await agentMemoryRecall(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-185'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(5 * 60_000)
+  await agentWorkbenchLauncherFocus(app, page, testInfo)
 })
