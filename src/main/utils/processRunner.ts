@@ -9,6 +9,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { isWin } from '@main/core/platform'
 
+import { sanitizeSpawnEnv } from './env'
 import { getShellEnv } from './shellEnv'
 
 const execFileAsync = promisify(execFile)
@@ -47,7 +48,7 @@ export function runInstallScript(scriptPath: string, extraEnv?: Record<string, s
     logger.info(`Running script at: ${installScriptPath}`)
 
     const nodeProcess = spawn(process.execPath, [installScriptPath], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', ...extraEnv }
+      env: sanitizeSpawnEnv({ ...process.env, ELECTRON_RUN_AS_NODE: '1', ...extraEnv })
     })
 
     nodeProcess.stdout.on('data', (data) => {
@@ -83,7 +84,12 @@ export function crossPlatformSpawn(
   args: string[],
   options: SpawnOptions & { env: NodeJS.ProcessEnv }
 ): ChildProcess {
-  return crossSpawn(command, args, { ...options, windowsHide: true, stdio: options.stdio ?? 'pipe' })
+  return crossSpawn(command, args, {
+    ...options,
+    env: sanitizeSpawnEnv(options.env),
+    windowsHide: true,
+    stdio: options.stdio ?? 'pipe'
+  })
 }
 
 /**
