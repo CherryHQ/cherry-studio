@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: 12
           persist-credentials: false
       - uses: ./.github/actions/setup-validation
       - name: Compile and run real Windows scopes

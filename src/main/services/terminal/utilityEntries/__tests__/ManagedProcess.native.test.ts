@@ -195,11 +195,8 @@ describe.runIf(process.platform === 'win32')('ManagedProcess Windows scopes', { 
         const source = await readFile(path.join(native, 'terminalScopeWindows.c'), 'utf8')
         expect(source.split(from)).toHaveLength(2)
         await writeFile(path.join(dir, 'terminalScopeWindows.c'), source.replace(from, to))
-        const build = path.join(dir, 'build.cmd')
-        await copyFile(path.join(native, 'build.cmd'), build)
-        execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `""${build}" "${process.arch}" "${dir}""`], {
-          windowsVerbatimArguments: true
-        })
+        await copyFile(path.join(native, 'build.cmd'), path.join(dir, 'build.cmd'))
+        execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'build.cmd', process.arch, '.'], { cwd: dir })
         const item = resource(pipe, path.join(dir, 'terminal-scope.exe'))
         await expect(item.process.start()).rejects.toThrow('Terminal scope')
         expect(await item.closed).toBe('confirmed')
