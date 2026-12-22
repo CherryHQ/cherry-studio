@@ -122,6 +122,7 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
         toolName={webFetch ? AgentToolsType.WebFetch : identity.displayName}
         input={effectiveInput}
         output={rawOutput as ToolOutput | undefined}
+        outputReference={webFetch || displayName === 'WebFetch' ? deferredOutput : undefined}
         canonicalTool={canonical}
         isStreaming={isLoading}
         status={effectiveStatus}
