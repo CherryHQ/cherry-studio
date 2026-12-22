@@ -50,7 +50,7 @@
 - **历史和能力。** [历史 SR](../../../src/main/ai/runtime/piDurable/coordinatorReminderHooks.ts)保留当时已提交的内容，事实变化增量追加。避免每轮改写前缀或按事件删工具。显式配置、压缩和现有 Tool Search 的变化单独统计。全局可发起项目委派，项目总管不再横向递归。不要靠匹配用户字符串决定意图、路由或权限。
 - **附件。** 复用会话运行时的内容处理。PA 只处理[选择、跨会话交接与访问](../../../src/main/ai/messages/coordinatorAttachments.ts)。上传快照、项目路径、获准的原件与成果文件各有生命周期。读取一个授权附件不等于访问整个目录。只有明确保存到工作目录才成为项目文件。
 - **计划。** 归属、执行、知情和交付各自独立。Job 负责可靠登记和交接，运行结束再结算。自然到期按计划、修订与预定时点防重。`lookup` 供查询，`next_turn` 在下轮知情，`wake` 立即重查队列，无实质工作就不触发额外推理。需要模型协调时使用 `coordinate`。普通路径可直接按授权读取。显式 `observeOnCreate` 仍保留只读初始化与可比较的上次成功结果。
-- **已做与可扩展。** [运行查询](../../../src/main/ai/runtime/piDurable/paScheduleStatusTool.ts)已有状态、交付和原因码。[计划编辑](../../../src/main/ai/agents/paScheduleManagement.ts)支持指令、条件、交付、时间及其时区。更改执行者、归属或材料，增加计划卡的明细、任意文件自动唤醒以及新渠道都要单独判断需求。
+- **已做与可扩展。** [总管 cron](../../../src/main/ai/mcp/servers/coordinatorTools.ts)通过 `runs` 查询状态、交付和原因码。工作挂载计划由接收报告的总管知情，执行会话只获取本次任务所需材料。[计划编辑](../../../src/main/ai/agents/paScheduleManagement.ts)支持指令、条件、交付、时间及其时区。更改执行者、归属或材料，增加计划卡的明细、任意文件自动唤醒以及新渠道都要单独判断需求。
 
 ## 如何继续推进
 

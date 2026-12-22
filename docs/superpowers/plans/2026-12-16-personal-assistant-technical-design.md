@@ -720,7 +720,7 @@ older summaries with newer instructions and mark unknown outcomes clearly.
 
 ### 模型可发现的工具
 
-**分支实现。** [实际注册的工具](../../../src/main/ai/mcp/servers/coordinatorTools.ts)包括 `list_work`、`dispatch_work`、`coordinate_project`、`reply`、`send_to_user`、`cancel_work` 以及 `create_schedule_plan`、`list_schedule_plans`、`change_schedule_plan`。当前轮次可调用的子集由 Main 校验。派工的 `item` 为从 1 起算的数字，同一轮使用 `group.items` 表达需要联合交付的成果。向用户发消息时 `kind` 可为 `answer`、`progress` 或 `notice`，用 `work_id` 和 `expected_revision` 引用特定工作。第 9 节给出[当前派工示例](#pa-worker-instructions)。
+**分支实现。** [实际注册的工具](../../../src/main/ai/mcp/servers/coordinatorTools.ts)包括 `list_work`、`dispatch_work`、`coordinate_project`、`reply`、`send_to_user`、`cancel_work` 以及 `cron`。当前轮次可调用的子集由 Main 校验。派工的 `item` 为从 1 起算的数字，同一轮使用 `group.items` 表达需要联合交付的成果。向用户发消息时 `kind` 可为 `answer`、`progress` 或 `notice`，用 `work_id` 和 `expected_revision` 引用特定工作。第 9 节给出[当前派工示例](#pa-worker-instructions)。
 
 **早期契约，保留供对照。** 下文到本节结束的短引用、类型和工具说明记录最初的设计。新方案见[第 11 节](#pa-id-contract)，现行参数见上方链接中的实际 schema。
 
@@ -1216,7 +1216,7 @@ flowchart LR
 
 - **按需递归。** 全局总管只在需要项目判断时调用 `coordinate_project`。上一轮 DeepSeek-Flash 路由对照中，常驻、延迟、延迟并提示搜索分别选对 35、32、33 次，每组 36 次。样本为六道题在三种环境各重复两次，早于批量参数上线。当前保留常驻，不能据此推断新参数或其他模型的表现。确定需要的工具应在派工前发现，避免提交部分工作后才开始找工具。
 - **当前分支的按需查询。** 已有[本次输入的有效引用](../../../src/main/ai/agentSession/paAccess.ts#L87)时直接使用。需要消歧、刷新失效引用、选择附件或查进度时才查询 `list_work`。派工后不靠轮询等待回执。按[稳定 ID 决定](#pa-stable-ids)，跨轮本身不再要求刷新资源引用。
-- **定时任务。** [`list_schedule_plans`、`create_schedule_plan`、`change_schedule_plan`](../../../src/main/ai/mcp/servers/coordinatorTools.ts#L247)用于查询、创建和管理一次性或周期性任务，沿用 [AgentJobsService](../../../src/main/ai/agents/AgentJobsService.ts#L226)。只有[全局总管的交互回合](../../../src/main/ai/agentSession/coordinatorPlans.ts#L34)可管理。用户说“写一份周报”时直接派工，说“每周五写一份周报”才涉及定时任务。
+- **定时任务。** [`cron`](../../../src/main/ai/mcp/servers/coordinatorTools.ts)用于查询、创建和管理一次性或周期性任务，沿用 [AgentJobsService](../../../src/main/ai/agents/AgentJobsService.ts#L226)。只有[全局总管的交互回合](../../../src/main/ai/agentSession/coordinatorPlans.ts#L34)可管理。用户说“写一份周报”时直接派工，说“每周五写一份周报”才涉及定时任务。
 
 `tool_search` 只加载声明，下一次模型请求才能调用新工具。[同一分支的后续回合](../../../src/main/ai/runtime/piDurable/durableMcp.test.ts#L317)可继续使用已加载工具。将 `list_work` 延迟加载会给首次查引用多加一次模型往返。评审时对比冷启动和复用会话的模型请求数、工具声明长度、实际缓存命中和端到端耗时，并核对禁用搜索及权限变化时的行为。工具分层和派工后结束本轮可以独立验证。
 
@@ -1631,7 +1631,7 @@ A draft or an attempted tool call alone does not establish delivery.
 | --- | --- | --- |
 | 计划管理 | [创建](../../../src/main/ai/agents/paSchedulePlans.ts#L177)按原始请求防重。[编辑与控制](../../../src/main/ai/agents/paScheduleManagement.ts#L114)由 UI 与总管共用，接受指令、通知方式、条件、时间与时区的局部修改 | 同键异参冲突，旧版本拒绝。改文案不重排时间，提醒不能设条件。编辑遇到未完成的首次检查时，按新修订登记，暂停期间不能启动。已有成功结果时不重复初始化。当前不迁移归属、目标或材料 |
 | 事件入口 | [已提交的输入和回执](../../../src/main/ai/agentSession/coordinatorEvents.ts#L17)只传目标和记录引用。[队列](../../../src/main/ai/agentSession/AgentSessionDeliveryService.ts#L116)重查已提交事实并处理用户优先级。[结算](../../../src/main/ai/agents/paScheduleAwareness.ts#L344)按会话合并执行者、负责人和出口的提示 | MCP 的会话订阅沿用现有权限和投递。事件载荷不授予总管身份，不自动把一条定时计划转为实时监听 |
-| 知情和执行 | `lookup` 按需查询，`next_turn` 随下一次相关输入提供状态。`wake` 立即重查负责人的队列并保留状态，只有状态时不创建模型回合。需要派工的计划选择 `execution: coordinate` | [状态只领取一次](../../../src/main/ai/agents/paScheduleAwareness.ts#L210)，旧版已预留回合仍可恢复。汇总只面向本次授权的工作 |
+| 知情和执行 | `lookup` 按需查询，`next_turn` 随下一次相关输入提供状态。`wake` 立即重查相应总管的队列并保留状态，只有状态时不创建模型回合。需要派工的计划选择 `execution: coordinate` | [状态只领取一次](../../../src/main/ai/agents/paScheduleAwareness.ts#L210)，旧版已预留回合仍可恢复。汇总只面向本次授权的工作 |
 | 工具声明 | [Pi 初始化注册](../../../src/main/ai/runtime/piDurable/durableDesktop.ts#L382)确定角色和受管计划的工具范围。保留 SR、Tool Search、调用复核与回合结束处理 | 同配置下事件切换不改写历史声明。静默计划、初始化、子会话和普通会话不能借用总管权限 |
 | 文件与比较 | 已获准的项目路径由执行者按需读取。选定附件沿用[受限读取](../../../src/main/ai/agents/paScheduleObservation.ts#L171)，普通读取不写观察凭证，不提供记录和查询比较结果的工具 | 仅 `observeOnCreate` 监控保留首次只读和上次成功结果。授权、撤销、历史可比性与无变化静默继续生效 |
 
@@ -1772,18 +1772,22 @@ A draft or an attempted tool call alone does not establish delivery.
 
 #### 定时计划、运行和提醒
 
-沿用[现有计划规则](../../../src/shared/data/api/schemas/paSchedules.ts#L21-L70)。管理计划仍限全局总管的交互回合。查询、知情、执行和通知各自核验范围。
+**方案 B。** 总管对模型只声明一个 `cron`。沿用 Cherry 的动作名、工具策略、时间触发器、JobManager 和运行记录。普通会话继续使用原有参数、权限、工具顺序和会话复用规则。总管沿用[受管计划规则](../../../src/shared/data/api/schemas/paSchedules.ts#L21-L70)，动作不合法或来源失效时拒绝本次调用，不回退到普通任务。
+
+- **身份。** 从现有 `purpose`、总管绑定、实际投递和本轮已接收的输入确认调用范围。复用普通会话不修改其用途。工具在根会话装配时确定，同一配置下不随派工、插话、计划增删或到期动态重写。多输入时由 `input_id` 选择真实来源。
+- **权限。** 全局总管仅在用户交互回合管理计划，可查询当前选择范围内由它管理的运行，包括挂在工作上的计划。项目总管只读获准的本项目运行。查询复核当前版本、项目和工作分支，排除初始化。按动作区分读写，混合工具不自动重放写入。Fork 不继承总管的敏感计划结果，普通会话的 `cron` 结果保持原样。
+- **知情。** 计划挂在工作会话上时，由接收报告的总管负责知情。项目归属仍由项目总管知情。Worker 不查询 PA 计划，也不在普通输入时领取计划 SR。保留已定稿的历史 SR、执行回执、待恢复的旧输入和用户选择的通知策略。当前任务需要的上次观察只从原运行的受限工具取回。
 
 | 工具 | 输入 | 成功返回与约束 |
 | --- | --- | --- |
-| `list_schedule_plans` | `input_id?` | 计划卡列表，含 `plan_id, revision, owner, instruction, state, actions` 和可见目标。与 UI 共享同一 ID。界面短编号仅用于匹配，操作必须使用唯一确定的完整 ID |
-| `create_schedule_plan` | `input_id?, item?, owner, execution, awareness, delivery, instruction, timezone, trigger`。归属、执行目标及条件见下文 | 返回已保存的计划卡。相同来源和交付项重试复用原计划，附件在创建时解析并保存实际来源 |
-| `change_schedule_plan` | `input_id?, plan_id, expected_revision, action, patch?`。沿用 `edit / pause / resume / run / remove` | 编辑、暂停、恢复返回计划卡。移除返回 `plan_id, removed`。手工运行返回 `plan_id, plan_revision, run_id, status`，重试同一操作可取回原运行 |
-| `schedule_run_status` | 单输入可省略 `input_id`，多个输入同轮时须明确指定。可选 `plan_id` 或 `run_id` | 忽略必要的来源或选错来源时返回可纠正的错误。仅查询当前允许查看的运行。每项含 `plan_id, plan_revision, run_id, scheduled_at, status, reason_code, report`。SR 只展示必要的事实 |
+| `cron` · `list` | `input_id?` | 计划卡列表，含 `plan_id, revision, owner, instruction, state, actions` 和可见目标。与 UI 共享同一 ID。界面短编号仅用于匹配，操作必须使用唯一确定的完整 ID |
+| `cron` · `add` | `input_id?, item?, owner, execution, awareness, delivery, instruction, timezone, trigger`。归属、执行目标及条件见下文 | 返回已保存的计划卡。相同来源和交付项重试复用原计划，附件在创建时解析并保存实际来源 |
+| `cron` · `update / pause / resume / run / remove` | `input_id?, plan_id, expected_revision, patch?`。`update` 对应现有编辑命令 | 编辑、暂停、恢复返回计划卡。移除返回 `plan_id, removed`。手工运行返回 `plan_id, plan_revision, run_id, status`，重试同一操作可取回原运行 |
+| `cron` · `runs` | 单输入可省略 `input_id`，多个输入同轮时须明确指定。可选 `plan_id` 或 `run_id` | 忽略必要的来源或选错来源时返回可纠正的错误。仅查询当前允许查看的运行。每项含 `plan_id, plan_revision, run_id, scheduled_at, status, reason_code, report`。SR 只展示必要的事实 |
 
 - `owner` 为 `global`、`project` 或 `work`。项目用 `workspace_id`，工作用 `owner_work_id`。创建时选择工作须核对看到的版本。归属和执行目标分别携带对应的版本，如 `owner_work_revision` 与 `target.expected_revision`。这两个版本纳入创建请求的指纹。原输入、原编号和原参数在授权仍有效时重试，返回同一个计划。更改版本需另发请求。计划运行时继续校验保存的目标、分支和当前权限。
 - `execution: remind` 不指定执行目标。`work` 的 `target` 按 `kind` 选 `work`（`work_id, expected_revision`）或 `session`（`session_id`）。`coordinate` 沿用所属范围的默认总管，显式目标用 `{ kind: "coordinator", workspace_id? }`。保存后沿用现有目标绑定、分支与撤权检查。
-- `delivery: conditional` 必须带 `condition`，其他方式省略条件。`attachments`、`observeOnCreate`、`hasDependencies` 和 `deadline` 保持现有语义。`edit` 才能传非空 `patch`，字段限 [当前可编辑范围](../../../src/shared/data/api/schemas/paSchedules.ts#L147-L165)。[手工运行防重](../../../src/main/ai/agents/paScheduleManagement.ts#L114-L145)仍由宿主维护 `operationId`，自然到期继续按计划、版本和原定时间防重。
+- `delivery: conditional` 必须带 `condition`，其他方式省略条件。`attachments`、`observeOnCreate`、`hasDependencies` 和 `deadline` 保持现有语义。`update` 才能传非空 `patch`，字段限 [当前可编辑范围](../../../src/shared/data/api/schemas/paSchedules.ts#L147-L165)。[手工运行防重](../../../src/main/ai/agents/paScheduleManagement.ts#L114-L145)仍由宿主维护 `operationId`，自然到期继续按计划、版本和原定时间防重。
 - `schedule_request_delivery`、`schedule_read_source`、`schedule_record_observation` 和 `schedule_previous_observation`继续从当前受管运行取得身份。查询所得的 `run_id` 不允许模型切换执行上下文、唤醒旧计划或补发通知。
 
 #### 重试、兼容与验收

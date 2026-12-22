@@ -10,6 +10,10 @@
 
 **Spec:** [个人助理与按需项目协调](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md) · [English](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.md) · [总路线图](2026-12-17-personal-assistant-roadmap.md)
 
+## 方案 B 的验收补充
+
+以[总管 cron 契约](2026-12-16-personal-assistant-technical-design.md#定时计划运行和提醒)为准。验证全局总管通过同一工具管理并查询计划、项目总管仅查询、工作挂载的结果回到报告总管、普通会话继续使用原生 cron。核验同一会话接单前后工具声明及已提交前缀不变。另测跨项目、多输入、Fork、重启防重和条件监控，保持执行侧的观察与投递能力。
+
 ## Global Constraints
 
 - 依赖 [M1](2026-12-17-personal-assistant-m1.md) 和 [M2](2026-12-17-personal-assistant-m2.md)。沿用两层的访问、原生输入、文件、发布及恢复契约。独立 Projects 页面留给 M4。
