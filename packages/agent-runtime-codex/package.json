@@ -1,8 +1,17 @@
 {
   "name": "@cherrystudio/agent-runtime-codex",
   "version": "0.0.0",
-  "private": true,
   "description": "Codex App Server client and native chat sessions for Cherry Studio.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/agent-runtime-codex"
+  },
+  "files": [
+    "dist",
+    "LICENSE-codex"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -26,6 +35,9 @@
       "types": "./dist/tools.d.mts",
       "default": "./dist/tools.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown src/session.ts src/appServerClient.ts src/cli.ts src/launcher.ts src/tools.ts --format esm --dts --clean",
