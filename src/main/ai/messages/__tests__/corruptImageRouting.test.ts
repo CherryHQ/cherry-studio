@@ -7,12 +7,14 @@ vi.mock('@application', () => ({
   application: {
     get: () => ({
       read: async (id: string) => ({ content: files.get(id)!.toString('base64'), mime: 'image/png' }),
+      getVersion: async (id: string) => ({ mtime: 1, size: files.get(id)!.byteLength }),
       getById: async () => ({ ext: 'png' })
     })
   }
 }))
 vi.mock('@main/utils/file', () => ({
-  read: async (path: string) => ({ data: files.get(path)!.toString('base64'), mime: 'image/png' })
+  read: async (path: string) => ({ data: files.get(path)!.toString('base64'), mime: 'image/png' }),
+  stat: async (path: string) => ({ size: files.get(path)!.byteLength, modifiedAt: 1, createdAt: 1 })
 }))
 vi.mock('../attachmentTextExtraction', () => ({ extractDocumentText: vi.fn(), noExtractableTextNote: vi.fn() }))
 

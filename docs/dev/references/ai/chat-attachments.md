@@ -51,8 +51,17 @@ Decided per file part in `prepareChatMessages`
 | unknown extension with binary content (zip/exe/…) | — | short note ("unsupported file type") |
 
 - **Native** → the file part is left in place and materialized as a `data:` URL
-  by `materializeNativeFilePart` (`src/main/ai/messages/fileProcessor.ts`), which
-  also normalizes the `mediaType` to the on-disk MIME. The provider gets the real
+  by `materializeNativeFilePart` / `materializeNativeFilePartResult`
+  (`src/main/ai/messages/fileProcessor.ts`), which pre-checks on-disk byte size
+  (`FileManager.getVersion` or `fs.stat`) before reading bytes and normalizes
+  the `mediaType` to the on-disk MIME. To prevent main-process V8 heap OOM
+  (`#19706`), files larger than the host-heap-tiered raw inline ceiling
+  (`20 MiB` when `v8.getHeapStatistics().heap_size_limit <= 2.5 GiB`, `50 MiB`
+  otherwise) are never read as base64: an oversized managed PDF degrades to
+  capped extracted text with a notice (and `read_file` paging for tool-capable
+  models), while oversized native images, audio, video, and legacy `file://`
+  parts emit an explicit size-omission note (local agent runtimes immediately
+  fall back to forwarding the local path). The provider gets the real
   file as a user-message part. For GPT-6.3 Astra on the OpenAI Responses adapter,
   audio is sent as native audio. Video is uploaded to the configured provider's
   Files API and sent as a server video reference with the native `video_read` tool.
