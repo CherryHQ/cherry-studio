@@ -640,6 +640,7 @@
   "agent.tasks.run": "Uruchom",
   "agent.tasks.runMode.conversation.label": "Sesja",
   "agent.tasks.runMode.conversation.new": "Utwórz przy pierwszym uruchomieniu",
+  "agent.tasks.runMode.conversation.unavailable": "Ta rozmowa nie jest już dostępna. Wybierz inną rozmowę lub rozpocznij nową.",
   "agent.tasks.runMode.existing.description": "Każde uruchomienie wysyła wynik do tej samej sesji",
   "agent.tasks.runMode.existing.label": "Użyj istniejącej sesji",
   "agent.tasks.runMode.hint": "Agent może powiadamiać cię tylko wtedy, gdy zadanie ma postępy wymagające twojej uwagi, a w przeciwnym razie ci nie przeszkadzać. Opisz w prompcie, w jakich sytuacjach chcesz otrzymać powiadomienie.",

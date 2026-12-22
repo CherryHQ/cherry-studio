@@ -640,6 +640,7 @@
   "agent.tasks.run": "Запустить",
   "agent.tasks.runMode.conversation.label": "Сессия",
   "agent.tasks.runMode.conversation.new": "Создать при первом запуске",
+  "agent.tasks.runMode.conversation.unavailable": "Этот разговор больше недоступен. Выберите другой разговор или начните новый.",
   "agent.tasks.runMode.existing.description": "Каждый запуск отправляет результат в ту же сессию",
   "agent.tasks.runMode.existing.label": "Использовать существующую сессию",
   "agent.tasks.runMode.hint": "Агент может уведомлять вас, только когда в задаче есть изменения, требующие вашего внимания, и не беспокоить, когда их нет. Опишите в промпте, в каких случаях вас нужно уведомлять.",

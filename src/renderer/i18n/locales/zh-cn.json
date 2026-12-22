@@ -618,6 +618,7 @@
   "agent.tasks.run": "运行",
   "agent.tasks.runMode.conversation.label": "会话",
   "agent.tasks.runMode.conversation.new": "首次运行时新建",
+  "agent.tasks.runMode.conversation.unavailable": "此会话已不可用。请选择其他会话或新建会话。",
   "agent.tasks.runMode.existing.description": "每次运行时将结果发送到同一会话",
   "agent.tasks.runMode.existing.label": "使用已有会话",
   "agent.tasks.runMode.hint": "智能体可以仅在任务有需要你关注的进展时通知你，在没有需要你关注的情况时则不打扰你。请在提示词中说明哪些情况需要通知你。",

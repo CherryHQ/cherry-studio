@@ -618,6 +618,7 @@
   "agent.tasks.run": "Run",
   "agent.tasks.runMode.conversation.label": "Session",
   "agent.tasks.runMode.conversation.new": "Create one on the first run",
+  "agent.tasks.runMode.conversation.unavailable": "This conversation is no longer available. Select another conversation or start a new one.",
   "agent.tasks.runMode.existing.description": "Each run sends its result to the same session",
   "agent.tasks.runMode.existing.label": "Use existing session",
   "agent.tasks.runMode.hint": "The Agent can notify you only when the task has progress that needs your attention, and leave you undisturbed when nothing does. Describe in the prompt which situations you want to be notified about.",

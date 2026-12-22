@@ -618,6 +618,7 @@
   "agent.tasks.run": "รัน",
   "agent.tasks.runMode.conversation.label": "เซสชัน",
   "agent.tasks.runMode.conversation.new": "สร้างใหม่เมื่อรันครั้งแรก",
+  "agent.tasks.runMode.conversation.unavailable": "การสนทนานี้ไม่พร้อมใช้งานแล้ว เลือกการสนทนาอื่นหรือเริ่มการสนทนาใหม่",
   "agent.tasks.runMode.existing.description": "ทุกครั้งที่รันจะส่งผลลัพธ์ไปยังเซสชันเดิม",
   "agent.tasks.runMode.existing.label": "ใช้เซสชันเดิม",
   "agent.tasks.runMode.hint": "เอเจนต์สามารถแจ้งคุณเฉพาะเมื่องานมีความคืบหน้าที่ต้องให้คุณสนใจ และไม่รบกวนคุณเมื่อไม่มีเรื่องที่ต้องสนใจ โปรดระบุในพรอมต์ว่ากรณีใดบ้างที่ต้องการให้แจ้งคุณ",
