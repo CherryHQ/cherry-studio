@@ -20,13 +20,18 @@ Successful exit, nonzero exit and deadline expiry qualify. User stop of the task
 
 ### Service dependencies and initialization
 
-Arrows point from consumer to provider. Solid edges show relevant existing lifecycle dependencies. The dashed edge highlights the direct completion subscription. All three Main services initialize at `Phase.WhenReady`.
+Arrows point from consumer to provider at `Phase.WhenReady`. Registering a callback does not add a reverse lifecycle dependency.
 
 ```mermaid
 flowchart TD
   Delivery[AgentSessionDeliveryService] --> Runtime[AgentSessionRuntimeService]
   Delivery --> Streams[AiStreamManager]
-  Delivery -.-> Terminal[TerminalService]
+  Dispatch[AgentTaskNotificationDispatcher] --> Delivery
+  Dispatch --> Runtime
+  Dispatch --> Streams
+  Dispatch --> Tasks[AgentTaskNotificationService]
+  Runtime --> Tasks
+  Tasks --> Terminal[TerminalService]
   Runtime --> Terminal
   Terminal --> Utility[UtilityProcessManager]
   Terminal --> Workspace[AgentWorkspaceStorageService]
@@ -34,13 +39,15 @@ flowchart TD
 
 | Component | Existing responsibility | Completion handling |
 | --- | --- | --- |
-| `TerminalService` | Own processes, output and completion records and emit `onDidChange` | Store provenance and delivery state on the record. Expose synchronous conditional claim, acknowledge, release and invalidate operations. Signal completion once both receipt and final state are available. Keep session services out of its dependencies. |
+| `TerminalService` | Own processes and output | Report reservations, resource changes and conversation closure synchronously. Keep reply and delivery state out of Terminal. |
+| `AgentTaskNotificationService` | Own the eight-state machine below | Bind ownership at reservation and reconcile exit with receipt publication. Both paths share atomic claims, acknowledgement, cancellation, batches, submission IDs and retry budgets. |
+| `AgentTaskNotificationDispatcher` | Schedule idle continuation | Register an idle handler with the session queue and subscribe to readiness. Reconcile submissions and admit continuations under the dispatch lock. Schedule retries and remove subscriptions and timers at shutdown. |
 | `AgentSessionRuntimeService` | Manage runtimes, execution heads and `onTurnTerminal` | Resolve the native root, branch and original reply and expose continuation on the existing reply. Distinguish real settlement, row rollover and user cancellation. |
-| `AgentSessionDeliveryService` | Serialize session dispatch and handle availability and retry | Add `TerminalService` to `@DependsOn`. Subscribe to completion and turn settlement, batch by owner and dispatch. Unsubscribe first on shutdown. Defer during write quiescence and rescan on resume. |
+| `AgentSessionDeliveryService` | Serialize session work | Run the registered idle handler after accepted messages. Rescan on write resume without depending on terminal or notification protocols. |
 | `AiStreamManager` | Provide `withDispatchLock`, `whenTerminalDispatchSettled` and `hasLiveStream` | Reuse the lock. Revalidate streams, runtime availability and reply ownership under it. Release after admission, before waiting for inference. |
 | Pi Durable desktop adapter | Read completions through `TerminalTools` | Claim conditionally in `beforeRequest` and acknowledge by token in `afterResponse`. Finalize by token on failure, cancellation or close. Leave new turn dispatch to the session layer. |
 
-Events only prompt re-evaluation. Subscribe before scanning and rescan on reconnect. The dispatcher and adapter share atomic operations on the terminal record so the runtime never depends back on delivery. Record the claim before calling the model. Preserve process ownership and stop handling.
+Events only prompt re-evaluation. Subscribe before scanning and rescan on reconnect. The dispatcher and adapter share atomic operations on the notification record so the runtime never depends back on delivery. Record the claim before calling the model. Preserve process ownership and stop handling.
 
 ### Completion state machine
 
@@ -77,7 +84,7 @@ stateDiagram-v2
 The chart projects one task. Settlement changes the next route without revoking an in-flight claim. Cancellation invalidates the token and cannot recall data already sent. Acknowledged, cancelled and exhausted end automatic delivery. Existing task retention still applies.
 
 - Active. Claim a bounded batch at the next model request. Preserve the foreground tool and include its result. A completion arriving after the snapshot stays pending. If the turn settles without that request, reconsider it immediately for idle delivery.
-- Idle. Reuse Session Delivery dispatch serialization, busy checks and retry handling. Admit a typed `cherry.shell-task-notification` continuation with a stable submission ID. Bind the batch to that submission before inference and exclude it from ordinary injection. A duplicate event, reconnect or ambiguous admission must reconcile the same ID before any retry. If a user input wins admission, honor its reply boundary and never attach old work to an unrelated branch.
+- Idle. Reuse Session Delivery dispatch serialization, and busy checks. Admit a typed `cherry.shell-task-notification` continuation with a stable submission ID. Bind the batch to that submission before inference and exclude it from ordinary injection. A duplicate event, reconnect or ambiguous admission must reconcile the same ID before any retry. If a user input wins admission, honor its reply boundary and never attach old work to an unrelated branch.
 - Acknowledge only the captured executions after an accepted model response (`stop`, `length` or `toolUse`). Hold the claim while a request is in flight. On transport failure release the active claim or retry the admitted continuation under the same ID. Respect cancellation first. Use bounded retries, then retain the status for inspection without an automatic retry loop. Never restart Bash. This prevents duplicate logical delivery but cannot guarantee exactly one provider request after a lost response.
 
 ### Conversation and lifetime

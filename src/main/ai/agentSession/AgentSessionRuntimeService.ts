@@ -20,6 +20,11 @@ import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
 import {
+  formatShellTaskCompletionNotice,
+  type IdleShellWakeupClaim,
+  type ShellWakeupOwner
+} from '@main/ai/agentSession/shellCompletion'
+import {
   externalizePersistedAgentSessionToolMedia,
   hasInlineToolOutputMedia
 } from '@main/ai/contextBuild/toolMediaStore'
@@ -40,11 +45,6 @@ import {
 } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { terminalConversationId } from '@main/services/terminal/contracts'
-import {
-  formatShellTaskCompletionNotice,
-  type IdleShellWakeupClaim,
-  type ShellWakeupOwner
-} from '@main/services/terminal/shellCompletion'
 import { topicNamingService } from '@main/services/TopicNamingService'
 import { getFullChromeWindowInfos } from '@main/utils/fullChromeWindows'
 import { asMessagePartId, MessagePartBody } from '@main/utils/MessagePartBody'
@@ -571,6 +571,7 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
   'AutomationReplService',
   'LocalAgentMcpBridgeService',
   'TerminalService',
+  'AgentTaskNotificationService',
   'AgentWorkspaceStorageService',
   'PluginRegistryService',
   'RuntimeActivityService'
@@ -646,7 +647,7 @@ export class AgentSessionRuntimeService extends BaseService {
             sessionId,
             head
           ).branchContext?.row.id
-          application.get('TerminalService').invalidateShellWakeups?.({
+          application.get('AgentTaskNotificationService').invalidateShellWakeups({
             conversationId: terminalConversationId.parse(sessionId),
             ...(nextContextId ? { exceptContextId: nextContextId } : {})
           })
@@ -1216,7 +1217,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.assertSessionEditable(sessionId)
       const oldContextId = this.currentConnection(entry)?.contextId
       await this.closeSession(sessionId)
-      application.get('TerminalService').invalidateShellWakeups?.({
+      application.get('AgentTaskNotificationService').invalidateShellWakeups({
         conversationId: terminalConversationId.parse(sessionId),
         ...(oldContextId ? { contextId: oldContextId } : {})
       })
@@ -2227,7 +2228,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const entry = this.entryForContext(sessionId, contextId)
     if (USER_STOP_REASONS.has(reason)) {
       const stopContextId = contextId ?? (entry ? this.currentConnection(entry)?.contextId : undefined)
-      application.get('TerminalService').cancelShellWakeups?.({
+      application.get('AgentTaskNotificationService').cancelShellWakeups({
         conversationId: terminalConversationId.parse(sessionId),
         ...(stopContextId ? { contextId: stopContextId } : {})
       })
@@ -2943,7 +2944,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
   abortPendingTurn(sessionId: string, reason: string, contextId?: string): boolean {
     if (USER_STOP_REASONS.has(reason)) {
-      application.get('TerminalService').cancelShellWakeups?.({
+      application.get('AgentTaskNotificationService').cancelShellWakeups({
         conversationId: terminalConversationId.parse(sessionId),
         ...(contextId ? { contextId } : {})
       })
@@ -3685,7 +3686,7 @@ export class AgentSessionRuntimeService extends BaseService {
         entry.branchHead = event.anchor
         this.invalidateContextUsage(entry)
         delete entry.goal
-        application.get('TerminalService').invalidateShellWakeups?.({
+        application.get('AgentTaskNotificationService').invalidateShellWakeups({
           conversationId: terminalConversationId.parse(entry.sessionId),
           ...(connection?.contextId ? { exceptContextId: connection.contextId } : {})
         })

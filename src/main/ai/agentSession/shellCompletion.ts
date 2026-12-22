@@ -4,7 +4,7 @@ import type {
   TerminalResourceId,
   TerminalResourceState,
   TerminalStopReason
-} from './contracts'
+} from '@main/services/terminal/contracts'
 
 export const DEFAULT_SHELL_COMPLETION_BATCH_SIZE = 16
 export const DEFAULT_MAX_SHELL_WAKEUP_ATTEMPTS = 3

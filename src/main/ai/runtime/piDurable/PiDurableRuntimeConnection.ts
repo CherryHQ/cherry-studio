@@ -448,7 +448,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
         await handle.release()
         await access.owner.retireRoot(oldRoot)
-        application.get('TerminalService').invalidateShellWakeups({
+        application.get('AgentTaskNotificationService').invalidateShellWakeups({
           conversationId: terminalConversationId.parse(this.input.sessionId),
           contextId: oldContext.id
         })

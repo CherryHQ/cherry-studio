@@ -20,13 +20,18 @@ Status: implemented
 
 ### 服务依赖与启动顺序
 
-箭头从依赖方指向提供方。实线是现有的相关生命周期依赖，虚线突出显示完成事件订阅所需的直接依赖。三个主进程服务均在 `Phase.WhenReady` 初始化。
+箭头从消费者指向提供方。以下服务均在 `Phase.WhenReady` 初始化。注册回调不引入反向生命周期依赖。
 
 ```mermaid
 flowchart TD
   Delivery[AgentSessionDeliveryService] --> Runtime[AgentSessionRuntimeService]
   Delivery --> Streams[AiStreamManager]
-  Delivery -.-> Terminal[TerminalService]
+  Dispatch[AgentTaskNotificationDispatcher] --> Delivery
+  Dispatch --> Runtime
+  Dispatch --> Streams
+  Dispatch --> Tasks[AgentTaskNotificationService]
+  Runtime --> Tasks
+  Tasks --> Terminal[TerminalService]
   Runtime --> Terminal
   Terminal --> Utility[UtilityProcessManager]
   Terminal --> Workspace[AgentWorkspaceStorageService]
@@ -34,13 +39,15 @@ flowchart TD
 
 | 组件 | 现有职责 | 完成事件处理 |
 | --- | --- | --- |
-| `TerminalService` | 维护进程、输出和完成记录，发出 `onDidChange` | 在原记录上保存归属与投递状态。提供同步的条件领取、确认、释放和失效操作。回执就绪和最终状态同时满足时发出完成事件，不依赖会话服务。 |
+| `TerminalService` | 管理进程与输出 | 同步报告资源预留、状态变化和会话关闭，不保存回复或投递状态。 |
+| `AgentTaskNotificationService` | 管理下方八态状态机 | 预留时绑定归属，回执发布后调和退出。两条路径共用原子领取、确认、取消、批次、提交标识和重试预算。 |
+| `AgentTaskNotificationDispatcher` | 调度空闲续跑 | 向会话队列注册空闲处理器，订阅就绪事件，在派发锁内核对提交、接纳续跑并安排重试。停机时注销并清理定时器。 |
 | `AgentSessionRuntimeService` | 管理运行时、执行头和 `onTurnTerminal` | 解析原生根线程、分支和原回复，提供续写已有回复的入口。区分真实轮次结束、消息分段与用户取消。 |
-| `AgentSessionDeliveryService` | 串行调度会话、处理忙闲与重试 | 在 `@DependsOn` 增加 `TerminalService`。订阅完成和轮次结束事件，按归属合并并调度。停机先解绑，暂停写入时推迟投递，恢复后重扫。 |
+| `AgentSessionDeliveryService` | 串行调度会话 | 优先处理已接纳消息，队列空闲时调用注册的处理器。写入暂停后重扫。无需了解终端或通知协议。 |
 | `AiStreamManager` | 提供 `withDispatchLock`、`whenTerminalDispatchSettled` 和 `hasLiveStream` | 复用现有锁。锁内复核流、运行时忙闲和回复归属，接纳后释放锁，不持锁等待推理。 |
 | Pi Durable 桌面适配器 | 通过 `TerminalTools` 读取完成记录 | `beforeRequest` 改为条件领取，`afterResponse` 按令牌确认。失败、取消、关闭时按令牌收尾，不直接启动新轮次。 |
 
-事件通知只触发重新检查。先订阅再扫描，重连时重新扫描。会话调度器和适配器共用终端记录上的原子操作，避免从运行时反向依赖投递服务。调用模型前先保存领取结果。原进程的所有权和停止逻辑保持不变。
+事件通知只触发重新检查。先订阅再扫描，重连时重新扫描。会话调度器和适配器共用通知记录上的原子操作，避免从运行时反向依赖投递服务。调用模型前先保存领取结果。原进程的所有权和停止逻辑保持不变。
 
 ### 完成通知状态机
 
@@ -77,7 +84,7 @@ stateDiagram-v2
 图中只展示一项任务。轮次结束会改变下次领取路径，不能撤销在途领取。取消会使令牌失效，已发出的请求不能撤回已发送的数据。已确认、停止投递和重试耗尽均为本次自动投递的终态，执行记录仍遵循原有保留策略。
 
 - 运行中。在下一次模型请求时领取一批有大小限制的结果。让前台工具正常完成并带上其结果。领取后到达的完成事件仍待投递。如果本轮在发出请求前结束，立即重新判断能否在空闲时投递。
-- 空闲。复用 Session Delivery 的串行调度、忙闲检查和重试机制。以稳定的提交标识接纳 `cherry.shell-task-notification` 类型的续跑请求。推理前将本批结果绑定到该提交，排除普通注入路径。遇到重复事件、重连或接纳状态不明时，重试前先核对同一标识。如果用户输入先获接纳，遵守新回复的归属边界，禁止把旧任务挂到无关分支。
+- 空闲。复用 Session Delivery 的串行调度和忙闲检查。以稳定的提交标识接纳 `cherry.shell-task-notification` 类型的续跑请求。推理前将本批结果绑定到该提交，排除普通注入路径。遇到重复事件、重连或接纳状态不明时，重试前先核对同一标识。如果用户输入先获接纳，遵守新回复的归属边界，禁止把旧任务挂到无关分支。
 - 仅在模型响应成功返回（`stop`、`length` 或 `toolUse`）后确认本次领取的执行记录。请求期间保持独占。传输失败时释放当前轮领取的结果，或以同一标识重试已接纳的续跑请求。优先处理取消。限制重试次数，耗尽后保留状态供查看，停止自动重试。禁止重新执行 Bash。这样可避免重复消费，但响应丢失时无法保证只请求一次模型服务。
 
 ### 对话与生命周期

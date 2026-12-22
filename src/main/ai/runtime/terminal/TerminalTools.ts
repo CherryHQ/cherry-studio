@@ -8,17 +8,17 @@ import type { BackgroundBashExec, createBashTool } from '@earendil-works/pi-dura
 import * as z from 'zod'
 
 import { application } from '@application'
-import {
-  terminalConversationId,
-  terminalResourceId,
-  type TerminalResourceState
-} from '@main/services/terminal/contracts'
 import type {
   ActiveShellCompletionClaim,
   IdleShellWakeupClaim,
   ShellClaimToken,
   ShellWakeupLaunchBinding
-} from '@main/services/terminal/shellCompletion'
+} from '@main/ai/agentSession/shellCompletion'
+import {
+  terminalConversationId,
+  terminalResourceId,
+  type TerminalResourceState
+} from '@main/services/terminal/contracts'
 import type { TerminalLease, TerminalResourceRef } from '@main/services/terminal/TerminalService'
 import { autoDiscoverGitBash, findExecutableInEnv } from '@main/utils/commandResolver'
 
@@ -122,6 +122,10 @@ export class TerminalTools {
     this.conversationId = terminalConversationId.parse(conversationId)
   }
 
+  private get notifications() {
+    return application.get('AgentTaskNotificationService')
+  }
+
   private get service() {
     return application.get('TerminalService')
   }
@@ -208,7 +212,13 @@ export class TerminalTools {
       toolTaskId: call.toolTaskId,
       turnId: call.id,
       background: options.background,
-      wakeup: options.wakeup,
+      onReserved: (id) =>
+        this.notifications.trackShellTask(
+          this.conversationId,
+          id,
+          call.toolCallId ?? call.id,
+          shell === 'bash' ? options.wakeup : undefined
+        ),
       onOutput: options.onData,
       launch: {
         kind: 'pipe',
@@ -239,7 +249,7 @@ export class TerminalTools {
       this.service.detachOutput(ref)
     }
     if (result.status === 'running') {
-      this.service.publishShellReceipt(ref)
+      this.notifications.publishShellReceipt(ref)
       call.diagnostic?.(
         options.background
           ? 'Started in background'
@@ -497,31 +507,31 @@ export class TerminalTools {
   }
 
   pendingCompletions(thread: string) {
-    return this.service.pendingShellCompletions(this.conversationId, thread)
+    return this.notifications.pendingShellCompletions(this.conversationId, thread)
   }
 
   acknowledgeCompletions(thread: string, tasks: ReturnType<TerminalTools['pendingCompletions']>) {
-    this.service.acknowledgeShellCompletions(this.conversationId, thread, tasks)
+    this.notifications.acknowledgeShellCompletions(this.conversationId, thread, tasks)
   }
 
   claimActiveCompletions(thread: string): ActiveShellCompletionClaim | undefined {
-    const claim = this.service.claimActiveShellCompletions(this.conversationId, thread)
+    const claim = this.notifications.claimActiveShellCompletions(this.conversationId, thread)
     if (claim) this.activeClaims.add(claim.token)
     return claim
   }
 
   acknowledgeClaim(token: ShellClaimToken): boolean {
     this.activeClaims.delete(token)
-    return this.service.acknowledgeShellClaim(token)
+    return this.notifications.acknowledgeShellClaim(token)
   }
 
   releaseActiveClaim(token: ShellClaimToken, options?: { consumeBudget?: boolean }): boolean {
     this.activeClaims.delete(token)
-    return this.service.releaseActiveShellClaim(token, options)
+    return this.notifications.releaseActiveShellClaim(token, options)
   }
 
   findIdleClaimBySubmission(submissionId: string): IdleShellWakeupClaim | undefined {
-    return this.service.findIdleShellClaimBySubmission(this.conversationId, submissionId)
+    return this.notifications.findIdleShellClaimBySubmission(this.conversationId, submissionId)
   }
 
   durableBackground(
@@ -611,7 +621,7 @@ export class TerminalTools {
     this.closed = true
     for (const token of [...this.activeClaims]) {
       this.activeClaims.delete(token)
-      this.service.releaseActiveShellClaim(token, { consumeBudget: true })
+      this.notifications.releaseActiveShellClaim(token, { consumeBudget: true })
     }
     await Promise.all([...this.leases.values()].map(async (lease) => this.service.releaseRuntime(await lease)))
   }

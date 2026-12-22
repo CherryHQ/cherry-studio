@@ -30,6 +30,8 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
+import { AgentTaskNotificationDispatcher } from '@main/ai/agentSession/AgentTaskNotificationDispatcher'
+import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNotificationService'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
@@ -99,6 +101,7 @@ describe.skipIf(process.platform === 'win32')(
     let directory: string
     let input: AgentRuntimeConnectInput
     let snapshot: PiConnectionSnapshot
+    let tasks: AgentTaskNotificationService
     let terminalService: Awaited<ReturnType<typeof createTestTerminalService>>
     let script: ReturnType<typeof respondingModel>
 
@@ -115,6 +118,8 @@ describe.skipIf(process.platform === 'win32')(
         return file ? join(dir, file) : dir
       })
       terminalService = await createTestTerminalService()
+      tasks = new AgentTaskNotificationService()
+      await tasks._doInit()
       const agentId = uuid()
       const workspaceId = uuid()
       input = { sessionId: uuid(), agentId, modelId }
@@ -199,6 +204,7 @@ describe.skipIf(process.platform === 'win32')(
 
     afterEach(async () => {
       runtimeDriverRegistry.clearForTest()
+      await tasks?._doStop()
       await terminalService?._doStop()
       MockApplicationUtils.resetServices()
       vi.restoreAllMocks()
@@ -206,6 +212,7 @@ describe.skipIf(process.platform === 'win32')(
 
     function setupHarness() {
       const runtime = new AgentSessionRuntimeService()
+      const dispatcher = new AgentTaskNotificationDispatcher()
       const delivery = new AgentSessionDeliveryService()
       const dispatchLock = new KeyedMutex()
       const liveTopics = new Set<string>()
@@ -246,6 +253,7 @@ describe.skipIf(process.platform === 'win32')(
       }
 
       MockApplicationUtils.setService('TerminalService', terminalService)
+      MockApplicationUtils.setService('AgentTaskNotificationService', tasks)
       MockApplicationUtils.setService('AgentSessionRuntimeService', runtime)
       MockApplicationUtils.setService('AgentSessionDeliveryService', delivery)
       MockApplicationUtils.setService('AiStreamManager', {
@@ -266,6 +274,7 @@ describe.skipIf(process.platform === 'win32')(
       const init = async () => {
         await runtime._doInit()
         await delivery._doInit()
+        await dispatcher._doInit()
         await runtime._doAllReady()
         await delivery._doAllReady()
         registerRuntimeDrivers()
@@ -296,6 +305,7 @@ describe.skipIf(process.platform === 'win32')(
       }
 
       const cleanup = async () => {
+        if (dispatcher.isReady) await dispatcher._doStop()
         if (delivery.isReady) await delivery._doStop()
         if (runtime.isReady) await runtime._doDestroy()
       }
@@ -360,9 +370,7 @@ describe.skipIf(process.platform === 'win32')(
 
         const exec = terminalService.list(terminalConversationId.parse(input.sessionId))[0]
         expect(exec).toBeDefined()
-        expect(terminalService.getShellWakeupState(terminalConversationId.parse(input.sessionId), exec.id)).toBe(
-          'running'
-        )
+        expect(tasks.getShellWakeupState(terminalConversationId.parse(input.sessionId), exec.id)).toBe('running')
 
         // Release background command only AFTER turn 1 has settled cleanly.
         await writeFile(gate, 'go')
@@ -398,9 +406,7 @@ describe.skipIf(process.platform === 'win32')(
         expect(toolParts).toHaveLength(1)
         expect(replyTexts(assistant.id)).toContain('Started background encode.')
         expect(replyTexts(assistant.id)).toContain('Verified encode quality.')
-        expect(terminalService.getShellWakeupState(terminalConversationId.parse(input.sessionId), exec.id)).toBe(
-          'acknowledged'
-        )
+        expect(tasks.getShellWakeupState(terminalConversationId.parse(input.sessionId), exec.id)).toBe('acknowledged')
       } finally {
         approvalAbort.abort()
         await harness.cleanup()
@@ -606,9 +612,7 @@ describe.skipIf(process.platform === 'win32')(
         expect(replyTexts(assistant.id)).toContain('Launched retryable task.')
         expect(replyTexts(assistant.id)).toContain('Recovered on retry.')
         const exec = terminalService.list(terminalConversationId.parse(input.sessionId))[0]
-        expect(terminalService.getShellWakeupState(terminalConversationId.parse(input.sessionId), exec.id)).toBe(
-          'acknowledged'
-        )
+        expect(tasks.getShellWakeupState(terminalConversationId.parse(input.sessionId), exec.id)).toBe('acknowledged')
       } finally {
         await harness.cleanup()
       }
@@ -649,7 +653,7 @@ describe.skipIf(process.platform === 'win32')(
         // Explicit Agent Stop cancels future automatic wakes while leaving retained process running.
         await harness.runtime.stopSession(input.sessionId, 'user-requested')
         expect(terminalService.list(convId)[0].process.kind).toBe('running')
-        expect(terminalService.getShellWakeupState(convId, exec.id)).toBe('cancelled')
+        expect(tasks.getShellWakeupState(convId, exec.id)).toBe('cancelled')
 
         await writeFile(gate, 'go')
         await vi.waitFor(() => expect(terminalService.list(convId)[0].cleanup).toBe('confirmed'), { timeout: 5000 })
@@ -770,7 +774,7 @@ describe.skipIf(process.platform === 'win32')(
         await harness.delivery.drainSessionQueues([input.sessionId])
         await new Promise((resolve) => setTimeout(resolve, 200))
         expect(step).toBe(2)
-        expect(terminalService.getShellWakeupState(convId, terminalService.list(convId)[0].id)).toBe('cancelled')
+        expect(tasks.getShellWakeupState(convId, terminalService.list(convId)[0].id)).toBe('cancelled')
       } finally {
         await harness.cleanup()
       }
@@ -809,7 +813,7 @@ describe.skipIf(process.platform === 'win32')(
         await writeFile(gate, 'go')
         const convId = terminalConversationId.parse(input.sessionId)
         await vi.waitFor(() => expect(terminalService.list(convId)[0].cleanup).toBe('confirmed'), { timeout: 5000 })
-        expect(terminalService.getShellWakeupState(convId, terminalService.list(convId)[0].id)).toBe('pending')
+        expect(tasks.getShellWakeupState(convId, terminalService.list(convId)[0].id)).toBe('pending')
 
         // User turn 2 wins admission; resume delivery concurrently.
         const turn2Promise = harness.sendTurn('New user question', turn1.assistant.id)
@@ -821,7 +825,7 @@ describe.skipIf(process.platform === 'win32')(
         // Completion was consumed once on turn 2's active request; no extra turn 3 spawned.
         expect(step).toBe(3)
         expect(capturedRequests[2]).toContain('[Automatic background Bash task completion event]')
-        expect(terminalService.getShellWakeupState(convId, terminalService.list(convId)[0].id)).toBe('acknowledged')
+        expect(tasks.getShellWakeupState(convId, terminalService.list(convId)[0].id)).toBe('acknowledged')
         expect(sessionRows().filter((m) => m.role === 'user')).toHaveLength(2)
         expect(sessionRows().filter((m) => m.role === 'assistant')).toHaveLength(2)
         expect(replyTexts(turn2.assistant.id)).toContain('Handled user turn with completion.')
@@ -857,7 +861,7 @@ describe.skipIf(process.platform === 'win32')(
 
         const convId = terminalConversationId.parse(input.sessionId)
         const rootExec = terminalService.list(convId)[0]
-        expect(terminalService.getShellWakeupState(convId, rootExec.id)).toBe('running')
+        expect(tasks.getShellWakeupState(convId, rootExec.id)).toBe('running')
 
         // Child thread background task has no wakeup binding and never wakes root.
         const childLease = await terminalService.attachRuntime({
@@ -867,6 +871,7 @@ describe.skipIf(process.platform === 'win32')(
         })
         const childReceipt = await terminalService.start({
           lease: childLease,
+          onReserved: (id) => tasks.trackShellTask(convId, id, 'child-tool-1'),
           replayKey: 'child-bg-1',
           toolCallId: 'child-tool-1',
           turnId: 'child-turn-1',
@@ -882,7 +887,7 @@ describe.skipIf(process.platform === 'win32')(
           }
         })
         if (childReceipt.kind !== 'resource') throw new Error('Child launch failed')
-        terminalService.publishShellReceipt({ host: childReceipt.resource.host, id: childReceipt.resource.id })
+        tasks.publishShellReceipt({ host: childReceipt.resource.host, id: childReceipt.resource.id })
         await vi.waitFor(
           () =>
             expect(terminalService.list(convId).find((r) => r.id === childReceipt.resource.id)?.cleanup).toBe(
@@ -890,11 +895,11 @@ describe.skipIf(process.platform === 'win32')(
             ),
           { timeout: 5000 }
         )
-        expect(terminalService.getShellWakeupState(convId, childReceipt.resource.id)).toBeUndefined()
-        expect(terminalService.peekNextShellWakeupOwner(convId)).toBeUndefined()
-        expect(
-          terminalService.claimActiveShellCompletions(convId, 'child-thread-99')?.tasks.map((t) => t.executionId)
-        ).toEqual([childReceipt.resource.id])
+        expect(tasks.getShellWakeupState(convId, childReceipt.resource.id)).toBeUndefined()
+        expect(tasks.peekNextShellWakeupOwner(convId)).toBeUndefined()
+        expect(tasks.claimActiveShellCompletions(convId, 'child-thread-99')?.tasks.map((t) => t.executionId)).toEqual([
+          childReceipt.resource.id
+        ])
 
         // Replace branch via /clear -> invalidates old branch wakeups permanently.
         const clearRes = await harness.runtime.runSlashCommand(input.sessionId, '/clear')
@@ -908,7 +913,7 @@ describe.skipIf(process.platform === 'win32')(
         await harness.delivery.drainSessionQueues([input.sessionId])
         await new Promise((resolve) => setTimeout(resolve, 250))
         expect(step).toBe(2)
-        expect(terminalService.getShellWakeupState(convId, rootExec.id)).toBe('cancelled')
+        expect(tasks.getShellWakeupState(convId, rootExec.id)).toBe('cancelled')
       } finally {
         await harness.cleanup()
       }

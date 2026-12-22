@@ -165,7 +165,8 @@ export const defaultServiceInstances = {
     observeUsageCwd: vi.fn(),
     markUsageUnconfirmed: vi.fn()
   },
-  TerminalService: {
+  AgentTaskNotificationService: {
+    trackShellTask: vi.fn(),
     onShellCompletionReady: vi.fn(() => ({ dispose: vi.fn() })),
     publishShellReceipt: vi.fn(),
     claimActiveShellCompletions: vi.fn(() => undefined),
@@ -185,7 +186,9 @@ export const defaultServiceInstances = {
     invalidateShellWakeups: vi.fn(() => 0),
     getShellWakeupState: vi.fn(() => undefined),
     pendingShellCompletions: vi.fn(() => []),
-    acknowledgeShellCompletions: vi.fn(),
+    acknowledgeShellCompletions: vi.fn()
+  },
+  TerminalService: {
     prepareReopenConversation: vi.fn(async () => {}),
     reopenConversation: vi.fn(async () => {}),
     closeConversation: vi.fn(async () => []),

@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { AgentTaskNotificationDispatcher } from '@main/ai/agentSession/AgentTaskNotificationDispatcher'
+import type { IdleShellWakeupClaim, ShellWakeupOwner } from '@main/ai/agentSession/shellCompletion'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { terminalConversationId, terminalResourceId } from '@main/services/terminal/contracts'
-import type { IdleShellWakeupClaim, ShellWakeupOwner } from '@main/services/terminal/shellCompletion'
 import { KeyedMutex } from '@shared/utils/async'
 
 const mocks = vi.hoisted(() => ({
@@ -80,7 +81,8 @@ vi.mock('@application', () => ({
           }
         }
       }
-      if (name === 'TerminalService') {
+      if (name === 'AgentSessionDeliveryService') return delivery
+      if (name === 'AgentTaskNotificationService') {
         return {
           onShellCompletionReady: (listener: (owner: ShellWakeupOwner) => void) => {
             mocks.shellReadyListeners.add(listener)
@@ -117,7 +119,8 @@ vi.mock('@application', () => ({
 
 import { AgentSessionDeliveryService } from '../AgentSessionDeliveryService'
 
-describe('AgentSessionDeliveryService shell wakeup dispatch', () => {
+let delivery: AgentSessionDeliveryService
+describe('AgentTaskNotificationDispatcher', () => {
   const sessionId = terminalConversationId.parse('session-1')
   const owner: ShellWakeupOwner = {
     sessionId,
@@ -152,6 +155,7 @@ describe('AgentSessionDeliveryService shell wakeup dispatch', () => {
     ...overrides
   })
 
+  let dispatcher: AgentTaskNotificationDispatcher
   let service: AgentSessionDeliveryService
   let mutex: KeyedMutex
 
@@ -176,11 +180,15 @@ describe('AgentSessionDeliveryService shell wakeup dispatch', () => {
     mocks.validateShellTaskOwner.mockReturnValue({ valid: true, context: { id: 'ctx-1' } })
 
     service = new AgentSessionDeliveryService()
+    delivery = service
+    dispatcher = new AgentTaskNotificationDispatcher()
     await service._doInit()
+    await dispatcher._doInit()
     await service._doAllReady()
   })
 
   afterEach(async () => {
+    if (dispatcher.isReady) await dispatcher._doStop()
     if (service.isReady) await service._doStop()
     vi.useRealTimers()
   })
@@ -206,6 +214,7 @@ describe('AgentSessionDeliveryService shell wakeup dispatch', () => {
     expect(mocks.confirmIdleShellClaimAdmitted).toHaveBeenCalledWith(claim.token)
 
     // Shutdown unsubscribes immediately before waiting.
+    await dispatcher._doStop()
     await service._doStop()
     expect(mocks.shellReadyListeners.size).toBe(0)
     expect(mocks.terminalListeners.size).toBe(0)

@@ -35,24 +35,6 @@ import {
   type TerminalResourceState,
   type TerminalRetention
 } from './contracts'
-import {
-  DEFAULT_MAX_SHELL_WAKEUP_ATTEMPTS,
-  DEFAULT_SHELL_COMPLETION_BATCH_SIZE,
-  DEFAULT_SHELL_WAKEUP_RETRY_DELAY_MS,
-  isQualifyingShellWakeupOutcome,
-  isShellStateFinal,
-  isTerminalShellWakeupState,
-  shellWakeupOwnerKey,
-  toShellCompletionItem,
-  type ActiveShellCompletionClaim,
-  type IdleShellWakeupClaim,
-  type ShellClaimToken,
-  type ShellCompletionItem,
-  type ShellWakeupDeliveryState,
-  type ShellWakeupFilter,
-  type ShellWakeupLaunchBinding,
-  type ShellWakeupOwner
-} from './shellCompletion'
 import { TerminalCapture } from './TerminalCapture'
 
 const logger = loggerService.withContext('TerminalService')
@@ -108,45 +90,7 @@ export interface TerminalResourceRef {
   id: TerminalResourceId
 }
 class HostCapacityError extends Error {}
-interface ShellWakeupRecord {
-  readonly owner: ShellWakeupOwner
-  readonly ownerKey: string
-  readonly toolCallId: string
-  state: ShellWakeupDeliveryState
-  attempts: number
-  takenOver: boolean
-  batchId?: string
-  submissionId?: string
-  tokenNonce?: string
-  ownerGeneration?: number
-  completedAt?: number
-}
-interface ShellWakeupOwnerState {
-  owner: ShellWakeupOwner
-  generation: number
-  inFlight?: {
-    route: 'active' | 'idle'
-    token: ShellClaimToken
-    batchId: string
-    submissionId?: string
-    attempt: number
-    executionIds: TerminalResourceId[]
-    ambiguous?: boolean
-    admitted?: boolean
-  }
-  retryBatch?: {
-    batchId: string
-    submissionId: string
-    attempt: number
-    executionIds: TerminalResourceId[]
-    retryAt: number
-  }
-}
 interface Execution {
-  completion?: 'pending' | 'claimed' | 'delivered' | 'discarded'
-  passiveClaimNonce?: string
-  receiptPublished?: boolean
-  wakeup?: ShellWakeupRecord
   reservation?: { context: TerminalLease['context']; turnId: string; cancelled: boolean }
   ref: TerminalResourceRef
   kind: TerminalLaunch['kind']
@@ -189,7 +133,6 @@ interface Conversation {
   mutations: Map<string, { signature: string; receipt?: Promise<TerminalReceipt> }>
   settledMutations: string[]
   executions: Map<TerminalResourceId, Execution>
-  wakeupOwners: Map<string, ShellWakeupOwnerState>
   host?: Host
 }
 
@@ -199,8 +142,10 @@ interface Conversation {
 export class TerminalService extends BaseService {
   private readonly changes = new Emitter<TerminalConversationId>()
   readonly onDidChange = this.changes.event
-  private readonly shellCompletions = new Emitter<ShellWakeupOwner>()
-  readonly onShellCompletionReady = this.shellCompletions.event
+  private readonly resourceStates = new Emitter<TerminalResourceState>()
+  readonly onResourceState = this.resourceStates.event
+  private readonly closedConversations = new Emitter<TerminalConversationId>()
+  readonly onConversationClosed = this.closedConversations.event
   private readonly views = new Map<
     string,
     { owner: WindowId; ref: TerminalResourceRef; pending: boolean; lastOperation: number; offset: number }
@@ -224,7 +169,8 @@ export class TerminalService extends BaseService {
 
   protected onInit(): void {
     this.registerDisposable(this.changes)
-    this.registerDisposable(this.shellCompletions)
+    this.registerDisposable(this.resourceStates)
+    this.registerDisposable(this.closedConversations)
     application.get('UtilityProcessManager').register(definition)
     this.accepting = true
     this.terminalExitedPublisher = internalEventRegistry.registerEvent({
@@ -446,8 +392,7 @@ export class TerminalService extends BaseService {
         bindings: new Map(),
         mutations: new Map(),
         settledMutations: [],
-        executions: new Map(),
-        wakeupOwners: new Map()
+        executions: new Map()
       }
       this.conversations.set(id, conversation)
     }
@@ -539,7 +484,7 @@ export class TerminalService extends BaseService {
     turnId: string
     launch: TerminalLaunch
     background?: boolean
-    wakeup?: ShellWakeupLaunchBinding
+    onReserved?: (id: TerminalResourceId) => void
     signal?: AbortSignal
     onOutput?: Execution['onOutput']
   }): Promise<TerminalReceipt> {
@@ -586,32 +531,9 @@ export class TerminalService extends BaseService {
       return Promise.resolve({ kind: 'rejected', reason: 'capacity_exceeded' })
     const id = terminalResourceId.parse(randomUUID())
     const completion = Promise.withResolvers<TerminalReceipt>()
-    const wakeupBinding = launch.kind === 'pipe' && launch.shell === 'bash' && input.wakeup ? input.wakeup : undefined
-    let wakeup: ShellWakeupRecord | undefined
-    if (wakeupBinding) {
-      const owner: ShellWakeupOwner = {
-        sessionId: conversation.id,
-        contextId: wakeupBinding.contextId,
-        nativeThreadId: wakeupBinding.nativeThreadId,
-        replyId: wakeupBinding.replyId
-      }
-      const ownerKey = shellWakeupOwnerKey(owner)
-      if (!conversation.wakeupOwners.has(ownerKey)) {
-        conversation.wakeupOwners.set(ownerKey, { owner, generation: 0 })
-      }
-      wakeup = {
-        owner,
-        ownerKey,
-        toolCallId: wakeupBinding.toolCallId,
-        state: 'running',
-        attempts: 0,
-        takenOver: false
-      }
-    }
     const execution: Execution = {
       ref: { id, host: { conversationId: conversation.id, generation: terminalGeneration.parse(randomUUID()) } },
       kind: launch.kind,
-      ...(wakeup && { wakeup }),
       ...(retention.kind === 'turn' && {
         reservation: { context: input.lease.context, turnId: retention.turnId, cancelled: false }
       }),
@@ -620,6 +542,7 @@ export class TerminalService extends BaseService {
       ready: completion.promise,
       onOutput: input.onOutput
     }
+    input.onReserved?.(id)
     conversation.executions.set(id, execution)
     conversation.bindings.set(key, { signature, execution })
     this.bindingCount++
@@ -705,7 +628,7 @@ export class TerminalService extends BaseService {
     })().then((receipt) => {
       if (receipt.kind === 'resource' && (!execution.state || execution.state.revision <= receipt.resource.revision))
         execution.state = receipt.resource
-      if (receipt.kind === 'resource') this.reconcileShellCompletion(conversation, execution)
+      if (receipt.kind === 'resource' && execution.state) this.resourceStates.fire(execution.state)
       if (receipt.kind === 'rejected' && (!dispatched || receipt.reason !== 'outcome_unknown'))
         conversation.executions.delete(id)
       completion.resolve(receipt)
@@ -897,690 +820,6 @@ export class TerminalService extends BaseService {
   detachOutput(ref: TerminalResourceRef): void {
     const execution = this.conversations.get(ref.host.conversationId)?.executions.get(ref.id)
     if (execution?.ref.host.generation === ref.host.generation) execution.onOutput = undefined
-  }
-
-  publishShellReceipt(ref: TerminalResourceRef): void {
-    const conversation = this.conversations.get(ref.host.conversationId)
-    const execution = conversation?.executions.get(ref.id)
-    if (!conversation || !execution || execution.ref.host.generation !== ref.host.generation) return
-    if (execution.kind !== 'pipe' || execution.receiptPublished) return
-    execution.receiptPublished = true
-    if (!conversation.sealed && execution.completion === undefined) execution.completion = 'pending'
-    this.reconcileShellCompletion(conversation, execution)
-  }
-
-  private reconcileShellCompletion(conversation: Conversation, execution: Execution): void {
-    if (execution.kind !== 'pipe') return
-    const state = execution.state
-    if (!state) return
-    const wakeup = execution.wakeup
-    if (wakeup && state.control.kind === 'user' && !isTerminalShellWakeupState(wakeup.state)) {
-      wakeup.takenOver = true
-      this.cancelSingleExecutionWakeup(conversation, execution)
-      return
-    }
-    if (!isShellStateFinal(state)) return
-    if (wakeup && !isTerminalShellWakeupState(wakeup.state)) {
-      if (conversation.sealed || !isQualifyingShellWakeupOutcome(state)) {
-        this.cancelSingleExecutionWakeup(conversation, execution)
-      } else if (execution.receiptPublished && wakeup.state === 'running' && !wakeup.takenOver) {
-        wakeup.state = 'pending'
-        wakeup.completedAt = Date.now()
-        this.shellCompletions.fire(wakeup.owner)
-      }
-    }
-    if (execution.receiptPublished && !conversation.sealed && execution.completion === undefined) {
-      execution.completion = 'pending'
-    }
-  }
-
-  private cancelSingleExecutionWakeup(conversation: Conversation, execution: Execution): void {
-    const wakeup = execution.wakeup
-    if (!wakeup || isTerminalShellWakeupState(wakeup.state)) return
-    const ownerState = conversation.wakeupOwners.get(wakeup.ownerKey)
-    wakeup.state = 'cancelled'
-    wakeup.tokenNonce = undefined
-    if (ownerState) {
-      ownerState.generation++
-      if (ownerState.inFlight?.executionIds.includes(execution.ref.id)) {
-        ownerState.inFlight.executionIds = ownerState.inFlight.executionIds.filter((id) => id !== execution.ref.id)
-        if (ownerState.inFlight.executionIds.length === 0) ownerState.inFlight = undefined
-      }
-      if (ownerState.retryBatch?.executionIds.includes(execution.ref.id)) {
-        ownerState.retryBatch.executionIds = ownerState.retryBatch.executionIds.filter((id) => id !== execution.ref.id)
-        if (ownerState.retryBatch.executionIds.length === 0) ownerState.retryBatch = undefined
-      }
-    }
-  }
-
-  private hasPendingWakeupForOwner(conversation: Conversation, ownerKey: string): boolean {
-    if (conversation.sealed) return false
-    for (const execution of conversation.executions.values()) {
-      if (execution.wakeup?.ownerKey === ownerKey && execution.wakeup.state === 'pending') return true
-    }
-    return false
-  }
-
-  private notifyOwnerIfPending(conversation: Conversation, ownerState: ShellWakeupOwnerState): void {
-    if (conversation.sealed || ownerState.inFlight || ownerState.retryBatch) return
-    if (this.hasPendingWakeupForOwner(conversation, shellWakeupOwnerKey(ownerState.owner))) {
-      this.shellCompletions.fire(ownerState.owner)
-    }
-  }
-
-  claimActiveShellCompletions(
-    conversationId: TerminalConversationId,
-    thread: string,
-    options?: { maxBatchSize?: number }
-  ): ActiveShellCompletionClaim | undefined {
-    const conversation = this.conversations.get(conversationId)
-    if (!conversation || conversation.sealed) return undefined
-    const maxBatchSize = options?.maxBatchSize ?? DEFAULT_SHELL_COMPLETION_BATCH_SIZE
-    const batchId = randomUUID()
-    const nonce = randomUUID()
-    const token: ShellClaimToken = {
-      conversationId,
-      route: 'active',
-      batchId,
-      attempt: 1,
-      nonce
-    }
-    const tasks: ShellCompletionItem[] = []
-    const claimedByOwner = new Map<string, TerminalResourceId[]>()
-
-    for (const execution of conversation.executions.values()) {
-      if (tasks.length >= maxBatchSize) break
-      const state = execution.state
-      if (!state || state.context.contextId !== thread || !isShellStateFinal(state)) continue
-      const wakeup = execution.wakeup
-      if (wakeup) {
-        if (wakeup.state === 'pending') {
-          const ownerState = conversation.wakeupOwners.get(wakeup.ownerKey)
-          if (!ownerState || ownerState.inFlight || ownerState.retryBatch) continue
-          const list = claimedByOwner.get(wakeup.ownerKey) ?? []
-          list.push(execution.ref.id)
-          claimedByOwner.set(wakeup.ownerKey, list)
-          wakeup.state = 'active_request'
-          wakeup.attempts++
-          wakeup.batchId = batchId
-          wakeup.tokenNonce = nonce
-          wakeup.ownerGeneration = ownerState.generation
-          execution.completion = 'claimed'
-          execution.passiveClaimNonce = nonce
-          tasks.push(toShellCompletionItem(state, wakeup.toolCallId))
-          continue
-        }
-        // Wake-cancelled or exhausted tasks still preserve ordinary same-thread passive reporting unless discarded.
-        if ((wakeup.state === 'cancelled' || wakeup.state === 'exhausted') && execution.completion === 'pending') {
-          execution.completion = 'claimed'
-          execution.passiveClaimNonce = nonce
-          tasks.push(toShellCompletionItem(state, wakeup.toolCallId))
-        }
-        continue
-      }
-      if (execution.completion === 'pending') {
-        execution.completion = 'claimed'
-        execution.passiveClaimNonce = nonce
-        tasks.push(toShellCompletionItem(state, execution.toolCallId))
-      }
-    }
-
-    if (tasks.length === 0) return undefined
-    for (const [ownerKey, executionIds] of claimedByOwner) {
-      const ownerState = conversation.wakeupOwners.get(ownerKey)
-      if (!ownerState) continue
-      ownerState.inFlight = {
-        route: 'active',
-        token: { ...token, ownerKey, ownerGeneration: ownerState.generation },
-        batchId,
-        attempt: 1,
-        executionIds
-      }
-    }
-    return { token, tasks }
-  }
-
-  peekNextShellWakeupOwner(conversationId: TerminalConversationId, now = Date.now()): ShellWakeupOwner | undefined {
-    const conversation = this.conversations.get(conversationId)
-    if (!conversation || conversation.sealed || !this.accepting) return undefined
-    for (const ownerState of conversation.wakeupOwners.values()) {
-      if (ownerState.inFlight) continue
-      if (ownerState.retryBatch) {
-        if (now >= ownerState.retryBatch.retryAt) return ownerState.owner
-        continue
-      }
-      if (this.hasPendingWakeupForOwner(conversation, shellWakeupOwnerKey(ownerState.owner))) {
-        return ownerState.owner
-      }
-    }
-    return undefined
-  }
-
-  listPendingShellWakeupSessions(now = Date.now()): TerminalConversationId[] {
-    const sessions: TerminalConversationId[] = []
-    for (const [id, conversation] of this.conversations) {
-      if (conversation.sealed) continue
-      let needsCheck = false
-      for (const ownerState of conversation.wakeupOwners.values()) {
-        if (ownerState.inFlight?.route === 'idle') {
-          needsCheck = true
-          break
-        }
-        if (ownerState.retryBatch && now >= ownerState.retryBatch.retryAt) {
-          needsCheck = true
-          break
-        }
-        if (
-          !ownerState.inFlight &&
-          this.hasPendingWakeupForOwner(conversation, shellWakeupOwnerKey(ownerState.owner))
-        ) {
-          needsCheck = true
-          break
-        }
-      }
-      if (needsCheck) sessions.push(id)
-    }
-    return sessions
-  }
-
-  nextShellWakeupRetryDelayMs(conversationId: TerminalConversationId, now = Date.now()): number | undefined {
-    const conversation = this.conversations.get(conversationId)
-    if (!conversation || conversation.sealed) return undefined
-    let earliest: number | undefined
-    for (const ownerState of conversation.wakeupOwners.values()) {
-      if (!ownerState.retryBatch || ownerState.inFlight) continue
-      const delay = Math.max(0, ownerState.retryBatch.retryAt - now)
-      earliest = earliest === undefined ? delay : Math.min(earliest, delay)
-    }
-    return earliest
-  }
-
-  listInFlightIdleShellClaims(conversationId: TerminalConversationId): IdleShellWakeupClaim[] {
-    const conversation = this.conversations.get(conversationId)
-    if (!conversation || conversation.sealed) return []
-    const claims: IdleShellWakeupClaim[] = []
-    for (const ownerState of conversation.wakeupOwners.values()) {
-      const inFlight = ownerState.inFlight
-      if (!inFlight || inFlight.route !== 'idle' || !inFlight.submissionId) continue
-      const tasks: ShellCompletionItem[] = []
-      for (const execId of inFlight.executionIds) {
-        const exec = conversation.executions.get(execId)
-        if (exec?.state && exec.wakeup?.state === 'idle_continuation') {
-          tasks.push(toShellCompletionItem(exec.state, exec.wakeup.toolCallId))
-        }
-      }
-      claims.push({
-        token: inFlight.token,
-        owner: ownerState.owner,
-        batchId: inFlight.batchId,
-        submissionId: inFlight.submissionId,
-        attempt: inFlight.attempt,
-        maxAttempts: DEFAULT_MAX_SHELL_WAKEUP_ATTEMPTS,
-        tasks,
-        ambiguous: inFlight.ambiguous,
-        admitted: inFlight.admitted
-      })
-    }
-    return claims
-  }
-
-  findIdleShellClaimBySubmission(
-    conversationId: TerminalConversationId,
-    submissionId: string
-  ): IdleShellWakeupClaim | undefined {
-    return this.listInFlightIdleShellClaims(conversationId).find((claim) => claim.submissionId === submissionId)
-  }
-
-  claimIdleShellWakeups(
-    conversationId: TerminalConversationId,
-    owner: ShellWakeupOwner,
-    options?: { maxBatchSize?: number; maxAttempts?: number; now?: number }
-  ): IdleShellWakeupClaim | undefined {
-    const conversation = this.conversations.get(conversationId)
-    if (!conversation || conversation.sealed || !this.accepting) return undefined
-    const ownerKey = shellWakeupOwnerKey(owner)
-    const ownerState = conversation.wakeupOwners.get(ownerKey)
-    if (!ownerState || ownerState.inFlight) return undefined
-    const now = options?.now ?? Date.now()
-    const maxAttempts = options?.maxAttempts ?? DEFAULT_MAX_SHELL_WAKEUP_ATTEMPTS
-
-    if (ownerState.retryBatch) {
-      if (now < ownerState.retryBatch.retryAt) return undefined
-      const retry = ownerState.retryBatch
-      const liveIds = retry.executionIds.filter(
-        (id) => conversation.executions.get(id)?.wakeup?.state === 'retry_pending'
-      )
-      ownerState.retryBatch = undefined
-      if (liveIds.length > 0) {
-        const attempt = retry.attempt + 1
-        const nonce = randomUUID()
-        const token: ShellClaimToken = {
-          conversationId,
-          route: 'idle',
-          batchId: retry.batchId,
-          attempt,
-          nonce,
-          ownerKey,
-          ownerGeneration: ownerState.generation
-        }
-        const tasks: ShellCompletionItem[] = []
-        for (const id of liveIds) {
-          const execution = conversation.executions.get(id)!
-          const wakeup = execution.wakeup!
-          wakeup.state = 'idle_continuation'
-          wakeup.attempts = attempt
-          wakeup.tokenNonce = nonce
-          wakeup.ownerGeneration = ownerState.generation
-          tasks.push(toShellCompletionItem(execution.state!, wakeup.toolCallId))
-        }
-        ownerState.inFlight = {
-          route: 'idle',
-          token,
-          batchId: retry.batchId,
-          submissionId: retry.submissionId,
-          attempt,
-          executionIds: liveIds,
-          admitted: true
-        }
-        return {
-          token,
-          owner: ownerState.owner,
-          batchId: retry.batchId,
-          submissionId: retry.submissionId,
-          attempt,
-          maxAttempts,
-          tasks,
-          admitted: true
-        }
-      }
-    }
-
-    const maxBatchSize = options?.maxBatchSize ?? DEFAULT_SHELL_COMPLETION_BATCH_SIZE
-    const candidates = [...conversation.executions.values()]
-      .filter(
-        (execution) =>
-          execution.wakeup?.ownerKey === ownerKey && execution.wakeup.state === 'pending' && execution.state
-      )
-      .sort((a, b) => (a.wakeup!.completedAt ?? 0) - (b.wakeup!.completedAt ?? 0))
-      .slice(0, maxBatchSize)
-    if (candidates.length === 0) return undefined
-
-    const batchId = randomUUID()
-    const submissionId = `shell-task:${batchId}`
-    const nonce = randomUUID()
-    const token: ShellClaimToken = {
-      conversationId,
-      route: 'idle',
-      batchId,
-      attempt: 1,
-      nonce,
-      ownerKey,
-      ownerGeneration: ownerState.generation
-    }
-    const executionIds: TerminalResourceId[] = []
-    const tasks: ShellCompletionItem[] = []
-    for (const execution of candidates) {
-      const wakeup = execution.wakeup!
-      wakeup.state = 'idle_continuation'
-      wakeup.attempts = 1
-      wakeup.batchId = batchId
-      wakeup.submissionId = submissionId
-      wakeup.tokenNonce = nonce
-      wakeup.ownerGeneration = ownerState.generation
-      executionIds.push(execution.ref.id)
-      tasks.push(toShellCompletionItem(execution.state!, wakeup.toolCallId))
-    }
-    ownerState.inFlight = {
-      route: 'idle',
-      token,
-      batchId,
-      submissionId,
-      attempt: 1,
-      executionIds,
-      admitted: false
-    }
-    return {
-      token,
-      owner: ownerState.owner,
-      batchId,
-      submissionId,
-      attempt: 1,
-      maxAttempts,
-      tasks,
-      admitted: false
-    }
-  }
-
-  confirmIdleShellClaimAdmitted(token: ShellClaimToken): boolean {
-    const ownerState = this.matchingIdleOwnerState(token)
-    if (!ownerState?.inFlight) return false
-    ownerState.inFlight.admitted = true
-    ownerState.inFlight.ambiguous = false
-    return true
-  }
-
-  markIdleShellClaimAmbiguous(token: ShellClaimToken): boolean {
-    const ownerState = this.matchingIdleOwnerState(token)
-    if (!ownerState?.inFlight) return false
-    ownerState.inFlight.ambiguous = true
-    return true
-  }
-
-  private matchingIdleOwnerState(token: ShellClaimToken): ShellWakeupOwnerState | undefined {
-    if (token.route !== 'idle' || !token.ownerKey) return undefined
-    const conversation = this.conversations.get(token.conversationId)
-    const ownerState = conversation?.wakeupOwners.get(token.ownerKey)
-    if (
-      !ownerState?.inFlight ||
-      ownerState.inFlight.route !== 'idle' ||
-      ownerState.inFlight.token.nonce !== token.nonce ||
-      ownerState.generation !== token.ownerGeneration
-    ) {
-      return undefined
-    }
-    return ownerState
-  }
-
-  acknowledgeShellClaim(token: ShellClaimToken): boolean {
-    const conversation = this.conversations.get(token.conversationId)
-    if (!conversation) return false
-    let acknowledged = false
-    const touchedOwners = new Set<ShellWakeupOwnerState>()
-
-    if (token.route === 'idle') {
-      const ownerState = this.matchingIdleOwnerState(token)
-      if (!ownerState?.inFlight) return false
-      for (const id of ownerState.inFlight.executionIds) {
-        const execution = conversation.executions.get(id)
-        const wakeup = execution?.wakeup
-        if (
-          !execution ||
-          !wakeup ||
-          wakeup.state !== 'idle_continuation' ||
-          wakeup.tokenNonce !== token.nonce ||
-          wakeup.ownerGeneration !== ownerState.generation
-        ) {
-          continue
-        }
-        wakeup.state = 'acknowledged'
-        wakeup.tokenNonce = undefined
-        execution.completion = 'delivered'
-        execution.passiveClaimNonce = undefined
-        acknowledged = true
-      }
-      ownerState.inFlight = undefined
-      if (ownerState.retryBatch?.batchId === token.batchId) ownerState.retryBatch = undefined
-      touchedOwners.add(ownerState)
-    } else {
-      for (const execution of conversation.executions.values()) {
-        const wakeup = execution.wakeup
-        if (wakeup && wakeup.state === 'active_request' && wakeup.tokenNonce === token.nonce) {
-          const ownerState = conversation.wakeupOwners.get(wakeup.ownerKey)
-          if (
-            ownerState &&
-            ownerState.generation === wakeup.ownerGeneration &&
-            ownerState.inFlight?.token.nonce === token.nonce
-          ) {
-            wakeup.state = 'acknowledged'
-            wakeup.tokenNonce = undefined
-            execution.completion = 'delivered'
-            execution.passiveClaimNonce = undefined
-            acknowledged = true
-            touchedOwners.add(ownerState)
-          }
-        } else if (execution.completion === 'claimed' && execution.passiveClaimNonce === token.nonce) {
-          execution.completion = 'delivered'
-          execution.passiveClaimNonce = undefined
-          acknowledged = true
-        }
-      }
-      for (const ownerState of touchedOwners) {
-        if (ownerState.inFlight?.token.nonce === token.nonce) ownerState.inFlight = undefined
-      }
-    }
-
-    for (const ownerState of touchedOwners) this.notifyOwnerIfPending(conversation, ownerState)
-    return acknowledged
-  }
-
-  releaseActiveShellClaim(
-    token: ShellClaimToken,
-    options?: { consumeBudget?: boolean; maxAttempts?: number }
-  ): boolean {
-    if (token.route !== 'active') return false
-    const conversation = this.conversations.get(token.conversationId)
-    if (!conversation) return false
-    const consumeBudget = options?.consumeBudget !== false
-    const maxAttempts = options?.maxAttempts ?? DEFAULT_MAX_SHELL_WAKEUP_ATTEMPTS
-    let released = false
-    const touchedOwners = new Set<ShellWakeupOwnerState>()
-
-    for (const execution of conversation.executions.values()) {
-      const wakeup = execution.wakeup
-      if (wakeup && wakeup.state === 'active_request' && wakeup.tokenNonce === token.nonce) {
-        const ownerState = conversation.wakeupOwners.get(wakeup.ownerKey)
-        if (
-          ownerState &&
-          ownerState.generation === wakeup.ownerGeneration &&
-          ownerState.inFlight?.token.nonce === token.nonce
-        ) {
-          wakeup.tokenNonce = undefined
-          if (consumeBudget && wakeup.attempts >= maxAttempts) {
-            wakeup.state = 'exhausted'
-          } else {
-            wakeup.state = 'pending'
-          }
-          if (execution.completion === 'claimed') execution.completion = 'pending'
-          execution.passiveClaimNonce = undefined
-          released = true
-          touchedOwners.add(ownerState)
-        }
-      } else if (execution.completion === 'claimed' && execution.passiveClaimNonce === token.nonce) {
-        execution.completion = 'pending'
-        execution.passiveClaimNonce = undefined
-        released = true
-      }
-    }
-    for (const ownerState of touchedOwners) {
-      if (ownerState.inFlight?.token.nonce === token.nonce) ownerState.inFlight = undefined
-      this.notifyOwnerIfPending(conversation, ownerState)
-    }
-    return released
-  }
-
-  releaseIdleShellClaimUnadmitted(token: ShellClaimToken, now = Date.now()): boolean {
-    const conversation = this.conversations.get(token.conversationId)
-    const ownerState = this.matchingIdleOwnerState(token)
-    if (!conversation || !ownerState?.inFlight) return false
-    const inFlight = ownerState.inFlight
-    ownerState.inFlight = undefined
-
-    if (inFlight.admitted && inFlight.submissionId) {
-      const liveIds: TerminalResourceId[] = []
-      for (const id of inFlight.executionIds) {
-        const execution = conversation.executions.get(id)
-        const wakeup = execution?.wakeup
-        if (!wakeup || wakeup.state !== 'idle_continuation' || wakeup.tokenNonce !== token.nonce) continue
-        wakeup.state = 'retry_pending'
-        wakeup.attempts = Math.max(1, inFlight.attempt - 1)
-        wakeup.tokenNonce = undefined
-        liveIds.push(id)
-      }
-      if (liveIds.length > 0) {
-        ownerState.retryBatch = {
-          batchId: inFlight.batchId,
-          submissionId: inFlight.submissionId,
-          attempt: Math.max(1, inFlight.attempt - 1),
-          executionIds: liveIds,
-          retryAt: now
-        }
-      }
-      return true
-    }
-
-    for (const id of inFlight.executionIds) {
-      const execution = conversation.executions.get(id)
-      const wakeup = execution?.wakeup
-      if (!wakeup || wakeup.state !== 'idle_continuation' || wakeup.tokenNonce !== token.nonce) continue
-      wakeup.state = 'pending'
-      wakeup.attempts = 0
-      wakeup.batchId = undefined
-      wakeup.submissionId = undefined
-      wakeup.tokenNonce = undefined
-    }
-    return true
-  }
-
-  failIdleShellClaim(
-    token: ShellClaimToken,
-    options: { retryable: boolean; retryDelayMs?: number; maxAttempts?: number; now?: number }
-  ): { status: 'ignored' | 'exhausted' } | { status: 'retry_pending'; retryAt: number } {
-    const conversation = this.conversations.get(token.conversationId)
-    const ownerState = this.matchingIdleOwnerState(token)
-    if (!conversation || !ownerState?.inFlight) return { status: 'ignored' }
-    const inFlight = ownerState.inFlight
-    ownerState.inFlight = undefined
-    const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_SHELL_WAKEUP_ATTEMPTS
-    const now = options.now ?? Date.now()
-
-    if (options.retryable && inFlight.attempt < maxAttempts && inFlight.submissionId) {
-      const retryAt = now + (options.retryDelayMs ?? DEFAULT_SHELL_WAKEUP_RETRY_DELAY_MS)
-      const liveIds: TerminalResourceId[] = []
-      for (const id of inFlight.executionIds) {
-        const execution = conversation.executions.get(id)
-        const wakeup = execution?.wakeup
-        if (!wakeup || wakeup.state !== 'idle_continuation' || wakeup.tokenNonce !== token.nonce) continue
-        wakeup.state = 'retry_pending'
-        wakeup.tokenNonce = undefined
-        liveIds.push(id)
-      }
-      if (liveIds.length > 0) {
-        ownerState.retryBatch = {
-          batchId: inFlight.batchId,
-          submissionId: inFlight.submissionId,
-          attempt: inFlight.attempt,
-          executionIds: liveIds,
-          retryAt
-        }
-        return { status: 'retry_pending', retryAt }
-      }
-    }
-
-    for (const id of inFlight.executionIds) {
-      const execution = conversation.executions.get(id)
-      const wakeup = execution?.wakeup
-      if (!wakeup || wakeup.state !== 'idle_continuation' || wakeup.tokenNonce !== token.nonce) continue
-      wakeup.state = 'exhausted'
-      wakeup.tokenNonce = undefined
-    }
-    if (ownerState.retryBatch?.batchId === inFlight.batchId) ownerState.retryBatch = undefined
-    this.notifyOwnerIfPending(conversation, ownerState)
-    return { status: 'exhausted' }
-  }
-
-  cancelShellWakeups(filter: ShellWakeupFilter): number {
-    return this.suppressShellWakeups(filter, false)
-  }
-
-  invalidateShellWakeups(filter: ShellWakeupFilter): number {
-    return this.suppressShellWakeups(filter, true)
-  }
-
-  private suppressShellWakeups(filter: ShellWakeupFilter, discardPassive: boolean): number {
-    const conversation = this.conversations.get(filter.conversationId)
-    if (!conversation) return 0
-    let count = 0
-    const matchesOwner = (owner: ShellWakeupOwner) => {
-      if (filter.contextId !== undefined && owner.contextId !== filter.contextId) return false
-      if (filter.exceptContextId !== undefined && owner.contextId === filter.exceptContextId) return false
-      if (filter.replyId !== undefined && owner.replyId !== filter.replyId) return false
-      return true
-    }
-
-    for (const execution of conversation.executions.values()) {
-      if (filter.executionId !== undefined && execution.ref.id !== filter.executionId) continue
-      const wakeup = execution.wakeup
-      if (wakeup && matchesOwner(wakeup.owner)) {
-        if (!isTerminalShellWakeupState(wakeup.state)) {
-          wakeup.state = 'cancelled'
-          wakeup.tokenNonce = undefined
-          count++
-        }
-        if (discardPassive) {
-          execution.completion = 'discarded'
-          execution.passiveClaimNonce = undefined
-        } else if (execution.completion === 'claimed') {
-          execution.completion = 'pending'
-          execution.passiveClaimNonce = undefined
-        }
-      } else if (
-        discardPassive &&
-        execution.kind === 'pipe' &&
-        filter.contextId === undefined &&
-        filter.exceptContextId === undefined &&
-        filter.replyId === undefined
-      ) {
-        execution.completion = 'discarded'
-        execution.passiveClaimNonce = undefined
-      }
-    }
-
-    for (const ownerState of conversation.wakeupOwners.values()) {
-      if (!matchesOwner(ownerState.owner)) continue
-      if (filter.executionId !== undefined) {
-        if (ownerState.inFlight?.executionIds.includes(filter.executionId)) {
-          ownerState.generation++
-          ownerState.inFlight.executionIds = ownerState.inFlight.executionIds.filter((id) => id !== filter.executionId)
-          if (ownerState.inFlight.executionIds.length === 0) ownerState.inFlight = undefined
-        }
-        if (ownerState.retryBatch?.executionIds.includes(filter.executionId)) {
-          ownerState.retryBatch.executionIds = ownerState.retryBatch.executionIds.filter(
-            (id) => id !== filter.executionId
-          )
-          if (ownerState.retryBatch.executionIds.length === 0) ownerState.retryBatch = undefined
-        }
-      } else {
-        ownerState.generation++
-        ownerState.inFlight = undefined
-        ownerState.retryBatch = undefined
-      }
-    }
-    return count
-  }
-
-  getShellWakeupState(
-    conversationId: TerminalConversationId,
-    executionId: TerminalResourceId
-  ): ShellWakeupDeliveryState | undefined {
-    return this.conversations.get(conversationId)?.executions.get(executionId)?.wakeup?.state
-  }
-
-  pendingShellCompletions(conversationId: TerminalConversationId, thread: string) {
-    const conversation = this.conversations.get(conversationId)
-    if (!conversation || conversation.sealed) return []
-    const updates: ShellCompletionItem[] = []
-    for (const execution of conversation.executions.values()) {
-      const state = execution.state
-      if (execution.completion !== 'pending' || !state || state.context.contextId !== thread) continue
-      if (state.cleanup !== 'confirmed' && state.cleanup !== 'unconfirmed') continue
-      updates.push(toShellCompletionItem(state, execution.wakeup?.toolCallId ?? execution.toolCallId))
-    }
-    return updates
-  }
-
-  acknowledgeShellCompletions(
-    conversationId: TerminalConversationId,
-    thread: string,
-    tasks: readonly { executionId: TerminalResourceId }[]
-  ) {
-    const conversation = this.conversations.get(conversationId)
-    for (const { executionId } of tasks) {
-      const execution = conversation?.executions.get(executionId)
-      if (execution?.completion === 'pending' && execution.state?.context.contextId === thread) {
-        execution.completion = 'delivered'
-        if (execution.wakeup?.state === 'pending') execution.wakeup.state = 'acknowledged'
-      }
-    }
   }
 
   async wait(
@@ -2000,7 +1239,7 @@ export class TerminalService extends BaseService {
           execution.state = receipt.resource
         if (execution) {
           this.updateUsage(execution)
-          this.reconcileShellCompletion(conversation, execution)
+          if (execution.state) this.resourceStates.fire(execution.state)
         }
         this.changes.fire(conversation.id)
       }
@@ -2117,7 +1356,7 @@ export class TerminalService extends BaseService {
                 })
               }
               this.updateUsage(execution)
-              this.reconcileShellCompletion(conversation, execution)
+              if (execution.state) this.resourceStates.fire(execution.state)
               if (state.cleanup === 'confirmed' && state.outputCursor === execution.output.cursor) {
                 if (state.kind === 'pty' && state.screenAvailable !== false && !execution.screen) {
                   try {
@@ -2197,7 +1436,7 @@ export class TerminalService extends BaseService {
     }
     for (const execution of conversation.executions.values()) {
       this.updateUsage(execution)
-      this.reconcileShellCompletion(conversation, execution)
+      if (execution.state) this.resourceStates.fire(execution.state)
     }
     logger.error('Terminal Host lost; cleanup remains unconfirmed', { error, host: host.identity })
     this.changes.fire(conversation.id)
@@ -2272,7 +1511,7 @@ export class TerminalService extends BaseService {
     const conversation = this.conversations.get(conversationId)
     if (!conversation) return []
     conversation.sealed = true
-    this.invalidateShellWakeups({ conversationId })
+    this.closedConversations.fire(conversationId)
     conversation.revision++
     const host = conversation.host
     if (host && host.phase !== 'lost' && host.phase !== 'closing') {
