@@ -83,4 +83,3 @@ export const anthropicThinkingBindingFeature: RequestFeature = {
     return [plugin]
   }
 }
-
