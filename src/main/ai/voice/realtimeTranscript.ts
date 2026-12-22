@@ -161,6 +161,10 @@ export function createRealtimeTranscript(
       deferredCommits.delete(turn.id)
       commitNow(turn)
     }
+    if (force && ready.length > 0) {
+      const maxSeq = Math.max(...ready.map((t) => t.sequence ?? -1))
+      if (maxSeq >= 0) order.dropPendingBefore(maxSeq)
+    }
     if (deferredCommits.size === 0) {
       clearDeferredTimer()
     }

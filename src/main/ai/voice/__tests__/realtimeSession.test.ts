@@ -1294,6 +1294,18 @@ describe('Realtime Main transport', () => {
       expect(committed).toEqual([])
       vi.advanceTimersByTime(100)
       expect(committed).toEqual([{ id: 'resp-only', role: 'assistant', text: '回复' }])
+
+      // Stale reservation must be cleared so subsequent turns commit immediately without another timeout.
+      transcript.assistant({
+        type: 'assistant_transcript',
+        fullText: '第二句',
+        final: true,
+        responseId: 'resp-second'
+      })
+      expect(committed).toEqual([
+        { id: 'resp-only', role: 'assistant', text: '回复' },
+        { id: 'resp-second', role: 'assistant', text: '第二句' }
+      ])
       transcript.dispose()
     } finally {
       vi.useRealTimers()
