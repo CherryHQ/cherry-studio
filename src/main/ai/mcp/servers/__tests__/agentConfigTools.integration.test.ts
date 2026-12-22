@@ -23,13 +23,16 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { prepareAgentConfigApproval, previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { WORKSPACE_HOST_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
-import { createAssistantServer } from '../assistant'
-import { type AutonomyToolsContext, registerAutonomyTools } from '../cherryAutonomyTools'
+import { registerAgentCollaboration } from '../agentCollaboration'
+import { registerAgentManagement } from '../agentManagement'
+import { registerWorkspaceHostTools } from '../assistant'
+import type { AutonomyToolsContext } from '../cherryAutonomyTools'
 import { callBuiltinTool, listBuiltinTools, toolText } from './builtinMcpClient'
 
 const DEFAULT_MODEL = 'wire::default-model'
@@ -42,7 +45,11 @@ describe('Agent create and configure tools', () => {
   const dbh = setupTestDatabase()
   let agentsDataDir: string
 
-  const assistantServer = () => createAssistantServer(DEFAULT_MODEL)
+  const assistantServer = () => {
+    const server = new McpServer({ name: 'workspace', version: '1.0.0' })
+    registerWorkspaceHostTools(server, DEFAULT_MODEL, WORKSPACE_HOST_TOOL_NAMES)
+    return server
+  }
 
   function cherryToolsServer(agentId: string, sessionId = 'session-unused') {
     const agent = agentService.getAgent(agentId)
@@ -57,8 +64,9 @@ describe('Agent create and configure tools', () => {
       selfConfigEnabled: !isProtectedBuiltinAgentRole(agent?.configuration?.builtin_role)
     }
     return () => {
-      const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-      registerAutonomyTools(server, context)
+      const server = new McpServer({ name: 'workspace', version: '1.0.0' })
+      registerAgentCollaboration(server, context)
+      registerAgentManagement(server, context)
       return server
     }
   }
@@ -769,6 +777,23 @@ describe('Agent create and configure tools', () => {
       const created = agentService.getAgent((result.structuredContent as { agentId: string }).agentId)!
       expect(created).toMatchObject({ type: 'pi-durable', name: 'Note Taker', model: OTHER_MODEL })
       expect(liveAgents().map((agent) => agent.id)).toContain(created.id)
+    })
+
+    it('publishes the configuration fields through both MCP discovery paths', async () => {
+      seedAgent('plain')
+      for (const server of [cherryToolsServer('plain'), assistantServer]) {
+        const tools = await listBuiltinTools(server)
+        const schema = (...names: string[]) => tools.find((tool) => names.includes(tool.name))?.inputSchema
+        expect(schema('agent_create', 'create_agent')?.required).toEqual(
+          expect.arrayContaining(['name', 'instructions'])
+        )
+        expect(schema('assistant_create', 'create_assistant')?.required).toEqual(
+          expect.arrayContaining(['name', 'prompt'])
+        )
+        expect(Object.keys(schema('config_update', 'update_agent')?.properties ?? {})).toEqual(
+          expect.arrayContaining(['permissionMode', 'language', 'instructions'])
+        )
+      }
     })
 
     it('lets a plain Agent create an Assistant', async () => {

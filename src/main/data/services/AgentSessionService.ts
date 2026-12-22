@@ -7,6 +7,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable as agentsTable } from '@data/db/schemas/agent'
+import { agentChannelSessionTable } from '@data/db/schemas/agentChannel'
 import {
   type AgentSessionRow as SessionRow,
   type AgentSessionType,
@@ -127,6 +128,7 @@ function publishTaskReadModelChanges(taskIds: readonly string[]): void {
 
 type JoinedSessionRow = {
   session: SessionRow
+  linkedSource?: AgentSessionEntity['linkedSource'] | null
   importMetadata?: AgentSessionImportMetadata | null
   workspace: AgentWorkspaceRow
   environment?: AgentWorkspaceEnvironmentRow | null
@@ -178,6 +180,7 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     ...(row.session.environmentId != null ? { environmentId: row.session.environmentId } : {}),
     ...(row.environment ? { environment: rowToAgentWorkspaceEnvironment(row.environment) } : {}),
     traceId: clean.traceId,
+    ...(row.linkedSource && { linkedSource: row.linkedSource }),
     ...(row.importMetadata ? { importMetadata: row.importMetadata } : {}),
     orderKey: clean.orderKey,
     lastActivityAt: timestampToISO(row.session.lastActivityAt),
@@ -1195,6 +1198,10 @@ export class AgentSessionService {
     const agentFilter = query.agentId ? eq(sessionsTable.agentId, query.agentId) : undefined
     const workspaceFilter = query.workspaceId ? eq(sessionsTable.workspaceId, query.workspaceId) : undefined
     const idFilter = query.ids ? inArray(sessionsTable.id, query.ids) : undefined
+    const linkedSource = sql<'scheduled' | 'channel' | null>`CASE
+      WHEN EXISTS (SELECT 1 FROM ${agentTaskConversationTable} WHERE ${agentTaskConversationTable.sessionId} = ${sessionsTable.id}) THEN 'scheduled'
+      WHEN EXISTS (SELECT 1 FROM ${agentChannelSessionTable} WHERE ${agentChannelSessionTable.sessionId} = ${sessionsTable.id}) THEN 'channel'
+    END`
     const taskIdFilter = query.taskId
       ? inArray(sessionsTable.id, agentTaskConversationService.linkedSessionIdsQuery(db, query.taskId))
       : undefined
@@ -1213,6 +1220,7 @@ export class AgentSessionService {
       const pinRows = db
         .select({
           session: sessionsTable,
+          linkedSource,
           importMetadata: importedMetadataSql(sessionsTable.id),
           workspace: agentWorkspaceTable,
           environment: agentWorkspaceEnvironmentTable,
@@ -1297,6 +1305,7 @@ export class AgentSessionService {
     const sessionRows = db
       .select({
         session: sessionsTable,
+        linkedSource,
         importMetadata: importedMetadataSql(sessionsTable.id),
         workspace: agentWorkspaceTable,
         environment: agentWorkspaceEnvironmentTable
@@ -1509,9 +1518,17 @@ export class AgentSessionService {
     // The previous Agent's tasks can no longer run in it; their links stay as history.
     const clearedTaskScheduleIds = reassigned ? this.getTaskScheduleIdsForSessionIdsTx(tx, [id]) : []
     if (reassigned) agentTaskConversationService.unbindSessionsTx(tx, [id])
+    const completionOnly = Object.keys(patch).length === 1 && Object.prototype.hasOwnProperty.call(patch, 'completedAt')
     const [row] = tx
       .update(sessionsTable)
-      .set(reassigned ? { ...patch, localModel: null } : patch)
+      .set(
+        reassigned
+          ? { ...patch, localModel: null }
+          : completionOnly
+            ? // Keep completion toggles from bumping updatedAt ahead of newer empty placeholders.
+              { ...patch, updatedAt: sessionsTable.updatedAt }
+            : patch
+      )
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .returning()
       .all()

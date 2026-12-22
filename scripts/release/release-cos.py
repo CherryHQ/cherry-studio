@@ -102,7 +102,8 @@ def assemble(client, base, prefix, platform, download="all"):
                 raise ValueError(f"Conflicting release files: {sorted(collisions)}")
             files.update(incoming)
     if "mac" in selected:
-        merge_mac_manifests(client, prefix, files)
+        # A recovery reads the failed run's targets but owns its newly merged manifest.
+        merge_mac_manifests(client, f"{base}/{os.environ['GITHUB_RUN_ID']}", files)
     downloads = files if download == "all" else {
         name: entry for name, entry in files.items() if PurePosixPath(name).suffix in (".yml", ".yaml", ".json")
     }

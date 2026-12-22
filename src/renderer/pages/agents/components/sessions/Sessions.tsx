@@ -94,6 +94,7 @@ import {
   getSessionAgentGroupId,
   getWorkdirPathFromSessionGroupId,
   getWorkspaceSessionGroupId,
+  hasSessionStatusFilter,
   isSessionCustomGroupId,
   moveSessionAgentGroupAfterDrop,
   moveSessionWorkdirGroupAfterDrop,
@@ -230,6 +231,9 @@ const Sessions = ({
 
   const [sessionDisplayMode, setSessionDisplayMode] = usePreference('agent.session.display_mode')
   const sortLocale = getConversationListSortLocale()
+  const [hiddenFilters] = usePreference(
+    isRightPanel ? 'agent.session.panel_hidden_filters' : 'agent.session.hidden_filters'
+  )
   const [sessionSort] = usePreference('agent.session.sort')
   const [rawSessionShow] = usePreference('agent.session.show')
   const sidebarBadgeContributions = useAgentSessionSidebarBadgeContributions()
@@ -549,9 +553,10 @@ const Sessions = ({
     [agents]
   )
 
+  const needsStatus = displayMode === 'status' || hasSessionStatusFilter(hiddenFilters)
   const statusSubscriptionSessionIds = useMemo(
-    () => (displayMode === 'status' ? sessionItems.map((session) => session.id) : EMPTY_SESSION_IDS),
-    [displayMode, sessionItems]
+    () => (needsStatus ? sessionItems.map((session) => session.id) : EMPTY_SESSION_IDS),
+    [needsStatus, sessionItems]
   )
   const streamStateBySessionId = useAgentSessionStreamStatuses(statusSubscriptionSessionIds)
 
@@ -584,7 +589,8 @@ const Sessions = ({
       now: groupNow,
       sort: sessionSort,
       sortLocale,
-      streamStateBySessionId: displayMode === 'status' ? streamStateBySessionId : undefined,
+      hiddenFilters,
+      streamStateBySessionId: needsStatus ? streamStateBySessionId : undefined,
       visibleAgentId: isRightPanel ? (agentIdFilter ?? null) : undefined,
       workspaces: workspaceRowsForDisplay
     }),
@@ -594,6 +600,8 @@ const Sessions = ({
       agentRankById,
       displayMode,
       groupNow,
+      hiddenFilters,
+      needsStatus,
       isRightPanel,
       orderedSessionGroups,
       sessionSort,

@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as UIModule from '@cherrystudio/ui'
+import archiveIcon from '@renderer/assets/images/apps/launchpad-archive.svg'
+import phoneRemoteIcon from '@renderer/assets/images/apps/launchpad-phone-remote.svg'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
 import esLocale from '@renderer/i18n/locales/es-es.json'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
@@ -163,6 +165,7 @@ vi.mock('react-i18next', () => ({
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
           'code.title': 'Agents',
+          'deviceConnections.title': 'Phone Remote',
           'launchpad.api_gateway': mocks.gatewayLabel,
           'files.title': 'Files',
           'knowledge.title': 'Knowledge',
@@ -177,6 +180,7 @@ vi.mock('react-i18next', () => ({
           'paintings.title': 'Paintings',
           'title.launchpad': 'Launchpad',
           'translate.title': 'Translate',
+          'settings.data.trash.title': 'Archive',
           'settings.usage.title': mocks.useRealSortable ? esLocale['settings.usage.title'] : 'Usage'
         }[key] ??
         options?.defaultValue ??
@@ -418,6 +422,14 @@ describe('LaunchpadPage', () => {
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
   })
 
+  it('opens phone remote from a tile with its own icon', async () => {
+    render(<LaunchpadPage />)
+    const tile = screen.getByRole('button', { name: 'Phone Remote' })
+    expect(tile.querySelector('img')).toHaveAttribute('src', phoneRemoteIcon)
+    await userEvent.click(tile)
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/phone-remote' })
+  })
+
   it('opens a Launchpad app in a new tab without navigating away from Launchpad', async () => {
     const user = userEvent.setup()
     render(<LaunchpadPage />)
@@ -436,6 +448,28 @@ describe('LaunchpadPage', () => {
 
     expect(screen.getByTestId('menu-launchpad.open-in-new-tab.api_gateway')).toBeDisabled()
     expect(screen.getByTestId('menu-launchpad.open-in-new-window.api_gateway')).toBeEnabled()
+  })
+
+  it('opens Archive from its own tile', async () => {
+    render(<LaunchpadPage />)
+    const tile = screen.getByRole('button', { name: 'Archive' })
+    expect(tile.querySelector('img')).toHaveAttribute('src', archiveIcon)
+    await userEvent.click(tile)
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/archive' })
+  })
+
+  it('pins and removes Archive without changing other shortcuts', async () => {
+    const user = userEvent.setup()
+    const existing = [appFavorite('assistants'), appFavorite('knowledge')]
+    mocks.sidebarFavorites = existing
+    const { rerender } = render(<LaunchpadPage />)
+    await user.click(screen.getByTestId('menu-launchpad.pin-to-sidebar.archive'))
+    const pinned = [...existing, { ...appFavorite('archive'), fallbackLabel: 'Archive' }]
+    expect(mocks.setSidebarFavorites).toHaveBeenCalledWith(pinned)
+    mocks.sidebarFavorites = pinned
+    rerender(<LaunchpadPage />)
+    await user.click(screen.getByTestId('menu-launchpad.unpin-from-sidebar.archive'))
+    expect(mocks.setSidebarFavorites).toHaveBeenLastCalledWith(existing)
   })
 
   it('opens the usage page from its launchpad tile', async () => {

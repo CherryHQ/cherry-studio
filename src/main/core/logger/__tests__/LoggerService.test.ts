@@ -118,6 +118,22 @@ describe('LoggerService file output', () => {
     expect(lines[0]).not.toContain(cred)
   })
 
+  it.each([
+    ['requiresAuthorization', 'Basic authentication'],
+    ['policy-Proxy-Authorization', 'bearer token required'],
+    ['需要Authorization', 'Basic authentication']
+  ])('preserves the policy description for %s in both object and serialized log data', async (key, description) => {
+    const { loggerService, readLine } = await loadLogger()
+    const policy = { [key]: description, status: 401 }
+    const serialized = JSON.stringify(policy)
+
+    loggerService.withContext('MaskTest').info('Provider policy diagnostics', { policy, serialized })
+
+    const line = await readLine()
+    expect(line.policy).toEqual(policy)
+    expect(line.serialized).toBe(serialized)
+  })
+
   it('masks Basic auth across header objects, serialized strings, primitive args, URLs, and Errors while preserving 401', async () => {
     const { loggerService, lines, readLine } = await loadLogger()
     const base64Cred = ['dXNlcj', 'pwYXNz'].join('')

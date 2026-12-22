@@ -508,7 +508,11 @@ type AgentSessionRuntimeEntry = {
   /** Throttle stamp for {@link AgentSessionRuntimeService.refreshContextUsageOnDemand}. */
   lastContextUsageRefreshAt?: number
   /** Single-flight marker for context-usage reads on the current connection. */
-  contextUsageRefresh?: { connection: AgentRuntimeConnection; pending: boolean }
+  contextUsageRefresh?: {
+    connection: AgentRuntimeConnection
+    pending: boolean
+    promise: Promise<AgentSessionContextUsage['result'] | undefined>
+  }
   /** Synchronous terminal commits; later native changes update these rows directly. */
   persistedMessageIds?: Set<string>
   contextUsageEpoch?: number
@@ -3237,7 +3241,7 @@ export class AgentSessionRuntimeService extends BaseService {
     entry.usageCapture = connection.usageCapture
     this.resetConnectionRuntimeState(entry, connection)
     this.publishRuntimeControls(entry, connection)
-    if (this.runtimeStatus(entry) === 'active') this.refreshContextUsage(entry, connection)
+    if (this.runtimeStatus(entry) === 'active') void this.refreshContextUsage(entry, connection)
     const connectionLoop = this.runConnectionLoop(entry, connection).finally(() => {
       if (this.isCurrentEntry(entry) && this.currentConnection(entry) === connection && !entry.closing) {
         void this.closeRuntimeConnection(connection, entry)
@@ -3477,7 +3481,7 @@ export class AgentSessionRuntimeService extends BaseService {
               )
           }
         }
-        if (this.runtimeStatus(entry) === 'active') this.refreshContextUsage(entry)
+        if (this.runtimeStatus(entry) === 'active') void this.refreshContextUsage(entry)
         break
       case 'context-boundary': {
         entry.branchHead = event.anchor
@@ -3998,6 +4002,39 @@ export class AgentSessionRuntimeService extends BaseService {
     entry.slashCommandRequestId = requestId
     this.clearIdleTimer(entry)
     try {
+      if (agent.type === 'claude-code' && command.name === 'context') {
+        const epoch = entry.contextUsageEpoch
+        const result = await this.refreshContextUsage(entry, connection)
+        if (
+          !this.isCurrentGeneration(entry, generation) ||
+          this.currentConnection(entry) !== connection ||
+          epoch !== entry.contextUsageEpoch
+        )
+          return { accepted: false }
+        if (result?.status === 'confirmed' && result.value.contextWindow !== undefined) {
+          const usage = result.value
+          const used = usage.used?.tokens
+          const window = result.value.contextWindow
+          const percent =
+            window && used !== undefined ? Math.round(Math.min(100, Math.max(0, (used / window) * 100))) + '%' : '—'
+          return {
+            accepted: true,
+            ...discovered,
+            notice: {
+              severity: 'info',
+              title: t('common.agent_context'),
+              description: t('common.agent_context_usage', {
+                used: used ?? '—',
+                window,
+                percent,
+                output: usage.outputReservation?.tokens ?? '—',
+                buffer: usage.reserved?.tokens ?? '—',
+                free: usage.free?.tokens ?? '—'
+              })
+            }
+          }
+        }
+      }
       const notice = await connection.executeCommand({ command, args: invocation.args, requestId, branchHead })
       return { accepted: notice?.severity !== 'error', ...discovered, ...(notice && { notice }) }
     } catch (error) {
@@ -4131,7 +4168,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.applyRuntimeStateEvent(entry, { type: 'runtime-terminal', turn, outcome })
     }
     this.clearApiRetry(entry)
-    this.refreshContextUsage(entry)
+    void this.refreshContextUsage(entry)
   }
 
   async compactSession(sessionId: string, expectedConnection: string, instructions?: string): Promise<boolean> {
@@ -4403,7 +4440,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'compaction', active: false })
 
     cache.setShared(key, part ? { status: 'idle', part } : { status: 'idle' })
-    this.refreshContextUsage(entry)
+    void this.refreshContextUsage(entry)
   }
 
   private handleApiRetry(entry: AgentSessionRuntimeEntry, retry: AgentSessionApiRetryInfo): void {
@@ -4441,31 +4478,39 @@ export class AgentSessionRuntimeService extends BaseService {
     entry: AgentSessionRuntimeEntry,
     connection = this.currentConnection(entry),
     read = connection?.getContextUsage
-  ): void {
+  ): Promise<AgentSessionContextUsage['result'] | undefined> | undefined {
     if (!connection || !read) return
     if (entry.contextUsageRefresh?.connection === connection) {
       entry.contextUsageRefresh.pending = true
-      return
+      return entry.contextUsageRefresh.promise
     }
 
-    const refresh = { connection, pending: false }
+    const refresh: NonNullable<AgentSessionRuntimeEntry['contextUsageRefresh']> = {
+      connection,
+      pending: false,
+      promise: Promise.resolve(undefined)
+    }
     entry.contextUsageRefresh = refresh
-    void (async () => {
-      do {
-        refresh.pending = false
-        const epoch = entry.contextUsageEpoch
-        const result = await read.call(connection)
-        if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return
-        if (epoch === entry.contextUsageEpoch && !refresh.pending) this.persistContextUsage(entry, result)
-        else refresh.pending = true
-      } while (refresh.pending)
-    })()
-      .catch((error) => {
+    refresh.promise = (async () => {
+      try {
+        while (true) {
+          refresh.pending = false
+          const epoch = entry.contextUsageEpoch
+          const result = await read.call(connection)
+          if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return undefined
+          if (epoch !== entry.contextUsageEpoch || refresh.pending) continue
+          if (result.status === 'unknown' && result.error.code === 'context-changed') return undefined
+          this.persistContextUsage(entry, result)
+          return result
+        }
+      } catch (error) {
         logger.warn('Failed to refresh agent session context usage', { sessionId: entry.sessionId, error })
-      })
-      .finally(() => {
+        return undefined
+      } finally {
         if (entry.contextUsageRefresh === refresh) entry.contextUsageRefresh = undefined
-      })
+      }
+    })()
+    return refresh.promise
   }
 
   private invalidateContextUsage(entry: AgentSessionRuntimeEntry): void {
@@ -4509,7 +4554,7 @@ export class AgentSessionRuntimeService extends BaseService {
       return
     }
     entry.lastContextUsageRefreshAt = now
-    this.refreshContextUsage(entry, connection, connection.inspectContextUsage ?? connection.getContextUsage)
+    void this.refreshContextUsage(entry, connection, connection.inspectContextUsage ?? connection.getContextUsage)
   }
 
   private publishSupportedCommands(entry: AgentSessionRuntimeEntry, commands: AgentSessionSlashCommand[]) {
@@ -4679,6 +4724,12 @@ export class AgentSessionRuntimeService extends BaseService {
         data: merged as unknown as AgentTaskEventPartData
       })
     }
+  }
+
+  presentLocalToolApproval(sessionId: string, request: AgentRuntimeToolApprovalRequest): void {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.agentType !== 'local' || !this.liveTurn(entry)) throw new Error('Local turn ended')
+    this.handleToolApprovalRequest(entry, request)
   }
 
   private handleToolApprovalRequest(entry: AgentSessionRuntimeEntry, request: AgentRuntimeToolApprovalRequest): void {

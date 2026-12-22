@@ -27,6 +27,7 @@ import { useCloseBeforeAction } from '@renderer/hooks/useCloseBeforeAction'
 import { useGroupMutations, useGroups } from '@renderer/hooks/useGroups'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
+import { useModelById } from '@renderer/hooks/useModel'
 import { usePromptProcessor } from '@renderer/hooks/usePromptProcessor'
 import { toast } from '@renderer/services/toast'
 import { MCP_MODE_OPTIONS, RESOURCE_PROMPT_POLISH_SYSTEM_PROMPT } from '@renderer/utils/resourceCatalog'
@@ -812,7 +813,10 @@ function AssistantSettingsCards({
           label={labels.taskTokenBudget}
           hint={
             values.enableTaskTokenBudget
-              ? undefined
+              ? values.taskTokenBudget > 0
+                ? undefined
+                : // Explicit per-assistant 0 replaces the global cap with unlimited.
+                  t('library.config.basic.task_token_budget_unlimited')
               : typeof globalTaskTokenBudget === 'number' && globalTaskTokenBudget > 0
                 ? t('library.config.basic.task_token_budget_inherit_global', { count: globalTaskTokenBudget })
                 : t('library.config.basic.task_token_budget_unlimited')
@@ -952,6 +956,9 @@ function ContextManagementFields({
 }) {
   const { t } = useTranslation()
   const values = form.watch()
+  const compressionId = values.contextOverrideEnabled ? (values.contextCompressModelId as UniqueModelId | null) : null
+  const { model: compressionModel, isLoading } = useModelById(compressionId)
+  const compressionUnavailable = compressionId && !isLoading && (!compressionModel || isNonChatModel(compressionModel))
   const onOverrideToggle = (checked: boolean) => {
     if (checked && !contextInitializedRef.current) {
       form.setValue('contextCompressEnabled', globalDefaults.compressEnabled, { shouldDirty: true })
@@ -1137,6 +1144,11 @@ function ContextManagementFields({
             setModelLabels={setModelLabels}
             onModelChange={(modelId) => form.setValue('contextCompressModelId', modelId, { shouldDirty: true })}
           />
+          {compressionUnavailable && (
+            <p role="status" className="text-sm text-warning">
+              {t('settings.models.context_management.compress_model_unavailable')}
+            </p>
+          )}
         </div>
       ) : null}
     </>

@@ -34,17 +34,17 @@ jobs:
           diff -ru "$RUNNER_TEMP/schemas" "$RUNNER_TEMP/rebuilt"
           pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/minimal.json"
           pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/github.json"
-      - name: Round-trip an unsigned fixture across time zones
+      - name: Round-trip an unsigned fixture across time zones and umasks
         run: |
           build="$RUNNER_TEMP/fixture"
           mkdir -p "$build/com.cherryai.studio/ui"
           cp "$RUNNER_TEMP/schemas/examples/minimal.json" "$build/plugin.json"
           echo 'throw new Error("package checks must never execute this module")' > "$build/com.cherryai.studio/ui/index.mjs"
-          TZ=UTC pnpm plugin:pack "$build" "$RUNNER_TEMP/first"
-          TZ=America/Los_Angeles pnpm plugin:pack "$build" "$RUNNER_TEMP/second"
-          archive=cherry.sample-1.0.0.cherry
+          (umask 022; TZ=UTC pnpm plugin:pack "$build" "$RUNNER_TEMP/first")
+          (umask 077; TZ=America/Los_Angeles pnpm plugin:pack "$build" "$RUNNER_TEMP/second")
+          archive=package.tgz
           cmp "$RUNNER_TEMP/first/$archive" "$RUNNER_TEMP/second/$archive"
-          digest=$(sha256sum "$RUNNER_TEMP/first/$archive" | cut -d' ' -f1)
+          digest="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/first/$archive" | openssl base64 -A)"
           pnpm plugin:verify "$RUNNER_TEMP/second/$archive" "$digest"
       - uses: actions/upload-artifact@v7
         with:

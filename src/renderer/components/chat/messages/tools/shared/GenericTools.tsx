@@ -155,7 +155,7 @@ export function ToolStatusIndicator({
         return hasError
           ? {
               label: t('message.tools.error'),
-              icon: <TriangleAlert size={13} className="lucide-custom" />,
+              icon: <TriangleAlert size={13} className="lucide-custom shrink-0" />,
               color: 'error'
             }
           : {
@@ -165,7 +165,7 @@ export function ToolStatusIndicator({
       case 'error':
         return {
           label: t('message.tools.error'),
-          icon: <TriangleAlert size={13} className="lucide-custom" />,
+          icon: <TriangleAlert size={13} className="lucide-custom shrink-0" />,
           color: 'error'
         }
       default:
@@ -189,7 +189,7 @@ export function ToolStatusIndicator({
     <Tooltip
       content={<div className="max-w-96 break-words whitespace-pre-wrap">{errorText}</div>}
       delay={300}
-      classNames={{ placeholder: 'inline-flex' }}>
+      classNames={{ placeholder: 'inline-flex shrink-0' }}>
       <span>{indicator}</span>
     </Tooltip>
   )
@@ -220,7 +220,7 @@ export function StatusIndicatorContainer({
 }: React.ComponentPropsWithoutRef<'span'> & { $color: StatusColor }) {
   return (
     <span
-      className="inline-flex items-center gap-1 text-xs opacity-85"
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs opacity-85"
       style={{ color: getStatusColor($color), ...style }}
       {...props}
     />
