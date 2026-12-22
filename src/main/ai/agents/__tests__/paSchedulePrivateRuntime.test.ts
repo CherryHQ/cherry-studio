@@ -4,9 +4,10 @@ import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn, seedLegacyScheduleWakeTx } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
+import type { InputDraft, SubmitResult } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
@@ -18,7 +19,12 @@ import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { reserveManagedScheduleContextTx } from '@data/services/managedScheduleContext'
-import { assertScheduledReservationTx, reconcileManagedScheduleTurn } from '@main/ai/agents/paScheduleAdmission'
+import {
+  assertScheduledReservationTx,
+  finishManagedScheduleTurn,
+  startManagedScheduleTurn,
+  reconcileManagedScheduleTurn
+} from '@main/ai/agents/paScheduleAdmission'
 import {
   assertOwnerScheduleWakeTx,
   pendingOwnerScheduleWakesTx,
@@ -31,9 +37,11 @@ import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionD
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { onCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
+import * as nativeContext from '@main/ai/agentSession/durableNativeContext'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { assertRecordedScheduleReply, requireScheduleRoot } from '@main/ai/runtime/piDurable/managedScheduleRoot'
+import { PiDurableRuntimeConnection } from '@main/ai/runtime/piDurable/PiDurableRuntimeConnection'
 import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
@@ -155,7 +163,7 @@ describe('private scheduled execution and work-owner wake', () => {
 
   function finish(request: ReturnType<typeof reserve>) {
     const { run } = assertScheduledReservationTx(dbh.db, request.sessionId, runId, request.managedSchedule)
-    runs.markManagedExecutionStartedTx(dbh.db, run.id, now)
+    runs.markManagedExecutionStartedTx(dbh.db, run.id, request.managedSchedule.inputMessageId, now)
     messages.saveMessage({
       sessionId: request.sessionId,
       message: {
@@ -188,10 +196,187 @@ describe('private scheduled execution and work-owner wake', () => {
     isAlive: () => true
   }
 
+  function seedModel() {
+    dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', isEnabled: true, orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'test::model',
+        providerId: 'test',
+        modelId: 'model',
+        name: 'Test',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db.update(agentTable).set({ model: 'test::model' }).run()
+  }
+
+  it.each([
+    ['rejected', 'skipped', 2],
+    ['unsupported', 'skipped', 2],
+    ['queued', 'skipped', 2],
+    ['transport', 'failed', 3],
+    ['unknown', 'skipped', 2],
+    ['unknown', 'failed', 3],
+    ['failed', 'failed', 3],
+    ['completed', 'completed', 0]
+  ] as const)('settles a scheduled submission from %s to %s once', async (result, expected, failures) => {
+    const { executor, task } = await seed()
+    seedModel()
+    const sessionId = executor.sessionId
+    const manager = new AiStreamManager()
+    const runtime = new AgentSessionRuntimeService()
+    MockApplicationUtils.setService('AgentSessionRuntimeService', runtime)
+    MockApplicationUtils.setService('AiStreamManager', manager)
+    MockApplicationUtils.setService('AgentSessionDeliveryService', { isWriteQuiesced: false })
+    MockApplicationUtils.setService('AiService', {
+      streamText: ({
+        runtime: turn,
+        requestOptions
+      }: {
+        runtime: { sessionId: string; turnId: string }
+        requestOptions: { signal: AbortSignal }
+      }) => runtime.openTurnStream({ ...turn, signal: requestOptions.signal })
+    })
+    MockApplicationUtils.setService('JobManager', { syncJobScheduleTimerById: vi.fn() })
+    const saved = () => runs.getManagedRunTx(dbh.db, runId)!
+    const count = () => schedules.getById(task.id)?.metadata.paExecutionFailures
+    schedules.setMetadataTx(dbh.db, task.id, { ...task.metadata, paExecutionFailures: { revision: 1, count: 2 } })
+    const terminal = vi.fn(finishManagedScheduleTurn)
+    const subscription = runtime.onTurnTerminal(terminal)
+    const submitted = vi.fn()
+    runtimeDriverRegistry.register({
+      type: 'pi-durable',
+      validateSession: () => {},
+      connect: async (request) => {
+        const root = contexts.bindContext(requireScheduleRoot(request).id, '1')
+        contexts.bindDurableStore(root.durableStoreId!)
+        const connection = new PiDurableRuntimeConnection(request, undefined!)
+        const submitTurn = async ({ inputId }: InputDraft): Promise<SubmitResult> => {
+          submitted(inputId, saved().executionStartedAt)
+          if (result === 'unknown')
+            connection.events.push({
+              type: 'input-state',
+              contextId: root.id,
+              input: { inputId, facts: ['dispatch-started'] }
+            })
+          if (result === 'transport') {
+            connection.events.push({
+              type: 'input-state',
+              contextId: root.id,
+              input: { inputId, facts: ['accepted', 'placed'] }
+            })
+            connection.events.push({ type: 'error', error: new Error('Observation lost') })
+            return { status: 'acknowledged', inputId, facts: ['accepted', 'placed'] }
+          }
+          if (result === 'queued') {
+            connection.events.push({
+              type: 'turn-complete',
+              nativeRun: { contextId: root.id, inputs: [{ inputId, facts: ['accepted'], outcome: 'unanswered' }] }
+            })
+            return { status: 'acknowledged', inputId, facts: ['accepted', 'queued'] }
+          }
+          if (result === 'failed' || result === 'completed') {
+            connection.events.push({
+              type: 'turn-complete',
+              nativeRun: { contextId: root.id, inputs: [{ inputId, facts: ['accepted', 'placed'], outcome: result }] }
+            })
+            return { status: 'acknowledged', inputId, facts: ['accepted', 'placed'] }
+          }
+          return {
+            status: result,
+            inputId,
+            error: { operation: 'submit', code: 'test', message: 'Submission unavailable' }
+          }
+        }
+        Object.assign(connection, {
+          context: root,
+          handle: { thread: { id: '1', backendId: root.durableStoreId }, durable: { submitTurn } }
+        })
+        return connection
+      }
+    })
+    await manager._doInit()
+    onTestFinished(async () => {
+      subscription.dispose()
+      await runtime.closeSession(sessionId)
+      await manager._doStop()
+    })
+    messages.selectBranch(sessionId, 'assign-reply')
+    const started = await startManagedScheduleTurn({ sessionId, runId, subscriber: listener, stillNext: () => true })
+    expect(started).toBe(true)
+    const { inputMessageId, assistantMessageId } = saved()
+    await manager.drainRuntimeReply(buildAgentSessionTopicId(sessionId), assistantMessageId!)
+    expect(submitted).toHaveBeenCalledExactlyOnceWith(inputMessageId, null)
+    const reply = () => messages.getSessionMessage(sessionId, assistantMessageId!)
+    if (result === 'unknown' || result === 'transport') {
+      await runtime.closeSession(sessionId)
+      expect(saved()).toMatchObject({
+        status: 'running',
+        executionStartedAt: result === 'unknown' ? null : expect.any(Number)
+      })
+      expect(reply().status).toBe('pending')
+      expect(terminal).not.toHaveBeenCalled()
+      expect(count()).toEqual({ revision: 1, count: 2 })
+      const contextId = messages.inputBinding(sessionId, inputMessageId!)!.contextId
+      const request = {
+        modelId: 'test::model',
+        headless: true,
+        managedSchedule: { runId, inputMessageId, assistantMessageId }
+      }
+      const submissionByRequest = vi.fn(async () =>
+        expected === 'failed'
+          ? {
+              type: 'input',
+              id: 2,
+              conversationId: 1,
+              status: 'unanswered',
+              reason: 'model_error',
+              entry: 3
+            }
+          : undefined
+      )
+      const empty = async () => ({ items: [] })
+      let verified = false
+      const storage = {
+        conversation: async () => ({ id: 1 }),
+        findDocument: async () => ({ id: 1 }),
+        document: async () => ({ version: 1, value: { contextId: verified ? contextId : 'another-context', request } }),
+        submissionByRequest,
+        scanEntries: empty,
+        scanSubmissions: empty,
+        scanTasks: empty,
+        close: async () => {}
+      }
+      const open = vi
+        .spyOn(nativeContext, 'openDurableStorage')
+        .mockResolvedValue(storage as unknown as Awaited<ReturnType<typeof nativeContext.openDurableStorage>>)
+      await reconcileManagedScheduleTurn(sessionId, listener, () => true)
+      expect(saved().status).toBe('running')
+      expect(submissionByRequest).not.toHaveBeenCalled()
+      verified = true
+      await reconcileManagedScheduleTurn(sessionId, listener, () => true)
+      expect(open).toHaveBeenCalledWith(
+        expect.objectContaining({ id: contexts.context(contextId!).durableStoreId }),
+        'ro'
+      )
+      expect(submissionByRequest).toHaveBeenCalledWith(1, inputMessageId, expect.anything())
+    }
+    expect(saved().status).toBe(expected)
+    expect(reply().status).toBe(expected === 'completed' ? 'success' : 'error')
+    await reconcileManagedScheduleTurn(sessionId, listener, () => true)
+    if (terminal.mock.calls.length) finishManagedScheduleTurn(terminal.mock.calls[0][0])
+    expect(submitted).toHaveBeenCalledTimes(1)
+    expect(count()).toEqual({ revision: 1, count: failures })
+    expect(schedules.getById(task.id)?.enabled).toBe(failures < 3)
+  })
+
   it('signals the separate owner once when recovery finds a missing execution reply', async ({ onTestFinished }) => {
     const { executor, work } = await seed()
     const { managedSchedule } = reserve(executor.sessionId)
-    runs.markManagedExecutionStartedTx(dbh.db, runId, now)
+    runs.markManagedExecutionStartedTx(dbh.db, runId, managedSchedule.inputMessageId, now)
     dbh.db
       .delete(agentSessionMessageTable)
       .where(eq(agentSessionMessageTable.id, managedSchedule.assistantMessageId))
@@ -281,23 +466,7 @@ describe('private scheduled execution and work-owner wake', () => {
               message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Resume me first' }] } }
             })
           : undefined
-      dbh.db
-        .insert(userProviderTable)
-        .values({ providerId: 'test', name: 'Test', isEnabled: true, orderKey: 'a0' })
-        .run()
-      dbh.db
-        .insert(userModelTable)
-        .values({
-          id: 'test::model',
-          providerId: 'test',
-          modelId: 'model',
-          name: 'Test',
-          capabilities: [],
-          supportsStreaming: true,
-          orderKey: 'a0'
-        })
-        .run()
-      dbh.db.update(agentTable).set({ model: 'test::model' }).run()
+      seedModel()
       const manager = new AiStreamManager()
       const runtime = new AgentSessionRuntimeService()
       const delivery = new AgentSessionDeliveryService()

@@ -130,7 +130,7 @@ describe('managed schedule settlement', () => {
       runs.acceptManagedHandoffTx(tx, id, NOW + sequence)
       const queued = runs.getManagedRunTx(tx, id)!
       expect(runs.claimManagedRunTx(tx, queued, { userMessageId, assistantMessageId }, NOW + sequence)).toBe(true)
-      if (options.actual !== false) runs.markManagedExecutionStartedTx(tx, id, NOW + sequence)
+      if (options.actual !== false) runs.markManagedExecutionStartedTx(tx, id, userMessageId, NOW + sequence)
     })
     return { id, assistantMessageId }
   }

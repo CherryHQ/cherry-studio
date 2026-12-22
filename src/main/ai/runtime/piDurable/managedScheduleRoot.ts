@@ -27,6 +27,20 @@ type ScheduleRequest = Pick<
   | 'managedScheduleInitialization'
 >
 
+export function confirmScheduleExecution(
+  input: Pick<ScheduleRequest, 'managedSchedule' | 'managedScheduleWake'>,
+  inputId: string
+): void {
+  const ref = input.managedSchedule
+  if (!ref || input.managedScheduleWake || ref.inputMessageId !== inputId) return
+  agentTaskRunService.markManagedExecutionStartedTx(
+    application.get('DbService').getDb(),
+    ref.runId,
+    inputId,
+    Date.now()
+  )
+}
+
 export function requireScheduleRoot(input: ScheduleRequest, expected?: AgentSessionContextRow, bound = false) {
   const {
     sessionId,
@@ -107,4 +121,5 @@ export async function verifyScheduledRecovery(
   if (record?.type !== 'input' || record.status !== 'placed' || record.conversationId !== thread)
     throw new Error('Missing in-flight scheduled input')
   requireScheduleRoot(input, context, true)
+  confirmScheduleExecution(input, input.managedSchedule.inputMessageId)
 }

@@ -3435,6 +3435,8 @@ console.log(JSON.stringify({ visible, denied }));`
         await connection.send({ message: user })
         await done(events)
         expect(events.filter((event) => event.type === 'error')).toEqual([])
+        const run = dbh.db.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.id, runId)).get()
+        expect(run?.executionStartedAt).toEqual(expect.any(Number))
         const offered = script.calls[0].tools.map(({ name }) => name)
         expect(offered).toContain(dispatch)
         expect(offered).toContain('tool_search')
@@ -3448,10 +3450,7 @@ console.log(JSON.stringify({ visible, denied }));`
           expect(offered).not.toContain('schedule_previous_observation')
           for (const id of ['read-other', 'forge-record', 'read-history'])
             expect(findToolOutput(id)).toMatchObject({ isError: true })
-          expect(dbh.db.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.id, runId)).get()).toMatchObject({
-            observationRef: null,
-            observedAt: null
-          })
+          expect(run).toMatchObject({ observationRef: null, observedAt: null })
         }
         expect(offered.includes('schedule_request_delivery')).toBe(delivery === 'always')
         expect(offered.includes('mcp__cherry_tools__send_to_user')).toBe(delivery === 'always')

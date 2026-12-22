@@ -272,10 +272,12 @@ async function reconcileExecution(
   if (await holdOrRetireScheduleInput({ runId: run.id, sessionId, inputMessageId, assistantMessageId })) return false
   if (messages.inputBinding(sessionId, inputMessageId)) {
     const released = await runtime.releaseUnacceptedScheduleInput(sessionId, inputMessageId, assistantMessageId)
-    if (!released) {
-      await runtime.recoverPendingReplies({ sessionId, runId: assistantMessageId })
-      return runtime.resumeBoundScheduleInput(sessionId, inputMessageId, assistantMessageId)
+    if (released) {
+      finishManagedScheduleTurn({ sessionId, assistantMessageId, status: 'error', boundary: 'turn' })
+      return false
     }
+    await runtime.recoverPendingReplies({ sessionId, runId: assistantMessageId })
+    return runtime.resumeBoundScheduleInput(sessionId, inputMessageId, assistantMessageId)
   }
 
   const db = application.get('DbService').getDb()

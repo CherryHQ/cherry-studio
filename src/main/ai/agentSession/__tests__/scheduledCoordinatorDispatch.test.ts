@@ -181,7 +181,7 @@ describe('scheduled coordinator work delivery', () => {
     expect(
       agentTaskRunService.claimManagedRunTx(db, run, { userMessageId: inputId, assistantMessageId: assistantId }, now)
     ).toBe(true)
-    agentTaskRunService.markManagedExecutionStartedTx(db, runId, now)
+    agentTaskRunService.markManagedExecutionStartedTx(db, runId, inputId, now)
     const scope = requireScheduledScopeTx(db, sessionId, runId)
     db.insert(agentDurableStoreTable)
       .values({ id: durableStoreId, fileName: durableStoreId + '.sqlite', state: 'bound' })
@@ -381,6 +381,9 @@ describe('scheduled coordinator work delivery', () => {
       expect(agentTaskRunService.claimManagedReviewTx(tx, pending, refs)).toBe(false)
     })
     expect(due()).toBeNull()
+    agentTaskRunService.markManagedExecutionStartedTx(db, runId, origin.sourceRef, Date.now())
+    expect(saved().executionStartedAt).toBeNull()
+    agentTaskRunService.markManagedExecutionStartedTx(db, runId, refs.userMessageId, Date.now())
     expect(completeCoordinator(sessionId, refs.assistantMessageId, 'Weekly report with Risk B')).toBe(true)
     expect(flushScheduledPublications(sessionId)).toBe(true)
     expect(flushScheduledPublications(sessionId)).toBe(false)

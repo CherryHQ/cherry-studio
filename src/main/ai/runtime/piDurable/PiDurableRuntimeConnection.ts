@@ -70,7 +70,7 @@ import { type UnavailableNativeContext, unavailableNativeContext } from '../type
 import type { DurableBackend, DurableRoot } from './DurableBackend'
 import { reserveClearedDurableContextTx, type prepareDurableBranch } from './durableContext'
 import { saveDurableRequest } from './durableRequest'
-import { requireScheduleRoot } from './managedScheduleRoot'
+import { confirmScheduleExecution, requireScheduleRoot } from './managedScheduleRoot'
 import { PiChildTasks } from './PiChildTasks'
 import { expandPiSkillPrompt } from './piCommandCatalog'
 import { PiInvalidConnectionSnapshotError } from './piConnectionSignature'
@@ -258,6 +258,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       followups: (queue, paused) => this.publishFollowups(queue, paused),
       placed: (inputId, promotion) => {
         if (!inputId) return
+        // Native placement commits before scheduled tools can check the execution identity.
+        if (this.managedSchedule) confirmScheduleExecution(this.input, inputId)
         if (promotion) {
           this.followupPromotions.set(inputId, promotion)
           if (promotion.replyId) this.steers.add(inputId)

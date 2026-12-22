@@ -547,6 +547,7 @@ export class AgentTaskRunService {
           inputMessageId: refs.userMessageId,
           assistantMessageId: refs.assistantMessageId,
           reasonCode: 'reviewing-work',
+          executionStartedAt: null,
           requestedDelivery: null,
           observedAt: null,
           observationRef: null
@@ -588,7 +589,7 @@ export class AgentTaskRunService {
     )
   }
 
-  markManagedExecutionStartedTx(tx: DbOrTx, runId: string, now: number): void {
+  markManagedExecutionStartedTx(tx: DbOrTx, runId: string, inputId: string, now: number): void {
     tx.update(agentTaskRunTable)
       .set({ executionStartedAt: now })
       .where(
@@ -596,6 +597,7 @@ export class AgentTaskRunService {
           eq(agentTaskRunTable.id, runId),
           eq(agentTaskRunTable.status, 'running'),
           isNotNull(agentTaskRunTable.planRevision),
+          eq(agentTaskRunTable.inputMessageId, inputId),
           isNull(agentTaskRunTable.executionStartedAt)
         )
       )

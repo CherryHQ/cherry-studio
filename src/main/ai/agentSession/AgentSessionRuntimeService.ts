@@ -154,6 +154,7 @@ import {
 import { isAgentSessionWorkspaceError } from '../runtime/agentSessionWorkspace'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
 import { buildLocalIdleSessionView } from '../runtime/LocalRuntimeDriver'
+import { confirmScheduleExecution } from '../runtime/piDurable/managedScheduleRoot'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
 import { normalizePromptSuggestion } from '../runtime/promptSuggestion'
 import { registerRuntimeDrivers } from '../runtime/registerDrivers'
@@ -359,6 +360,7 @@ type AgentSessionRun = {
   /** Only live, foreground PA turns may show a label. null closes this channel for the rest of the reply. */
   assistantActivity?: string | null
   coordinatorInput?: true
+  awaitingScheduleRecovery?: true
   managedScheduleRunId?: string
   managedScheduleInitialization?: boolean
   managedScheduleWake?: boolean
@@ -2686,7 +2688,15 @@ export class AgentSessionRuntimeService extends BaseService {
           current.status !== context.status
         )
           return false
-        return agentSessionMessageService.releaseInputBindingTx(tx, sessionId, inputId, context.id)
+        if (agentSessionMessageService.replyTo(sessionId, inputId)?.status !== 'pending') return false
+        if (!agentSessionMessageService.releaseInputBindingTx(tx, sessionId, inputId, context.id)) return false
+        // Confirmed absence ends this occurrence. Releasing a bound input must not launch another attempt.
+        if (!wake)
+          agentSessionMessageService.saveMessage(
+            { sessionId, message: { id: replyId, role: 'assistant', status: 'error', data: { parts: [] } } },
+            { db: tx }
+          )
+        return true
       })
     })
   }
@@ -4685,6 +4695,7 @@ export class AgentSessionRuntimeService extends BaseService {
       const inputs = turn.taskIds.flatMap((id) => turn.inputOutcomes?.get(id) ?? [])
       const input = runInputOutcome(inputs)
       const terminal = input && nativeOutcomeTerminal(input)
+      if (!terminal && event.status !== 'paused' && this.deferBoundScheduleTurn(entry, turn)) return
       const nativeInputs = event.nativeRun?.inputs
       const nativeFailure = nativeInputs?.every((input) => !hasProductInputId(input))
         ? nativeInputs.map(nativeOutcomeTerminal).find((outcome) => outcome?.status === 'error')
@@ -5413,6 +5424,7 @@ export class AgentSessionRuntimeService extends BaseService {
         execution.kind === 'autonomous-turn' ||
         (execution.kind === 'turn' && this.isTurnLive(entry, turn)))
     ) {
+      if (this.deferBoundScheduleTurn(entry, turn)) return
       this.applyRuntimeStateEvent(entry, {
         type: 'runtime-terminal',
         turn,
@@ -5476,20 +5488,40 @@ export class AgentSessionRuntimeService extends BaseService {
         assistantMessageId: turn.runId
       })
     } else if (turn.managedScheduleRunId) {
-      const runId = turn.managedScheduleRunId
-      application.get('DbService').withWriteTx((tx) => {
-        assertScheduledReservationTx(tx, entry.sessionId, runId, {
-          inputMessageId: turn.userMessage.id,
-          assistantMessageId: turn.runId
-        })
-        agentTaskRunService.markManagedExecutionStartedTx(tx, runId, Date.now())
+      assertScheduledReservationTx(application.get('DbService').getDb(), entry.sessionId, turn.managedScheduleRunId, {
+        inputMessageId: turn.userMessage.id,
+        assistantMessageId: turn.runId
       })
     }
-    await connection.send({
-      message: turn.userMessage,
-      systemReminder: turn.systemReminder === true,
-      ...(context && { context })
-    })
+    try {
+      await connection.send({
+        message: turn.userMessage,
+        systemReminder: turn.systemReminder === true,
+        ...(context && { context })
+      })
+    } catch (error) {
+      if (!turn.managedScheduleRunId || turn.managedScheduleWake) throw error
+      if (!this.isCurrentEntry(entry) || !this.isTurnLive(entry, turn) || entry.closing || entry.stopping) return
+      if (!this.deferBoundScheduleTurn(entry, turn)) throw error
+    }
+  }
+
+  private deferBoundScheduleTurn(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun): boolean {
+    // Pi releases a rejection. A retained binding needs its original native outcome, even after transport loss.
+    if (
+      !turn.managedScheduleRunId ||
+      turn.managedScheduleWake ||
+      entry.stopping ||
+      entry.closing ||
+      !agentSessionMessageService.inputBinding(entry.sessionId, turn.userMessage.id)
+    )
+      return false
+    turn.awaitingScheduleRecovery = true
+    const suspended = application.get('AiStreamManager').suspendUnadmittedRuntimeTurn(entry.topicId)
+    void Promise.all([suspended, this.closeSession(entry.sessionId)]).catch((cause) =>
+      logger.warn('Failed to suspend uncertain scheduled input', { sessionId: entry.sessionId, cause })
+    )
+    return true
   }
 
   private notifyTurnBefore(
@@ -5632,7 +5664,12 @@ export class AgentSessionRuntimeService extends BaseService {
 
   /** Records native input outcomes for live settlement, handoff and recovery. */
   private noteNativeOutcome(entry: AgentSessionRuntimeEntry, contextId: string, input: NativeInputState): void {
-    if (entry.agentType !== 'pi-durable' || !input.outcome) return
+    if (entry.agentType !== 'pi-durable') return
+    // A native terminal may arrive before the submission acknowledgement.
+    const connection = this.currentConnection(entry)
+    if (connection?.managedSchedule && connection.contextId === contextId && input.facts.includes('placed'))
+      confirmScheduleExecution(connection, input.inputId)
+    if (!input.outcome) return
     if (entry.stopping?.input?.ids.includes(input.inputId)) {
       entry.stopping.input.outcomes.set(input.inputId, input)
       return
@@ -6588,6 +6625,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (connectionLoop) await connectionLoop
     await streamDrain
     for (const turn of getAgentSessionRuntimeTurns(entry.runtimeState)) {
+      if (turn.awaitingScheduleRecovery) continue
       const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
       if (
         !turn.projection &&
