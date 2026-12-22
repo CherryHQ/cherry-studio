@@ -293,6 +293,8 @@ releaseInfo:
     - [Extensions] Manage agents under My Extensions → Agents. The session menu no longer includes Manage Agents.
     - [Agent] Prevent Pi Durable and Claude Code compaction summaries and internal meta entries from leaking into visible conversation history.
     - [Agent] Strip NUL bytes from inherited and overridden subprocess environments so Windows Agent, terminal, and MCP launches do not crash.
+    - [Agent] Fixed missing translations for finished tasks in the right pane and for the built-in terminal and background shell tools.
+    - [Markdown] Plain Markdown lists, task lists, and built-in release notes no longer fail to render when Markdown hardening mutates trees in place.
 
     💄 Improvements
     - [Sidebar] New installs pin Work, Chat, Translation, Paintings and Extensions; Scheduled Tasks, Knowledge Base and Phone Remote open from the Launchpad and can be pinned from its context menu. Existing sidebars lose the once-pinned Phone Remote and can re-pin it, and Extensions uses an unplugged-plug icon.
@@ -335,6 +337,8 @@ releaseInfo:
     - [扩展] 智能体管理已移至「我的扩展 → 智能体」，会话菜单中的「管理智能体」入口已移除。
     - [智能体] 修复 Pi Durable 与 Claude Code 压缩摘要及内部元消息泄漏到可见聊天记录的问题。
     - [智能体] 清理继承及覆盖的子进程环境变量中的 NUL 字节，避免 Windows 下智能体、终端与 MCP 启动崩溃。
+    - [Agent] 修复右侧栏已完成任务以及内置终端和后台 Shell 任务工具缺少翻译的问题。
+    - [Markdown] 修复普通 Markdown 列表、任务列表和内置发行说明在 Markdown 加固插件原地修改树时渲染失败的问题。
 
     💄 改进
     - [侧边栏] 全新安装会固定「工作」「对话」「翻译」「绘画」和「扩展」；「定时任务」「知识库」「手机遥控」从启动台打开，并可在其右键菜单中固定。已有侧边栏会移除一次已固定的「手机遥控」，可再从启动台重新固定；「扩展」改用拔插头图标。
