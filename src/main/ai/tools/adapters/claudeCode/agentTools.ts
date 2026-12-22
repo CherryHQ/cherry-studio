@@ -32,20 +32,30 @@ type McpIdentity = {
   name: string
 }
 
-function mcpIdentities(ids: readonly string[], previous: ReadonlyMap<string, McpIdentity | null>) {
-  const tools = new Map<string, McpIdentity | null>()
-  // Two wire names can collapse to the same SDK name. Neither grant applies in that case.
-  const add = (key: string, identity: McpIdentity) => tools.set(key, tools.has(key) ? null : identity)
-  // Same mount-order claiming as registration, so identity keys match the SDK runtime names.
+type MountedServer = { ref: string; server: { id: string; name: string }; claimedName: string }
+
+// Mounted servers in registration order, claimed exactly as registration claims them. This
+// needs no tool catalog, so it stays correct while discovery is still warming.
+function mountedServers(ids: readonly string[]): MountedServer[] {
   const claimMountedName = createMountedServerNameClaimer()
   const mountedServerIds = new Set<string>()
+  const mounted: MountedServer[] = []
   for (const id of ids) {
     const server = mcpServerService.findByIdOrName(id)
     // Registration mounts a server once even if referenced by both id and name; mirror that
     // here or the second entry would collapse the identity to null.
     if (!server?.isActive || mountedServerIds.has(server.id)) continue
     mountedServerIds.add(server.id)
-    const claimedName = claimMountedName(server.name || id, server.id)
+    mounted.push({ ref: id, server, claimedName: claimMountedName(server.name || id, server.id) })
+  }
+  return mounted
+}
+
+function mcpIdentities(ids: readonly string[], previous: ReadonlyMap<string, McpIdentity | null>) {
+  const tools = new Map<string, McpIdentity | null>()
+  // Two wire names can collapse to the same SDK name. Neither grant applies in that case.
+  const add = (key: string, identity: McpIdentity) => tools.set(key, tools.has(key) ? null : identity)
+  for (const { ref: id, server, claimedName } of mountedServers(ids)) {
     try {
       for (const tool of application.get('McpCatalogService').listTools(server.id, { audience: 'model' })) {
         add(buildClaudeMcpRuntimeToolName(claimedName, tool.name), {
@@ -73,6 +83,32 @@ function isLegacyDisabled(identity: McpIdentity, disallowed: ReadonlySet<string>
   return [identity.legacyServerKey, normalize(identity.serverId)].some((key) =>
     isAgentMcpToolDisabled(buildClaudeMcpRuntimeToolName(key, identity.name), disallowed, key)
   )
+}
+
+// Translate stored legacy exclusions onto the claimed name by server prefix alone, without
+// waiting for tool discovery: a cold catalog (past the bounded warm window) must not leave a
+// server-scoped or exact UUID exclusion untranslated in the SDK disallowed list. A legacy key
+// shared by mounts claiming different names is ambiguous and left to the identity path.
+function translateLegacyExclusions(ids: readonly string[], disallowed: Set<string>): void {
+  const claimedByLegacyKey = new Map<string, Set<string>>()
+  for (const { ref, server, claimedName } of mountedServers(ids)) {
+    for (const legacyKey of [normalize(ref), normalize(server.id)]) {
+      const claimed = claimedByLegacyKey.get(legacyKey) ?? new Set<string>()
+      claimed.add(normalize(claimedName))
+      claimedByLegacyKey.set(legacyKey, claimed)
+    }
+  }
+  for (const entry of [...disallowed]) {
+    if (!entry.startsWith('mcp__')) continue
+    const legacyKey = [...claimedByLegacyKey.keys()]
+      .filter((key) => entry === `mcp__${key}` || entry.startsWith(`mcp__${key}__`))
+      .sort((a, b) => b.length - a.length)[0]
+    if (!legacyKey) continue
+    const claimed = claimedByLegacyKey.get(legacyKey)
+    if (!claimed || claimed.size !== 1) continue
+    const [claimedKey] = claimed
+    if (claimedKey !== legacyKey) disallowed.add(`mcp__${claimedKey}${entry.slice(`mcp__${legacyKey}`.length)}`)
+  }
 }
 
 function findRuntimeDescriptor(
@@ -114,6 +150,7 @@ export async function createClaudeAgentToolPolicySnapshot(
   const rebuild = (nextAgent: Pick<AgentEntity, 'mcps' | 'disabledTools'>) => {
     identities = mcpIdentities(nextAgent.mcps ?? [], identities)
     disallowed = new Set(resolveDisallowedTools(nextAgent, options.conditionContext))
+    translateLegacyExclusions(nextAgent.mcps ?? [], disallowed)
     // Translate legacy exclusions onto the claimed-name runtime name so the rename cannot
     // re-enable a tool or a whole server.
     for (const [runtimeName, identity] of identities) {
