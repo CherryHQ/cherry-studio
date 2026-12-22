@@ -224,9 +224,9 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
         expect(snapshot.disallowedToolNames()).not.toContain('mcp__docs-706f9c9b__search')
         }
     )
-})
+  })
 
-it('resolves the runtime name Claude Code derives from the SDK server key', async () => {
+  it('resolves the runtime name Claude Code derives from the SDK server key', async () => {
     mocks.listMcpTools.mockReturnValueOnce([{ name: 'docs.search', description: 'Search docs' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
 
@@ -243,11 +243,11 @@ it('resolves the runtime name Claude Code derives from the SDK server key', asyn
       throw new Error('server removed')
     })
     expect(access().enabled).toBe(false)
-  })
+    })
 
   it('does not transfer approval between names that collapse to one SDK identifier', async () => {
     mocks.listMcpTools.mockReturnValue([{ name: 'docs.search' }, { name: 'docs_search' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
     expect(accessFor(snapshot, 'mcp__server__docs_search').enabled).toBe(false)
-  })
+    })
 })
