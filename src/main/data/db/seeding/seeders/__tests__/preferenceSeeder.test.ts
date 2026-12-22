@@ -67,6 +67,36 @@ describe('PreferenceSeeder', () => {
     expect(after).toBe(before)
   })
 
+  it('seeds the keep share to 37.5 when missing', async () => {
+    new PreferenceSeeder().run(dbh.db)
+    const [row] = await dbh.db
+      .select()
+      .from(preferenceTable)
+      .where(
+        and(
+          eq(preferenceTable.scope, 'default'),
+          eq(preferenceTable.key, 'chat.context_settings.compress.keep_percent')
+        )
+      )
+    expect(row.value).toBe(37.5)
+  })
+
+  it('preserves a stored keep share', async () => {
+    await dbh.db
+      .insert(preferenceTable)
+      .values({ scope: 'default', key: 'chat.context_settings.compress.keep_percent', value: 62.5 })
+    new PreferenceSeeder().run(dbh.db)
+    const [row] = await dbh.db
+      .select()
+      .from(preferenceTable)
+      .where(
+        and(
+          eq(preferenceTable.scope, 'default'),
+          eq(preferenceTable.key, 'chat.context_settings.compress.keep_percent')
+        )
+      )
+    expect(row.value).toBe(62.5)
+  })
   it('does not overwrite a persisted sidebar favorites order that differs from the generated default', async () => {
     const sidebarKey = 'ui.sidebar.favorites'
     const persisted = [
