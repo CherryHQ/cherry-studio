@@ -10,6 +10,7 @@ import type * as labelModule from '@renderer/i18n/label'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import type { SerializedError } from '@renderer/types/error'
+import { NON_VISION_IMAGE_GUIDANCE } from '@shared/ai/nonVisionImageGuidance'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
@@ -151,6 +152,41 @@ describe('ErrorBlock', () => {
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', true)
     vi.clearAllMocks()
+  })
+
+  it.each([
+    ['legacy persisted', {}],
+    ['structured model-bound', { providerErrorCategory: 'ocr', i18nKey: 'image_unreadable_for_non_vision_model' }]
+  ])('shows Chinese attachment guidance for a %s image failure and opens localized detail', async (_shape, fields) => {
+    const user = userEvent.setup()
+    const openErrorDetail = vi.fn()
+    mocks.actions = { openErrorDetail }
+    mocks.language = 'zh-CN'
+    mocks.translations = new Map(Object.entries(zhCN))
+    mocks.i18nKeys = new Set(Object.keys(zhCN))
+    const error = {
+      name: 'NonVisionImageOcrError',
+      message: NON_VISION_IMAGE_GUIDANCE,
+      stack: null,
+      ...fields
+    }
+    const modelMessage = {
+      ...message,
+      model: { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash', provider: 'deepseek' }
+    }
+
+    render(<ErrorBlock partId="message-1-part-0" error={error} message={modelMessage} />)
+
+    const guidance = zhCN['error.image_unreadable_for_non_vision_model']
+    const guidanceElements = screen.getAllByText(guidance, { exact: true })
+    expect(guidanceElements).toHaveLength(1)
+    expect(guidanceElements[0]).toBeVisible()
+    expect(screen.queryByText(zhCN['error.diagnosis.unknown'], { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByText(zhCN['error.diagnosis.ocr'], { exact: true })).not.toBeInTheDocument()
+    await user.click(screen.getByText(zhCN['common.detail'], { exact: true }))
+    expect(openErrorDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ error, message: modelMessage, localizedErrorMessage: guidance })
+    )
   })
 
   it.each(['[SQLITE_BUSY] database is locked', 'operation timed out'])(
