@@ -1371,7 +1371,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const validated = this.validateShellTaskOwner(owner)
     if (!validated.valid) return { status: 'invalid_owner' }
     if (this.isShuttingDown || this.isWriteQuiesced) return { status: 'failed', reason: 'paused' }
-    const rawReplyModel = agentSessionMessageService.getSessionMessage(owner.sessionId, owner.replyId)?.modelId
+    const rawReplyModel = this.tryGetSessionMessage(owner.sessionId, owner.replyId)?.modelId
     const savedReplyModel = rawReplyModel && isUniqueModelId(rawReplyModel) ? rawReplyModel : undefined
     const connection = await this.ensureSessionConnection(owner.sessionId, validated.context, savedReplyModel).catch(
       () => undefined
@@ -1410,7 +1410,7 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     let connection: AgentRuntimeConnection | undefined
     try {
-      const rawReplyModel = agentSessionMessageService.getSessionMessage(owner.sessionId, owner.replyId)?.modelId
+      const rawReplyModel = this.tryGetSessionMessage(owner.sessionId, owner.replyId)?.modelId
       const savedReplyModel = rawReplyModel && isUniqueModelId(rawReplyModel) ? rawReplyModel : undefined
       connection = await this.ensureSessionConnection(owner.sessionId, validated.context, savedReplyModel)
     } catch (error) {
@@ -1637,8 +1637,16 @@ export class AgentSessionRuntimeService extends BaseService {
       for (const id of placed) {
         if (inputs.some((input) => input.message.id === id)) continue
         if (agentSessionMessageService.inputBinding(entry.sessionId, id)?.contextId !== connection.contextId) continue
+        const message = this.tryGetSessionMessage(entry.sessionId, id)
+        if (!message) {
+          logger.warn('Placed runtime input message not found; skipping placement', {
+            sessionId: entry.sessionId,
+            messageId: id
+          })
+          continue
+        }
         inputs.push({
-          message: agentSessionMessageService.getSessionMessage(entry.sessionId, id),
+          message,
           systemReminder: true
         })
       }
@@ -5408,38 +5416,38 @@ export class AgentSessionRuntimeService extends BaseService {
       : undefined
     const owners = new Set(event.sourceToolCallIds?.map((call) => projection?.toolCallMessageId(call)))
     const sourceReply = source && getAgentSessionRuntimeReply(entry.runtimeState, source)
-    const recoveredReply = event.recoveredInputId
-      ? agentSessionMessageService.replyTo(entry.sessionId, event.recoveredInputId)?.id
+    const recoveredInput = event.recoveredInputId
+    const recoveredUserMessage = recoveredInput ? this.tryGetSessionMessage(entry.sessionId, recoveredInput) : undefined
+    const orphanedRecoveredInput = Boolean(recoveredInput && !recoveredUserMessage)
+    const recoveredReply = recoveredInput
+      ? agentSessionMessageService.replyTo(entry.sessionId, recoveredInput)?.id
       : undefined
     // A queued input that starts native work has no reply yet; it gets its own instead of a background one.
-    if (
-      event.recoveredInputId &&
-      !recoveredReply &&
-      this.startPlacedInputs(entry, [event.recoveredInputId], connection, true)
-    )
-      return
+    if (recoveredInput && !recoveredReply && this.startPlacedInputs(entry, [recoveredInput], connection, true)) return
     const explicitReply =
       event.targetReplyId && agentSessionMessageService.hasSessionMessage(entry.sessionId, event.targetReplyId)
         ? event.targetReplyId
         : undefined
+    const singleToolOwner = owners.size === 1 ? owners.values().next().value : undefined
+    // An orphaned recovered input whose product row is missing has no ownership link to earlier
+    // projected answers; do not fall back to `projection.lastMessageId` and overwrite history.
     const assistantMessageId =
       recoveredReply ??
       (background
         ? (explicitReply ??
           (sourceReply?.admission === 'pending' || !source
-            ? ((owners.size === 1 ? owners.values().next().value : undefined) ??
-              projection?.lastMessageId ??
-              source?.runId)
+            ? (singleToolOwner ?? (orphanedRecoveredInput ? undefined : projection?.lastMessageId) ?? source?.runId)
             : source.runId))
         : undefined)
     if (background) {
-      if (!assistantMessageId) {
+      if (!assistantMessageId && !orphanedRecoveredInput) {
         logger.warn('Background generation has no existing reply', { sessionId: entry.sessionId })
         return
       }
       const current = getAgentSessionRuntimeNativeTurn(entry.runtimeState)
       const reply = current && getAgentSessionRuntimeReply(entry.runtimeState, current)
       if (
+        assistantMessageId &&
         current?.runId === assistantMessageId &&
         reply &&
         ['open', 'attaching', 'unopened'].includes(reply.delivery.kind)
@@ -5451,7 +5459,14 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     if (entry.runtimeState.execution.kind === 'run-handoff' || entry.runtimeState.execution.kind === 'autonomous-turn')
       return
-    const recoveredInput = event.recoveredInputId
+    if (orphanedRecoveredInput) {
+      logger.warn('Recovered runtime input message not found', {
+        sessionId: entry.sessionId,
+        recoveredInputId: recoveredInput,
+        origin: event.origin.kind,
+        assistantMessageId
+      })
+    }
     const interactiveGoal =
       event.origin.kind === 'goal-round' &&
       entry.interactionWindowId &&
@@ -5463,25 +5478,32 @@ export class AgentSessionRuntimeService extends BaseService {
         : !event.interactive &&
           !interactiveGoal &&
           this.getInteractionState(entry.sessionId).userResponse === 'unavailable')
+    const liveSourceReply =
+      source !== undefined && assistantMessageId === source.runId && this.isTurnLive(entry, source)
     const saved =
-      assistantMessageId && assistantMessageId !== source?.runId
-        ? agentSessionMessageService.getSessionMessage(entry.sessionId, assistantMessageId)
+      assistantMessageId && !liveSourceReply
+        ? this.tryGetSessionMessage(entry.sessionId, assistantMessageId)
         : undefined
+    if (background && assistantMessageId && !liveSourceReply && !saved) {
+      logger.warn('Background generation target reply not found', {
+        sessionId: entry.sessionId,
+        assistantMessageId
+      })
+      return
+    }
     const modelId = saved?.modelId ? UniqueModelIdSchema.parse(saved.modelId) : (source?.modelId ?? entry.modelId)
     const turn = createSessionRun({
       ...this.connectionTarget(entry),
       modelId: background ? modelId : entry.modelId,
-      taskIds: recoveredInput ? [recoveredInput] : [],
-      userMessage: recoveredInput
-        ? agentSessionMessageService.getSessionMessage(entry.sessionId, recoveredInput)
-        : createSyntheticUserMessage(entry.sessionId),
+      taskIds: recoveredUserMessage ? [recoveredUserMessage.id] : [],
+      userMessage: recoveredUserMessage ?? createSyntheticUserMessage(entry.sessionId),
       parentId: entry.branchHead,
       messageSnapshot: background
         ? (saved?.messageSnapshot ?? source?.messageSnapshot ?? entry.messageSnapshot)
         : entry.messageSnapshot,
       headless,
       origin: event.origin,
-      ...(background ? { runId: assistantMessageId } : {})
+      ...(background && assistantMessageId ? { runId: assistantMessageId } : {})
     })
     if (background) turn.projection = projection
     this.clearIdleTimer(entry)
@@ -5930,13 +5952,33 @@ export class AgentSessionRuntimeService extends BaseService {
       entries.map(({ partId, pos, payload }) => [asMessagePartId(partId), { payload, pos }]),
       { sessionId: entry.sessionId, messageId }
     )
-    replaceMessagePartsWithDeferredToolMedia(
-      entry.sessionId,
-      messageId,
-      body,
-      this.rootCheckpoint(entry, projection, messageId)
-    )
-    projection.committedReply(messageId)
+    try {
+      replaceMessagePartsWithDeferredToolMedia(
+        entry.sessionId,
+        messageId,
+        body,
+        this.rootCheckpoint(entry, projection, messageId)
+      )
+      projection.committedReply(messageId)
+    } catch (error) {
+      if (isDataApiResourceNotFoundError(error, 'Message')) {
+        logger.warn('Skipping root message projection update for missing message', {
+          sessionId: entry.sessionId,
+          messageId
+        })
+        return
+      }
+      throw error
+    }
+  }
+
+  private tryGetSessionMessage(sessionId: string, messageId: string): AgentSessionMessageEntity | undefined {
+    try {
+      return agentSessionMessageService.getSessionMessage(sessionId, messageId)
+    } catch (error) {
+      if (isDataApiResourceNotFoundError(error, 'Message')) return undefined
+      throw error
+    }
   }
 
   private publishTurnMessage(

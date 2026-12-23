@@ -11,6 +11,7 @@ import { type ExecutionPart } from '@main/ai/streamManager'
 import { asMessagePartId, type MessagePartBody, type MessagePartId } from '@main/utils/MessagePartBody'
 import { createTaskPlanProjector, hasTaskPlanToolPart } from '@main/utils/taskPlanProjection'
 import type { DeferredToolResultRef } from '@shared/ai/transport'
+import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
@@ -146,11 +147,18 @@ export class RootMessageProjection {
       value: { kind: 'live'; payload: Part } | { kind: 'stored' }
     }): Part | undefined => {
       if (slot.value.kind === 'live') return slot.value.payload
-      stored ??= new Map(
-        messages
-          .getStoredMessageParts(this.sessionId, messageId, options)
-          .map(({ partId, payload }) => [partId, payload])
-      )
+      if (!stored) {
+        try {
+          stored = new Map(
+            messages
+              .getStoredMessageParts(this.sessionId, messageId, options)
+              .map(({ partId, payload }) => [partId, payload])
+          )
+        } catch (error) {
+          if (!isDataApiResourceNotFoundError(error, 'Message')) throw error
+          stored = new Map()
+        }
+      }
       return stored.get(slot.partId)
     }
   }
