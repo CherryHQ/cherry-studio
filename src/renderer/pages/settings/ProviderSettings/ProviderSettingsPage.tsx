@@ -148,8 +148,7 @@ export default function ProviderSettingsPage() {
   const { t } = useTranslation()
   const { providers, hasLoaded, isLoading, error, refetch } = useProviders()
   const { models: installedLocalModels, isLoading: isLoadingLocalModels } = useModels({
-    providerId: LOCAL_LLM_PROVIDER_ID,
-    enabled: true
+    providerId: LOCAL_LLM_PROVIDER_ID
   })
 
   if (error && !hasLoaded) {

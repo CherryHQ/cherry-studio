@@ -14,9 +14,13 @@ import {
 } from '@shared/data/presets/localModel'
 import { localModelRequestSchemas } from '@shared/ipc/schemas/localModel'
 
+import type * as TarballModule from '../acquisition/tarballArtifact'
 import * as recommendations from '../capabilities/llm/recommendations'
+import type * as StorageModule from '../installation/LocalModelStorageService'
 import { LOCAL_MODEL_BUNDLES, materializeChatModel, type InstallState } from '../installation/modelBundles'
 import { chatCandidates } from '../installation/modelResolution'
+import type * as ResourcesModule from '../installation/modelResources'
+import type * as RuntimeModule from '../installation/RuntimeArtifactManager'
 
 const EMBEDDING = 'qwen3-embedding-0.6b'
 const OCR = 'pp-ocrv6-medium'
@@ -54,6 +58,20 @@ const {
   sweepStaleDownloads: vi.fn()
 }))
 
+const { syncLocalChatModels, notifyDataApiDataChange, chatRuntimeDir, acquireRemovalGuard, terminateEmbeddingRuntime } =
+  vi.hoisted(() => ({
+    syncLocalChatModels: vi.fn(() => true),
+    notifyDataApiDataChange: vi.fn(),
+    chatRuntimeDir: vi.fn(),
+    acquireRemovalGuard: vi.fn(),
+    terminateEmbeddingRuntime: vi.fn(async (after: () => Promise<unknown>) => after())
+  }))
+
+vi.mock('@data/services/ModelService', () => ({
+  modelService: { syncLocalChatModels, isLocalChatAvailable: vi.fn(() => false) }
+}))
+vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange }))
+
 const { terminateAsrRuntime, terminateOcrRuntime } = vi.hoisted(() => ({
   terminateAsrRuntime: vi.fn(async (after: () => Promise<unknown>) => after()),
   terminateOcrRuntime: vi.fn(async (after: () => Promise<unknown>) => after())
@@ -65,6 +83,8 @@ vi.mock('@application', async () => {
   const originalGet = result.application.get.getMockImplementation()!
   result.application.get.mockImplementation((name: string) => {
     if (name === 'ProviderRegistryUpdaterService') return { onDidUpdate: () => ({ dispose: () => {} }) }
+    if (name === 'EmbeddingInferenceService')
+      return { removeModelThen: (_id: string, after: () => Promise<unknown>) => terminateEmbeddingRuntime(after) }
     if (name === 'AsrInferenceService')
       return { removeModelThen: (_id: string, after: () => Promise<unknown>) => terminateAsrRuntime(after) }
     if (name === 'OcrInferenceService')
@@ -77,33 +97,50 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('@data/services/KnowledgeBaseService', () => ({
-  knowledgeBaseService: { acquireEmbeddingModelRemovalGuard: vi.fn() }
+  knowledgeBaseService: { acquireEmbeddingModelRemovalGuard: acquireRemovalGuard }
 }))
 
-vi.mock('../installation/LocalModelStorageService', () => ({
-  localModelStorageService: {
-    getInstallation,
-    getPendingInstallation,
-    finishAttempt: vi.fn(),
-    restoreInstallations: () => {},
-    forgetInstallation: () => {},
-    isCommitted: () => true,
-    localInstallationIds,
-    scanBundleFiles,
-    chatDownloadSize,
-    keptBundleBytes,
-    chatRuntimeDir: () => null,
-    isArtifactReady,
-    isArtifactSupported: () => true,
-    isBundleSupported: () => true,
-    removeArtifactIfUnused,
-    sweepStaleDownloads,
-    bundleInstallDir: () => '/install',
-    bundleRootDir: () => '/install',
-    pendingBundleFiles: () => [],
-    reserveArtifacts: vi.fn(async () => () => {})
+vi.mock('../installation/LocalModelStorageService', async (importOriginal) => {
+  const { LocalModelStorageService } = await importOriginal<typeof StorageModule>()
+  return {
+    localModelStorageService: Object.assign(new LocalModelStorageService(), {
+      getInstallation,
+      getPendingInstallation,
+      finishAttempt: vi.fn(),
+      restoreInstallations: () => {},
+      beginRelease: vi.fn(),
+      commitRelease: vi.fn(),
+      isCommitted: () => true,
+      localInstallationIds,
+      scanBundleFiles,
+      keptBundleBytes,
+      sweepStaleDownloads,
+      bundleInstallDir: () => '/install',
+      bundleRootDir: () => '/install',
+      pendingBundleFiles: () => []
+    })
   }
+})
+vi.mock('../installation/modelResources', async (importOriginal) => ({
+  ...(await importOriginal<typeof ResourcesModule>()),
+  chatDownloadSize,
+  chatRuntimeDir
 }))
+vi.mock('../acquisition/tarballArtifact', async (importOriginal) => ({
+  ...(await importOriginal<typeof TarballModule>()),
+  removeArtifact: ({ id }: { id: string }) => removeArtifactIfUnused(id)
+}))
+vi.mock('../installation/RuntimeArtifactManager', async (importOriginal) => {
+  const { runtimeArtifactManager } = await importOriginal<typeof RuntimeModule>()
+  return {
+    runtimeArtifactManager: Object.assign(runtimeArtifactManager, {
+      isSupported: () => true,
+      isReady: isArtifactReady,
+      sweep: vi.fn(async () => {}),
+      reserve: vi.fn(async () => () => {})
+    })
+  }
+})
 
 const { LocalModelService } = await import('../LocalModelService')
 const localModelService = new LocalModelService()
@@ -117,6 +154,7 @@ function onDisk(states: Partial<Record<string, InstallState>>): void {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  chatRuntimeDir.mockReset()
   localInstallationIds.mockReset()
   getInstallation.mockReset()
   getPendingInstallation.mockReset()
@@ -140,19 +178,19 @@ describe('lifecycle', () => {
     expect(new Set(swept).size).toBe(swept.length)
   })
 
-  it('waits for all startup sweeps touching a shared runtime before starting a download', async () => {
-    let releaseOcrSweep!: () => void
+  it('waits for its own model sweep before starting a download', async () => {
+    let releaseEmbeddingSweep!: () => void
     sweepStaleDownloads.mockImplementation((bundle: { id: string }) => {
-      if (bundle.id === OCR) {
+      if (bundle.id === EMBEDDING) {
         return new Promise<void>((resolve) => {
-          releaseOcrSweep = resolve
+          releaseEmbeddingSweep = resolve
         })
       }
       return Promise.resolve()
     })
 
     const init = localModelService._doInit()
-    await vi.waitFor(() => expect(releaseOcrSweep).toBeDefined())
+    await vi.waitFor(() => expect(releaseEmbeddingSweep).toBeDefined())
 
     let sourceResolved = false
     let releaseSource!: () => void
@@ -166,7 +204,7 @@ describe('lifecycle', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(sourceResolved).toBe(false)
 
-    releaseOcrSweep()
+    releaseEmbeddingSweep()
     await init
     await vi.waitFor(() => expect(sourceResolved).toBe(true))
 
@@ -319,7 +357,7 @@ it('includes dynamic cloud GGUF models in listModels and resolves their bundle s
   expect(localModelService.refreshStatus(dynamicId)).toEqual({ status: 'not_downloaded' })
 })
 
-it('refreshes idle cached BundleInstaller when a dynamic model bundle changes', async () => {
+it('reads the new candidate when a dynamic model changes while idle', async () => {
   const dynamicId = 'qwen4-35b-a3b-ud-q4_k_m'
   const mkRecord = (filename: string) =>
     materializeChatModel(
@@ -525,6 +563,210 @@ describe('LocalModelService readiness', () => {
   })
 })
 
+describe('installation coordination', () => {
+  it('publishes runnable chat models on startup and invalidates list and detail on removal', async () => {
+    const id = 'lfm2.5-1.2b-q4_k_m'
+    const installed = chatCandidates().get(id)!
+    localInstallationIds.mockReturnValue([id])
+    getInstallation.mockImplementation((key) => (key === id ? installed : undefined))
+    chatRuntimeDir.mockImplementation((bundle) => (bundle.id === id ? '/models/chat' : null))
+    await localModelService._doAllReady()
+    expect(syncLocalChatModels).toHaveBeenLastCalledWith([installed.llmModel])
+    localInstallationIds.mockReturnValue([])
+    notifyDataApiDataChange.mockClear()
+    await localModelService.remove(id)
+    expect(syncLocalChatModels).toHaveBeenLastCalledWith([])
+    expect(notifyDataApiDataChange).toHaveBeenCalledWith([
+      { endpoint: '/models', kind: 'membership' },
+      { endpoint: '/models/:uniqueModelId*' }
+    ])
+  })
+
+  it('withdraws and restores registration when the shared runtime changes during refresh', async () => {
+    const { modelService } = await import('@data/services/ModelService')
+    const id = 'lfm2.5-1.2b-q4_k_m'
+    const installed = chatCandidates().get(id)!
+    localInstallationIds.mockReturnValue([id])
+    getInstallation.mockReturnValue(installed)
+    vi.mocked(modelService.isLocalChatAvailable).mockReturnValueOnce(true)
+    chatRuntimeDir.mockReturnValue(null)
+    localModelService.refreshStatus(id)
+    expect(syncLocalChatModels).toHaveBeenLastCalledWith([])
+
+    chatRuntimeDir.mockReturnValue('/models/chat')
+    localModelService.refreshStatus(id)
+    expect(syncLocalChatModels).toHaveBeenLastCalledWith([installed.llmModel])
+  })
+
+  it('preserves a completed installation when registration fails', async () => {
+    const id = 'lfm2.5-1.2b-q4_k_m'
+    onDisk({ [id]: INSTALLED })
+    const installed = chatCandidates().get(id)!
+    localInstallationIds.mockReturnValue([id])
+    getInstallation.mockReturnValue(installed)
+    chatRuntimeDir.mockReturnValue('/models/chat')
+    syncLocalChatModels.mockImplementationOnce(() => {
+      throw new Error('database is locked')
+    })
+    await expect(localModelService.download(id, async () => 'global-first')).resolves.toBe('ready')
+    expect(syncLocalChatModels).toHaveBeenCalledOnce()
+    localModelService.refreshStatus(id)
+    expect(syncLocalChatModels).toHaveBeenCalledTimes(2)
+    expect(syncLocalChatModels).toHaveBeenLastCalledWith([installed.llmModel])
+    expect(localModelService.isModelReady(id)).toBe(true)
+  })
+
+  it('shares cancellation across callers and clears the interruption after removal', async () => {
+    const preference = vi.fn(() => new Promise<never>(() => {}))
+    const first = localModelService.download(OCR, preference)
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[OCR]).toEqual({
+      status: 'downloading',
+      percent: 0,
+      stage: 'preparing'
+    })
+    await vi.waitFor(() => expect(preference).toHaveBeenCalledOnce())
+    const joined = localModelService.download(OCR, preference)
+    onDisk({ [OCR]: { status: 'incomplete', missingFiles: ['det.onnx'] } })
+    await localModelService.cancel(OCR)
+    await expect(Promise.all([first, joined])).resolves.toEqual(['cancelled', 'cancelled'])
+    expect(preference).toHaveBeenCalledOnce()
+    expect(localModelService.refreshStatus(OCR)).toEqual({ status: 'not_downloaded' })
+    await localModelService.remove(OCR)
+    expect(localModelService.refreshStatus(OCR)).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
+  })
+
+  it('leaves a referenced embedding model and its download alone', async () => {
+    const preference = vi.fn(() => new Promise<never>(() => {}))
+    const download = localModelService.download(EMBEDDING, preference)
+    await vi.waitFor(() => expect(preference).toHaveBeenCalledOnce())
+    await expect(localModelService.remove(EMBEDDING)).resolves.toEqual({ removed: false })
+    expect(terminateEmbeddingRuntime).not.toHaveBeenCalled()
+    expect(fs.promises.rm).not.toHaveBeenCalled()
+    expect(localModelService.refreshStatus(EMBEDDING).status).toBe('downloading')
+    await localModelService.cancel(EMBEDDING)
+    await expect(download).resolves.toBe('cancelled')
+  })
+
+  it.each(['failed', 'cancelled'])('waits for cleanup before retrying a %s attempt', async (kind) => {
+    let finish!: () => void
+    removeArtifactIfUnused.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        })
+    )
+    const first = localModelService.download(OCR, async () => {
+      throw new Error('source unavailable')
+    })
+    const cancellation = kind === 'cancelled' ? localModelService.cancel(OCR) : undefined
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    const preference = vi.fn(async () => 'global-first' as const)
+    const refreshed = localModelService.refreshStatus(OCR)
+    const retry = localModelService.download(OCR, preference)
+    expect(preference).not.toHaveBeenCalled()
+    const cached = MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[OCR]
+    finish()
+    if (kind === 'failed') await expect(first).rejects.toThrow('source unavailable')
+    else await expect(first).resolves.toBe('cancelled')
+    await cancellation
+    onDisk({ [OCR]: INSTALLED })
+    await expect(retry).resolves.toBe('ready')
+    expect(refreshed.status).toBe('downloading')
+    expect(cached?.status).toBe('downloading')
+    expect(preference).toHaveBeenCalledOnce()
+  })
+
+  it.each(['stop', 'remove'])('rechecks a queued retry when %s begins during cleanup', async (action) => {
+    const service = localModelService
+
+    let finish!: () => void
+    removeArtifactIfUnused.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        })
+    )
+    const first = service.download(OCR, () => new Promise(() => {}))
+    const cancellation = service.cancel(OCR)
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    const preference = vi.fn(async () => 'global-first' as const)
+    const retry = service.download(OCR, preference)
+    const operation = action === 'stop' ? service._doStop() : service.remove(OCR)
+    finish()
+    if (action === 'stop') await expect(retry).resolves.toBe('cancelled')
+    else await expect(retry).rejects.toThrow(/being removed/)
+    await Promise.all([first, cancellation, operation])
+    if (action === 'stop') await service._doInit()
+    expect(preference).not.toHaveBeenCalled()
+  })
+
+  it('drains the download and holds the guard through one shared removal', async () => {
+    const release = vi.fn()
+    acquireRemovalGuard.mockReturnValueOnce(release)
+    let finish!: () => void
+    vi.mocked(fs.promises.rm).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve
+      })
+    )
+    const download = localModelService.download(EMBEDDING, () => new Promise(() => {}))
+    const first = localModelService.remove(EMBEDDING)
+    const second = localModelService.remove(EMBEDDING)
+    await expect(download).resolves.toBe('cancelled')
+    await vi.waitFor(() => expect(fs.promises.rm).toHaveBeenCalledOnce())
+    expect(terminateEmbeddingRuntime).toHaveBeenCalledBefore(vi.mocked(fs.promises.rm))
+    expect(release).not.toHaveBeenCalled()
+    await expect(localModelService.download(EMBEDDING, async () => 'global-first')).rejects.toThrow(/being removed/)
+    finish()
+    await expect(Promise.all([first, second])).resolves.toEqual([{ removed: true }, { removed: true }])
+    expect(release).toHaveBeenCalledOnce()
+    expect(acquireRemovalGuard).toHaveBeenCalledOnce()
+  })
+
+  it('releases the embedding guard after a failed deletion without collecting its runtime', async () => {
+    const release = vi.fn()
+    acquireRemovalGuard.mockReturnValueOnce(release)
+    vi.mocked(fs.promises.rm).mockRejectedValueOnce(new Error('disk busy'))
+    await expect(localModelService.remove(EMBEDDING)).rejects.toThrow('disk busy')
+    expect(release).toHaveBeenCalledOnce()
+    expect(removeArtifactIfUnused).not.toHaveBeenCalled()
+  })
+
+  it('registers the pinned release once when concurrent callers finish after a registry update', async ({
+    onTestFinished
+  }) => {
+    const source = chatCandidates().get('lfm2.5-1.2b-q4_k_m')!.bundle.release
+    const id = 'pinned-chat'
+    const release = { ...source, id, name: 'Installed' }
+    const snapshot = vi
+      .spyOn(providerRegistryService, 'getLocalModels')
+      .mockReturnValue({ version: 'one', models: [release], officialProfiles: [] })
+    onTestFinished(() => snapshot.mockRestore())
+    onDisk({ [id]: INSTALLED })
+    const other = chatCandidates().get('lfm2.5-1.2b-q4_k_m')!
+    localInstallationIds.mockReturnValue([id, other.id])
+    getInstallation.mockImplementation((key) => (key === id ? materializeChatModel(release) : other))
+    chatRuntimeDir.mockReturnValue('/models/chat')
+    const preference = vi.fn(async () => {
+      snapshot.mockReturnValue({
+        version: 'two',
+        models: [{ ...release, name: 'Replacement', contextSize: 4096 }],
+        officialProfiles: []
+      })
+      return 'global-first' as const
+    })
+    await expect(
+      Promise.all([localModelService.download(id, preference), localModelService.download(id, preference)])
+    ).resolves.toEqual(['ready', 'ready'])
+    expect(preference).toHaveBeenCalledOnce()
+    expect(syncLocalChatModels).toHaveBeenCalledOnce()
+    expect(syncLocalChatModels).toHaveBeenCalledWith([
+      expect.objectContaining({ bundleId: id, name: 'Installed' }),
+      other.llmModel
+    ])
+  })
+})
+
 describe('shared artifact cleanup', () => {
   it('drops a runtime once no model has files on disk', async () => {
     await localModelService.remove(OCR)
@@ -568,6 +810,13 @@ describe('removing the OCR model', () => {
     await expect(localModelService.remove(OCR)).resolves.toEqual({ removed: true })
 
     expect(MockMainPreferenceServiceUtils.getPreferenceValue(DEFAULT_KEY)).toBeNull()
+  })
+
+  it('retains OCR preferences when deleting the files fails', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue(DEFAULT_KEY, 'local-paddleocr')
+    vi.mocked(fs.promises.rm).mockRejectedValueOnce(new Error('disk busy'))
+    await expect(localModelService.remove(OCR)).rejects.toThrow('disk busy')
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue(DEFAULT_KEY)).toBe('local-paddleocr')
   })
 
   it('leaves a different default untouched', async () => {

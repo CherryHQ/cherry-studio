@@ -4,8 +4,10 @@ import path from 'node:path'
 
 import { application } from '@application'
 import type { ModelTask } from '@cherrystudio/provider-registry'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
 import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK } from '@shared/data/presets/localModel'
 import type {
   LocalModelBundleId,
@@ -22,7 +24,7 @@ import {
   readMetalWorkingSetBytes
 } from './acquisition/llamaAcceleration'
 import { readNpuName } from './acquisition/npuDetection'
-import { getSharedArtifact, type SharedArtifactId } from './acquisition/runtimeArtifacts'
+import { getSharedArtifact } from './acquisition/runtimeArtifacts'
 import { setChatRecommendations } from './capabilities/llm/chatSettings'
 import { type ChatModelHost, chatModelMemoryFit } from './capabilities/llm/memoryFit'
 import {
@@ -31,7 +33,7 @@ import {
   resolveEffectiveChatFit
 } from './capabilities/llm/recommendations'
 import { taskHooksFor } from './capabilities/taskHooks'
-import { BundleInstaller, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
+import { installBundle, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
 import { localModelStorageService } from './installation/LocalModelStorageService'
 import {
   LOCAL_MODEL_BUNDLES,
@@ -48,6 +50,14 @@ import {
   displayedChat,
   summarizeChatVersions
 } from './installation/modelResolution'
+import {
+  chatDownloadSize,
+  chatRuntimeDir,
+  bundleRevision,
+  getBundleStatus,
+  type InstallationInterruption
+} from './installation/modelResources'
+import { runtimeArtifactManager } from './installation/RuntimeArtifactManager'
 import { isLocalInferenceHardwareAccelerationSupported } from './runtime/inferenceAcceleration'
 import { requiredArtifacts } from './runtime/modelRuntime'
 
@@ -88,13 +98,24 @@ async function freeBytesForChatModels(): Promise<number | undefined> {
   }
 }
 
+interface DownloadOperation {
+  phase: 'installing' | 'finalizing'
+  target: ModelBundle
+  controller: AbortController
+  promise: Promise<LocalModelDownloadResult>
+}
+
+type ModelOperation =
+  | DownloadOperation
+  | { phase: 'removing'; target: ModelBundle; promise: Promise<{ removed: boolean }> }
+
 @Injectable('LocalModelService')
 @ServicePhase(Phase.Background)
 export class LocalModelService extends BaseService {
   private readonly bundleSweeps = new Map<LocalModelBundleId, Promise<void>>()
-  private readonly artifactBundleSweeps = new Map<SharedArtifactId, Set<Promise<void>>>()
-  private readonly installers = new Map<LocalModelBundleId, BundleInstaller>()
-
+  private readonly operations = new Map<LocalModelBundleId, ModelOperation>()
+  private readonly interruptions = new Map<LocalModelBundleId, InstallationInterruption>()
+  private registrationPending = false
   private recommendationHost?: RecommendationHost
 
   private recommendations(host: RecommendationHost) {
@@ -115,9 +136,8 @@ export class LocalModelService extends BaseService {
           chats.delete(id)
       }
     }
-    for (const [id, installer] of this.installers) {
-      const bundle = installer.getBundle()
-      if (!installer.isIdle() && bundle.task === 'llm') chats.set(id, describeChatBundle(bundle))
+    for (const { target: bundle } of this.operations.values()) {
+      if (bundle.task === 'llm') chats.set(bundle.id, describeChatBundle(bundle))
     }
     for (const id of localModelStorageService.localInstallationIds()) {
       const local = displayedChat(chatVersions(id, candidates))
@@ -128,16 +148,6 @@ export class LocalModelService extends BaseService {
 
   private knownBundles() {
     return [...Object.values(LOCAL_MODEL_BUNDLES), ...this.chats().map((item) => item.bundle)]
-  }
-
-  private createInstaller(bundle: ModelBundle): BundleInstaller {
-    return new BundleInstaller(
-      bundle,
-      taskHooksFor(bundle.task, bundle.id),
-      (snapshot) => this.publishStatus(bundle, snapshot),
-      () => this.gcSharedArtifacts(),
-      (signal) => this.waitForPathsSweep(bundle, signal)
-    )
   }
 
   protected async onInit(): Promise<void> {
@@ -152,41 +162,27 @@ export class LocalModelService extends BaseService {
         )
       })
     )
-    const tasks = this.knownBundles().map((bundle) => {
+    const bundles = this.knownBundles()
+    const sweeps = [runtimeArtifactManager.sweepAll()]
+    for (const bundle of bundles) {
       const id = bundle.id
-      const artifacts = requiredArtifacts(bundle.runtime)
-      const task = (async () => {
-        try {
-          await localModelStorageService.sweepStaleDownloads(bundle)
-        } catch (error) {
+      const sweep = localModelStorageService
+        .sweepStaleDownloads(bundle)
+        .catch((error) => {
           logger.warn('failed to sweep stale local model downloads', { bundle: id, error: String(error) })
-        }
-      })()
-      const tracked = task.finally(() => {
-        if (this.bundleSweeps.get(id) === tracked) this.bundleSweeps.delete(id)
-        for (const artifact of artifacts) {
-          const set = this.artifactBundleSweeps.get(artifact)
-          set?.delete(tracked)
-          if (set?.size === 0) this.artifactBundleSweeps.delete(artifact)
-        }
-      })
-      this.bundleSweeps.set(id, tracked)
-      for (const artifact of artifacts) {
-        let set = this.artifactBundleSweeps.get(artifact)
-        if (!set) {
-          set = new Set()
-          this.artifactBundleSweeps.set(artifact, set)
-        }
-        set.add(tracked)
-      }
-      return tracked
-    })
-    await Promise.all(tasks)
+        })
+        .finally(() => {
+          if (this.bundleSweeps.get(id) === sweep) this.bundleSweeps.delete(id)
+        })
+      this.bundleSweeps.set(id, sweep)
+      sweeps.push(sweep)
+    }
+    await Promise.all(sweeps)
   }
 
   protected async onAllReady(): Promise<void> {
     // Files may have been added or deleted while the app was closed.
-    await Promise.all(this.knownBundles().map((bundle) => this.installerFor(bundle).syncInstallState()))
+    this.syncRegistration()
     try {
       const { cloudHost } = await this.probeHostContext()
       this.recommendations(cloudHost)
@@ -196,7 +192,12 @@ export class LocalModelService extends BaseService {
   }
 
   protected async onStop(): Promise<void> {
-    await Promise.all([...this.installers.values()].map((installer) => installer.settle()))
+    await Promise.allSettled(
+      Array.from(this.operations.values(), async (operation) => {
+        if (operation.phase === 'removing') await operation.promise
+        else await this.cancelDownload(operation)
+      })
+    )
   }
 
   private async probeHostContext() {
@@ -299,54 +300,162 @@ export class LocalModelService extends BaseService {
     }
   }
 
-  refreshStatus(id: LocalModelBundleId): ReturnType<BundleInstaller['getStatusInfo']> {
-    const installer = this.statusInstaller(id)
-    const snapshot = installer.getStatusSnapshot()
-    this.publishStatus(installer.getBundle(), snapshot)
-    return {
-      status: snapshot.status,
-      ...(snapshot.errorCode && { errorCode: snapshot.errorCode }),
-      ...(snapshot.errorDetail && { errorDetail: snapshot.errorDetail }),
-      ...(snapshot.hintCode && { hintCode: snapshot.hintCode })
+  refreshStatus(id: LocalModelBundleId): ReturnType<typeof getBundleStatus> {
+    const operation = this.operations.get(id)
+    if (operation && operation.phase !== 'removing') return { status: 'downloading' }
+    const bundle = this.statusBundle(id)
+    const info = getBundleStatus(bundle, this.interruptions.get(id))
+    if (
+      bundle.task === 'llm' &&
+      (this.registrationPending || Boolean(this.runnableChat(id)) !== modelService.isLocalChatAvailable(id))
+    ) {
+      this.syncRegistration()
     }
+    this.publishStatus(bundle, { ...info, percent: info.status === 'ready' ? 100 : 0 })
+    return info
   }
 
   async download(
     id: LocalModelBundleId,
     resolvePreference: ResolveDownloadSourcePreference
   ): Promise<LocalModelDownloadResult> {
+    if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed) return 'cancelled'
+    const current = this.operations.get(id)
+    if (current) {
+      if (current.phase === 'removing') throw new Error(`Local model bundle ${id} is being removed.`)
+      if (current.phase === 'installing') return current.promise
+      await current.promise.catch(() => {})
+      return this.download(id, resolvePreference)
+    }
+
     const bundle =
-      this.activeBundle(id) ??
       findBuiltinBundle(id) ??
       chatCandidates().get(id)?.bundle ??
       localModelStorageService.getPendingInstallation(id)?.bundle
     if (!bundle) throw new Error(`No downloadable local model: ${id}`)
-    const installer = this.installerFor(bundle)
-    try {
-      return await installer.download(resolvePreference)
-    } finally {
-      const local = localModelStorageService.getInstallation(id) ?? localModelStorageService.getPendingInstallation(id)
-      if (local && local.bundle !== installer.getBundle() && installer.isIdle()) this.refreshStatus(id)
+    const pending = Promise.withResolvers<LocalModelDownloadResult>()
+    const operation: DownloadOperation = {
+      phase: 'installing',
+      target: bundle,
+      controller: new AbortController(),
+      promise: pending.promise.finally(() => {
+        if (this.operations.get(id) !== operation) return
+        this.operations.delete(id)
+        const local =
+          localModelStorageService.getInstallation(id) ?? localModelStorageService.getPendingInstallation(id)
+        if (local && bundle.task === 'llm' && !sameChatRelease(local.bundle, bundle)) this.refreshStatus(id)
+      })
     }
+    this.interruptions.delete(id)
+    this.operations.set(id, operation)
+    // Register before publishing progress so a synchronous observer joins the same operation.
+    pending.resolve(this.runDownload(operation, resolvePreference))
+    return operation.promise
+  }
+
+  private async runDownload(
+    operation: DownloadOperation,
+    resolvePreference: ResolveDownloadSourcePreference
+  ): Promise<LocalModelDownloadResult> {
+    const { target, controller } = operation
+    const result = await installBundle({
+      target,
+      signal: controller.signal,
+      resolvePreference,
+      startupSweep: this.bundleSweeps.get(target.id),
+      onProgress: (snapshot) => {
+        if (operation.phase === 'installing') this.publishStatus(target, snapshot)
+      }
+    })
+    operation.phase = 'finalizing'
+    if (result.kind !== 'installed') {
+      const revision = bundleRevision(target)
+      this.interruptions.set(
+        target.id,
+        result.kind === 'failed' ? { revision, kind: 'failed', detail: result.detail } : { revision, kind: 'cancelled' }
+      )
+      await this.collectUnusedRuntimes()
+    }
+    this.syncRegistration()
+    if (result.kind === 'failed') {
+      this.publishStatus(target, { status: 'error', percent: 0, ...result.detail })
+      throw result.error
+    }
+    if (result.kind === 'cancelled') {
+      this.publishStatus(target, { status: 'not_downloaded', percent: 0 })
+      return 'cancelled'
+    }
+    this.publishStatus(target, { status: 'ready', percent: 100 })
+    return 'ready'
   }
 
   async cancel(id: LocalModelBundleId): Promise<void> {
-    await this.installers.get(id)?.cancel()
+    const current = this.operations.get(id)
+    if (current && current.phase !== 'removing') await this.cancelDownload(current)
   }
 
-  async remove(id: LocalModelBundleId): Promise<Awaited<ReturnType<BundleInstaller['remove']>>> {
+  private async cancelDownload(current: DownloadOperation) {
+    current.phase = 'finalizing'
+    current.controller.abort(new Error('download cancelled'))
+    await current.promise.catch(() => {})
+  }
+
+  private runnableChat(id: string) {
+    const installation = localModelStorageService.getInstallation(id)
+    return installation && chatRuntimeDir(installation.bundle, false) ? installation.llmModel : undefined
+  }
+
+  private syncRegistration(): void {
+    try {
+      const runnable: ChatModelRecord['llmModel'][] = []
+      for (const id of localModelStorageService.localInstallationIds()) {
+        const model = this.runnableChat(id)
+        if (model) runnable.push(model)
+      }
+      const changed = modelService.syncLocalChatModels(runnable)
+      this.registrationPending = false
+      if (changed) {
+        notifyDataApiDataChange([{ endpoint: '/models', kind: 'membership' }, { endpoint: '/models/:uniqueModelId*' }])
+      }
+    } catch (error) {
+      this.registrationPending = true
+      logger.warn('failed to sync local chat models', { error: String(error) })
+    }
+  }
+
+  async remove(id: LocalModelBundleId): Promise<{ removed: boolean }> {
+    const current = this.operations.get(id)
+    if (current?.phase === 'removing') return current.promise
     const bundle =
-      this.activeBundle(id) ??
+      current?.target ??
       findBuiltinBundle(id) ??
       localModelStorageService.getInstallation(id)?.bundle ??
       localModelStorageService.getPendingInstallation(id)?.bundle
     if (!bundle) {
-      this.installers.delete(id)
+      this.interruptions.delete(id)
       return { removed: true }
     }
-    const result = await this.installerFor(bundle).remove()
-    if (result.removed) this.installers.delete(id)
-    return result
+    const hooks = taskHooksFor(bundle.task, id)
+    const releaseGuard = hooks.acquireRemovalGuard?.()
+    if (hooks.acquireRemovalGuard && !releaseGuard) return { removed: false }
+    const promise = Promise.resolve()
+      .then(async () => {
+        if (current) await this.cancelDownload(current)
+        await this.bundleSweeps.get(id)
+        await hooks.terminateRuntimeThen(() => localModelStorageService.removeBundle(bundle))
+        await hooks.afterRemove?.()
+        this.syncRegistration()
+        await this.collectUnusedRuntimes()
+        this.interruptions.delete(id)
+        this.publishStatus(bundle, { status: 'not_downloaded', percent: 0 })
+        return { removed: true }
+      })
+      .finally(() => {
+        this.operations.delete(id)
+        releaseGuard?.()
+      })
+    this.operations.set(id, { phase: 'removing', target: bundle, promise })
+    return promise
   }
 
   isDefaultModelReady(task: ModelTask): boolean {
@@ -354,67 +463,18 @@ export class LocalModelService extends BaseService {
   }
 
   isModelReady(modelId: LocalModelBundleId): boolean {
-    return this.statusInstaller(modelId).getStatus() === 'ready'
+    if (this.operations.has(modelId)) return false
+    return getBundleStatus(this.statusBundle(modelId), this.interruptions.get(modelId)).status === 'ready'
   }
 
   isHardwareAccelerationSupported(): boolean {
     return isLocalInferenceHardwareAccelerationSupported()
   }
 
-  private activeBundle(id: LocalModelBundleId) {
-    const installer = this.installers.get(id)
-    return installer && !installer.isIdle() ? installer.getBundle() : undefined
-  }
-
-  private statusInstaller(id: LocalModelBundleId) {
-    const bundle = this.activeBundle(id) ?? findBuiltinBundle(id) ?? displayedChat(chatVersions(id))?.bundle
+  private statusBundle(id: LocalModelBundleId) {
+    const bundle = this.operations.get(id)?.target ?? findBuiltinBundle(id) ?? displayedChat(chatVersions(id))?.bundle
     if (!bundle) throw new Error(`Unknown local model bundle: ${id}`)
-    return this.installerFor(bundle)
-  }
-
-  private installerFor(bundle: ModelBundle): BundleInstaller {
-    const existing = this.installers.get(bundle.id)
-    if (existing && (!existing.isIdle() || existing.getBundle() === bundle)) return existing
-    const installer = this.createInstaller(bundle)
-    this.installers.set(bundle.id, installer)
-    return installer
-  }
-
-  private waitForPathsSweep(bundle: ModelBundle, signal: AbortSignal): Promise<void> {
-    const pending = new Set<Promise<void>>()
-    const own = this.bundleSweeps.get(bundle.id)
-    if (own) pending.add(own)
-    for (const artifact of requiredArtifacts(bundle.runtime)) {
-      for (const sweep of this.artifactBundleSweeps.get(artifact) ?? []) {
-        pending.add(sweep)
-      }
-    }
-    if (signal.aborted) return Promise.reject(this.abortError(signal))
-    if (pending.size === 0) return Promise.resolve()
-
-    const allSweeps = Promise.all(pending).then(() => undefined)
-    return new Promise<void>((resolve, reject) => {
-      const onAbort = () => {
-        cleanup()
-        reject(this.abortError(signal))
-      }
-      const cleanup = () => signal.removeEventListener('abort', onAbort)
-      signal.addEventListener('abort', onAbort, { once: true })
-      allSweeps.then(
-        () => {
-          cleanup()
-          resolve()
-        },
-        (error) => {
-          cleanup()
-          reject(error)
-        }
-      )
-    })
-  }
-
-  private abortError(signal: AbortSignal): Error {
-    return signal.reason instanceof Error ? signal.reason : new Error('aborted')
+    return bundle
   }
 
   private publishStatus(bundle: ModelBundle, snapshot: LocalModelStatusSnapshot): void {
@@ -422,7 +482,7 @@ export class LocalModelService extends BaseService {
     const cacheService = application.get('CacheService')
     const snapshots = cacheService.getShared(LOCAL_MODEL_STATUS_CACHE_KEY) ?? {}
     if (bundle.task === 'llm' && snapshot.status !== 'downloading' && snapshot.status !== 'unsupported') {
-      const size = localModelStorageService.chatDownloadSize(bundle)
+      const size = chatDownloadSize(bundle)
       if (size) {
         const totalWeights = bundle.files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
         const keptBytes = snapshot.status === 'ready' ? 0 : totalWeights - size.weights
@@ -444,25 +504,7 @@ export class LocalModelService extends BaseService {
     cacheService.setShared(LOCAL_MODEL_STATUS_CACHE_KEY, { ...snapshots, [id]: snapshot })
   }
 
-  private async gcSharedArtifacts(): Promise<void> {
-    const known = new Set<SharedArtifactId>()
-    const stillNeeded = new Set<SharedArtifactId>()
-
-    for (const bundle of this.knownBundles()) {
-      const installed = localModelStorageService.scanBundleFiles(bundle).status === 'installed'
-      for (const artifact of requiredArtifacts(bundle.runtime)) {
-        known.add(artifact)
-        if (installed) stillNeeded.add(artifact)
-      }
-    }
-
-    for (const artifact of known) {
-      if (stillNeeded.has(artifact)) continue
-      try {
-        await localModelStorageService.removeArtifactIfUnused(artifact)
-      } catch (error) {
-        logger.warn('failed to remove an unused shared runtime', { artifact, error: String(error) })
-      }
-    }
+  private collectUnusedRuntimes() {
+    return runtimeArtifactManager.collectUnused((id) => localModelStorageService.referencesRuntime(id))
   }
 }

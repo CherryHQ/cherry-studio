@@ -12,8 +12,9 @@ import type { BundleFile } from '@cherrystudio/provider-registry'
 import type * as BundleDownloadModule from '../../acquisition/bundleDownload'
 import type * as ArtifactModule from '../../acquisition/runtimeArtifacts'
 import type * as TarballArtifactModule from '../../acquisition/tarballArtifact'
-import type { TaskHooks, PublishLocalModelStatus } from '../BundleInstaller'
+import type { PublishLocalModelStatus } from '../BundleInstaller'
 import type { ModelBundle } from '../modelBundles'
+import { chatRuntimeDir, getBundleStatus } from '../modelResources'
 
 let rootDir: string
 
@@ -71,7 +72,7 @@ vi.mock('../../acquisition/runtimeArtifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof ArtifactModule>()
   return { ...actual, currentPlatformKey: () => 'darwin-arm64' }
 })
-const { BundleInstaller } = await import('../BundleInstaller')
+const { installBundle } = await import('../BundleInstaller')
 
 const FILES: BundleFile[] = [
   {
@@ -106,25 +107,10 @@ const BUNDLE: ModelBundle = {
 const INSTALL_SUBDIR = 'org/model'
 const GLOBAL_FIRST = async () => 'global-first' as const
 
-let terminateRuntimeThen: Mock<TaskHooks['terminateRuntimeThen']>
-let acquireRemovalGuard: Mock<NonNullable<TaskHooks['acquireRemovalGuard']>>
-let releaseRemovalGuard: Mock<() => void>
-let afterRemove: Mock<NonNullable<TaskHooks['afterRemove']>>
 let publishStatus: Mock<PublishLocalModelStatus>
-let finalizeSharedArtifacts: Mock<() => Promise<void>>
-let manager: InstanceType<typeof BundleInstaller>
-
-function newManager(bundle = BUNDLE) {
-  return new BundleInstaller(
-    bundle,
-    {
-      acquireRemovalGuard,
-      terminateRuntimeThen: terminateRuntimeThen as TaskHooks['terminateRuntimeThen'],
-      afterRemove
-    },
-    publishStatus,
-    finalizeSharedArtifacts
-  )
+let controller: AbortController
+function install(target: ModelBundle, resolvePreference: Parameters<typeof installBundle>[0]['resolvePreference']) {
+  return installBundle({ target, signal: controller.signal, resolvePreference, onProgress: publishStatus })
 }
 
 function writeFiles(...relPaths: string[]): void {
@@ -146,16 +132,11 @@ function statusUpdates(): Array<{ status: string; percent: number; errorCode?: s
 beforeEach(() => {
   vi.clearAllMocks()
   rootDir = mkdtempSync(path.join(tmpdir(), 'bundle-installer-test-'))
-  releaseRemovalGuard = vi.fn()
-  acquireRemovalGuard = vi.fn(() => releaseRemovalGuard)
-  afterRemove = vi.fn(async () => {})
   publishStatus = vi.fn()
-  finalizeSharedArtifacts = vi.fn(async () => {})
-  terminateRuntimeThen = vi.fn(async <T>(after: () => Promise<T>) => after())
   artifactInstalled.mockReturnValue(true)
   installArtifact.mockResolvedValue(undefined)
   downloadBundleFiles.mockReset().mockImplementation(async () => installComplete())
-  manager = newManager()
+  controller = new AbortController()
 })
 
 afterEach(() => rmSync(rootDir, { recursive: true, force: true }))
@@ -177,13 +158,18 @@ it('keeps the previous GGUF available through a failed upgrade and removes both 
   const old = materializeChatModel(release).bundle
   const next = materializeChatModel({ ...release, files: [{ ...release.files[0], sha256: 'b'.repeat(64) }] }).bundle
   vi.mocked(net.fetch).mockImplementation(async () => new Response('verified regional weights'))
-  await expect(newManager(old).download(GLOBAL_FIRST)).resolves.toBe('ready')
-  await expect(newManager(next).download(GLOBAL_FIRST)).rejects.toThrow()
+  await expect(install(old, GLOBAL_FIRST)).resolves.toEqual({ kind: 'installed', target: old })
+  const result = await install(next, GLOBAL_FIRST)
+  expect(result).toMatchObject({ kind: 'failed', target: next })
+  if (result.kind !== 'failed') throw new Error('Expected upgrade failure')
+  const failure = { kind: result.kind, revision: next.releaseId, detail: result.detail }
+  expect(getBundleStatus(next, failure).status).toBe('error')
+  expect(getBundleStatus(old, failure).status).toBe('ready')
   storage.restoreInstallations()
-  expect(newManager(old).getStatus()).toBe('ready')
-  expect(storage.chatRuntimeDir(old, false)).toBe(storage.bundleInstallDir(old))
-  expect(storage.chatRuntimeDir(next, false)).toBeNull()
-  await newManager(old).remove()
+  expect(getBundleStatus(old).status).toBe('ready')
+  expect(chatRuntimeDir(old, false)).toBe(storage.bundleInstallDir(old))
+  expect(chatRuntimeDir(next, false)).toBeNull()
+  await storage.removeBundle(old)
   expect(storage.getInstallation(old.id)).toBeUndefined()
   expect(storage.getPendingInstallation(old.id)).toBeUndefined()
   expect(existsSync(storage.bundleRootDir(old))).toBe(false)
@@ -227,24 +213,25 @@ describe('Qwen3 TTS regional downloads', () => {
 
   it('uses the verified mirror for the remaining files after one release 404', async () => {
     const { bundle, requests, scan } = await setupTts()
-    const installer = newManager(bundle)
-    await expect(installer.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    await expect(install(bundle, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'installed' })
     expect(scan().status).toBe('installed')
-    expect(installer.getStatus()).toBe('ready')
+    expect(getBundleStatus(bundle).status).toBe('ready')
     expect(requests.filter((url) => url.startsWith('https://github.com/'))).toHaveLength(1)
     expect(requests.filter((url) => url.startsWith('https://www.modelscope.cn/'))).toHaveLength(bundle.files.length)
   })
 
   it('reports both weight failures, preserves verified files and retries only missing files', async () => {
     const { bundle, requests, scan, setOffline } = await setupTts()
-    const installer = newManager(bundle)
     setOffline(true)
-    await expect(installer.download(GLOBAL_FIRST)).rejects.toThrow('ERR_ADDRESS_INVALID')
+    const result = await install(bundle, GLOBAL_FIRST)
+    expect(result).toMatchObject({
+      kind: 'failed',
+      error: expect.objectContaining({ message: expect.stringContaining('ERR_ADDRESS_INVALID') })
+    })
     expect(readdirSync(rootDir).sort()).toEqual(['config.json', 'generation_config.json', 'merges.txt'])
     expect(scan().status).toBe('incomplete')
-    expect(newManager(bundle).getStatusInfo()).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
+    expect(getBundleStatus(bundle)).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
     const failure = {
-      status: 'error',
       errorCode: 'download_failed',
       errorDetail: {
         target: bundle.id + '/model.safetensors',
@@ -254,26 +241,25 @@ describe('Qwen3 TTS regional downloads', () => {
         ]
       }
     }
-    expect(publishStatus).toHaveBeenLastCalledWith({ ...failure, percent: 0 })
-    expect(installer.getStatusInfo()).toEqual(failure)
+    expect(result).toMatchObject({ detail: failure })
     requests.length = 0
     setOffline(false)
-    await expect(installer.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    await expect(install(bundle, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'installed' })
     expect(requests[0]).toContain('github.com/')
     expect(requests).toHaveLength(bundle.files.length - 3 + 1)
-    expect(installer.getStatusInfo()).toEqual({ status: 'ready' })
+    expect(getBundleStatus(bundle)).toEqual({ status: 'ready' })
   })
 })
 
 describe('status', () => {
   it('reports not_downloaded when nothing is on disk', () => {
-    expect(manager.getStatus()).toBe('not_downloaded')
+    expect(getBundleStatus(BUNDLE).status).toBe('not_downloaded')
   })
 
   it('reports ready once every file and the shared runtime are present', () => {
     installComplete()
 
-    expect(manager.getStatus()).toBe('ready')
+    expect(getBundleStatus(BUNDLE).status).toBe('ready')
   })
 
   it('identifies a missing shared runtime when model files are present', () => {
@@ -282,25 +268,21 @@ describe('status', () => {
     installComplete()
     artifactInstalled.mockReturnValue(false)
 
-    expect(manager.getStatusInfo()).toEqual({ status: 'not_downloaded', hintCode: 'missing_shared_runtime' })
-    expect(manager.getStatusSnapshot()).toEqual({
-      status: 'not_downloaded',
-      percent: 0,
-      hintCode: 'missing_shared_runtime'
-    })
+    expect(getBundleStatus(BUNDLE)).toEqual({ status: 'not_downloaded', hintCode: 'missing_shared_runtime' })
   })
 
   it('reports why a partial install failed via the incomplete_cache code', () => {
     writeFiles('config.json')
 
-    expect(manager.getStatusInfo()).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
+    expect(getBundleStatus(BUNDLE)).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
   })
 
   it('logs an incomplete install once rather than on every status poll', () => {
+    getBundleStatus(BUNDLE)
     writeFiles('config.json')
 
-    expect(manager.getStatus()).toBe('error')
-    expect(manager.getStatus()).toBe('error')
+    expect(getBundleStatus(BUNDLE).status).toBe('error')
+    expect(getBundleStatus(BUNDLE).status).toBe('error')
 
     expect(mockMainLoggerService.warn).toHaveBeenCalledTimes(1)
     expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
@@ -316,7 +298,7 @@ describe('download', () => {
     // ~614MB of weights that already landed.
     writeFiles('onnx/model.onnx')
 
-    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'installed' })
 
     expect(downloadBundleFiles).toHaveBeenCalledWith(
       BUNDLE,
@@ -338,26 +320,24 @@ describe('download', () => {
       installComplete()
     })
 
-    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'installed' })
 
     // Two phases on one scale — a phase restarting at 0 is what snapped the bar back.
     const percents = statusUpdates().map((payload) => payload.percent)
     expect(percents).toEqual([...percents].sort((a, b) => a - b))
-    expect(percents.at(-1)).toBe(100)
-    expect(statusUpdates().at(-1)?.status).toBe('ready')
+    expect(getBundleStatus(BUNDLE).status).toBe('ready')
   })
 
   it('reports each stage in order: preparing, then the shared runtime, then the model files', async () => {
     artifactInstalled.mockReturnValue(false)
     installArtifact.mockImplementation(async () => artifactInstalled.mockReturnValue(true))
 
-    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'installed' })
 
     const stages = statusUpdates()
       .map((payload) => (payload as { stage?: string }).stage)
       .filter((stage, index, all) => stage && stage !== all[index - 1])
     expect(stages).toEqual(['preparing', 'runtime', 'weights'])
-    expect(statusUpdates().at(-1)).toEqual({ status: 'ready', percent: 100 })
   })
 
   it('includes the current progress, stage and mirror in a status snapshot while downloading', async () => {
@@ -378,9 +358,9 @@ describe('download', () => {
         })
     )
 
-    const download = manager.download(GLOBAL_FIRST)
+    const download = install(BUNDLE, GLOBAL_FIRST)
     await vi.waitFor(() =>
-      expect(manager.getStatusSnapshot()).toEqual({
+      expect(publishStatus.mock.calls.at(-1)![0]).toEqual({
         status: 'downloading',
         percent: 40,
         stage: 'weights',
@@ -388,45 +368,31 @@ describe('download', () => {
       })
     )
 
-    const cancellation = manager.cancel()
-    await expect(download).resolves.toBe('cancelled')
-    await expect(cancellation).resolves.toBeUndefined()
-  })
-
-  it('coalesces concurrent callers into a single download', async () => {
-    // The settings card and the knowledge-base entry hit the same manager; two downloads
-    // would write the same files twice and double the bytes fetched.
-    const [first, second] = await Promise.all([manager.download(GLOBAL_FIRST), manager.download(GLOBAL_FIRST)])
-
-    expect(first).toBe('ready')
-    expect(second).toBe('ready')
-    expect(downloadBundleFiles).toHaveBeenCalledTimes(1)
+    controller.abort()
+    await expect(download).resolves.toMatchObject({ kind: 'cancelled' })
   })
 
   it('reports a cancel as cancelled rather than as a failure', async () => {
     downloadBundleFiles.mockImplementation((_bundle, _files, options: { signal: AbortSignal }) => {
-      void manager.cancel()
+      controller.abort()
       return Promise.reject(options.signal.reason ?? new Error('aborted'))
     })
 
-    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('cancelled')
+    await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'cancelled' })
 
     expect(statusUpdates().some((payload) => payload.status === 'error')).toBe(false)
-    expect(statusUpdates().at(-1)).toMatchObject({ status: 'not_downloaded', percent: 0 })
-    expect(manager.getStatus()).toBe('not_downloaded')
+    expect(getBundleStatus(BUNDLE).status).toBe('not_downloaded')
   })
 
   it('keeps the committed bundle ready when cancellation arrives after the final write', async () => {
     downloadBundleFiles.mockImplementation(async () => {
       installComplete()
-      void manager.cancel()
+      controller.abort()
     })
 
-    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'installed' })
 
-    expect(finalizeSharedArtifacts).not.toHaveBeenCalled()
-    expect(statusUpdates().at(-1)).toEqual({ status: 'ready', percent: 100 })
-    expect(manager.getStatus()).toBe('ready')
+    expect(getBundleStatus(BUNDLE).status).toBe('ready')
   })
 
   it('can cancel while the mirror region decision is pending', async () => {
@@ -435,68 +401,12 @@ describe('download', () => {
       resolveRegion = resolve
     })
 
-    const download = manager.download(() => regionDecision)
+    const download = install(BUNDLE, () => regionDecision)
     expect(statusUpdates()).toEqual([{ status: 'downloading', percent: 0, stage: 'preparing' }])
-    const cancellation = manager.cancel()
-    await expect(download).resolves.toBe('cancelled')
-    await expect(cancellation).resolves.toBeUndefined()
+    controller.abort()
+    await expect(download).resolves.toMatchObject({ kind: 'cancelled' })
     expect(downloadBundleFiles).not.toHaveBeenCalled()
     resolveRegion?.('china-first')
-  })
-
-  it('keeps a failed attempt draining until cleanup finishes, then starts a fresh retry', async () => {
-    let finishCleanup: (() => void) | undefined
-    downloadBundleFiles.mockRejectedValueOnce(new Error('download failed'))
-    finalizeSharedArtifacts.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishCleanup = resolve
-        })
-    )
-
-    const first = manager.download(GLOBAL_FIRST)
-    void first.catch(() => {})
-    await vi.waitFor(() => expect(finishCleanup).toBeDefined())
-    expect(manager.getStatus()).toBe('downloading')
-    expect(statusUpdates().some((payload) => payload.status === 'error')).toBe(false)
-
-    const retry = manager.download(GLOBAL_FIRST)
-    expect(downloadBundleFiles).toHaveBeenCalledOnce()
-    finishCleanup?.()
-
-    await expect(first).rejects.toThrow('download failed')
-    await expect(retry).resolves.toBe('ready')
-    expect(downloadBundleFiles).toHaveBeenCalledTimes(2)
-    expect(statusUpdates().at(-1)?.status).toBe('ready')
-  })
-
-  it('starts a fresh retry after a cancelled attempt finishes cleanup', async () => {
-    let finishCleanup: (() => void) | undefined
-    downloadBundleFiles.mockImplementationOnce(
-      (_bundle, _files, options: { signal: AbortSignal }) =>
-        new Promise<void>((_resolve, reject) => {
-          options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })
-        })
-    )
-    finalizeSharedArtifacts.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishCleanup = resolve
-        })
-    )
-
-    const first = manager.download(GLOBAL_FIRST)
-    await vi.waitFor(() => expect(downloadBundleFiles).toHaveBeenCalledOnce())
-    const cancellation = manager.cancel()
-    const retry = manager.download(GLOBAL_FIRST)
-    await vi.waitFor(() => expect(finishCleanup).toBeDefined())
-    expect(downloadBundleFiles).toHaveBeenCalledOnce()
-
-    finishCleanup?.()
-    await expect(first).resolves.toBe('cancelled')
-    await expect(cancellation).resolves.toBeUndefined()
-    await expect(retry).resolves.toBe('ready')
-    expect(downloadBundleFiles).toHaveBeenCalledTimes(2)
   })
 
   it('keeps a complete model on disk when the runtime-only repair fails', async () => {
@@ -506,7 +416,10 @@ describe('download', () => {
     artifactInstalled.mockReturnValue(false)
     installArtifact.mockRejectedValueOnce(new Error('every registry mirror failed'))
 
-    await expect(manager.download(GLOBAL_FIRST)).rejects.toThrow('every registry mirror failed')
+    await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({
+      kind: 'failed',
+      error: expect.objectContaining({ message: expect.stringContaining('every registry mirror failed') })
+    })
 
     expect(downloadBundleFiles).not.toHaveBeenCalled()
     expect(readdirSync(path.join(rootDir, INSTALL_SUBDIR))).toContain('config.json')
@@ -516,170 +429,14 @@ describe('download', () => {
     installComplete()
     artifactInstalled.mockReturnValue(false)
     installArtifact.mockRejectedValueOnce(new Error('every registry mirror failed'))
-    await expect(manager.download(GLOBAL_FIRST)).rejects.toThrow()
-    expect(manager.getStatusInfo()).toEqual({ status: 'error', errorCode: 'download_failed' })
+    await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({
+      kind: 'failed',
+      detail: { errorCode: 'download_failed' }
+    })
 
-    // A fresh manager stands in for an app restart, which clears the in-memory
-    // last-failure flag that otherwise pins the card to `error` for the rest of the run.
     artifactInstalled.mockReturnValue(true)
 
-    expect(newManager().getStatus()).toBe('ready')
-  })
-})
-
-describe('remove', () => {
-  it('keeps the files when the task refuses removal', async () => {
-    acquireRemovalGuard.mockReturnValueOnce(undefined)
-    installComplete()
-
-    await expect(manager.remove()).resolves.toEqual({ removed: false })
-
-    expect(terminateRuntimeThen).not.toHaveBeenCalled()
-    expect(manager.getStatus()).toBe('ready')
-  })
-
-  it('releases the runtime before deleting, and deletes the bundle root whole', async () => {
-    installComplete()
-
-    await expect(manager.remove()).resolves.toEqual({ removed: true })
-
-    // The worker holds the weights open — release it first or the unlink fails on Windows.
-    expect(terminateRuntimeThen).toHaveBeenCalledOnce()
-    expect(afterRemove).toHaveBeenCalledOnce()
-    // The whole root, so no empty `org/` parent chain survives the removal.
-    expect(existsSync(rootDir)).toBe(false)
-    expect(releaseRemovalGuard).toHaveBeenCalledOnce()
-    expect(statusUpdates().at(-1)).toMatchObject({ status: 'not_downloaded', percent: 0 })
-  })
-
-  it('cancels and settles an active download before deleting its files', async () => {
-    downloadBundleFiles.mockImplementation(
-      (_bundle, _files, options: { signal: AbortSignal }) =>
-        new Promise<void>((_resolve, reject) => {
-          options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })
-        })
-    )
-    const download = manager.download(GLOBAL_FIRST)
-    await vi.waitFor(() => expect(downloadBundleFiles).toHaveBeenCalledOnce())
-
-    const removal = manager.remove()
-
-    await expect(download).resolves.toBe('cancelled')
-    await expect(removal).resolves.toEqual({ removed: true })
-    expect(existsSync(rootDir)).toBe(false)
-  })
-
-  it('holds the removal guard until the deletion actually completes', async () => {
-    // Releasing on the synchronous return would let a re-download start writing files
-    // the pending deletion is still walking.
-    let finishDeletion: (() => void) | undefined
-    terminateRuntimeThen.mockImplementationOnce(
-      (after: () => Promise<unknown>) =>
-        new Promise((resolve) => {
-          finishDeletion = () => resolve(after())
-        })
-    )
-
-    const pending = manager.remove()
-    await vi.waitFor(() => expect(finishDeletion).toBeDefined())
-    expect(releaseRemovalGuard).not.toHaveBeenCalled()
-    await expect(manager.download(GLOBAL_FIRST)).rejects.toThrow(/being removed/)
-
-    finishDeletion?.()
-    await expect(pending).resolves.toEqual({ removed: true })
-    expect(releaseRemovalGuard).toHaveBeenCalledOnce()
-  })
-
-  it('releases the removal guard when the deletion fails', async () => {
-    terminateRuntimeThen.mockRejectedValueOnce(new Error('disk busy'))
-
-    await expect(manager.remove()).rejects.toThrow('disk busy')
-
-    expect(afterRemove).not.toHaveBeenCalled()
-    expect(releaseRemovalGuard).toHaveBeenCalledOnce()
-  })
-
-  it('runs dependent preference cleanup only after the files are deleted', async () => {
-    installComplete()
-    const order: string[] = []
-    terminateRuntimeThen.mockImplementationOnce(async (after: () => Promise<unknown>) => {
-      await after()
-      order.push('deleted')
-    })
-    afterRemove.mockImplementationOnce(async () => {
-      order.push('preferences')
-    })
-    finalizeSharedArtifacts.mockImplementationOnce(async () => {
-      order.push('artifacts')
-    })
-    publishStatus.mockImplementationOnce(() => {
-      order.push('status')
-    })
-
-    await manager.remove()
-
-    expect(order).toEqual(['deleted', 'preferences', 'artifacts', 'status'])
-  })
-})
-
-describe('install state sync', () => {
-  // Stands in for state that must exist only while the model is installed (a model-selector row).
-  let listed: boolean | undefined
-  let syncInstallState: Mock<NonNullable<TaskHooks['syncInstallState']>>
-
-  beforeEach(() => {
-    listed = undefined
-    syncInstallState = vi.fn(async (installed: boolean) => {
-      listed = installed
-    })
-    manager = new BundleInstaller(
-      BUNDLE,
-      { terminateRuntimeThen: terminateRuntimeThen as TaskHooks['terminateRuntimeThen'], syncInstallState },
-      publishStatus,
-      finalizeSharedArtifacts
-    )
-  })
-
-  it('lists the model once its download completes', async () => {
-    await manager.download(GLOBAL_FIRST)
-
-    expect(listed).toBe(true)
-  })
-
-  it('leaves a cancelled download unlisted', async () => {
-    downloadBundleFiles.mockImplementation((_bundle, _files, options: { signal: AbortSignal }) => {
-      void manager.cancel()
-      return Promise.reject(options.signal.reason ?? new Error('aborted'))
-    })
-
-    await manager.download(GLOBAL_FIRST)
-
-    expect(listed).toBeUndefined()
-  })
-
-  it('unlists the model once its files are removed', async () => {
-    installComplete()
-
-    await manager.remove()
-
-    expect(listed).toBe(false)
-  })
-
-  it('reads the install state from disk at startup', async () => {
-    installComplete()
-    await manager.syncInstallState()
-    expect(listed).toBe(true)
-
-    rmSync(rootDir, { recursive: true, force: true })
-    await manager.syncInstallState()
-    expect(listed).toBe(false)
-  })
-
-  it('still reports a completed download as ready when the sync fails', async () => {
-    syncInstallState.mockRejectedValueOnce(new Error('database is locked'))
-
-    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('ready')
-    expect(statusUpdates().at(-1)).toMatchObject({ status: 'ready' })
+    expect(getBundleStatus(BUNDLE).status).toBe('ready')
   })
 })
 
@@ -697,12 +454,6 @@ describe('chat download space preflight with resumable partials', () => {
       id: 'chat-resume',
       files: [{ ...source.files[0], relPath: 'model.gguf', sha256: sha, sizeBytes: total }]
     })
-    const chatManager = new BundleInstaller(
-      chatBundle,
-      { terminateRuntimeThen: terminateRuntimeThen as TaskHooks['terminateRuntimeThen'] },
-      publishStatus,
-      finalizeSharedArtifacts
-    )
     const target = path.join(storage.bundleInstallDir(chatBundle), 'model.gguf')
     mkdirSync(path.dirname(target), { recursive: true })
     writeFileSync(`${target}.part`, Buffer.alloc(total))
@@ -719,25 +470,28 @@ describe('chat download space preflight with resumable partials', () => {
         }
       )
 
-      await expect(chatManager.download(GLOBAL_FIRST)).rejects.toMatchObject({ code: 'ENOSPC' })
+      await expect(install(chatBundle, GLOBAL_FIRST)).resolves.toMatchObject({
+        kind: 'failed',
+        error: { code: 'ENOSPC' },
+        detail: { errorCode: 'insufficient_disk' }
+      })
       expect(downloadBundleFiles).toHaveBeenCalledOnce()
-      expect(statusUpdates().at(-1)).toMatchObject({ status: 'error', errorCode: 'insufficient_disk' })
     } finally {
       statfsOverride.freeBytes = undefined
     }
   })
 
-  it('keeps getStatusInfo as not_downloaded after cancelling a multi-file download mid-way, while fresh instances flag incomplete_cache', async () => {
+  it('distinguishes interrupted downloads from incomplete files discovered at startup', async () => {
     downloadBundleFiles.mockImplementationOnce(async (_bundle, _files, options: { signal: AbortSignal }) => {
       writeFiles('config.json')
-      void manager.cancel()
+      controller.abort()
       throw options.signal.reason ?? new Error('download cancelled')
     })
 
-    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('cancelled')
+    await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'cancelled' })
 
-    expect(manager.getStatusInfo()).toEqual({ status: 'not_downloaded' })
-    expect(newManager().getStatusInfo()).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
+    expect(getBundleStatus(BUNDLE, { kind: 'cancelled', revision: BUNDLE.id })).toEqual({ status: 'not_downloaded' })
+    expect(getBundleStatus(BUNDLE)).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
   })
 
   it('transitions stage to verifying before hashing and clears speed/ETA', async () => {
@@ -750,17 +504,17 @@ describe('chat download space preflight with resumable partials', () => {
         options.onSource?.('modelscope.cn')
         options.onBytes?.(1024)
         options.onVerifying?.()
-        expect(manager.getStatusSnapshot()).toMatchObject({
+        expect(publishStatus.mock.calls.at(-1)![0]).toMatchObject({
           status: 'downloading',
           stage: 'verifying'
         })
-        expect(manager.getStatusSnapshot().bytesPerSecond).toBeUndefined()
-        expect(manager.getStatusSnapshot().etaSeconds).toBeUndefined()
+        expect(publishStatus.mock.calls.at(-1)![0].bytesPerSecond).toBeUndefined()
+        expect(publishStatus.mock.calls.at(-1)![0].etaSeconds).toBeUndefined()
         installComplete()
       }
     )
 
-    await expect(manager.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    await expect(install(BUNDLE, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'installed' })
     expect(statusUpdates().some((s) => (s as { stage?: string }).stage === 'verifying')).toBe(true)
   })
 
@@ -769,12 +523,6 @@ describe('chat download space preflight with resumable partials', () => {
       ...BUNDLE,
       files: [{ ...FILES[1], sizeBytes: 1_000 }]
     }
-    const sizedManager = new BundleInstaller(
-      sizedBundle,
-      { terminateRuntimeThen: terminateRuntimeThen as TaskHooks['terminateRuntimeThen'] },
-      publishStatus,
-      finalizeSharedArtifacts
-    )
 
     vi.useFakeTimers()
     try {
@@ -787,12 +535,12 @@ describe('chat download space preflight with resumable partials', () => {
           options.onBytes?.(0, -600)
           vi.advanceTimersByTime(300)
           options.onBytes?.(600, 600)
-          expect(sizedManager.getStatusSnapshot().etaSeconds).toBeGreaterThan(0)
+          expect(publishStatus.mock.calls.at(-1)![0].etaSeconds).toBeGreaterThan(0)
           writeFiles('onnx/model.onnx')
         }
       )
 
-      await expect(sizedManager.download(GLOBAL_FIRST)).resolves.toBe('ready')
+      await expect(install(sizedBundle, GLOBAL_FIRST)).resolves.toMatchObject({ kind: 'installed' })
     } finally {
       vi.useRealTimers()
     }

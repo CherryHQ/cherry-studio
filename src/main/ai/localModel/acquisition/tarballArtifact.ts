@@ -348,7 +348,16 @@ export async function removeArtifact(artifact: SharedArtifact): Promise<void> {
 
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await fs.promises.rm(installDir, { recursive: true, force: true })
+      // Staging belongs to resumable downloads, even after the last installed model is removed.
+      const staging = artifactStagingDir(artifact)
+      if (fs.existsSync(staging)) {
+        for (const entry of await fs.promises.readdir(installDir)) {
+          const target = path.join(installDir, entry)
+          if (target !== staging) await fs.promises.rm(target, { recursive: true, force: true })
+        }
+      } else {
+        await fs.promises.rm(installDir, { recursive: true, force: true })
+      }
       return
     } catch (error) {
       const delayMs = isTransientWindowsRemovalError(error)

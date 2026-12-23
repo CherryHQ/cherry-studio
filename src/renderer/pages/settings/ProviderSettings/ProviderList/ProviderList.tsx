@@ -144,7 +144,6 @@ export default function ProviderList({
     if (!searchText.trim()) return null
     const map = new Map<string, string>()
     for (const m of allModels) {
-      if (m.providerId === LOCAL_LLM_PROVIDER_ID && !m.isEnabled) continue
       const prev = map.get(m.providerId)
       const next = `${m.name} ${m.apiModelId ?? ''}`
       map.set(m.providerId, prev ? `${prev} ${next}` : next)

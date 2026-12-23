@@ -36,8 +36,10 @@ src/main/ai/localModel/
 ├── installation/
 │   ├── modelBundles.ts           ← release mapping, desktop paths and engine selection
 │   ├── modelResolution.ts        ← Registry candidates and local release views
-│   ├── LocalModelStorageService.ts ← disk state, installed paths, shared artifacts
-│   └── BundleInstaller.ts          ← one bundle's download/cancel/remove lifecycle
+│   ├── LocalModelStorageService.ts ← model files, manifests and runtime references
+│   ├── RuntimeArtifactManager.ts  ← shared downloads, reservations, staging and removal
+│   ├── modelResources.ts          ← combined file and runtime checks
+│   └── BundleInstaller.ts          ← installation attempts, progress and cancellation
 ├── runtime/
 │   ├── modelRuntime.ts            ← task and engine bindings, required native artifacts
 │   ├── InferenceServiceBase.ts    ← typed utility-process host and per-task queue
@@ -192,15 +194,11 @@ LFS pointers and captive-portal pages as a side effect.
 
 ## Install state comes from disk
 
-`LocalModelStorageService` derives state by scanning, and stores nothing. A recorded flag drifts
-the moment a user clears a directory behind the app's back, and recovering from "the
-database says installed, the disk disagrees" is worse than the scan it would save.
-
-Scanning checks existence and `minBytes` — never `sha256`. Hashing ~700MB of weights on
-every status query would trade a correct answer for an unusable one; checksums are enforced
-where the bytes arrive instead. The floor still catches the case that matters: a truncated
-stub left by a killed download from before checksums existed, which would otherwise read
-as a complete model and fail at load time.
+`LocalModelStorageService` checks native model files against their minimum sizes.
+For GGUF it checks the file sizes and identities recorded in the installation manifest.
+The downloader verifies SHA-256 when the bytes arrive. Status queries do not hash weights.
+`modelResources.ts` combines these checks with runtime availability and download sizes
+from `RuntimeArtifactManager`. Neither resource owner depends on the other.
 
 FunASR Nano installs the compatibility decoder as `llm.int8.compat.onnx`. An older
 `llm.int8.onnx` does not satisfy readiness: the existing incomplete-install retry downloads
@@ -248,13 +246,22 @@ must match the target's OS and architecture.
 
 ## Installing and removing
 
-`BundleInstaller` owns one bundle's lifecycle — status, download with progress,
-cancellation, removal — and is generic over the catalog. `LocalModelService` creates one
-installer for every catalog entry and exposes the management API, so a new bundle does not
-need a second registration site. The installer's attempt remains active through shared-
-artifact cleanup, and only then publishes its terminal state; retry cannot observe a failed
-attempt that is still draining. It publishes `downloading` as soon as the attempt is
-registered, so a pending region probe is visible and cancellable in every window.
+`LocalModelService` owns one active operation per logical bundle ID. An absent entry
+means idle. During installation callers share the pinned target and promise. Cancellation
+and completion move the operation into finalization. Retries wait for finalization and
+recheck removal and shutdown before starting. A removal takes ownership after acquiring
+the task guard, drains any previous download and blocks new ones until cleanup ends.
+
+`installBundle` executes one attempt with a caller-owned abort signal and progress
+callback. It can wait for startup cleanup or a pending region probe without blocking
+cancellation. The service keeps interruption details separately, scoped to the attempted
+release so a failed upgrade cannot override the status of the installed version.
+
+`InstallationResult` identifies the attempted target and reports `installed`, `cancelled`
+or `failed` with the original error. A verified installation takes precedence over a
+late cancellation. The service maps these outcomes to the existing IPC results
+`ready`, `cancelled` or a rejected request. A failed upgrade leaves the previous
+release's status intact when queried after the attempt.
 
 Downloads run shared runtimes first, then the bundle's own **missing** files, on one
 weighted progress scale. Two consequences worth keeping:
@@ -266,10 +273,15 @@ weighted progress scale. Two consequences worth keeping:
   may predate it entirely. Wiping them would turn a failed ~40MB runtime fetch into the loss
   of a complete ~614MB model.
 
-What a task contributes is narrow, and only what the generic installation layer cannot know:
-refusing removal while the model is still referenced, releasing the inference worker around
-the delete, any housekeeping once the files are gone, and mirroring the install state into
-data that should exist only while the model is installed (`syncInstallState`).
+`LocalModelService` handles each installation result once, including when callers share
+a download. After an attempt, removal or startup it checks all committed chat installations,
+including models sharing a repaired runtime. Registration failures leave verified files
+available and are retried on the next chat status refresh.
+
+The service acquires any task-specific removal guard before cancelling a download.
+It waits for the download and startup sweep, then stops inference while Storage deletes
+the bundle root and clears both installation records. Preference cleanup, registration
+updates and runtime collection follow deletion. The guard is released even on failure.
 
 ## Removal
 
@@ -278,18 +290,22 @@ Removing a bundle has two independent questions, and they are answered in differ
 - **Is the bundle itself still in use?** A task-specific concern — the embedding
   model checks whether any knowledge base still references it, and refuses if so. This
   guard belongs with the task, not with the generic installation layer.
-- **Is a shared artifact still needed?** The service removes an artifact only when no other installed bundle needs it.
+- **Is a shared artifact still needed?** Installed and pending bundles can both retain a shared runtime.
 
 `removeModelThen(bundleId, after)` blocks new and queued requests for that model. It stops
 and awaits the worker only when that model is resident, before deleting open weight files.
 Removing an unused model does not terminate another model's active inference. Each adapter
 must release the previous model before loading a different model; residency remains bounded.
 
-`gcSharedArtifacts()` answers the second question, and is the *only* answer: it runs after a
-removal and after an interrupted download alike. Complete bundle files are the durable
-liveness signal; an active attempt holds transient reservations in
-`LocalModelStorageService`. Removal registers itself before touching disk, so a new attempt
-either makes GC skip the artifact or waits for an already-started removal before installing.
+`LocalModelService` requests runtime cleanup after removal or an interrupted download.
+`RuntimeArtifactManager` checks reservations, staging sweeps and current Storage references
+under the same per-artifact lock before admitting removal. Committed and pending GGUF
+manifests retain their dependencies even after catalog withdrawal. Native bundles retain
+theirs while their files are complete. A new reservation waits for an ongoing removal.
+
+Removing installed binaries preserves the runtime staging directory. Startup sweeps each
+runtime once, retaining validated partial downloads and clearing stale extraction files.
+Model file cleanup runs independently for each bundle.
 
 ## Runtime
 
@@ -379,8 +395,9 @@ with its HTTP status or diagnostic code. Retrying clears the previous failure.
 While downloading it also carries the
 `stage` (`preparing`, `runtime`, `weights`) and the mirror host serving the model files; a chat
 model that is not ready carries the bytes still to fetch and the model bytes already kept on
-disk, which the card offers to resume. `BundleInstaller` publishes lifecycle
-changes through that facade, which merges one bundle without replacing the others.
+disk, which the card offers to resume. `installBundle` reports progress.
+`LocalModelService` publishes the final status after cleanup and registration,
+merging one bundle without replacing the others.
 
 The renderer observes the map with the read-only `useSharedCacheValue` hook. On mount,
 `useLocalModel` calls `get_status` only to make Main scan the disk and publish a fresh
@@ -489,16 +506,16 @@ An output limit caps generation even if the request asks for more tokens. Settin
 request uses the saved defaults, with explicit request sampling options taking precedence.
 Changing the context window recreates the context on the next request.
 
-The AI SDK side is the `local-llm` provider (`provider/custom/localLlm`), separate from
-`local-embedding`. The seeder creates its provider row and one model row per chat bundle, with
-the bundle id as `modelId`. Rows start **disabled**: the `llm` task's `syncInstallState`
-enables a row once the bundle is installed and disables it after removal, and
-`LocalModelService` re-syncs from disk at startup. The files on disk remain the install state;
-enabled rows appear in the model selector and under **Local Models** in provider settings.
-The provider appears after the first chat model is installed. Its standard provider header and
-grouped model list support search and filtering. The settings button on each row opens the
-same settings side panel as the local model card, directly over the provider list.
-Removing the last installed chat model hides the provider.
+The seeder creates the `local-llm` provider. Presets and dynamic chat models follow the
+same registration path. `LocalModelService` supplies runnable committed releases to
+`ModelService`, which creates missing rows enabled by default and updates capabilities,
+modalities, reasoning controls and context limits on upgrade. Names, groups, ordering and
+enablement belong to the user. Registration never changes provider enablement.
+
+Uninstalling a model removes it from the available set while preserving its SQLite row
+and references. Model lists and detail reads exclude unavailable local models. Provider
+settings include available models even when disabled. Chat selection also requires the
+model and provider to be enabled. Membership changes invalidate both list and detail reads.
 
 ## Known limits
 

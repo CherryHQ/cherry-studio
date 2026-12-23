@@ -2,7 +2,7 @@ import path from 'node:path'
 
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import { bundleFile, getBuiltinBundle } from '../../installation/modelBundles'
-import { requiredArtifacts } from '../../runtime/modelRuntime'
+import { runtimeReady } from '../../installation/modelResources'
 import type { OcrModelPaths } from './protocol'
 
 /**
@@ -14,7 +14,7 @@ import type { OcrModelPaths } from './protocol'
 export function resolveOcrModelPaths(): OcrModelPaths {
   const bundle = getBuiltinBundle('pp-ocrv6-medium')
   const dir = localModelStorageService.resolveInstalledDir(bundle)
-  const artifactsReady = requiredArtifacts(bundle.runtime).every((id) => localModelStorageService.isArtifactReady(id))
+  const artifactsReady = runtimeReady(bundle)
   if (!dir || !artifactsReady) throw new Error('the local OCR model is not fully downloaded')
   const filePath = (key: string) => path.join(dir, bundleFile(bundle, key).relPath)
   return {

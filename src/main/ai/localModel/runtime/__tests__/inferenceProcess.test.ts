@@ -6,8 +6,8 @@ vi.mock('@application', async () => {
   return mockApplicationFactory()
 })
 
-vi.mock('../../installation/LocalModelStorageService', () => ({
-  localModelStorageService: { artifactPath: (id: string) => `/bindings/${id}.node` }
+vi.mock('../../installation/RuntimeArtifactManager', () => ({
+  runtimeArtifactManager: { entryPath: (id: string) => `/bindings/${id}.node` }
 }))
 
 const { asrInferenceProcess } = await import('../../capabilities/asr/AsrInferenceService')

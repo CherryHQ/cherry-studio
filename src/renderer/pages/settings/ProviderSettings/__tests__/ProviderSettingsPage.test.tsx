@@ -101,7 +101,7 @@ describe('ProviderSettingsPage', () => {
 
     useModelsMock.mockReturnValue({ models: [{ id: `local-llm/${id}`, apiModelId: id, name: 'Qwen3.5 4B' }] })
     view.rerender(<ProviderSettingsPage />)
-    expect(useModelsMock).toHaveBeenCalledWith({ providerId: 'local-llm', enabled: true })
+    expect(useModelsMock).toHaveBeenCalledWith({ providerId: 'local-llm' })
     expect(await screen.findByText('provider-setting-local-llm')).toBeInTheDocument()
 
     searchMock = {}

@@ -10,8 +10,9 @@ import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import { detectLlamaAcceleration } from '../../acquisition/llamaAcceleration'
 import { getSharedArtifact } from '../../acquisition/runtimeArtifacts'
 import { artifactPlatformFiles, platformFilesInstalled } from '../../acquisition/tarballArtifact'
-import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import { bundleFile } from '../../installation/modelBundles'
+import { chatRuntimeDir } from '../../installation/modelResources'
+import { runtimeArtifactManager } from '../../installation/RuntimeArtifactManager'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
 import { videoDecoder } from '../../runtime/modelRuntime'
 import { getLocalChatSettings } from './chatSettings'
@@ -37,7 +38,7 @@ export const llmInferenceProcess = defineUtilityProcess<LlmInferenceContract, Ll
       archives?.length && archives.every((item) => platformFilesInstalled(artifact, item)) ? acceleration : undefined
     return {
       appPath: application.getPath('app.root'),
-      binsDir: path.dirname(path.dirname(localModelStorageService.artifactPath('node-llama-cpp'))),
+      binsDir: path.dirname(path.dirname(runtimeArtifactManager.entryPath('node-llama-cpp'))),
       backend: process.platform === 'darwin' ? 'metal' : (gpu ?? false)
     }
   }
@@ -90,7 +91,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
         const media = input.messages.flatMap((message) =>
           message.role === 'user' ? (message.parts ?? []).filter((part) => part.type === 'file') : []
         )
-        const modelDir = localModelStorageService.chatRuntimeDir(
+        const modelDir = chatRuntimeDir(
           bundle,
           media.some((part) => part.mediaType.startsWith('video/'))
         )
@@ -106,9 +107,9 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
           ...input,
           ...(usesLlamaServer && {
             multimodal: {
-              executable: localModelStorageService.artifactPath('llama-server'),
+              executable: runtimeArtifactManager.entryPath('llama-server'),
               ...(projector && { projector: path.join(modelDir, projector) }),
-              ...(decoder && { ffmpegDir: path.dirname(localModelStorageService.artifactPath(decoder)) })
+              ...(decoder && { ffmpegDir: path.dirname(runtimeArtifactManager.entryPath(decoder)) })
             }
           }),
           maxInputTokens: maxInputTokens || undefined,

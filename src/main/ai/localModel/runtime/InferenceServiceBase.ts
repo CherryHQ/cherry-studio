@@ -19,6 +19,7 @@ import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { localModelStorageService } from '../installation/LocalModelStorageService'
 import { getBuiltinBundle } from '../installation/modelBundles'
+import { runtimeArtifactManager } from '../installation/RuntimeArtifactManager'
 import { requiredArtifacts } from './modelRuntime'
 
 /**
@@ -119,9 +120,7 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     operation: () => Promise<T>
   ): Promise<T> {
     const bundle = this.inferenceBundle(modelId)
-    const unsupportedArtifact = requiredArtifacts(bundle.runtime).find(
-      (id) => !localModelStorageService.isArtifactSupported(id)
-    )
+    const unsupportedArtifact = requiredArtifacts(bundle.runtime).find((id) => !runtimeArtifactManager.isSupported(id))
     if (unsupportedArtifact) {
       throw new Error(
         `Local ${this.task} inference is not supported on this platform: ${unsupportedArtifact} is unavailable.`

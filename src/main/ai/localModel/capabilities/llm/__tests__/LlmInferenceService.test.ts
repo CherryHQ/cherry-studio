@@ -39,9 +39,15 @@ vi.mock('@application', async () => {
 vi.mock('../../../installation/LocalModelStorageService', () => ({
   localModelStorageService: {
     getInstallation: (id: string) => (id === MODEL_A || id === MODEL_B ? chatCandidates().get(id) : undefined),
-    isArtifactSupported: () => true,
-    chatRuntimeDir: () => '/models/chat',
-    artifactPath: (id: string) => `/bins/${id}`
+    isCommitted: () => true,
+    resolveInstalledDir: () => '/models/chat'
+  }
+}))
+vi.mock('../../../installation/RuntimeArtifactManager', () => ({
+  runtimeArtifactManager: {
+    isReady: () => true,
+    isSupported: () => true,
+    entryPath: (id: string) => `/bins/${id}`
   }
 }))
 

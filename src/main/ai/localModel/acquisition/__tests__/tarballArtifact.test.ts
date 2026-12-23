@@ -68,7 +68,7 @@ vi.mock('../runtimeArtifacts', async (importOriginal) => {
   return { ...actual, getSharedArtifact: () => FIXTURE_ARTIFACT }
 })
 
-const { localModelStorageService } = await import('../../installation/LocalModelStorageService')
+const { runtimeArtifactManager } = await import('../../installation/RuntimeArtifactManager')
 const {
   artifactEntryPath,
   artifactRegistryOrder,
@@ -100,8 +100,8 @@ function tarballResponse(content: Buffer) {
 const ensure = (
   signal = new AbortController().signal,
   registryOrder: ['npmjs' | 'npmmirror', ...Array<'npmjs' | 'npmmirror'>] = ['npmjs', 'npmmirror']
-) => localModelStorageService.ensureArtifact('onnxruntime-node', signal, undefined, registryOrder)
-const isReady = () => localModelStorageService.isArtifactReady('onnxruntime-node')
+) => runtimeArtifactManager.ensure('onnxruntime-node', signal, undefined, registryOrder)
+const isReady = () => runtimeArtifactManager.isReady('onnxruntime-node')
 
 describe('shared artifact acquisition', () => {
   const originalPlatform = process.platform
@@ -432,17 +432,17 @@ describe('shared artifact acquisition', () => {
     expect(existsSync(path.join(toolchainDir, '.tmp'))).toBe(false)
   })
 
-  describe('removeArtifactIfUnused', () => {
+  describe('removeIfUnused', () => {
     it('deletes the installed binary', async () => {
       await ensure()
 
-      await localModelStorageService.removeArtifactIfUnused('onnxruntime-node')
+      await runtimeArtifactManager.removeIfUnused('onnxruntime-node', () => false)
 
       expect(isReady()).toBe(false)
     })
 
     it('is a no-op when the binary was never downloaded', async () => {
-      await expect(localModelStorageService.removeArtifactIfUnused('onnxruntime-node')).resolves.toBe(true)
+      await expect(runtimeArtifactManager.removeIfUnused('onnxruntime-node', () => false)).resolves.toBe(true)
     })
   })
 
@@ -707,6 +707,11 @@ describe('shared artifact acquisition', () => {
       })
     ).rejects.toThrow('cancelled after chunk 0')
 
+    // Cancellation releases the last reservation, so GC may run before the next startup.
+    const stale = path.join(toolchainDir, 'old-version')
+    fs.mkdirSync(stale, { recursive: true })
+    await removeArtifact(ffmpegArtifact)
+    expect(fs.existsSync(stale)).toBe(false)
     const staging = artifactStagingDir(ffmpegArtifact)
     expect(fs.existsSync(path.join(staging, 'ffmpeg.zip.part'))).toBe(true)
     expect(fs.existsSync(path.join(staging, 'ffmpeg.zip.part.json'))).toBe(true)

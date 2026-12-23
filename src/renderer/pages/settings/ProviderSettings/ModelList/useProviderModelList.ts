@@ -3,7 +3,6 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'rea
 import { usePreference } from '@data/hooks/usePreference'
 import { useModelMutations, useModels } from '@renderer/hooks/useModel'
 import { isModelCompletelyFailed } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
-import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
 
@@ -97,9 +96,12 @@ export function useProviderModelList({
     models,
     isLoading: isModelsLoading,
     refetch: refetchModels
-  } = useModels(providerId === LOCAL_LLM_PROVIDER_ID ? { providerId, enabled: true } : { providerId }, {
-    swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS
-  })
+  } = useModels(
+    { providerId },
+    {
+      swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS
+    }
+  )
   const { deleteModel, deleteModels } = useModelMutations()
   const [defaultModelId] = usePreference('chat.default_model_id')
   const [quickAssistantModelId] = usePreference('feature.quick_assistant.model_id')

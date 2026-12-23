@@ -8,17 +8,12 @@ import { assert, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 
-import type * as TarballArtifactModule from '../../acquisition/tarballArtifact'
 import { materializeChatModel, type ModelBundle } from '../modelBundles'
 import { chatCandidates, chatVersions } from '../modelResolution'
+import { chatRuntimeDir, chatDownloadSize } from '../modelResources'
+import { runtimeArtifactManager } from '../RuntimeArtifactManager'
 
 let installDir: string
-
-const { artifactInstalled, installArtifact, removeArtifact } = vi.hoisted(() => ({
-  artifactInstalled: vi.fn(() => false),
-  installArtifact: vi.fn(),
-  removeArtifact: vi.fn()
-}))
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -31,16 +26,6 @@ vi.mock('@application', async () => {
   })
   return result
 })
-
-vi.mock('../../acquisition/tarballArtifact', async (importOriginal) => ({
-  ...(await importOriginal<typeof TarballArtifactModule>()),
-  artifactEntryPath: () => '/binding.node',
-  artifactStagingDir: () => path.join(installDir, 'runtime', '.tmp'),
-  installArtifact,
-  isArtifactInstalled: artifactInstalled,
-  isArtifactSupported: () => true,
-  removeArtifact
-}))
 
 const { localModelStorageService } = await import('../LocalModelStorageService')
 
@@ -55,12 +40,6 @@ const BUNDLE: ModelBundle = {
   ]
 }
 
-const REGISTRY_ORDER = ['npmjs', 'npmmirror'] as const
-
-function ensureArtifact(signal: AbortSignal): Promise<void> {
-  return localModelStorageService.ensureArtifact('onnxruntime-node', signal, undefined, REGISTRY_ORDER)
-}
-
 /** An install an earlier release wrote under a now-superseded subdirectory. */
 const LEGACY_BUNDLE: ModelBundle = { ...BUNDLE, installSubdir: 'model', legacyInstallSubdir: 'model/master' }
 
@@ -72,13 +51,13 @@ function writeBundleFile(relPath: string, size: number): void {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  artifactInstalled.mockReset().mockReturnValue(false)
-  installArtifact.mockReset().mockResolvedValue(undefined)
-  removeArtifact.mockReset().mockResolvedValue(undefined)
   installDir = mkdtempSync(path.join(tmpdir(), 'local-model-storage-test-'))
 })
 
-afterEach(() => rmSync(installDir, { recursive: true, force: true }))
+afterEach(() => {
+  vi.restoreAllMocks()
+  rmSync(installDir, { recursive: true, force: true })
+})
 
 describe('GGUF installation identity', () => {
   const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')!
@@ -140,6 +119,21 @@ describe('GGUF installation identity', () => {
     await storage.commitRelease(withdrawn.pending.bundle)
     storage.restoreInstallations()
     expect(chatVersions(old.id).installed?.bundle.installSubdir).toBe(next.installSubdir)
+  })
+
+  it('tracks both runtime references across restart and releases the old one after commit', async () => {
+    const old = await stage('one')
+    await storage.commitRelease(old)
+    const next = materializeChatModel({ ...old.release, engine: 'llama-server' }).bundle
+    await storage.beginRelease(next)
+    storage.restoreInstallations()
+    expect(storage.referencesRuntime('node-llama-cpp')).toBe(true)
+    expect(storage.referencesRuntime('llama-server')).toBe(true)
+    const pending = storage.getPendingInstallation(old.id)
+    assert(pending)
+    await storage.commitRelease(pending.bundle)
+    expect(storage.referencesRuntime('node-llama-cpp')).toBe(false)
+    expect(storage.referencesRuntime('llama-server')).toBe(true)
   })
 
   it('keeps verified weights usable offline during an interrupted replacement, then switches on commit', async () => {
@@ -290,13 +284,10 @@ describe('scanBundleFiles', () => {
       await storage.recordVerifiedFile(bundle, file)
     }
     await storage.commitRelease(bundle)
-    vi.spyOn(storage, 'isArtifactReady').mockImplementation((id) => id === 'llama-server')
-    try {
-      expect(storage.chatRuntimeDir(bundle, false)).toBe(dir)
-      expect(storage.chatRuntimeDir(bundle, true)).toBeNull()
-    } finally {
-      vi.mocked(storage.isArtifactReady).mockRestore()
-    }
+    vi.spyOn(runtimeArtifactManager, 'isSupported').mockReturnValue(true)
+    vi.spyOn(runtimeArtifactManager, 'isReady').mockImplementation((id) => id === 'llama-server')
+    expect(chatRuntimeDir(bundle, false)).toBe(dir)
+    expect(chatRuntimeDir(bundle, true)).toBeNull()
   })
 
   it('reports not_installed when nothing is on disk', () => {
@@ -340,7 +331,7 @@ describe('scanBundleFiles', () => {
 })
 
 describe('sweepStaleDownloads', () => {
-  it('removes atomic-write partials beside bundle files and the runtime staging dir, nothing else', async () => {
+  it('removes atomic-write partials beside bundle files without touching runtime staging', async () => {
     writeBundleFile('a.onnx', 20)
     writeBundleFile('a.onnx.tmp-0f5f1e6e-3d8a-4a44-9b1c-9a1f6e0d8b11', 5)
     writeBundleFile('nested/b.onnx.tmp-1b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b', 5)
@@ -353,81 +344,11 @@ describe('sweepStaleDownloads', () => {
     expect(existsSync(path.join(installDir, 'nested', 'notes.txt'))).toBe(true)
     expect(readdirSync(installDir).filter((entry) => entry.includes('.tmp-'))).toEqual([])
     expect(readdirSync(path.join(installDir, 'nested')).filter((entry) => entry.includes('.tmp-'))).toEqual([])
-    expect(existsSync(path.join(installDir, 'runtime', '.tmp'))).toBe(false)
-  })
-
-  it('keeps validated artifact .part files during startup sweep while deleting extract and .tmp leftovers', async () => {
-    const { getSharedArtifact } = await import('../../acquisition/runtimeArtifacts')
-    const platform = getSharedArtifact('onnxruntime-node').platforms[`${process.platform}-${process.arch}`]
-    if (!platform) return
-    const chunkBytes = 8 * 1024 * 1024
-    const total = chunkBytes + 1024
-    writeBundleFile('runtime/.tmp/onnxruntime-node.tgz.part', total)
-    writeFileSync(
-      path.join(installDir, 'runtime', '.tmp', 'onnxruntime-node.tgz.part.json'),
-      JSON.stringify({ sha256: platform.tarballSha256, total, chunkBytes, completed: [0] })
-    )
-    writeBundleFile('runtime/.tmp/extract/stale.txt', 5)
-    writeBundleFile('runtime/.tmp/onnxruntime-node.tgz.tmp-1234', 5)
-
-    await localModelStorageService.sweepStaleDownloads(BUNDLE)
-
-    expect(existsSync(path.join(installDir, 'runtime', '.tmp', 'onnxruntime-node.tgz.part'))).toBe(true)
-    expect(existsSync(path.join(installDir, 'runtime', '.tmp', 'onnxruntime-node.tgz.part.json'))).toBe(true)
-    expect(existsSync(path.join(installDir, 'runtime', '.tmp', 'extract'))).toBe(false)
-    expect(existsSync(path.join(installDir, 'runtime', '.tmp', 'onnxruntime-node.tgz.tmp-1234'))).toBe(false)
+    expect(existsSync(path.join(installDir, 'runtime', '.tmp'))).toBe(true)
   })
 
   it('is a no-op for a bundle whose directories were never created', async () => {
     await expect(localModelStorageService.sweepStaleDownloads(BUNDLE)).resolves.toBeUndefined()
-  })
-
-  it('coalesces concurrent shared-runtime staging sweeps and blocks reservations until the sweep settles', async () => {
-    const siblingBundle: ModelBundle = {
-      ...BUNDLE,
-      id: 'qwen3-embedding-0.6b',
-      task: 'embedding',
-      runtime: { engine: 'transformers', dtype: 'q8' }
-    }
-    const stagingPath = path.join(installDir, 'runtime', '.tmp')
-    let releaseStagingRm!: () => void
-    let stagingRmCalls = 0
-    const originalRm = (await import('node:fs')).promises.rm
-    const rmSpy = vi.spyOn((await import('node:fs')).promises, 'rm').mockImplementation(async (target, options) => {
-      if (target === stagingPath) {
-        stagingRmCalls += 1
-        await new Promise<void>((resolve) => {
-          releaseStagingRm = resolve
-        })
-      }
-      return originalRm(target, options)
-    })
-
-    try {
-      const sweepA = localModelStorageService.sweepStaleDownloads(BUNDLE)
-      const sweepB = localModelStorageService.sweepStaleDownloads(siblingBundle)
-      await vi.waitFor(() => expect(stagingRmCalls).toBe(1))
-
-      let reserved = false
-      const reservation = localModelStorageService
-        .reserveArtifacts(['onnxruntime-node'], new AbortController().signal)
-        .then((release) => {
-          reserved = true
-          return release
-        })
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      expect(reserved).toBe(false)
-      expect(stagingRmCalls).toBe(1)
-
-      releaseStagingRm()
-      await Promise.all([sweepA, sweepB])
-      const release = await reservation
-      expect(reserved).toBe(true)
-      expect(stagingRmCalls).toBe(1)
-      release()
-    } finally {
-      rmSpy.mockRestore()
-    }
   })
 })
 
@@ -491,258 +412,6 @@ describe('resolveInstalledDir', () => {
   })
 })
 
-describe('shared artifact installation', () => {
-  it('lets one caller cancel without aborting another caller awaiting the same install', async () => {
-    let finishInstall: (() => void) | undefined
-    let sharedSignal: AbortSignal | undefined
-    installArtifact.mockImplementation(
-      (_artifact, signal: AbortSignal) =>
-        new Promise<void>((resolve, reject) => {
-          sharedSignal = signal
-          finishInstall = resolve
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-        })
-    )
-    const firstController = new AbortController()
-    const secondController = new AbortController()
-
-    const first = ensureArtifact(firstController.signal)
-    const second = ensureArtifact(secondController.signal)
-    firstController.abort(new Error('first caller cancelled'))
-
-    await expect(first).rejects.toThrow('first caller cancelled')
-    expect(sharedSignal?.aborted).toBe(false)
-
-    finishInstall?.()
-    await expect(second).resolves.toBeUndefined()
-    expect(installArtifact).toHaveBeenCalledOnce()
-  })
-
-  it('starts a fresh install for a caller arriving while an aborted install drains', async () => {
-    let finishDrain: (() => void) | undefined
-    installArtifact
-      .mockImplementationOnce(
-        (_artifact, signal: AbortSignal) =>
-          new Promise<void>((_resolve, reject) => {
-            signal.addEventListener(
-              'abort',
-              () => {
-                finishDrain = () => reject(signal.reason)
-              },
-              { once: true }
-            )
-          })
-      )
-      .mockResolvedValueOnce(undefined)
-    const firstController = new AbortController()
-    const lateController = new AbortController()
-
-    const first = ensureArtifact(firstController.signal)
-    await vi.waitFor(() => expect(installArtifact).toHaveBeenCalledOnce())
-    firstController.abort(new Error('first caller cancelled'))
-    await vi.waitFor(() => expect(finishDrain).toBeDefined())
-
-    const late = ensureArtifact(lateController.signal)
-    expect(installArtifact).toHaveBeenCalledOnce()
-
-    finishDrain?.()
-    await expect(first).rejects.toThrow('first caller cancelled')
-    await expect(late).resolves.toBeUndefined()
-    expect(installArtifact).toHaveBeenCalledTimes(2)
-  })
-
-  it('does not release the last caller until the install it cancelled has drained', async () => {
-    let finishDrain: (() => void) | undefined
-    installArtifact.mockImplementationOnce(
-      (_artifact, signal: AbortSignal) =>
-        new Promise<void>((_resolve, reject) => {
-          signal.addEventListener(
-            'abort',
-            () => {
-              finishDrain = () => reject(signal.reason)
-            },
-            { once: true }
-          )
-        })
-    )
-    const controller = new AbortController()
-
-    const only = ensureArtifact(controller.signal)
-    await vi.waitFor(() => expect(installArtifact).toHaveBeenCalledOnce())
-    let settled = false
-    only.catch(() => {
-      settled = true
-    })
-    controller.abort(new Error('cancelled'))
-    await vi.waitFor(() => expect(finishDrain).toBeDefined())
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(settled).toBe(false)
-
-    finishDrain?.()
-    await expect(only).rejects.toThrow('cancelled')
-  })
-})
-
-describe('shared artifact removal coordination', () => {
-  it('admits a reservation before a later removal can observe the artifact as unused', async () => {
-    const reservation = localModelStorageService.reserveArtifacts(['onnxruntime-node'], new AbortController().signal)
-    const removal = localModelStorageService.removeArtifactIfUnused('onnxruntime-node')
-
-    const release = await reservation
-    await expect(removal).resolves.toBe(false)
-    expect(removeArtifact).not.toHaveBeenCalled()
-    release()
-  })
-
-  it('does not remove an artifact reserved by a bundle attempt', async () => {
-    const controller = new AbortController()
-    const release = await localModelStorageService.reserveArtifacts(['onnxruntime-node'], controller.signal)
-
-    await expect(localModelStorageService.removeArtifactIfUnused('onnxruntime-node')).resolves.toBe(false)
-    expect(removeArtifact).not.toHaveBeenCalled()
-
-    release()
-    await expect(localModelStorageService.removeArtifactIfUnused('onnxruntime-node')).resolves.toBe(true)
-    expect(removeArtifact).toHaveBeenCalledOnce()
-  })
-
-  it('waits for an active removal before granting a new reservation', async () => {
-    let finishRemoval: (() => void) | undefined
-    removeArtifact.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishRemoval = resolve
-        })
-    )
-    const removal = localModelStorageService.removeArtifactIfUnused('onnxruntime-node')
-    await vi.waitFor(() => expect(finishRemoval).toBeDefined())
-
-    let acquired = false
-    const reservation = localModelStorageService
-      .reserveArtifacts(['onnxruntime-node'], new AbortController().signal)
-      .then((release) => {
-        acquired = true
-        return release
-      })
-    await Promise.resolve()
-    expect(acquired).toBe(false)
-
-    finishRemoval?.()
-    await expect(removal).resolves.toBe(true)
-    const release = await reservation
-    expect(acquired).toBe(true)
-    release()
-  })
-
-  it('coalesces concurrent removals into one artifact deletion', async () => {
-    let finishRemoval: (() => void) | undefined
-    removeArtifact.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishRemoval = resolve
-        })
-    )
-
-    const first = localModelStorageService.removeArtifactIfUnused('onnxruntime-node')
-    const second = localModelStorageService.removeArtifactIfUnused('onnxruntime-node')
-    await vi.waitFor(() => expect(finishRemoval).toBeDefined())
-
-    expect(removeArtifact).toHaveBeenCalledOnce()
-    finishRemoval?.()
-    await expect(Promise.all([first, second])).resolves.toEqual([true, true])
-  })
-
-  it('waits for an aborted install to drain before deleting the artifact', async () => {
-    let finishInstall: (() => void) | undefined
-    installArtifact.mockImplementationOnce(
-      (_artifact, signal: AbortSignal) =>
-        new Promise<void>((_resolve, reject) => {
-          signal.addEventListener(
-            'abort',
-            () => {
-              finishInstall = () => reject(signal.reason)
-            },
-            { once: true }
-          )
-        })
-    )
-    const install = ensureArtifact(new AbortController().signal)
-    await vi.waitFor(() => expect(installArtifact).toHaveBeenCalledOnce())
-
-    const removal = localModelStorageService.removeArtifactIfUnused('onnxruntime-node')
-    await vi.waitFor(() => expect(finishInstall).toBeDefined())
-    expect(removeArtifact).not.toHaveBeenCalled()
-
-    finishInstall?.()
-    await expect(install).rejects.toThrow('shared artifact removed')
-    await expect(removal).resolves.toBe(true)
-    expect(removeArtifact).toHaveBeenCalledOnce()
-  })
-
-  it('can cancel while waiting for an active removal', async () => {
-    let finishRemoval: (() => void) | undefined
-    removeArtifact.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishRemoval = resolve
-        })
-    )
-    const removal = localModelStorageService.removeArtifactIfUnused('onnxruntime-node')
-    await vi.waitFor(() => expect(finishRemoval).toBeDefined())
-    const controller = new AbortController()
-
-    const reservation = localModelStorageService.reserveArtifacts(['onnxruntime-node'], controller.signal)
-    controller.abort(new Error('bundle download cancelled'))
-
-    await expect(reservation).rejects.toThrow('bundle download cancelled')
-    finishRemoval?.()
-    await expect(removal).resolves.toBe(true)
-  })
-
-  it('allows reservation and removal to retry after a failed deletion', async () => {
-    let failRemoval: (() => void) | undefined
-    removeArtifact.mockImplementationOnce(
-      () =>
-        new Promise<void>((_resolve, reject) => {
-          failRemoval = () => reject(new Error('disk busy'))
-        })
-    )
-    const removal = localModelStorageService.removeArtifactIfUnused('onnxruntime-node')
-    void removal.catch(() => {})
-    await vi.waitFor(() => expect(failRemoval).toBeDefined())
-    const reservation = localModelStorageService.reserveArtifacts(['onnxruntime-node'], new AbortController().signal)
-
-    failRemoval?.()
-
-    await expect(removal).rejects.toThrow('disk busy')
-    const release = await reservation
-    release()
-
-    await expect(localModelStorageService.removeArtifactIfUnused('onnxruntime-node')).resolves.toBe(true)
-    expect(removeArtifact).toHaveBeenCalledTimes(2)
-  })
-
-  it('does not start an install while the artifact directory is being removed', async () => {
-    let finishRemoval: (() => void) | undefined
-    removeArtifact.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finishRemoval = resolve
-        })
-    )
-    const removal = localModelStorageService.removeArtifactIfUnused('onnxruntime-node')
-    await vi.waitFor(() => expect(finishRemoval).toBeDefined())
-
-    const install = ensureArtifact(new AbortController().signal)
-    expect(installArtifact).not.toHaveBeenCalled()
-
-    finishRemoval?.()
-    await removal
-    await install
-    expect(installArtifact).toHaveBeenCalledOnce()
-  })
-})
-
 describe('chatDownloadSize', () => {
   it('credits validated .part chunks against remaining weight bytes and ignores mismatched partials', () => {
     const sha = 'a'.repeat(64)
@@ -755,9 +424,9 @@ describe('chatDownloadSize', () => {
       files: [{ ...source.files[0], relPath: 'model.gguf', sha256: sha, sizeBytes: total }]
     })
     const dir = localModelStorageService.bundleInstallDir(chatBundle)
-    artifactInstalled.mockReturnValue(true)
+    vi.spyOn(runtimeArtifactManager, 'isReady').mockReturnValue(true)
 
-    expect(localModelStorageService.chatDownloadSize(chatBundle)).toEqual({
+    expect(chatDownloadSize(chatBundle)).toEqual({
       weights: total,
       archives: 0,
       extracted: 0
@@ -769,7 +438,7 @@ describe('chatDownloadSize', () => {
       path.join(dir, 'model.gguf.part.json'),
       JSON.stringify({ sha256: sha, total, chunkBytes, completed: [0] })
     )
-    expect(localModelStorageService.chatDownloadSize(chatBundle)).toEqual({
+    expect(chatDownloadSize(chatBundle)).toEqual({
       weights: total - chunkBytes,
       archives: 0,
       extracted: 0
@@ -779,7 +448,7 @@ describe('chatDownloadSize', () => {
       path.join(dir, 'model.gguf.part.json'),
       JSON.stringify({ sha256: 'b'.repeat(64), total, chunkBytes, completed: [0] })
     )
-    expect(localModelStorageService.chatDownloadSize(chatBundle)).toEqual({
+    expect(chatDownloadSize(chatBundle)).toEqual({
       weights: total,
       archives: 0,
       extracted: 0

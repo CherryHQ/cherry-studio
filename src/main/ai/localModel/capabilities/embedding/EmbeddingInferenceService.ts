@@ -2,9 +2,9 @@ import { Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 
 import { localModelStorageService } from '../../installation/LocalModelStorageService'
 import { LOCAL_MODEL_BUNDLES } from '../../installation/modelBundles'
+import { runtimeReady } from '../../installation/modelResources'
 import { type EmbeddingInferenceContract, embeddingInferenceProcess } from '../../runtime/inferenceProcess'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
-import { requiredArtifacts } from '../../runtime/modelRuntime'
 
 /** Local text-embedding inference (transformers.js / Qwen3-Embedding) in its own utility process. */
 @Injectable('EmbeddingInferenceService')
@@ -29,7 +29,7 @@ export class EmbeddingInferenceService extends InferenceServiceBase<EmbeddingInf
   private resolveModel(): { modelDir: string; dtype: string } {
     const bundle = LOCAL_MODEL_BUNDLES['qwen3-embedding-0.6b']
     const modelDir = localModelStorageService.resolveInstalledDir(bundle)
-    const artifactsReady = requiredArtifacts(bundle.runtime).every((id) => localModelStorageService.isArtifactReady(id))
+    const artifactsReady = runtimeReady(bundle)
     if (!modelDir || !artifactsReady) throw new Error('the local embedding model is not fully downloaded')
     return { modelDir, dtype: bundle.runtime.dtype }
   }

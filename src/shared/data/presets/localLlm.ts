@@ -8,8 +8,8 @@ import type { LocalModelBundleId } from './localModel'
 /**
  * Built-in provider for chat models that run on this machine (owned by the
  * `inference.llm` utility process). Separate from `local-embedding`, which serves only
- * the knowledge base. Its model rows exist for the model selector and are enabled only
- * while the model is installed; the files on disk stay the install state.
+ * the knowledge base. Model rows retain user preferences across reinstalls. Only runnable
+ * installations appear in model queries.
  */
 export const LOCAL_LLM_PROVIDER_ID = 'local-llm' as const
 export const LOCAL_LLM_PROVIDER_NAME = 'Local Models' as const
