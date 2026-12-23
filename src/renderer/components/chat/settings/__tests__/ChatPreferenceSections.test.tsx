@@ -121,6 +121,30 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       )
     },
     SelectValue: ({ placeholder }: { placeholder?: ReactNode }) => <span>{placeholder}</span>,
+    SegmentedControl: ({
+      options,
+      value,
+      onValueChange,
+      'aria-label': ariaLabel
+    }: {
+      options: readonly { value: string; label: ReactNode }[]
+      value?: string
+      onValueChange?: (value: string) => void
+      'aria-label'?: string
+    }) => (
+      <div role="radiogroup" aria-label={ariaLabel}>
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={value === option.value}
+            onClick={() => onValueChange?.(option.value)}>
+            {option.label}
+          </button>
+        ))}
+      </div>
+    ),
     Slider: ({ value }: { value: number[] }) => <div data-testid="slider" data-value={value.join(',')} />,
     Switch: ({
       'aria-label': ariaLabel,
@@ -331,6 +355,38 @@ describe('ChatPreferenceSections', () => {
     await user.click(toggle)
 
     expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.expand_live_process', true)
+  })
+
+  it('updates the single-column process preview and switches views when toggling process preferences', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<ChatPreferenceSections />)
+
+    const preview = screen.getByTestId('message-process-preview')
+    expect(preview).toHaveAttribute('data-preview-view', 'live')
+    expect(screen.getByTestId('preview-live-latest-only')).toBeInTheDocument()
+
+    // Toggling intermediate text switches preview to completed and reveals intermediate prose.
+    await user.click(screen.getByRole('button', { name: 'settings.messages.keep_intermediate_text.label' }))
+    rerender(<ChatPreferenceSections />)
+    expect(screen.getByTestId('message-process-preview')).toHaveAttribute('data-preview-view', 'completed')
+    expect(screen.getByTestId('preview-intermediate-text')).toBeInTheDocument()
+
+    // Toggling expand_live_process switches preview back to live and expands all steps.
+    await user.click(screen.getByRole('button', { name: 'settings.messages.expand_live_process.label' }))
+    rerender(<ChatPreferenceSections />)
+    expect(screen.getByTestId('message-process-preview')).toHaveAttribute('data-preview-view', 'live')
+    expect(screen.getByTestId('preview-live-expanded')).toBeInTheDocument()
+    expect(screen.queryByTestId('preview-thought-body')).toBeNull()
+
+    // Toggling thought_auto_collapse off while live steps are expanded opens the thinking body inline.
+    await user.click(screen.getByRole('button', { name: 'chat.settings.thought_auto_collapse.label' }))
+    rerender(<ChatPreferenceSections />)
+    expect(screen.getByTestId('message-process-preview')).toHaveAttribute('data-preview-view', 'live')
+    expect(screen.getByTestId('preview-thought-body')).toBeInTheDocument()
+
+    // Manual tab switch lets the user inspect the completed state at any time.
+    await user.click(screen.getByRole('radio', { name: 'settings.messages.process_preview.tab_completed' }))
+    expect(screen.getByTestId('message-process-preview')).toHaveAttribute('data-preview-view', 'completed')
   })
 
   it('syncs the font-size slider draft when the preference changes externally', async () => {
