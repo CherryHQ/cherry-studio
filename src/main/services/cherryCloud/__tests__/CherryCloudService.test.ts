@@ -2,6 +2,7 @@ import { createHash, createHmac } from 'node:crypto'
 
 import { AccountsPortalError } from '@cherryinternal/accounts-portal/client'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Model } from '@shared/data/types/model'
@@ -1273,6 +1274,18 @@ describe('CherryCloudService', () => {
           modelId: 'auto',
           patch: expect.objectContaining({ name: AUTO_NAME, isEnabled: true })
         })
+      ])
+    })
+
+    it('renames the stored Auto row when the app language changes', async () => {
+      await readGuestPolicyOver(storedAuto(AUTO_NAME))
+      // The row still carries the previous language's name; the cached policy is enough to rename it.
+      mocks.modelList.mockReturnValue([storedAuto('Default')])
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
+
+      expect(mocks.modelBulkUpdate).toHaveBeenCalledWith([
+        expect.objectContaining({ modelId: 'auto', patch: expect.objectContaining({ name: AUTO_NAME }) })
       ])
     })
 
