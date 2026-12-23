@@ -1485,6 +1485,53 @@ describe('CherryCloudService', () => {
       expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
     })
 
+    it('offers no Auto while its row cannot be stored', async () => {
+      const service = await createService()
+      mocks.modelCreate.mockImplementation((items: Array<{ dto: { modelId: string } }>) => {
+        if (items.some((item) => item.dto.modelId === 'auto')) throw new Error('database is read-only')
+        return []
+      })
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+
+      await service['syncEntitledModels']()
+
+      expect(await publishedPolicy(service)).toBeNull()
+      const models = await service.syncEntitledModelsIfStale()
+      expect(models.availableModelIds.general).not.toContain(AUTO_ID)
+      expect(models.catalogModelIds).not.toContain(AUTO_ID)
+    })
+
+    async function readPolicyWithoutDescriptionOver(stored: ReturnType<typeof storedAuto>) {
+      const service = await createService()
+      const policy = guestPolicy()
+      mocks.modelList.mockReturnValue([stored])
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(
+        AUTO_POLICY_PATH,
+        jsonResponse({ ...policy, auto_model: { ...policy.auto_model, description: null } })
+      )
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+    }
+
+    it('clears a description the policy dropped and refreshes readers of the selected model', async () => {
+      await readPolicyWithoutDescriptionOver(storedAuto(AUTO_NAME))
+
+      expect(mocks.modelBulkUpdate).toHaveBeenCalledWith([
+        expect.objectContaining({ modelId: 'auto', patch: expect.objectContaining({ description: '' }) })
+      ])
+      expect(mocks.notifyDataChange).toHaveBeenCalledWith(
+        expect.arrayContaining([{ endpoint: '/models/:uniqueModelId*' }])
+      )
+    })
+
+    it('leaves a cleared description alone', async () => {
+      await readPolicyWithoutDescriptionOver({ ...storedAuto(AUTO_NAME), description: '' })
+
+      expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
+    })
+
     it.each([
       ['switched off', jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' })],
       ['a newer schema', jsonResponse(enabledPolicy({ schema_version: 2 }))],

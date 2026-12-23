@@ -148,7 +148,8 @@ export function autoModelRow(policy: CherryCloudAutoPolicy) {
     Object.values(policy.profiles).flatMap((profile) => profile?.candidates.map((model) => model.endpointType) ?? [])
   )
   return {
-    description: policy.autoModel.description ?? undefined,
+    // An empty string clears a description the policy dropped; an update skips undefined fields.
+    description: policy.autoModel.description ?? '',
     capabilities: knownModelCapabilities(policy.autoModel.capabilities),
     // Each attempt runs on a real model with its own endpoint; this only tells agent runtimes what Auto accepts.
     endpointTypes: AUTO_ROW_ENDPOINT_ORDER.filter((endpointType) => candidateEndpoints.has(endpointType)),

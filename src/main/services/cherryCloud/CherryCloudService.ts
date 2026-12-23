@@ -1274,10 +1274,18 @@ export class CherryCloudService extends BaseService {
     }
     if (isCurrent() && seq > this.autoPolicyCommittedSeq) {
       this.autoPolicyCommittedSeq = seq
-      if (parsed.policy === null && this.cachedAutoPolicy(generation) !== null) this.autoPolicyEpoch += 1
+      // Messages and agents reference the Auto row by foreign key, so a policy whose row is missing offers no Auto.
+      const policy = parsed.policy && this.reconcileAutoModel(parsed.policy) ? parsed.policy : null
+      if (policy === null && this.cachedAutoPolicy(generation) !== null) this.autoPolicyEpoch += 1
       const followedPlans = this.autoPolicyFollowsPlans(generation)
-      this.autoPolicyCache = { generation, origin, fetchedAt: performance.now(), seq, ...parsed }
-      if (parsed.policy) this.reconcileAutoModel(parsed.policy)
+      this.autoPolicyCache = {
+        generation,
+        origin,
+        fetchedAt: performance.now(),
+        seq,
+        refreshMs: parsed.refreshMs,
+        policy
+      }
       // An older read that answers late keeps the backoff a newer read was told to honour.
       if (this.autoPolicyRetry && this.autoPolicyRetry.seq < seq) this.autoPolicyRetry = null
       // Only a receipt with plans needs to say that the policy has caught up with them.
@@ -1639,8 +1647,11 @@ export class CherryCloudService extends BaseService {
     }
   }
 
-  /** Keeps the Auto row in step with the policy; the row stays after a withdrawal, like a delisted model. */
-  private reconcileAutoModel(policy: CherryCloudAutoPolicy): void {
+  /**
+   * Keeps the Auto row in step with the policy; the row stays after a withdrawal, like a delisted model.
+   * Returns whether the row exists afterwards.
+   */
+  private reconcileAutoModel(policy: CherryCloudAutoPolicy): boolean {
     // The server names the entry "auto"; users see a localized name in the app language at the latest read.
     const row = {
       ...autoModelRow(policy),
@@ -1649,12 +1660,15 @@ export class CherryCloudService extends BaseService {
       supportsStreaming: true
     }
     const modelId = parseUniqueModelId(CHERRY_CLOUD_AUTO_MODEL_ID).modelId
+    let exists = false
     try {
       const current = modelService
         .list({ providerId: CHERRY_CLOUD_PROVIDER_ID })
         .find((model) => model.id === CHERRY_CLOUD_AUTO_MODEL_ID)
+      exists = current !== undefined
       if (!current) {
         modelService.create([{ dto: { providerId: CHERRY_CLOUD_PROVIDER_ID, modelId, ...row } }])
+        exists = true
       } else {
         const unchanged =
           current.isEnabled &&
@@ -1672,15 +1686,17 @@ export class CherryCloudService extends BaseService {
               maxOutputTokens: current.maxOutputTokens
             }
           )
-        if (unchanged) return
+        if (unchanged) return true
         modelService.bulkUpdate([{ providerId: CHERRY_CLOUD_PROVIDER_ID, modelId, patch: { ...row, isEnabled: true } }])
       }
-      notifyDataApiDataChange([{ endpoint: '/models', kind: 'membership' }])
+      // The detail endpoint too: a selected model reads its own row, such as its localized name.
+      notifyDataApiDataChange([{ endpoint: '/models', kind: 'membership' }, { endpoint: '/models/:uniqueModelId*' }])
     } catch (error) {
       logger.warn('Failed to store the Cherry Cloud Auto model', {
         reason: error instanceof Error ? error.message : String(error)
       })
     }
+    return exists
   }
 
   private reconcileEntitledModels(

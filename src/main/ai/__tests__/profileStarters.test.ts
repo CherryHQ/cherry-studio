@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { CHERRY_CLOUD_AUTO_MODEL_ID, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { createUniqueModelId, ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { generateProfileStarters } from '../profileStarters'
@@ -124,6 +125,34 @@ describe('profile starter generation', () => {
 
     await expect(generateProfileStarters(invalid)).resolves.toBeNull()
     await expect(generateProfileStarters(invalid)).resolves.toEqual(questions('Valid retry'))
+  })
+
+  it('sends an Auto default to its planner instead of binding the virtual model', async () => {
+    generateText.mockResolvedValue(reply('Auto'))
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: CHERRY_CLOUD_PROVIDER_ID, name: 'Cherry Cloud', isEnabled: true, orderKey: 'a1' })
+      .onConflictDoUpdate({ target: userProviderTable.providerId, set: { isEnabled: true } })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: CHERRY_CLOUD_AUTO_MODEL_ID,
+        providerId: CHERRY_CLOUD_PROVIDER_ID,
+        modelId: 'auto',
+        name: 'Default',
+        capabilities: [],
+        supportsStreaming: true,
+        isEnabled: true,
+        orderKey: 'a1'
+      })
+      .run()
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', CHERRY_CLOUD_AUTO_MODEL_ID)
+
+    await expect(generateProfileStarters(request)).resolves.toEqual(questions('Auto'))
+    expect(generateText).toHaveBeenCalledWith(
+      expect.objectContaining({ uniqueModelId: CHERRY_CLOUD_AUTO_MODEL_ID, resolvedModel: undefined })
+    )
   })
 
   it('does not send profile text to a disabled default provider', async () => {

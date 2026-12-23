@@ -26,6 +26,7 @@ import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { isAbortError } from '@main/utils/error'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import type { Assistant } from '@shared/data/types/assistant'
 import {
   ENDPOINT_TYPE,
@@ -127,6 +128,11 @@ export function buildFallbackModels(args: BuildFallbackModelsArgs): FallbackReso
     }
     if (configuredId === args.primaryUniqueModelId) {
       logger.info('skipping fallback equal to the active model', { uniqueModelId: configuredId })
+      continue
+    }
+    // Auto has no model of its own to call; only its planner turns it into real models.
+    if (configuredId === CHERRY_CLOUD_AUTO_MODEL_ID) {
+      logger.info('skipping Cherry Cloud Auto as a fallback', { uniqueModelId: configuredId })
       continue
     }
     if (seen.has(configuredId)) {
