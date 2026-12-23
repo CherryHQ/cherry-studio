@@ -597,14 +597,14 @@ export class TerminalService extends BaseService {
           return { kind: 'rejected', reason: 'stale_context' } as const
         }
         execution.reservation = undefined
-        dispatched = true
-        const receipt = await this.command(conversation, host, {
-          kind: 'start',
-          id,
-          context: input.lease.context,
-          retention,
-          launch
-        })
+        const receipt = await this.command(
+          conversation,
+          host,
+          { kind: 'start', id, context: input.lease.context, retention, launch },
+          () => {
+            dispatched = true
+          }
+        )
         if (receipt.kind === 'rejected' && receipt.reason !== 'outcome_unknown') {
           host.resources.delete(id)
           application.get('AgentWorkspaceStorageService').releaseUsage(execution.usageId)
@@ -1214,7 +1214,12 @@ export class TerminalService extends BaseService {
     execution.usageId = undefined
   }
 
-  private async command(conversation: Conversation, host: Host, command: TerminalCommand): Promise<TerminalReceipt> {
+  private async command(
+    conversation: Conversation,
+    host: Host,
+    command: TerminalCommand,
+    onDispatch?: () => void
+  ): Promise<TerminalReceipt> {
     const admissionRevision = conversation.revision
     host.pending++
     try {
@@ -1229,6 +1234,9 @@ export class TerminalService extends BaseService {
         operation: { id: terminalOperationId.parse(`${host.identity.generation}:${sequence}`), sequence },
         command
       }
+      // Admission can fail before the Host sees a start. Only a sent mutation can leave a process behind.
+      if (command.kind === 'start') host.observer.signal.throwIfAborted()
+      onDispatch?.()
       let receipt: TerminalReceipt
       try {
         receipt = await host.instance.request('mutate', mutation)
