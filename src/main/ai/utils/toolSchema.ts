@@ -30,6 +30,17 @@ function decodePointerSegment(segment: string): string {
   return decoded.replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
+export function hasMalformedSchemaResourceId(schema: { $id?: unknown; id?: unknown }): boolean {
+  const id = schema.$id || schema.id
+  if (typeof id !== 'string' || id.length === 0) return false
+  try {
+    new URL(id, 'https://schema.invalid/')
+    return false
+  } catch {
+    return true
+  }
+}
+
 export function hasSchemaResourceId(schema: { $id?: unknown; id?: unknown }): boolean {
   const id = schema.$id || schema.id
   if (typeof id !== 'string' || id.length === 0) return false
