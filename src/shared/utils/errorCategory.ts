@@ -753,6 +753,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     contentMsg.includes('recitation') ||
     contentMsg.includes('blocked by safety') ||
     contentMsg.includes('inappropriate input/output rejected for security reasons') ||
+    /\b(?:your )?prompt was flagged as (?:potentially )?violating (?:our |the )?usage policy\b/.test(contentMsg) ||
     /\bcontent exists risk\b/.test(contentMsg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(contentMsg)
   ) {
