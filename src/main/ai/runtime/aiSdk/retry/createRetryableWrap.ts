@@ -21,7 +21,8 @@ import {
   isErrorAttempt,
   type LanguageModel,
   type LanguageModelRetryCallOptions,
-  type Retries,
+  type Retry,
+  type RetryContext,
   type Retryable
 } from 'ai-retry'
 import { and, createRetryableModel, error, not } from 'ai-retry/language-model'
@@ -69,6 +70,14 @@ function retryAfterDate(value: string, now: number): number {
 }
 
 // A provider can set multiple deadlines. Never shorten one to the SDK's default 60-second cap.
+function providerRefusesSameRequest(error: unknown): boolean {
+  const cause = getTerminalModelError(error)
+  if (!APICallError.isInstance(cause)) return false
+  return Object.entries(cause.responseHeaders ?? {}).some(
+    ([key, value]) => key.toLowerCase() === 'x-should-retry' && value.trim().toLowerCase() === 'false'
+  )
+}
+
 function retryFloor(error: unknown): number | undefined {
   const cause = getTerminalModelError(error)
   if (!APICallError.isInstance(cause)) return 0
@@ -77,7 +86,6 @@ function retryFloor(error: unknown): number | undefined {
     if (typeof raw !== 'string') continue
     const name = key.toLowerCase()
     const value = raw.trim()
-    if (name === 'x-should-retry' && value.toLowerCase() === 'false') return undefined
     if (name !== 'retry-after' && name !== 'retry-after-ms') continue
     if (/^\d+(?:\.\d+)?$/.test(value)) {
       delay = Math.max(delay, Number(value) * (name === 'retry-after' ? 1000 : 1))
@@ -93,7 +101,8 @@ function retryFloor(error: unknown): number | undefined {
 
 function respectProvider(
   rule: Retryable<LanguageModel>,
-  crossModel?: { pool: LanguageModel; retryAt?: number }
+  crossModel?: { pool: LanguageModel; retryAt?: number },
+  allowRefusedRequestRepair = false
 ): Retryable<LanguageModel> {
   return async (context) => {
     const { current } = context
@@ -101,13 +110,16 @@ function respectProvider(
     if (!isErrorAttempt(current)) return rule(context)
     // Local invalidation may advance to a configured model, never to same-model retry or request repair.
     if (!crossModel && getTerminalModelError(current.error) instanceof StaleCredentialError) return
+    if (providerRefusesSameRequest(current.error) && !allowRefusedRequestRepair) return
+    const retry = await rule(context)
+    if (!retry || current.options.abortSignal?.aborted) return
+    // Provider strings do not establish independent rate-limit or billing scopes.
+    // Keep the deadline unless the failed request has no deadline or its absolute one expired.
     const floor =
       crossModel?.retryAt !== undefined && current.model === crossModel.pool
         ? Math.max(0, crossModel.retryAt - Date.now())
         : retryFloor(current.error)
     if (floor === undefined) return
-    const retry = await rule(context)
-    if (!retry || current.options.abortSignal?.aborted) return
     return floor > 0 ? { ...retry, delay: Math.max(floor, retry.delay ?? 0), backoffFactor: 1 } : retry
   }
 }
@@ -252,6 +264,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   const repairPrimary =
     primaryToolChoice && canRepairAutoToolChoice(primaryToolChoice.endpointType, primaryToolChoice.model)
   const autoToolChoiceEligible = new WeakSet<LanguageModel>()
+  const outputTokenRepair = options.requestRepairRetries ? outputTokenRetry(options.requestRepairRetries) : undefined
   const requestRepairs: Retryable<LanguageModel>[] = options.requestRepairRetries
     ? [
         chatBodyRetry(options.requestRepairRetries),
@@ -265,10 +278,10 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
             ]
           : []),
         ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
-        outputTokenRetry(options.requestRepairRetries),
+        outputTokenRepair!,
         insufficientCreditRetry(options.requestRepairRetries),
         reactiveMediaRetry(Math.min(options.requestRepairRetries, MAX_REACTIVE_MEDIA_RETRIES))
-      ].map((rule) => respectProvider(rule))
+      ].map((rule) => respectProvider(rule, undefined, rule === outputTokenRepair))
     : []
   if (
     !options.primaryReplayRouteId &&
@@ -296,6 +309,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     ...(backoffEnabled && { backoffFactor: 2 })
   })
   const retryTransient: Retryable<LanguageModel> = async (context) => {
+    if (isErrorAttempt(context.current) && providerRefusesSameRequest(context.current.error)) return
     const retry = await transientRetry(context)
     return (
       retry && {
@@ -367,10 +381,25 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
       events: ReturnType<typeof createModelRetryEvents>
     ) => {
       const onRetry = events.report
-      const wrapWithRetries = (model: LanguageModelV3, retries: Retries<LanguageModel>) =>
+      const reportScheduled = (
+        context: RetryContext<LanguageModel>,
+        retry: Retry<LanguageModel>,
+        keyModelId?: string
+      ) => {
+        const attempt = context.attempts.at(-1)
+        events.report({ ...context, current: { ...context.current, model: retry.model } }, keyModelId, true, attempt)
+      }
+      const scheduleBeforeDelay =
+        (rule: Retryable<LanguageModel>, keyModelId?: string): Retryable<LanguageModel> =>
+        async (context) => {
+          const retry = await rule(context)
+          if (retry) reportScheduled(context, retry, keyModelId)
+          return retry
+        }
+      const wrapWithRetries = (model: LanguageModelV3, retries: Retryable<LanguageModel>[]) =>
         createRetryableModel({
           model,
-          retries,
+          retries: retries.map((rule) => scheduleBeforeDelay(rule)),
           onRetry,
           onError: events.reportError,
           onFailure: (context) => {
@@ -430,7 +459,9 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           options.onFallbackActivated?.(candidate.fallback)
         })
         if (repairPrimary) autoToolChoiceEligible.add(model)
-        return sameModelRetries.length ? createRetryableModel({ model, retries: sameModelRetries, onRetry }) : model
+        return sameModelRetries.length
+          ? createRetryableModel({ model, retries: sameModelRetries.map((rule) => scheduleBeforeDelay(rule)), onRetry })
+          : model
       }
 
       // A later tool step reuses the failure, not a fresh relative Retry-After interval.
@@ -446,11 +477,13 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
                 ? wrapCredential(selectedCredential)
                 : primary,
             retries: [
-              async ({ current }) => {
+              async (context) => {
+                const { current } = context
                 if (!isErrorAttempt(current)) return
                 const failure = getTerminalModelError(current.error)
                 const signal = current.options.abortSignal
                 signal?.throwIfAborted()
+                if (providerRefusesSameRequest(failure)) return
                 if (route || exhausted) return
                 const delay = retryFloor(failure)
                 if (delay === undefined) return
@@ -469,12 +502,19 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
                   signal?.throwIfAborted()
                   if (!fallback || fallback.isCredentialCurrent?.() === false) continue
                   if (options.primaryReplayRouteId && fallback.replayRouteId !== options.primaryReplayRouteId) continue
-                  return {
+                  const retry = {
                     model: wrapCredential({ index, fallback }),
                     options: fallback.options,
                     delay,
                     maxAttempts: credentialResolvers.length + 1
                   }
+                  events.report(
+                    { ...context, current: { ...current, model: retry.model } },
+                    base.modelId,
+                    true,
+                    context.attempts.at(-1)
+                  )
+                  return retry
                 }
                 exhausted = { error: failure, retryAt }
                 return
@@ -486,7 +526,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         : primary
       if (repairPrimary) autoToolChoiceEligible.add(keyPoolModel)
 
-      const retries: Retries<LanguageModel> = [
+      const retries: Retryable<LanguageModel>[] = [
         // A replacement key already runs the same-model rules under its own attempt budget.
         ...sameModelRetries.map<Retryable<LanguageModel>>(
           (rule) => (context) =>

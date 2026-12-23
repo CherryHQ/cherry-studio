@@ -35,6 +35,8 @@ const okResult = {
   warnings: []
 }
 
+const syntheticKey = (slot: string) => ['synthetic', slot].join('-')
+
 const toolCallResult = {
   content: [
     {
@@ -52,11 +54,12 @@ const toolCallResult = {
 function makeFakeLanguageModel(
   modelId: string,
   doGenerate: ReturnType<typeof vi.fn>,
-  doStream = vi.fn()
+  doStream = vi.fn(),
+  provider = 'test'
 ): LanguageModelV3 {
   return {
     specificationVersion: 'v3',
-    provider: 'test',
+    provider,
     modelId,
     supportedUrls: {},
     doGenerate,
@@ -306,6 +309,84 @@ describe('createRetryableWrap API key failover', () => {
     }
   )
 
+  it('publishes API-key retry status before Retry-After and deduplicates the SDK callback', async () => {
+    vi.useFakeTimers()
+    try {
+      const events = vi.fn()
+      const replacement = vi.fn().mockResolvedValue(okResult)
+      const primary = vi.fn().mockRejectedValue(rateLimit('90'))
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('model', replacement))],
+        fallbacks: [],
+        retryPolicy: policy(false),
+        onRetryEvent: events
+      })!
+      const pending = wrap(makeFakeLanguageModel('model', primary)).doGenerate({ prompt: [] })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(events.mock.calls.map(([event]) => event).filter((event) => event?.state === 'retrying')).toHaveLength(1)
+      expect(replacement).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(89_999)
+      expect(replacement).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(pending).resolves.toMatchObject({ content: okResult.content })
+      expect(replacement).toHaveBeenCalledOnce()
+      expect(events.mock.calls.map(([event]) => event).filter((event) => event?.state === 'retrying')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['same provider', 'test', 90_000],
+    ['different provider string with unproven scope', 'other-provider', 90_000]
+  ])(
+    'keeps an unscoped Retry-After for a %s fallback and reports before waiting',
+    async (_scope, provider, expectedWait) => {
+      vi.useFakeTimers()
+      try {
+        const events = vi.fn()
+        const primaryError = new APICallError({
+          message: 'temporary server failure',
+          statusCode: 503,
+          url: 'https://fixture.invalid',
+          requestBodyValues: {},
+          isRetryable: true,
+          responseHeaders: { 'retry-after': '90' }
+        })
+        const primary = vi.fn().mockRejectedValue(primaryError)
+        const fallbackCall = vi.fn().mockResolvedValue(okResult)
+        const fallback = async () => ({
+          model: makeFakeLanguageModel('fallback', fallbackCall, vi.fn(), provider),
+          providerId: provider
+        })
+        const wrap = createRetryableWrap({
+          fallbacks: [fallback],
+          retryPolicy: policy(true),
+          shouldRetryError: () => false,
+          onRetryEvent: events
+        })!
+        const pending = wrap(makeFakeLanguageModel('primary', primary, vi.fn(), 'test')).doGenerate({ prompt: [] })
+        await vi.advanceTimersByTimeAsync(0)
+        const announced = events.mock.calls.map(([event]) => event).filter((event) => event?.state === 'retrying')
+        expect(announced).toHaveLength(1)
+        if (expectedWait > 0) {
+          expect(fallbackCall).not.toHaveBeenCalled()
+          await vi.advanceTimersByTimeAsync(expectedWait - 1)
+          expect(fallbackCall).not.toHaveBeenCalled()
+          await vi.advanceTimersByTimeAsync(1)
+        } else {
+          expect(fallbackCall).toHaveBeenCalledOnce()
+          expect(events.mock.invocationCallOrder[0]).toBeLessThan(fallbackCall.mock.invocationCallOrder[0])
+        }
+        await expect(pending).resolves.toMatchObject({ content: okResult.content })
+        expect(fallbackCall).toHaveBeenCalledOnce()
+        expect(events.mock.calls.map(([event]) => event).filter((event) => event?.state === 'retrying')).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
   it('rechecks a cached replacement before the next tool step', async () => {
     let enabled = true
     const second = vi.fn().mockResolvedValue(toolCallResult)
@@ -370,20 +451,111 @@ describe('createRetryableWrap API key failover', () => {
     }
   )
 
-  it('does not repair a rejected budget after an explicit no-retry instruction', async () => {
+  it('does not retry an unchanged request repair after an explicit no-retry instruction', async () => {
     const refusal = new APICallError({
-      message: 'max_tokens must be at most 4096',
+      message: 'unsupported stream_options',
       statusCode: 400,
-      requestBodyValues: { max_tokens: 8192 },
-      url: 'https://fixture.invalid',
+      requestBodyValues: { stream: true, stream_options: { include_usage: true } },
+      url: 'https://fixture.invalid/chat/completions',
       responseHeaders: { 'x-should-retry': 'false' }
     })
     const primary = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue(okResult)
     const wrap = createRetryableWrap({ fallbacks: [], requestRepairRetries: 2, retryPolicy: policy(true) })!
     await expect(
-      wrap(makeFakeLanguageModel('model', primary)).doGenerate({ prompt: [], maxOutputTokens: 8192 })
+      wrap(makeFakeLanguageModel('model', primary)).doGenerate({
+        prompt: [],
+        providerOptions: { openai: { includeUsage: true } }
+      })
     ).rejects.toBe(refusal)
     expect(primary).toHaveBeenCalledOnce()
+  })
+
+  it('allows only a deterministic output-token repair from an actual no-retry HTTP 400', async () => {
+    const budgets: number[] = []
+    const primaryFetch: typeof fetch = async (_url, init) => {
+      budgets.push(JSON.parse(String(init?.body)).max_tokens)
+      if (budgets.length === 1)
+        return Response.json(
+          { error: { message: 'max_tokens: 8192 > 4096, which is the maximum allowed number of output tokens' } },
+          { status: 400, headers: { 'x-should-retry': 'false' } }
+        )
+      return Response.json({
+        id: 'synthetic-answer',
+        created: 0,
+        model: 'gpt-4o',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+      })
+    }
+    const fallbackFetch = vi.fn<typeof fetch>(async () =>
+      Response.json({ error: { message: 'unexpected fallback dispatch' } }, { status: 500 })
+    )
+    const primary = createOpenAI({ apiKey: syntheticKey('primary'), fetch: primaryFetch }).chat('gpt-4o')
+    const fallback = createOpenAI({ apiKey: syntheticKey('fallback'), fetch: fallbackFetch }).chat('gpt-4o')
+    const resolve = vi.fn(fallbackOf(fallback))
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [resolve],
+      fallbacks: [resolve],
+      requestRepairRetries: 2,
+      retryPolicy: policy(true)
+    })!
+    await expect(wrap(primary).doGenerate({ prompt: [], maxOutputTokens: 8192 })).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'ok' }]
+    })
+    expect(budgets).toEqual([8192, 4096])
+    expect(resolve).not.toHaveBeenCalled()
+    expect(fallbackFetch).not.toHaveBeenCalled()
+  })
+
+  it.each([400, 401])('honors the real HTTP %s x-should-retry:false header without fallback', async (statusCode) => {
+    const primaryFetch = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        { error: { message: 'synthetic refusal' } },
+        {
+          status: statusCode,
+          headers: { 'x-should-retry': 'false' }
+        }
+      )
+    )
+    const fallbackFetch = vi.fn<typeof fetch>(async () =>
+      Response.json({ error: { message: 'unexpected fallback dispatch' } }, { status: 500 })
+    )
+    const primary = createOpenAI({ apiKey: syntheticKey('primary'), fetch: primaryFetch }).chat('gpt-4o')
+    const fallback = createOpenAI({ apiKey: syntheticKey('fallback'), fetch: fallbackFetch }).chat('gpt-4o')
+    const resolve = vi.fn(fallbackOf(fallback))
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [resolve],
+      fallbacks: [resolve],
+      retryPolicy: policy(true)
+    })!
+    await expect(wrap(primary).doGenerate({ prompt: [] })).rejects.toMatchObject({ statusCode })
+    expect(primaryFetch).toHaveBeenCalledOnce()
+    expect(resolve).not.toHaveBeenCalled()
+    expect(fallbackFetch).not.toHaveBeenCalled()
+  })
+
+  it('does not let a no-retry response cross to another API key or model', async () => {
+    const refusal = new APICallError({
+      message: 'temporary error; do not retry this request',
+      statusCode: 503,
+      isRetryable: true,
+      requestBodyValues: {},
+      url: 'https://fixture.invalid',
+      responseHeaders: { 'x-should-retry': 'false' }
+    })
+    const keyFallback = vi.fn().mockResolvedValue(okResult)
+    const modelFallback = vi.fn().mockResolvedValue(okResult)
+    const resolveKey = vi.fn(fallbackOf(makeFakeLanguageModel('model', keyFallback)))
+    const resolveModel = vi.fn(fallbackOf(makeFakeLanguageModel('other-model', modelFallback)))
+    const primary = vi.fn().mockRejectedValue(refusal)
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [resolveKey],
+      fallbacks: [resolveModel],
+      retryPolicy: policy(true)
+    })!
+    await expect(wrap(makeFakeLanguageModel('model', primary)).doGenerate({ prompt: [] })).rejects.toBe(refusal)
+    expect(primary).toHaveBeenCalledOnce()
+    expect(resolveKey).not.toHaveBeenCalled()
+    expect(resolveModel).not.toHaveBeenCalled()
   })
 
   it('stops selection when cancelled during lazy resolution', async () => {

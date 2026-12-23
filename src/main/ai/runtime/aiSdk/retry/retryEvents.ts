@@ -30,6 +30,7 @@ export function createModelRetryEvents(
 ) {
   let active = false
   let settled = false
+  const scheduledAttempts = new WeakSet<object>()
 
   function settle() {
     if (settled) return
@@ -49,8 +50,18 @@ export function createModelRetryEvents(
         statusCode: APICallError.isInstance(error) ? error.statusCode : undefined
       })
     },
-    report(context: RetryContext<LanguageModelV3>, credentialModelId?: string) {
+    report(
+      context: RetryContext<LanguageModelV3>,
+      credentialModelId?: string,
+      scheduled = false,
+      scheduledAttempt = context.attempts.at(-1)
+    ) {
       if (settled || signal?.aborted) return
+      if (!scheduled && scheduledAttempt && scheduledAttempts.has(scheduledAttempt)) {
+        scheduledAttempts.delete(scheduledAttempt)
+        return
+      }
+      if (scheduled && scheduledAttempt) scheduledAttempts.add(scheduledAttempt)
       const { current, attempts } = context
       const reason = isErrorAttempt(current) ? safeRetryReason(current.error) : 'result rejected'
       const event = {
