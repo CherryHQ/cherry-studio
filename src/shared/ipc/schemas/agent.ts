@@ -151,6 +151,18 @@ export const agentRequestSchemas = {
     input: z.strictObject({ workspaceId: IdSchema }),
     output: z.array(z.object({ pluginId: z.string(), provisionerId: z.string(), labelKey: z.string() }))
   }),
+  /** Project-level default isolated environment for new sessions in this workspace, if a plugin selects one. */
+  'agent.workspace.environment.get_project_default': defineRoute({
+    input: z.strictObject({ workspaceId: IdSchema }),
+    output: z
+      .object({
+        pluginId: z.string(),
+        provisionerId: z.string(),
+        labelKey: z.string(),
+        options: z.json()
+      })
+      .nullable()
+  }),
   /** Unreleased environments created under this user workspace. */
   'agent.workspace.environment.list_by_workspace': defineRoute({
     input: z.strictObject({ workspaceId: IdSchema }),

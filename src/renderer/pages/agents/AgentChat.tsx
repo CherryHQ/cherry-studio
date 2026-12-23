@@ -934,6 +934,22 @@ const AgentChatSessionCenter = ({
     )
   }, [environmentBarData.provisioners, environmentBarData.workspaceId, session.id, userWorkspaceId])
 
+  useEffect(() => {
+    if (!userWorkspaceId || !isEmptyConversation || session.environmentId) return
+    let cancelled = false
+    void Promise.resolve()
+      .then(() => ipcApi.request('agent.workspace.environment.get_project_default', { workspaceId: userWorkspaceId }))
+      .then((defaultProvision) => {
+        if (!cancelled) {
+          agentWorkspaceProvisioningService.initializeDefaultProvision(session.id, userWorkspaceId, defaultProvision)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [isEmptyConversation, session.environmentId, session.id, userWorkspaceId])
+
   const localRuntime = activeAgent?.type === 'local' ? activeAgent.localRuntime : undefined
   const localCapabilities = localRuntime ? getLocalRuntimeCapabilities(localPresetId) : undefined
   const checkLocalRestore = !!onStartNewTaskConversation && localCapabilities?.supportsSessionRestoreCheck === true

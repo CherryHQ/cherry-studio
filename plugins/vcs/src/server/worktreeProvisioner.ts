@@ -168,6 +168,71 @@ async function clearFetchSource(state: WorktreeState, run: (args: readonly strin
 
 const DELETE_BRANCH_OPTION = 'deleteBranch'
 
+export interface RemoteStartSource {
+  readonly remote: string
+  readonly ref: string
+}
+
+function stripLocalRef(ref: string | null): string | null {
+  if (!ref) return null
+  return ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref
+}
+
+/** Resolves the remote branch a new worktree session should fetch when starting from remote. */
+export async function resolveRemoteStartSource(
+  git: Git,
+  cwd: string,
+  signal?: AbortSignal
+): Promise<RemoteStartSource | null> {
+  const branch = stripLocalRef(await currentHeadRef(git, cwd, signal))
+  if (branch) {
+    const [remote, merge] = await Promise.all([
+      git
+        .run(['config', '--get', `branch.${branch}.remote`], { cwd, signal })
+        .then((out) => out.trim())
+        .catch(() => ''),
+      git
+        .run(['config', '--get', `branch.${branch}.merge`], { cwd, signal })
+        .then((out) => out.trim())
+        .catch(() => '')
+    ])
+    if (remote && remote !== '.' && merge.startsWith('refs/heads/')) return { remote, ref: merge }
+  }
+  const remotes: string[] = await git
+    .run(['remote'], { cwd, signal })
+    .then((out) =>
+      out
+        .split(/\r?\n/)
+        .map((name) => name.trim())
+        .filter(Boolean)
+    )
+    .catch((): string[] => [])
+  const ordered: string[] = remotes.includes('origin')
+    ? ['origin', ...remotes.filter((name) => name !== 'origin')]
+    : remotes
+  for (const remote of ordered) {
+    const target = await git
+      .run(['symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`], { cwd, signal })
+      .then((out) => out.trim())
+      .catch(() => '')
+    const prefix = `refs/remotes/${remote}/`
+    if (target.startsWith(prefix) && target.length > prefix.length) {
+      return { remote, ref: `refs/heads/${target.slice(prefix.length)}` }
+    }
+    for (const candidate of ['main', 'master']) {
+      if (
+        await git.succeeds(['show-ref', '--verify', '--quiet', `refs/remotes/${remote}/${candidate}`], {
+          cwd,
+          signal
+        })
+      ) {
+        return { remote, ref: `refs/heads/${candidate}` }
+      }
+    }
+  }
+  return null
+}
+
 /**
  * Isolated Git worktree for one Agent Session: a new (or existing, not
  * checked-out) branch under the configured worktree storage root, removed
@@ -179,8 +244,9 @@ export function createWorktreeProvisioner(deps: {
   readonly legacyWorktreesRoot?: string
   readonly logger: ServerPluginLogger
   readonly getSettings?: () => Promise<VcsPluginSettings>
+  readonly readProjectMode?: (workspaceId: string) => Promise<'current' | 'worktree'>
 }): AgentWorkspaceProvisioner<WorktreeOptions, WorktreeState> {
-  const { git, worktreesRoot, legacyWorktreesRoot, logger, getSettings } = deps
+  const { git, worktreesRoot, legacyWorktreesRoot, logger, getSettings, readProjectMode } = deps
   const loadSettings = () => (getSettings ? getSettings() : Promise.resolve(DEFAULT_VCS_SETTINGS))
 
   return {
@@ -192,6 +258,11 @@ export function createWorktreeProvisioner(deps: {
     async isApplicable({ parentPath }, { signal }) {
       const repo = await readRepo(git, parentPath, signal)
       return repo !== null && (await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: repo.root }))
+    },
+
+    async getSessionDefault({ workspaceId }) {
+      if (!readProjectMode) return null
+      return (await readProjectMode(workspaceId)) === 'worktree' ? {} : null
     },
 
     async provision({ parentPath, options, source, onProgress }, { signal }) {
@@ -215,18 +286,26 @@ export function createWorktreeProvisioner(deps: {
 
       const sourceDirectory = source?.workingDirectory ?? cwd
       let baseRef: string
-      let fetchRemoteUsed: string | undefined
+      let fetchRemoteUsed = options.fetchRemote
+      let fetchRefUsed = options.fetchRef
       let tempFetchRef: string | null = null
       try {
-        if (options.fetchRef) {
-          const remote = options.fetchRemote || 'origin'
+        if (!fetchRefUsed && !options.baseRef && !source && settings.worktreeStartFromRemote) {
+          const remoteStart = await resolveRemoteStartSource(git, sourceDirectory, signal)
+          if (remoteStart) {
+            fetchRemoteUsed = remoteStart.remote
+            fetchRefUsed = remoteStart.ref
+          }
+        }
+        if (fetchRefUsed) {
+          const remote = fetchRemoteUsed || 'origin'
           assertSafeFetchArg(remote, 'fetchRemote')
-          assertSafeFetchArg(options.fetchRef, 'fetchRef')
+          assertSafeFetchArg(fetchRefUsed, 'fetchRef')
           fetchRemoteUsed = remote
           // Fetch into a per-operation temp ref so concurrent fetches cannot overwrite FETCH_HEAD.
           tempFetchRef = `refs/cherry/fetch/${randomBytes(12).toString('hex')}`
           onProgress({ stageKey: 'worktree.progress.fetching', logLine: 'git fetch --no-tags --progress' })
-          await git.run(['fetch', '--no-tags', '--progress', remote, `+${options.fetchRef}:${tempFetchRef}`], {
+          await git.run(['fetch', '--no-tags', '--progress', remote, `+${fetchRefUsed}:${tempFetchRef}`], {
             cwd,
             signal,
             onOutputLine: reportGitOutput('worktree.progress.fetching', onProgress),
@@ -250,7 +329,7 @@ export function createWorktreeProvisioner(deps: {
         if (options.expectedCommitOid && baseCommitOid.toLowerCase() !== options.expectedCommitOid.toLowerCase()) {
           throw new PluginError(
             gitWorktreeHeadMoved,
-            `Fetched ref "${options.fetchRef ?? baseRef}" resolved to ${baseCommitOid}, expected ${options.expectedCommitOid}`,
+            `Fetched ref "${fetchRefUsed ?? baseRef}" resolved to ${baseCommitOid}, expected ${options.expectedCommitOid}`,
             { outcome: 'response-received' }
           )
         }
@@ -261,8 +340,8 @@ export function createWorktreeProvisioner(deps: {
           settings.worktreeBranchPrefix,
           signal,
           {
-            forceNew: Boolean(options.fetchRef),
-            allowFallback: Boolean(options.fetchRef) || Boolean(options.allowBranchFallback)
+            forceNew: Boolean(fetchRefUsed),
+            allowFallback: Boolean(fetchRefUsed) || Boolean(options.allowBranchFallback)
           }
         )
 
@@ -286,7 +365,7 @@ export function createWorktreeProvisioner(deps: {
           branch,
           baseRef,
           branchCreatedByCherry: false,
-          ...(fetchRemoteUsed && options.fetchRef ? { fetchRemote: fetchRemoteUsed, fetchRef: options.fetchRef } : {}),
+          ...(fetchRemoteUsed && fetchRefUsed ? { fetchRemote: fetchRemoteUsed, fetchRef: fetchRefUsed } : {}),
           managedRoot: canonicalWorktreesRoot
         }
         try {
@@ -323,13 +402,13 @@ export function createWorktreeProvisioner(deps: {
                 `Branch "${branch}" changed concurrently during worktree creation (expected ${baseCommitOid}, got ${checkedOutOid})`
               )
             }
-            if (fetchRemoteUsed && options.fetchRef) {
+            if (fetchRemoteUsed && fetchRefUsed) {
               await git.run(
                 ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REMOTE_CONFIG_KEY}`, fetchRemoteUsed],
                 { cwd, signal, timeoutMs: 30_000 }
               )
               await git.run(
-                ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REF_CONFIG_KEY}`, options.fetchRef],
+                ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REF_CONFIG_KEY}`, fetchRefUsed],
                 { cwd, signal, timeoutMs: 30_000 }
               )
             }

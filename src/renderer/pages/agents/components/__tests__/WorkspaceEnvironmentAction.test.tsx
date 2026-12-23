@@ -216,32 +216,14 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     expect(screen.getByRole('menuitem', { name: 'New devbox' })).toBeInTheDocument()
   })
 
-  // Catches broken existing-environment selection or returning to the working copy.
-  it('lists existing unreleased environments and switches between an environment and the working copy', async () => {
+  // Catches the session bar listing every existing worktree checkout instead of only the mode choices.
+  it('does not list existing checkouts in the single-provisioner mode control', async () => {
     environments = [existingEnvironment]
-    const onSelectEnvironment = vi.fn()
-    render(<Harness registry={new UiPluginRegistry()} onSelectEnvironment={onSelectEnvironment} />)
+    render(<Harness registry={new UiPluginRegistry()} />)
 
-    await userEvent.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    await userEvent.click(await screen.findByRole('menuitem', { name: /project \(feat\/demo\)/ }))
-
-    expect(onSelectEnvironment).toHaveBeenCalledWith('env-1')
-
-    const isolatedSession: AgentSessionEntity = {
-      ...baseSession,
-      environmentId: existingEnvironment.id,
-      environment: existingEnvironment
-    }
-    const onClear = vi.fn()
-    render(<Harness session={isolatedSession} registry={new UiPluginRegistry()} onSelectEnvironment={onClear} />)
-    const triggers = await screen.findAllByTestId('derived-workspace-mode-trigger')
-    await userEvent.click(triggers[1])
-    const currentCopyButtons = await screen.findAllByRole('menuitem', {
-      name: i18n.t('agent.session.derived_workspace.current_copy')
-    })
-    await userEvent.click(currentCopyButtons[currentCopyButtons.length - 1])
-
-    expect(onClear).toHaveBeenCalledWith(null)
+    expect(await screen.findByRole('checkbox', { name: 'New copy' })).toBeInTheDocument()
+    expect(screen.queryByTestId('derived-workspace-mode-trigger')).not.toBeInTheDocument()
+    expect(screen.queryByText(/project \(feat\/demo\)/)).not.toBeInTheDocument()
   })
 
   // Catches Checkbox unchecking on an isolated session failing to clear the active environment.
@@ -381,7 +363,6 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     const registry = new UiPluginRegistry()
     const view = render(<Harness session={baseSession} registry={registry} />)
     expect(await screen.findByRole('checkbox', { name: 'New copy' })).toBeInTheDocument()
-    expect(await screen.findByTestId('derived-workspace-mode-trigger')).toBeInTheDocument()
 
     const workspaceBSession: AgentSessionEntity = {
       ...baseSession,
@@ -391,38 +372,11 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     view.rerender(<Harness session={workspaceBSession} registry={registry} />)
 
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('derived-workspace-mode-trigger')).not.toBeInTheDocument()
 
     await act(async () => {
       resolveNext({ workspacePath: '/Users/jd/other', environments: [] })
     })
     await waitFor(() => expect(screen.queryByRole('checkbox')).not.toBeInTheDocument())
-    expect(screen.queryByTestId('derived-workspace-mode-trigger')).not.toBeInTheDocument()
-  })
-
-  // Catches mounted bars showing released environments until the component remounts.
-  it('refreshes existing environments on cross-window release events without remounting', async () => {
-    const changedHandlers: Array<(payload: { workspaceId: string }) => void> = []
-    vi.spyOn(window.api.ipcApi, 'on').mockImplementation((event, listener) => {
-      if (event === 'agent.workspace.environment.changed') {
-        changedHandlers.push(listener)
-      }
-      return () => {}
-    })
-    environments = [existingEnvironment]
-
-    render(<Harness registry={new UiPluginRegistry()} />)
-    await userEvent.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    expect(await screen.findByRole('menuitem', { name: /project \(feat\/demo\)/ })).toBeInTheDocument()
-
-    environments = []
-    act(() => {
-      for (const handler of changedHandlers) handler({ workspaceId: 'ws-1' })
-    })
-
-    await waitFor(() =>
-      expect(screen.queryByRole('menuitem', { name: /project \(feat\/demo\)/ })).not.toBeInTheDocument()
-    )
   })
 
   // Catches react-i18next skipping re-renders when a plugin locale bundle finishes loading after mount.

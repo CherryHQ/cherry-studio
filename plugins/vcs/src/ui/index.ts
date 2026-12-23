@@ -7,6 +7,7 @@ import {
   agentSessionSidebarBadgeSlot,
   agentWorkspaceInlineStatusSlot,
   agentWorkspaceProvisionerOptionsSlot,
+  agentWorkspaceSettingsSlot,
   agentWorkspaceSourceSlot
 } from '@cherrystudio/plugin-sdk/ui/agent'
 
@@ -16,6 +17,7 @@ import { GitBranchStatusPill } from './GitBranchStatusPill'
 import { GitCloneWorkspaceSource } from './GitCloneWorkspaceSource'
 import { GitDiffPanel, VCS_CHANGES_PANEL_ID } from './GitDiffPanel'
 import { GitLogoIcon } from './GitLogoIcon'
+import { GitProjectSettings } from './GitProjectSettings'
 import { vcsDiffSource } from './vcsDiffSource'
 import { VcsSettingsCard } from './VcsSettingsCard'
 import { VcsWorktreeSidebarBadge } from './VcsWorktreeSidebarBadge'
@@ -77,6 +79,14 @@ export const vcsUiPlugin = defineUiPlugin({
         ]
       },
       {
+        key: 'worktree.startFromRemote',
+        type: 'boolean',
+        sectionKey: 'settings.section.worktree',
+        labelKey: 'settings.worktree.start_from_remote.label',
+        descriptionKey: 'settings.worktree.start_from_remote.description',
+        defaultValue: false
+      },
+      {
         key: 'git.injectAgentContext',
         type: 'boolean',
         sectionKey: 'settings.section.git',
@@ -105,6 +115,10 @@ export const vcsUiPlugin = defineUiPlugin({
     ctx.slots.register(agentWorkspaceInlineStatusSlot, {
       id: 'git-branch-status',
       component: GitBranchStatusPill
+    })
+    ctx.slots.register(agentWorkspaceSettingsSlot, {
+      id: 'worktree-project-settings',
+      component: GitProjectSettings
     })
     ctx.slots.register(agentWorkspaceSourceSlot, {
       id: 'git-clone',

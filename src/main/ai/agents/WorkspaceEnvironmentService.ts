@@ -47,6 +47,13 @@ export interface WorkspaceEnvironmentReleaseInspection {
   readonly options: WorkspaceEnvironmentReleaseOption[]
 }
 
+export interface WorkspaceEnvironmentDefault {
+  readonly pluginId: string
+  readonly provisionerId: string
+  readonly labelKey: string
+  readonly options: unknown
+}
+
 export interface CreateWorkspaceEnvironmentSessionInput {
   readonly operationId: string
   readonly sessionId?: string
@@ -167,6 +174,37 @@ export class WorkspaceEnvironmentService {
     return entries
       .filter((_, index) => applicable[index])
       .map(({ pluginId, provider }) => ({ pluginId, provisionerId: provider.id, labelKey: provider.labelKey }))
+  }
+
+  /** Project-level default isolated environment for new sessions, if a plugin provisioner selects one. */
+  async getWorkspaceDefault(workspaceId: string): Promise<WorkspaceEnvironmentDefault | null> {
+    const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) return null
+    const registry = application.get('PluginRegistryService')
+    for (const { pluginId, provider } of registry.getProviderEntries(agentWorkspaceProvisionerToken)) {
+      if (!provider.getSessionDefault) continue
+      try {
+        const selected = await registry.runPluginOperation(pluginId, async (ctx) => {
+          if (!(await provider.isApplicable({ parentPath: workspace.path }, ctx))) return null
+          return provider.getSessionDefault!({ workspaceId: workspace.id, parentPath: workspace.path }, ctx)
+        })
+        if (selected === null) continue
+        const options = await validateProvisionerInput(provider.optionsSchema, selected)
+        if (!options.ok) {
+          logger.warn(`Provisioner "${pluginId}:${provider.id}" returned invalid default options: ${options.message}`)
+          continue
+        }
+        return {
+          pluginId,
+          provisionerId: provider.id,
+          labelKey: provider.labelKey,
+          options: options.value
+        }
+      } catch (error) {
+        logger.warn(`Default workspace environment from plugin "${pluginId}" failed`, error as Error)
+      }
+    }
+    return null
   }
 
   listByWorkspace(workspaceId: string): {

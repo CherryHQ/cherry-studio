@@ -93,6 +93,7 @@ export function getUserWorkspaceId(
 export class AgentWorkspaceProvisioningService {
   private readonly records = new Map<string, SessionProvisioningRecord>()
   private readonly listenersBySession = new Map<string, Set<() => void>>()
+  private readonly initializedDefaults = new Set<string>()
   private readonly sessionByOperationId = new Map<string, string>()
   private unsubscribeProgress: (() => void) | null = null
 
@@ -116,6 +117,26 @@ export class AgentWorkspaceProvisioningService {
         this.listenersBySession.delete(sessionId)
       }
     }
+  }
+
+  /**
+   * Applies a project's default workspace mode once for each new empty session.
+   * Later user choices (including Current checkout) are never overridden.
+   */
+  initializeDefaultProvision(
+    sessionId: string,
+    workspaceId: string,
+    next: PendingEnvironmentProvision | null
+  ): boolean {
+    const key = `${sessionId}:${workspaceId}`
+    if (this.initializedDefaults.has(key)) return false
+    this.initializedDefaults.add(key)
+    if (!next) return false
+    const existing = this.records.get(sessionId)
+    if (existing && (existing.activeOp || existing.snapshot.activity || existing.snapshot.pendingProvision))
+      return false
+    this.setPendingProvision(sessionId, workspaceId, next)
+    return true
   }
 
   setPendingProvision(sessionId: string, workspaceId: string | null, next: PendingEnvironmentProvision | null): void {
@@ -436,6 +457,7 @@ export class AgentWorkspaceProvisioningService {
     this.unsubscribeProgress?.()
     this.unsubscribeProgress = null
     this.sessionByOperationId.clear()
+    this.initializedDefaults.clear()
     const affectedSessions = new Set([...this.records.keys(), ...this.listenersBySession.keys()])
     for (const record of this.records.values()) record.decision?.('cancel')
     this.records.clear()

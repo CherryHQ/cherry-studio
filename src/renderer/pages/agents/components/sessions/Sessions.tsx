@@ -2243,6 +2243,7 @@ const Sessions = ({
         open={!!editingWorkspaceGroup}
         initialName={editingWorkspaceGroup?.name ?? ''}
         initialIcon={editingWorkspaceGroup?.icon ?? null}
+        workspaceId={editingWorkspaceGroup?.workspaceId}
         workspacePath={editingWorkspaceGroup?.path ?? ''}
         onSubmit={handleUpdateWorkdirGroup}
         onOpenPath={handleOpenWorkdirGroup}

@@ -9,6 +9,7 @@ export interface VcsPluginSettings {
   readonly worktreeBranchPrefix: string
   readonly worktreeRootDir: string
   readonly worktreeDeleteBranchDefault: WorktreeDeleteBranchDefault
+  readonly worktreeStartFromRemote: boolean
   readonly gitInjectAgentContext: boolean
   readonly gitExecutablePath: string
 }
@@ -17,6 +18,7 @@ export const VCS_SETTING_KEYS = {
   worktreeBranchPrefix: 'worktree.branchPrefix',
   worktreeRootDir: 'worktree.rootDir',
   worktreeDeleteBranchDefault: 'worktree.deleteBranchDefault',
+  worktreeStartFromRemote: 'worktree.startFromRemote',
   gitInjectAgentContext: 'git.injectAgentContext',
   gitExecutablePath: 'git.executablePath'
 } as const
@@ -25,6 +27,7 @@ export const DEFAULT_VCS_SETTINGS: VcsPluginSettings = {
   worktreeBranchPrefix: 'cherry/',
   worktreeRootDir: '',
   worktreeDeleteBranchDefault: 'when-safe',
+  worktreeStartFromRemote: false,
   gitInjectAgentContext: true,
   gitExecutablePath: ''
 }
@@ -59,6 +62,7 @@ export async function readVcsSettings(storage?: PluginStorageHandle): Promise<Vc
     const rawPrefix = map.get(`settings.${VCS_SETTING_KEYS.worktreeBranchPrefix}`)
     const rawRoot = map.get(`settings.${VCS_SETTING_KEYS.worktreeRootDir}`)
     const rawDelete = map.get(`settings.${VCS_SETTING_KEYS.worktreeDeleteBranchDefault}`)
+    const rawStartFromRemote = map.get(`settings.${VCS_SETTING_KEYS.worktreeStartFromRemote}`)
     const rawInject = map.get(`settings.${VCS_SETTING_KEYS.gitInjectAgentContext}`)
     const rawGitPath = map.get(`settings.${VCS_SETTING_KEYS.gitExecutablePath}`)
 
@@ -69,6 +73,8 @@ export async function readVcsSettings(storage?: PluginStorageHandle): Promise<Vc
           : DEFAULT_VCS_SETTINGS.worktreeBranchPrefix,
       worktreeRootDir: typeof rawRoot === 'string' ? rawRoot.trim() : DEFAULT_VCS_SETTINGS.worktreeRootDir,
       worktreeDeleteBranchDefault: parseDeleteBranchDefault(rawDelete),
+      worktreeStartFromRemote:
+        typeof rawStartFromRemote === 'boolean' ? rawStartFromRemote : DEFAULT_VCS_SETTINGS.worktreeStartFromRemote,
       gitInjectAgentContext: typeof rawInject === 'boolean' ? rawInject : DEFAULT_VCS_SETTINGS.gitInjectAgentContext,
       gitExecutablePath: typeof rawGitPath === 'string' ? rawGitPath.trim() : DEFAULT_VCS_SETTINGS.gitExecutablePath
     }
