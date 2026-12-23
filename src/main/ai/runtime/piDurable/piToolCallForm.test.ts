@@ -124,12 +124,27 @@ describe('resolvePiToolCallForm', () => {
     const serverId = 'd9f15cd1-db0b-435a-9237-ce33999e6880'
     const tool = { serverName: 'crm', serverId, name: 'sync-write' }
     const runtimeName = buildPiMcpToolName(tool.serverName, tool.name, true, serverId)
-    const legacyHashed = buildPiMcpToolName(serverId, 'sync-write', true, serverId)
-    const namesakeHashed = buildPiMcpToolName(serverId, 'sync_write', true, serverId)
+    // Literal pre-rename stored forms (sanitized name + id/tool hash), not rebuilt names.
+    const legacyHashed = 'mcp__d9f15cd1_db0b_435a_9237_ce33999e6880__sync_write_ae8965c3'
+    const namesakeHashed = 'mcp__d9f15cd1_db0b_435a_9237_ce33999e6880__sync_write_60b610f8'
     expect(isPiToolDisabled(new Set([legacyHashed]), runtimeName, tool)).toBe(true)
     expect(isPiToolDisabled(new Set([`legacy-dsh:${legacyHashed}`]), runtimeName, tool)).toBe(true)
     // The colliding namesake's hash form must not disable this tool.
     expect(isPiToolDisabled(new Set([namesakeHashed]), runtimeName, tool)).toBe(false)
+  })
+
+  // Catches the old-alias rebuild using the new shrink-the-server format instead of the
+  // pre-rename truncate-to-55-plus-hash format, so a long-name exclusion stops applying.
+  it('keeps a truncated UUID runtime-name exclusion disabled after the readable rename', () => {
+    const serverId = 'd9f15cd1-db0b-435a-9237-ce33999e6880'
+    const tool = { serverName: 'filesystem', serverId, name: 'list_allowed_directories' }
+    const runtimeName = buildPiMcpToolName(tool.serverName, tool.name, false, serverId)
+    // Literal pre-rename stored form: sanitized name truncated to 55 chars + id/tool hash.
+    const legacyTruncated = 'mcp__d9f15cd1_db0b_435a_9237_ce33999e6880__list_allowed_5f1d089a'
+    expect(isPiToolDisabled(new Set([legacyTruncated]), runtimeName, tool)).toBe(true)
+    expect(isPiToolDisabled(new Set([`legacy-dsh:${legacyTruncated}`]), runtimeName, tool)).toBe(true)
+    const other = { ...tool, name: 'list_allowed_directory' }
+    expect(isPiToolDisabled(new Set([legacyTruncated]), runtimeName, other)).toBe(false)
   })
 
   // Catches a pre-rename function-call exclusion (camel-cased UUID segment) re-enabling
