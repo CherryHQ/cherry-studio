@@ -900,8 +900,7 @@ describe('MessagePartsRenderer', () => {
             </ProjectionReaderProvider>
           )
         const before = mount()
-        // Settled tools collapse immediately once the trailing answer text is visible.
-        expect(screen.getAllByTestId('completed-process-trigger')).toHaveLength(1)
+        expect(screen.getAllByTestId('live-tool-group-header')).toHaveLength(1)
         oldReads = 0
         const publish = (revision: number, patches: LivePartPatch<ChildPartPlacement>[]) =>
           act(() => ipc.emit(attachment.subscriptionId, { kind: 'child', type: 'parts', revision, patches }))
@@ -2749,10 +2748,11 @@ describe('MessagePartsRenderer', () => {
         screen.getByText('Second update').compareDocumentPosition(screen.getByText('Final answer')) &
           Node.DOCUMENT_POSITION_FOLLOWING
       ).toBeTruthy()
-      expect(screen.queryAllByTestId('live-tool-group')).toHaveLength(0)
-      expect(screen.getAllByTestId('completed-process-trigger')).toHaveLength(2)
+      expect(screen.getAllByTestId('live-tool-group')).toHaveLength(1)
+      expect(screen.getAllByTestId('completed-process-trigger')).toHaveLength(1)
       expect(latestMainTextProps(5)?.isStreaming).toBe(true)
-      for (const trigger of screen.getAllByTestId('completed-process-trigger')) fireEvent.click(trigger)
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      expandCollapsedLiveToolGroups()
       expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
       expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Checking result')
       expect(screen.getAllByText('First update')).toHaveLength(1)
@@ -2776,15 +2776,15 @@ describe('MessagePartsRenderer', () => {
       const answer = screen.getByText('answer in progress')
       expect(answer.closest('[data-live-process-run]')).toBeNull()
       expect(document.querySelector('[data-live-process-run]')).toBeNull()
-      // Settled tools collapse immediately once the trailing answer starts streaming.
-      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
-      expect(screen.getByTestId('process-header')).toHaveTextContent('Processed')
+      expect(screen.getByTestId('process-header')).toHaveTextContent('Processing · 1 second')
+      // Agent live turns stay expanded while running so earlier steps remain visible.
+      expect(screen.getByTestId('mock-tool-group-content')).toHaveAttribute('data-count', '1')
 
       const laterParts = [...initialParts, toolPart('edit', 'input-available')] as CherryMessagePart[]
       rerender(renderPartsTree(laterParts, pendingMessage, {}, agentConfig))
 
       expect(document.querySelector('[data-live-process-run]')).toBeNull()
-      // Earlier settled group stays collapsed while the newly opened live group expands.
+      // Earlier settled group collapses cleanly while the newly opened group stays expanded.
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
       expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
       fireEvent.click(screen.getByTestId('completed-process-trigger'))
@@ -2799,7 +2799,7 @@ describe('MessagePartsRenderer', () => {
       activateTurn()
       const pendingMessage = msg({ status: 'pending' })
       const initialParts = [
-        toolPart('read', 'input-available'),
+        toolPart('read'),
         { type: 'text', text: 'answer in progress' }
       ] as unknown as CherryMessagePart[]
       renderParts(initialParts, pendingMessage)
@@ -3511,9 +3511,9 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
     })
 
-    it('collapses a live Agent tool group as soon as the final answer starts streaming, even with thoughtAutoCollapse disabled', async () => {
+    it('auto-collapses an earlier settled mixed group when a new live group starts, even with thoughtAutoCollapse disabled', () => {
       activateTurn('streaming')
-      const pendingMessage = msg({ id: 'msg-early-collapse', status: 'pending' })
+      const pendingMessage = msg({ id: 'msg-mixed-handoff', status: 'pending' })
       const agentConfig = {
         ...defaultMessageRenderConfig,
         expandToolSteps: false,
@@ -3521,23 +3521,38 @@ describe('MessagePartsRenderer', () => {
         keepLiveIntermediateAssistantText: true,
         thoughtAutoCollapse: false
       }
-      const runningParts = [
-        { type: 'reasoning', text: 'Checking files', state: 'done' },
-        toolPart('read', 'input-available')
-      ] as unknown as CherryMessagePart[]
-
-      const { rerender } = renderParts(runningParts, pendingMessage, {}, agentConfig)
-      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
-
-      const streamingAnswerParts = [
+      const firstGroupParts = [
         { type: 'reasoning', text: 'Checking files', state: 'done' },
         toolPart('read', 'output-available'),
-        { type: 'text', text: 'Here is the fix.', state: 'streaming' }
+        { type: 'text', text: 'Moving to edit.' }
       ] as unknown as CherryMessagePart[]
 
-      rerender(renderPartsTree(streamingAnswerParts, pendingMessage, {}, agentConfig))
+      const { rerender } = renderParts(firstGroupParts, pendingMessage, {}, agentConfig)
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+
+      const secondGroupParts = [
+        ...firstGroupParts,
+        toolPart('edit', 'input-available')
+      ] as unknown as CherryMessagePart[]
+      rerender(renderPartsTree(secondGroupParts, pendingMessage, {}, agentConfig))
+
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
-      expect(await screen.findByText(/Here is the/)).toBeVisible()
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+    })
+
+    it('keeps live Chat mixed reasoning + tool groups compact even when thoughtAutoCollapse is disabled', () => {
+      activateTurn('streaming')
+      renderParts(
+        [
+          { type: 'reasoning', text: 'Checking tools', state: 'done' },
+          toolPart('read', 'input-available')
+        ] as unknown as CherryMessagePart[],
+        msg({ id: 'msg-chat-mixed', status: 'pending' }),
+        {},
+        { ...defaultMessageRenderConfig, expandLiveToolSteps: false, thoughtAutoCollapse: false }
+      )
+
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
     })
 
     it('auto-expands a settled data-error group without trailing answer in the addressed live layout', async () => {

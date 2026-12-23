@@ -1485,7 +1485,7 @@ function ProcessHistory({
           : undefined
       )
     )
-  const running = active && (unsettled || (latest && !hasTrailingAnswer && !message.isBeforeLatestRunInput))
+  const running = active && (unsettled || (latest && !message.isBeforeLatestRunInput))
   const toolItems = useMemo(() => buildToolRenderItems(entries, message.id, !running), [entries, message.id, running])
   const digest = useMemo(() => (running ? undefined : digestCompletedTools(toolItems)), [running, toolItems])
   const last = entries.at(-1)
@@ -2192,7 +2192,6 @@ const AddressedProcessSection = React.memo(function AddressedProcessSection({
   section,
   last,
   hasTail,
-  hasSubstantiveTail,
   collapseHistory,
   isStreamLive,
   message,
@@ -2203,7 +2202,6 @@ const AddressedProcessSection = React.memo(function AddressedProcessSection({
   section: ProcessHistorySection
   last: boolean
   hasTail: boolean
-  hasSubstantiveTail: boolean
   collapseHistory: boolean
   isStreamLive: boolean
   message: MessageListItem
@@ -2212,7 +2210,7 @@ const AddressedProcessSection = React.memo(function AddressedProcessSection({
   renderHistory: (run: HistoryRun) => React.ReactNode
 }) {
   const { expandToolSteps } = useMessageRenderConfig()
-  const completed = (!last || hasSubstantiveTail || message.isBeforeLatestRunInput) && !section.hasUnsettledPart
+  const completed = (!last || message.isBeforeLatestRunInput) && !section.hasUnsettledPart
   const reasoningOnly = section.hasReasoning && !section.hasTools
   const render = () => (
     <PartRuns runs={section.runs} render={renderHistory} last={last && isStreamLive && !hasTail && !completed} />
@@ -2244,7 +2242,7 @@ const AddressedProcessSection = React.memo(function AddressedProcessSection({
         (reasoningOnly && !options.thoughtAutoCollapse) ||
         (!completed
           ? options.expandLiveToolGroups
-          : expandToolSteps || (message.status !== 'paused' && section.hasError && !hasSubstantiveTail))
+          : expandToolSteps || (message.status !== 'paused' && section.hasError && !hasTail))
       }
       digest={digest}
       groupId={section.key}
@@ -2282,7 +2280,6 @@ function AddressedProcessHistory({
     [message, historyOptions]
   )
   const hasTail = !!layout.tail
-  const hasSubstantiveTail = Boolean(layout.hasSubstantiveTail)
   const renderSection = useCallback(
     (section: HistorySection, last: boolean) => {
       if (section.kind === 'inline') {
@@ -2301,7 +2298,6 @@ function AddressedProcessHistory({
           section={section}
           last={last}
           hasTail={hasTail}
-          hasSubstantiveTail={hasSubstantiveTail}
           collapseHistory={collapseHistory}
           isStreamLive={isStreamLive}
           message={message}
@@ -2311,7 +2307,7 @@ function AddressedProcessHistory({
         />
       )
     },
-    [collapseHistory, hasSubstantiveTail, hasTail, isStreamLive, message, options, renderHistory, retry]
+    [collapseHistory, hasTail, isStreamLive, message, options, renderHistory, retry]
   )
   return layout.history && <PartRuns runs={layout.history} render={renderSection} last />
 }
