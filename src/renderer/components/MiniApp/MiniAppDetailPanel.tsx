@@ -404,7 +404,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                       <button
                         type="button"
                         disabled={locked}
-                        onClick={() => void update.check()}
+                        onClick={checkUpdate}
                         className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-warning-subtle px-2 py-0.5 text-warning-subtle-foreground hover:underline focus-visible:underline disabled:cursor-default">
                         <span className="size-1.5 rounded-full bg-warning" />
                         {t('miniApp.attention.update', { version: detail.updateVersion })}

@@ -362,6 +362,23 @@ describe('MiniAppDetailPanel', () => {
     await waitFor(() => expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull())
   })
 
+  it('clears a failed update check when a retry through the version chip succeeds', async () => {
+    answerWith({ ...detail, updateVersion: '1.1.0' })
+    render(<MiniAppDetailPanel appId={detail.appId} />)
+    const chip = await screen.findByRole('button', { name: /new version 1\.1\.0/i })
+    request.mockRejectedValueOnce(new Error('registry offline'))
+    const user = userEvent.setup()
+
+    await user.click(screen.getByRole('button', { name: /update to 1\.1\.0/i }))
+    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent(
+      i18n.t('miniApp.detail.action_failed')
+    )
+
+    request.mockResolvedValueOnce({ status: 'current' })
+    await user.click(chip)
+    await waitFor(() => expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull())
+  })
+
   it('keeps a failed update apply inside the panel with keyboard-reachable Details', async () => {
     await open()
     vi.mocked(toast.error).mockClear()
