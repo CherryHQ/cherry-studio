@@ -3267,11 +3267,16 @@ export function createGhCliGitHubAdapter(
     const source = repository.isLinkedWorktree ? status.fetchSource : null
     const reviewNumber = source && /^refs\/pull\/([1-9]\d*)\/head$/.exec(source.ref)?.[1]
     const provisionedPr = reviewNumber && Number.isSafeInteger(Number(reviewNumber)) ? Number(reviewNumber) : null
+    // Named fetch sources must survive identity dedup so existing review worktrees keep their remote.
+    const sourceRemote = source ? repository.remotes.find((remote) => remote.name === source.remote) : undefined
+    const sourceInfo = sourceRemote ? parseGitHubRemoteInfo(sourceRemote, configuredHost) : null
     // A missing source remote must not silently redirect the same PR number to a fork.
     const primaryMatch =
       preferredMatch ??
       (provisionedPr
-        ? githubRemotes.find((entry) => entry.remoteName === source?.remote)
+        ? sourceRemote && sourceInfo
+          ? { remoteName: sourceRemote.name, info: sourceInfo }
+          : undefined
         : (githubRemotes.find((entry) => entry.remoteName === 'origin') ?? githubRemotes[0]))
     const remote = primaryMatch?.info ?? null
     const remoteName = primaryMatch?.remoteName ?? null
