@@ -2,15 +2,23 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import type { AutoAttempt } from '@main/ai/cherryCloudAuto/autoTurn'
 import { SseListener, type StreamListener } from '@main/ai/streamManager'
 import type { SerializedError } from '@shared/types/error'
 
 import type { ISseFormatter, IStreamAdapter } from './adapters'
 import { StreamAdapterFactory } from './adapters'
+import { AutoAttemptSwitch, runGatewayAutoAttempts } from './autoRouting'
 import { buildStreamErrorFrame, internalGatewayError } from './errors'
 import type { MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
-import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
+import {
+  autoIdleTimeoutError,
+  isAutoAnswerChunk,
+  isStartupCommitChunk,
+  requiresSemanticFrames,
+  streamInterruptedError
+} from './streamLifecycle'
 
 export type { MessageConfig } from './gatewayRequest'
 
@@ -28,14 +36,16 @@ export async function processMessage(config: MessageConfig, release?: () => void
       }
     : undefined
   try {
-    return await startMessage(config, releaseOnce)
+    return await runGatewayAutoAttempts(config, (attemptConfig, attempt) =>
+      startMessage(attemptConfig, releaseOnce, attempt)
+    )
   } catch (error) {
     releaseOnce?.()
     throw error
   }
 }
 
-async function startMessage(config: MessageConfig, release?: () => void): Promise<Response> {
+async function startMessage(config: MessageConfig, release?: () => void, attempt?: AutoAttempt): Promise<Response> {
   const request = await prepareGatewayMessage(config)
   const { continuationAppended, adapterOptions, internal, outputFormat, logContext, isStreaming } = request
   const { onError, onComplete, signal } = config
@@ -51,6 +61,8 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
     logger.info('Appended assistant-tail continuation for internal agent request', { ...logContext, streamId })
   }
   const aiStreamManager = application.get('AiStreamManager')
+  // An Auto attempt stays switchable until generated content, not just protocol scaffolding.
+  const commitsStartup = attempt ? isAutoAnswerChunk : isStartupCommitChunk
 
   if (isStreaming) {
     // Do not commit the HTTP response until the provider has produced a meaningful
@@ -65,6 +77,9 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
     })
     const bufferedFrames: Uint8Array[] = []
     let abortStream: (() => void) | undefined
+    // A failed Auto attempt hands the request slot to the next attempt.
+    let keepSlot = false
+    let answered = false
 
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -73,6 +88,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
         const commit = () => {
           if (startupState !== 'pending') return
           startupState = 'committed'
+          answered = true
           for (const frame of bufferedFrames) controller.enqueue(frame)
           bufferedFrames.length = 0
           resolveStartup()
@@ -93,7 +109,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
           if (closed) return
           closed = true
           signal?.removeEventListener('abort', onAbort)
-          release?.()
+          if (!keepSlot) release?.()
           try {
             controller.close()
           } catch {
@@ -129,7 +145,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
               if (events.length > 0) commit()
               return [...opening, ...events].map((event) => formatter.formatEvent(event))
             }
-            if (isStartupCommitChunk(chunk)) commit()
+            if (commitsStartup(chunk)) commit()
             return adapter.transformChunk(chunk).map((event) => formatter.formatEvent(event))
           },
           formatDone: () =>
@@ -178,6 +194,12 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
           onPaused: (result) => {
             if (closed) return
             if (startupState === 'pending') {
+              if (attempt?.canSwitch(autoIdleTimeoutError(), request.modelAddress)) {
+                keepSlot = true
+                fail(new AutoAttemptSwitch(autoIdleTimeoutError()))
+                safeClose()
+                return
+              }
               const interrupted = streamInterruptedError()
               fail(interrupted)
               try {
@@ -207,6 +229,12 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
               return
             }
 
+            if (attempt?.canSwitch(originalError ?? result.error, request.modelAddress)) {
+              keepSlot = true
+              fail(new AutoAttemptSwitch(originalError ?? result.error))
+              safeClose()
+              return
+            }
             fail(upstream)
             try {
               onError?.(result.error)
@@ -247,6 +275,8 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
       }
     })
     await startup
+    // A client that disconnected before any content leaves no answering model to remember.
+    if (answered) attempt?.started(request.modelAddress)
     return response
   }
 
@@ -261,6 +291,8 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
 
   let aborted = false
   let adapterFailed = false
+  let answered = false
+  let switching = false
   let callbackError: SerializedError | undefined
   const onAbort = () => {
     aborted = true
@@ -276,6 +308,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
     id: `gateway:${streamId}`,
     onChunk: (chunk) => {
       if (adapterFailed) return
+      if (commitsStartup(chunk)) answered = true
       try {
         adapter.transformChunk(chunk)
       } catch (error) {
@@ -294,6 +327,11 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
         resolveDone()
         return
       }
+      if (!answered && attempt?.canSwitch(autoIdleTimeoutError(), request.modelAddress)) {
+        switching = true
+        rejectDone(new AutoAttemptSwitch(autoIdleTimeoutError()))
+        return
+      }
       logger.warn('Gateway non-streaming request paused before completion (idle timeout)', {
         ...logContext,
         streamId
@@ -301,6 +339,12 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
       rejectDone(streamInterruptedError())
     },
     onError: (result, originalError) => {
+      // Nothing reaches the client before completion, but content already generated must not be paid twice.
+      if (!answered && attempt?.canSwitch(originalError ?? result.error, request.modelAddress)) {
+        switching = true
+        rejectDone(new AutoAttemptSwitch(originalError ?? result.error))
+        return
+      }
       callbackError = result.error
       rejectDone(internal ? internalGatewayError(originalError, result.error) : result.error)
     },
@@ -323,6 +367,7 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
 
     if (!aborted) {
       logger.info('Message completed', { ...logContext, streaming: false })
+      attempt?.started(request.modelAddress)
       onComplete?.()
     }
 
@@ -330,11 +375,12 @@ async function startMessage(config: MessageConfig, release?: () => void): Promis
       headers: { 'Content-Type': 'application/json' }
     })
   } catch (error) {
+    if (error instanceof AutoAttemptSwitch) throw error
     logger.error('Error in message processing', error as Error, logContext)
     onError?.(callbackError ?? error)
     throw error
   } finally {
     signal?.removeEventListener('abort', onAbort)
-    release?.()
+    if (!switching) release?.()
   }
 }

@@ -2,6 +2,7 @@ import { createHash, createHmac } from 'node:crypto'
 
 import { AccountsPortalError } from '@cherryinternal/accounts-portal/client'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Model } from '@shared/data/types/model'
@@ -806,7 +807,7 @@ describe('CherryCloudService', () => {
       router_mode: 'policy',
       auto_model: {
         id: 'auto',
-        display_name: '默认',
+        display_name: 'auto',
         description: '按当前任务自动选择模型',
         is_default: true,
         is_free: false,
@@ -870,7 +871,7 @@ describe('CherryCloudService', () => {
       expect(policy).toMatchObject({
         version: 'global//2',
         policyHash: '36e4fbf5f848abe2',
-        autoModel: { displayName: '默认', isDefault: true, availableFeatures: ['chat'] },
+        autoModel: { displayName: 'auto', isDefault: true, availableFeatures: ['chat'] },
         defaultProfile: 'chat',
         stickiness: { mode: 'upgrade_only', resetOnRevisionChange: false },
         fallback: { maxAttempts: 3, retryOnErrors: ['timeout', 'upstream_unavailable'] }
@@ -978,6 +979,147 @@ describe('CherryCloudService', () => {
         value: { autoPolicy: { version: `plan/${planId}/5` } }
       })
       expect(policyCalls()).toHaveLength(1)
+    })
+
+    it('publishes when the refresh read answers, even with an unchanged policy, that it follows the plans', async () => {
+      const service = await createSignedInService()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+      await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      await publishedPolicy(service)
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+
+      const policyRead = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, policyRead.promise)
+      const refreshed = await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      // The plans are new, but the policy they carry was read before them.
+      expect(refreshed).toMatchObject({ receipt: { autoPolicyFollowsPlans: false } })
+      mocks.broadcast.mockClear()
+
+      policyRead.resolve(jsonResponse(enabledPolicy()))
+      await publishedPolicy(service)
+
+      expect(mocks.broadcast).toHaveBeenCalledWith(
+        'cherry_cloud.account_changed',
+        expect.objectContaining({
+          autoPolicyFollowsPlans: true,
+          models: expect.objectContaining({ value: expect.objectContaining({ autoPolicy: expect.anything() }) })
+        })
+      )
+    })
+
+    it('does not count a policy read that started before the plans read as following them', async () => {
+      const service = await createSignedInService()
+      const olderRead = deferred<Response>()
+      const refreshRead = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, olderRead.promise)
+      service['dropModelSnapshots']()
+      await service['syncEntitledModels']()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, refreshRead.promise)
+      await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+
+      olderRead.resolve(jsonResponse(enabledPolicy()))
+      await vi.waitFor(() =>
+        expect(service.getAccountReceipt().models).toMatchObject({
+          value: { autoPolicy: { version: `plan/${planId}/4` } }
+        })
+      )
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(false)
+
+      refreshRead.resolve(jsonResponse(enabledPolicy({ revision: 5 })))
+      expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/5`)
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+    })
+
+    it('reads the policy for a refresh only after its plans answer', async () => {
+      const service = await createSignedInService()
+      await publishedPolicy(service)
+      const plansReply = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', plansReply.promise)
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+
+      const refresh = service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      await vi.waitFor(() => expect(requestCalls('/api/v1/account/plans')).toHaveLength(1))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      // A plan activated between the two requests would otherwise be missing from the policy.
+      expect(policyCalls()).toHaveLength(0)
+
+      plansReply.resolve(accountPlansWith([]))
+      await refresh
+      await vi.waitFor(() => expect(policyCalls()).toHaveLength(1))
+      await publishedPolicy(service)
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+    })
+
+    it.each(['a failed', 'a backed-off', 'an aborted'] as const)(
+      'leaves the policy behind the plans after %s read',
+      async (kind) => {
+        const service = await createSignedInService()
+        const refresh = async () => {
+          mockModelSync()
+          mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+          await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+        }
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+        await refresh()
+        await vi.waitFor(() => expect(policyCalls()).toHaveLength(1))
+        await publishedPolicy(service)
+        expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+
+        const unavailable = cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE')
+        if (kind === 'a backed-off') {
+          unavailable.headers.set('Retry-After', '1200')
+          mockCloudRoute(AUTO_POLICY_PATH, unavailable)
+          await refresh()
+          await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+          await publishedPolicy(service)
+          // The next refresh moves the floor but sends no read while Retry-After lasts.
+          await refresh()
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          expect(policyCalls()).toHaveLength(2)
+        } else if (kind === 'a failed') {
+          mockCloudRoute(AUTO_POLICY_PATH, unavailable)
+          await refresh()
+          await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+        } else {
+          const policyRead = deferred<Response>()
+          mockCloudRoute(AUTO_POLICY_PATH, policyRead.promise)
+          await refresh()
+          await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+          // As after a quota refusal or a wake-up, which retire the pending read.
+          service['dropModelSnapshots']()
+          policyRead.resolve(jsonResponse(enabledPolicy({ revision: 5 })))
+        }
+        await publishedPolicy(service)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+
+        expect(service.getAccountReceipt()).toMatchObject({
+          autoPolicyFollowsPlans: false,
+          models: { value: { autoPolicy: { version: `plan/${planId}/4` } } }
+        })
+      }
+    )
+
+    it('does not republish an unchanged policy while no plans are known', async () => {
+      const service = await createService()
+      const policyRead = deferred<Response>()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, policyRead.promise)
+      await service['syncEntitledModels']()
+      mocks.broadcast.mockClear()
+
+      policyRead.resolve(jsonResponse(disabledAutoPolicy))
+      await publishedPolicy(service)
+
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+      expect(mocks.broadcast).not.toHaveBeenCalledWith('cherry_cloud.account_changed', expect.anything())
     })
 
     it('publishes a withdrawal read during a refresh whose catalog read fails', async () => {
@@ -1172,6 +1314,129 @@ describe('CherryCloudService', () => {
       })
     })
 
+    const AUTO_ID = 'cherryai-subscription::auto'
+    const AUTO_NAME = 'chat.cherry_cloud.auto_model_name'
+    const autoCreates = () =>
+      mocks.modelCreate.mock.calls.filter(([items]) =>
+        (items as Array<{ dto: { modelId: string } }>).some((item) => item.dto.modelId === 'auto')
+      )
+
+    it('stores and lists Auto where the policy offers it, but never as a model Cloud serves', async () => {
+      const service = await createService()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(guestModelCatalog()))
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+
+      expect(mocks.modelCreate).toHaveBeenCalledWith([
+        {
+          dto: {
+            providerId: 'cherryai-subscription',
+            modelId: 'auto',
+            // The mocked t() returns the key; users see the localized name, not the server's "auto".
+            name: AUTO_NAME,
+            description: '按当前任务自动选择模型',
+            group: 'Cherry Cloud',
+            capabilities: ['function-call', 'reasoning'],
+            // Candidates use both endpoints; Anthropic comes first for agent runtimes.
+            endpointTypes: ['anthropic-messages', 'openai-chat-completions'],
+            contextWindow: 128_000,
+            maxOutputTokens: 8_192,
+            supportsStreaming: true
+          }
+        }
+      ])
+      const models = await service.syncEntitledModelsIfStale()
+      expect(models.availableModelIds.general).toContain(AUTO_ID)
+      // `available_features` lists only chat, so Work does not offer it.
+      expect(models.availableModelIds.agent).not.toContain(AUTO_ID)
+      expect(models.catalogModelIds).toContain(AUTO_ID)
+      expect(models.entitledModelIds).not.toContain(AUTO_ID)
+      expect(service.getAccountReceipt().models).toMatchObject({
+        value: { availableModelIds: { general: expect.arrayContaining([AUTO_ID]) } }
+      })
+    })
+
+    it('stops listing Auto after a withdrawal and keeps its row for existing messages', async () => {
+      await withFakeClock(async () => {
+        const service = await createService()
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog())
+        mockCloudRoute(
+          AUTO_POLICY_PATH,
+          jsonResponse(enabledPolicy({ refresh_interval_seconds: 60 })),
+          jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' })
+        )
+        await service['syncEntitledModels']()
+        await publishedPolicy(service)
+        expect((await service.syncEntitledModelsIfStale()).availableModelIds.general).toContain(AUTO_ID)
+
+        await vi.advanceTimersByTimeAsync(60_001)
+        await service.syncEntitledModelsIfStale()
+        await publishedPolicy(service)
+
+        const models = await service.syncEntitledModelsIfStale()
+        expect(models.availableModelIds.general).not.toContain(AUTO_ID)
+        expect(models.catalogModelIds).not.toContain(AUTO_ID)
+        expect(autoCreates()).toHaveLength(1)
+        expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
+      })
+    })
+
+    const storedAuto = (name: string) => ({
+      id: AUTO_ID,
+      providerId: 'cherryai-subscription',
+      name,
+      description: '按当前任务自动选择模型',
+      group: 'Cherry Cloud',
+      capabilities: ['reasoning', 'function-call'],
+      endpointTypes: ['anthropic-messages', 'openai-chat-completions'],
+      contextWindow: 128_000,
+      maxOutputTokens: 8_192,
+      supportsStreaming: true,
+      isEnabled: true
+    })
+    async function readGuestPolicyOver(stored: ReturnType<typeof storedAuto>) {
+      const service = await createService()
+      mocks.modelList.mockReturnValue([stored])
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+    }
+
+    it('renames a stored Auto row that still carries the server name', async () => {
+      await readGuestPolicyOver(storedAuto('auto'))
+
+      expect(autoCreates()).toHaveLength(0)
+      expect(mocks.modelBulkUpdate).toHaveBeenCalledTimes(1)
+      expect(mocks.modelBulkUpdate).toHaveBeenCalledWith([
+        expect.objectContaining({
+          modelId: 'auto',
+          patch: expect.objectContaining({ name: AUTO_NAME, isEnabled: true })
+        })
+      ])
+    })
+
+    it('renames the stored Auto row when the app language changes', async () => {
+      await readGuestPolicyOver(storedAuto(AUTO_NAME))
+      // The row still carries the previous language's name; the cached policy is enough to rename it.
+      mocks.modelList.mockReturnValue([storedAuto('Default')])
+
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
+
+      expect(mocks.modelBulkUpdate).toHaveBeenCalledWith([
+        expect.objectContaining({ modelId: 'auto', patch: expect.objectContaining({ name: AUTO_NAME }) })
+      ])
+    })
+
+    it('leaves an up-to-date Auto row alone', async () => {
+      await readGuestPolicyOver(storedAuto(AUTO_NAME))
+
+      expect(autoCreates()).toHaveLength(0)
+      expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
+    })
+
     it.each([
       ['switched off', jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' })],
       ['a newer schema', jsonResponse(enabledPolicy({ schema_version: 2 }))],
@@ -1191,6 +1456,8 @@ describe('CherryCloudService', () => {
 
         // Unlike a failed read, an answer that turns Auto off must not leave the previous policy in place.
         expect(await publishedPolicy(service)).toBeNull()
+        // Routing forgets every remembered choice from before the withdrawal.
+        expect(service.getAutoPolicyEpoch()).toBe(1)
       })
     })
   })

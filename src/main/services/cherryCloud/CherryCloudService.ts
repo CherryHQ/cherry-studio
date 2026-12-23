@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import { AccountsPortalError, type CherryAccount } from '@cherryinternal/accounts-portal/client'
 import { app, net, shell } from 'electron'
@@ -23,7 +24,11 @@ import {
 } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
-import { CHERRY_CLOUD_MODEL_GROUP, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import {
+  CHERRY_CLOUD_AUTO_MODEL_ID,
+  CHERRY_CLOUD_MODEL_GROUP,
+  CHERRY_CLOUD_PROVIDER_ID
+} from '@shared/data/presets/cherryai'
 import {
   createUniqueModelId,
   type EndpointType,
@@ -49,11 +54,13 @@ import { Sequencer } from '@shared/utils/async'
 
 import {
   AUTO_MODEL_POLICY_PATH,
+  autoModelRow,
   DEFAULT_AUTO_POLICY_REFRESH_MS,
   type ParsedAutoModelPolicy,
   parseAutoModelPolicy,
   retryAfterMs,
-  sameAutoPolicy
+  sameAutoPolicy,
+  withAutoModelEntry
 } from './autoModelPolicy'
 import { cherryAccountCredentialStore } from './CherryAccountCredentialStore'
 import { CherryCloudLoopbackCallback } from './CherryCloudLoopbackCallback'
@@ -310,12 +317,17 @@ export class CherryCloudService extends BaseService {
     fetchedAt: number
     refreshMs: number
     policy: CherryCloudAutoPolicy | null
+    /** The read that produced this policy. */
+    seq: number
   } | null = null
   private autoPolicyRetry: { generation: number; seq: number; until: number } | null = null
   private autoPolicyRead: { generation: number; controller: AbortController; promise: Promise<unknown> } | null = null
   private autoPolicySeq = 0
   // Reads numbered at or below this never replace the cache: a newer read finished first, or entitlements changed.
   private autoPolicyCommittedSeq = 0
+  private autoPolicyEpoch = 0
+  // The first policy read numbered at or above this started after the latest plans read answered.
+  private autoPolicyPlansFloor = 0
   private sessionGeneration = 0
   private quotaRefusalRefresh: { scopeId: string; promise: Promise<void> } | null = null
   private loopbackCallback: CherryCloudLoopbackCallback | null = null
@@ -340,6 +352,13 @@ export class CherryCloudService extends BaseService {
     })
     // A plan can end while the machine sleeps, so the snapshot taken before sleep is not reused.
     this.registerDisposable(application.get('PowerService').onResume(() => this.dropModelSnapshots()))
+    // The Auto row's name is localized, so a language change renames it without waiting for the next policy read.
+    this.registerDisposable(
+      application.get('PreferenceService').subscribeChange('app.language', () => {
+        const policy = this.cachedAutoPolicy()
+        if (policy) this.reconcileAutoModel(policy)
+      })
+    )
     await this.restoreSession()
     if (this.cloudState.session) void this.syncEntitledModels().catch(() => undefined)
   }
@@ -819,7 +838,8 @@ export class CherryCloudService extends BaseService {
       reason: this.receiptReason,
       account: this.accountFact,
       models: this.modelFact,
-      plans: this.plansFact
+      plans: this.plansFact,
+      autoPolicyFollowsPlans: this.autoPolicyFollowsPlans()
     }
   }
 
@@ -872,9 +892,16 @@ export class CherryCloudService extends BaseService {
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
       if (!this.cloudState.session) return { outcome: 'signed-out', status: this.currentStatus() }
       const generation = this.sessionGeneration
-      // A full refresh follows plan and AMD changes, so it reads the policy again; the answer is published on
-      // its own, so a slow policy endpoint cannot hold model syncs queued behind this refresh.
-      void this.readAutoPolicy(true)
+      const plansRead = this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline })
+      // The policy is read again once the plans answer, so it sees any plan they show. Only the policy waits for
+      // them; this refresh and the syncs queued behind it never wait for the policy.
+      void plansRead
+        .catch(() => undefined)
+        .then(() => {
+          if (!this.isCurrentScope(scopeId)) return
+          this.autoPolicyPlansFloor = this.autoPolicySeq + 1
+          void this.readAutoPolicy(true)
+        })
       const results = await abortable(
         Promise.allSettled([
           this.getAuthenticatedJson('/api/v1/account', accountSnapshotSchema, { signal: deadline }),
@@ -882,7 +909,7 @@ export class CherryCloudService extends BaseService {
             headers: { 'anthropic-version': '2023-06-01' },
             signal: deadline
           }),
-          this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline })
+          plansRead
         ]),
         deadline
       )
@@ -902,10 +929,10 @@ export class CherryCloudService extends BaseService {
       let succeeded = results.every((result) => result.status === 'fulfilled')
       if (account.status === 'fulfilled' && catalog.status === 'fulfilled') {
         try {
-          const value = {
-            ...this.projectEntitledModels(account.value, catalog.value),
-            autoPolicy: this.cachedAutoPolicy(generation)
-          }
+          const value = withAutoModelEntry(
+            this.projectEntitledModels(account.value, catalog.value),
+            this.cachedAutoPolicy(generation)
+          )
           nextCache = { generation, syncedAt: performance.now(), result: value }
           nextModels = { freshness: 'fresh', value, observedRevision: nextRevision }
         } catch (error) {
@@ -1072,6 +1099,22 @@ export class CherryCloudService extends BaseService {
     this.autoPolicyCommittedSeq = this.autoPolicySeq
   }
 
+  /**
+   * Counts the Auto policy withdrawals this process has read. Per-conversation Auto memory recorded before a
+   * withdrawal is not reused, even when the policy is enabled again before the next turn.
+   */
+  public getAutoPolicyEpoch(): number {
+    return this.autoPolicyEpoch
+  }
+
+  /** Whether the identity's cached policy comes from a read started after the latest plans read answered. */
+  private autoPolicyFollowsPlans(generation = this.sessionGeneration): boolean {
+    const cache = this.autoPolicyCache
+    return (
+      cache?.generation === generation && cache.origin === this.getApiOrigin() && cache.seq >= this.autoPolicyPlansFloor
+    )
+  }
+
   /** The current identity's last known Auto policy, without a network read. */
   private cachedAutoPolicy(generation = this.sessionGeneration): CherryCloudAutoPolicy | null {
     const cache = this.autoPolicyCache
@@ -1147,27 +1190,41 @@ export class CherryCloudService extends BaseService {
     }
     if (isCurrent() && seq > this.autoPolicyCommittedSeq) {
       this.autoPolicyCommittedSeq = seq
-      this.autoPolicyCache = { generation, origin, fetchedAt: performance.now(), ...parsed }
+      if (parsed.policy === null && this.cachedAutoPolicy(generation) !== null) this.autoPolicyEpoch += 1
+      const followedPlans = this.autoPolicyFollowsPlans(generation)
+      this.autoPolicyCache = { generation, origin, fetchedAt: performance.now(), seq, ...parsed }
+      if (parsed.policy) this.reconcileAutoModel(parsed.policy)
       // An older read that answers late keeps the backoff a newer read was told to honour.
       if (this.autoPolicyRetry && this.autoPolicyRetry.seq < seq) this.autoPolicyRetry = null
-      this.publishAutoPolicy(generation)
+      // Only a receipt with plans needs to say that the policy has caught up with them.
+      const caughtUp =
+        !followedPlans && this.autoPolicyFollowsPlans(generation) && this.plansFact.freshness !== 'unknown'
+      this.publishAutoPolicy(generation, caughtUp)
     }
     return this.cachedAutoPolicy(generation)
   }
 
   /**
    * Carries a newly read policy into the model snapshot and the receipt without waiting for the next sync,
-   * including a receipt whose models are stale because their own read failed.
+   * including a receipt whose models are stale because their own read failed. `caughtUpWithPlans` republishes
+   * an unchanged policy with the receipt's current reason, so the receipt shows that it now follows the plans.
    */
-  private publishAutoPolicy(generation: number): void {
+  private publishAutoPolicy(generation: number, caughtUpWithPlans = false): void {
     const autoPolicy = this.cachedAutoPolicy(generation)
     if (this.modelSyncCache?.generation === generation) {
-      this.modelSyncCache = { ...this.modelSyncCache, result: { ...this.modelSyncCache.result, autoPolicy } }
+      this.modelSyncCache = {
+        ...this.modelSyncCache,
+        result: withAutoModelEntry(this.modelSyncCache.result, autoPolicy)
+      }
     }
     const fact = this.modelFact
-    if (fact.freshness === 'unknown' || sameAutoPolicy(fact.value.autoPolicy, autoPolicy)) return
-    this.modelFact = { ...fact, value: { ...fact.value, autoPolicy } }
-    this.publishAccountReceipt('models')
+    if (fact.freshness === 'unknown') return
+    if (!sameAutoPolicy(fact.value.autoPolicy, autoPolicy)) {
+      this.modelFact = { ...fact, value: withAutoModelEntry(fact.value, autoPolicy) }
+      this.publishAccountReceipt('models')
+    } else if (caughtUpWithPlans) {
+      this.publishAccountReceipt(this.receiptReason)
+    }
   }
 
   private async syncEntitledModels(): Promise<CherryCloudModelSyncResult> {
@@ -1187,7 +1244,7 @@ export class CherryCloudService extends BaseService {
         if (!this.isCurrentScope(scopeId))
           throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
         // The policy is read beside the sync, never inside it, so a slow policy endpoint cannot hold back models.
-        const result = { ...models, autoPolicy: this.cachedAutoPolicy(generation) }
+        const result = withAutoModelEntry(models, this.cachedAutoPolicy(generation))
         void this.readAutoPolicy()
         this.modelSyncCache = { generation, syncedAt: performance.now(), result }
         this.modelFact = { freshness: 'fresh', value: result, observedRevision: this.revision + 1 }
@@ -1420,6 +1477,50 @@ export class CherryCloudService extends BaseService {
     } catch (error) {
       // A sign-out found while restoring at startup can run before the notification service is up.
       logger.warn('Failed to report a Cherry Cloud sign-out', error as Error)
+    }
+  }
+
+  /** Keeps the Auto row in step with the policy; the row stays after a withdrawal, like a delisted model. */
+  private reconcileAutoModel(policy: CherryCloudAutoPolicy): void {
+    // The server names the entry "auto"; users see a localized name in the app language at the latest read.
+    const row = {
+      ...autoModelRow(policy),
+      name: t('chat.cherry_cloud.auto_model_name'),
+      group: CHERRY_CLOUD_MODEL_GROUP,
+      supportsStreaming: true
+    }
+    const modelId = parseUniqueModelId(CHERRY_CLOUD_AUTO_MODEL_ID).modelId
+    try {
+      const current = modelService
+        .list({ providerId: CHERRY_CLOUD_PROVIDER_ID })
+        .find((model) => model.id === CHERRY_CLOUD_AUTO_MODEL_ID)
+      if (!current) {
+        modelService.create([{ dto: { providerId: CHERRY_CLOUD_PROVIDER_ID, modelId, ...row } }])
+      } else {
+        const unchanged =
+          current.isEnabled &&
+          current.supportsStreaming &&
+          isDeepStrictEqual(
+            { ...row, capabilities: [...row.capabilities].sort() },
+            {
+              name: current.name,
+              description: current.description,
+              group: current.group,
+              supportsStreaming: current.supportsStreaming,
+              capabilities: [...current.capabilities].sort(),
+              endpointTypes: current.endpointTypes,
+              contextWindow: current.contextWindow,
+              maxOutputTokens: current.maxOutputTokens
+            }
+          )
+        if (unchanged) return
+        modelService.bulkUpdate([{ providerId: CHERRY_CLOUD_PROVIDER_ID, modelId, patch: { ...row, isEnabled: true } }])
+      }
+      notifyDataApiDataChange([{ endpoint: '/models', kind: 'membership' }])
+    } catch (error) {
+      logger.warn('Failed to store the Cherry Cloud Auto model', {
+        reason: error instanceof Error ? error.message : String(error)
+      })
     }
   }
 

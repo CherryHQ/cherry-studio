@@ -1,5 +1,6 @@
 import { application } from '@application'
 import { loggerService } from '@logger'
+import type { AutoAttempt } from '@main/ai/cherryCloudAuto/autoTurn'
 import { CHERRY_FAST_MODE_HEADER, CHERRY_REASONING_EFFORT_HEADER, CHERRY_SERVICE_TIER_HEADER } from '@main/ai/constants'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
@@ -32,6 +33,8 @@ export interface AgentGatewayContext {
   fastMode: boolean
   onRetryEvent?: (event: RetryPartData) => void
   onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
+  /** The Cherry Cloud Auto attempt this step belongs to, when the Agent routed Auto itself. */
+  autoAttempt?: AutoAttempt
   resolveUsage(responseId: string): InProcessUsageContext | undefined
 }
 

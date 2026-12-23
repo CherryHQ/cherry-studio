@@ -81,12 +81,11 @@ const cloudModelIdSchema = z
 
 const cloudEndpointTypeSchema = z.enum([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
 const KNOWN_MODEL_CAPABILITIES = new Set<string>(objectValues(MODEL_CAPABILITY))
-const cloudModelCapabilitiesSchema = z
-  .array(z.string())
-  .transform((capabilities) =>
-    capabilities.filter((capability): capability is ModelCapability => KNOWN_MODEL_CAPABILITIES.has(capability))
-  )
-  .optional()
+/** The capabilities this client knows; Cloud may announce newer ones. */
+export function knownModelCapabilities(capabilities: readonly string[]): ModelCapability[] {
+  return capabilities.filter((capability): capability is ModelCapability => KNOWN_MODEL_CAPABILITIES.has(capability))
+}
+const cloudModelCapabilitiesSchema = z.array(z.string()).transform(knownModelCapabilities).optional()
 
 export const cloudModelListSchema = z.looseObject({
   data: z.array(

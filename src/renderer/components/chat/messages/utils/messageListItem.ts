@@ -112,7 +112,9 @@ export function getDirectAssistantModelsByUserId(messages: MessageListItem[]): M
   for (const message of messages) {
     if (message.role !== 'assistant' || !message.parentId) continue
 
-    const model = getMessageListItemModel(message)
+    // A routed reply was selected as its routing model (Cherry Cloud Auto), not the model that answered.
+    const assignedBy = message.model?.assignedBy
+    const model = assignedBy ? { ...assignedBy, group: assignedBy.group ?? '' } : getMessageListItemModel(message)
     const uniqueModelId = model
       ? resolveUniqueModelId(message.modelId, { provider: model.provider, id: model.id })
       : undefined

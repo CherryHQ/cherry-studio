@@ -219,7 +219,11 @@ const MessageTokenDetailsCard = ({
   const moreDetailsId = useId()
   const stats = message.stats ?? {}
   const model = getMessageListItemModel(message)
+  const assignedBy = message.model?.assignedBy
   const providerName = useProviderDisplayName(model?.provider)
+  const subtitle = [providerName, assignedBy && t('chat.message.token_details.assigned_by', { model: assignedBy.name })]
+    .filter(Boolean)
+    .join(' · ')
   const locale = i18n.resolvedLanguage
   const numberFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale])
   const decimalFormatter = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale])
@@ -378,9 +382,9 @@ const MessageTokenDetailsCard = ({
             nativeSummary.model ? (
               <div className="truncate text-muted-foreground text-xs leading-5">{t('settings.usage.local.turn')}</div>
             ) : null
-          ) : providerName ? (
-            <div className="truncate text-muted-foreground text-xs leading-5" title={providerName}>
-              {providerName}
+          ) : subtitle ? (
+            <div className="truncate text-muted-foreground text-xs leading-5" title={subtitle}>
+              {subtitle}
             </div>
           ) : null}
         </div>

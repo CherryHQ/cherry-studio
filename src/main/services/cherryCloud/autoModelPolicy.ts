@@ -1,13 +1,16 @@
 import type { infer as Infer } from 'zod'
 
+import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
+import { ENDPOINT_TYPE, type UniqueModelId } from '@shared/data/types/model'
 import {
   type CherryCloudAutoPolicy,
   type CherryCloudAutoProfile,
   cherryCloudAutoProfileSchema,
+  type CherryCloudModelSyncResult,
   cherryCloudModelFeatureSchema
 } from '@shared/ipc/schemas/cherryCloud'
 
-import { autoModelPolicyEnvelopeSchema, autoModelPolicySchema } from './contracts'
+import { autoModelPolicyEnvelopeSchema, autoModelPolicySchema, knownModelCapabilities } from './contracts'
 
 export const AUTO_MODEL_POLICY_PATH = '/v1/auto-model/policy'
 export const DEFAULT_AUTO_POLICY_REFRESH_MS = 300_000
@@ -108,6 +111,49 @@ export function parseAutoModelPolicy(body: unknown): ParsedAutoModelPolicy {
       },
       profiles
     }
+  }
+}
+
+/**
+ * The sync result with the virtual Auto entry listed where the policy offers it. Auto never joins
+ * `entitledModelIds`: those are the models the Cloud API serves, and only this client resolves Auto.
+ */
+export function withAutoModelEntry(
+  models: Omit<CherryCloudModelSyncResult, 'autoPolicy'>,
+  policy: CherryCloudAutoPolicy | null
+): CherryCloudModelSyncResult {
+  const listed = (ids: readonly UniqueModelId[], offered: boolean) => [
+    ...ids.filter((id) => id !== CHERRY_CLOUD_AUTO_MODEL_ID),
+    ...(offered ? [CHERRY_CLOUD_AUTO_MODEL_ID] : [])
+  ]
+  const features = new Set(policy?.autoModel.availableFeatures)
+  return {
+    ...models,
+    freeModelIds: listed(models.freeModelIds, policy?.autoModel.isFree === true),
+    availableModelIds: {
+      agent: listed(models.availableModelIds.agent, features.has('agent')),
+      // Auto routes translation itself, so offering chat is enough for every non-agent module.
+      general: listed(models.availableModelIds.general, features.has('chat'))
+    },
+    catalogModelIds: models.catalogModelIds && listed(models.catalogModelIds, policy !== null),
+    autoPolicy: policy
+  }
+}
+
+const AUTO_ROW_ENDPOINT_ORDER = [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] as const
+
+/** The stored model row for the virtual Auto entry: messages and assistants reference models by foreign key. */
+export function autoModelRow(policy: CherryCloudAutoPolicy) {
+  const candidateEndpoints = new Set(
+    Object.values(policy.profiles).flatMap((profile) => profile?.candidates.map((model) => model.endpointType) ?? [])
+  )
+  return {
+    description: policy.autoModel.description ?? undefined,
+    capabilities: knownModelCapabilities(policy.autoModel.capabilities),
+    // Each attempt runs on a real model with its own endpoint; this only tells agent runtimes what Auto accepts.
+    endpointTypes: AUTO_ROW_ENDPOINT_ORDER.filter((endpointType) => candidateEndpoints.has(endpointType)),
+    contextWindow: policy.autoModel.contextWindow,
+    maxOutputTokens: policy.autoModel.maxOutputTokens
   }
 }
 

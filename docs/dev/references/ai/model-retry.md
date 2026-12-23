@@ -2,6 +2,7 @@
 description: User-configurable same-model retry plus fallback models via ai-retry wrapModel, driven by chat.retry.* preferences
 sources:
   - src/main/ai/runtime/aiSdk/retry
+  - src/main/ai/cherryCloudAuto
   - src/main/ai/provider/deepseekOutputBudget.ts
   - src/renderer/pages/settings/ModelSettings/ModelSettings.tsx
 ---
@@ -175,6 +176,46 @@ The `wrapModel` hook input is typed `LanguageModelV3` on purpose. The plugin
 engine validates the resolved value at its public `resolveModel` boundary
 before applying middleware, so callers never need a V3 assertion.
 
+### Cherry Cloud Auto
+
+When a Chat or text request selects `cherryai-subscription::auto`, AiService
+routes the turn before building parameters (`src/main/ai/cherryCloudAuto`). The
+Cloud policy picks the first real model the turn starts on. Its later attempts
+replace `chat.retry.fallback_model_ids`, and cross-model fallback is enabled even
+when the user turned retry off. Same-model retry keeps the user's setting; with
+zero retries the wrapper builds no same-model retry at all. Caller-owned
+requests arrive with a real model. Agent steps are routed in the gateway or in
+Pi's model binding; see
+[Cherry Cloud Auto for Agent sessions](../api-gateway/README.md#cherry-cloud-auto-for-agent-sessions).
+
+Routing sizes the turn from its messages, prompt and system prompt (the
+assistant's prompt when the request sends none). A request without an output
+limit still reserves the Anthropic `max_tokens` default on Anthropic models.
+Linked MCP servers, or any active server in automatic MCP mode, make the turn a
+tool turn.
+
+Three `createRetryableWrap` options carry the policy:
+
+- `shouldSwitchModel` allows cross-model fallback only for the error kinds the
+  policy lists, and only until the turn's first content. Those errors also skip
+  same-model retry, so the next model starts at once. A rate limit is never a
+  reason to switch.
+- `wrapAttempt` wraps the primary and every fallback below ai-retry with a
+  first-content gate. ai-retry also retries when a stream read rejects after
+  content, so the gate turns that rejection into an `error` part, which ai-retry
+  forwards. Empty deltas before the first content do not lock the attempt. The
+  gate also records the answering model for the turn and for the conversation's
+  stickiness.
+- `stickyModelId` names the fallback that answered. A tool loop calls the model
+  once per step, so each later step starts on that fallback, with its own call
+  options, instead of on the primary.
+
+The reply records that model. `withAutoAnsweredModel` adds an `answeredModel`
+`message-metadata` chunk once the turn's first content arrives, and saving
+writes it into the message snapshot, keeping the Auto model captured when the
+turn started as `assignedBy`. The row's `modelId` stays Auto, so regenerating
+the reply selects Auto again. When every attempt fails, the snapshot keeps Auto.
+
 ### Retry events → renderer
 
 `onRetryEvent` is wired by `AiService.streamText` to
@@ -266,7 +307,11 @@ An explicit zero keeps HTTP gateway requests outside the wrapper.
   malformed/duplicate ids, deleted-model handling, unexpected-error
   propagation, model-specific options/plugins, and tool/media gates.
 - `src/main/ai/__tests__/AiService.test.ts` — request policy snapshot wiring,
-  native attachment detection, explicit opt-out, and embed/rerank semantics.
+  native attachment detection, explicit opt-out, Auto routing, and
+  embed/rerank semantics.
+- `src/main/ai/cherryCloudAuto/__tests__/` — Auto turn plans, error
+  classification, the first-content gate, and Auto attempts through
+  `createRetryableWrap`.
 - Persistence and renderer tests verify retry parts never reach storage and
   the live spinner disappears after settlement.
 - `packages/aiCore/src/core/agents/__tests__/createAgent.test.ts` —
