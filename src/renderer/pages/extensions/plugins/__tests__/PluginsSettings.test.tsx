@@ -589,7 +589,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       installState: 'installed-enabled',
       runtimeState: 'active',
       generation: 1,
-      display: { displayName: 'Knowledge Base' },
+      display: { displayName: 'Knowledge' },
       skills: [{ id: 'cherry-knowledge-base', name: 'cherry-knowledge-base', relativeDir: 'cherry-knowledge-base' }],
       mcpServers: [
         {
@@ -617,7 +617,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     }) as typeof ipcApi.request)
     render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
     const user = userEvent.setup()
-    const server = await screen.findByRole('switch', { name: 'Knowledge Base · knowledge' })
+    const server = await screen.findByRole('switch', { name: 'Knowledge · knowledge' })
     expect(screen.getByText('Browse knowledge bases')).toBeVisible()
     const tool = () => screen.getByRole('switch', { name: /enable.*kb_list/i })
     const approval = () => screen.getByRole('switch', { name: /auto approve.*kb_manage/i })
@@ -1431,6 +1431,38 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
     expect(attempts).toBe(2)
     expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare', cleanupOnly: true })
+  })
+
+  it('localizes built-in names and matches both the translated and original names', async () => {
+    await i18n.changeLanguage('zh-cn')
+    const item = {
+      id: 'builtin.files',
+      builtin: true,
+      installState: 'installed-enabled',
+      display: { displayName: 'Files & Documents' },
+      skills: [],
+      mcpServers: []
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [item]
+      if (route === 'plugin.get') return item
+      return undefined
+    }) as typeof ipcApi.request)
+    const registry = new UiPluginRegistry()
+    const list = renderWithSWR(<PluginsSettings registry={registry} />)
+    const row = { name: '文件与文档' }
+    await screen.findByRole('button', row)
+    fireEvent.click(screen.getByRole('button', { name: /搜索/ }))
+    const input = await screen.findByRole('searchbox')
+    for (const value of ['文档', 'Documents']) {
+      fireEvent.change(input, { target: { value: 'xxx' } })
+      await waitFor(() => expect(screen.queryByRole('button', row)).toBeNull())
+      fireEvent.change(input, { target: { value } })
+      await screen.findByRole('button', row)
+    }
+    list.unmount()
+    renderWithSWR(<PluginSettingsDetail pluginId={item.id} registry={registry} />)
+    expect(await screen.findByRole('heading', row)).toBeVisible()
   })
 
   it('navigates when clicking a flat plugin list row and filters via search', async () => {

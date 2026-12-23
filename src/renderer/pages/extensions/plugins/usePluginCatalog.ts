@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { useCallback } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 
@@ -6,6 +7,27 @@ import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
 export const PLUGIN_CATALOG_SWR_KEY = 'plugins:catalog'
 export const EMPTY_PLUGIN_CATALOG: readonly PluginCatalogItem[] = []
+
+const builtinNameKeys: Readonly<Record<string, string>> = {
+  'builtin.app': 'settings.plugins.names.builtin.app',
+  'builtin.browser': 'settings.plugins.names.builtin.browser',
+  'builtin.code-mate': 'settings.plugins.names.builtin.code-mate',
+  'builtin.computer-use': 'settings.plugins.names.builtin.computer-use',
+  'builtin.extensions': 'settings.plugins.names.builtin.extensions',
+  'builtin.files': 'settings.plugins.names.builtin.files',
+  'builtin.gen-ui': 'settings.plugins.names.builtin.gen-ui',
+  'builtin.image-generation': 'settings.plugins.names.builtin.image-generation',
+  'builtin.knowledge': 'settings.plugins.names.builtin.knowledge',
+  'builtin.schedules': 'settings.plugins.names.builtin.schedules',
+  'builtin.web-search': 'settings.plugins.names.builtin.web-search',
+  'builtin.workspace': 'settings.plugins.names.builtin.workspace'
+}
+
+export function getPluginDisplayName(item: PluginCatalogItem, t: TFunction): string {
+  const defaultValue = item.display?.displayName ?? item.id
+  const key = item.builtin && builtinNameKeys[item.id]
+  return key ? t(key, { defaultValue }) : defaultValue
+}
 
 async function fetchPluginCatalog(): Promise<readonly PluginCatalogItem[]> {
   const list = await ipcApi.request('plugin.catalog')

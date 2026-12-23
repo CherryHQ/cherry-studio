@@ -72,7 +72,7 @@ import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import McpPermissionTable from '../mcp/McpPermissionTable'
-import { usePluginCatalogCacheActions } from './usePluginCatalog'
+import { getPluginDisplayName, usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const INITIAL_VISIBLE_SKILLS = 6
 const SUBTITLE_OVERFLOW_TOLERANCE_PX = 1
@@ -398,14 +398,15 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const entry = registry.getSettingsPage(pluginId)
   const pluginIcon = registry.getPluginIcon(pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
+  const displayName = catalogItem ? getPluginDisplayName(catalogItem, t) : pluginId
   const title = entry
     ? String(
         t(entry.contribution.titleKey, {
           ns: pluginNs,
-          defaultValue: catalogItem?.display?.displayName ?? pluginId
+          defaultValue: displayName
         })
       )
-    : (catalogItem?.display?.displayName ?? pluginId)
+    : displayName
   const description = entry?.contribution.descriptionKey
     ? String(
         t(entry.contribution.descriptionKey, {
@@ -747,7 +748,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             {display?.logoDataUrl ? (
               <img
                 src={display.logoDataUrl}
-                alt={display.displayName}
+                alt={title}
                 className="size-9 shrink-0 rounded-lg border border-border-subtle object-contain p-1"
               />
             ) : pluginIcon ? (

@@ -31,7 +31,7 @@ import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isTruePlugin } from '@shared/utils/pluginClassification'
 
-import { usePluginCatalog } from './usePluginCatalog'
+import { getPluginDisplayName, usePluginCatalog } from './usePluginCatalog'
 
 interface PluginsSettingsProps {
   readonly registry?: UiPluginRegistry
@@ -257,11 +257,10 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
     return truePlugins.map((item) => {
       const settingsEntry = registry.getSettingsPage(item.id)
       const pluginNs = [getPluginI18nNamespace(item.id), 'translation']
+      const displayName = getPluginDisplayName(item, t)
       const title = settingsEntry
-        ? String(
-            t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: item.display?.displayName ?? item.id })
-          )
-        : (item.display?.displayName ?? item.id)
+        ? String(t(settingsEntry.contribution.titleKey, { ns: pluginNs, defaultValue: displayName }))
+        : displayName
       const description = settingsEntry?.contribution.descriptionKey
         ? String(t(settingsEntry.contribution.descriptionKey, { ns: pluginNs, defaultValue: '' }))
         : (item.display?.shortDescription ?? item.display?.longDescription)
@@ -270,7 +269,8 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
       )
       const buttonLabel = hasSettingsPage || item.builtin ? configureLabel : detailsLabel
       const pluginIcon = registry.getPluginIcon(item.id)
-      const haystack = `${title} ${item.id} ${description ?? ''} ${item.display?.developerName ?? ''}`.toLowerCase()
+      const haystack =
+        `${title} ${item.display?.displayName ?? ''} ${item.id} ${description ?? ''} ${item.display?.developerName ?? ''}`.toLowerCase()
 
       return { item, title, description, pluginIcon, haystack, buttonLabel }
     })
