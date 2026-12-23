@@ -428,9 +428,12 @@ for compatibility and terminal item-size error details. The 64 KiB record ceilin
 still applies; the mode avoids embedding a potentially oversized part-ID index.
 
 `workspace` is `{ kind: 'system' }` or `{ kind: 'registered', id }`. `response` is
-`{ kind: 'approve' }`, `{ kind: 'deny', reason? }`, or `{ kind: 'answer', answers }`,
-where `answers` maps each question text to its answer. A request chooses exactly one
-modern or legacy form, never both.
+`{ kind: 'approve' }`, `{ kind: 'deny', reason? }`, `{ kind: 'answer', answers }`, or
+`{ kind: 'submit', actionId, values? }`. Legacy `answers` maps each question text to its
+answer. Desktop advertises declarative submissions via `agentInteractionFormsVersion: 1`
+and provides the available actions and typed fields through the
+[interaction form contract](../../../../packages/remote-protocol/README.md#declarative-interaction-forms).
+Each command uses either the explicit `response` or the legacy `decision` property.
 
 `agent.commands.get` only returns receipts for the authenticated device and current
 authorization generation, even though the device can view all exposed sessions.

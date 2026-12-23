@@ -1,22 +1,16 @@
 import { Clock } from 'lucide-react'
-import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { useCommandRuntime } from '@renderer/hooks/command'
 import { useCherryCloudSubscriptionOffer } from '@renderer/hooks/useCherryCloudPlans'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
-import { trackSubscriptionEntryView } from '@renderer/services/cherryCloudSubscriptionAnalytics'
 
 /** Sits above the composer after a third-party provider ran out of quota, suggesting a Cherry AI plan. */
 export function ProviderQuotaNotice() {
   const { t } = useTranslation()
   const commandRuntime = useCommandRuntime()
   const offerSubscription = useCherryCloudSubscriptionOffer(true)
-
-  useEffect(() => {
-    if (offerSubscription) trackSubscriptionEntryView('provider_quota_notice')
-  }, [offerSubscription])
 
   if (!offerSubscription) return null
 
@@ -30,7 +24,7 @@ export function ProviderQuotaNotice() {
       <div className="min-w-0 flex-1 truncate text-xs text-foreground">
         {t('chat.input.quota_notice.provider_quota')}
       </div>
-      <Button type="button" size="sm" onClick={() => void startCherryCloudSubscription('provider_quota_notice')}>
+      <Button type="button" size="sm" onClick={() => void startCherryCloudSubscription()}>
         {t('settings.subscription.go_to_subscribe')}
       </Button>
       <Button type="button" size="sm" variant="outline" onClick={() => commandRuntime.execute('chat.model.select')}>

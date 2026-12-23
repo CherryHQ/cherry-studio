@@ -19,6 +19,7 @@ import {
   type ResourceListGroup,
   type ResourceListItemBase,
   type ResourceListSection,
+  useResourceList,
   useResourceListActions,
   useResourceListControlsState,
   useResourceListMeta,
@@ -565,6 +566,11 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
 }: VirtualDraggableItemsProps<T>) {
   const actions = useResourceListActions()
   const meta = useResourceListMeta<T>()
+  const { state } = useResourceList<T>()
+  // While any row is being renamed, its input owns Space/Enter (including IME
+  // composition keys). Disable drags list-wide so a bubbled key can never start
+  // a keyboard drag and leave a stuck DragOverlay (#18700).
+  const isRenaming = state.renamingId !== null
   const {
     canDragGroup: canDragGroupMeta,
     canDragItem: canDragItemMeta,
@@ -634,13 +640,14 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   )
   const canDragGroup = useCallback(
     (group: ResourceListVirtualGroupData, groupIndex: number) => {
+      if (isRenaming) return false
       if (isSectionVirtualGroup(group)) {
         return canDragGroupMeta?.(group, groupIndex) ?? false
       }
 
       return canDragGroupMeta?.(group, groupIndex) ?? true
     },
-    [canDragGroupMeta]
+    [canDragGroupMeta, isRenaming]
   )
   const canDragVirtualItem = useCallback(
     (
@@ -649,15 +656,19 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
       group: ResourceListVirtualGroupData,
       groupIndex: number,
       itemIndexInGroup: number
-    ) =>
-      canDragItemMeta?.({
-        item: virtualItem.item,
-        itemIndex: virtualItem.itemIndex,
-        group,
-        groupIndex,
-        itemIndexInGroup
-      }) ?? true,
-    [canDragItemMeta]
+    ) => {
+      if (isRenaming) return false
+      return (
+        canDragItemMeta?.({
+          item: virtualItem.item,
+          itemIndex: virtualItem.itemIndex,
+          group,
+          groupIndex,
+          itemIndexInGroup
+        }) ?? true
+      )
+    },
+    [canDragItemMeta, isRenaming]
   )
   const canDropGroup = useCallback(
     (payload: {

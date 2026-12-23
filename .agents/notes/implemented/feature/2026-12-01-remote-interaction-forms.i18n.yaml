@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-01-remote-interaction-forms.md
+2026-12-01-remote-interaction-forms.md: ef9c46603e6344378b8a9dcacc236739da3dbcee
+2026-12-01-remote-interaction-forms.zh.md: 9023fc5309bfe5bab670985f20c6c18b4403b217

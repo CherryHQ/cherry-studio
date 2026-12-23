@@ -43,9 +43,12 @@ describe('painting template catalog', () => {
     Object.assign(window, {
       api: {
         ...window.api,
-        fs: {
-          ...window.api.fs,
-          read: paintingTemplateCatalogMocks.read
+        ipcApi: {
+          ...window.api.ipcApi,
+          request: async (route: string, input: { path: string }) => {
+            if (route !== 'file.read_text') throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await paintingTemplateCatalogMocks.read(input.path) }
+          }
         }
       }
     })
@@ -55,13 +58,9 @@ describe('painting template catalog', () => {
     const { result } = renderHook(() => usePaintingTemplateCatalog())
 
     await waitFor(() => expect(result.current.templates).toHaveLength(1))
+    expect(paintingTemplateCatalogMocks.read).toHaveBeenCalledWith('/resources/data/painting-templates/catalog.json')
     expect(paintingTemplateCatalogMocks.read).toHaveBeenCalledWith(
-      '/resources/data/painting-templates/catalog.json',
-      'utf-8'
-    )
-    expect(paintingTemplateCatalogMocks.read).toHaveBeenCalledWith(
-      '/resources/data/painting-templates/locales/zh-cn.json',
-      'utf-8'
+      '/resources/data/painting-templates/locales/zh-cn.json'
     )
     expect(result.current.templates[0]).toEqual({
       id: 'birthday-poster',
@@ -78,8 +77,7 @@ describe('painting template catalog', () => {
 
     await waitFor(() => expect(result.current.templates).toHaveLength(1))
     expect(paintingTemplateCatalogMocks.read).toHaveBeenCalledWith(
-      '/resources/data/painting-templates/locales/en-us.json',
-      'utf-8'
+      '/resources/data/painting-templates/locales/en-us.json'
     )
   })
 

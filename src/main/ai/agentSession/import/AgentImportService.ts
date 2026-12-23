@@ -351,7 +351,6 @@ export class AgentImportService extends BaseService {
                   model: message.model
                 }
               : null,
-          runtimeResumeToken: null,
           createdAt,
           updatedAt: createdAt
         }

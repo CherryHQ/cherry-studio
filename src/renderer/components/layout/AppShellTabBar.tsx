@@ -1,15 +1,6 @@
+import { Slot } from '@radix-ui/react-slot'
 import { ArrowLeft, Plus, X } from 'lucide-react'
-import {
-  cloneElement,
-  isValidElement,
-  type ReactElement,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import { isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd, Tooltip } from '@cherrystudio/ui'
@@ -188,7 +179,7 @@ const FocusedTabButton = ({ tab, onBack, drag, tabRef, ref, ...rest }: FocusedTa
         opacity: drag.isGhost ? 0.3 : 1
       }}
       className={cn(
-        'group nodrag flex h-8 w-auto shrink-0 appearance-none items-center gap-1.5 border-0 bg-transparent px-2.5 text-muted-foreground text-sm shadow-none transition-colors [-webkit-app-region:no-drag] hover:text-foreground',
+        'group nodrag flex h-8 w-auto shrink-0 appearance-none items-center gap-1.5 border-0 bg-transparent px-2.5 text-sm text-muted-foreground shadow-none transition-colors [-webkit-app-region:no-drag] hover:text-foreground',
         drag.isDragging ? 'cursor-grabbing' : 'cursor-pointer',
         rest.className
       )}>
@@ -337,7 +328,7 @@ const NormalTabButton = ({
         opacity: drag.isGhost ? 0.3 : isClosing ? 0 : 1
       }}
       className={cn(
-        'shell-navigation-item nodrag group relative flex h-[30px] min-w-[56px] max-w-[160px] items-center gap-1.5 rounded-[10px] px-2 [-webkit-app-region:no-drag]',
+        'shell-navigation-item nodrag group relative flex h-[30px] max-w-[160px] min-w-[56px] items-center gap-1.5 rounded-[10px] px-2 [-webkit-app-region:no-drag]',
         drag.isDragging ? 'cursor-grabbing' : 'cursor-default',
         isClosing && 'min-w-0 overflow-hidden px-0'
       )}>
@@ -351,7 +342,7 @@ const NormalTabButton = ({
         data-tab-divider
         data-visible={showDivider || undefined}
         className={cn(
-          '-left-[3px] -translate-y-1/2 pointer-events-none absolute top-1/2 transition-opacity duration-150',
+          'pointer-events-none absolute top-1/2 -left-[3px] -translate-y-1/2 transition-opacity duration-150',
           TAB_DIVIDER_CLASS,
           showDivider ? 'opacity-100' : 'opacity-0'
         )}
@@ -359,7 +350,7 @@ const NormalTabButton = ({
       <TabIcon tab={tab} size={iconSize} className="shrink-0" />
       <span
         className={cn(
-          'min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left text-xs/(--line-height-body-xs)',
+          'min-w-0 flex-1 overflow-hidden text-left text-xs/(--line-height-body-xs) whitespace-nowrap',
           (isClosing ? closingWasActive : isActive) ? 'font-medium' : 'font-normal'
         )}
         style={{
@@ -405,7 +396,7 @@ const NormalTabButton = ({
               // matches once pointer events are off, and the handover cleared isActive.
               isActive || isClosing
                 ? 'w-[18px] opacity-100'
-                : 'pointer-events-none w-0 opacity-0 focus-visible:pointer-events-auto focus-visible:w-[18px] focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:w-[18px] group-hover:opacity-100'
+                : 'pointer-events-none w-0 opacity-0 group-hover:pointer-events-auto group-hover:w-[18px] group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:w-[18px] focus-visible:opacity-100'
             )}>
             <X size={10} />
           </div>
@@ -583,11 +574,7 @@ const TabRightClickMenu = ({
       onOpenChange={handleOpenChange}>
       {/* data-menu-open drives the tab's menu-open highlight. Unlike Radix's
           data-state, it is also set when the menu shows as a native OS popup. */}
-      {isValidElement(children)
-        ? cloneElement(children as ReactElement<{ 'data-menu-open'?: boolean }>, {
-            'data-menu-open': menuOpen || undefined
-          })
-        : children}
+      {isValidElement(children) ? <Slot data-menu-open={menuOpen || undefined}>{children}</Slot> : children}
     </CommandContextMenu>
   )
 }
@@ -944,7 +931,7 @@ export const AppShellTabBar = ({
               : undefined
         }}
         className={cn(
-          'shell-navigation relative flex h-11 w-full shrink-0 select-none items-center gap-2 [-webkit-app-region:drag]',
+          'shell-navigation relative flex h-11 w-full shrink-0 items-center gap-2 select-none [-webkit-app-region:drag]',
           isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar',
           'pl-0'
         )}>

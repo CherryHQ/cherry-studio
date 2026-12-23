@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/app'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AppAgentsRouteImport } from './routes/app/agents'
+import { Route as AppApiGatewayRouteImport } from './routes/app/api-gateway'
 import { Route as AppBrowserRouteImport } from './routes/app/browser'
 import { Route as AppChatRouteImport } from './routes/app/chat'
 import { Route as AppCodeRouteImport } from './routes/app/code'
@@ -24,6 +25,7 @@ import { Route as AppNotesRouteImport } from './routes/app/notes'
 import { Route as AppReleaseNotesRouteImport } from './routes/app/release-notes'
 import { Route as AppScheduledTasksRouteImport } from './routes/app/scheduled-tasks'
 import { Route as AppTranslateRouteImport } from './routes/app/translate'
+import { Route as AppUsageRouteImport } from './routes/app/usage'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
 import { Route as SettingsAboutRouteImport } from './routes/settings/about'
 import { Route as SettingsApiGatewayRouteImport } from './routes/settings/api-gateway'
@@ -37,7 +39,9 @@ import { Route as SettingsDataRouteImport } from './routes/settings/data'
 import { Route as SettingsDependenciesRouteImport } from './routes/settings/dependencies'
 import { Route as SettingsDeviceConnectionsRouteImport } from './routes/settings/device-connections'
 import { Route as SettingsFileProcessingRouteImport } from './routes/settings/file-processing'
+import { Route as SettingsGenUiRouteImport } from './routes/settings/gen-ui'
 import { Route as SettingsGeneralRouteImport } from './routes/settings/general'
+import { Route as SettingsLocalAgentsRouteImport } from './routes/settings/local-agents'
 import { Route as SettingsLocalModelsRouteImport } from './routes/settings/local-models'
 import { Route as SettingsMcpRouteImport } from './routes/settings/mcp'
 import { Route as SettingsModelRouteImport } from './routes/settings/model'
@@ -88,6 +92,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const AppAgentsRoute = AppAgentsRouteImport.update({
   id: '/agents',
   path: '/agents',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppApiGatewayRoute = AppApiGatewayRouteImport.update({
+  id: '/api-gateway',
+  path: '/api-gateway',
   getParentRoute: () => AppRoute,
 } as any)
 const AppBrowserRoute = AppBrowserRouteImport.update({
@@ -148,6 +157,11 @@ const AppScheduledTasksRoute = AppScheduledTasksRouteImport.update({
 const AppTranslateRoute = AppTranslateRouteImport.update({
   id: '/translate',
   path: '/translate',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppUsageRoute = AppUsageRouteImport.update({
+  id: '/usage',
+  path: '/usage',
   getParentRoute: () => AppRoute,
 } as any)
 const SettingsIndexRoute = SettingsIndexRouteImport.update({
@@ -216,9 +230,19 @@ const SettingsFileProcessingRoute = SettingsFileProcessingRouteImport.update({
   path: '/file-processing',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsGenUiRoute = SettingsGenUiRouteImport.update({
+  id: '/gen-ui',
+  path: '/gen-ui',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsGeneralRoute = SettingsGeneralRouteImport.update({
   id: '/general',
   path: '/general',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsLocalAgentsRoute = SettingsLocalAgentsRouteImport.update({
+  id: '/local-agents',
+  path: '/local-agents',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsLocalModelsRoute = SettingsLocalModelsRouteImport.update({
@@ -410,6 +434,7 @@ export interface FileRoutesByFullPath {
   '/app': typeof AppRouteWithChildren
   '/settings': typeof SettingsRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
+  '/app/api-gateway': typeof AppApiGatewayRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -422,6 +447,7 @@ export interface FileRoutesByFullPath {
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
+  '/app/usage': typeof AppUsageRoute
   '/settings/about': typeof SettingsAboutRoute
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
@@ -434,7 +460,9 @@ export interface FileRoutesByFullPath {
   '/settings/dependencies': typeof SettingsDependenciesRoute
   '/settings/device-connections': typeof SettingsDeviceConnectionsRoute
   '/settings/file-processing': typeof SettingsFileProcessingRoute
+  '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
+  '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
   '/settings/mcp': typeof SettingsMcpRouteWithChildren
   '/settings/model': typeof SettingsModelRoute
@@ -476,6 +504,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/app': typeof AppRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
+  '/app/api-gateway': typeof AppApiGatewayRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -488,6 +517,7 @@ export interface FileRoutesByTo {
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
+  '/app/usage': typeof AppUsageRoute
   '/settings/about': typeof SettingsAboutRoute
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
@@ -500,7 +530,9 @@ export interface FileRoutesByTo {
   '/settings/dependencies': typeof SettingsDependenciesRoute
   '/settings/device-connections': typeof SettingsDeviceConnectionsRoute
   '/settings/file-processing': typeof SettingsFileProcessingRoute
+  '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
+  '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
   '/settings/model': typeof SettingsModelRoute
   '/settings/notifications': typeof SettingsNotificationsRoute
@@ -541,6 +573,7 @@ export interface FileRoutesById {
   '/app': typeof AppRouteWithChildren
   '/settings': typeof SettingsRouteWithChildren
   '/app/agents': typeof AppAgentsRoute
+  '/app/api-gateway': typeof AppApiGatewayRoute
   '/app/browser': typeof AppBrowserRoute
   '/app/chat': typeof AppChatRoute
   '/app/code': typeof AppCodeRoute
@@ -553,6 +586,7 @@ export interface FileRoutesById {
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
+  '/app/usage': typeof AppUsageRoute
   '/settings/about': typeof SettingsAboutRoute
   '/settings/api-gateway': typeof SettingsApiGatewayRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
@@ -565,7 +599,9 @@ export interface FileRoutesById {
   '/settings/dependencies': typeof SettingsDependenciesRoute
   '/settings/device-connections': typeof SettingsDeviceConnectionsRoute
   '/settings/file-processing': typeof SettingsFileProcessingRoute
+  '/settings/gen-ui': typeof SettingsGenUiRoute
   '/settings/general': typeof SettingsGeneralRoute
+  '/settings/local-agents': typeof SettingsLocalAgentsRoute
   '/settings/local-models': typeof SettingsLocalModelsRoute
   '/settings/mcp': typeof SettingsMcpRouteWithChildren
   '/settings/model': typeof SettingsModelRoute
@@ -610,6 +646,7 @@ export interface FileRouteTypes {
     | '/app'
     | '/settings'
     | '/app/agents'
+    | '/app/api-gateway'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -622,6 +659,7 @@ export interface FileRouteTypes {
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
+    | '/app/usage'
     | '/settings/about'
     | '/settings/api-gateway'
     | '/settings/appearance'
@@ -634,7 +672,9 @@ export interface FileRouteTypes {
     | '/settings/dependencies'
     | '/settings/device-connections'
     | '/settings/file-processing'
+    | '/settings/gen-ui'
     | '/settings/general'
+    | '/settings/local-agents'
     | '/settings/local-models'
     | '/settings/mcp'
     | '/settings/model'
@@ -676,6 +716,7 @@ export interface FileRouteTypes {
   to:
     | '/app'
     | '/app/agents'
+    | '/app/api-gateway'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -688,6 +729,7 @@ export interface FileRouteTypes {
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
+    | '/app/usage'
     | '/settings/about'
     | '/settings/api-gateway'
     | '/settings/appearance'
@@ -700,7 +742,9 @@ export interface FileRouteTypes {
     | '/settings/dependencies'
     | '/settings/device-connections'
     | '/settings/file-processing'
+    | '/settings/gen-ui'
     | '/settings/general'
+    | '/settings/local-agents'
     | '/settings/local-models'
     | '/settings/model'
     | '/settings/notifications'
@@ -740,6 +784,7 @@ export interface FileRouteTypes {
     | '/app'
     | '/settings'
     | '/app/agents'
+    | '/app/api-gateway'
     | '/app/browser'
     | '/app/chat'
     | '/app/code'
@@ -752,6 +797,7 @@ export interface FileRouteTypes {
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
+    | '/app/usage'
     | '/settings/about'
     | '/settings/api-gateway'
     | '/settings/appearance'
@@ -764,7 +810,9 @@ export interface FileRouteTypes {
     | '/settings/dependencies'
     | '/settings/device-connections'
     | '/settings/file-processing'
+    | '/settings/gen-ui'
     | '/settings/general'
+    | '/settings/local-agents'
     | '/settings/local-models'
     | '/settings/mcp'
     | '/settings/model'
@@ -830,6 +878,13 @@ declare module '@tanstack/react-router' {
       path: '/agents'
       fullPath: '/app/agents'
       preLoaderRoute: typeof AppAgentsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/api-gateway': {
+      id: '/app/api-gateway'
+      path: '/api-gateway'
+      fullPath: '/app/api-gateway'
+      preLoaderRoute: typeof AppApiGatewayRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/browser': {
@@ -914,6 +969,13 @@ declare module '@tanstack/react-router' {
       path: '/translate'
       fullPath: '/app/translate'
       preLoaderRoute: typeof AppTranslateRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/usage': {
+      id: '/app/usage'
+      path: '/usage'
+      fullPath: '/app/usage'
+      preLoaderRoute: typeof AppUsageRouteImport
       parentRoute: typeof AppRoute
     }
     '/settings/': {
@@ -1007,11 +1069,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsFileProcessingRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/gen-ui': {
+      id: '/settings/gen-ui'
+      path: '/gen-ui'
+      fullPath: '/settings/gen-ui'
+      preLoaderRoute: typeof SettingsGenUiRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/general': {
       id: '/settings/general'
       path: '/general'
       fullPath: '/settings/general'
       preLoaderRoute: typeof SettingsGeneralRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/local-agents': {
+      id: '/settings/local-agents'
+      path: '/local-agents'
+      fullPath: '/settings/local-agents'
+      preLoaderRoute: typeof SettingsLocalAgentsRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/local-models': {
@@ -1271,6 +1347,7 @@ declare module '@tanstack/react-router' {
 
 interface AppRouteChildren {
   AppAgentsRoute: typeof AppAgentsRoute
+  AppApiGatewayRoute: typeof AppApiGatewayRoute
   AppBrowserRoute: typeof AppBrowserRoute
   AppChatRoute: typeof AppChatRoute
   AppCodeRoute: typeof AppCodeRoute
@@ -1283,6 +1360,7 @@ interface AppRouteChildren {
   AppReleaseNotesRoute: typeof AppReleaseNotesRoute
   AppScheduledTasksRoute: typeof AppScheduledTasksRoute
   AppTranslateRoute: typeof AppTranslateRoute
+  AppUsageRoute: typeof AppUsageRoute
   AppMiniAppAppIdRoute: typeof AppMiniAppAppIdRoute
   AppPaintingsSplatRoute: typeof AppPaintingsSplatRoute
   AppMiniAppIndexRoute: typeof AppMiniAppIndexRoute
@@ -1291,6 +1369,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppAgentsRoute: AppAgentsRoute,
+  AppApiGatewayRoute: AppApiGatewayRoute,
   AppBrowserRoute: AppBrowserRoute,
   AppChatRoute: AppChatRoute,
   AppCodeRoute: AppCodeRoute,
@@ -1303,6 +1382,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppReleaseNotesRoute: AppReleaseNotesRoute,
   AppScheduledTasksRoute: AppScheduledTasksRoute,
   AppTranslateRoute: AppTranslateRoute,
+  AppUsageRoute: AppUsageRoute,
   AppMiniAppAppIdRoute: AppMiniAppAppIdRoute,
   AppPaintingsSplatRoute: AppPaintingsSplatRoute,
   AppMiniAppIndexRoute: AppMiniAppIndexRoute,
@@ -1380,7 +1460,9 @@ interface SettingsRouteChildren {
   SettingsDependenciesRoute: typeof SettingsDependenciesRoute
   SettingsDeviceConnectionsRoute: typeof SettingsDeviceConnectionsRoute
   SettingsFileProcessingRoute: typeof SettingsFileProcessingRoute
+  SettingsGenUiRoute: typeof SettingsGenUiRoute
   SettingsGeneralRoute: typeof SettingsGeneralRoute
+  SettingsLocalAgentsRoute: typeof SettingsLocalAgentsRoute
   SettingsLocalModelsRoute: typeof SettingsLocalModelsRoute
   SettingsMcpRoute: typeof SettingsMcpRouteWithChildren
   SettingsModelRoute: typeof SettingsModelRoute
@@ -1417,7 +1499,9 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsDependenciesRoute: SettingsDependenciesRoute,
   SettingsDeviceConnectionsRoute: SettingsDeviceConnectionsRoute,
   SettingsFileProcessingRoute: SettingsFileProcessingRoute,
+  SettingsGenUiRoute: SettingsGenUiRoute,
   SettingsGeneralRoute: SettingsGeneralRoute,
+  SettingsLocalAgentsRoute: SettingsLocalAgentsRoute,
   SettingsLocalModelsRoute: SettingsLocalModelsRoute,
   SettingsMcpRoute: SettingsMcpRouteWithChildren,
   SettingsModelRoute: SettingsModelRoute,

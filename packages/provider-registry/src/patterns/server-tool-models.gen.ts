@@ -63,6 +63,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-neon',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest',
           'gpt-4-1',
           'gpt-4-1-mini',
@@ -371,6 +372,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-argon',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest',
           'gpt-4-1',
           'gpt-4-1-mini',
@@ -662,6 +664,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-neon',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest'
         ]
       }
@@ -810,6 +813,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-3-pro-image-preview',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest',
           'gpt-4-1',
           'gpt-4-1-mini',
@@ -1028,6 +1032,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-3-pro-image-preview',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest',
           'glm-4',
           'glm-4-1v',
@@ -1055,6 +1060,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'glm-5-3-fast',
           'glm-5-3-flash',
           'glm-5-3-flashx',
+          'glm-5-4',
           'glm-5-maas',
           'glm-5-turbo',
           'gpt-4-1',
@@ -1242,6 +1248,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-neon',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-nano-banana-3',
           'gemini-pro-latest'
         ]
       }
@@ -1315,6 +1322,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'glm-5-3-fast',
           'glm-5-3-flash',
           'glm-5-3-flashx',
+          'glm-5-4',
           'glm-5-maas',
           'glm-5-turbo'
         ]

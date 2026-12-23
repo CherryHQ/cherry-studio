@@ -420,8 +420,7 @@ function createAssistant(overrides: Partial<Assistant> = {}): Assistant {
       mcpMode: 'auto',
       maxToolCalls: 20,
       enableMaxToolCalls: true,
-      enableWebSearch: false,
-      customParameters: []
+      enableWebSearch: false
     },
     modelId: null,
     mcpServerIds: [],

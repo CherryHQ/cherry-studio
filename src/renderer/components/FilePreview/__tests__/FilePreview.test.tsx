@@ -20,7 +20,8 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcApiRequest }
 }))
 
-vi.mock('@cherrystudio/ui', () => ({
+vi.mock('@cherrystudio/ui', async () => ({
+  ErrorBoundary: (await import('@cherrystudio/ui/components/primitives/error-boundary')).ErrorBoundary,
   EmptyState: ({
     icon: Icon,
     title,

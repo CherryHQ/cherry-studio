@@ -4,8 +4,12 @@ import path from 'node:path'
 import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import { agentTable } from '@data/db/schemas/agent'
+import type {
+  AgentSessionContextRuntimeKind,
+  AgentSessionContextRuntimeMeta
+} from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
-import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
 import { listEntries, reclaimStale } from '@main/ai/runtime/orphanSessionReclaim'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -117,7 +121,7 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
       }
     }
     const release = agentWorkspaceStorageService.reserveWorkspaceStorage([dateDir])
-    if (release) {
+    if (typeof release === 'function') {
       try {
         await removeIfEmpty(dateDir, removed)
       } finally {
@@ -144,21 +148,35 @@ async function reclaimRuntimeSessions(
   signal?: AbortSignal
 ): Promise<{ runtimeSessions: Record<string, number>; failedDrivers: string[] }> {
   const drivers = runtimeDriverRegistry.getAgentSessionDrivers().filter((driver) => driver.reclaimOrphanSessions)
-  if (drivers.length === 0) return { runtimeSessions: {}, failedDrivers: [] }
+  const piDurableDriver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
 
+  const runtimeService = application.isReady() ? application.get('AgentSessionRuntimeService') : undefined
   const keptResumeTokens = new Set([
-    ...agentSessionMessageService.listAllRuntimeResumeTokens(),
-    ...application.get('AgentSessionRuntimeService').listClaimedResumeTokens()
+    ...agentSessionContextService.listActiveNativeThreadIds(),
+    ...(runtimeService?.listClaimedResumeTokens?.() ?? [])
   ])
   const runtimeSessions: Record<string, number> = {}
   const failedDrivers: string[] = []
+
+  if (piDurableDriver?.reclaimDurableBackend) {
+    for (const store of agentSessionContextService.reclaimableDurableStores()) {
+      signal?.throwIfAborted()
+      try {
+        const paths = await piDurableDriver.reclaimDurableBackend(store.id)
+        removed.push(...paths)
+        runtimeSessions['pi-durable'] = (runtimeSessions['pi-durable'] ?? 0) + paths.length
+      } catch (error) {
+        logger.warn('Durable store autoGC failed — residue retried next sweep', { durableStoreId: store.id, error })
+      }
+    }
+  }
 
   for (const driver of drivers) {
     signal?.throwIfAborted()
     try {
       const result = await driver.reclaimOrphanSessions!(keptResumeTokens, options)
       removed.push(...result.removed)
-      runtimeSessions[driver.type] = result.removed.length
+      runtimeSessions[driver.type] = (runtimeSessions[driver.type] ?? 0) + result.removed.length
     } catch (error) {
       failedDrivers.push(driver.type)
       logger.warn('Runtime session reclaim failed — residue retried next sweep', { runtime: driver.type, error })
@@ -166,6 +184,75 @@ async function reclaimRuntimeSessions(
   }
 
   return { runtimeSessions, failedDrivers }
+}
+
+export type ScopedAutoGcTarget = {
+  readonly id: string
+  readonly runtimeKind: AgentSessionContextRuntimeKind
+  readonly durableStoreId: string | null
+  readonly runtimeMeta: AgentSessionContextRuntimeMeta | null
+  readonly nativeThreadId: string | null
+}
+
+/**
+ * Reclaim storage owned by explicitly `reclaimable` DB-tracked contexts outside the send hot path.
+ * Bypasses heuristic mtime freshness gates while strictly enforcing claim, recovery, and sidecar gates.
+ */
+export async function runScopedAutoGc(targets: readonly ScopedAutoGcTarget[]): Promise<string[]> {
+  if (targets.length === 0 || hasPendingRestore()) return []
+  const seenStores = new Set<string>()
+  const seenTranscripts = new Set<string>()
+  const removed: string[] = []
+
+  const piDurableDriver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
+  const claudeDriver = runtimeDriverRegistry.getAgentSessionDriver('claude-code')
+
+  for (const target of targets) {
+    if (hasPendingRestore()) return removed
+    if (target.runtimeKind === 'pi-durable' && target.durableStoreId) {
+      if (seenStores.has(target.durableStoreId) || !piDurableDriver?.reclaimDurableBackend) continue
+      seenStores.add(target.durableStoreId)
+      try {
+        removed.push(...(await piDurableDriver.reclaimDurableBackend(target.durableStoreId)))
+      } catch (error) {
+        logger.warn('Scoped Durable autoGC failed — retained for periodic sweep', {
+          durableStoreId: target.durableStoreId,
+          error
+        })
+      }
+    } else if (target.runtimeKind === 'claude-code' && target.nativeThreadId) {
+      const configDir = target.runtimeMeta?.configDir ?? null
+      const key = `${configDir ?? 'default'}:${target.nativeThreadId}`
+      if (seenTranscripts.has(key) || !claudeDriver?.reclaimTranscript) continue
+      seenTranscripts.add(key)
+      try {
+        removed.push(...(await claudeDriver.reclaimTranscript(target.id, target.nativeThreadId, configDir)))
+      } catch (error) {
+        logger.warn('Scoped Claude autoGC failed — retained for periodic sweep', {
+          contextId: target.id,
+          nativeThreadId: target.nativeThreadId,
+          error
+        })
+      }
+    }
+  }
+  return removed
+}
+
+export function enqueueScopedAutoGc(targets: readonly ScopedAutoGcTarget[]): void {
+  if (targets.length === 0 || hasPendingRestore()) return
+  const snapshot = targets.map((t) => ({
+    id: t.id,
+    runtimeKind: t.runtimeKind,
+    durableStoreId: t.durableStoreId,
+    runtimeMeta: t.runtimeMeta,
+    nativeThreadId: t.nativeThreadId
+  }))
+  queueMicrotask(() => {
+    void runScopedAutoGc(snapshot).catch((error) => {
+      logger.warn('Async scoped autoGC pass failed — residue retained for periodic sweep', { error })
+    })
+  })
 }
 
 export async function reclaimPurgedRuntimeSessions(purgedResumeTokens: ReadonlySet<string>): Promise<void> {

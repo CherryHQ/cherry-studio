@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { appGetMock } = vi.hoisted(() => ({ appGetMock: vi.fn() }))
+const { appGetMock, pkg } = vi.hoisted(() => ({
+  appGetMock: vi.fn(),
+  pkg: { uploadDxt: vi.fn(), uploadMcpb: vi.fn() }
+}))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
+vi.mock('@main/ai/mcp/McpPackageService', () => ({ mcpPackageService: pkg }))
 
 import { mcpHandlers } from '../mcp'
 
 const runtime = { abortTool: vi.fn() }
 const catalog = { refreshTools: vi.fn() }
-const pkg = { uploadDxt: vi.fn(), uploadMcpb: vi.fn() }
 const ctx = { senderId: 'w1' }
 
 beforeEach(() => {
@@ -15,7 +18,6 @@ beforeEach(() => {
   appGetMock.mockImplementation((name: string) => {
     if (name === 'McpRuntimeService') return runtime
     if (name === 'McpCatalogService') return catalog
-    if (name === 'McpPackageService') return pkg
     throw new Error(`Unexpected application.get(${name})`)
   })
 })

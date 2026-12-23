@@ -2200,6 +2200,26 @@ describe('KnowledgeService', () => {
     expect(results.map((result) => result.chunkId)).toEqual(['c1', 'c2'])
   })
 
+  it('returns up to 10 visible results by default and honors an explicit count of 6', async () => {
+    const service = new KnowledgeService()
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: undefined }))
+    knowledgeItemGetByIdMock.mockReturnValue(createNoteItem(NOTE_ITEM_ID, 'kb-1', null, 'completed'))
+    storeSearchMock.mockResolvedValue(
+      Array.from({ length: 12 }, (_, index) => ({
+        unitId: `c${index + 1}`,
+        materialId: NOTE_ITEM_ID,
+        unitIndex: index,
+        text: `hit ${index + 1}`,
+        score: 1 / (index + 1)
+      }))
+    )
+
+    await expect(service.search('kb-1', 'hello')).resolves.toHaveLength(10)
+
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ documentCount: 6 }))
+    await expect(service.search('kb-1', 'hello')).resolves.toHaveLength(6)
+  })
+
   describe('hasAnyBase', () => {
     it('reports true when the base count is non-zero and false when it is zero, via a single-row count', async () => {
       const service = new KnowledgeService()

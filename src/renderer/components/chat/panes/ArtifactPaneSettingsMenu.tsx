@@ -77,7 +77,7 @@ export function ArtifactPaneSettingsMenu({
       </Tooltip>
       <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>{t('agent.preview_pane.settings.tree_position')}</DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger inset>{t('agent.preview_pane.settings.tree_position')}</DropdownMenuSubTrigger>
           <DropdownMenuPortal>
             <DropdownMenuSubContent>
               <DropdownMenuRadioGroup
@@ -117,8 +117,9 @@ export function ArtifactPaneSettingsMenu({
             })}
           </Fragment>
         ))}
+        <DropdownMenuSeparator />
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>{t('agent.preview_pane.settings.tab_size')}</DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger inset>{t('agent.preview_pane.settings.tab_size')}</DropdownMenuSubTrigger>
           <DropdownMenuPortal>
             <DropdownMenuSubContent>
               <DropdownMenuRadioGroup

@@ -1,5 +1,41 @@
 # @cherrystudio/provider-registry
 
+## 0.10.2
+
+### Patch Changes
+
+- [#26944](https://github.com/CherryHQ/cherry-studio/pull/26944) [`f2f3188`](https://github.com/CherryHQ/cherry-studio/commit/f2f3188b0227311fa7d748f89d2bd05501ee7de6) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Google Nano Banana 3 (`gemini-nano-banana-3`) with generate, edit and prompt-free upscale image modes, 8K resolution, background and SVG output controls, and Google Search grounding on Gemini, Vertex AI, CherryIN, AiHubMix, New API and Poe.
+
+## 0.10.1
+
+### Patch Changes
+
+- [#26854](https://github.com/CherryHQ/cherry-studio/pull/26854) [`dad6ff5`](https://github.com/CherryHQ/cherry-studio/commit/dad6ff57e7609ddfe1cda2677743fb7304100994) Thanks [@JoursBleu](https://github.com/JoursBleu)! - Point the AMD GPU Cloud API key and model list links at AMD's sign-in page with the Cherry Studio channel code, so new accounts are attributed to Cherry Studio.
+
+- [#26873](https://github.com/CherryHQ/cherry-studio/pull/26873) [`ef03304`](https://github.com/CherryHQ/cherry-studio/commit/ef033047ef4793510d921b3bb6fb7f922c712abc) Thanks [@JoursBleu](https://github.com/JoursBleu)! - Describe AMD GPU Cloud models by the context windows, output limits and input types of AMD's deployments, add Qwen4 35B-A3B and three MiniCPM models, and drop mappings for models AMD no longer serves.
+
+## 0.10.0
+
+### Minor Changes
+
+- [#26633](https://github.com/CherryHQ/cherry-studio/pull/26633) [`b012955`](https://github.com/CherryHQ/cherry-studio/commit/b012955e17052abdf9dc611c670909ea67d2d77a) Thanks [@ZhouYinLong-lab](https://github.com/ZhouYinLong-lab)! - Add StepFun `step-5` GA model with 5-level reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`).
+
+## 0.9.1
+
+### Patch Changes
+
+- [#26376](https://github.com/CherryHQ/cherry-studio/pull/26376) [`57af997`](https://github.com/CherryHQ/cherry-studio/commit/57af9974d28215bab8ebdd12fef0a48afe031f1f) Thanks [@ousugo](https://github.com/ousugo)! - Add MiniMax-M4 to the official MiniMax catalogs with model limits, regional pricing, and five reasoning levels.
+
+- [#24136](https://github.com/CherryHQ/cherry-studio/pull/24136) [`000996b`](https://github.com/CherryHQ/cherry-studio/commit/000996bb282af4684c23aa6b4f5279cf1d8ab3e3) Thanks [@SaladDay](https://github.com/SaladDay)! - Add MiniMax-H3-Image to the MiniMax catalog on the OpenAI image generation and edit endpoints.
+
+- [#26421](https://github.com/CherryHQ/cherry-studio/pull/26421) [`24af639`](https://github.com/CherryHQ/cherry-studio/commit/24af6393955be460954873877a4f14e2d83ba41e) Thanks [@VIOLETee0](https://github.com/VIOLETee0)! - Register GLM-5.4 with always-on low/high/max reasoning controls and its Zhipu/Z.ai effort wire contract so requests never send `thinking.type: "disabled"`.
+
+## 0.9.0
+
+### Minor Changes
+
+- [#25802](https://github.com/CherryHQ/cherry-studio/pull/25802) [`7ce629f`](https://github.com/CherryHQ/cherry-studio/commit/7ce629fac577a57b962aeb546c75414eb604a863) Thanks [@LWWZH](https://github.com/LWWZH)! - Add Command Code as a built-in model provider (OpenAI Chat Completions, Responses and Anthropic Messages via `https://api.commandcode.ai/provider/v1`), with its provider icon.
+
 ## 0.8.4
 
 ### Patch Changes

@@ -1259,7 +1259,7 @@ export class SelectionService extends BaseService implements Activatable {
 
     // Destroy toolbar (singleton — not pooled)
     if (this.toolbarWindowId) {
-      wm.destroy(this.toolbarWindowId)
+      wm.close(this.toolbarWindowId)
       // toolbarWindow / toolbarWindowId are cleared by the onWindowDestroyed handler in onInit().
     }
 

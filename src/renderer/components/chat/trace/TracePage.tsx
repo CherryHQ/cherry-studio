@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ipcApi } from '@renderer/ipc'
 import type { SpanEntity } from '@shared/data/types/trace'
 import type { TraceDataCursor } from '@shared/data/types/trace'
 
@@ -89,7 +90,7 @@ export const TracePage = ({ topicId, traceId }: TracePageProps) => {
 
     const poll = async (): Promise<number> => {
       try {
-        const result = await window.api.trace.getData(topicId, traceId, cursor)
+        const result = await ipcApi.request('trace.get_data', { topicId, traceId, cursor })
         if (cancelled) return TRACE_IDLE_POLL_INTERVAL_MS
         cursor = result.cursor
         failureCountRef.current = 0
@@ -139,11 +140,11 @@ export const TracePage = ({ topicId, traceId }: TracePageProps) => {
           {showList ? (
             <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden p-3">
               {pollError ? (
-                <div className="flex h-full min-h-40 items-center justify-center text-destructive text-xs">
+                <div className="flex h-full min-h-40 items-center justify-center text-xs text-destructive">
                   {t('trace.pollError')}: {pollError}
                 </div>
               ) : model.nodeCount === 0 ? (
-                <div className="flex h-full min-h-40 items-center justify-center text-muted-foreground text-xs">
+                <div className="flex h-full min-h-40 items-center justify-center text-xs text-muted-foreground">
                   {t('trace.noTraceList')}
                 </div>
               ) : (

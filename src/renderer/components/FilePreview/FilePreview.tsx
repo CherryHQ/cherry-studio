@@ -9,11 +9,10 @@ import {
   useRef,
   useState
 } from 'react'
-import { ErrorBoundary } from 'react-error-boundary'
 import { useTranslation } from 'react-i18next'
 
 import { FilePreviewLayout } from '@cherrystudio/file-preview/react'
-import { EmptyState } from '@cherrystudio/ui'
+import { EmptyState, ErrorBoundary } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { useFileObservation } from '@renderer/hooks/useFileObservation'
 import { ipcApi } from '@renderer/ipc'

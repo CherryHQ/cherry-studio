@@ -40,7 +40,7 @@ export type JobScheduleRunState =
    * finishedAt may be much later when recovery settles it), otherwise the
    * terminal-transition time.
    */
-  | { kind: 'terminal'; status: TerminalJobStatus; finishedAt: number }
+  | { kind: 'terminal'; status: TerminalJobStatus; finishedAt: number; outputKind?: string }
 
 type ActiveJobScheduleRow = {
   scheduleId: string
@@ -52,6 +52,7 @@ type TerminalJobScheduleRunStateRow = {
   scheduleId: string
   status: JobStatus
   finishedAt: number
+  outputKind: string | null
 }
 
 type CancellingJobScheduleRow = {
@@ -111,12 +112,11 @@ export class JobService {
           .orderBy(desc(jobTable.createdAt), desc(jobTable.id))
       : db.select().from(jobTable).orderBy(desc(jobTable.createdAt), desc(jobTable.id))
 
-    const rows =
-      filter.limit !== undefined
-        ? filter.offset !== undefined
-          ? baseQuery.limit(filter.limit).offset(filter.offset).all()
-          : baseQuery.limit(filter.limit).all()
-        : baseQuery.all()
+    // SQLite uses LIMIT -1 for an unbounded offset. Drizzle omits a negative numeric limit unless it is bound.
+    const rows = baseQuery
+      .limit(sql.placeholder('limit'))
+      .offset(filter.offset ?? 0)
+      .all({ limit: filter.limit ?? -1 })
 
     return rows.map((r) => this.rowToSnapshot(r))
   }
@@ -254,7 +254,8 @@ export class JobService {
           WHEN terminal.status = 'cancelled' AND terminal.cancel_requested_at IS NOT NULL
           THEN terminal.cancel_requested_at
           ELSE terminal.finished_at
-        END AS "finishedAt"
+        END AS "finishedAt",
+        CASE WHEN json_valid(terminal.output) THEN json_extract(terminal.output, '$.kind') END AS "outputKind"
       FROM requested_schedules AS requested
       JOIN job AS terminal ON terminal.id = (
         SELECT candidate.id
@@ -292,7 +293,17 @@ export class JobService {
           return [[scheduleId, { kind: 'terminal', status: 'cancelled', finishedAt: cancellingAt }]]
         }
         if (!terminal || !isTerminalJobStatus(terminal.status)) return []
-        return [[scheduleId, { kind: 'terminal', status: terminal.status, finishedAt: terminal.finishedAt }]]
+        return [
+          [
+            scheduleId,
+            {
+              kind: 'terminal',
+              status: terminal.status,
+              finishedAt: terminal.finishedAt,
+              ...(typeof terminal.outputKind === 'string' ? { outputKind: terminal.outputKind } : {})
+            }
+          ]
+        ]
       })
     )
   }

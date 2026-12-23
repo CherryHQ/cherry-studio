@@ -34,7 +34,7 @@ describe('useAgent', () => {
     const cachedAgent: AgentEntity = {
       id: 'agent-1',
       name: 'Cached Agent',
-      type: 'pi',
+      type: 'pi-durable',
       model: 'provider::model',
       configuration: { avatar: '🐶' },
       createdAt: '',

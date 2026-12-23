@@ -119,6 +119,46 @@ describe('imageGenerationToFields', () => {
     ])
   })
 
+  it('i18n: localizes the auto / layered-SVG output formats while literal file formats stay raw', () => {
+    const items = imageGenerationToFields({
+      modes: {
+        generate: {
+          supports: { outputFormat: { type: 'enum', options: ['auto', 'svg', 'png'], default: 'auto' } }
+        }
+      }
+    })
+    expect(staticOptions(items.find((item) => item.key === 'outputFormat'))).toEqual([
+      { labelKey: 'paintings.output_format_options.auto', value: 'auto' },
+      { labelKey: 'paintings.output_format_options.svg', value: 'svg' },
+      { label: 'png', value: 'png' }
+    ])
+  })
+
+  it('renders only the resolution chips for an upscale mode', () => {
+    const chips = { type: 'enum', render: 'chips' } as const
+    const support: ImageGenerationSupport = {
+      modes: {
+        generate: {
+          supports: {
+            aspectRatio: { type: 'enum', render: 'chips', options: ['ASPECT_1_1'], default: 'ASPECT_1_1' },
+            imageResolution: { ...chips, options: ['1K', '2K', '4K', '8K'], default: '1K' },
+            background: { type: 'enum', options: ['auto', 'transparent', 'opaque'], default: 'auto' },
+            outputFormat: { type: 'enum', options: ['auto', 'svg'], default: 'auto' }
+          }
+        },
+        upscale: {
+          requirePrompt: false,
+          supports: { imageResolution: { ...chips, options: ['2K', '4K', '8K'], default: '2K' } }
+        }
+      }
+    }
+
+    const items = imageGenerationToFields(support, { mode: 'upscale' })
+    expect(items.map((item) => item.key)).toEqual(['imageResolution'])
+    expect(staticOptions(items[0]).map((option) => option.value)).toEqual(['2K', '4K', '8K'])
+    expect(items[0].initialValue).toBe('2K')
+  })
+
   it('imagen-4-ultra: aspectRatio enum + numImages capped at 1 + personGeneration select', () => {
     const items = imageGenerationToFields({
       modes: {

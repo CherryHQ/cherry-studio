@@ -1,12 +1,12 @@
-import { expect } from 'vitest'
+import { expect, it } from 'vitest'
 
-import { callTool, reply, toolBase, toolResults } from '../../../src/contract/fixtures'
+import { callTool, holds, reply, toolBase, toolResults } from '../../../src/contract/fixtures'
 import { deniedReason, REPEATED_CALL } from '../../../src/core/approval/approval'
 import type { ConversationFacts, GoalStopCode, ToolCallFact } from '../../../src/core/facts'
 import { currentGoal } from '../../../src/core/goal/goalHistory'
 import type { CallRef } from '../../../src/core/hostFacts'
 import type { HarnessPorts } from '../../../src/ports/harness'
-import { ALLOWED, markers, type World } from '../world'
+import { ALLOWED, markers, type World, world } from '../world'
 import { describeScenario } from './scenario'
 
 const SETTINGS = { goalDefaults: { maxGoalRounds: 8, maxGoalRoundsCeiling: 50, blockedAfter: 3 } }
@@ -30,6 +30,81 @@ function stoppedFor(facts: ConversationFacts, code: GoalStopCode, crashed: boole
   if (goal?.lastStop) expect(goal.lastStop.code).toBe(code)
   else if (goal) expect(goal.armed).toBe(false)
 }
+
+it('publishes the admitted rounds and stop reason, restores the goal, and removes it after clear', async () => {
+  const w = world({ settings: SETTINGS })
+  const thread = await w.fake.createThread()
+  w.fake.script(
+    thread,
+    Array.from({ length: 4 }, () => reply('still working on it'))
+  )
+  const shown = () => w.host.emitted.findLast((event) => event.type === 'goal-status' && event.thread === thread)
+
+  await command(w, thread)
+  await w.fake.settle()
+  expect(shown()).toMatchObject({
+    status: {
+      objective: 'ship it',
+      canResume: true,
+      roundsStarted: 4,
+      maxGoalRounds: 8,
+      lastStop: { code: 'no_progress' }
+    }
+  })
+
+  await w.fake.restart()
+  expect(shown()).toMatchObject({ status: { objective: 'ship it', armed: false, roundsStarted: 4 } })
+
+  await w.enter(thread, (entries, ports) => entries.goalCommand(ports, thread, 'clear', 'cmd-clear'))
+  expect(shown()).toMatchObject({ status: null })
+})
+
+it('publishes a tool-created goal and charges only the admitted goal rounds', async () => {
+  const w = world({ settings: { goalDefaults: { ...SETTINGS.goalDefaults, maxGoalRounds: 1 } } })
+  const thread = await w.fake.createThread()
+  const usage = { input: 12, output: 8, cacheRead: 0, cacheWrite: 0, totalTokens: 20, costUsd: 0.1 }
+  w.fake.script(thread, [
+    callTool('create_goal', { objective: 'check the release', budget_tokens: 500 }, usage),
+    reply('Goal set', usage),
+    reply('Checked the release notes', usage)
+  ])
+  await w.fake.sendUser(thread, 'Create a goal to check the release')
+  await w.fake.settle()
+
+  const statuses = w.host.emitted.filter((event) => event.type === 'goal-status' && event.thread === thread)
+  expect(statuses[0]).toMatchObject({
+    status: { objective: 'check the release', roundsStarted: 0, tokensUsed: 0, budget: { tokens: 500 } }
+  })
+  expect(statuses.at(-1)).toMatchObject({
+    status: { roundsStarted: 1, canResume: false, tokensUsed: 20, costUsed: 0.1, lastStop: { code: 'round_limit' } }
+  })
+})
+
+it('refreshes the goal panel when its background work starts and finishes', async () => {
+  const hold = holds()
+  const w = world({
+    settings: { goalDefaults: { ...SETTINGS.goalDefaults, maxGoalRounds: 1 } },
+    extra: (ports) => ports.tools.register(hold.tool),
+    scripts: (_thread, lineage) =>
+      lineage.kind === 'subagent' ? [callTool('hold', { id: 'child' }), reply('Release verified')] : []
+  })
+  const thread = await w.fake.createThread()
+  w.fake.script(thread, [
+    callTool('subagent', { description: 'Verify release', prompt: 'Check the release', background: true }),
+    reply('Waiting for verification'),
+    reply('The release was verified')
+  ])
+  const lastStatus = () => w.host.emitted.findLast((event) => event.type === 'goal-status' && event.thread === thread)
+  await command(w, thread)
+  await hold.started('child')
+  try {
+    await expect.poll(lastStatus).toMatchObject({ status: { runningBackground: 1 } })
+  } finally {
+    hold.release('child')
+  }
+  await w.fake.settle()
+  expect(lastStatus()).toMatchObject({ status: { runningBackground: 0 } })
+})
 
 // Fixture 4.
 describeScenario({

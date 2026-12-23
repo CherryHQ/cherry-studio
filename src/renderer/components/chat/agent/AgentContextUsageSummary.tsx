@@ -7,25 +7,28 @@ import type {
   ContextCategoryKey,
   ContextResource,
   ContextTokenCount,
+  OperationResult,
   ThreadContextUsage
 } from '@cherrystudio/agent-runtime'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, ScrollArea } from '@cherrystudio/ui'
 import { ContextUsageSummary } from '@renderer/components/chat/contextUsage'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
+import { cn } from '@renderer/utils/style'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
+import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 
 const CATEGORY_KEYS: Record<ContextCategoryKey | 'buffer' | 'free', string> = {
-  'system-prompt': 'system_prompt',
-  'system-tools': 'system_tools',
-  'mcp-tools': 'mcp_tools',
-  'mcp-instructions': 'mcp_instructions',
-  'memory-files': 'memory_files',
-  agents: 'custom_agents',
-  messages: 'messages',
-  skills: 'skills',
-  other: 'plugins',
-  buffer: 'compact_buffer',
-  free: 'free_space'
+  'system-prompt': 'agent.right_pane.info.context_categories.system_prompt',
+  'system-tools': 'agent.right_pane.info.context_categories.system_tools',
+  'mcp-tools': 'agent.right_pane.info.context_categories.mcp_tools',
+  'mcp-instructions': 'agent.right_pane.info.context_categories.mcp_instructions',
+  'memory-files': 'agent.right_pane.info.context_categories.memory_files',
+  agents: 'agent.right_pane.info.context_categories.custom_agents',
+  messages: 'agent.right_pane.info.context_categories.messages',
+  skills: 'agent.right_pane.info.context_categories.skills',
+  other: 'agent.right_pane.info.context_categories.plugins',
+  buffer: 'agent.right_pane.info.context_categories.compact_buffer',
+  free: 'agent.right_pane.info.context_categories.free_space'
 }
 const CATEGORY_KIND_ORDER = { used: 0, buffer: 1, free: 2, deferred: 3 }
 const RESOURCE_GROUP_ORDER: ContextCategoryKey[] = [
@@ -54,8 +57,7 @@ interface UsageCategory extends ContextTokenCount {
   color: string
 }
 
-const categoryLabel = (t: TFunction, id: keyof typeof CATEGORY_KEYS) =>
-  t(`agent.right_pane.info.context_categories.${CATEGORY_KEYS[id]}`)
+const categoryLabel = (t: TFunction, id: keyof typeof CATEGORY_KEYS) => t(CATEGORY_KEYS[id])
 const formatTokens = (tokens: number) =>
   tokens.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 
@@ -75,22 +77,39 @@ function resourceLabel(resource: ContextResource, serverNames: ReadonlyMap<strin
 interface AgentContextUsageSummaryProps {
   usage: ThreadContextUsage | null
   percentage: number | null
+  status?: OperationResult<ThreadContextUsage>['status'] | null
   className?: string
   isCompacting?: boolean
   modelName?: string
+  /** Native session cost reported by a local CLI runtime. */
+  cost?: { amount: number; currency: string } | null
   /** The composer shows only the total; the status pane includes native details. */
   showCategories?: boolean
+  tokenFormat?: ContextUsageDisplayFormat
 }
 
 export function AgentContextUsageSummary({
   usage,
   percentage,
+  status,
   className,
   isCompacting = false,
   modelName,
-  showCategories = true
+  cost,
+  showCategories = true,
+  tokenFormat
 }: AgentContextUsageSummaryProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const costFormatter = cost
+    ? new Intl.NumberFormat(i18n.resolvedLanguage, {
+        style: 'currency',
+        currency: cost.currency,
+        currencyDisplay: 'code',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 4
+      })
+    : undefined
+  const formatExact = (tokens: number) => tokens.toLocaleString(i18n.resolvedLanguage)
   const windowTokens = usage?.contextWindow ?? 0
   const categories: UsageCategory[] = showCategories
     ? [
@@ -114,7 +133,7 @@ export function AgentContextUsageSummary({
         .sort((a, b) => CATEGORY_KIND_ORDER[a.kind] - CATEGORY_KIND_ORDER[b.kind] || b.tokens - a.tokens)
     : []
   const data =
-    usage?.used && percentage !== null
+    usage?.used && windowTokens > 0 && percentage !== null
       ? {
           usedTokens: usage.used.tokens,
           estimated: usage.used.precision === 'estimated',
@@ -127,11 +146,20 @@ export function AgentContextUsageSummary({
   return (
     <ContextUsageSummary
       title={t(showCategories ? 'agent.right_pane.info.context' : 'agent.right_pane.info.context_usage')}
-      emptyLabel={t('agent.right_pane.info.context_details.unavailable')}
+      emptyLabel={
+        usage?.used
+          ? t('chat.message.token_details.tokens', { value: formatExact(usage.used.tokens) })
+          : status === 'unsupported'
+            ? t('agent.right_pane.info.context_usage_unsupported')
+            : usage
+              ? t('agent.right_pane.info.context_details.unavailable')
+              : t('common.unknown')
+      }
       data={data}
       className={className}
       summaryClassName={showCategories ? 'px-3' : undefined}
       collapsible={showCategories}
+      tokenFormat={tokenFormat}
       description={[
         usage?.breakdown?.coverage === 'partial' && t('agent.right_pane.info.context_details.partial'),
         usage?.basis === 'last-request' && t('agent.right_pane.info.context_details.last_request')
@@ -142,6 +170,20 @@ export function AgentContextUsageSummary({
       {showCategories && (
         <AgentContextUsageDetails categories={categories} resources={usage?.resources} windowTokens={windowTokens} />
       )}
+      {cost && costFormatter ? (
+        <div
+          className={cn(
+            'flex items-center justify-between gap-3 border-t border-border-subtle pt-2 text-muted-foreground',
+            showCategories && 'mx-3'
+          )}>
+          <span>{t('agent.right_pane.info.session_cost')}</span>
+          <span className="shrink-0 tabular-nums">
+            {cost.amount > 0 && cost.amount < 0.0001
+              ? `<${costFormatter.format(0.0001)}`
+              : costFormatter.format(cost.amount)}
+          </span>
+        </div>
+      ) : null}
     </ContextUsageSummary>
   )
 }
@@ -261,7 +303,12 @@ function AgentContextResourceRows({
               title={[
                 tokens?.toLocaleString(i18n.resolvedLanguage),
                 resource.count?.precision === 'estimated' && t('chat.message.token_details.cost_estimated'),
-                resource.state && t(`agent.right_pane.info.context_details.${resource.state}`)
+                resource.state &&
+                  t(
+                    resource.state === 'loaded'
+                      ? 'agent.right_pane.info.context_details.loaded'
+                      : 'agent.right_pane.info.context_details.deferred'
+                  )
               ]
                 .filter(Boolean)
                 .join(' · ')}>

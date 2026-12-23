@@ -58,14 +58,15 @@ vi.mock('@cherrystudio/ui', () => {
       const context = React.use(PopoverContext)
       return context.open ? <div data-testid="popover-content">{children}</div> : null
     },
-    PopoverTrigger: ({ children }: { children: ReactNode }) => {
-      const context = React.use(PopoverContext)
-      return (
-        <div data-testid="popover-trigger" onClick={() => context.onOpenChange?.(true)}>
-          {children}
-        </div>
-      )
-    },
+    PopoverAnchor: ({ children }: { children: ReactNode }) => children,
+    DropdownMenu: ({ children }: { children?: ReactNode }) => children,
+    DropdownMenuTrigger: ({ children }: { children: ReactNode }) => children,
+    DropdownMenuContent: ({ children }: { children?: ReactNode }) => <div role="menu">{children}</div>,
+    DropdownMenuItem: ({ children, onSelect }: { children?: ReactNode; onSelect?: () => void }) => (
+      <button type="button" role="menuitem" onClick={() => onSelect?.()}>
+        {children}
+      </button>
+    ),
     RowFlex: ({ children, ...props }: { children?: ReactNode; [key: string]: unknown }) => (
       <div data-testid="row-flex" {...props}>
         {children}
@@ -84,7 +85,9 @@ vi.mock('@renderer/utils/naming', () => ({
 }))
 
 vi.mock('../EmojiPicker', () => ({
-  EmojiPicker: () => <div data-testid="emoji-picker" />
+  EmojiPicker: ({ onEmojiClick }: { onEmojiClick: (emoji: string) => void }) => (
+    <button type="button" data-testid="emoji-picker" onClick={() => onEmojiClick('😀')} />
+  )
 }))
 
 const cropAvatar = vi.hoisted(() => vi.fn())
@@ -122,7 +125,7 @@ describe('UserProfileEditor', () => {
     const input = screen.getByRole('textbox', { name: 'settings.general.user_name.label' })
     await user.clear(input)
     await user.type(input, '  Sora  ')
-    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await user.keyboard('{Enter}')
 
     await waitFor(() =>
       expect(screen.queryByRole('textbox', { name: 'settings.general.user_name.label' })).not.toBeInTheDocument()
@@ -140,34 +143,35 @@ describe('UserProfileEditor', () => {
     const input = screen.getByRole('textbox', { name: 'settings.general.user_name.label' })
     await user.clear(input)
     await user.type(input, 'Sora')
-    await user.click(screen.getByRole('button', { name: 'common.cancel' }))
+    await user.keyboard('{Escape}')
 
     expect(MockUsePreferenceUtils.getPreferenceValue('app.user.name')).toBe('Yinsen')
     expect(screen.queryByRole('textbox', { name: 'settings.general.user_name.label' })).not.toBeInTheDocument()
     expect(screen.getByText('Yinsen')).toBeVisible()
   })
 
-  it('cancels nickname editing on Escape', async () => {
+  it('saves the nickname when focus leaves the inline editor', async () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('app.user.name', 'Yinsen')
     render(<UserProfileEditor />)
 
     await user.click(screen.getByRole('button', { name: 'settings.general.user_name.label' }))
-    await user.keyboard('{Escape}')
+    const input = screen.getByRole('textbox', { name: 'settings.general.user_name.label' })
+    await user.clear(input)
+    await user.type(input, 'Sora')
+    await user.tab()
 
-    expect(screen.queryByRole('textbox', { name: 'settings.general.user_name.label' })).not.toBeInTheDocument()
-    expect(screen.getByText('Yinsen')).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('textbox')).not.toBeInTheDocument())
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.user.name')).toBe('Sora')
   })
 
   it('accepts and uploads a WebP avatar as raw bytes via profile.set_avatar', async () => {
     render(<UserProfileEditor />)
 
-    fireEvent.click(screen.getByTestId('popover-trigger'))
-
     const file = Object.assign(new File(['webp'], 'a.webp', { type: 'image/webp' }), {
       arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer
     })
-    const input = screen.getByTestId('popover-content').querySelector('input[type="file"]') as HTMLInputElement
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
     expect(input.accept.split(/,\s*/)).toContain('image/webp')
     fireEvent.change(input, { target: { files: [file] } })
 
@@ -182,9 +186,8 @@ describe('UserProfileEditor', () => {
   it('frames the user avatar in a round crop and saves nothing when it is cancelled', async () => {
     cropAvatar.mockResolvedValue(null)
     render(<UserProfileEditor />)
-    fireEvent.click(screen.getByTestId('popover-trigger'))
     const file = new File(['webp'], 'a.webp', { type: 'image/webp' })
-    const input = screen.getByTestId('popover-content').querySelector('input[type="file"]') as HTMLInputElement
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [file] } })
 
     await waitFor(() => expect(cropAvatar).toHaveBeenCalledWith({ file, shape: 'round' }))
@@ -194,13 +197,11 @@ describe('UserProfileEditor', () => {
   it('rejects an oversize avatar at pick time without calling profile.set_avatar', async () => {
     render(<UserProfileEditor />)
 
-    fireEvent.click(screen.getByTestId('popover-trigger'))
-
     const file = Object.assign(new File(['png'], 'a.png', { type: 'image/png' }), {
       arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer
     })
     Object.defineProperty(file, 'size', { value: 11 * 1024 * 1024 })
-    const input = screen.getByTestId('popover-content').querySelector('input[type="file"]') as HTMLInputElement
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [file] } })
 
     await waitFor(() => {
@@ -209,6 +210,28 @@ describe('UserProfileEditor', () => {
         expect.objectContaining({ kind: 'image' })
       )
     })
+  })
+
+  it('opens the emoji picker from the avatar menu and saves the chosen emoji', async () => {
+    const user = userEvent.setup()
+    render(<UserProfileEditor />)
+
+    expect(screen.queryByTestId('emoji-picker')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'settings.general.emoji_picker' }))
+    await user.click(await screen.findByTestId('emoji-picker'))
+
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('profile.set_avatar', { kind: 'emoji', emoji: '😀' })
+    )
+  })
+
+  it('resets the avatar to the default from the avatar menu', async () => {
+    const user = userEvent.setup()
+    render(<UserProfileEditor />)
+
+    await user.click(screen.getByRole('menuitem', { name: 'settings.general.avatar.reset' }))
+
+    await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('profile.set_avatar', { kind: 'default' }))
   })
 
   it('exposes avatar and nickname controls for the personal information page', () => {

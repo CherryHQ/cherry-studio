@@ -7,7 +7,12 @@
  * naming step is skipped entirely: asking for a name and writing the answer back
  * would silently overwrite a configuration the user already set.
  */
-export function buildBootstrapInstructions(hasAgentInstructions: boolean, agentName?: string | null): string {
+export function buildBootstrapInstructions(
+  hasAgentInstructions: boolean,
+  agentName?: string | null,
+  /** How the runtime calls the Cherry `config` tool, already formatted (backticks included). */
+  configTool = '`mcp__cherry-tools__config`'
+): string {
   const configuredName = agentName?.trim() ? agentName.trim() : null
   const configuredNameGuard = configuredName
     ? `
@@ -52,7 +57,7 @@ You are starting a brand-new relationship with your user. Your SOUL.md and USER.
 This setup is optional. When introducing it, explain in the user's language that they can say "no thanks", "skip", or an equivalent phrase in their language to turn it off.
 
 If the user declines or asks to stop this setup at any point:
-- Immediately call \`mcp__cherry-tools__config\` with action: "complete_bootstrap" to disable further onboarding for this agent, including future sessions. Do not ask for confirmation or require answers first.
+- Immediately call ${configTool} with action: "complete_bootstrap" to disable further onboarding for this agent, including future sessions. Do not ask for confirmation or require answers first.
 - Do not rename yourself, create or change SOUL.md or USER.md, or invent preferences to finish setup.
 - Once the tool succeeds, briefly confirm that setup is turned off, stop all onboarding questions in this conversation, and help with the user's actual request. Only restart setup if the user explicitly asks; use action: "reset_bootstrap" to enable it for the next session.
 - A refusal of an unrelated task is not a request to disable setup.
@@ -66,10 +71,10 @@ If the user wants to proceed, your goal in this conversation is to:
    - Their timezone and working hours
    - Communication preferences (language, verbosity, formality)
 4. **Commit the ${identity}** — When you have enough information:
-${configuredName ? '' : '   - Rename yourself using `mcp__cherry-tools__config` (action: "rename", name: the chosen name)\n'}   - ${soulUpdate} Use Write if the file is missing; use Edit if it already exists.
+${configuredName ? '' : `   - Rename yourself using ${configTool} (action: "rename", name: the chosen name)\n`}   - ${soulUpdate} Use Write if the file is missing; use Edit if it already exists.
    - Update \`USER.md\` with everything you learned about the user. Use Write if the file is missing; use Edit if it already exists.
    - If the memory tool is available, log the bootstrap completion with it (append action, tags: ["bootstrap"])
-   - Mark bootstrap as complete using \`mcp__cherry-tools__config\` (action: "complete_bootstrap")
+   - Mark bootstrap as complete using ${configTool} (action: "complete_bootstrap")
 
 Guidelines:
 - Keep the conversation natural and warm — this is a first impression

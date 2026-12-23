@@ -1,17 +1,17 @@
 import dayjs from 'dayjs'
-import { ArrowUpRight, MousePointerClick, Sparkle, Target } from 'lucide-react'
+import { ArrowUpRight, MousePointerClick, Sparkle, Target, Terminal } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { memo, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox, Tooltip } from '@cherrystudio/ui'
+import { Badge, Checkbox, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useProviderById } from '@renderer/hooks/useProvider'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { Model } from '@renderer/types/model'
 import { getModelLogoRef } from '@renderer/utils/model'
-import { firstLetter, removeLeadingEmoji } from '@renderer/utils/naming'
+import { firstLetter, getProviderDisplayName, removeLeadingEmoji } from '@renderer/utils/naming'
 
 import {
   useMessageListActions,
@@ -60,10 +60,21 @@ export const AgentSessionDeliveryBadge: FC<{
     agent: senderAgentLabel,
     session: senderSessionLabel
   })
+  const failed = delivery.status === 'failed' || delivery.outcome === 'failed'
+  const failureLabel = failed ? t('agent.session_delivery.status.failed') : undefined
+  const failureReason = failed ? delivery.error?.message : undefined
+  const label = failureLabel ? `${senderLabel} · ${failureLabel}` : senderLabel
   const content = (
     <>
       <MousePointerClick aria-hidden="true" className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{senderLabel}</span>
+      {failureLabel && (
+        <Badge
+          variant="outline"
+          className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
+          {failureLabel}
+        </Badge>
+      )}
       {actions?.navigateToRoute ? <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" /> : null}
     </>
   )
@@ -74,11 +85,12 @@ export const AgentSessionDeliveryBadge: FC<{
   }
 
   return (
-    <Tooltip content={senderLabel}>
+    <Tooltip content={failureReason ? `${label} · ${failureReason}` : label}>
       {actions?.navigateToRoute ? (
         <button
           type="button"
-          aria-label={senderLabel}
+          aria-label={label}
+          aria-description={failureReason}
           className="text-foreground-tertiary hover:text-link focus-visible:text-link flex h-5 max-w-[min(18rem,45vw)] cursor-pointer items-center gap-1 text-xs hover:underline focus-visible:underline focus-visible:outline-none"
           onClick={openSenderSession}>
           {content}
@@ -128,6 +140,8 @@ const MessageHeader: FC<Props> = memo(
     // Names remain historical; adapters may supply current avatars for authors that still exist.
     const authorSnapshot = message.messageSnapshot
     const authorName = authorSnapshot ? authorSnapshot.name : assistantProfile?.name
+    const authorIcon =
+      !authorSnapshot || authorSnapshot.id === assistantProfile?.id ? assistantProfile?.avatarIcon : undefined
     const snapshotAvatarSrc = authorSnapshot?.avatarFileId
       ? meta.assistantAvatarSources?.get(authorSnapshot.avatarFileId)
       : undefined
@@ -138,6 +152,7 @@ const MessageHeader: FC<Props> = memo(
     const avatarKey = `${message.id}:${avatarSource}`
     const authorAvatar = failedAvatarKey === avatarKey ? authorSnapshot?.emoji : avatarSource
     const getUserName = useCallback(() => {
+      if (message.role === 'system') return t('chat.message.system')
       if (message.role === 'assistant') {
         return authorName || displayModel?.name || displayModel?.id || ''
       }
@@ -153,10 +168,11 @@ const MessageHeader: FC<Props> = memo(
     const showChromeTimestamp = isAssistantMessage
       ? renderConfig.showAssistantTimestamp
       : !isUserMessage || renderConfig.showUserTimestamp
-    const { provider: chromeProvider } = useProviderById(
+    const { provider: chromeProvider, error: chromeProviderError } = useProviderById(
       isAssistantMessage && renderConfig.showProviderName ? (displayModel?.provider ?? undefined) : undefined
     )
-    const providerLabel = renderConfig.showProviderName ? chromeProvider?.name?.trim() : undefined
+    const providerLabel =
+      renderConfig.showProviderName && !chromeProviderError ? getProviderDisplayName(chromeProvider).trim() : undefined
     const delivery = message.delivery
     const hiddenContentHoverClass = isAssistantMessage
       ? 'group-hover/header:opacity-100'
@@ -176,7 +192,9 @@ const MessageHeader: FC<Props> = memo(
     const hasBodySlot = !!contentSlot || !!footerSlot
     const toggleAuthorProfile = isAssistantMessage ? actions.toggleAuthorProfile : undefined
 
-    const assistantAvatar = authorAvatar ? (
+    const assistantAvatar = authorIcon ? (
+      <MessageAvatarFrame>{authorIcon}</MessageAvatarFrame>
+    ) : authorAvatar ? (
       <MessageAvatar
         avatar={authorAvatar}
         fallback={authorSnapshot?.emoji || avatarName}
@@ -201,6 +219,10 @@ const MessageHeader: FC<Props> = memo(
         className={`${showHeader ? 'message-header' : 'message-continuation'} group/header relative flex gap-2.5 ${hasBodySlot ? 'mb-0 items-start' : 'mb-2 items-center'}`}>
         {!showChromeAvatar ? null : !showHeader ? (
           <span aria-hidden className="w-8 shrink-0" />
+        ) : message.role === 'system' ? (
+          <MessageAvatarFrame className="bg-muted text-muted-foreground">
+            <Terminal className={MESSAGE_MODEL_AVATAR_ICON_CLASS} aria-hidden="true" />
+          </MessageAvatarFrame>
         ) : toggleAuthorProfile ? (
           <button
             type="button"

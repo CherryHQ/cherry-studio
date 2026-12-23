@@ -310,7 +310,7 @@ The host acquires [file observation](../../../../docs/dev/references/file/file-o
 - Text, Markdown and HTML source bodies use the renderer's `FileEditor` in read-only mode, with Pierre
   row virtualization bound to the preview scroller. File editing uses the same component and
   viewer-theme preferences; the existing host still owns permissions, drafts and saving.
-- Local text plugins use `window.api.fs.readText`. Shared plugins read through `PreviewDocument`;
+- Local text plugins use `file.read_text`. Shared plugins read through `PreviewDocument`;
   they never access Electron APIs. The adapter serves whole-document reads with one full
   `file.read` and PDF ranges with 1 MiB range requests, checking every response against the
   metadata version. Size/mtime consistency checks apply to DOCX, PPTX, XLSX, RTF and images as

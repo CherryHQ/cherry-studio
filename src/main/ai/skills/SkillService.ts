@@ -75,7 +75,7 @@ export class SkillRemoteUpdateError extends Error {
  * library. They are mirrored into `CLAUDE_CONFIG_DIR/skills` (where the Claude Agent
  * SDK discovers them) at install / uninstall / startup reconcile — see `linkMirror` /
  * `reconcileSkills`. Per-session the SDK is given only a name whitelist
- * (`buildSkillWhitelist`), so the mirror is never mutated at session-build time.
+ * (`buildClaudeSkillScope`), so the mirror is never mutated at session-build time.
  *
  * Skill library metadata lives in `agent_global_skill`. Per-agent enablement
  * state lives in the `agent_skill` join table.

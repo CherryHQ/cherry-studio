@@ -52,11 +52,17 @@ export async function dismissTransientDialogs(page: Page): Promise<void> {
     if (await waitForDialogsGone(page, 1_500)) return
     // Some dialogs (channel config, key setup) have no Escape handler — only their own close
     // button removes them, and one left open used to fail every later test on the same page.
+    const discard = page
+      .getByRole('dialog')
+      .getByRole('button', { name: /^(Discard changes|Discard|放弃|丢弃)$/ })
+      .first()
     const close = page
       .getByRole('dialog')
       .getByRole('button', { name: /^(关闭|Close)$/ })
       .first()
-    if (await close.isVisible().catch(() => false)) {
+    if (await discard.isVisible().catch(() => false)) {
+      await discard.click({ timeout: 2_000 }).catch(() => undefined)
+    } else if (await close.isVisible().catch(() => false)) {
       await close.click({ timeout: 2_000 }).catch(() => undefined)
     } else {
       await page.keyboard.press('Escape')
@@ -104,7 +110,8 @@ async function openAccountMenu(page: Page): Promise<Locator> {
 
 export async function openHelpMenu(page: Page): Promise<void> {
   const accountMenu = await openAccountMenu(page)
-  await accountMenu.getByRole('button', { name: /^(Help|帮助)$/ }).click()
+  // 账户面板入口统一是 DropdownMenuItem（role=menuitem），Help 与 Settings 同款，按标签前缀匹配
+  await accountMenu.getByRole('menuitem', { name: /^(Help|帮助)/ }).click({ timeout: 5_000 })
 }
 
 export async function selectSidebarApp(page: Page, name: string): Promise<void> {
@@ -119,7 +126,9 @@ export async function selectSidebarApp(page: Page, name: string): Promise<void> 
         await dismissTransientDialogs(page)
       }
       const accountMenu = await openAccountMenu(page)
-      await accountMenu.getByRole('button', { name: 'Settings', exact: true }).click({ timeout: 5_000 })
+      // The account panel renders its entries as DropdownMenuItem, i.e. role "menuitem", and the
+      // Settings entry carries a command shortcut next to its label, so match the label by prefix.
+      await accountMenu.getByRole('menuitem', { name: /^(Settings|设置)/ }).click({ timeout: 5_000 })
       await expect(settings).toBeVisible({ timeout: 5_000 })
     }).toPass({ timeout: 30_000 })
     return

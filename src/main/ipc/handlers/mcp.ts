@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { application } from '@application'
+import { mcpPackageService } from '@main/ai/mcp/McpPackageService'
 import { readMcpResourcePreview } from '@main/ai/mcp/resourcePreview'
 import type { mcpRequestSchemas } from '@shared/ipc/schemas/mcp'
 import type { IpcHandlersFor } from '@shared/ipc/types'
@@ -109,8 +110,6 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
     if (senderId) application.get('McpRuntimeService').cancelDesktopRequest(senderId, requestId)
   },
   // Package upload.
-  'mcp.package.upload_dxt': async ({ buffer, fileName }) =>
-    application.get('McpPackageService').uploadDxt(buffer, fileName),
-  'mcp.package.upload_mcpb': async ({ buffer, fileName }) =>
-    application.get('McpPackageService').uploadMcpb(buffer, fileName)
+  'mcp.package.upload_dxt': async ({ buffer, fileName }) => mcpPackageService.uploadDxt(buffer, fileName),
+  'mcp.package.upload_mcpb': async ({ buffer, fileName }) => mcpPackageService.uploadMcpb(buffer, fileName)
 }

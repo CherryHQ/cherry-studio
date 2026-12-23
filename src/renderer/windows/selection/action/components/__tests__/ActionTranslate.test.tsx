@@ -354,6 +354,17 @@ describe('ActionTranslate', () => {
     expect(state.translate).toHaveBeenCalledTimes(1)
   })
 
+  it('translates with the default language pair when the saved languages cannot be read', async () => {
+    mockPreferenceService.getMultiple.mockRejectedValueOnce(new Error('preference read failed'))
+    state.detectLanguage.mockResolvedValue('ja-jp')
+
+    render(
+      <ActionTranslate sourceEntityId="test-session" action={createAction()} scrollToBottom={state.scrollToBottom} />
+    )
+
+    await waitFor(() => expect(state.translate).toHaveBeenCalledWith('There is no default export.', state.chinese))
+  })
+
   it('keeps the session language pair when another window saves a different target', async () => {
     state.detectLanguage.mockResolvedValue('ja-jp')
     const action = createAction()

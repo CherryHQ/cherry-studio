@@ -60,6 +60,8 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
     showMode: 'manual',
     // Persist & restore position/size across launches (maximize re-applied by the service).
     rememberBounds: true,
+    // Defer secondary eager pool/singleton warmups until Main finishes its initial ready-to-show.
+    gatesEagerWarmup: true,
     windowOptions: {
       width: 1440,
       height: 900,
@@ -100,6 +102,25 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       // every show/hide/minimize/restore, replacing the manual app.dock?.show()
       // / app.dock?.hide() calls that used to live in the close handler.
       macShowInDock: true
+    }
+  },
+
+  [WindowType.DatabaseUpgrade]: {
+    type: WindowType.DatabaseUpgrade,
+    lifecycle: 'default',
+    htmlPath: 'windows/databaseUpgrade/index.html',
+    preload: 'databaseUpgrade.js',
+    showMode: 'manual',
+    windowOptions: {
+      width: 432,
+      height: 212,
+      center: true,
+      frame: false,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      autoHideMenuBar: true,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
     }
   },
 

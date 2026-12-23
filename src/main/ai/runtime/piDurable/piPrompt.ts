@@ -1,0 +1,43 @@
+import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
+import { resolveAgentCapabilities, resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { buildAgentPrompt, type BuildAgentPromptOptions } from '@main/ai/agents/prompt/buildAgentPrompt'
+import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
+
+import { buildPiMcpToolName, isPiToolDisabled } from './piMcpExtension'
+import { resolvePiToolCallForm } from './piToolCallForm'
+
+export function buildPiAgentPrompt({
+  agent,
+  channelLinked,
+  genUiEnabled = false,
+  disabledTools,
+  knowledgeBaseScope,
+  toolSearchLoadsMcp = false,
+  ...prompt
+}: Pick<
+  BuildAgentPromptOptions,
+  'workspacePath' | 'agentDataPath' | 'effectiveLanguage' | 'modelName' | 'instructionsSlot'
+> & {
+  agent: BuildAgentPromptOptions['agent'] & Pick<AgentEntity, 'type'>
+  channelLinked: boolean
+  /** The `chat.gen_ui.enabled` switch. */
+  genUiEnabled?: boolean
+  disabledTools: ReadonlySet<string>
+  knowledgeBaseScope: readonly string[]
+  toolSearchLoadsMcp?: boolean
+}) {
+  const { allowsTool } = resolveAgentMcpToolExposure(agent, { channelLinked, genUiEnabled })
+  const genUiName = buildPiMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, GEN_UI_TOOL_NAME)
+  const genUiOffered =
+    allowsTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, GEN_UI_TOOL_NAME) &&
+    !isPiToolDisabled(disabledTools, genUiName, { serverName: CHERRY_MCP_SERVER.CHERRY_TOOLS, name: GEN_UI_TOOL_NAME })
+  return buildAgentPrompt({
+    ...prompt,
+    agent,
+    ...resolvePiToolCallForm(disabledTools, { toolSearchLoadsMcp, allowsTool }),
+    // Scripts cannot call render_ui, so the name is always the direct one.
+    genUiTool: genUiOffered ? `\`${genUiName}\`` : undefined,
+    includeKnowledgeCitations: resolveAgentCapabilities(agent).allKnowledgeBases || knowledgeBaseScope.length > 0
+  })
+}

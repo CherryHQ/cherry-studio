@@ -16,6 +16,7 @@ const { generateTextMock, ipcRequestMock, ipcEvents } = vi.hoisted(() => ({
       (args: {
         requestId?: string
         uniqueModelId: string
+        utilityTask?: boolean
         reasoningEffort?: string
         system?: string
         prompt?: string
@@ -63,6 +64,20 @@ beforeEach(async () => {
 describe('aiGeneration reasoning opt-out', () => {
   it('fetchNoteSummary disables reasoning on the naming request', async () => {
     expect(await fetchNoteSummary({ content: 'note body' })).toBe('A title')
+  })
+})
+
+describe('signed-out CherryAI opt-in', () => {
+  it('lets topic and note naming use the built-in free model while signed out', async () => {
+    await fetchMessagesSummary({ messages: [] })
+    await fetchNoteSummary({ content: 'note body' })
+    expect(generateTextMock.mock.calls.map(([input]) => input.utilityTask)).toEqual([true, true])
+  })
+
+  it('fetchGenerate opts in only when its caller asks', async () => {
+    await fetchGenerate({ prompt: 'p', content: 'c', utilityTask: true })
+    await fetchGenerate({ prompt: 'p', content: 'c' })
+    expect(generateTextMock.mock.calls.map(([input]) => input.utilityTask)).toEqual([true, undefined])
   })
 })
 
@@ -138,6 +153,37 @@ describe('fetchGenerate streaming', () => {
     expect(deltas).toEqual(['Hel', 'lo'])
     expect(ipcEvents.get('ai.text.delta')?.size ?? 0).toBe(0)
   })
+})
+
+it.each([
+  { prefix: 'a'.repeat(2000), tail: 'omitted text' },
+  { prefix: 'a'.repeat(1999), tail: '🎉omitted text' }
+])('bounds title input without cutting a Unicode character', async ({ prefix, tail }) => {
+  const messageFields = { topicId: 'topic', createdAt: '2026-12-04T00:00:00.000Z', status: 'success' } as const
+  await fetchMessagesSummary({
+    messages: [
+      {
+        ...messageFields,
+        id: 'user-message',
+        role: 'user',
+        parts: [{ type: 'text', text: prefix + tail }]
+      },
+      {
+        ...messageFields,
+        id: 'assistant-message',
+        role: 'assistant',
+        parts: [
+          { type: 'text', text: 'Short reply' },
+          { type: 'file', mediaType: 'text/plain', filename: 'summary.txt', url: 'file:///summary.txt' }
+        ]
+      }
+    ]
+  })
+
+  expect(JSON.parse(generateTextMock.mock.calls[0][0].prompt!)).toEqual([
+    { role: 'user', mainText: prefix },
+    { role: 'assistant', mainText: 'Short reply', files: ['summary.txt'] }
+  ])
 })
 
 // Catch unbounded/Markdown output and cross-talk from the conversation preference.

@@ -28,7 +28,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
       onChange={(event) => onCheckedChange(event.currentTarget.checked)}
     />
   ),
-  InfoTooltip: ({ content, ariaLabel }: { content: string; ariaLabel: string }) => (
+  HelpTooltip: ({ content, ariaLabel }: { content: string; ariaLabel?: string }) => (
     <span aria-label={ariaLabel} data-tooltip-content={content} />
   )
 }))

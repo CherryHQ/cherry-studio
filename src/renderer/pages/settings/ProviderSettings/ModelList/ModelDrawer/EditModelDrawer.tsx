@@ -36,6 +36,7 @@ import {
 import { ModelBasicFields } from './ModelBasicFields'
 import { ModelClassificationControls } from './ModelClassificationControls'
 import { ModelContextWindowFields } from './ModelContextWindowFields'
+import { ModelCustomParameters } from './ModelCustomParameters'
 import { ModelPricingFields } from './ModelPricingFields'
 import {
   applyModelPurpose,
@@ -456,6 +457,22 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
           </div>
         </ProviderSection>
 
+        {open && (
+          <ProviderSection className={drawerClasses.section}>
+            <div className={drawerClasses.sectionCard}>
+              <ModelCustomParameters
+                key={model.id}
+                initialValue={model.customParameters}
+                onSave={(customParameters) =>
+                  updateModel(model.providerId, parseUniqueModelId(model.id).modelId, {
+                    customParameters
+                  })
+                }
+              />
+            </div>
+          </ProviderSection>
+        )}
+
         <ProviderActions>
           <Button
             type="button"
@@ -501,31 +518,36 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
               </div>
 
               {effortOptions.length > 0 && (
-                <div className={drawerClasses.sectionCard}>
-                  <label className="text-sm text-muted-foreground" htmlFor="model-default-reasoning-effort">
-                    {t('settings.models.edit.default_reasoning_effort')}
-                  </label>
-                  <Select
-                    value={defaultEffort}
-                    onValueChange={(value) => {
-                      const effort = effortOptions.find((effort) => effort === value)
-                      if (!effort) return
-                      setDefaultEffort(effort)
-                      autoSave({ reasoning: { defaultEffort: effort } })
-                    }}>
-                    <SelectTrigger
-                      id="model-default-reasoning-effort"
-                      aria-label={t('settings.models.edit.default_reasoning_effort')}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {effortOptions.map((effort) => (
-                        <SelectItem key={effort} value={effort}>
-                          {t(EFFORT_LABEL_KEYS[effort])}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                <div className={drawerClasses.switchCard}>
+                  <div className="flex min-w-0 items-center justify-between gap-3">
+                    <label
+                      className="truncate font-normal text-[13px] text-muted-foreground leading-5"
+                      htmlFor="model-default-reasoning-effort">
+                      {t('settings.models.edit.default_reasoning_effort')}
+                    </label>
+                    <Select
+                      value={defaultEffort}
+                      onValueChange={(value) => {
+                        const effort = effortOptions.find((effort) => effort === value)
+                        if (!effort) return
+                        setDefaultEffort(effort)
+                        autoSave({ reasoning: { defaultEffort: effort } })
+                      }}>
+                      <SelectTrigger
+                        id="model-default-reasoning-effort"
+                        size="sm"
+                        aria-label={t('settings.models.edit.default_reasoning_effort')}>
+                        <SelectValue placeholder={t('assistants.settings.reasoning_effort.default')} />
+                      </SelectTrigger>
+                      <SelectContent align="end">
+                        {effortOptions.map((effort) => (
+                          <SelectItem key={effort} value={effort}>
+                            {t(EFFORT_LABEL_KEYS[effort])}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
               )}
 

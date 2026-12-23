@@ -15,7 +15,12 @@ export function AccountSignOutButton({ className }: { className?: string }) {
 
   return (
     <div className={cn('border-border-subtle border-t pt-4', className)}>
-      <Button variant="outline" size="sm" loading={isRevokingSession} onClick={() => setConfirmOpen(true)}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="text-muted-foreground"
+        loading={isRevokingSession}
+        onClick={() => setConfirmOpen(true)}>
         {!isRevokingSession ? <LogOut className="size-4 text-muted-foreground" aria-hidden /> : null}
         {t('settings.provider.cherry_cloud.logout')}
       </Button>

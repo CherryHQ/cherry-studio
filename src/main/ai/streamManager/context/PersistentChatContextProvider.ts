@@ -1076,7 +1076,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         summaryRow(boundary.id, summary, manifestHandles(d + keepIdx), manifestPaths(d + keepIdx)),
         ...recent.slice(keepIdx)
       ]
-      settle({ postTokens: this.estimateContext(served, dialect), foldedCount: keepIdx })
+      settle({ postTokens: this.estimateContext(served, dialect), foldedCount: keepIdx, summary })
       return serve(served)
     } catch (error) {
       logger.warn('durable compaction failed; serving marker-applied history', { topicId, error })

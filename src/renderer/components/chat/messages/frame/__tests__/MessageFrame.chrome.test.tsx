@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { defaultMessageRenderConfig, type MessageListItem } from '../../types'
@@ -24,7 +25,11 @@ vi.mock('../../list/SiblingNavigator', () => ({ default: () => <button type="but
 vi.mock('../MessageContent', () => ({ default: () => <p>Message body</p> }))
 vi.mock('../MessageAttachments', () => ({ default: () => null }))
 vi.mock('../MessageMenuBar', () => ({ default: () => <button type="button">Copy message</button> }))
-vi.mock('../MessageAvatar', () => ({ default: () => <span data-testid="user-avatar">P</span> }))
+vi.mock('../MessageAvatar', () => ({
+  default: () => <span data-testid="user-avatar">P</span>,
+  MESSAGE_MODEL_AVATAR_ICON_CLASS: 'message-model-avatar-icon',
+  MessageAvatarFrame: ({ children }: { children: ReactNode }) => <span>{children}</span>
+}))
 vi.mock('@renderer/components/HorizontalScrollContainer', () => ({ default: () => null }))
 vi.mock('@cherrystudio/ui/icons', () => ({ useIcon: () => undefined }))
 vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }) }))
@@ -67,6 +72,6 @@ it('renders system identity and timestamp independently of user chrome preferenc
   state.showUserAvatar = false
   state.showUserTimestamp = false
   render(<MessageFrame message={{ ...message, id: 'system-message', role: 'system' }} />)
-  expect(screen.getByText('common.you')).toBeInTheDocument()
+  expect(screen.getByText('chat.message.system')).toBeInTheDocument()
   expect(screen.getByText(TIMESTAMP_PATTERN)).toBeInTheDocument()
 })

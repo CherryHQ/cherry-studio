@@ -2,7 +2,9 @@
  * Normalizes function-tool JSON Schemas into what providers actually accept.
  *
  * Every function tool loses `$schema` and the advisory keywords rejected by
- * Gemini's Schema proto (issue #10052).
+ * Gemini's Schema proto (issue #10052), as well as non-portable regex `pattern`
+ * keywords (such as `\u` escapes, lone surrogates, or invalid regexes) rejected
+ * by strict provider schema validators (issue #24524).
  *
  * Strict tools additionally lose validation keywords outside the sampling
  * grammar subset accepted by Anthropic and OpenAI (issue #18037).
@@ -16,6 +18,8 @@
  * Incompatible enums keep type-compatible choices, split by primitive type,
  * or carry their allowed values in the description when no enum can be sent.
  * Any `enum`/`const` the Google adapter would still reject moves to the description.
+ * Reachable `anyOf[*].required` constraints are normalized for native Gemini.
+ * Unsafe constraints fail before fetch with the tool name and branch location.
  *
  * Native Gemini drops tools with untyped array items: no safe type can be inferred.
  * It drops `propertyNames` / `additionalProperties`, absent from its proto (#20939).
@@ -38,12 +42,23 @@
  * Caller-owned gateway tools remain the caller's validation responsibility.
  */
 
-import type { JSONSchema7, JSONSchema7Definition, LanguageModelV3CallOptions } from '@ai-sdk/provider'
+import {
+  InvalidArgumentError,
+  type JSONSchema7,
+  type JSONSchema7Definition,
+  type LanguageModelV3CallOptions,
+  UnsupportedFunctionalityError
+} from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
-import { normalizeRootObjectSchema } from '@main/ai/utils/toolSchema'
+import {
+  normalizeRootObjectSchema,
+  resolveLocalPointer,
+  resolveRefTarget,
+  stripIncompatibleSchemaPatterns
+} from '@main/ai/utils/toolSchema'
 import { ENDPOINT_TYPE, isUniqueModelId } from '@shared/data/types/model'
 import { isGeminiModel } from '@shared/utils/model'
 
@@ -61,6 +76,22 @@ const GEMINI_UNSUPPORTED = new Set(['propertyNames', 'additionalProperties'])
 /** Gemini-backed chat relays may reject record key constraints. */
 const CHAT_GEMINI_UNSUPPORTED = new Set(['propertyNames'])
 
+const CHERRYIN_CHAT_MAX_TOOL_STRING_LENGTH = 10_000
+
+const OBJECT_KEYWORDS = new Set([
+  'properties',
+  'required',
+  'patternProperties',
+  'additionalProperties',
+  'minProperties',
+  'maxProperties',
+  'propertyNames',
+  'dependencies',
+  'dependentRequired',
+  'dependentSchemas',
+  'unevaluatedProperties'
+])
+
 /** Outside the strict-mode subset (`format`, `enum`, `const` stay). */
 const STRICT_UNSUPPORTED = new Set([
   ...ALWAYS_UNSUPPORTED,
@@ -77,7 +108,14 @@ const STRICT_UNSUPPORTED = new Set([
 ])
 
 /** Keys whose value is a map of schemas — recurse into the values, never filter the keys. */
-const SCHEMA_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'])
+const SCHEMA_MAPS = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+  'dependencies'
+])
 /** Keys whose value is an array of schemas. */
 const SCHEMA_LISTS = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems'])
 /** Keys whose value is a schema (`items` may also be an array of schemas in draft-07). */
@@ -93,13 +131,15 @@ const SCHEMA_VALUES = new Set([
   'else'
 ])
 
+type MapSchemaNode = (node: JSONSchema7, original: JSONSchema7) => JSONSchema7
+
 /**
  * Recurses only through schema-bearing keys, applying `mapNode` to every
  * schema node bottom-up — so a *property named* `minimum` survives while the
  * `minimum` **keyword** is only ever seen as a plain value. Returns the same
  * reference when nothing changed.
  */
-function mapSchemas(schema: JSONSchema7Definition, mapNode: (node: JSONSchema7) => JSONSchema7): JSONSchema7Definition {
+function mapSchemas(schema: JSONSchema7Definition, mapNode: MapSchemaNode): JSONSchema7Definition {
   if (typeof schema !== 'object' || schema === null) return schema
 
   const result: Record<string, unknown> = {}
@@ -116,12 +156,12 @@ function mapSchemas(schema: JSONSchema7Definition, mapNode: (node: JSONSchema7) 
     if (next !== value) changed = true
     result[key] = next
   }
-  const mapped = mapNode(result)
+  const mapped = mapNode(result, schema)
   if (mapped !== (result as JSONSchema7)) changed = true
   return changed ? mapped : schema
 }
 
-function mapSchemaList(list: unknown[], mapNode: (node: JSONSchema7) => JSONSchema7): unknown[] {
+function mapSchemaList(list: unknown[], mapNode: MapSchemaNode): unknown[] {
   let changed = false
   const next = list.map((item) => {
     const mapped = mapSchemas(item as JSONSchema7Definition, mapNode)
@@ -133,7 +173,7 @@ function mapSchemaList(list: unknown[], mapNode: (node: JSONSchema7) => JSONSche
 
 function mapSchemaMap(
   map: Record<string, JSONSchema7Definition>,
-  mapNode: (node: JSONSchema7) => JSONSchema7
+  mapNode: MapSchemaNode
 ): Record<string, JSONSchema7Definition> {
   let changed = false
   const next: Record<string, JSONSchema7Definition> = {}
@@ -191,7 +231,7 @@ function stripNonStringEnums(node: JSONSchema7): JSONSchema7 {
   return replacement
 }
 
-function normalizeGeminiEnum(node: JSONSchema7): JSONSchema7 {
+function normalizeGeminiEnum(node: JSONSchema7, isGeminiEndpoint: boolean): JSONSchema7 {
   const { enum: values, type, ...rest } = node
   if (!Array.isArray(values)) return node
 
@@ -233,7 +273,8 @@ function normalizeGeminiEnum(node: JSONSchema7): JSONSchema7 {
     if (branches.length === 1 && (type !== undefined || node.$ref === undefined)) {
       const [branch] = branches
       const description = [node.description, branch.description].filter(Boolean).join(' ')
-      return { ...rest, ...branch, ...(description && { description }) }
+      const shared = isGeminiEndpoint && Array.isArray(type) ? dropKeywords(rest, OBJECT_KEYWORDS) : rest
+      return { ...shared, ...branch, ...(description && { description }) }
     }
     if (
       node.$ref === undefined &&
@@ -244,7 +285,7 @@ function normalizeGeminiEnum(node: JSONSchema7): JSONSchema7 {
       node.format === undefined &&
       node.minLength === undefined
     ) {
-      return { ...rest, anyOf: branches }
+      return { ...(isGeminiEndpoint ? dropKeywords(rest, OBJECT_KEYWORDS) : rest), anyOf: branches }
     }
   }
 
@@ -303,10 +344,138 @@ function expandTypeArrays(node: JSONSchema7): JSONSchema7 {
 
   const rest: JSONSchema7 = { ...node }
   delete rest.type
-  if (type.length === 1) return { ...rest, type: type[0] }
+  const shared = dropKeywords(rest, OBJECT_KEYWORDS)
+  if (type.length === 1) return { ...(type[0] === 'object' ? rest : shared), type: type[0] }
 
-  const branches = type.map((entry) => (entry === 'null' ? { type: entry } : { ...rest, type: entry }))
-  return { ...rest, anyOf: branches }
+  const branches = type.map((entry) =>
+    entry === 'null' ? { type: entry } : { ...(entry === 'object' ? rest : shared), type: entry }
+  )
+  return { ...shared, anyOf: branches }
+}
+
+const GEMINI_DEFINITION_REF = /^#\/(\$defs|definitions)\/([^/]+)$/
+
+function normalizeReachableGeminiAnyOf(root: JSONSchema7, toolName: string): JSONSchema7 {
+  const referenceRoot = { ...root }
+  const visited = new Set<string>()
+
+  function visitDefinition(ref: string) {
+    const match = GEMINI_DEFINITION_REF.exec(ref)
+    if (!match) return
+    const key = match[1] === '$defs' ? '$defs' : 'definitions'
+    let name: string
+    try {
+      name = decodeURIComponent(match[2])
+    } catch {
+      return
+    }
+    if (name.includes('/') || /~(?![01])/u.test(name)) return
+    name = name.replace(/~1/g, '/').replace(/~0/g, '~')
+
+    const original = root[key]
+    const id = `${key}/${name}`
+    if (!original || !Object.hasOwn(original, name) || visited.has(id)) return
+    visited.add(id)
+    const mapped = visit(original[name])
+    if (mapped !== original[name]) {
+      if (referenceRoot[key] === original) referenceRoot[key] = { ...original }
+      referenceRoot[key]![name] = mapped
+    }
+  }
+
+  function visit(schema: JSONSchema7Definition): JSONSchema7Definition {
+    if (typeof schema !== 'object' || schema === null) return schema
+    if (typeof schema.$ref === 'string') visitDefinition(schema.$ref)
+
+    let mapped = schema
+    for (const [key, value] of Object.entries(schema)) {
+      // Only references make definitions reachable from the tool schema.
+      if (key === '$defs' || key === 'definitions') continue
+      let next = value
+      if (SCHEMA_MAPS.has(key) && typeof value === 'object' && value !== null) {
+        const children = value as Record<string, JSONSchema7Definition>
+        const mappedChildren = Object.entries(children).map(([name, child]) => [name, visit(child)] as const)
+        if (mappedChildren.some(([name, child]) => child !== children[name])) next = Object.fromEntries(mappedChildren)
+      } else if (SCHEMA_LISTS.has(key) || SCHEMA_VALUES.has(key)) {
+        if (Array.isArray(value)) {
+          const children = value.map(visit)
+          if (children.some((child, index) => child !== value[index])) next = children
+        } else if (SCHEMA_VALUES.has(key)) {
+          next = visit(value)
+        }
+      }
+      if (next !== value) {
+        if (mapped === schema) mapped = { ...schema }
+        Object.assign(mapped, { [key]: next })
+      }
+    }
+    return normalizeGeminiAnyOf(mapped, referenceRoot, toolName)
+  }
+
+  let mapped = visit(root) as JSONSchema7
+  for (const key of ['$defs', 'definitions'] as const) {
+    if (referenceRoot[key] !== root[key]) mapped = { ...mapped, [key]: referenceRoot[key] }
+  }
+  return mapped
+}
+
+function normalizeGeminiAnyOf(node: JSONSchema7, root: Record<string, unknown>, toolName: string): JSONSchema7 {
+  if (!Array.isArray(node.anyOf)) return node
+
+  let changed = false
+  const anyOf = node.anyOf.map((branch, index): JSONSchema7Definition => {
+    if (typeof branch !== 'object' || branch === null) return branch
+    const fail = (reason: string): never => {
+      const location = `Tool "${toolName}" anyOf[${index}].required`
+      throw new UnsupportedFunctionalityError({
+        functionality: location,
+        message: `${location}: ${reason}`
+      })
+    }
+    let effective = branch
+    if (typeof branch.$ref === 'string') {
+      const resolved = GEMINI_DEFINITION_REF.test(branch.$ref)
+        ? resolveRefTarget({ ...branch }, root, new Set()).resolved
+        : undefined
+      if (typeof resolved !== 'object' || resolved === null) {
+        if (Object.hasOwn(branch, 'required')) fail('cannot resolve $ref')
+        return branch
+      }
+      effective = resolved
+    }
+    if (!Object.hasOwn(effective, 'required')) return branch
+
+    const { required, type, ...rest } = effective
+    if (!Array.isArray(required) || required.some((key) => typeof key !== 'string')) {
+      return fail('expected an array of property names')
+    }
+    if (typeof type === 'string' && type !== 'object') {
+      changed = true
+      return { ...rest, type }
+    }
+    if (type !== 'object' && !(type === undefined && node.type === 'object')) {
+      return fail('the branch has no object type')
+    }
+
+    const properties = effective.properties ?? {}
+    const inherited = required
+      .filter((key) => !Object.hasOwn(properties, key))
+      .map((key) => {
+        if (!node.properties || !Object.hasOwn(node.properties, key)) {
+          return fail(`property "${key}" is not declared`)
+        }
+        return [key, node.properties[key]] as const
+      })
+    if (type === 'object' && inherited.length === 0) return branch
+
+    changed = true
+    return {
+      ...effective,
+      type: 'object',
+      properties: { ...properties, ...Object.fromEntries(inherited) }
+    }
+  })
+  return changed ? { ...node, anyOf } : node
 }
 
 function isGeminiArraySchema(schema: JSONSchema7): boolean {
@@ -343,6 +512,59 @@ function hasIncompatibleGeminiArray(schema: JSONSchema7Definition): boolean {
   })
 }
 
+function normalizeCherryInToolMaxLength(schema: JSONSchema7Definition, toolName: string): JSONSchema7Definition {
+  const references = new Set<unknown>()
+  let hasDynamicReference = false
+  let hasUncertainReferenceScope = false
+  const normalized = mapSchemas(schema, (node, original) => {
+    if (node.$ref !== undefined) references.add(node.$ref)
+    hasDynamicReference ||= '$dynamicRef' in node || '$recursiveRef' in node
+    hasUncertainReferenceScope ||=
+      (original !== schema && node.$id !== undefined) ||
+      'unevaluatedItems' in node ||
+      'unevaluatedProperties' in node ||
+      'contentSchema' in node
+    const changesBoundedContains = 'maxContains' in original && node.contains !== original.contains
+    if (
+      node.not !== original.not ||
+      node.if !== original.if ||
+      node.oneOf !== original.oneOf ||
+      changesBoundedContains
+    ) {
+      throw new InvalidArgumentError({
+        argument: 'maxLength',
+        message: `Tool "${toolName}" has a maxLength above 10000 inside not, if, oneOf, or a contains subschema limited by maxContains that cannot be removed safely.`
+      })
+    }
+    const { maxLength, ...rest } = node
+    if (maxLength === undefined) return node
+    if (!Number.isInteger(maxLength) || maxLength < 0) {
+      throw new InvalidArgumentError({
+        argument: 'maxLength',
+        message: `Tool "${toolName}" has an invalid maxLength. Expected a non-negative integer.`
+      })
+    }
+    return maxLength > CHERRYIN_CHAT_MAX_TOOL_STRING_LENGTH ? rest : node
+  })
+  if (normalized === schema) return schema
+
+  const hasUnsafeReference = [...references].some((ref) => {
+    // Only unambiguous pointers into the root's directly traversed definitions qualify.
+    if (typeof ref !== 'string' || !/^#\/(?:\$defs|definitions)\/(?:[A-Za-z0-9._-]|~[01])+$/.test(ref)) return true
+    const target = resolveLocalPointer(schema, ref)
+    const isSchema =
+      typeof target === 'boolean' || (typeof target === 'object' && target !== null && !Array.isArray(target))
+    return !isSchema || target !== resolveLocalPointer(normalized, ref)
+  })
+  if (hasDynamicReference || hasUnsafeReference || (references.size > 0 && hasUncertainReferenceScope)) {
+    throw new InvalidArgumentError({
+      argument: 'maxLength',
+      message: `Tool "${toolName}" has a maxLength above 10000 in a schema with references that cannot be removed safely.`
+    })
+  }
+  return normalized
+}
+
 function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: RequestScope): LanguageModelV3CallOptions {
   const tools = params.tools
   if (!tools) return params
@@ -355,6 +577,8 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
     scope.model &&
     (scope.model.apiModelId || isUniqueModelId(scope.model.id)) &&
     isGeminiModel(scope.model)
+  const isCherryInChatEndpoint =
+    scope.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS && scope.sdkConfig.providerId === 'cherryin-chat'
   const isResponsesEndpoint = scope.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
 
   let changed = false
@@ -374,14 +598,17 @@ function normalizeToolSchemas(params: LanguageModelV3CallOptions, scope: Request
     }
     const keywords = tool.strict === true ? STRICT_UNSUPPORTED : new Set(ALWAYS_UNSUPPORTED)
     inputSchema = stripKeywords(inputSchema, keywords)
+    if (isCherryInChatEndpoint) inputSchema = normalizeCherryInToolMaxLength(inputSchema, tool.name)
+    inputSchema = stripIncompatibleSchemaPatterns(inputSchema)
     if (isGeminiEndpoint) inputSchema = stripKeywords(inputSchema, GEMINI_UNSUPPORTED)
     if (isGeminiEndpoint || isChatGeminiModel) {
       inputSchema = mapSchemas(inputSchema, (node) => {
-        const normalized = normalizeGeminiEnum(node)
+        const normalized = normalizeGeminiEnum(node, isGeminiEndpoint)
         return isGeminiEndpoint ? expandTypeArrays(normalized) : normalized
       })
     }
     if (isGeminiEndpoint) {
+      inputSchema = normalizeReachableGeminiAnyOf(inputSchema as JSONSchema7, tool.name)
       let described = false
       inputSchema = mapSchemas(inputSchema, (node) => {
         const stripped = stripNonStringEnums(node)

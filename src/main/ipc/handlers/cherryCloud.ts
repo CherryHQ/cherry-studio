@@ -5,7 +5,6 @@ import {
   CherryCloudPortalOpenError,
   CherryCloudUpgradeRequiredError
 } from '@main/services/cherryCloud/CherryCloudService'
-import { trackCherryCloudAnalyticsEvent } from '@main/services/cherryCloud/subscriptionAnalytics'
 import { cherryCloudErrorCodes } from '@shared/ipc/errors/cherryCloud'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { cherryCloudRequestSchemas } from '@shared/ipc/schemas/cherryCloud'
@@ -35,8 +34,8 @@ export const cherryCloudHandlers: IpcHandlersFor<typeof cherryCloudRequestSchema
   'cherry_cloud.status.get': async () => application.get('CherryCloudService').getStatus(),
   'cherry_cloud.account_origin.get': async () => application.get('CherryCloudService').getAccountOrigin(),
   'cherry_cloud.login.start': async () => runCloudCommand(() => application.get('CherryCloudService').startLogin()),
-  'cherry_cloud.subscription.start': async (input, ctx) =>
-    runCloudCommand(() => application.get('CherryCloudService').startSubscription(input, ctx.senderId)),
+  'cherry_cloud.subscription.start': async (_input, ctx) =>
+    runCloudCommand(() => application.get('CherryCloudService').startSubscription(ctx.senderId)),
   'cherry_cloud.amd_entry.open': async (input, ctx) =>
     runCloudCommand(() => application.get('CherryCloudService').openAmdEntry(ctx.senderId, input.modelId)),
   'cherry_cloud.login.cancel': async () => application.get('CherryCloudService').cancelLogin(),
@@ -52,7 +51,5 @@ export const cherryCloudHandlers: IpcHandlersFor<typeof cherryCloudRequestSchema
     application.get('CherryCloudService').openAccountPortal(input, ctx.senderId),
   'cherry_cloud.public_plans.get': async () => application.get('CherryCloudService').getPublicPlans(),
   'cherry_cloud.amd_status.get': async () => application.get('CherryCloudService').getAmdStatus(),
-  'cherry_cloud.analytics.track': async ({ payload, scopeId }) => trackCherryCloudAnalyticsEvent(payload, scopeId),
-  'cherry_cloud.notifications.active.get': async () =>
-    application.getOptional('CherryCloudNotificationService')?.isActive() ?? false
+  'cherry_cloud.notifications.active.get': async () => application.get('CherryCloudNotificationService').isActive()
 }

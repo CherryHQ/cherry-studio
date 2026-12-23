@@ -25,7 +25,7 @@ import type OpenAI from '@cherrystudio/openai'
 import { loggerService } from '@logger'
 
 import type { GatewayUsageMetadata, StreamAdapterOptions } from '../interfaces'
-import { BaseStreamAdapter } from './BaseStreamAdapter'
+import { BaseStreamAdapter, remainingToolArguments } from './BaseStreamAdapter'
 
 const logger = loggerService.withContext('AiSdkToOpenAiSse')
 
@@ -93,6 +93,7 @@ interface ToolCallState {
   id: string
   name: string
   arguments: string
+  completed: boolean
 }
 
 /**
@@ -108,6 +109,7 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
   private reasoningDetails?: JSONValue[]
   private encryptedContent?: string
   private createdTimestamp: number
+  private readonly includeUsage: boolean
   private toolCalls: Map<string, ToolCallState> = new Map()
   private currentToolCallIndex = 0
   private finishReason: OpenAiFinishReason = null
@@ -119,6 +121,7 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
 
   constructor(options: StreamAdapterOptions) {
     super(options)
+    this.includeUsage = options.includeUsage === true
     this.createdTimestamp = Math.floor(Date.now() / 1000)
   }
 
@@ -131,6 +134,7 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
       object: 'chat.completion.chunk',
       created: this.createdTimestamp,
       model: this.state.model,
+      ...(this.includeUsage && { usage: null }),
       choices: [
         {
           index: 0,
@@ -183,6 +187,14 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
         break
 
       // === Tool Events ===
+      case 'tool-input-start':
+        this.startToolCall(chunk.toolCallId, chunk.toolName)
+        break
+
+      case 'tool-input-delta':
+        this.appendToolArguments(chunk.toolCallId, chunk.inputTextDelta)
+        break
+
       case 'tool-input-error':
       case 'tool-input-available':
         this.handleToolCall({
@@ -205,7 +217,7 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
 
       default:
         // start / start-step / finish-step / text-start / text-end /
-        // reasoning-start / reasoning-end / tool-input-start / tool-input-delta /
+        // reasoning-start / reasoning-end /
         // tool-output-available / source-url / file / abort — no OpenAI chunk.
         break
     }
@@ -290,43 +302,41 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
     this.emit(chunk)
   }
 
-  private handleToolCall(params: { toolCallId: string; toolName: string; args: unknown }): void {
-    const { toolCallId, toolName, args } = params
-
-    if (this.toolCalls.has(toolCallId)) {
-      return
-    }
-
+  private startToolCall(toolCallId: string, toolName: string, args = ''): ToolCallState {
+    const known = this.toolCalls.get(toolCallId)
+    if (known) return known
     const index = this.currentToolCallIndex++
-    // Default arg-less calls to `{}` — `JSON.stringify(undefined)` is `undefined`,
-    // which JSON serialization drops entirely, so the emitted tool_call would be
-    // missing the required `arguments` field. The Responses and Anthropic adapters
-    // already default the same way.
-    const argsString = JSON.stringify(args ?? {})
+    const call = { index, id: toolCallId, name: toolName, arguments: args, completed: false }
+    this.toolCalls.set(toolCallId, call)
+    this.emit(
+      this.createBaseChunk({
+        tool_calls: [{ index, id: toolCallId, type: 'function', function: { name: toolName, arguments: args } }]
+      })
+    )
+    return call
+  }
 
-    this.toolCalls.set(toolCallId, {
-      index,
-      id: toolCallId,
-      name: toolName,
-      arguments: argsString
-    })
+  private appendToolArguments(toolCallId: string, delta: string): void {
+    const call = this.toolCalls.get(toolCallId)
+    if (!call || call.completed || !delta) return
+    call.arguments += delta
+    this.emit(this.createBaseChunk({ tool_calls: [{ index: call.index, function: { arguments: delta } }] }))
+  }
 
-    // Emit tool call chunk
-    const chunk = this.createBaseChunk({
-      tool_calls: [
-        {
-          index,
-          id: toolCallId,
-          type: 'function',
-          function: {
-            name: toolName,
-            arguments: argsString
-          }
-        }
-      ]
-    })
-
-    this.emit(chunk)
+  private handleToolCall({
+    toolCallId,
+    toolName,
+    args
+  }: {
+    toolCallId: string
+    toolName: string
+    args: unknown
+  }): void {
+    const call =
+      this.toolCalls.get(toolCallId) ?? this.startToolCall(toolCallId, toolName, remainingToolArguments('', args))
+    if (call.completed) return
+    this.appendToolArguments(toolCallId, remainingToolArguments(call.arguments, args))
+    call.completed = true
     this.finishReason = 'tool_calls'
   }
 
@@ -346,7 +356,7 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
       case 'stop':
       case 'other':
       default:
-        this.finishReason = this.toolCalls.size > 0 ? 'tool_calls' : 'stop'
+        this.finishReason = this.finishReason === 'tool_calls' ? 'tool_calls' : 'stop'
     }
 
     this.state.stopReason = this.finishReason
@@ -369,10 +379,11 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
           finish_reason: this.finishReason || 'stop'
         }
       ],
-      usage: this.buildUsage()
+      ...(this.includeUsage && { usage: null })
     }
 
     this.emit(finalChunk)
+    if (this.includeUsage) this.emit({ ...finalChunk, choices: [], usage: this.buildUsage() })
   }
 
   /**
@@ -394,16 +405,16 @@ export class AiSdkToOpenAiSse extends BaseStreamAdapter<OpenAiCompatibleChunk> {
     }
 
     // Collect tool calls
-    const toolCallsArray: OpenAI.Chat.Completions.ChatCompletionMessageToolCall[] = Array.from(
-      this.toolCalls.values()
-    ).map((tc) => ({
-      id: tc.id,
-      type: 'function' as const,
-      function: {
-        name: tc.name,
-        arguments: tc.arguments
-      }
-    }))
+    const toolCallsArray: OpenAI.Chat.Completions.ChatCompletionMessageToolCall[] = Array.from(this.toolCalls.values())
+      .filter((call) => call.completed)
+      .map((tc) => ({
+        id: tc.id,
+        type: 'function' as const,
+        function: {
+          name: tc.name,
+          arguments: tc.arguments
+        }
+      }))
 
     const message: OpenAiCompatibleMessage = {
       role: 'assistant',

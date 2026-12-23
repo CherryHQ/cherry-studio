@@ -70,6 +70,14 @@ export function resolveEffectiveEndpoint(
   return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey }
 }
 
+export function resolveEmbeddingEndpoint(provider: Provider, model: Model): ResolvedEndpoint {
+  const endpointType = ENDPOINT_TYPE.OPENAI_EMBEDDINGS
+  if (model.endpointTypes?.includes(endpointType)) {
+    return { endpointType, baseUrl: getBaseUrl(provider, endpointType) }
+  }
+  return resolveEffectiveEndpoint(provider, model)
+}
+
 /** Maps base id → variant id (`openai` + `openai-chat-completions` → `openai-chat`). No-op when no variant exists. */
 export function resolveProviderVariant(
   baseProviderId: AppProviderId,

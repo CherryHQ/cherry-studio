@@ -1,5 +1,5 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { Check, ChevronDown, Filter, Plus } from 'lucide-react'
+import { ChevronDown, Filter, Plus } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -9,13 +9,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
   EmptyState,
-  MenuItem,
-  MenuList,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   ScrollArea,
   Sortable,
   useDndReorder
@@ -24,7 +21,13 @@ import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import AddMcpServerModal from '@renderer/components/mcp/AddMcpServerModal'
 import QuickCreateMcpServerDialog from '@renderer/components/mcp/QuickCreateMcpServerDialog'
-import { SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
+import {
+  SettingDivider,
+  SettingGroup,
+  SettingsContentBody,
+  SettingsPageHeader
+} from '@renderer/components/SettingsPrimitives'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi } from '@renderer/ipc'
@@ -32,11 +35,8 @@ import EnvironmentDependencies from '@renderer/pages/settings/DependenciesSettin
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
 import { matchKeywordsInString } from '@renderer/utils/match'
-import {
-  DuplicateMcpServerNameError,
-  isExportableMcpServer,
-  serializeMcpServersForExport
-} from '@renderer/utils/mcpTransfer'
+import { isExportableMcpServer, serializeMcpServersForExport } from '@renderer/utils/mcpTransfer'
+import { cn } from '@renderer/utils/style'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { ProtocolMcpInstallRequest } from '@shared/data/types/mcpProtocolInstall'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -258,75 +258,66 @@ const McpServersList: FC = () => {
       await window.api.file.save('mcp-servers.json', new TextEncoder().encode(content), {
         filters: [{ name: t('assistants.presets.import.file_filter'), extensions: ['json'] }]
       })
-    } catch (error) {
-      toast.error(
-        error instanceof DuplicateMcpServerNameError
-          ? t('settings.mcp.exportDuplicateName', { name: error.serverName })
-          : t('settings.mcp.exportFailed')
-      )
+    } catch {
+      toast.error(t('settings.mcp.exportFailed'))
     } finally {
       setExporting(false)
     }
   }, [exporting, mcpServers, t])
 
   return (
-    <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-2 overflow-hidden px-6 pt-4 pb-6">
-      <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col">
-        <div className="mb-1 flex min-w-0 shrink-0 items-center justify-between gap-4 border-b border-border-subtle pb-3">
-          <div className="min-w-0">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <SettingTitle className="shrink-0">{t('settings.mcp.shortTitle')}</SettingTitle>
-              <Popover open={isFilterMenuOpen} onOpenChange={setIsFilterMenuOpen}>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={t('settings.mcp.filter.label')}
-                    className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-accent">
-                    <Filter
-                      size={14}
-                      color={filter === 'all' ? 'var(--muted-foreground)' : undefined}
-                      className={filter === 'all' ? undefined : 'text-primary'}
-                    />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent align="start" side="bottom" className="w-auto min-w-36 p-1">
-                  <MenuList className="gap-1">
-                    {FILTER_OPTIONS.map((option) => (
-                      <MenuItem
-                        key={option.value}
-                        label={option.label ?? t(option.labelKey!)}
-                        className="h-8 rounded-lg px-2.5 text-sm"
-                        icon={
-                          <Check className={filter === option.value ? 'size-3.5 opacity-100' : 'size-3.5 opacity-0'} />
-                        }
-                        onClick={() => {
-                          setFilter(option.value)
-                          setIsFilterMenuOpen(false)
-                        }}
-                      />
-                    ))}
-                  </MenuList>
-                </PopoverContent>
-              </Popover>
-              <CollapsibleSearchBar
-                onSearch={setSearchText}
-                value={searchText}
-                placeholder={t('settings.mcp.search.placeholder')}
-                tooltip={t('settings.mcp.search.tooltip')}
-                maxWidth={220}
-                collapsedSize={30}
-                style={{ borderRadius: 8 }}
-              />
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
+    <SettingsContentBody
+      width="wide"
+      className="min-h-0 flex-1 overflow-hidden"
+      innerClassName="flex min-h-0 flex-1 flex-col">
+      <SettingsPageHeader
+        title={t('settings.mcp.shortTitle')}
+        help={t('settings.mcp.subtitle')}
+        className="mb-0"
+        actionLayout="toolbar"
+        action={
+          <>
             <EnvironmentDependencies mini />
+            <DropdownMenu open={isFilterMenuOpen} onOpenChange={setIsFilterMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={t('settings.mcp.filter.label')}
+                  title={t('settings.mcp.filter.label')}
+                  className={cn('size-8', filter === 'all' ? 'text-muted-foreground' : 'text-primary')}>
+                  <Filter className="size-3.25" aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-36">
+                <DropdownMenuRadioGroup
+                  value={filter}
+                  onValueChange={(value) => {
+                    setFilter(value as McpServerFilter)
+                    setIsFilterMenuOpen(false)
+                  }}>
+                  {FILTER_OPTIONS.map((option) => (
+                    <DropdownMenuRadioItem key={option.value} value={option.value}>
+                      {option.label ?? t(option.labelKey!)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <CollapsibleSearchBar
+              onSearch={setSearchText}
+              value={searchText}
+              placeholder={t('common.search')}
+              tooltip={t('settings.mcp.search.tooltip')}
+              variant="settings"
+            />
             <DropdownMenu open={isAddMenuOpen} onOpenChange={setIsAddMenuOpen}>
               <DropdownMenuTrigger asChild>
-                <Button variant="default" size="sm" className="shrink-0">
+                <Button variant="default" size="sm" className="h-8">
                   <Plus size={12} className="lucide-custom" />
                   <span>{t('common.add')}</span>
-                  <ChevronDown size={12} className="text-primary-foreground" />
+                  <ChevronDown size={12} />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-40">
@@ -347,50 +338,44 @@ const McpServersList: FC = () => {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          </div>
-        </div>
-        <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-              <ScrollArea viewportProps={{ ref: scrollRef }} className="min-h-0 flex-1">
-                {filteredMcpServers.length > 0 ? (
-                  <Sortable
-                    className="[&>div:last-child_[data-slot=mcp-server-row]]:border-b-0"
-                    items={filteredMcpServers}
-                    itemKey="id"
-                    onSortEnd={onSortEnd}
-                    layout="list"
-                    horizontal={false}
-                    listStyle={{ gap: 0 }}
-                    itemStyle={{ transition: 'none' }}
-                    gap={0}
-                    restrictions={{ scrollableAncestor: true }}
-                    useDragOverlay
-                    showGhost
-                    renderItem={(server) => (
-                      <McpServerCard
-                        server={server}
-                        onEdit={() => navigate({ to: `/settings/mcp/settings/${server.id}` })}
-                      />
-                    )}
-                  />
-                ) : (
-                  <EmptyState
-                    compact
-                    description={mcpServers.length === 0 ? t('settings.mcp.noServers') : t('common.no_results')}
-                    className="py-12"
-                  />
-                )}
-              </ScrollArea>
-            </div>
-          </div>
-        </div>
+          </>
+        }
+      />
+      <div className="shrink-0 px-4">
+        <SettingDivider className={settingsFlatDividerClassName} />
       </div>
+      <ScrollArea viewportProps={{ ref: scrollRef }} className="min-h-0 flex-1">
+        <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+          {filteredMcpServers.length > 0 ? (
+            <Sortable
+              items={filteredMcpServers}
+              itemKey="id"
+              onSortEnd={onSortEnd}
+              layout="list"
+              horizontal={false}
+              listStyle={{ gap: 0 }}
+              itemStyle={{ transition: 'none' }}
+              gap={0}
+              restrictions={{ scrollableAncestor: true }}
+              useDragOverlay
+              showGhost
+              renderItem={(server) => (
+                <McpServerCard server={server} onEdit={() => navigate({ to: `/settings/mcp/settings/${server.id}` })} />
+              )}
+            />
+          ) : (
+            <EmptyState
+              compact
+              description={mcpServers.length === 0 ? t('settings.mcp.noServers') : t('common.no_results')}
+              className="py-12"
+            />
+          )}
+        </SettingGroup>
+      </ScrollArea>
 
       <QuickCreateMcpServerDialog
         open={isQuickCreateOpen}
         onOpenChange={setIsQuickCreateOpen}
-        existingServers={mcpServers}
         onCreate={handleQuickCreate}
       />
 
@@ -398,7 +383,6 @@ const McpServersList: FC = () => {
         visible={isAddModalVisible}
         onClose={() => setIsAddModalVisible(false)}
         onSuccess={handleAddServerSuccess}
-        existingServers={mcpServers} // 傳遞現有的伺服器列表
         initialImportMethod={modalType}
       />
 
@@ -411,7 +395,7 @@ const McpServersList: FC = () => {
           onInstall={handleProtocolInstall}
         />
       )}
-    </div>
+    </SettingsContentBody>
   )
 }
 

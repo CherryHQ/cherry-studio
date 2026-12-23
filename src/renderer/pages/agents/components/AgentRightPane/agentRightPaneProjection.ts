@@ -22,6 +22,12 @@ import { getCanonicalToolName } from '@renderer/components/chat/messages/tools/t
 import { type MessagePartRows, messagePartsAt, messagePartEntries } from '@renderer/utils/message/messagePartRows'
 import type { AgentSessionTaskEvents } from '@shared/ai/agentSessionBackgroundTasks'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
+import {
+  coalesceExternalContentBlocks,
+  isAgentSessionMessagePartType,
+  readAgentSessionMessagePart
+} from '@shared/ai/externalPart'
+import { hasExternalToolInput, readExternalTool } from '@shared/ai/externalTool'
 import { type DeferredToolResultRef, isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
@@ -80,6 +86,7 @@ export interface AgentRunTask {
   summary?: string
   lastToolName?: string
   outputFile?: string
+  canStop?: boolean
   usage?: AgentTaskEventPartData['usage']
 }
 
@@ -422,6 +429,61 @@ function isTerminalToolState(state: string | undefined): boolean {
   return state === 'output-available' || state === 'output-error' || state === 'output-denied' || state === 'cancelled'
 }
 
+function projectSessionMessageParts(content: readonly unknown[], baseId: string): CherryMessagePart[] {
+  const parts: CherryMessagePart[] = []
+  const blocks = coalesceExternalContentBlocks(content)
+  for (let index = 0; index < blocks.length; index++) {
+    const block = blocks[index]
+    if (isRecord(block) && block.type === 'text' && typeof block.text === 'string') {
+      if (block.text.trim()) parts.push({ type: 'text', text: block.text })
+      continue
+    }
+    parts.push({
+      type: 'data-external-content',
+      id: `${baseId}:content:${index}`,
+      data: { content: block, reasoning: false }
+    })
+  }
+  return parts
+}
+
+function collectSelectedChildSessionIds(
+  selectedToolPart: CherryMessagePart | undefined,
+  selectedOutput: unknown,
+  messageEntries: Array<{ message: CherryUIMessage; parts: CherryMessagePart[] }>,
+  selectedToolCallId: string | undefined
+): Set<string> {
+  const ids = new Set<string>()
+  const addFromSessionItems = (items: unknown) => {
+    if (!Array.isArray(items)) return
+    for (const item of items) {
+      if (isRecord(item) && item.type === 'session' && typeof item.sessionId === 'string' && item.sessionId) {
+        ids.add(item.sessionId)
+      }
+    }
+  }
+  if (selectedToolPart && isToolUIPart(selectedToolPart)) {
+    addFromSessionItems(readExternalTool(getToolName(selectedToolPart), getToolPartInput(selectedToolPart))?.content)
+  }
+  addFromSessionItems(selectedOutput)
+  if (selectedToolCallId) {
+    for (const { parts } of messageEntries) {
+      for (const part of parts) {
+        if (
+          part.type === 'data-agent-task-event' &&
+          part.data.toolUseId === selectedToolCallId &&
+          part.data.taskType === 'subagent' &&
+          typeof part.data.taskId === 'string' &&
+          part.data.taskId
+        ) {
+          ids.add(part.data.taskId)
+        }
+      }
+    }
+  }
+  return ids
+}
+
 export function buildAgentToolFlowProjection(
   messages: CherryUIMessage[],
   partsByMessageId: MessagePartRows,
@@ -498,6 +560,19 @@ export function buildAgentToolFlowProjection(
       flowPartsByMessageId[promptMessage.id] = promptMessage.parts
     }
 
+    const selectedOutput =
+      selectedToolOutput !== undefined
+        ? selectedToolOutput
+        : selectedToolPart && 'output' in selectedToolPart
+          ? selectedToolPart.output
+          : undefined
+    const selectedChildSessionIds = collectSelectedChildSessionIds(
+      selectedToolPart,
+      selectedOutput,
+      messageEntries,
+      selectedToolCallId
+    )
+
     const taskIds = new Set<string>()
     for (const { parts } of messageEntries) {
       for (const part of parts) {
@@ -512,12 +587,41 @@ export function buildAgentToolFlowProjection(
       }
     }
 
-    const assistantParts: CherryMessagePart[] = []
+    const isFlowActive = toolNodes.some(
+      (node) => selectedToolCallIds.has(node.toolCallId) && !isTerminalToolState(node.state)
+    )
+    let pendingAssistantParts: CherryMessagePart[] = []
+    let assistantTurnIndex = 0
+    let userTurnIndex = 0
+    let hasProjectedSessionMessage = false
+    let canDedupeInitialPrompt = Boolean(promptMessage)
+    const flushAssistantParts = (isFinal = false) => {
+      if (!pendingAssistantParts.length && !(isFinal && isFlowActive)) return
+      const id =
+        assistantTurnIndex === 0
+          ? `${selectedToolCallId}:agent-flow-assistant`
+          : `${selectedToolCallId}:agent-flow-assistant:${assistantTurnIndex}`
+      const partsToFlush = pendingAssistantParts
+      pendingAssistantParts = []
+      assistantTurnIndex += 1
+      const assistantMessage = {
+        id,
+        role: 'assistant',
+        parts: partsToFlush,
+        metadata: {
+          createdAt: selectedCreatedAt,
+          status: isFlowActive ? 'pending' : 'success'
+        }
+      } as CherryUIMessage
+      flowMessages.push(assistantMessage)
+      flowPartsByMessageId[assistantMessage.id] = partsToFlush
+    }
+
     for (const { parts } of messageEntries) {
       for (let partIndex = 0; partIndex < parts.length; partIndex++) {
         const part = parts[partIndex]
         if (part.type === 'data-agent-task-event') {
-          if (taskIds.has(part.data.taskId)) assistantParts.push(part)
+          if (taskIds.has(part.data.taskId)) pendingAssistantParts.push(part)
           continue
         }
         const toolCallId = getToolCallId(part)
@@ -528,16 +632,66 @@ export function buildAgentToolFlowProjection(
           if (!parentToolCallId || !selectedToolCallIds.has(parentToolCallId)) continue
         }
 
-        assistantParts.push(getPartWithoutParentMetadata(part))
+        const sessionMessage = readAgentSessionMessagePart(part)
+        if (sessionMessage) {
+          const isToSelectedChild = Boolean(
+            sessionMessage.recipientSessionId && selectedChildSessionIds.has(sessionMessage.recipientSessionId)
+          )
+          const isFromSelectedChild = Boolean(
+            sessionMessage.senderSessionId && selectedChildSessionIds.has(sessionMessage.senderSessionId)
+          )
+          const baseId =
+            'id' in part && typeof part.id === 'string' && part.id ? part.id : `${selectedToolCallId}:sm:${partIndex}`
+          const projected = projectSessionMessageParts(sessionMessage.content, baseId)
+
+          if (isToSelectedChild && !isFromSelectedChild) {
+            if (!projected.length) continue
+            hasProjectedSessionMessage = true
+            const initialPrompt =
+              canDedupeInitialPrompt &&
+              pendingAssistantParts.length === 0 &&
+              flowMessages.length === 1 &&
+              flowMessages[0].role === 'user'
+                ? flowMessages[0]
+                : undefined
+            const initialPromptText =
+              initialPrompt?.parts.length === 1 && initialPrompt.parts[0].type === 'text'
+                ? initialPrompt.parts[0].text.trim()
+                : undefined
+            const projectedText =
+              projected.length === 1 && projected[0].type === 'text' ? projected[0].text.trim() : undefined
+            canDedupeInitialPrompt = false
+            if (initialPromptText && projectedText === initialPromptText) continue
+
+            flushAssistantParts(false)
+            const id =
+              userTurnIndex === 0 && flowMessages.length === 0
+                ? `${selectedToolCallId}:agent-flow-prompt`
+                : `${selectedToolCallId}:agent-flow-user:${userTurnIndex}`
+            userTurnIndex += 1
+            const userMessage = {
+              id,
+              role: 'user',
+              parts: projected,
+              metadata: { createdAt: selectedCreatedAt }
+            } as CherryUIMessage
+            flowMessages.push(userMessage)
+            flowPartsByMessageId[userMessage.id] = projected
+            continue
+          }
+
+          if (isFromSelectedChild && !isToSelectedChild) {
+            if (!projected.length) continue
+            hasProjectedSessionMessage = true
+            pendingAssistantParts.push(...projected)
+            continue
+          }
+        }
+
+        pendingAssistantParts.push(getPartWithoutParentMetadata(part))
       }
     }
 
-    const selectedOutput =
-      selectedToolOutput !== undefined
-        ? selectedToolOutput
-        : selectedToolPart && 'output' in selectedToolPart
-          ? selectedToolPart.output
-          : undefined
     const selectedOutputText = textFromContent(selectedOutput)
     const details = isRecord(selectedOutput) ? selectedOutput.details : undefined
     const isPiSubagentReceipt =
@@ -547,31 +701,27 @@ export function buildAgentToolFlowProjection(
       isRecord(details) &&
       typeof details.sessionId === 'string' &&
       typeof details.background === 'boolean'
-    const hasChildText = assistantParts.some((part) => part.type === 'text' && part.text.trim())
+    const hasChildPartContent = (parts: CherryMessagePart[]) =>
+      parts.some((part) => (part.type === 'text' && part.text.trim()) || isAgentSessionMessagePartType(part.type))
+    const hasChildContent =
+      hasProjectedSessionMessage ||
+      hasChildPartContent(pendingAssistantParts) ||
+      flowMessages.some((flowMessage) => flowMessage.role === 'assistant' && hasChildPartContent(flowMessage.parts))
+    const selectedInput = selectedToolPart ? getToolPartInput(selectedToolPart) : undefined
+    const isExternalToolPart = hasExternalToolInput(
+      selectedToolPart && isToolUIPart(selectedToolPart) ? getToolName(selectedToolPart) : undefined,
+      selectedInput
+    )
     // A detached Agent result is only a control receipt and may expose internal ids or paths. Its
     // actual conversation already arrives through the child flow parts collected above.
     const outputText =
       isBackgroundAgentLaunchReceipt(selectedOutput, selectedOutputText) ||
-      (isPiSubagentReceipt && (details.background || hasChildText))
+      (isPiSubagentReceipt && (details.background || hasChildContent)) ||
+      (isExternalToolPart && hasChildContent)
         ? undefined
         : selectedOutputText
-    if (outputText) assistantParts.push({ type: 'text', text: outputText })
-    const isFlowActive = toolNodes.some(
-      (node) => selectedToolCallIds.has(node.toolCallId) && !isTerminalToolState(node.state)
-    )
-    if (assistantParts.length || isFlowActive) {
-      const assistantMessage = {
-        id: `${selectedToolCallId}:agent-flow-assistant`,
-        role: 'assistant',
-        parts: assistantParts,
-        metadata: {
-          createdAt: selectedCreatedAt,
-          status: isFlowActive ? 'pending' : 'success'
-        }
-      } as CherryUIMessage
-      flowMessages.push(assistantMessage)
-      flowPartsByMessageId[assistantMessage.id] = assistantParts
-    }
+    if (outputText) pendingAssistantParts.push({ type: 'text', text: outputText })
+    flushAssistantParts(true)
   }
 
   return {
@@ -773,6 +923,7 @@ function applyAgentTaskEvent(
     summary: data.summary ?? existing?.summary,
     lastToolName: data.lastToolName ?? existing?.lastToolName,
     outputFile: data.outputFile ?? existing?.outputFile,
+    canStop: data.canStop ?? existing?.canStop,
     usage: data.usage ?? existing?.usage
   })
   if (originMessageId && !originMessageIds?.has(data.taskId)) {

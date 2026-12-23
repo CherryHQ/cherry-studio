@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox, ConfirmDialog, Label } from '@cherrystudio/ui'
+import { Checkbox, ConfirmDialog, ControlRow, Label } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -131,24 +131,27 @@ export function DeleteConversationOwnerConfirmDialog({
       onConfirm={() => runConfirm(() => onConfirm(shouldDeleteChildren))}
       content={
         <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id={checkboxId}
-              checked={shouldDeleteChildren}
-              disabled={pending}
-              onCheckedChange={(checked) => {
-                const next = checked === true
-                if (type === 'agent' || permanent) {
-                  setDeleteChildren(next)
-                  return
-                }
-                void setArchiveRelatedTopics(next).catch((error) => {
-                  toast.error({ title: t('common.error'), description: formatErrorMessage(error) })
-                })
-              }}
-            />
+          <ControlRow
+            as="div"
+            control={
+              <Checkbox
+                id={checkboxId}
+                checked={shouldDeleteChildren}
+                disabled={pending}
+                onCheckedChange={(checked) => {
+                  const next = checked === true
+                  if (type === 'agent' || permanent) {
+                    setDeleteChildren(next)
+                    return
+                  }
+                  void setArchiveRelatedTopics(next).catch((error) => {
+                    toast.error({ title: t('common.error'), description: formatErrorMessage(error) })
+                  })
+                }}
+              />
+            }>
             <Label htmlFor={checkboxId}>{checkboxLabel}</Label>
-          </div>
+          </ControlRow>
           {childrenHint && <p className="pl-6 text-muted-foreground text-xs">{childrenHint}</p>}
         </div>
       }

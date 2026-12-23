@@ -16,9 +16,12 @@ import type { InsertUserProviderRow, UserProviderRow } from '@data/db/schemas/us
 import { type StoredEndpointConfigOverride, userProviderTable } from '@data/db/schemas/userProvider'
 import { type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbType } from '@data/db/types'
-import { isMigratedFromV1 } from '@data/migration/v1MigrationOrigin'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
-import { notifyModelsDeleted, selectSessionsUsingModelsTx } from '@data/services/modelDeletionEffects'
+import {
+  clearSessionsUsingLocalModelsTx,
+  notifyModelsDeleted,
+  selectSessionsUsingModelsTx
+} from '@data/services/modelDeletionEffects'
 import { pinService } from '@data/services/PinService'
 import type { ProviderDisplayMetadata, ReasoningProviderContext } from '@data/services/ProviderRegistryService'
 import { applyMoves, insertManyWithOrderKey, insertWithOrderKey } from '@data/services/utils/orderKey'
@@ -29,7 +32,6 @@ import {
   reconcileLogoSlotTx
 } from '@data/services/utils/singleFileRef'
 import { loggerService } from '@logger'
-import { getAppEdition } from '@main/utils/appEdition'
 import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { OrderBatchRequest, OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { CreateProviderDto, ListProvidersQuery, UpdateProviderDto } from '@shared/data/api/schemas/providers'
@@ -71,32 +73,20 @@ function applyJsonMergePatch(target: unknown, patch: unknown): unknown {
 }
 
 type NewUserProviderInput = Omit<InsertUserProviderRow, 'orderKey'>
-export type ProviderIdentity = Pick<UserProviderRow, 'providerId' | 'presetProviderId'>
-
-function isProviderAvailableInCurrentEdition(
-  provider: Pick<Provider, 'availableInEditions'>,
-  db?: Pick<DbType, 'select'>
-): boolean {
-  const availableInEditions = provider.availableInEditions
-  return isMigratedFromV1(db) || !availableInEditions || availableInEditions.includes(getAppEdition())
+export const providerAvailabilityColumns = {
+  providerId: userProviderTable.providerId,
+  presetProviderId: userProviderTable.presetProviderId
 }
 
-function getAvailableProviderMetadata(
-  row: ProviderIdentity,
-  db?: Pick<DbType, 'select'>
-): ProviderDisplayMetadata | null {
-  if (isRetiredProvider(row.providerId, row.presetProviderId)) return null
+type ProviderIdentity = Pick<UserProviderRow, keyof typeof providerAvailabilityColumns>
 
-  const metadata = getDataService('ProviderRegistryService').getProviderDisplayMetadata(
-    row.providerId,
-    row.presetProviderId
-  )
-  return isProviderAvailableInCurrentEdition(metadata, db) ? metadata : null
+export function isProviderIdentityAvailable(row: ProviderIdentity): boolean {
+  return !isRetiredProvider(row.providerId, row.presetProviderId)
 }
 
-/** Edition availability from provider metadata, the build edition, and persisted v1 migration origin. */
-export function isProviderIdentityAvailable(row: ProviderIdentity, db?: Pick<DbType, 'select'>): boolean {
-  return getAvailableProviderMetadata(row, db) !== null
+function getAvailableProviderMetadata(row: ProviderIdentity): ProviderDisplayMetadata | null {
+  if (!isProviderIdentityAvailable(row)) return null
+  return getDataService('ProviderRegistryService').getProviderDisplayMetadata(row.providerId, row.presetProviderId)
 }
 
 function rowToReasoningProviderContext(
@@ -398,7 +388,7 @@ class ProviderService {
     return providers
   }
 
-  /** Return matching provider IDs available to runtime callers in this application edition. */
+  /** Return matching provider IDs available to desktop callers. */
   listAvailableProviderIds(providerIds?: Iterable<string>): Set<string> {
     const ids = providerIds ? [...new Set(providerIds)] : undefined
     if (ids?.length === 0) return new Set()
@@ -406,10 +396,7 @@ class ProviderService {
     const rows = application
       .get('DbService')
       .getDb()
-      .select({
-        providerId: userProviderTable.providerId,
-        presetProviderId: userProviderTable.presetProviderId
-      })
+      .select(providerAvailabilityColumns)
       .from(userProviderTable)
       .where(ids ? inArray(userProviderTable.providerId, ids) : undefined)
       .all()
@@ -427,8 +414,7 @@ class ProviderService {
 
     const rows = tx
       .select({
-        providerId: userProviderTable.providerId,
-        presetProviderId: userProviderTable.presetProviderId,
+        ...providerAvailabilityColumns,
         endpointConfigs: userProviderTable.endpointConfigs,
         defaultChatEndpoint: userProviderTable.defaultChatEndpoint
       })
@@ -437,21 +423,18 @@ class ProviderService {
       .all()
     const contexts = new Map<string, ReasoningProviderContext>()
     for (const row of rows) {
-      const metadata = getAvailableProviderMetadata(row, tx)
+      const metadata = getAvailableProviderMetadata(row)
       if (metadata) contexts.set(row.providerId, rowToReasoningProviderContext(row, metadata))
     }
     return contexts
   }
 
-  /** Check whether a persisted provider is available to runtime callers in this application edition. */
+  /** Check whether a persisted provider is available to desktop callers. */
   isAvailableByProviderId(providerId: string): boolean {
     const [row] = application
       .get('DbService')
       .getDb()
-      .select({
-        providerId: userProviderTable.providerId,
-        presetProviderId: userProviderTable.presetProviderId
-      })
+      .select(providerAvailabilityColumns)
       .from(userProviderTable)
       .where(eq(userProviderTable.providerId, providerId))
       .limit(1)
@@ -460,15 +443,12 @@ class ProviderService {
     return row !== undefined && isProviderIdentityAvailable(row)
   }
 
-  /** Assert that a persisted provider is available to runtime callers in this application edition. */
+  /** Assert that a persisted provider is available to desktop callers. */
   assertAvailable(providerId: string): void {
     const [row] = application
       .get('DbService')
       .getDb()
-      .select({
-        providerId: userProviderTable.providerId,
-        presetProviderId: userProviderTable.presetProviderId
-      })
+      .select(providerAvailabilityColumns)
       .from(userProviderTable)
       .where(eq(userProviderTable.providerId, providerId))
       .limit(1)
@@ -508,12 +488,6 @@ class ProviderService {
       dto.providerId,
       dto.presetProviderId ?? null
     )
-    if (!isProviderAvailableInCurrentEdition(presetMetadata)) {
-      throw DataApiErrorFactory.invalidOperation(
-        `create provider ${dto.providerId}`,
-        'provider is unavailable in the current application edition'
-      )
-    }
     const defaultChatEndpoint =
       dto.defaultChatEndpoint !== presetMetadata.defaultChatEndpoint ? (dto.defaultChatEndpoint ?? null) : null
 
@@ -569,10 +543,9 @@ class ProviderService {
       // into the row and break the "row stores only overrides" contract.
       const [current] = tx
         .select({
-          providerId: userProviderTable.providerId,
-          providerSettings: userProviderTable.providerSettings,
+          ...providerAvailabilityColumns,
           endpointConfigs: userProviderTable.endpointConfigs,
-          presetProviderId: userProviderTable.presetProviderId
+          providerSettings: userProviderTable.providerSettings
         })
         .from(userProviderTable)
         .where(eq(userProviderTable.providerId, providerId))
@@ -811,10 +784,7 @@ class ProviderService {
     const db = application.get('DbService').getDb()
     const provider = db.transaction((tx) => {
       const [current] = tx
-        .select({
-          providerId: userProviderTable.providerId,
-          presetProviderId: userProviderTable.presetProviderId
-        })
+        .select(providerAvailabilityColumns)
         .from(userProviderTable)
         .where(eq(userProviderTable.providerId, providerId))
         .limit(1)
@@ -970,10 +940,7 @@ class ProviderService {
     let affectedSessionIds: string[] = []
     const deletedModelCount = application.get('DbService').withWriteTx((tx) => {
       const [provider] = tx
-        .select({
-          providerId: userProviderTable.providerId,
-          presetProviderId: userProviderTable.presetProviderId
-        })
+        .select(providerAvailabilityColumns)
         .from(userProviderTable)
         .where(eq(userProviderTable.providerId, providerId))
         .limit(1)
@@ -1007,7 +974,10 @@ class ProviderService {
       )
       // Read affected session overrides before the provider-row delete: the FK
       // cascade clears agent_session.model (via user_model) inside this same tx.
-      affectedSessionIds = selectSessionsUsingModelsTx(tx, providerModelIds)
+      affectedSessionIds = [
+        ...selectSessionsUsingModelsTx(tx, providerModelIds),
+        ...clearSessionsUsingLocalModelsTx(tx, providerModelIds)
+      ]
 
       // DB-only: drop the logo slot's ref (the file is preserved per the
       // file layer's policy). The FK cascade would also clear it on row delete;

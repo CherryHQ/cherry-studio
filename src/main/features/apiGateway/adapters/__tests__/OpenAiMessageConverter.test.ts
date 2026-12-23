@@ -1,4 +1,7 @@
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { convertToModelMessages, generateText } from 'ai'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { type ExtendedChatCompletionCreateParams, OpenAiMessageConverter } from '../converters/OpenAiMessageConverter'
@@ -13,6 +16,122 @@ const params = (overrides: Partial<ExtendedChatCompletionCreateParams>): Extende
 })
 
 describe('OpenAiMessageConverter', () => {
+  it('preserves Chat JSON schema mode and inline attachments', async () => {
+    const schema = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }
+    const request = params({
+      response_format: { type: 'json_schema', json_schema: { name: 'answer', schema } },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'file', file: { filename: 'report.pdf', file_data: 'JVBERg==' } },
+            { type: 'input_audio', input_audio: { format: 'wav', data: 'UklGRg==' } }
+          ]
+        }
+      ]
+    })
+    expect(await converter.extractStreamOptions(request).output?.responseFormat).toMatchObject({
+      type: 'json',
+      name: 'answer',
+      schema
+    })
+    expect(converter.toUIMessages(request)[0]?.parts).toEqual([
+      {
+        type: 'file',
+        filename: 'report.pdf',
+        mediaType: 'application/pdf',
+        url: 'data:application/pdf;base64,JVBERg=='
+      },
+      { type: 'file', mediaType: 'audio/wav', url: 'data:audio/wav;base64,UklGRg==' }
+    ])
+  })
+
+  it('normalizes the PDF data URL prefix and preserves the parameters and payload', () => {
+    const fileData = 'DATA:Application/PDF;charset=UTF-8;BASE64,JVBERg=='
+    const request = params({
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'file', file: { filename: 'report.pdf', file_data: fileData } }]
+        }
+      ]
+    })
+
+    expect(converter.toUIMessages(request)[0]?.parts).toEqual([
+      {
+        type: 'file',
+        filename: 'report.pdf',
+        mediaType: 'application/pdf',
+        url: 'data:application/pdf;charset=UTF-8;BASE64,JVBERg=='
+      }
+    ])
+  })
+
+  it.each(['data:application/pdf', 'DATA:application/pdf', 'DATA:Application/PDF'])(
+    'sends a single PDF attachment to the OpenAI-compatible provider for %s',
+    async (prefix) => {
+      const request = params({
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'file', file: { filename: 'report.pdf', file_data: `${prefix};base64,JVBERg==` } }]
+          }
+        ]
+      })
+      let sent: unknown
+      const model = createOpenAICompatible({
+        name: 'fixture',
+        baseURL: 'https://example.test/v1',
+        fetch: async (_url, init) => {
+          sent = JSON.parse(String(init?.body))
+          return Response.json({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+          })
+        }
+      }).chatModel('fixture')
+
+      const result = await generateText({
+        model,
+        messages: await convertToModelMessages(converter.toUIMessages(request)),
+        maxRetries: 0
+      })
+
+      expect(result.text).toBe('OK')
+      expect(sent).toMatchObject({
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'file', file: { file_data: 'data:application/pdf;base64,JVBERg==' } }]
+          }
+        ]
+      })
+    }
+  )
+
+  it('retains the original media type when the OpenAI-compatible provider rejects a PNG file attachment', async () => {
+    const fileData =
+      'DATA:IMAGE/PNG;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+    const request = params({
+      messages: [{ role: 'user', content: [{ type: 'file', file: { filename: 'image.png', file_data: fileData } }] }]
+    })
+    const model = createOpenAICompatible({
+      name: 'fixture',
+      baseURL: 'https://example.test/v1',
+      fetch: async () => {
+        throw new Error('Unexpected upstream request for a PNG file attachment')
+      }
+    }).chatModel('fixture')
+
+    const generation = generateText({
+      model,
+      messages: await convertToModelMessages(converter.toUIMessages(request)),
+      maxRetries: 0
+    })
+
+    await expect(generation).rejects.toThrow(UnsupportedFunctionalityError)
+    await expect(generation).rejects.toThrow('file part media type IMAGE/PNG')
+  })
+
   it('maps a developer message to a system UIMessage instead of dropping it', () => {
     const messages = converter.toUIMessages(params({ messages: [{ role: 'developer', content: 'Be terse.' }] }))
     expect(messages).toHaveLength(1)
@@ -26,6 +145,12 @@ describe('OpenAiMessageConverter', () => {
     )
     expect(converter.extractStreamOptions(params({ max_tokens: 50 })).maxOutputTokens).toBe(50)
     expect(converter.extractStreamOptions(params({})).maxOutputTokens).toBeUndefined()
+  })
+
+  it('preserves the function the caller requires the model to invoke', () => {
+    const request = params({ tool_choice: { type: 'function', function: { name: 'session_title' } } })
+    expect(converter.extractStreamOptions(request).toolChoice).toEqual({ type: 'tool', toolName: 'session_title' })
+    expect(converter.extractStreamOptions(params({ tool_choice: 'none' })).toolChoice).toBe('none')
   })
 
   it.each(['', null])('replays a zero-arg tool call with arguments %j as an empty input object', (args) => {

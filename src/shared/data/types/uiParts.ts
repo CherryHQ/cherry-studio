@@ -26,6 +26,8 @@
 import * as z from 'zod'
 
 import type { CompactionAnchorData } from '@shared/ai/compaction'
+import type { AgentSessionMessagePartData, ExternalContentPartData } from '@shared/ai/externalPart'
+import type { LocalAgentPlan } from '@shared/ai/localAgent'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType, FileTypeSchema } from '@shared/types/file'
 
 import type { SerializedError } from '../../types/error'
@@ -85,6 +87,7 @@ export interface AgentTaskEventPartData {
   error?: string
   /** Per-task edge authority for whether this task has detached from its spawning turn. */
   isBackgrounded?: boolean
+  canStop?: boolean
   skipTranscript?: boolean
   usage?: {
     totalTokens?: number
@@ -138,6 +141,13 @@ export type RetryPartData = z.infer<typeof RetryPartDataSchema>
  * Used with `useChat({ dataPartSchemas })` to enable type-safe custom parts.
  */
 export type CherryDataPartTypes = {
+  'external-content': ExternalContentPartData
+  'agent-session-message': AgentSessionMessagePartData
+  /** @deprecated Read-only legacy alias of `'external-content'`. */
+  'acp-content': ExternalContentPartData
+  /** @deprecated Read-only legacy alias of `'agent-session-message'`. */
+  'acp-session-message': AgentSessionMessagePartData
+  'agent-plan': LocalAgentPlan
   'imported-status': { status: string }
   error: ErrorPartData
   translation: TranslationPartData
@@ -195,7 +205,8 @@ export interface CommandApprovalDetails {
   cwd?: string
   revision: string
   reason: string
-  rules: { ruleId: string; reasonCode: string; evidence: string }[]
+  /** `label` is the localized rule name; approvals persisted before it existed omit it. */
+  rules: { ruleId: string; reasonCode: string; evidence: string; label?: string }[]
 }
 
 /** A single actionable step in an AI error diagnosis. */

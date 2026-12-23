@@ -4,12 +4,13 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 
 import { useRecallQuery } from './RecallTestProvider'
+import type { RecallHistoryItem } from './types'
 
-const RecallHistoryList = () => {
+const RecallHistoryList = ({ onSelect }: { onSelect: (item: RecallHistoryItem) => void }) => {
   const { t } = useTranslation()
   const {
     state: { historyItems },
-    actions: { selectHistory, removeHistory, clearHistory }
+    actions: { removeHistory, clearHistory }
   } = useRecallQuery()
 
   return (
@@ -28,8 +29,8 @@ const RecallHistoryList = () => {
       {historyItems.map((item) => (
         <div
           key={item.id}
-          className="group/hist flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-accent"
-          onClick={() => selectHistory(item)}>
+          className="group/hist flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left transition-[color] hover:bg-accent"
+          onClick={() => onSelect(item)}>
           <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left">
             <History className="size-3.5 shrink-0 text-foreground-tertiary" />
             <span className="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">{item.query}</span>

@@ -14,7 +14,7 @@ The creation wizard consists of four steps: [Basic info], [System Prompt], [Skil
 | Runtime Mode | Key Features | Model Configuration | Permissions & Limitations |
 | ------------------ | ------------------- | -------------------- | ------------------------------------ |
 | [Claude Agent] | Full capability set, suitable for complex, multi-step tasks | Main model, Plan model, Small model | Supports all permission modes and heartbeat detection |
-| [Pi] | Fast response, low overhead, suitable for daily file and coding tasks | Main model only | Does not provide [Plan Only]; defaults to [Approve for Me] upon creation |
+| [Pi] | Fast response, low overhead, suitable for daily file and coding tasks | Main model only | Does not provide [Plan Mode]; defaults to [Approve for Me] upon creation |
 
 {% hint style="warning" %}
 The runtime mode cannot be changed after creation. If your goals, model compatibility, or permission requirements change fundamentally, create a new Agent instead of modifying the existing one.

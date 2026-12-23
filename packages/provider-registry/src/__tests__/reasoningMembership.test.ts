@@ -14,6 +14,7 @@ import { inferReasoningMembership } from '../patterns/reasoning-heuristics'
  */
 describe('inferReasoningMembership', () => {
   it.each([
+    'step-5',
     'step-5-preview',
     'stepfun/step-5-preview',
     'STEP-5-PREVIEW',
@@ -71,7 +72,6 @@ describe('inferReasoningMembership', () => {
 
   it.each([
     'step-5-preview-non-reasoning',
-    'step-5',
     'step-router-v1',
     'gpt-5.1-chat',
     'text-embedding-3-small',

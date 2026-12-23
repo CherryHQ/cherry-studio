@@ -27,10 +27,18 @@ import type { ImageContent } from '@modelcontextprotocol/server'
 import { McpServer } from '@modelcontextprotocol/server'
 
 import { application } from '@application'
+import { genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
+import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { type CherryDocumentContext, registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
 import { buildGenerateImageToolSchema, type GenerateImageToolInput } from '@main/ai/tools/generateImageTool'
+import {
+  describeGenUiIssues,
+  GEN_UI_RENDERED_NOTE,
+  GEN_UI_TOOL_DESCRIPTION,
+  GEN_UI_TOOL_NAME
+} from '@main/ai/tools/genUi'
 import {
   GENERATE_IMAGE_DESCRIPTION,
   generateImageFromPrompt,
@@ -61,7 +69,12 @@ import { registerCliTools } from './cherryCliTools'
 import { type KnowledgeToolsContext, registerKnowledgeTools } from './cherryKnowledgeTools'
 import { recordReportedArtifacts, type ReportArtifactsContext } from './cherryReportArtifacts'
 
-export type CherryToolsOptions = AutonomyToolsContext & KnowledgeToolsContext & CherryDocumentContext
+export type CherryToolsOptions = AutonomyToolsContext &
+  KnowledgeToolsContext &
+  CherryDocumentContext & {
+    /** Offer `render_ui`; see `resolveAgentMcpToolExposure`. */
+    genUiEnabled?: boolean
+  }
 
 const logger = loggerService.withContext('McpServer:CherryBuiltinTools')
 
@@ -124,9 +137,26 @@ function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext
   )
 }
 
+function registerGenUiTool(server: McpServer): void {
+  server.registerTool(
+    GEN_UI_TOOL_NAME,
+    {
+      description: GEN_UI_TOOL_DESCRIPTION,
+      inputSchema: genUiInputSchema,
+      // A model seldom calls a tool unasked when it must search for it first, so this one stays out of tool search.
+      _meta: { [MCP_ALWAYS_LOAD_META_KEY]: true }
+    },
+    (input) => {
+      const issues = describeGenUiIssues(input)
+      return { content: [{ type: 'text', text: issues ?? GEN_UI_RENDERED_NOTE }], isError: issues !== undefined }
+    }
+  )
+}
+
 export function createCherryToolsServer(options: CherryToolsOptions): McpServer {
   const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
   registerBuiltinTools(server, options)
+  if (options.genUiEnabled) registerGenUiTool(server)
   registerKnowledgeTools(server, options)
   registerAutonomyTools(server, options)
   registerCliTools(server)

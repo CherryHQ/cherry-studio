@@ -238,6 +238,11 @@ not retry blindly.
 - `trash` and `restore` only update internal entries' `deletedAt` state.
 - `permanentDelete` deletes the row first. It then best-effort unlinks an internal blob; an external
   path is never removed by this entry operation.
+- `batchRemoveFromLibrary` removes unreferenced external entries. If a fresh filesystem probe
+  confirms the original is missing, it can also remove entries held only by optional translation
+  source references. The reference registry defines which associations can be detached. The
+  filesystem probe runs outside the global path lock. The removal transaction rechecks the path
+  and protected references, preserving the history and its required target.
 - `deleteUnreferencedInternalEntry` checks persistent refs and deletes an internal row in one
   transaction. Missing, external, and referenced entries are preserved. `ProfileService` uses it
   only after replacing its Preference reference.
@@ -309,8 +314,8 @@ the candidate population. A pending staged restore makes all passes stand aside.
 
 FileManager runs entry cleanup on startup and on its idle-gated interval. The file sweep shares the
 idle tick with a seven-day floor. Cache Cleanup calls `inspectOrphanFiles()` for preview and
-`cleanupOrphanFiles()` for execution. The legacy `runSweep()` channel composes entry cleanup, file
-sweep, and DB reporting, but currently has no renderer caller. Cache Cleanup explicitly bypasses
+`cleanupOrphanFiles()` for execution. The main-only `runSweep()` method composes entry cleanup, file
+sweep, and DB reporting; no renderer surface reaches it. Cache Cleanup explicitly bypasses
 volume thresholds for both preview and execution; all per-file and pending-restore guards remain active.
 
 ## 11. DanglingCache

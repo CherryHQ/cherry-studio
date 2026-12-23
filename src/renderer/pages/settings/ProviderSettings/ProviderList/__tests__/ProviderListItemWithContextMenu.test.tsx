@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -15,50 +15,89 @@ vi.mock('@renderer/components/command', () => ({
   }) => (
     <div>
       {children}
-      {extraItems.map((item) => (
-        <button key={item.id} type="button" onClick={item.onSelect}>
-          {item.label}
-        </button>
-      ))}
+      <div role="group" aria-label="Context actions">
+        {extraItems.map((item) => (
+          <button key={item.id} type="button" onClick={item.onSelect}>
+            {item.label}
+          </button>
+        ))}
+      </div>
     </div>
   ),
-  CommandPopupMenu: ({ children }: { children: ReactNode }) => <>{children}</>
+  CommandPopupMenu: ({
+    children,
+    extraItems
+  }: {
+    children: ReactNode
+    extraItems: Array<{ id: string; label: string }>
+  }) => (
+    <>
+      {children}
+      <div role="group" aria-label="More actions">
+        {extraItems.map((item) => (
+          <button key={item.id} type="button">
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </>
+  )
 }))
-vi.mock('@renderer/pages/settings/ProviderSettings/ModelNotesPopup', () => ({ default: { show: vi.fn() } }))
-vi.mock('../../components/ProviderListItem', () => ({
-  default: ({ provider }: { provider: Provider }) => <div>{provider.name}</div>
-}))
+vi.mock('@renderer/pages/settings/ProviderSettings/components/ProviderAvatar', () => ({ ProviderAvatar: () => null }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 import ProviderListItemWithContextMenu from '../ProviderListItemWithContextMenu'
 
+function renderRow(showManagementActions: boolean, onDuplicate?: () => void) {
+  const provider = {
+    id: 'provider-1',
+    name: 'Provider One',
+    apiKeys: [],
+    authType: 'api-key',
+    isEnabled: true,
+    reportsActualCost: false,
+    settings: {}
+  } as Provider
+
+  render(
+    <ProviderListItemWithContextMenu
+      provider={provider}
+      selected={false}
+      contextOpen={false}
+      onContextOpenChange={vi.fn()}
+      onSelect={vi.fn()}
+      onEdit={vi.fn()}
+      onDelete={vi.fn()}
+      onDuplicate={onDuplicate}
+      showManagementActions={showManagementActions}
+      listState={{ dragging: false }}
+      onSetListItemRef={vi.fn()}
+    />
+  )
+}
+
 describe('ProviderListItemWithContextMenu', () => {
-  it('does not expose a sidebar shortcut action', () => {
-    const provider = {
-      id: 'provider-1',
-      name: 'Provider One',
-      apiKeys: [],
-      authType: 'api-key',
-      isEnabled: true,
-      reportsActualCost: false,
-      settings: {}
-    } as Provider
+  it.each([true, false])(
+    'offers the available provider actions in both menus (management: %s)',
+    (showManagementActions) => {
+      renderRow(showManagementActions, vi.fn())
+      expect(screen.getByTestId('provider-list-menu-provider-1')).toBeInTheDocument()
 
-    render(
-      <ProviderListItemWithContextMenu
-        provider={provider}
-        selected={false}
-        contextOpen={false}
-        onContextOpenChange={vi.fn()}
-        onSelect={vi.fn()}
-        onEdit={vi.fn()}
-        onDelete={vi.fn()}
-        showManagementActions={false}
-        listState={{ dragging: false }}
-        onSetListItemRef={vi.fn()}
-      />
-    )
+      for (const name of ['Context actions', 'More actions']) {
+        const menu = within(screen.getByRole('group', { name }))
+        expect(menu.getAllByRole('button').map((button) => button.textContent)).toEqual(
+          showManagementActions
+            ? ['common.edit', 'settings.provider.duplicate.menu_label', 'common.delete']
+            : ['settings.provider.duplicate.menu_label']
+        )
+      }
+    }
+  )
 
-    expect(screen.queryByRole('button', { name: 'launchpad.pin_to_sidebar' })).not.toBeInTheDocument()
+  it('hides the menu button when the provider row has no actions', () => {
+    renderRow(false)
+
+    expect(screen.getByTestId('provider-list-item-provider-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('provider-list-menu-provider-1')).not.toBeInTheDocument()
   })
 })

@@ -130,6 +130,7 @@ async function catalog(page: Page, name: string) {
 
 async function openSession(page: Page, agentName: string, sessionName: string) {
   const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
+  await view.getByRole('button', { name: 'Back', exact: true }).click()
   const sessions = view.getByTestId('resource-list-session')
   const agentHeader = sessions.getByRole('button', { name: agentName, exact: true })
   await agentHeader.click()
@@ -246,7 +247,7 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   const created = await page.evaluate(
     ({ model }) =>
       window.api.ipcApi.request('ai.agent.create', {
-        type: 'pi',
+        type: 'pi-durable',
         name: 'Avatar Agent Probe',
         model,
         instructions: 'Answer briefly without using tools.'
@@ -388,7 +389,7 @@ test('applies an image selected after the avatar menu is dismissed', async ({ ma
   const created = await page.evaluate(
     ({ model }) =>
       window.api.ipcApi.request('ai.agent.create', {
-        type: 'pi',
+        type: 'pi-durable',
         name: 'Avatar Agent Probe',
         model,
         instructions: 'Answer briefly without using tools.'

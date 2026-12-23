@@ -54,7 +54,7 @@ import type { McpResourceObservationState } from './connections/McpConnection'
 import { classifyMcpFailure, McpConfigurationError } from './failureFacts'
 import { isMcpCancellation } from './mcpAbort'
 import { getMcpAppResourceUri, isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
-import type { McpPackageService } from './McpPackageService'
+import { mcpPackageService } from './McpPackageService'
 import { resolveMcpRequestOptions } from './mcpRequestOptions'
 import { mcpTransportKind } from './mcpTransportKind'
 import { McpOAuthCoordinator } from './oauth/McpOAuthCoordinator'
@@ -229,7 +229,7 @@ async function clampToolResultImages(
 
 @Injectable('McpRuntimeService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['WindowManager', 'McpPackageService', 'BrowserSessionService'])
+@DependsOn(['WindowManager', 'BrowserSessionService'])
 export class McpRuntimeService extends BaseService {
   private connections = new Map<string, McpConnection>()
   private pendingConnections = new Map<string, Promise<McpConnection>>()
@@ -255,9 +255,6 @@ export class McpRuntimeService extends BaseService {
   private readonly _onResourceUpdated = new Emitter<{ serverId: string; uri: string }>()
   readonly onResourceUpdated = this._onResourceUpdated.event
   private readonly resourceObservers = new Map<string, () => Promise<void>>()
-  private get mcpPackageService(): McpPackageService {
-    return application.get('McpPackageService')
-  }
 
   protected async onInit(): Promise<void> {
     this.stopping = false
@@ -294,6 +291,7 @@ export class McpRuntimeService extends BaseService {
     this.connectFailures.clear()
     this.connections.clear()
     this.serverLogs.clear()
+    mcpPackageService.cleanup()
   }
 
   protected async onDestroy(): Promise<void> {
@@ -1420,6 +1418,6 @@ export class McpRuntimeService extends BaseService {
       }
     }
 
-    if (server.dxtPath) this.mcpPackageService.cleanupPackageServer(server.name)
+    if (server.dxtPath) mcpPackageService.cleanupPackageServer(server.name)
   }
 }

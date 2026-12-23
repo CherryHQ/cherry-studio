@@ -26,7 +26,7 @@ import {
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
-import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
+import { createAiUsageCaptureContext, resolveUsageFreeQuota } from '@main/ai/utils/usageCapture'
 import {
   createAgentProxyEnvironmentFingerprint,
   isAgentProxyEnvironmentKey,
@@ -54,9 +54,10 @@ import type { AgentRuntimeConnectInput, AgentSessionUsageCapture } from '../type
 import type { WarmQueryRequest } from './ClaudeCodeWarmQueryManager'
 import { isAnthropicOfficialHost, with1mSuffix } from './contextWindowSuffix'
 import { createClaudeCodeQueryOptions } from './queryOptions'
+import { withSandboxedEnvDenied } from './sandboxSettings'
 import {
   buildClaudeCodeSessionSettings,
-  buildSkillWhitelist,
+  buildClaudeSkillScope,
   getClaudeCodeLoginShellEnvironment,
   type McpServerSnapshotMap
 } from './settingsBuilder'
@@ -126,6 +127,7 @@ interface ConnectionMaterializationFacts {
   route: ClaudeCodeRouteFacts
   mcp: unknown[]
   skills: string[]
+  skillRoots: string[]
   notificationContext: AgentNotificationContext
   compactionPercent?: number
   contextWindow: number | null
@@ -209,7 +211,12 @@ function buildUsageModels(
                 resolveEffectiveEndpoint(ref.provider, ref.model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES).baseUrl
               )
             : undefined),
-        invocationStartedAt: null
+        invocationStartedAt: null,
+        isFreeQuota: resolveUsageFreeQuota({
+          providerId: ref.providerId,
+          modelId: ref.modelId,
+          hasCustomPricing: ref.model?.hasCustomPricing
+        })
       }).pricingSnapshot,
       aliases: new Set<string>()
     }
@@ -418,8 +425,9 @@ async function deriveConnectionConfigFromSnapshot(
         fastMode && isSupportFastMode(provider, model) && provider.fastMode.transport === 'claude-code'
     }
   }
-  const skills = materialized?.skills ?? (await buildSkillWhitelist(agent, cwd))
   const notificationContext = materialized?.notificationContext ?? resolveAgentNotificationContext(session.id, agent.id)
+  const { skills, skillRoots } =
+    materialized ?? (await buildClaudeSkillScope(agent, cwd, notificationContext.sourceChannel !== null))
   const proxyEnvironmentFingerprint =
     materialized?.proxyEnvironmentFingerprint ?? (await deriveAgentProxyEnvironmentFingerprint(agent, routeFacts))
   const rebuildFacts = {
@@ -453,9 +461,11 @@ async function deriveConnectionConfigFromSnapshot(
         : resolvePromptModelName(uniqueModelId, agent),
     browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
     computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
     builtinRole: agent.configuration?.builtin_role ?? null,
     bootstrapCompleted: agent.configuration?.bootstrap_completed ?? null,
     skills: [...skills].sort(),
+    skillRoots: [...skillRoots].sort(),
     envVars: Object.entries(agent.configuration?.env_vars ?? {})
       .filter(([key]) => !isAgentProxyEnvironmentKey(key))
       .sort(([a], [b]) => a.localeCompare(b)),
@@ -631,6 +641,8 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       route: toConnectionRouteFacts(route),
       mcp: deriveMcpDefinitionFacts(agent.mcps, mcpServerSnapshots),
       skills: settings.skills ?? [],
+      // Agent data is the first additional directory; the remaining entries are the skill scope.
+      skillRoots: settings.additionalDirectories?.slice(1) ?? [],
       notificationContext,
       compactionPercent,
       contextWindow: contextWindow ?? null,
@@ -932,6 +944,11 @@ function mergeRuntimeSettings(
             CLAUDE_STREAM_IDLE_TIMEOUT_MS: settings.env?.CLAUDE_STREAM_IDLE_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT)
           }
         : {}),
+      // Auto-mode permission classifier (SDK 0.3.284+, see anthropics/claude-code#101083 and
+      // CherryHQ/cherry-studio#21325): the CLI resolves it from ANTHROPIC_DEFAULT_SONNET_MODEL when set
+      // (else the main model) and no longer consults ANTHROPIC_DEFAULT_HAIKU_MODEL, which only serves
+      // background titles/summaries. CLAUDE_CODE_AUTO_MODE_MODEL and
+      // CLAUDE_INTERNAL_FC_OVERRIDES.tengu_auto_mode_config are currently unread — re-measure on SDK upgrades.
       ANTHROPIC_MODEL: route.modelIds.primary,
       ANTHROPIC_DEFAULT_OPUS_MODEL: route.modelIds.opus,
       ANTHROPIC_DEFAULT_SONNET_MODEL: route.modelIds.sonnet,
@@ -960,7 +977,8 @@ function mergeRuntimeSettings(
   }
   return {
     ...settings,
-    env
+    env,
+    ...(settings.sandbox ? { sandbox: withSandboxedEnvDenied(settings.sandbox, env) } : {})
   }
 }
 

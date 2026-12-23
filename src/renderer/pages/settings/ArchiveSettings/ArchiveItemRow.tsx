@@ -53,8 +53,9 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
 
   return (
     <Item
+      role="listitem"
       size="sm"
-      className="flex-nowrap gap-3 rounded-none border-0 border-border-subtle border-b px-0 py-2 last:border-b-0 data-[selectable=true]:cursor-pointer"
+      className="flex-nowrap rounded-none border-0 px-0 py-2 ring-ring/50 ring-inset data-[selectable=true]:cursor-pointer data-[selectable=true]:has-[[data-slot=checkbox]:focus-visible]:ring-1"
       data-selectable={showSelection && !isSectionBusy}
       onClick={(event) => {
         if (showSelection && !isSectionBusy && !(event.target as Element).closest('button')) {
@@ -70,15 +71,12 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
         />
       )}
       {(item.icon || Icon) && (
-        <ItemMedia
-          variant={item.icon ? 'default' : 'icon'}
-          className="size-9 rounded-lg border-0 text-muted-foreground"
-          aria-hidden="true">
+        <ItemMedia className="size-9 text-muted-foreground" aria-hidden="true">
           {item.icon || (Icon && <Icon className="size-4.5" />)}
         </ItemMedia>
       )}
       <ItemContent className="min-w-0">
-        <ItemTitle className="block w-full truncate font-normal text-foreground" title={displayName}>
+        <ItemTitle className="block w-full truncate" title={displayName}>
           {displayName}
         </ItemTitle>
         <ItemDescription className="line-clamp-none flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs">
@@ -109,28 +107,28 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-40 dark:text-muted-foreground"
+            className="size-8 text-muted-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
             aria-label={t('settings.data.trash.restore.label')}
             aria-disabled={isBatchBlocked || undefined}
             loading={isRestoring}
             onClick={() => {
               if (!isBatchBlocked) onRestore(item)
             }}>
-            {!isRestoring && <RotateCcw size={16} className="text-muted-foreground" />}
+            {!isRestoring && <RotateCcw aria-hidden="true" />}
           </Button>
         </Tooltip>
         <Tooltip title={t('settings.data.trash.permanent_delete.label')}>
           <Button
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground hover:text-destructive focus-visible:text-destructive dark:text-muted-foreground dark:hover:text-destructive dark:focus-visible:text-destructive aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+            className="size-8 text-muted-foreground hover:text-destructive focus-visible:text-destructive aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
             aria-label={t('settings.data.trash.permanent_delete.label')}
             aria-disabled={isBatchBlocked || undefined}
             disabled={isRestoring}
             onClick={() => {
               if (!isRestoring && !isSectionBusy) onDelete(item)
             }}>
-            <Trash2 size={16} />
+            <Trash2 aria-hidden="true" />
           </Button>
         </Tooltip>
       </ItemActions>

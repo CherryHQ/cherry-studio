@@ -16,6 +16,19 @@ const override = (providerId: string, modelId: string) => {
 }
 
 describe('provider reasoning contracts', () => {
+  it.each(['glm-5-3', 'glm-5-3-flash', 'glm-5-4'])(
+    'gives Zhipu %s an always-on effort wire without an off switch',
+    (modelId) => {
+      const contract = override('zhipu', modelId).reasoningContracts?.['openai-chat-completions']
+      expect(contract?.support).toEqual({ defaultEffort: 'max' })
+      expect(contract?.wire?.off).toBeUndefined()
+      expect(contract?.wire?.effort?.operations).toEqual([
+        { target: 'thinking.type', value: { source: 'literal', value: 'enabled' } },
+        { target: 'reasoningEffort', value: { source: 'effort' } }
+      ])
+    }
+  )
+
   it.each(['kimi-k3', 'kimi-k3-fast'])('gives Moonshot %s an effort wire of its own', (modelId) => {
     // The provider wire only carries `thinking.type`; without this contract every tier collapses to it.
     const moonshotWire = override('moonshot', modelId).reasoningContracts?.['openai-chat-completions']?.wire

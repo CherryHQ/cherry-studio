@@ -118,6 +118,12 @@ describe('MessageHeader', () => {
     expect(container.querySelector('.message-header-info-wrap')).toHaveTextContent(/\d{2}\/\d{2} \d{2}:\d{2}/)
   })
 
+  it('attributes historical system records to the system instead of the user', () => {
+    render(<MessageHeader message={createMessage('system')} />)
+    expect(screen.getByText('chat.message.system')).toBeInTheDocument()
+    expect(screen.queryByText('User')).not.toBeInTheDocument()
+  })
+
   it('keeps the body DOM and focus when the Run identity slot becomes visible', () => {
     const message = createMessage('assistant', { messageSnapshot: { id: 'agent', name: 'Run author' } })
     const body = <button type="button">Tool approval</button>
@@ -255,9 +261,10 @@ describe('MessageHeader', () => {
     expect(queryByText('agent.session_turn_origin.background_work')).toBeNull()
   })
 
-  it('shows durable sender attribution without transport status on a received message', () => {
+  it.each(['accepted', 'failed'] as const)('shows sender attribution for a %s delivery', (status) => {
+    providerState.actions = { navigateToRoute: vi.fn() }
     const sender = { agentId: 'agent-a', sessionId: 'session-a' }
-    const { getByText } = render(
+    render(
       <MessageHeader
         message={createMessage('user', {
           delivery: {
@@ -269,17 +276,23 @@ describe('MessageHeader', () => {
             replyPolicy: 'none',
             turnRef: null,
             sourceMessageId: null,
-            outcome: null,
-            error: null,
+            outcome: status === 'failed' ? 'failed' : null,
+            error: status === 'failed' ? { code: 'TARGET_UNAVAILABLE', message: 'No model configured' } : null,
             statusAt: '2026-06-06T00:00:01.000Z',
-            status: 'accepted',
+            status,
             inReplyTo: null
           }
         })}
       />
     )
 
-    expect(getByText('From Agent A / Research')).toBeTruthy()
+    expect(screen.getByText('From Agent A / Research')).toBeVisible()
+    if (status === 'failed') {
+      expect(screen.getByText('agent.session_delivery.status.failed')).toBeVisible()
+      expect(screen.getByRole('button', { name: /From Agent A/ })).toHaveAccessibleDescription('No model configured')
+    } else {
+      expect(screen.queryByText('agent.session_delivery.status.failed')).not.toBeInTheDocument()
+    }
   })
 
   it('opens the sending session from durable attribution', async () => {

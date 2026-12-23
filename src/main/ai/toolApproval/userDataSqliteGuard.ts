@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { application } from '@application'
 import type { AgentType } from '@shared/data/api/schemas/agents'
 
+import { type CommandDialect, type CommandWord, resolveInvocationCommands } from './commandPolicy'
+
 const SQLITE_FILE_PATTERN = /\.(?:db|sqlite)(?:-(?:journal|shm|wal))?$/i
 const DATABASE_SIDECARS = ['-wal', '-shm', '-journal'] as const
 const BUNDLED_INTERPRETER_PATTERN = /^(?:python(?:\d+(?:\.\d+)*)?|node|bun)(?:\.exe)?$/i
@@ -12,17 +14,18 @@ const PI_UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g
 
 interface ToolBinding {
   readonly pathFields: Readonly<Record<string, string>>
-  readonly shellFields: Readonly<Record<string, string>>
+  readonly shellDialects: Readonly<Record<string, CommandDialect>>
   readonly normalizeStructuredPath?: (value: string) => string
 }
 
 const PI_TOOL_BINDING = {
   pathFields: { write: 'path', edit: 'path' },
-  shellFields: { bash: 'command', powershell: 'command' },
+  shellDialects: { bash: 'bash', powershell: 'powershell' },
   normalizeStructuredPath: normalizePiNativePathInput
 } satisfies ToolBinding
 
 const TOOL_BINDINGS = {
+  local: { pathFields: {}, shellDialects: {} },
   'claude-code': {
     pathFields: {
       Write: 'file_path',
@@ -30,9 +33,8 @@ const TOOL_BINDINGS = {
       MultiEdit: 'file_path',
       NotebookEdit: 'notebook_path'
     },
-    shellFields: { Bash: 'command' }
+    shellDialects: { Bash: 'bash', PowerShell: 'powershell' }
   },
-  pi: PI_TOOL_BINDING,
   'pi-durable': PI_TOOL_BINDING
 } satisfies Record<AgentType, ToolBinding>
 
@@ -78,11 +80,11 @@ export async function evaluateUserDataSqliteGuard(
 ): Promise<UserDataSqliteGuardDecision | undefined> {
   const binding: ToolBinding = TOOL_BINDINGS[input.runtime]
   const pathField = binding.pathFields[input.toolName]
-  const shellField = binding.shellFields[input.toolName]
-  if (!pathField && !shellField) return undefined
+  const shellDialect = binding.shellDialects[input.toolName]
+  if (!pathField && !shellDialect) return undefined
 
   const args = isRecord(input.args) ? input.args : undefined
-  const rawValue = args?.[pathField ?? shellField]
+  const rawValue = args?.[pathField ?? 'command']
   if (typeof rawValue !== 'string' || !rawValue.trim()) return undefined
   if (input.signal?.aborted) return undefined
 
@@ -96,19 +98,27 @@ export async function evaluateUserDataSqliteGuard(
     const classification = await classifyPath(structuredPath, cwd, roots, input.signal)
     return classification === 'safe' ? undefined : deny()
   }
+  if (!shellDialect) return undefined
 
-  const shellTokens = parseShellTokens(rawValue)
-  const interpreterSegments = new Set(
-    shellTokens
-      .filter(({ commandStart, value }) => commandStart && isBundledInterpreter(value))
-      .map(({ segment }) => segment)
-  )
-  const candidates = [
-    ...shellTokens.flatMap(({ value }) => shellPathCandidates(value)),
-    ...shellTokens
-      .filter(({ segment }) => interpreterSegments.has(segment))
-      .flatMap(({ value }) => extractQuotedLiterals(value))
+  let invocation: Awaited<ReturnType<typeof resolveInvocationCommands>>
+  try {
+    invocation = await resolveInvocationCommands(rawValue, shellDialect)
+  } catch {
+    return deny()
+  }
+  const words = [
+    ...invocation.commands.flatMap(({ node }) => [...node.words, ...(node.assignments ?? [])]),
+    ...invocation.redirections.flatMap(({ target }) => (target ? [target] : []))
   ]
+  const candidates = [
+    ...words.flatMap((word) => shellPathCandidates(shellWordText(word))),
+    ...invocation.commands
+      .filter(({ executable }) => isBundledInterpreter(executable))
+      .flatMap(({ args }) => args.flatMap((word) => extractQuotedLiterals(shellWordText(word)))),
+    ...invocation.heredocs.flatMap(({ body }) => [...body.split(/\s+/), ...extractQuotedLiterals(body)]),
+    // Input the parser dropped (size limit, syntax errors) still gets a literal scan.
+    ...(invocation.complete ? [] : [...extractQuotedLiterals(rawValue), ...rawValue.split(/[\s"'`;&|<>()]+/)])
+  ].filter(Boolean)
   const [roots, cwd] = await Promise.all([
     resolveGuardRoots(input.workspacePath, input.signal),
     canonicalizeExistingDirectory(path.resolve(input.cwd), input.signal)
@@ -290,64 +300,9 @@ function normalizeForComparison(value: string, platform: NodeJS.Platform): strin
   return platform === 'darwin' || platform === 'win32' ? normalized.toLowerCase() : normalized
 }
 
-interface ShellToken {
-  value: string
-  commandStart: boolean
-  segment: number
-}
-
-export function tokenizeShellCommand(command: string): string[] {
-  return parseShellTokens(command).map(({ value }) => value)
-}
-
-function parseShellTokens(command: string): ShellToken[] {
-  const tokens: ShellToken[] = []
-  let current = ''
-  let quote: '"' | "'" | undefined
-  let commandStart = true
-  let segment = 0
-  const pushCurrent = () => {
-    if (current) {
-      tokens.push({ value: current, commandStart, segment })
-      if (!isPosixAssignment(current)) commandStart = false
-    }
-    current = ''
-  }
-
-  for (let index = 0; index < command.length; index++) {
-    const character = command[index]
-    if (character === '\\' && quote !== "'") {
-      const next = command[index + 1]
-      if (next === '\\' && (!current || current.endsWith('='))) {
-        current += '\\\\'
-        index++
-      } else if (next && /[\\\s"'`$;&|<>]/.test(next)) {
-        current += next
-        index++
-      } else {
-        current += character
-      }
-    } else if (quote) {
-      if (character === quote) quote = undefined
-      else current += character
-    } else if (character === '"' || character === "'") {
-      quote = character
-    } else if (/\s|[;&|<>]/.test(character)) {
-      pushCurrent()
-      if (character === '\n' || /[;&|]/.test(character)) {
-        commandStart = true
-        segment++
-      }
-    } else {
-      current += character
-    }
-  }
-  pushCurrent()
-  return tokens
-}
-
-function isPosixAssignment(value: string): boolean {
-  return /^[A-Za-z_][A-Za-z0-9_]*=/.test(value)
+// The parser leaves expanded words undecoded; dropping quotes keeps literal `$HOME` and `${HOME}` prefixes resolvable.
+function shellWordText(word: CommandWord): string {
+  return word.value ?? word.raw.replace(/["']/g, '')
 }
 
 function isBundledInterpreter(value: string): boolean {

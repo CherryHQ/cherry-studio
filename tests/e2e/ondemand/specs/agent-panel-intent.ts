@@ -75,7 +75,7 @@ export default async function agentPanelIntent(context: ScenarioContext): Promis
     const created = await page.evaluate(
       ({ name, model }) =>
         window.api.ipcApi.request('ai.agent.create', {
-          type: 'pi',
+          type: 'pi-durable',
           name,
           model,
           instructions: 'Do not call tools.'

@@ -898,7 +898,11 @@ Hidden answer
         configurable: true,
         value: {
           ...window.api,
-          fs: { ...window.api?.fs, readText }
+          ipcApi: {
+            ...window.api.ipcApi,
+            request: async (route: string, input: { path: string }) =>
+              route === 'file.read_text' ? { ok: true, data: await readText(input.path) } : undefined
+          }
         }
       })
 

@@ -447,10 +447,13 @@ export class ChannelMessageHandler {
       }
     } catch (error) {
       if (!streamStarted) {
+        // Workspace errors carry the owner's local paths; remote IM users get a path-free notice.
         const messageText =
-          isAgentSessionWorkspaceError(error) || error instanceof AgentSessionRunNotStartedError
+          error instanceof AgentSessionRunNotStartedError
             ? error.message
-            : t('common.channel_message_processing_error')
+            : isAgentSessionWorkspaceError(error)
+              ? t('common.channel_workspace_unavailable')
+              : t('common.channel_message_processing_error')
         await adapter.sendMessage(message.chatId, messageText, responseOptionsFor(message)).catch(() => {})
       }
       const context = {

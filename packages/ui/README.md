@@ -233,10 +233,22 @@ in the worker and renderer.
 compiled from Rust to WASM). `renderMermaidSvg(source, { theme, diagramId })` loads the runtime once
 per realm on first use and measures labels with an `OffscreenCanvas`, so it runs on the page or in a
 Web Worker; the app runs it in a worker. A worker must load the theme's `fontFaces` first, which
-`renderMermaidSvg` does. `resolveMermaidTheme(element)`
-maps the design tokens and the background actually painted behind `element` to Merman's semantic
-roles, so diagrams follow light/dark mode and sit on their surface. The Markdown `withMermaid()`
-preset uses the same renderer for Streamdown.
+`renderMermaidSvg` does. It applies shared Cherry Studio colours through Mermaid's site configuration.
+The Markdown `withMermaid()` preset uses the same renderer for Streamdown.
+
+### Charts
+
+`@cherrystudio/ui/chart` draws bar, line and pie charts with ECharts, taking colours from the
+`--chart-*` theme variables and following theme changes. It is a separate entry so that the main
+component entry never loads ECharts; consumers usually load it lazily.
+
+### Generative UI
+
+`@cherrystudio/ui/gen-ui` renders a `render_ui` tool input as Cherry Studio components through
+json-render. `@cherrystudio/gen-ui-protocol` owns the catalog and reads the input leniently, so this
+entry only maps protocol elements to components and holds form values. Callers supply whether
+controls accept input, where a Button's message goes, and an optional draft. The Gen UI section of Storybook documents each catalog component, with controls
+generated from the protocol schema.
 
 ### Icon Generation
 
@@ -295,7 +307,7 @@ pnpm icons:generate --type=providers --force
 - `--only=<name[,name]>` limits Provider or Model component and Avatar generation to the listed names.
 - `--force` bypasses the SVG hash cache.
 
-Provider and Model generation runs the SVG component stage first and the Avatar plus lookup-artifact stage second. The `posticons:generate` lifecycle script fixes the generated icon files with ESLint, then runs the repository formatter once after both stages complete. Internal scripts under `scripts/` are still available for pipeline development, but normal usage should go through `pnpm icons:generate`.
+Provider and Model generation runs the SVG component stage first and the Avatar plus lookup-artifact stage second. The `posticons:generate` lifecycle script fixes the generated icon files with Oxlint, then runs the repository formatter once after both stages complete. Internal scripts under `scripts/` are still available for pipeline development, but normal usage should go through `pnpm icons:generate`.
 
 ## Package Surface
 
@@ -369,6 +381,26 @@ A button component with multiple variants and sizes.
 - `asChild`: render through Radix `Slot`
 - all standard React button props
 
+#### Icon colors
+
+[`Button`](./src/components/primitives/button.tsx) makes Lucide descendants without `lucide-custom` inherit the
+button text color through `[&_.lucide:not(.lucide-custom)]:text-current`. This selector can override a foreground
+utility placed directly on the icon.
+
+For an intentionally different icon color, put **both** `lucide-custom` and the semantic foreground utility on the
+icon. For the built-in loading spinner, pass both through `loadingIconClassName`:
+
+```tsx
+<Button variant="outline" loading={loading} loadingIconClassName="lucide-custom text-muted-foreground">
+  <Play className="lucide-custom size-3.5 text-muted-foreground" />
+  {label}
+</Button>
+```
+
+Use the same classes for conditional replacement icons and custom `loadingIcon` elements. Leave the marker off
+when the icon should inherit the button variant's text color, such as a primary or destructive action. Avoid
+hard-coded colors, `!important`, or page-level SVG overrides to bypass this contract.
+
 ### Input
 
 The Shadcn-compatible native input primitive.
@@ -378,6 +410,15 @@ The Shadcn-compatible native input primitive.
 - accepts standard React input props, including native `type`, `value`, and event-based `onChange`
 - use `aria-invalid` for invalid-state styling
 - use `className` for supported layout composition
+
+### ControlRow and ControlSlot
+
+Use `ControlRow` whenever an inline `Checkbox` or `RadioGroupItem` sits beside label text, instead of `items-center` (which slides the control to the middle when the label wraps) or `items-start` with manual `mt-*` / `translate-y-*` offsets.
+
+- `ControlRow` aligns items to the top (`items-start`) and wraps the `control` prop inside `ControlSlot`, which sets `height: 1lh` (`h-[1lh]`) and centers the control vertically against the first line of text at any control size, font size, or line height.
+- By default `ControlRow` renders a `<label>`. Pass `as="div"` when linking explicitly via `id`/`htmlFor` (e.g. with `<Label>` or when the text includes links/buttons).
+- Put typography utilities (`text-*`, `leading-*`) on `ControlRow` rather than only on a child text node so `ControlSlot`'s `1lh` matches line 1 of the label.
+- Use `ControlSlot` directly for additional leading inline items (such as an icon beside a checkbox) or inside `Field orientation="horizontal"`.
 
 ## Hooks
 

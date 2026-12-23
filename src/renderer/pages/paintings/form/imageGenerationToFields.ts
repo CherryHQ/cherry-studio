@@ -113,6 +113,11 @@ const OPTION_LABELS: Partial<Record<CanonicalParamKey, Record<string, string>>> 
     transparent: 'paintings.background_options.transparent',
     opaque: 'paintings.background_options.opaque'
   },
+  // Literal file formats (`png`, `webp`, ...) stay raw; only these values need words.
+  outputFormat: {
+    auto: 'paintings.output_format_options.auto',
+    svg: 'paintings.output_format_options.svg'
+  },
   moderation: {
     auto: 'paintings.moderation_options.auto',
     low: 'paintings.moderation_options.low'

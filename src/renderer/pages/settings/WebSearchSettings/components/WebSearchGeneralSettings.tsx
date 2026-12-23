@@ -3,36 +3,36 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@cherrystudio/ui'
-import { SettingGroup } from '@renderer/components/SettingsPrimitives'
+import { SettingDivider } from '@renderer/components/SettingsPrimitives'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 
 import BasicSettings from './BasicSettings'
 import BlacklistSettings from './BlacklistSettings'
 
-interface Props {
-  variant?: 'card' | 'plain'
-}
-
-export const WebSearchGeneralSettings: FC<Props> = ({ variant = 'card' }) => {
+export const WebSearchGeneralSettings: FC = () => {
   const { t } = useTranslation()
   const [advancedSettingsOpen, setAdvancedSettingsOpen] = useState(false)
 
   return (
-    <SettingGroup variant={variant}>
+    <>
       <Accordion
         type="single"
         collapsible
         value={advancedSettingsOpen ? 'advanced' : ''}
         onValueChange={(value) => setAdvancedSettingsOpen(value === 'advanced')}>
         <AccordionItem value="advanced" className="border-0 first:border-t-0">
-          <AccordionTrigger className="h-8 rounded-lg py-0 font-medium">
-            {t('common.advanced_settings')}
+          <AccordionTrigger className="min-h-8 cursor-pointer rounded-md py-0 font-medium focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:ring-inset">
+            {t('settings.tool.websearch.search_result_settings')}
           </AccordionTrigger>
-          <AccordionContent forceMount hidden={!advancedSettingsOpen} className="pt-2 pb-0">
-            <BasicSettings variant="plain" />
-            <BlacklistSettings variant="plain" />
+          <AccordionContent forceMount hidden={!advancedSettingsOpen} className="py-0">
+            <SettingDivider className={settingsFlatDividerClassName} />
+            <BasicSettings />
+            <SettingDivider className={settingsFlatDividerClassName} />
+            <BlacklistSettings />
           </AccordionContent>
         </AccordionItem>
       </Accordion>
-    </SettingGroup>
+      <SettingDivider className={settingsFlatDividerClassName} />
+    </>
   )
 }

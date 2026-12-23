@@ -1,0 +1,2 @@
+{"level":"error","message":"APICallError: This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 64571.","module":"AiStreamManager","process":"main","timestamp":"2026-08-20 11:00:00"}
+{"level":"error","message":"OpenRouter rejected the turn with 402: You requested up to 65536 tokens, but can only afford 64571.","module":"AiStreamManager","process":"main","timestamp":"2026-08-20 11:05:00"}

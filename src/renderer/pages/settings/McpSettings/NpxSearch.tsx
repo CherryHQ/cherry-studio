@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Plus } from 'lucide-react'
+import { Check, ArrowUpRight, Plus } from 'lucide-react'
 import { npxFinder } from 'npx-scope-finder'
 import { type FC, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -139,13 +139,13 @@ const NpxSearch: FC = () => {
         </Center>
       )}
       {!searchLoading && (
-        <div className="mx-auto flex w-full max-w-300 flex-1 flex-col gap-2 pr-1">
+        <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-2 pr-1">
           {searchResults?.map((record) => {
             const isInstalled = mcpServers.some((server) => server.name === record.name)
             return (
               <div
                 key={record.name}
-                className="rounded-lg border border-transparent bg-transparent px-3 py-2 transition-colors hover:bg-accent">
+                className="rounded-lg border border-transparent bg-transparent px-3 py-2 transition-[color] hover:bg-accent">
                 <div className="mb-1.5 flex items-start justify-between gap-3">
                   <h3 className="selectable m-0 min-w-0 truncate text-sm leading-6">{record.name}</h3>
                   <Flex className="shrink-0 items-center gap-1">
@@ -178,6 +178,7 @@ const NpxSearch: FC = () => {
                           toast.error(t('settings.mcp.addError'))
                         }
                       }}
+                      aria-label={isInstalled ? t('settings.mcp.npx_list.installed') : t('common.add')}
                       disabled={isInstalled}>
                       {isInstalled ? <Check size={14} className="text-primary" /> : <Plus size={14} />}
                     </Button>
@@ -194,7 +195,7 @@ const NpxSearch: FC = () => {
                     rel="noopener noreferrer"
                     className="selectable inline-flex items-center gap-1 text-sm text-link hover:underline">
                     {record.npmLink}
-                    <ExternalLink size={13} />
+                    <ArrowUpRight size={13} />
                   </a>
                 </div>
               </div>

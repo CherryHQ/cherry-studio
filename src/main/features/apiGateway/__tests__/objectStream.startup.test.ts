@@ -78,6 +78,28 @@ beforeEach(() => {
 afterEach(() => MockApplicationUtils.resetServices())
 
 describe('createGatewayObjectTransports (tool-input-error & file startup commitment)', () => {
+  it('opens a Responses object transport before a tool-first argument is complete', async () => {
+    const transports = createGatewayObjectTransports({ agentContext })
+    const pending = transports['openai-responses']({ model: 'openai:gpt-4', input: [], stream: true }, {})
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const listener = captured.listener!
+    const toolCallId = 'write'
+    const toolName = 'Write'
+    listener.onChunk({ type: 'tool-input-start', toolCallId, toolName })
+    const response = await waitStartup(pending)
+    const observed = observeEvents(response.events, 'response.function_call_arguments.delta', 'partial')
+    listener.onChunk({ type: 'tool-input-delta', toolCallId, inputTextDelta: '{"content":"partial' })
+    expect(await observed.received).not.toContain('response.function_call_arguments.done')
+    listener.onChunk({ type: 'tool-input-delta', toolCallId, inputTextDelta: ' text"}' })
+    listener.onChunk({ type: 'tool-input-available', toolCallId, toolName, input: { content: 'partial text' } })
+    listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
+    await listener.onDone({ status: 'success' } as never)
+    const events = await observed.all
+    expect(events.filter((event) => event.type === 'response.function_call_arguments.done')).toMatchObject([
+      { arguments: '{"content":"partial text"}' }
+    ])
+  })
+
   it.each(['anthropic-messages', 'openai-completions', 'openai-responses', 'google-generative-ai'] as const)(
     '%s resolves startup immediately on valid object tool-input-error without waiting for finish/onDone',
     async (transportKind) => {
@@ -240,7 +262,7 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
     }
   )
 
-  it.each([null, [], 'invalid-json', undefined])(
+  it.each([undefined, '', '   '])(
     'rejects malformed tool-input-error before startup when input is %j',
     async (badInput) => {
       const transports = createGatewayObjectTransports({ agentContext })
@@ -265,6 +287,95 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
       expect(captured.listener!.isAlive?.()).toBe(false)
     }
   )
+
+  it.each(['openai-completions', 'openai-responses', 'anthropic-messages'] as const)(
+    '%s forwards raw malformed JSON string tool-input-error without failing startup',
+    async (transportKind) => {
+      const transports = createGatewayObjectTransports({ agentContext })
+      const pending =
+        transportKind === 'anthropic-messages'
+          ? transports['anthropic-messages'](
+              { model: 'openai:gpt-4', max_tokens: 1024, messages: [], stream: true },
+              {}
+            )
+          : transportKind === 'openai-completions'
+            ? transports['openai-completions']({ model: 'openai:gpt-4', messages: [], stream: true }, {})
+            : transports['openai-responses']({ model: 'openai:gpt-4', input: [], stream: true }, {})
+
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+      const rawArgs = '{"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+
+      listener.onChunk({ type: 'tool-input-start', toolCallId: 'bad-json', toolName: 'read' })
+      const response = await waitStartup(pending as Promise<{ status: number; events: AsyncIterable<unknown> }>)
+      expect(response.status).toBe(200)
+
+      listener.onChunk({
+        type: 'tool-input-delta',
+        toolCallId: 'bad-json',
+        inputTextDelta: '{"path": "/tmp/az_ax2.png",'
+      })
+      listener.onChunk({
+        type: 'tool-input-delta',
+        toolCallId: 'bad-json',
+        inputTextDelta: ' "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+      })
+      listener.onChunk({
+        type: 'tool-input-error',
+        toolCallId: 'bad-json',
+        toolName: 'read',
+        input: rawArgs,
+        errorText:
+          'Invalid input for tool read: JSON parsing failed: Text: {"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态".\nError message: Expected \',\' or \'}\' after property value in JSON at position 69 (line 1 column 70)'
+      })
+      listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
+      await listener.onDone({} as any)
+
+      const events = await collectEvents(response.events)
+      const joined = JSON.stringify(events)
+      expect(joined).toContain('read')
+      expect(joined).toContain('az_ax2.png')
+      if (transportKind === 'anthropic-messages') {
+        const partials = events
+          .filter((e: any) => e.type === 'content_block_delta' && e.delta?.type === 'input_json_delta')
+          .map((e: any) => e.delta.partial_json)
+          .join('')
+        expect(partials).toBe(rawArgs)
+      } else if (transportKind === 'openai-completions') {
+        const args = events
+          .flatMap((e: any) => e.choices?.[0]?.delta?.tool_calls?.map((tc: any) => tc.function?.arguments ?? '') ?? [])
+          .join('')
+        expect(args).toBe(rawArgs)
+      } else {
+        expect(events).toContainEqual(
+          expect.objectContaining({ type: 'response.function_call_arguments.done', arguments: rawArgs })
+        )
+      }
+    }
+  )
+
+  it('rejects raw malformed JSON string tool-input-error on google-generative-ai', async () => {
+    const transports = createGatewayObjectTransports({ agentContext })
+    const pending = transports['google-generative-ai']({ model: 'openai:gpt-4', contents: [] }, {})
+    const settled = pending.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error })
+    )
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    captured.listener!.onChunk({
+      type: 'tool-input-error',
+      toolCallId: 'bad-call',
+      toolName: 'read_file',
+      input: 'invalid-json',
+      errorText: 'Invalid tool arguments'
+    })
+
+    const result = await settled
+    expect('error' in result).toBe(true)
+    expect((result as { error: Error }).error).toMatchObject({ message: 'Invalid tool arguments' })
+    expect(captured.listener!.isAlive?.()).toBe(false)
+  })
 
   it('rejects non-base64 Gemini file chunk before startup', async () => {
     const transports = createGatewayObjectTransports({ agentContext })

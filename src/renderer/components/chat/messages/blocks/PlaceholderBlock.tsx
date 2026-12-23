@@ -25,36 +25,32 @@ function getElapsedMs(createdAt: string): number {
   return Math.max(0, Date.now() - createdAtMs)
 }
 
-export function usePlaceholderElapsedMs(isProcessing: boolean, createdAt: string, updateIntervalMs = 100): number {
-  const [elapsedMs, setElapsedMs] = React.useState(() => (isProcessing ? getElapsedMs(createdAt) : 0))
+export function usePlaceholderElapsedMs(createdAt: string): number {
+  const [elapsedSeconds, setElapsedSeconds] = React.useState(() => Math.floor(getElapsedMs(createdAt) / 1000))
 
   React.useEffect(() => {
-    if (!isProcessing) return
-
-    const updateElapsed = () => setElapsedMs(getElapsedMs(createdAt))
-    updateElapsed()
-
-    const timer = setInterval(updateElapsed, updateIntervalMs)
+    let timer: ReturnType<typeof setTimeout>
+    const tick = () => {
+      const elapsedMs = getElapsedMs(createdAt)
+      setElapsedSeconds(Math.floor(elapsedMs / 1000))
+      timer = setTimeout(tick, 1000 - (elapsedMs % 1000))
+    }
+    tick()
 
     const handleVisibilityChange = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        updateElapsed()
-      }
+      if (document.visibilityState !== 'visible') return
+      clearTimeout(timer)
+      tick()
     }
-
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', handleVisibilityChange)
-    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
 
     return () => {
-      clearInterval(timer)
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', handleVisibilityChange)
-      }
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [createdAt, isProcessing, updateIntervalMs])
+  }, [createdAt])
 
-  return elapsedMs
+  return elapsedSeconds * 1000
 }
 
 export function formatPlaceholderElapsed(elapsedMs: number, t: Translate): string {

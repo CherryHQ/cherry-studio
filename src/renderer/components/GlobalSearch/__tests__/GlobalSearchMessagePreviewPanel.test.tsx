@@ -199,7 +199,6 @@ function createSessionMessage() {
     messageSnapshot: null,
     traceId: null,
     stats: null,
-    runtimeResumeToken: null,
     searchableText: 'session reply'
   }
 }

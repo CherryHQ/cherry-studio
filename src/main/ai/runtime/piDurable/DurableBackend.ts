@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 
+import type { AssistantMessage } from '@earendil-works/pi-ai'
 import type {
   ConversationId,
   EntryId,
@@ -17,24 +18,25 @@ import type { DurableFollowup, DurableRecoveryWork, PiDurableRuntime } from '@ch
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
-import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
 import { createPiTelemetry } from '@main/ai/observability'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import { planModelTransportRetry, type RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { Sequencer } from '@shared/utils/async'
 import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
 
-import { createPiGatewayModelBinding } from '../pi/gatewayModelBinding'
-import { createPiBehaviorHost } from '../pi/piBehaviorHost'
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
 import { readDurableRequest } from './durableRequest'
+import { createPiGatewayModelBinding } from './gatewayModelBinding'
+import { createPiBehaviorHost } from './piBehaviorHost'
+import { projectFollowupEdit } from './recoverDurableReplies'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
 type Behavior = Awaited<ReturnType<typeof createPiBehaviorHost>>
@@ -49,8 +51,8 @@ export interface DurableRoot {
     behavior(event: BehaviorEvent): void
     usage: Parameters<typeof createPiGatewayModelBinding>[3]
     retry: Parameters<typeof createPiGatewayModelBinding>[5]
-    placed(input: string | undefined): void
-    followups(queue: readonly DurableFollowup[]): void
+    placed(input: string | undefined, promotion?: { replyId?: string }): void
+    followups(queue: readonly DurableFollowup[], paused: boolean): void
   }
 }
 const logger = loggerService.withContext('DurableBackend')
@@ -61,6 +63,7 @@ export class DurableBackend {
   private readonly roots = new Map<string, DurableRoot>()
   private readonly preparedRoots = new Map<string, { root: DurableRoot; attaching: boolean }>()
   private readonly nativeRoots = new Map<ThreadId, string>()
+  private readonly transportFailures = new WeakMap<AssistantMessage, RecoverableModelTransportFailure>()
 
   private readonly retired = new Set<DurableRoot>()
   private readonly deferredReclaims = new Map<string, TaskId>()
@@ -72,15 +75,23 @@ export class DurableBackend {
 
   private constructor(private readonly registry: Registry) {}
 
+  get isStopping(): boolean {
+    return this.stopping
+  }
+
   static async restoredInput(context: AgentSessionContextRow, storage: Storage): Promise<AgentRuntimeConnectInput> {
     const session = agentSessionService.getById(context.sessionId)
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     const saved = context.nativeThreadId && (await readDurableRequest(storage, context.nativeThreadId))
     const modelId = (saved && saved.modelId) || session.model || agent?.model
     if (!agent || !modelId) throw new Error('Durable root has no executable product configuration')
+    const db = application.get('DbService').getDb()
     return {
       sessionId: session.id,
-      branchHead: context.anchorMessageId ?? undefined,
+      branchHead:
+        contexts.latestMessageIdForContextTx(db, context.sessionId, context.id) ??
+        getAgentSessionHead(db, context.sessionId) ??
+        undefined,
       agentId: agent.id,
       modelId,
       ...saved
@@ -106,12 +117,13 @@ export class DurableBackend {
     const root = await prepareDurableRoot(context.id)
     if ('status' in root) return root
     let storageOwned = true
+    const durableStoreId = context.durableStoreId!
     try {
-      const recovery = discovered ?? (await DurableBackend.readWork(context.backendId, root.storage))
+      const recovery = discovered ?? (await DurableBackend.readWork(durableStoreId, root.storage))
       const pending: DurableRoot[] = []
       const rootContexts = new Map<ThreadId, string>()
       for (const nativeId of new Set(recovery.roots.values())) {
-        const binding = contexts.rootForThread(context.backendId, nativeId)
+        const binding = contexts.rootForThread(durableStoreId, nativeId)
         if (!binding) throw new Error('Unfinished Durable conversation has no product host')
         const request =
           binding.id === context.id && !recovery.executingRoots.has(nativeId)
@@ -125,10 +137,16 @@ export class DurableBackend {
       for (const [thread, nativeId] of recovery.roots) owner.nativeRoots.set(thread, rootContexts.get(nativeId)!)
       storageOwned = false
       const created = await createPiDurableRuntime({
-        backendId: runtimeId(context.backendId),
+        backendId: runtimeId(durableStoreId),
         openStorage: async () => root.storage,
         harness: {
-          settings: { retry: { enabled: false, resumeInterrupted: true } },
+          settings: {
+            retry: {
+              enabled: false,
+              resumeInterrupted: true,
+              transportRetry: (message, state) => planModelTransportRetry(owner.transportFailures.get(message), state)
+            }
+          },
           telemetry: createPiTelemetry({
             isEnabled: () => application.get('PreferenceService').get('app.developer_mode.enabled'),
             getParent: (attributes) => {
@@ -150,30 +168,31 @@ export class DurableBackend {
           recovery,
           owns: (thread) => owner.nativeRoots.has(thread),
           configureRoot: (thread) => owner.forThread(thread).agent,
-          configureChild: async ({ thread, parent, modelKey }) => {
+          configureChild: async ({ thread, parent, modelKey, fork }) => {
             const host = owner.forThread(parent.id)
             owner.nativeRoots.set(thread.id, host.context.id)
             const binding = await host.behavior.configureChild({ thread, modelKey })
+            const inheritParentContext =
+              fork || host.desktop.snapshot.agent.configuration?.subagent_context === 'inherit'
             return {
-              ...host.desktop.agentConfig,
+              ...(inheritParentContext ? host.desktop.agentConfig : host.desktop.childAgentConfig),
               model: { provider: binding.model.provider, modelId: binding.model.id }
             }
           }
         },
-        onInputPlaced: (id, thread) => owner.forThread(thread).sink?.placed(id),
-        onFollowupsChanged: (thread, queue) => {
+        onInputPlaced: (id, thread, promotion) => owner.forThread(thread).sink?.placed(id, promotion),
+        onFollowupsChanged: (thread, queue, paused) => {
           const root = owner.forThread(thread)
           if (root.context.nativeThreadId !== thread) return
-          for (const { inputId, textPart } of queue)
-            if (textPart !== undefined) projectFollowupEdit(root.context, inputId, textPart)
-          root.sink?.followups(queue)
+          for (const edit of queue) projectFollowupEdit(root.context, edit.inputId, edit)
+          root.sink?.followups(queue, paused)
         },
-        onFollowupEdit: (thread, inputId, textPart) => {
+        onFollowupEdit: (thread, inputId, edit) => {
           const root = owner.forThread(thread)
-          if (root.context.nativeThreadId === thread) projectFollowupEdit(root.context, inputId, textPart)
+          if (root.context.nativeThreadId === thread) projectFollowupEdit(root.context, inputId, edit)
         },
         // A diagnostic only: Durable keeps its work and records a real failure as the input's outcome.
-        onError: (error) => logger.error('Durable backend failed', { backendId: context.backendId, error })
+        onError: (error) => logger.error('Durable backend failed', { durableStoreId, error })
       })
       if (created.status !== 'confirmed') {
         const { operation, code, message } = created.error
@@ -209,7 +228,7 @@ export class DurableBackend {
             throw new Error('Durable checkpoint model binding is unavailable')
       const host = owner.roots.get(context.id)!
       const opened = root.nativeId
-        ? await owner.runtime.open({ backendId: runtimeId(context.backendId), id: runtimeId(root.nativeId) })
+        ? await owner.runtime.open({ backendId: runtimeId(durableStoreId), id: runtimeId(root.nativeId) })
         : await owner.runtime.create({
             ownership: { kind: 'ownerless' },
             agent: host.agent,
@@ -276,7 +295,7 @@ export class DurableBackend {
           (...args) => host.sink?.usage?.(...args),
           this.models,
           (...args) => host.sink?.retry?.(...args),
-          [name, ...aliases]
+          { nativeProviders: [name, ...aliases], transportFailures: this.transportFailures }
         )
       }
       const binding = await bindModel(desktop.snapshot.model, desktop.snapshot.provider)
@@ -293,7 +312,7 @@ export class DurableBackend {
         emit: (event) => host.sink?.event(event),
         observe: (event) => host.sink?.behavior(event),
         usageSessionId: (thread) => this.usageSessionId(thread),
-        toolCallIdentity: (call) => this.toolCallIdentity(context.backendId, call)
+        toolCallIdentity: (call) => this.toolCallIdentity(context.durableStoreId!, call)
       })
       const host: DurableRoot = {
         context,
@@ -330,7 +349,7 @@ export class DurableBackend {
       prepared.attaching ||
       !prepared.root.sink ||
       prepared.root.context.nativeThreadId !== ref.id ||
-      prepared.root.context.backendId !== ref.backendId
+      prepared.root.context.durableStoreId !== ref.backendId
     ) {
       return runtime.open(ref)
     }
@@ -415,7 +434,7 @@ export class DurableBackend {
     const root = this.forThread(thread)
     const find = async (id: ThreadId): Promise<AgentSessionContextRow> => {
       if (id === root.context.nativeThreadId) return root.context
-      const opened = await this.runtime.open({ backendId: runtimeId(root.context.backendId), id })
+      const opened = await this.runtime.open({ backendId: runtimeId(root.context.durableStoreId!), id })
       if (opened.status !== 'confirmed') throw new Error(opened.error.message)
       try {
         const relation = await opened.value.durable.relation()
@@ -476,7 +495,7 @@ export class DurableBackend {
     ])
     const closed = this.shutdownPromise
     if (closed) await closed
-    const reopened = closed ? createSession(await openDurableStorage(contexts.backend(backendId))) : undefined
+    const reopened = closed ? createSession(await openDurableStorage(contexts.durableStore(backendId))) : undefined
     const session = reopened ?? this.runtime.durable
     try {
       await session.commit(
@@ -514,18 +533,18 @@ export class DurableBackend {
       import('@cherrystudio/agent-runtime-pi-durable')
     ])
 
-    const retiredExtensionNames = new Set(
-      candidates.flatMap((candidate) =>
-        candidate.desktop.registry
-          .snapshot()
-          .installed()
-          .map((extension) => extension.name)
-      )
+    const currentByBase = new Map(
+      root.desktop.registry
+        .snapshot()
+        .installed()
+        .map((extension) => [extensionBaseName(extension.name), extension.name] as const)
     )
-    const currentExtensionNames = root.desktop.registry
-      .snapshot()
-      .installed()
-      .map((extension) => extension.name)
+    const retiredReplacements = new Map<string, string | undefined>()
+    for (const candidate of candidates) {
+      for (const extension of candidate.desktop.registry.snapshot().installed()) {
+        retiredReplacements.set(extension.name, currentByBase.get(extensionBaseName(extension.name)))
+      }
+    }
     const rootConversationId = Number(rootThreadId) as ConversationId
 
     const reclaimed = await this.runtime.durable.commit(async (tx) => {
@@ -562,7 +581,7 @@ export class DurableBackend {
       for (const conversationId of subtree) {
         if (conversationId === rootConversationId) continue
         const doc = await tx.doc(AgentDoc, conversationId)
-        const updated = rewriteRetiredExtensions(doc.extensions, retiredExtensionNames, currentExtensionNames)
+        const updated = rewriteRetiredExtensions(doc.extensions, retiredReplacements)
         if (updated !== undefined) doc.extensions = updated
       }
       return true
@@ -625,13 +644,16 @@ export class DurableBackend {
   }
 }
 
+function extensionBaseName(name: string): string {
+  const slash = name.indexOf('/')
+  return slash === -1 ? name : name.slice(slash + 1)
+}
+
 function replaceExtensionList(
   names: readonly string[],
-  retired: ReadonlySet<string>,
-  replacement: readonly string[]
+  retired: ReadonlyMap<string, string | undefined>
 ): string[] | undefined {
   let matched = false
-  let inserted = false
   const result: string[] = []
   const seen = new Set<string>()
   const pushUnique = (name: string) => {
@@ -645,23 +667,20 @@ function replaceExtensionList(
       continue
     }
     matched = true
-    if (!inserted) {
-      inserted = true
-      for (const nextName of replacement) pushUnique(nextName)
-    }
+    const replacement = retired.get(name)
+    if (replacement) pushUnique(replacement)
   }
   return matched ? result : undefined
 }
 
 function rewriteRetiredExtensions(
   extensions: readonly string[] | { readonly add?: readonly string[]; readonly remove?: readonly string[] } | undefined,
-  retired: ReadonlySet<string>,
-  replacement: readonly string[]
+  retired: ReadonlyMap<string, string | undefined>
 ): string[] | { add?: string[]; remove?: string[] } | undefined {
-  if (Array.isArray(extensions)) return replaceExtensionList(extensions, retired, replacement)
+  if (Array.isArray(extensions)) return replaceExtensionList(extensions, retired)
   if (!extensions || typeof extensions !== 'object') return undefined
   const patch = extensions as { readonly add?: readonly string[]; readonly remove?: readonly string[] }
-  const nextAdd = patch.add ? replaceExtensionList(patch.add, retired, replacement) : undefined
+  const nextAdd = patch.add ? replaceExtensionList(patch.add, retired) : undefined
   const nextRemove = patch.remove?.some((name) => retired.has(name))
     ? patch.remove.filter((name) => !retired.has(name))
     : undefined
@@ -674,10 +693,4 @@ function rewriteRetiredExtensions(
         ? { remove: [...patch.remove] }
         : {})
   }
-}
-
-function projectFollowupEdit(context: AgentSessionContextRow, messageId: string, serialized: string): void {
-  const part = JSON.parse(serialized) as Extract<CherryMessagePart, { type: 'text' }>
-  if (part?.type !== 'text' || typeof part.text !== 'string') throw new Error('Invalid Durable follow-up text part')
-  agentSessionMessageService.applyNativeFollowupEdit(context.sessionId, context.id, messageId, part)
 }

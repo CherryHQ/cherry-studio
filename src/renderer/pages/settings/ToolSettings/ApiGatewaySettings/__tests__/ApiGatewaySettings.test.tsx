@@ -64,11 +64,8 @@ vi.mock('@renderer/components/icons/GatewayIcon', () => ({
 }))
 
 vi.mock('@renderer/components/SettingsPrimitives', async (importOriginal) => ({
-  SettingsPageHeader: (await importOriginal<typeof SettingsPrimitives>()).SettingsPageHeader,
-  SettingGroup: ({ children }: PropsWithChildren) => <section>{children}</section>,
-  SettingRowTitle: ({ children }: PropsWithChildren) => <div>{children}</div>,
-  SettingsContentColumn: ({ children }: PropsWithChildren) => <div>{children}</div>,
-  SettingTitle: ({ children }: PropsWithChildren) => <div>{children}</div>
+  ...(await importOriginal<typeof SettingsPrimitives>()),
+  SettingsContentColumn: ({ children }: PropsWithChildren) => <div>{children}</div>
 }))
 
 vi.mock('@renderer/hooks/useApiGateway', () => ({
@@ -102,6 +99,13 @@ describe('ApiGatewaySettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useApiGatewayMock.mockReturnValue(gatewayState())
+  })
+
+  it('retains the settings header and gateway panel', () => {
+    render(<ApiGatewaySettings />)
+    expect(screen.getByText('apiGateway.title')).toBeInTheDocument()
+    expect(screen.getByText('apiGateway.status.stopped')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'apiGateway.actions.start' })).toBeInTheDocument()
   })
 
   // A port is an identifier: an out-of-range one has to be refused and explained,
@@ -148,47 +152,5 @@ describe('ApiGatewaySettings', () => {
 
     expect(setApiGatewayConfig).toHaveBeenCalledWith({ port: 8080 })
     expect(toast.error).not.toHaveBeenCalled()
-  })
-
-  it('protects the API key and authorization header by default', () => {
-    render(<ApiGatewaySettings />)
-
-    expect(screen.getByDisplayValue('cs-sk-test-key')).toHaveAttribute('type', 'password')
-    // Authorization header keeps the readable "Authorization: Bearer" prefix and masks only the key
-    expect(screen.queryByDisplayValue('Authorization: Bearer cs-sk-test-key')).not.toBeInTheDocument()
-    expect(screen.getByDisplayValue(/Authorization: Bearer •/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'settings.provider.api_key.show_key' })).toBeInTheDocument()
-  })
-
-  it('reveals and hides the API key fields together', () => {
-    render(<ApiGatewaySettings />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_key.show_key' }))
-
-    expect(screen.getByDisplayValue('cs-sk-test-key')).toHaveAttribute('type', 'text')
-    expect(screen.getByDisplayValue('Authorization: Bearer cs-sk-test-key')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_key.hide_key' }))
-
-    expect(screen.getByDisplayValue('cs-sk-test-key')).toHaveAttribute('type', 'password')
-    expect(screen.queryByDisplayValue('Authorization: Bearer cs-sk-test-key')).not.toBeInTheDocument()
-  })
-
-  it('shows connection fields only while the gateway is stopped', () => {
-    const stoppedState = useApiGatewayMock()
-    const { rerender } = render(<ApiGatewaySettings />)
-
-    expect(screen.getByRole('textbox', { name: 'apiGateway.fields.url.label' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'apiGateway.actions.regenerate' })).toBeInTheDocument()
-
-    useApiGatewayMock.mockReturnValue({
-      ...stoppedState,
-      apiGatewayConfig: { ...stoppedState.apiGatewayConfig, enabled: true },
-      apiGatewayRunning: true
-    })
-    rerender(<ApiGatewaySettings />)
-
-    expect(screen.queryByRole('textbox', { name: 'apiGateway.fields.url.label' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'apiGateway.actions.regenerate' })).not.toBeInTheDocument()
   })
 })

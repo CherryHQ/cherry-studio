@@ -11,7 +11,6 @@ import { loggerService } from '@logger'
 import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { Attributes, AttributeValue, SpanEntity } from '@shared/data/types/trace'
 import type { TraceDataCursor, TraceDataResult } from '@shared/data/types/trace'
-import { IpcChannel } from '@shared/IpcChannel'
 
 import { convertSpanToSpanEntity } from '../core/spanConvert'
 import { estimateTraceValueBytes } from './traceSize'
@@ -135,10 +134,6 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
   // so store eviction and flush clearing need no bookkeeping here. A miss just re-measures once.
   private readonly spanEventBytes = new WeakMap<SpanEntity, number>()
 
-  protected async onInit() {
-    this.registerIpcHandlers()
-  }
-
   /**
    * Activate only when developer_mode is enabled at startup.
    * Runtime preference changes take effect after restart — no runtime activate/deactivate.
@@ -164,12 +159,6 @@ export class TraceStorageService extends BaseService implements TraceStore, Acti
   async onDeactivate() {
     this.store.clear()
     this.clearPendingEvents()
-  }
-
-  private registerIpcHandlers() {
-    this.ipcHandle(IpcChannel.TRACE_GET_DATA, (_, topicId: string, traceId: string, cursor?: TraceDataCursor) =>
-      this.getTraceData(topicId, traceId, cursor)
-    )
   }
 
   createSpan: (span: ReadableSpan) => void = (span: ReadableSpan) => {

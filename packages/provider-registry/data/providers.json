@@ -760,9 +760,9 @@
       "id": "radeon-cloud",
       "metadata": {
         "website": {
-          "apiKey": "https://developer.amd.com.cn/radeon/tokenfactory?source=cherry-studio",
+          "apiKey": "https://developer.amd.com.cn/login?source=pJDtMPfnY&returnUrl=https%3A%2F%2Fdeveloper.amd.com.cn%2Fradeon%2Ftokenfactory",
           "docs": "https://developer.amd.com.cn/radeon/",
-          "models": "https://developer.amd.com.cn/radeon/tokenfactory?source=cherry-studio",
+          "models": "https://developer.amd.com.cn/login?source=pJDtMPfnY&returnUrl=https%3A%2F%2Fdeveloper.amd.com.cn%2Fradeon%2Ftokenfactory",
           "official": "https://developer.amd.com.cn/radeon/"
         }
       },
@@ -2967,7 +2967,39 @@
       },
       "name": "minimax-global",
       "presetProviderId": "minimax"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Command Code - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.commandcode.ai/provider/v1"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.commandcode.ai/provider/v1",
+          "modelsApiUrls": {
+            "default": "https://api.commandcode.ai/provider/v1/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://api.commandcode.ai/provider/v1"
+        }
+      },
+      "id": "commandcode",
+      "metadata": {
+        "website": {
+          "apiKey": "https://commandcode.ai/settings/keys",
+          "docs": "https://commandcode.ai/docs/provider",
+          "models": "https://commandcode.ai/models",
+          "official": "https://commandcode.ai"
+        }
+      },
+      "name": "Command Code"
     }
   ],
-  "version": "5179a16fddc562d9"
+  "version": "30518558c1636167"
 }

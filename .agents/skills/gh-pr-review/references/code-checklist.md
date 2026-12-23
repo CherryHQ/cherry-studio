@@ -145,6 +145,8 @@ Improvements to code quality, performance, and maintainability.
 - Changed logic paths have corresponding test cases
 - Boundary conditions have test coverage
 - Error paths have test coverage
+- New or materially changed business tests name the concrete contract violation they guard against: a plausible faulty implementation that still passes the old suite and fails the new assertion (fault evidence per the [testing reference](../../../../docs/dev/references/testing/README.md#fault-evidence-for-new-or-materially-changed-business-tests))
+- High-risk persistence, permission, and race scenarios have that evidence independently verified; a second opinion of "looks covered" without re-running the fault or inspecting the distinguishing assertion is not sufficient
 
 ### B7. Regression Risk
 > Flag only — report for awareness, do not auto-fix.

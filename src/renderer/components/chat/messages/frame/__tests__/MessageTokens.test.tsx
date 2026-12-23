@@ -6,6 +6,7 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
 import type { Topic } from '@renderer/types/topic'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessageListProvider } from '../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem, type MessageListProviderValue } from '../../types'
@@ -105,7 +106,8 @@ function createMessage(
 
 function renderWithProvider(
   message: MessageListItem,
-  aiUsageMessageKind?: MessageListProviderValue['meta']['aiUsageMessageKind']
+  aiUsageMessageKind?: MessageListProviderValue['meta']['aiUsageMessageKind'],
+  parts: CherryMessagePart[] = [{ type: 'text', text: 'Example reply' }]
 ) {
   const locateMessage = vi.fn()
   const value: MessageListProviderValue = {
@@ -113,7 +115,7 @@ function renderWithProvider(
       topic,
       messages: [message],
       partsByMessageId: {
-        [message.id]: []
+        [message.id]: parts
       },
       hasOlder: false,
       messageNavigation: 'none',
@@ -189,7 +191,28 @@ describe('MessageTokens', () => {
     expect(screen.getByRole('button', { name: '3.3K Tokens' })).toBeInTheDocument()
   })
 
-  it('shows localized unavailable values without false throughput for empty runtime token counters', () => {
+  it.each([
+    ['marker-only reply', [{ type: 'step-start' }]],
+    ['reasoning-only reply', [{ type: 'reasoning', text: 'I should check the source.', state: 'done' }]]
+  ] as const)('retains billed usage without showing generation speed for a %s', (_scenario, parts) => {
+    const message = createMessage('assistant', {
+      inputTokens: 36_430,
+      outputTokens: 8192,
+      totalTokens: 44_622,
+      costs: [{ currency: 'USD', amount: 0.30956, computedRequestCount: 0, providerReportedRequestCount: 1 }],
+      providerPerformance: { measuredOutputTokens: 8192, generationDurationMs: 142 },
+      runtimeTiming: { startedAt: 1_000, completedAt: 81_800, spans: [] }
+    })
+    renderWithProvider(message, 'chat', [...parts])
+
+    expect(screen.getByRole('button', { name: '44.6K Tokens' })).toBeInTheDocument()
+    openDetails()
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('8,192 Tokens')
+    expect(screen.getByText('Billed by provider')).toBeInTheDocument()
+    expect(screen.queryByText(/Tokens\/s/)).not.toBeInTheDocument()
+  })
+
+  it('hides unknown token counters while retaining measured performance details', () => {
     renderWithProvider(
       createMessage('assistant', {
         inputTokens: 0,
@@ -200,15 +223,17 @@ describe('MessageTokens', () => {
       })
     )
 
-    expect(screen.getByRole('button', { name: 'Not available Tokens' })).toHaveClass('message-tokens')
-    expect(screen.queryByRole('button', { name: '0 Tokens' })).not.toBeInTheDocument()
-    openDetails()
-    expect(getDetailsCard()).not.toHaveTextContent('0 Tokens/s')
-    expect(screen.getByTestId('message-metric-speed')).toHaveTextContent('Model generation TPSNot available')
-    expect(getDetailsCard()).not.toHaveTextContent('End-to-end throughput')
+    expect(screen.queryByRole('button', { name: /Tokens/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'More details' })).toBeEnabled()
   })
 
-  it('shows unavailable after reloading an Agent message with cost but no token counts', () => {
+  it('retains known historical timing when token counts are absent', () => {
+    renderWithProvider(createMessage('assistant', { timeCompletionMs: 1000 }))
+    expect(screen.getByRole('button', { name: 'More details' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /Tokens/ })).not.toBeInTheDocument()
+  })
+
+  it('retains known cost details after reloading a message without token counts', () => {
     const row = {
       id: 'agent-message-1',
       sessionId: 'agent-session-1',
@@ -239,12 +264,8 @@ describe('MessageTokens', () => {
 
     renderWithProvider(reloadedMessage, 'agent-session')
 
-    openDetails()
-
-    expect(screen.getByRole('button', { name: 'Not available Tokens' })).toHaveClass('message-tokens')
-    expect(screen.getByTestId('message-metric-input')).toHaveTextContent('InputNot available')
-    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('OutputNot available')
-    expect(screen.getByTestId('message-cost')).toHaveTextContent('$0.0123')
+    expect(screen.queryByRole('button', { name: /Tokens/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cost' })).toBeEnabled()
   })
 
   it('shows the frozen model identity, provider display name, and a full local creation time', () => {

@@ -14,6 +14,7 @@ import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
 import {
   CHERRY_CLOUD_PROVIDER_ID,
   CHERRYAI_API_BASE_URL,
+  CHERRYAI_DEFAULT_MODEL_CONTEXT_WINDOW,
   CHERRYAI_DEFAULT_MODEL_ID,
   CHERRYAI_DEFAULT_UNIQUE_MODEL_ID,
   CHERRYAI_PROVIDER_ID
@@ -68,7 +69,8 @@ describe('CherryAiDefaultModelSeeder', () => {
     expect(model).toMatchObject({
       id: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID,
       providerId: CHERRYAI_PROVIDER_ID,
-      modelId: CHERRYAI_DEFAULT_MODEL_ID
+      modelId: CHERRYAI_DEFAULT_MODEL_ID,
+      contextWindow: CHERRYAI_DEFAULT_MODEL_CONTEXT_WINDOW
     })
   })
 
@@ -153,5 +155,38 @@ describe('CherryAiDefaultModelSeeder', () => {
 
     expect(provider?.name).toBe('Renamed CherryAI')
     expect(model?.id).toBe(CHERRYAI_DEFAULT_UNIQUE_MODEL_ID)
+  })
+
+  async function insertDefaultModel(contextWindow: number | null) {
+    new CherryAiDefaultModelSeeder().run(dbh.db)
+    await dbh.db
+      .update(userModelTable)
+      .set({ contextWindow })
+      .where(eq(userModelTable.id, CHERRYAI_DEFAULT_UNIQUE_MODEL_ID))
+  }
+
+  async function readDefaultModelContextWindow() {
+    const [model] = await dbh.db
+      .select({ contextWindow: userModelTable.contextWindow })
+      .from(userModelTable)
+      .where(eq(userModelTable.id, CHERRYAI_DEFAULT_UNIQUE_MODEL_ID))
+      .limit(1)
+    return model?.contextWindow
+  }
+
+  it('backfills the context window on a default model seeded without one', async () => {
+    await insertDefaultModel(null)
+
+    new CherryAiDefaultModelSeeder().run(dbh.db)
+
+    expect(await readDefaultModelContextWindow()).toBe(CHERRYAI_DEFAULT_MODEL_CONTEXT_WINDOW)
+  })
+
+  it('keeps a context window the user already set on the default model', async () => {
+    await insertDefaultModel(32_768)
+
+    new CherryAiDefaultModelSeeder().run(dbh.db)
+
+    expect(await readDefaultModelContextWindow()).toBe(32_768)
   })
 })

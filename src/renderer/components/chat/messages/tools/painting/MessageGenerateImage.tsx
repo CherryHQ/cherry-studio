@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Spinner } from '@cherrystudio/ui'
 import { useOptionalMessageListActions } from '@renderer/components/chat/messages/MessageListProvider'
+import { ipcApi } from '@renderer/ipc'
 import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
 import { toSafeFileUrl } from '@shared/utils/file'
 
@@ -59,7 +60,7 @@ function useGeneratedImageUrls(items: Array<{ id: string; name: string }>): {
     void Promise.all(
       list.map(async (id) => {
         try {
-          return toSafeFileUrl(await window.api.file.getPhysicalPath({ id }), null)
+          return toSafeFileUrl(await ipcApi.request('file.get_physical_path', { id }), null)
         } catch {
           return null
         }
@@ -78,7 +79,7 @@ function useGeneratedImageUrls(items: Array<{ id: string; name: string }>): {
 }
 
 const NoteText = ({ children }: { children: React.ReactNode }) => (
-  <span className="flex min-w-0 items-center py-0.5 text-[13px] text-muted-foreground leading-5">{children}</span>
+  <span className="flex min-w-0 items-center py-0.5 text-[13px] leading-5 text-muted-foreground">{children}</span>
 )
 
 export const MessageGenerateImageToolTitle = ({

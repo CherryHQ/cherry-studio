@@ -8,6 +8,7 @@ import { defangSystemReminderTags } from './untrustedContent'
  */
 const SYSTEM_REMINDER_OPEN = '<system-reminder>'
 const SYSTEM_REMINDER_CLOSE = '</system-reminder>'
+export const CLAUDE_CODE_RUNTIME_CONTEXT_PREFIX = 'Context from Claude Code runtime:\n'
 
 export function wrapSteerReminder(text: string): string {
   // Defang any literal <system-reminder> open/close tags in the user text by escaping their `<`, so a
