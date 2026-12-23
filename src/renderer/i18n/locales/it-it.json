@@ -3378,6 +3378,7 @@
   "local_agents.uninstall_success": "Disinstallato. Le impostazioni e la cronologia delle chat sono state conservate.",
   "local_agents.uninstall_title": "Disinstallare {{name}}?",
   "local_agents.uninstalling": "Disinstallazione…",
+  "local_agents.verification_failed": "Verifica non riuscita",
   "marketplace.added": "Aggiunto",
   "marketplace.agent_category.academic": "Ambito accademico",
   "marketplace.agent_category.analysis": "Analisi",

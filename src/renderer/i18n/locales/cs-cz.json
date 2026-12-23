@@ -3382,6 +3382,7 @@
   "local_agents.uninstall_success": "Odinstalováno. Nastavení a historie chatu zůstaly zachovány.",
   "local_agents.uninstall_title": "Odinstalovat {{name}}?",
   "local_agents.uninstalling": "Odinstalace…",
+  "local_agents.verification_failed": "Ověření se nezdařilo",
   "marketplace.added": "Přidáno",
   "marketplace.agent_category.academic": "Akademická sféra",
   "marketplace.agent_category.analysis": "Analýza",

@@ -3378,6 +3378,7 @@
   "local_agents.uninstall_success": "已卸载，配置和聊天历史已保留。",
   "local_agents.uninstall_title": "卸载 {{name}}？",
   "local_agents.uninstalling": "正在卸载…",
+  "local_agents.verification_failed": "验证失败",
   "marketplace.added": "已添加",
   "marketplace.agent_category.academic": "学术",
   "marketplace.agent_category.analysis": "分析",

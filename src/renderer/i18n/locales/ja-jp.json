@@ -3378,6 +3378,7 @@
   "local_agents.uninstall_success": "アンインストールしました。設定と会話履歴は保持されています。",
   "local_agents.uninstall_title": "{{name}} をアンインストールしますか？",
   "local_agents.uninstalling": "アンインストール中…",
+  "local_agents.verification_failed": "検証に失敗しました",
   "marketplace.added": "追加済み",
   "marketplace.agent_category.academic": "アカデミック",
   "marketplace.agent_category.analysis": "分析",

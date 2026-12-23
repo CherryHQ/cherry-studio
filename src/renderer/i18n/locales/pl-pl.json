@@ -3416,6 +3416,7 @@
   "local_agents.uninstall_success": "Odinstalowano. Ustawienia i historia czatów zostały zachowane.",
   "local_agents.uninstall_title": "Odinstalować {{name}}?",
   "local_agents.uninstalling": "Odinstalowywanie…",
+  "local_agents.verification_failed": "Weryfikacja nie powiodła się",
   "marketplace.added": "Dodano",
   "marketplace.agent_category.academic": "Świat akademicki",
   "marketplace.agent_category.analysis": "Analiza",

@@ -3378,6 +3378,7 @@
   "local_agents.uninstall_success": "Desinstalado. As definições e conversas foram mantidas.",
   "local_agents.uninstall_title": "Desinstalar {{name}}?",
   "local_agents.uninstalling": "A desinstalar…",
+  "local_agents.verification_failed": "Falha na verificação",
   "marketplace.added": "Adicionado",
   "marketplace.agent_category.academic": "Académico",
   "marketplace.agent_category.analysis": "Análise",

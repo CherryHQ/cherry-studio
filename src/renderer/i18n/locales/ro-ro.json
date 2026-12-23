@@ -3382,6 +3382,7 @@
   "local_agents.uninstall_success": "Dezinstalat. Setările și istoricul conversațiilor s-au păstrat.",
   "local_agents.uninstall_title": "Dezinstalați {{name}}?",
   "local_agents.uninstalling": "Se dezinstalează…",
+  "local_agents.verification_failed": "Verificarea a eșuat",
   "marketplace.added": "Adăugat",
   "marketplace.agent_category.academic": "Mediul academic",
   "marketplace.agent_category.analysis": "Analiză",

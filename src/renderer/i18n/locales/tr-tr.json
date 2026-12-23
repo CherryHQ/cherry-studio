@@ -3378,6 +3378,7 @@
   "local_agents.uninstall_success": "Kaldırıldı. Ayarlar ve sohbet geçmişi korundu.",
   "local_agents.uninstall_title": "{{name}} kaldırılsın mı?",
   "local_agents.uninstalling": "Kaldırılıyor…",
+  "local_agents.verification_failed": "Doğrulama başarısız oldu",
   "marketplace.added": "Eklendi",
   "marketplace.agent_category.academic": "Akademik",
   "marketplace.agent_category.analysis": "Analiz",
