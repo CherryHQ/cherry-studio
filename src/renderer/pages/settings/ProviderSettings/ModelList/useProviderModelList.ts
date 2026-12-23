@@ -34,6 +34,7 @@ export interface ProviderModelListHeaderSurface {
   selectedFilter: ModelListFilter
   setSelectedFilter: (filter: ModelListFilter) => void
   typeCounts: ModelListCapabilityCounts
+  succeededModelCount: number
   failedModelCount: number
 }
 
@@ -118,6 +119,10 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
   )
 
   const modelStatuses = useModelListHealthRun().completedModelStatuses
+  const succeededModelIds = useMemo(
+    () => new Set(modelStatuses.filter((status) => status.kind === 'ok').map((status) => status.model.id)),
+    [modelStatuses]
+  )
   const fullyFailedModelIds = useMemo(
     () => new Set(modelStatuses.filter(isModelCompletelyFailed).map((status) => status.model.id)),
     [modelStatuses]
@@ -129,16 +134,20 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
         models: optimisticModels,
         searchText,
         selectedFilter,
+        succeededModelIds,
         failedModelIds: fullyFailedModelIds
       }),
-    [fullyFailedModelIds, optimisticModels, searchText, selectedFilter]
+    [fullyFailedModelIds, optimisticModels, searchText, selectedFilter, succeededModelIds]
   )
 
   useEffect(() => {
-    if (selectedFilter === 'failed' && derivedState.failedModelCount === 0) {
+    if (
+      (selectedFilter === 'failed' && derivedState.failedModelCount === 0) ||
+      (selectedFilter === 'succeeded' && derivedState.succeededModelCount === 0)
+    ) {
       setSelectedFilter('all')
     }
-  }, [derivedState.failedModelCount, selectedFilter])
+  }, [derivedState.failedModelCount, derivedState.succeededModelCount, selectedFilter])
 
   useEffect(() => {
     const validModelIds = new Set(models.map((model) => model.id))
@@ -294,6 +303,7 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
     selectedFilter,
     setSelectedFilter,
     typeCounts: derivedState.capabilityModelCounts,
+    succeededModelCount: derivedState.succeededModelCount,
     failedModelCount: derivedState.failedModelCount
   }
 

@@ -105,62 +105,55 @@ describe('useProviderModelList', () => {
     expect(result.current.sections.enabledSections.flatMap((section) => section.items)).toEqual([{ model: models[0] }])
   })
 
-  it('returns to all models when a rerun invalidates the failed filter', async () => {
-    const failedStatus = {
-      kind: 'failed',
-      model: models[0],
-      status: 'failed',
-      checking: false,
-      keyResults: [
+  describe.each(['failed', 'succeeded'] as const)('%s filter recovery', (filter) => {
+    beforeEach(() => {
+      const succeeded = filter === 'succeeded'
+      const kind = succeeded ? 'ok' : 'failed'
+      const status = succeeded ? 'success' : 'failed'
+      completedModelStatusesMock.mockReturnValue([
         {
-          kind: 'failed',
-          credential: { kind: 'provider-auth', id: 'provider-auth', key: '' },
-          status: 'failed',
-          checking: false
+          kind,
+          model: models[0],
+          status,
+          checking: false,
+          keyResults: [
+            { kind, credential: { kind: 'provider-auth', id: 'provider-auth', key: '' }, status, checking: false }
+          ]
         }
-      ]
-    }
-    completedModelStatusesMock.mockReturnValue([failedStatus])
+      ])
+    })
 
-    const { result, rerender } = renderHook(() => useProviderModelList({ providerId: 'openai' }))
-    act(() => result.current.header.setSelectedFilter('failed'))
-    expect(result.current.header.selectedFilter).toBe('failed')
+    it('returns to all models when a rerun clears completed results', async () => {
+      const { result, rerender } = renderHook(() => useProviderModelList({ providerId: 'openai' }))
+      act(() => result.current.header.setSelectedFilter(filter))
+      expect(result.current.header.selectedFilter).toBe(filter)
 
-    completedModelStatusesMock.mockReturnValue([])
-    rerender()
+      completedModelStatusesMock.mockReturnValue([])
+      rerender()
 
-    await waitFor(() => expect(result.current.header.selectedFilter).toBe('all'))
+      await waitFor(() => expect(result.current.header.selectedFilter).toBe('all'))
+    })
+
+    it('returns to all when search hides every result for the selected filter', async () => {
+      const { result } = renderHook(() => useProviderModelList({ providerId: 'openai' }))
+      act(() => result.current.header.setSelectedFilter(filter))
+      expect(result.current.header.selectedFilter).toBe(filter)
+
+      act(() => result.current.header.setSearchText('Beta'))
+
+      await waitFor(() => {
+        const count =
+          filter === 'succeeded' ? result.current.header.succeededModelCount : result.current.header.failedModelCount
+        expect(count).toBe(0)
+        expect(result.current.header.selectedFilter).toBe('all')
+        expect(result.current.sections.enabledSections.flatMap((section) => section.items)).toEqual([
+          { model: models[1] }
+        ])
+      })
+    })
   })
 
-  it('returns to all models when search hides every failed model', async () => {
-    const failedStatus = {
-      kind: 'failed',
-      model: models[0],
-      status: 'failed',
-      checking: false,
-      keyResults: [
-        {
-          kind: 'failed',
-          credential: { kind: 'provider-auth', id: 'provider-auth', key: '' },
-          status: 'failed',
-          checking: false
-        }
-      ]
-    }
-    completedModelStatusesMock.mockReturnValue([failedStatus])
-
-    const { result } = renderHook(() => useProviderModelList({ providerId: 'openai' }))
-    act(() => result.current.header.setSelectedFilter('failed'))
-    expect(result.current.header.selectedFilter).toBe('failed')
-
-    act(() => result.current.header.setSearchText('Beta'))
-
-    await waitFor(() => expect(result.current.header.failedModelCount).toBe(0))
-    await waitFor(() => expect(result.current.header.selectedFilter).toBe('all'))
-    expect(result.current.sections.enabledSections.flatMap((section) => section.items)).toEqual([{ model: models[1] }])
-  })
-
-  it('keeps the failed filter exact for a provider with 100+ models', () => {
+  it('keeps the result filters exact for a provider with 100+ models', () => {
     const scaledModels = Array.from({ length: 120 }, (_, index) => ({
       id: `openai::model-${index}`,
       name: `Model ${index}`,
@@ -188,6 +181,7 @@ describe('useProviderModelList', () => {
 
     const fullyFailed = scaledModels.slice(0, 30)
     const partiallyFailed = scaledModels.slice(30, 45)
+    const succeeded = scaledModels.slice(45, 119)
 
     completedModelStatusesMock.mockReturnValue([
       ...fullyFailed.map((model) => ({
@@ -204,14 +198,22 @@ describe('useProviderModelList', () => {
         checking: false,
         keyResults: [failedKey, okKey]
       })),
-      ...scaledModels.slice(45).map((model) => ({
+      ...succeeded.map((model) => ({
         kind: 'ok',
         model,
         status: 'success',
         checking: false,
         keyResults: [okKey],
         latency: 10
-      }))
+      })),
+      {
+        kind: 'skipped',
+        model: scaledModels[119],
+        status: 'not_checked',
+        checking: false,
+        keyResults: [],
+        skipReason: { kind: 'unsupported_probe' }
+      }
     ])
 
     const { result } = renderHook(() => useProviderModelList({ providerId: 'openai' }))
@@ -224,6 +226,15 @@ describe('useProviderModelList', () => {
     const filtered = result.current.sections.enabledSections.flatMap((section) => section.items)
     expect(filtered).toHaveLength(30)
     expect(filtered.map((item) => item.model.id).sort()).toEqual(fullyFailed.map((model) => model.id).sort())
+
+    expect(result.current.header.succeededModelCount).toBe(74)
+    act(() => result.current.header.setSelectedFilter('succeeded'))
+    expect(
+      result.current.sections.enabledSections
+        .flatMap((section) => section.items)
+        .map((item) => item.model.id)
+        .sort()
+    ).toEqual(succeeded.map((model) => model.id).sort())
 
     // The filter is a read-only view: clearing it brings every model back.
     act(() => result.current.header.setSelectedFilter('all'))

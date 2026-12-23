@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { MODEL_LIST_CAPABILITY_FILTERS, type ModelListCapabilityCounts } from '../modelListDerivedState'
@@ -37,6 +38,7 @@ const baseProps = {
   selectedFilter: 'all' as const,
   setSelectedFilter: vi.fn(),
   typeCounts: emptyTypeCounts,
+  succeededModelCount: 0,
   failedModelCount: 0,
   groupsExpanded: true,
   onToggleGroupsExpanded: vi.fn()
@@ -121,13 +123,32 @@ describe('ModelListHeader', () => {
     expect(screen.getByRole('tab', { name: 'models.type.text' })).toBeInTheDocument()
   })
 
-  it('shows the failed-model filter only when the latest check found failures', () => {
+  it('shows each result filter when it has matches and lists succeeded before failed', async () => {
+    const user = userEvent.setup()
     const { rerender } = render(<ModelListHeader {...baseProps} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'settings.models.filter.label' }))
-    expect(screen.queryByRole('tab', { name: 'settings.models.check.filter_failed' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'settings.models.filter.label' }))
+    const succeededLabel = 'settings.models.check.filter_succeeded'
+    const failedLabel = 'settings.models.check.filter_failed'
+    expect(screen.queryByRole('tab', { name: succeededLabel })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: failedLabel })).not.toBeInTheDocument()
 
     rerender(<ModelListHeader {...baseProps} failedModelCount={2} />)
-    expect(screen.getByRole('tab', { name: 'settings.models.check.filter_failed' })).toBeInTheDocument()
+    expect(within(screen.getByRole('tab', { name: failedLabel })).getByText('2')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: succeededLabel })).not.toBeInTheDocument()
+
+    rerender(<ModelListHeader {...baseProps} succeededModelCount={3} />)
+    expect(within(screen.getByRole('tab', { name: succeededLabel })).getByText('3')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: failedLabel })).not.toBeInTheDocument()
+
+    rerender(<ModelListHeader {...baseProps} succeededModelCount={3} failedModelCount={2} />)
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.slice(1, 3)).toEqual([
+      screen.getByRole('tab', { name: succeededLabel }),
+      screen.getByRole('tab', { name: failedLabel })
+    ])
+
+    await user.click(screen.getByRole('tab', { name: succeededLabel }))
+    expect(baseProps.setSelectedFilter).toHaveBeenCalledWith('succeeded')
   })
 })
