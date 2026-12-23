@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { Button, Checkbox, RowFlex } from '@cherrystudio/ui'
 import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { cn } from '@renderer/utils/style'
 
@@ -198,24 +199,25 @@ interface HistoryTitleButtonProps {
 }
 
 export const HistoryTitleButton = ({ title, onOpen }: HistoryTitleButtonProps) => (
-  <span
-    data-history-record-title
-    role="button"
-    tabIndex={0}
-    className="text-muted-foreground -mx-1 block w-full max-w-full min-w-0 cursor-pointer truncate rounded-sm px-1 py-0 text-left font-medium transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-hidden"
-    title={title}
-    onClick={(event) => {
-      event.stopPropagation()
-      onOpen?.()
-    }}
-    onKeyDown={(event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return
-      event.preventDefault()
-      event.stopPropagation()
-      onOpen?.()
-    }}>
-    {title}
-  </span>
+  <OverflowTitle title={title}>
+    <span
+      data-history-record-title
+      role="button"
+      tabIndex={0}
+      className="text-muted-foreground -mx-1 block w-full max-w-full min-w-0 cursor-pointer truncate rounded-sm px-1 py-0 text-left font-medium transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-hidden"
+      onClick={(event) => {
+        event.stopPropagation()
+        onOpen?.()
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        event.stopPropagation()
+        onOpen?.()
+      }}>
+      {title}
+    </span>
+  </OverflowTitle>
 )
 
 interface HistoryActionsCellProps<TContext = unknown> {
@@ -308,7 +310,6 @@ const PinActionButton = ({ isPinned, pinLabel, unpinLabel, onClick }: PinActionB
       className="text-muted-foreground hover:bg-accent hover:text-foreground"
       data-testid="history-pin-button"
       size="icon-sm"
-      title={label}
       variant="ghost"
       onClick={(event) => {
         event.stopPropagation()

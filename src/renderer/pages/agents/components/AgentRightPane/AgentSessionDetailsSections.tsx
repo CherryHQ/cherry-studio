@@ -26,6 +26,7 @@ import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useAgentOverviewSlots } from '@renderer/components/plugins/AgentOverviewSlots'
 import { technical, StreamText } from '@renderer/components/StreamText'
 import { usePreference } from '@renderer/data/hooks/usePreference'
@@ -232,9 +233,9 @@ function WorkflowRunTaskList({ tasks, sessionId }: { tasks: AgentRunTask[]; sess
           <div key={task.id} className="flex min-w-0 items-start gap-1.5 rounded-md py-0.5">
             <TaskStatusIcon compact status={task.status} />
             <div className="min-w-0 flex-1">
-              <div title={task.workflowName ?? task.title} className="truncate text-xs leading-5">
-                {task.workflowName ?? task.title}
-              </div>
+              <OverflowTitle title={task.workflowName ?? task.title}>
+                <div className="truncate text-xs leading-5">{task.workflowName ?? task.title}</div>
+              </OverflowTitle>
               {task.summary && task.summary !== task.workflowName && task.summary !== task.title ? (
                 <div className="line-clamp-2 text-[11px] leading-4 wrap-break-word text-muted-foreground">
                   {task.summary}
@@ -569,9 +570,9 @@ export function AgentSessionDetailsSections({
                   key={JSON.stringify([row.ownerId, row.appId])}
                   className="flex min-w-0 items-center gap-1.5 py-0.5 text-xs">
                   <ComputerUseAppIcon app={{ name: name ?? row.label, identity: row.appIdentity }} />
-                  <span title={name} className="min-w-0 flex-1 truncate">
-                    {name}
-                  </span>
+                  <OverflowTitle title={name}>
+                    <span className="min-w-0 flex-1 truncate">{name}</span>
+                  </OverflowTitle>
                   <span className="text-muted-foreground">{statusLabels[row.status]}</span>
                   {(row.status === 'opening' || row.status === 'active') && (
                     <Tooltip content={stopLabel}>

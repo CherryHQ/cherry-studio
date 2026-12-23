@@ -1110,4 +1110,25 @@ describe('TypeValidationError carrying a provider error object (#27974)', () => 
       providerErrorCategory: 'content'
     })
   })
+
+  it('unwraps flat { code, message } provider error payloads without an outer error wrapper (#20940)', () => {
+    const payload = {
+      code: 'InvalidParameter',
+      message: "Invalid 'id': message id must be a string starting with 'msg_'",
+      request_id: 'req-123'
+    }
+    expect(extractProviderErrorFromValidationValue(payload)).toMatchObject({
+      code: 'InvalidParameter',
+      message: "Invalid 'id': message id must be a string starting with 'msg_'"
+    })
+
+    // Non-error Responses event envelopes must not be mistaken for flat error payloads.
+    expect(
+      extractProviderErrorFromValidationValue({
+        type: 'response.output_text.delta',
+        code: 'noop',
+        message: 'not an error'
+      })
+    ).toBeUndefined()
+  })
 })

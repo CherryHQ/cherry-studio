@@ -22,6 +22,7 @@ import { useOptionalExtensionsContext } from '@renderer/components/extensions/Ex
 import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
 import { CliIcon } from '@renderer/components/icons/CliIcon'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
   SettingDivider,
@@ -189,11 +190,11 @@ function ScanCandidateRow({
             <SourceToolBadges sources={sources} />
           </div>
           {description && (
-            <Tooltip title={description} delay={1000} asChild>
+            <OverflowTooltip content={description} delay={1000} asChild>
               <p tabIndex={0} className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">
                 {description}
               </p>
-            </Tooltip>
+            </OverflowTooltip>
           )}
           {warningNote && <p className="mt-0.5 text-xs text-warning">{warningNote}</p>}
         </div>
@@ -483,17 +484,15 @@ export function ExtensionsScanPage() {
         help={t('extensions.scan.description')}
         className="mb-3 shrink-0 items-center justify-start gap-x-1.5"
         action={
-          <Tooltip title={t('common.refresh')} asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('common.refresh')}
-              disabled={isRefreshing}
-              className="size-8 text-muted-foreground"
-              onClick={() => void handleRefresh()}>
-              <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} aria-hidden />
-            </Button>
-          </Tooltip>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('common.refresh')}
+            disabled={isRefreshing}
+            className="size-8 text-muted-foreground"
+            onClick={() => void handleRefresh()}>
+            <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} aria-hidden />
+          </Button>
         }
       />
 
