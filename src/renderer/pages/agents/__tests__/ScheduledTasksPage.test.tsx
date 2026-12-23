@@ -15,6 +15,7 @@ import { useCommandRuntime } from '@renderer/hooks/command'
 import type * as TabHooks from '@renderer/hooks/tab'
 import { TabIdContext } from '@renderer/hooks/tab/useCurrentTab'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
+import { toast } from '@renderer/services/toast'
 
 import ScheduledTasksPage from '../ScheduledTasksPage'
 
@@ -459,17 +460,14 @@ it('reuses a detached session window from a regular task tab without opening an 
   expectNoNewTab()
 })
 
-it('preserves a regular task tab when checking for an existing detached window fails', async () => {
-  vi.mocked(window.api.ipcApi.request).mockRejectedValueOnce(new Error('IPC unavailable'))
+it('keeps the task tab and shows a localized error when detached window discovery times out', async () => {
+  const error = new Error('Timed out waiting for conversation owners: agent:conv')
+  vi.mocked(window.api.ipcApi.request).mockRejectedValueOnce(error)
   await clickRecentRun('msg')
   await waitFor(() =>
-    expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.focus_existing_conversation', {
-      requestId: expect.any(String),
-      target: { conversationType: 'agent', conversationId: 'conv' },
-      title: 'Inbox check',
-      messageId: 'msg'
-    })
+    expect(toast.errorFromException).toHaveBeenCalledWith(error, { title: i18next.t('scheduledTasks.unavailable') })
   )
+  expect(toast.error).not.toHaveBeenCalled()
   expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
   expect(
     screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) })
@@ -485,6 +483,32 @@ function lastFocusRequestId(): string {
   if (!payload?.requestId) throw new Error('Expected focus_existing_conversation requestId')
   return payload.requestId
 }
+
+it.each([
+  ['unbound', { reuseSession: false, reuseSessionId: null }],
+  ['bound to a different session', { reuseSessionId: 'other-session' }],
+  ['rebound to the same session', { reuseRevision: 1 }]
+] as const)('cancels pending focus when the task is %s', async (_, changes) => {
+  const user = userEvent.setup()
+  state.selectedTask = { ...task(), reuseSession: true, reuseSessionId: 'bound-session' }
+  const lookup = Promise.withResolvers<{ ok: true; data: boolean }>()
+  vi.mocked(window.api.ipcApi.request).mockReturnValueOnce(lookup.promise)
+  const tab = renderTaskTab()
+  await user.click(screen.getByRole('button', { name: i18next.t('scheduledTasks.detail.openConversation') }))
+  const requestId = lastFocusRequestId()
+
+  tab.updateTask({ name: 'Renamed task' })
+  expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('navigation.cancel_focus_existing_conversation', {
+    requestId
+  })
+  tab.updateTask(changes)
+  expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.cancel_focus_existing_conversation', { requestId })
+
+  await act(async () => {
+    lookup.resolve({ ok: true, data: false })
+  })
+  expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+})
 
 it('cancels an in-flight detached-window lookup when opening a newer report', async () => {
   const user = userEvent.setup()
@@ -534,8 +558,9 @@ it('cancels an in-flight detached-window lookup when opening a newer report', as
   })
   expect(await screen.findByLabelText('Embedded conversation')).toHaveTextContent('conv-b/msg-b')
 
-  resolveFirst({ ok: true, data: false })
-  await Promise.resolve()
+  await act(async () => {
+    resolveFirst({ ok: true, data: false })
+  })
   expect(screen.getByLabelText('Embedded conversation')).toHaveTextContent('conv-b/msg-b')
 })
 
