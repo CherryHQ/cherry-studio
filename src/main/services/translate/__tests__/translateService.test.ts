@@ -360,9 +360,9 @@ describe('translateService.resolveRequestParameters', () => {
     expect(params.callOverrides.temperature).toBeUndefined()
   })
 
-  it('drops temperature when a stored effort turns a toggle-only model on', () => {
-    // claude-sonnet-4-5 and four siblings declare only none/auto, so a stored 'high' can only
-    // mean "on": Main sends adaptive thinking, which Anthropic rejects alongside a temperature.
+  it('keeps temperature when the model declares no effort the stored selection can reach', () => {
+    // claude-sonnet-4-5 and four siblings declare only none/auto, so a stored 'high'
+    // resolves to nothing and no thinking is sent — the temperature must survive it.
     enableAll()
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.reasoning_effort', 'high')
     const model = makeModel({
@@ -372,7 +372,7 @@ describe('translateService.resolveRequestParameters', () => {
       reasoning: { controls: [{ kind: 'toggle' }], selectableEfforts: ['none', 'auto'] }
     })
 
-    expect(translateService.resolveRequestParameters(model).callOverrides.temperature).toBeUndefined()
+    expect(translateService.resolveRequestParameters(model).callOverrides.temperature).toBe(0.3)
   })
 
   it('gates sampling against the application default when a stored auto is unsupported', () => {

@@ -12,6 +12,8 @@ import { getModelBundle, resolveLocalLlmModel } from '../../catalog/catalog'
 import { localModelCloudCatalog } from '../../catalog/cloudCatalog'
 
 const key = 'feature.local_model.chat_settings'
+// Agent prompts plus tool definitions (~18k tokens) overflow smaller cloud defaults like 4096/8192.
+const MIN_CLOUD_DEFAULT_CONTEXT_SIZE = 32_768
 
 function fitsModel(settings: LocalChatSettings, contextWindow: number): boolean {
   return Math.max(settings.contextSize, settings.maxInputTokens, settings.maxOutputTokens) <= contextWindow
@@ -23,7 +25,9 @@ export function getLocalChatSettings(id: LocalModelBundleId) {
   if (!runtime || !model) throw new Error(`${id} is not a local chat model`)
   const cloudContext = localModelCloudCatalog.getCachedEntry(id)?.contextSize
   const contextSize =
-    cloudContext !== undefined && cloudContext <= model.contextWindow ? cloudContext : runtime.maxContextSize
+    cloudContext !== undefined && cloudContext <= model.contextWindow
+      ? Math.min(model.contextWindow, Math.max(cloudContext, MIN_CLOUD_DEFAULT_CONTEXT_SIZE))
+      : runtime.maxContextSize
   const { temperature, topK, topP } = runtime.sampling
   const defaults = {
     idleUnloadMinutes: DEFAULT_IDLE_UNLOAD_MINUTES,

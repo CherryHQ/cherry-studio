@@ -1919,7 +1919,7 @@
       "repoLinks": ["unsloth/Qwen4-35B-A3B-GGUF"],
       "tunedFor": null,
       "contextWindow": 1048576,
-      "contextSize": 4096,
+      "contextSize": 32768,
       "inputModalities": ["text", "image", "video"],
       "thinkingToggle": true,
       "files": [
@@ -2018,7 +2018,7 @@
       "repoLinks": ["unsloth/Qwen4-35B-A3B-GGUF"],
       "tunedFor": null,
       "contextWindow": 1048576,
-      "contextSize": 4096,
+      "contextSize": 32768,
       "inputModalities": ["text", "image", "video"],
       "thinkingToggle": true,
       "files": [
@@ -2117,7 +2117,7 @@
       "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
       "tunedFor": null,
       "contextWindow": 262144,
-      "contextSize": 4096,
+      "contextSize": 32768,
       "inputModalities": ["text", "image", "video"],
       "thinkingToggle": true,
       "files": [
@@ -2191,7 +2191,7 @@
       "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
       "tunedFor": null,
       "contextWindow": 262144,
-      "contextSize": 4096,
+      "contextSize": 32768,
       "inputModalities": ["text", "image", "video"],
       "thinkingToggle": true,
       "files": [
@@ -2265,7 +2265,7 @@
       "repoLinks": ["unsloth/Qwen3.6-27B-GGUF"],
       "tunedFor": null,
       "contextWindow": 262144,
-      "contextSize": 8192,
+      "contextSize": 32768,
       "inputModalities": ["text", "image", "video"],
       "thinkingToggle": true,
       "files": [
@@ -2339,7 +2339,7 @@
       "repoLinks": ["unsloth/Qwen3-4B-Instruct-2507-GGUF"],
       "tunedFor": null,
       "contextWindow": 262144,
-      "contextSize": 4096,
+      "contextSize": 32768,
       "inputModalities": ["text"],
       "thinkingToggle": false,
       "files": [
@@ -2387,7 +2387,7 @@
       "repoLinks": ["unsloth/gemma-4-12b-it-GGUF"],
       "tunedFor": null,
       "contextWindow": 262144,
-      "contextSize": 4096,
+      "contextSize": 32768,
       "inputModalities": ["text", "image", "video", "audio"],
       "thinkingToggle": false,
       "files": [
@@ -2461,7 +2461,7 @@
       "repoLinks": ["unsloth/gemma-4-26B-A4B-it-GGUF"],
       "tunedFor": null,
       "contextWindow": 262144,
-      "contextSize": 4096,
+      "contextSize": 32768,
       "inputModalities": ["text", "image", "video"],
       "thinkingToggle": false,
       "files": [
@@ -2535,7 +2535,7 @@
       "repoLinks": ["openbmb/MiniCPM5-15B-A2.5B-GGUF"],
       "tunedFor": null,
       "contextWindow": 524288,
-      "contextSize": 4096,
+      "contextSize": 32768,
       "inputModalities": ["text"],
       "thinkingToggle": false,
       "files": [
@@ -2583,19 +2583,19 @@
           "id": "qwen3.5-4b-ud-iq3_xxs",
           "fit": "recommended",
           "priority": 1,
-          "contextSize": 4096
+          "contextSize": 32768
         },
         {
           "id": "qwen4-35b-a3b-ud-iq1_s",
           "fit": "recommended",
           "priority": 2,
-          "contextSize": 4096
+          "contextSize": 32768
         },
         {
           "id": "minicpm5-15b-a2.5b-q4_k_m",
           "fit": "recommended",
           "priority": 3,
-          "contextSize": 4096
+          "contextSize": 32768
         }
       ]
     },
@@ -2614,19 +2614,19 @@
           "id": "qwen3.6-35b-a3b-iq4_xs",
           "fit": "recommended",
           "priority": 1,
-          "contextSize": 4096
+          "contextSize": 32768
         },
         {
           "id": "qwen3.5-4b-ud-q4_k_xl",
           "fit": "recommended",
           "priority": 2,
-          "contextSize": 4096
+          "contextSize": 32768
         },
         {
           "id": "qwen4-35b-a3b-ud-iq2_xs",
           "fit": "recommended",
           "priority": 3,
-          "contextSize": 4096
+          "contextSize": 32768
         }
       ]
     },
@@ -2644,19 +2644,19 @@
           "id": "qwen4-35b-a3b-ud-q4_k_m",
           "fit": "recommended",
           "priority": 1,
-          "contextSize": 8192
+          "contextSize": 32768
         },
         {
           "id": "qwen3.5-9b-q4_0",
           "fit": "recommended",
           "priority": 2,
-          "contextSize": 4096
+          "contextSize": 32768
         },
         {
           "id": "qwen3.5-4b-q4_0",
           "fit": "recommended",
           "priority": 3,
-          "contextSize": 4096
+          "contextSize": 32768
         }
       ]
     },
@@ -2675,13 +2675,13 @@
           "id": "qwen3-4b-instruct-2507-q4_k_m",
           "fit": "recommended",
           "priority": 1,
-          "contextSize": 4096
+          "contextSize": 32768
         },
         {
           "id": "gemma-4-12b-it-q4_k_m",
           "fit": "recommended",
           "priority": 2,
-          "contextSize": 4096
+          "contextSize": 32768
         }
       ]
     },
@@ -2697,19 +2697,19 @@
           "id": "qwen4-35b-a3b-ud-q4_k_m",
           "fit": "recommended",
           "priority": 1,
-          "contextSize": 8192
+          "contextSize": 32768
         },
         {
           "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
           "fit": "recommended",
           "priority": 2,
-          "contextSize": 4096
+          "contextSize": 32768
         },
         {
           "id": "qwen3-4b-instruct-2507-q4_k_m",
           "fit": "recommended",
           "priority": 3,
-          "contextSize": 4096
+          "contextSize": 32768
         }
       ]
     },
@@ -2733,13 +2733,13 @@
           "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
           "fit": "recommended",
           "priority": 2,
-          "contextSize": 4096
+          "contextSize": 32768
         },
         {
           "id": "qwen3-4b-instruct-2507-q4_k_m",
           "fit": "recommended",
           "priority": 3,
-          "contextSize": 4096
+          "contextSize": 32768
         }
       ]
     },
@@ -2756,7 +2756,7 @@
           "id": "qwen3.6-27b-q4_k_m",
           "fit": "recommended",
           "priority": 1,
-          "contextSize": 8192
+          "contextSize": 32768
         }
       ]
     }

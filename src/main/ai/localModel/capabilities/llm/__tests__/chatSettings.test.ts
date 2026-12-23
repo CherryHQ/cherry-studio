@@ -87,3 +87,21 @@ it('uses cached cloud contextSize as default within native window while keeping 
     spy.mockRestore()
   }
 })
+
+it('clamps undersized cloud contextSize defaults up to 32k while allowing smaller explicit user overrides', async () => {
+  const id = 'qwen3.5-4b-q4_k_m'
+  const spy = vi.spyOn(localModelCloudCatalog, 'getCachedEntry').mockReturnValue({
+    id,
+    fit: 'recommended',
+    contextSize: 4096
+  })
+  try {
+    expect(getLocalChatSettings(id).defaults.contextSize).toBe(32_768)
+    expect(getLocalChatSettings(id).settings.contextSize).toBe(32_768)
+
+    await setLocalChatSettings(id, { contextSize: 8192 })
+    expect(getLocalChatSettings(id).settings.contextSize).toBe(8192)
+  } finally {
+    spy.mockRestore()
+  }
+})
