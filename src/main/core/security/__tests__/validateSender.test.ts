@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type { IpcMainInvokeEvent } from 'electron'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { isAppRendererUrl, validateSender } from '../validateSender'
 
@@ -14,6 +14,14 @@ const APP_ROOT = resolve('/Applications/CherryStudio.app/Contents/Resources/app.
 const appFileUrl = (...segments: string[]) => pathToFileURL(join(APP_ROOT, ...segments)).href
 
 describe('isAppRendererUrl', () => {
+  // Electron's fs reads any app.asar as an archive, and the fixtures here are empty files.
+  beforeAll(() => {
+    process.noAsar = true
+  })
+  afterAll(() => {
+    process.noAsar = false
+  })
+
   it('trusts a packaged app page whose file path is inside the app root', () => {
     expect(isAppRendererUrl(appFileUrl('out', 'renderer', 'index.html'), null, APP_ROOT)).toBe(true)
   })
