@@ -40,7 +40,7 @@ export interface TaskAuxiliaryTokenUsage {
   totalTokens: number
 }
 
-function readAuxiliaryTokens(auxiliary: TaskAuxiliaryTokenUsage | undefined): number {
+export function readAuxiliaryTokens(auxiliary: TaskAuxiliaryTokenUsage | undefined): number {
   const total = auxiliary?.totalTokens
   return typeof total === 'number' && Number.isFinite(total) && total > 0 ? Math.floor(total) : 0
 }

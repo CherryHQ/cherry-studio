@@ -47,6 +47,11 @@ import { resolveOutputReservation } from '../../contextBuild/resolveOutputReserv
 import { resolveRequestContextSettings } from '../../contextBuild/resolveRequestContextSettings'
 import { toModelMessages } from '../../messages/messageRules'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
+import {
+  createTaskTokenBudgetAssert,
+  resolveTaskBudgetPriorUsedTokens,
+  resolveTaskTokenBudget
+} from '../../runtime/aiSdk'
 import { wrapSteerReminder } from '../../steerReminder'
 import { resolveModelTokenDialect, type TokenDialect } from '../../tokens/dialect'
 import type { AiStreamRequest } from '../../types'
@@ -109,6 +114,16 @@ function resolveAssistantContextOverride(assistantId: string | undefined): Conte
   if (!assistantId) return undefined
   try {
     return assistantDataService.getById(assistantId).settings.contextSettings
+  } catch {
+    return undefined
+  }
+}
+
+/** Assistant row for resolving the per-task token budget at turn-start; missing/deleted → uncapped, mirroring `buildAgentParams`. */
+function resolveAssistantForTokenBudget(assistantId: string | undefined) {
+  if (!assistantId) return undefined
+  try {
+    return assistantDataService.getById(assistantId)
   } catch {
     return undefined
   }
@@ -1099,13 +1114,30 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // otherwise be handed a 128k-derived budget and overflow immediately.
       const compressionWindow = compressionModel.contextWindow ?? minContextWindow
       const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow)
+      // #25333: a multi-chunk fold bills several summarize calls before
+      // `buildAgentParams` can seed (and refuse) the stream, so charge each
+      // chunk to this fold's running task usage and refuse the NEXT chunk
+      // once the cap is reached. The seed is the persisted projection minus
+      // the retry baseline — the same seed the stream-start guard uses.
+      // Assistant-less turns stay uncapped, mirroring `buildAgentParams`.
+      const foldAssistant = resolveAssistantForTokenBudget(assistantId)
+      const foldBudgetTokens = foldAssistant ? resolveTaskTokenBudget(foldAssistant) : undefined
+      let foldUsedTokens = foldBudgetTokens !== undefined ? resolveTaskBudgetPriorUsedTokens(assistantMessageId) : 0
+      const assertFoldWithinBudget = createTaskTokenBudgetAssert({
+        budgetTokens: foldBudgetTokens,
+        getUsedTokens: () => foldUsedTokens
+      })
       compactionSink(anchorId, { status: 'compacting', phase: 'turn-start', startedAt })
       const summary = await summarizeModelMessages(
         modelMessages,
         wrapCompressionModelForUsageTracking({
           descriptor: compressionModel,
           messageId: assistantMessageId,
-          sourceAssistantId: assistantId
+          sourceAssistantId: assistantId,
+          onTotalTokens: (totalTokens) => {
+            foldUsedTokens += totalTokens
+          },
+          onBeforeGenerate: assertFoldWithinBudget
         }),
         {
           maxOutputTokens,

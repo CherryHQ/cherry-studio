@@ -61,6 +61,20 @@ export interface AiRepairContext<T extends AppProviderId = AppProviderId> {
    * Without this the in-loop token budget never charges repair usage.
    */
   onAuxiliaryTokenUsage?: (totalTokens: number) => void
+  /**
+   * Whether the owning task's token budget is already exhausted by the
+   * charges reported so far (including the attempt that just billed).
+   * Consulted before every billed repair generation and by the
+   * invalid-output retry predicate, so an exhausted cap never starts
+   * another generation.
+   */
+  isTokenBudgetExhausted?: () => boolean
+  /**
+   * Throws the owning task's budget error when its token budget is
+   * exhausted. Called before every billed repair generation so the
+   * refusal happens before the provider call, not after it.
+   */
+  assertCanGenerate?: () => void
 }
 
 export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>): ToolCallRepairFunction<ToolSet> {
@@ -150,6 +164,11 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
       finishReason('stop'),
       result(async ({ content }, { current }) => {
         if (current.options.abortSignal?.aborted) return false
+        // The attempt that just returned has already been charged to the
+        // task budget (the tracking middleware sits under this retry
+        // layer). When that charge exhausts the cap, accept the invalid
+        // result instead of starting another billed generation.
+        if (ctx.isTokenBudgetExhausted?.()) return false
         const text = content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
         const parsed = await safeParseJSON({ text })
         return !parsed.success || (await canonicalize(parsed.value)) === undefined
@@ -177,12 +196,16 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
         ctx.onAuxiliaryTokenUsage(totalTokens)
       }
       const trackAttempts = (model: LanguageModelV3): LanguageModelV3 =>
-        ctx.onAuxiliaryTokenUsage
+        ctx.onAuxiliaryTokenUsage || ctx.isTokenBudgetExhausted || ctx.assertCanGenerate
           ? wrapLanguageModel({
               model,
               middleware: {
                 specificationVersion: 'v3',
                 wrapGenerate: async ({ doGenerate }) => {
+                  // Defense in depth alongside the retry predicate: refuse
+                  // BEFORE the provider call so no attempt (first or retry)
+                  // is billed once the task budget is exhausted.
+                  ctx.assertCanGenerate?.()
                   const attempt = await doGenerate()
                   chargeAttempt(attempt.usage)
                   return attempt
@@ -200,7 +223,7 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
         },
         ctx.retryInvalidOutput
           ? (model) => createRetryableModel({ model: trackAttempts(model), retries: [retryInvalidArguments] })
-          : ctx.onAuxiliaryTokenUsage
+          : ctx.onAuxiliaryTokenUsage || ctx.isTokenBudgetExhausted || ctx.assertCanGenerate
             ? trackAttempts
             : undefined
       )

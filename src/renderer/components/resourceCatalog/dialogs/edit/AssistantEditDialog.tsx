@@ -823,7 +823,12 @@ function AssistantSettingsCards({
           }>
           {values.enableTaskTokenBudget ? (
             <InputNumber
-              min={MIN_TASK_TOKEN_BUDGET}
+              // 0 is a real value here (explicit unlimited), so the field
+              // minimum must admit it: with min=MIN_TASK_TOKEN_BUDGET the
+              // editor clamps a displayed 0 up to 1,000 on focus/blur and
+              // autosaves a finite cap the user never typed. Positive
+              // values below the minimum still clamp in `onBlur` below.
+              min={0}
               max={MAX_TASK_TOKEN_BUDGET}
               step={1000}
               aria-label={t('library.config.dialogs.edit.value_label', { name: labels.taskTokenBudget })}

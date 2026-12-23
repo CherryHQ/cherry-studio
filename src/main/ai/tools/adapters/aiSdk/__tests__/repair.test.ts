@@ -167,6 +167,75 @@ describe('createAiRepair', () => {
     expect(onAuxiliaryTokenUsage.mock.calls.map(([total]) => total)).toEqual([15, 25])
   })
 
+  it('does not start another billed repair generation once a charged attempt exhausts the task token budget', async () => {
+    let charged = 0
+    const onAuxiliaryTokenUsage = vi.fn((totalTokens: number) => {
+      charged += totalTokens
+    })
+    const trackedRepair = createAiRepair({
+      providerId: 'openai',
+      providerSettings: { apiKey: 'test' },
+      modelId: 'gpt-4o-mini',
+      retryInvalidOutput: true,
+      onAuxiliaryTokenUsage,
+      // The first attempt bills 15 tokens; at a 15-token task cap that
+      // charge alone exhausts the budget.
+      isTokenBudgetExhausted: () => charged >= 15
+    })
+    const attemptUsages = [
+      {
+        inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 5, text: 5, reasoning: 0 }
+      },
+      {
+        inputTokens: { total: 20, noCache: 20, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 5, text: 5, reasoning: 0 }
+      }
+    ]
+    const attemptTexts = ['not json at all', JSON.stringify({ query: 'hello world' })]
+    let attempts = 0
+    generateText.mockImplementation(async (...args: unknown[]) => {
+      const wrapModel = args[1] as (model: unknown) => { doGenerate: (options: unknown) => Promise<unknown> }
+      const fakeModel = {
+        specificationVersion: 'v3',
+        provider: 'openai',
+        modelId: 'gpt-4o-mini',
+        supportedUrls: {},
+        doGenerate: async () => {
+          const index = attempts++
+          return {
+            content: [{ type: 'text', text: attemptTexts[index] }],
+            finishReason: { unified: 'stop', raw: 'stop' },
+            usage: attemptUsages[index],
+            warnings: []
+          }
+        },
+        doStream: vi.fn()
+      }
+      const model = wrapModel(fakeModel)
+      await model.doGenerate({})
+      return {
+        output: { query: 'hello world' },
+        usage: { inputTokens: 20, outputTokens: 5, totalTokens: 25 }
+      }
+    })
+
+    await trackedRepair({
+      system: undefined,
+      messages: [],
+      toolCall: makeToolCall(KB_SEARCH_TOOL_NAME, { q: 'hello world' }),
+      tools: { [KB_SEARCH_TOOL_NAME]: { inputSchema: querySchema } },
+      inputSchema: async () => ({ type: 'object', properties: { query: { type: 'string' } } }) as never,
+      error: inputErr
+    })
+
+    // The executor mock bypasses output parsing, so the repair result is
+    // not the assertion: no second provider call may be billed after the
+    // first attempt's charge exhausts the budget.
+    expect(attempts).toBe(1)
+    expect(onAuxiliaryTokenUsage.mock.calls.map(([total]) => total)).toEqual([15])
+  })
+
   it('re-parses a double-encoded original call without asking the model', async () => {
     const doubleEncoded = JSON.stringify(JSON.stringify({ query: 'hello world' }))
     const repaired = await callRepair(makeToolCall(KB_SEARCH_TOOL_NAME, doubleEncoded))

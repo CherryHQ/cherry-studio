@@ -4,7 +4,6 @@ import { isPlainObject, omit } from 'es-toolkit'
 
 import { application } from '@application'
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
-import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
@@ -43,7 +42,6 @@ import type { CompactionSink } from '@shared/ai/compaction'
 import {
   buildTaskToolSignals,
   describeTaskConsumptionRisk,
-  resolveTaskTokenBudget as resolveSharedTaskTokenBudget,
   shouldRequireTaskConfirm,
   shouldTripTokenBudget
 } from '@shared/ai/taskTokenControl'
@@ -114,9 +112,9 @@ import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
 import {
   addAuxiliaryTokenUsage,
-  createTaskTokenBudgetReachedError,
   createTokenBudgetStopCondition,
   createToolCallLimitStopCondition,
+  readAuxiliaryTokens,
   type TaskAuxiliaryTokenUsage
 } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
@@ -133,6 +131,14 @@ import { INTERNAL_FEATURES } from './features/internalFeatures'
 import { providerErrorBoundaryPlugin } from './features/providerErrorBoundary'
 import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSupport'
 import type { RequestScope, SdkConfig } from './scope'
+import {
+  assertTaskTokenBudgetAllowsStreamStart,
+  createTaskTokenBudgetAssert,
+  resolveTaskBudgetPriorUsedTokens,
+  resolveTaskTokenBudget
+} from './taskTokenBudget'
+
+export { assertTaskTokenBudgetAllowsStreamStart, resolveTaskTokenBudget }
 
 const logger = loggerService.withContext('buildAgentParams')
 const NO_WEB_TOOL_ROUTES: WebToolRoutes = { webSearch: 'none', webFetch: 'none' }
@@ -1141,7 +1147,10 @@ function buildAgentOptions(
   // `resetAssistantForRetry` stamps the failed attempt's total as the
   // baseline, so seeding stays scoped to the current attempt; an approval
   // continuation carries its earlier streams the same way.
-  const priorUsedTokens = tokenBudget !== undefined ? resolveTaskBudgetPriorUsedTokens(request) : 0
+  const priorUsedTokens =
+    tokenBudget !== undefined && request.contextOwner !== 'caller'
+      ? resolveTaskBudgetPriorUsedTokens(request.messageId)
+      : 0
   // Refuse before the stream starts whenever the seed already exhausts the
   // cap — an approval replay, a fresh submit whose turn-start compaction
   // alone reached the cap, or a retry whose pre-stream compaction did.
@@ -1184,7 +1193,23 @@ function buildAgentOptions(
             signal: scope.signal,
             retryInvalidOutput: maxRetries !== 0,
             getUsagePlugins: getRepairUsagePlugins,
-            onAuxiliaryTokenUsage: (totalTokens) => addAuxiliaryTokenUsage(scope.taskAuxiliaryTokenUsage, totalTokens)
+            onAuxiliaryTokenUsage: (totalTokens) => addAuxiliaryTokenUsage(scope.taskAuxiliaryTokenUsage, totalTokens),
+            // A billed repair attempt that exhausts the cap must not be
+            // followed by another billed retry generation; the charge lands
+            // in the auxiliary counter synchronously, so this live check
+            // trips before the retry layer starts the next attempt.
+            isTokenBudgetExhausted:
+              tokenBudget === undefined
+                ? undefined
+                : () =>
+                    shouldTripTokenBudget(
+                      priorUsedTokens + readAuxiliaryTokens(scope.taskAuxiliaryTokenUsage),
+                      tokenBudget
+                    ),
+            assertCanGenerate: createTaskTokenBudgetAssert({
+              budgetTokens: tokenBudget,
+              getUsedTokens: () => priorUsedTokens + readAuxiliaryTokens(scope.taskAuxiliaryTokenUsage)
+            })
           })
   }
 }
@@ -1269,34 +1294,6 @@ export function resolveToolCallLimit(assistant: Assistant | undefined): number {
   const raw = assistant.settings?.maxToolCalls
   const valid = raw !== undefined && raw >= MIN_TOOL_CALLS && raw <= MAX_TOOL_CALLS
   return valid ? raw : DEFAULT_ASSISTANT_SETTINGS.maxToolCalls
-}
-
-/**
- * Effective per-task token budget for #25333. An enabled per-assistant
- * override (`enableTaskTokenBudget`) replaces the global preference
- * entirely — including an explicit `0`, which means "unlimited for this
- * assistant" instead of silently inheriting the global cap. With the
- * override disabled, the global `chat.task.token_budget` preference
- * applies (0 / missing = unlimited there too). Fail-open: preference
- * read errors mean unlimited.
- *
- * Scope: Assistant chat turns only. Caller-owned requests (Pi Agent, API
- * gateway) keep their existing uncapped behavior and never consult this.
- */
-export function resolveTaskTokenBudget(assistant: Assistant | undefined): number | undefined {
-  const assistantEnabled = assistant?.settings?.enableTaskTokenBudget ?? false
-  const assistantBudget = assistant?.settings?.taskTokenBudget
-  if (assistantEnabled) {
-    return resolveSharedTaskTokenBudget({ assistantBudget })
-  }
-  try {
-    const globalBudget = application.get('PreferenceService').get('chat.task.token_budget') as unknown
-    return resolveSharedTaskTokenBudget({
-      globalBudget: typeof globalBudget === 'number' ? globalBudget : undefined
-    })
-  } catch {
-    return undefined
-  }
 }
 
 /**
@@ -1399,51 +1396,4 @@ export function isTaskBudgetApprovalContinuation(request: BuildAgentParamsInput[
     })
   }
   return false
-}
-
-/**
- * Pre-stream budget guard (#25333): no billed model call starts once the
- * seeded task usage has reached the cap — whether the seed came from an
- * approval-requesting step, turn-start compaction on a fresh submit, or
- * pre-retry compaction recorded against the reused reply row. The AI SDK
- * opens the first model request (and replays an approved local call) before
- * evaluating `stopWhen`, so the seed alone cannot stop that spend. Throws
- * the same terminal error the stop condition reports, before any stream
- * starts. Exported for unit testing.
- */
-export function assertTaskTokenBudgetAllowsStreamStart(input: {
-  budgetTokens: number | undefined
-  priorUsedTokens: number
-}): void {
-  if (shouldTripTokenBudget(input.priorUsedTokens, input.budgetTokens)) {
-    throw createTaskTokenBudgetReachedError()
-  }
-}
-
-/**
- * Tokens already recorded against this task's message before this stream:
- * an approval resume starts with empty `steps`, and turn-start compaction
- * summaries are persisted against the placeholder before the stream starts,
- * so seeding the budget stop with the persisted usage projection keeps the
- * cap task-wide in both cases. Fail-open: unreadable usage means zero.
- *
- * An in-place retry reuses the same message row, so the projection also
- * contains the failed attempt's usage. `resetAssistantForRetry` stamps that
- * pre-retry total as a baseline on the row; subtracting it keeps the seed
- * scoped to the current attempt (a retry that pauses for approval must not
- * be pre-charged with the attempt that already failed).
- */
-function resolveTaskBudgetPriorUsedTokens(request: BuildAgentParamsInput['request']): number {
-  const messageId = request.messageId
-  if (!messageId || request.contextOwner === 'caller') return 0
-  try {
-    const projection = aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })
-    const total = projection.totalTokens ?? (projection.inputTokens ?? 0) + (projection.outputTokens ?? 0)
-    const baseline = aiUsageRecordService.getMessageTaskTokenBudgetBaseline({ kind: 'chat', id: messageId })
-    const attemptUsed = total - (Number.isFinite(baseline) && baseline > 0 ? baseline : 0)
-    return Number.isFinite(attemptUsed) && attemptUsed > 0 ? Math.floor(attemptUsed) : 0
-  } catch (error) {
-    logger.warn('Failed to read prior task token usage; starting budget from zero', { error })
-    return 0
-  }
 }

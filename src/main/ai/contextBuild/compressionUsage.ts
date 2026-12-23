@@ -12,7 +12,9 @@
  * before the next step is billed.
  *
  * Descriptors without a `usageContext` (unit-test fakes) pass through
- * unwrapped, preserving their exact model identity.
+ * unwrapped — preserving their exact model identity — unless a
+ * `onBeforeGenerate` guard is supplied, which still wraps so the guard
+ * runs before any billed call.
  */
 import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { wrapLanguageModel } from 'ai'
@@ -33,30 +35,56 @@ export function wrapCompressionModelForUsageTracking(args: {
   sourceAssistantId?: string
   /** Receives each summarize call's total tokens for the in-loop budget counter. */
   onTotalTokens?: (totalTokens: number) => void
+  /**
+   * Runs before EVERY billed summarize call (each chunk of a multi-chunk
+   * fold included). Throwing refuses that call before the provider is
+   * contacted — a fold that bills several chunks must stop between chunks
+   * once the task budget is exhausted, not after the last one.
+   */
+  onBeforeGenerate?: () => void
 }): LanguageModelV3 {
   const { descriptor } = args
-  if (!descriptor.usageContext) return descriptor.languageModel
-  const source = args.assistant
-    ? assistantSourceSnapshot(args.assistant)
-    : args.sourceAssistantId
-      ? { type: 'assistant' as const, id: args.sourceAssistantId, name: null, icon: null }
-      : descriptor.usageContext.source
-  const context = {
-    ...descriptor.usageContext,
-    messageRef: args.messageId ? ({ kind: 'chat', id: args.messageId } as const) : null,
-    source: source ?? null
-  }
-  const middleware = createLanguageUsageMiddleware(context, (input) => {
-    const usage = input.usage
-    const total =
-      usage?.totalTokens ??
-      (usage?.inputTokens !== undefined || usage?.outputTokens !== undefined
-        ? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)
-        : undefined)
-    if (total !== undefined && Number.isFinite(total) && total > 0) {
-      args.onTotalTokens?.(Math.floor(total))
+  const tracked = descriptor.usageContext
+    ? (() => {
+        const source = args.assistant
+          ? assistantSourceSnapshot(args.assistant)
+          : args.sourceAssistantId
+            ? { type: 'assistant' as const, id: args.sourceAssistantId, name: null, icon: null }
+            : descriptor.usageContext.source
+        const context = {
+          ...descriptor.usageContext,
+          messageRef: args.messageId ? ({ kind: 'chat', id: args.messageId } as const) : null,
+          source: source ?? null
+        }
+        const middleware = createLanguageUsageMiddleware(context, (input) => {
+          const usage = input.usage
+          const total =
+            usage?.totalTokens ??
+            (usage?.inputTokens !== undefined || usage?.outputTokens !== undefined
+              ? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)
+              : undefined)
+          if (total !== undefined && Number.isFinite(total) && total > 0) {
+            args.onTotalTokens?.(Math.floor(total))
+          }
+          aiUsageRecordService.recordInvocation(input)
+        })
+        return wrapLanguageModel({ model: descriptor.languageModel, middleware })
+      })()
+    : descriptor.languageModel
+  if (!args.onBeforeGenerate) return tracked
+  const { onBeforeGenerate } = args
+  return wrapLanguageModel({
+    model: tracked,
+    middleware: {
+      specificationVersion: 'v3',
+      wrapGenerate: async ({ doGenerate }) => {
+        onBeforeGenerate()
+        return doGenerate()
+      },
+      wrapStream: async ({ doStream }) => {
+        onBeforeGenerate()
+        return doStream()
+      }
     }
-    aiUsageRecordService.recordInvocation(input)
   })
-  return wrapLanguageModel({ model: descriptor.languageModel, middleware })
 }

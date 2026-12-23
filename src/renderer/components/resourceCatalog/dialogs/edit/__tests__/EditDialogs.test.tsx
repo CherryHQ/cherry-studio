@@ -1952,6 +1952,12 @@ describe('edit dialogs', () => {
     fireEvent.click(budgetSwitch)
 
     const budgetInput = await screen.findByDisplayValue('0')
+    // 0 is the explicit-unlimited value: merely focusing and blurring the
+    // field must not clamp it up to the 1,000 minimum for positive caps.
+    fireEvent.focus(budgetInput)
+    fireEvent.blur(budgetInput)
+    expect(budgetInput).toHaveValue('0')
+
     fireEvent.focus(budgetInput)
     fireEvent.change(budgetInput, { target: { value: '50000' } })
     fireEvent.blur(budgetInput)
@@ -1964,6 +1970,24 @@ describe('edit dialogs', () => {
             enableTaskConfirm: true,
             enableTaskTokenBudget: true,
             taskTokenBudget: 50000
+          })
+        })
+      })
+    )
+
+    // Typing 0 back also commits unlimited, not the 1,000 positive minimum.
+    fireEvent.focus(budgetInput)
+    fireEvent.change(budgetInput, { target: { value: '0' } })
+    fireEvent.blur(budgetInput)
+    expect(budgetInput).toHaveValue('0')
+
+    // Autosave sends only dirty fields, so the switches (unchanged since
+    // the previous save) are absent from this payload.
+    await waitFor(() =>
+      expect(updateAssistantMock).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          settings: expect.objectContaining({
+            taskTokenBudget: 0
           })
         })
       })
