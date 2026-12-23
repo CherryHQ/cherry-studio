@@ -2,7 +2,12 @@ import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 
 import { application } from '@application'
-import { isSameOrInside } from '@main/utils/file'
+import { isOutsidePath } from '@main/utils/file'
+
+function isSameOrInside(candidate: string, container: string): boolean {
+  const relative = path.relative(container, candidate)
+  return relative === '' || !isOutsidePath(relative)
+}
 
 function overlaps(a: string, b: string): boolean {
   return isSameOrInside(a, b) || isSameOrInside(b, a)
