@@ -320,7 +320,7 @@ describe('MessageProcessGroup', () => {
     expect(screen.queryByTestId('process-retry-reason')).toBeNull()
   })
 
-  it('allows active tool row spinners inside the process group while suppressing pulse classes', () => {
+  it('omits the stack icon on normal headers and keeps child spinners/pulses suppressed inside the group', () => {
     const message = {
       id: 'message-1',
       role: 'assistant',
@@ -331,13 +331,14 @@ describe('MessageProcessGroup', () => {
 
     render(
       <MessageProcessGroup phase="active" message={message} toolItems={[]} defaultExpanded>
-        {() => <span data-testid="active-spinner" className="motion-safe:animate-spin" />}
+        {() => <span data-testid="child-row">Step</span>}
       </MessageProcessGroup>
     )
 
+    expect(screen.getByTestId('process-header').querySelector('svg')).toBeNull()
     const content = screen.getByTestId('live-tool-group-content')
-    expect(content.className).not.toContain('[&_.animate-spin]:animate-none')
+    expect(content.className).toContain('[&_.animate-spin]:animate-none')
     expect(content.className).toContain('[&_.animate-pulse]:animate-none')
-    expect(screen.getByTestId('active-spinner')).toBeInTheDocument()
+    expect(screen.getByTestId('child-row')).toBeInTheDocument()
   })
 })

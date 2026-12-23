@@ -1,4 +1,4 @@
-import { Ellipsis, Loader2, TriangleAlert } from 'lucide-react'
+import { Ellipsis, TriangleAlert } from 'lucide-react'
 // 通用工具组件 - 减少重复代码
 import { createContext, type ReactNode, use } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -140,20 +140,12 @@ export function ToolStatusIndicator({
   const getStatusInfo = (): { label: string; icon?: ReactNode; color: StatusColor } | null => {
     switch (status) {
       case 'streaming':
-        return {
-          label: t('message.tools.streaming', 'Streaming'),
-          icon: <Loader2 aria-hidden="true" size={12} className="shrink-0 motion-safe:animate-spin" />,
-          color: 'primary'
-        }
+        return null
       case 'waiting':
         return { label: t('message.tools.pending', 'Awaiting Approval'), color: 'warning' }
       case 'pending':
       case 'invoking':
-        return {
-          label: t('message.tools.invoking'),
-          icon: <Loader2 aria-hidden="true" size={12} className="shrink-0 motion-safe:animate-spin" />,
-          color: 'primary'
-        }
+        return { label: t('message.tools.invoking'), color: 'primary' }
       case 'cancelled':
         return {
           label: t('message.tools.cancelled'),

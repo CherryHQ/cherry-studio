@@ -29,19 +29,20 @@ This decision supersedes the collection and display rules for [tool intent](2026
 
 | Situation | Outer header | Detail |
 | --- | --- | --- |
-| Reasoning is the only current activity | Thinking · 3s | Reasoning rows use an aligned 14 px leading icon; previews stay inside their own disclosure |
-| Foreground tools running, open | Working · 19s | Currently active tool row(s) spin a lightweight 12 px indicator; completed rows stay static |
+| Initial wait before first token | Thinking (with 14 px lightbulb + shimmer) | Seamlessly matches the subsequent thinking row without a separate canvas wait animation |
+| Reasoning is the only current activity | Thinking · 3s | Reasoning rows use an aligned 14 px leading lightbulb icon; previews stay inside their own disclosure |
+| Foreground tools running, open | Working · 19s | Clean text-only outer header (no stack icon); child tool rows stay calm without streaming badges or spinners |
 | Foreground tools running, closed | Working · 19s | Single-line header with a muted suffix naming the active operation or concurrent call count (no redundant second subline) |
 | Model call retrying | Retrying with model · attempt N · 19s | Unified into the active group header with a visible single-line diagnostic reason directly underneath (no hover required) |
 | Waiting for a decision | Awaiting approval | Name the actual request type and keep its action visible |
-| Settled | Processed · 25s | Concise `Processed` wording (no concatenated semantic counts); final answer renders cleanly below |
+| Settled | Processed · 25s | Concise text-only `Processed` header (no stack icon, no concatenated semantic counts); final answer renders cleanly below |
 | Failed, stopped, refused or unconfirmed | State the actual outcome | Keep the reason or count and available recovery accessible |
 
 Derive the suffix from normalized active calls, using a safe target or a localized generic action when details are unavailable. Prefer a blocking decision over retries and active tools over thinking. Between calls keep the working state and clear stale targets; historical local tool errors never hijack an active working or retrying header. No model narration, private reasoning, last call's `intent` or guessed task objective in the outer title. Use the existing runtime clock, freeze at settlement and exclude known approval waits. Never repeat a whole run's elapsed time on each segment. Omit unavailable times.
 
-Keep a stable 14 px leading icon (including on thinking rows), regular weight (400), tabular time and aligned text. Reserve room for status and truncate the suffix first. Preserve plain command titles and six-line previews. Follow the [design system](../../../../DESIGN.md) for keyboard, contrast and reduced motion.
+Keep a clean text-only outer process header (reserving a leading spinner icon strictly for active retries), an aligned 14 px leading icon column for inner steps (including thinking rows), regular weight (400), tabular time and aligned text. Reserve room for status and truncate the suffix first. Preserve plain command titles and six-line previews. Follow the [design system](../../../../DESIGN.md) for keyboard, contrast and reduced motion.
 
-One status per active stretch owns a clear 2.2 s text shimmer (`34% ↔ 92%` foreground contrast). Keep the same animation clock when thinking gives way to tools. Change the words in place without restarting on ticks, deltas or parallel calls. Inside an expanded live group, text shimmer remains disabled while currently active tool row(s) display a subtle `motion-safe:animate-spin` spinner that stops immediately on completion. A standalone active row may own the shimmer when there is no header. Keep it on foreground work while any remains. When only background work remains, transfer it to one visible active task. Stop immediately on waiting or settlement. Fade new rows in over 140 ms and open or close details over 180 or 160 ms. Skip entry effects on replay and remount. Reduced motion removes all these effects and keeps the text legible. The prototype's breathing effect and playback controls are for comparison only.
+One status per active stretch owns a clear 2.2 s text shimmer (`34% ↔ 92%` foreground contrast). Keep the same animation clock when initial wait gives way to thinking and tools. Change the words in place without restarting on ticks, deltas or parallel calls. Inside an expanded live group, child tool rows stay static (no streaming badges, spinners, or text shimmer). A standalone active row may own the shimmer when there is no header. Keep it on foreground work while any remains. When only background work remains, transfer it to one visible active task. Stop immediately on waiting or settlement. Fade new rows in over 140 ms and open or close details over 180 or 160 ms. Skip entry effects on replay and remount. Reduced motion removes all these effects and keeps the text legible. The prototype's breathing effect and playback controls are for comparison only.
 
 ### Disclosure and reading
 

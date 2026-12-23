@@ -1,4 +1,4 @@
-import { Loader2, Search } from 'lucide-react'
+import { Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { webSearchInputSchema, type WebSearchOutputItem, webSearchOutputSchema } from '@shared/ai/builtinTools'
@@ -153,23 +153,12 @@ const MessageWebSearchToolLabel = ({
         : t('message.websearch.fetch_complete', { count: display.items.length })
 
   const error = isToolCallError(view)
-  const active = !error && isToolCallActive(view)
-  const status = error ? t('message.tools.error') : active ? t('message.searching') : resultText
+  const status = error ? t('message.tools.error') : isToolCallActive(view) ? t('message.searching') : resultText
   return (
     <span className="flex min-w-0 items-center gap-1.5 py-0.5 text-[13px] leading-5 text-muted-foreground">
       <WebProviderMark output={rawOutput} fallback={<Search size={14} aria-hidden className="shrink-0" />} />
       {query && <span className="min-w-0 truncate">{sourceUrl(query)?.label ?? query}</span>}
-      <span
-        className={
-          error
-            ? 'text-destructive'
-            : active
-              ? 'inline-flex shrink-0 items-center gap-1 text-foreground-tertiary'
-              : 'shrink-0 text-foreground-tertiary'
-        }>
-        {active && <Loader2 aria-hidden="true" size={12} className="shrink-0 motion-safe:animate-spin" />}
-        {status}
-      </span>
+      <span className={error ? 'text-destructive' : 'shrink-0 text-foreground-tertiary'}>{status}</span>
     </span>
   )
 }

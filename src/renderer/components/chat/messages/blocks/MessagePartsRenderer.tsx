@@ -1489,6 +1489,21 @@ function ProcessHistory({
   const digest = useMemo(() => (running ? undefined : digestCompletedTools(toolItems)), [running, toolItems])
   const last = entries.at(-1)
   const reasoning = entries.some((entry) => isReasoningMessagePart(entry.part))
+  const childIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const entry of entries) {
+      ids.add(entry.partId ?? `${message.id}-part-${entry.index}`)
+      if (isToolUIPart(entry.part) && entry.part.toolCallId) ids.add(entry.part.toolCallId)
+    }
+    return ids
+  }, [entries, message.id])
+  const containsChild = useCallback(
+    (leafKey: string) => {
+      const colon = leafKey.indexOf(':')
+      return colon >= 0 && childIds.has(leafKey.slice(colon + 1))
+    },
+    [childIds]
+  )
   const render = () =>
     renderNestedHistory(entries, message, {
       ...options,
@@ -1507,6 +1522,7 @@ function ProcessHistory({
   return (
     <MessageProcessGroup
       groupId={groupId}
+      containsChild={containsChild}
       syncReasoning={!running && reasoning ? !thoughtAutoCollapse : undefined}
       waitingForInput={latest && running && options.waitingForInput}
       phase={running ? 'active' : 'completed'}

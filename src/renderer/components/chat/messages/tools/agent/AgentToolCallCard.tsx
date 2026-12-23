@@ -1,4 +1,3 @@
-import { Loader2 } from 'lucide-react'
 import { use, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -365,10 +364,7 @@ export function AgentToolCallCard({
       (shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId) ? (
       <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
     ) : shell && phase === 'running' ? (
-      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-        <Loader2 aria-hidden="true" size={12} className="shrink-0 motion-safe:animate-spin" />
-        <span>{t('message.tools.status.running')}</span>
-      </span>
+      <span className="shrink-0 text-xs text-muted-foreground">{t('message.tools.status.running')}</span>
     ) : shell && status === 'done' && !hasError && !renderBody && !trailing ? (
       <span className="text-xs text-muted-foreground">{t('message.tools.status.success')}</span>
     ) : status && (status !== 'done' || hasError || openFlowOnClick) ? (

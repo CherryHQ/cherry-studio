@@ -1,4 +1,4 @@
-import { Layers, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -32,11 +32,12 @@ interface Props {
   outcome?: 'success' | 'error'
   collapsedContent?: React.ReactNode
   defaultExpanded?: boolean
+  containsChild?: (leafKey: string) => boolean
 }
 
 const PROCESS_GROUP_SPACING_CLASS_NAME = 'mb-2 [.block-wrapper+&]:mt-2'
 const PROCESS_CONTENT_CLASS_NAME =
-  'flex w-full flex-col gap-3 [&_.animate-pulse]:animate-none [&>.block-wrapper+.block-wrapper]:mt-0! [&>.block-wrapper:empty]:hidden [&>.block-wrapper]:mt-0! [&_.message-thought-container]:mt-0! [&_.message-thought-container]:mb-0!'
+  'flex w-full flex-col gap-3 [&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&>.block-wrapper+.block-wrapper]:mt-0! [&>.block-wrapper:empty]:hidden [&>.block-wrapper]:mt-0! [&_.message-thought-container]:mt-0! [&_.message-thought-container]:mb-0!'
 
 function getApprovalWaitDurationMs(
   runtimeTiming: MessageRuntimeTiming,
@@ -150,11 +151,7 @@ function ProcessHeader({ digest, expanded, props }: { digest: ToolGroupDigest; e
       data-testid="process-header"
       data-live-progress={working}
       className="flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-muted-foreground">
-      {retrying ? (
-        <RefreshCw aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />
-      ) : (
-        <Layers aria-hidden="true" className="size-3.5 shrink-0" />
-      )}
+      {retrying && <RefreshCw aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />}
       {working ? (
         <PlaceholderShimmerText className="shrink-0">{label}</PlaceholderShimmerText>
       ) : (
@@ -189,6 +186,7 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
       active={active}
       syncReasoning={props.syncReasoning}
       defaultExpanded={props.defaultExpanded || failure}
+      containsChild={props.containsChild}
       header={(expanded) => <ProcessHeader props={props} digest={effectiveDigest} expanded={expanded} />}
       statusNote={
         retryReason ? (
@@ -212,6 +210,7 @@ export function ProcessDisclosure({
   active,
   syncReasoning,
   defaultExpanded,
+  containsChild,
   header,
   statusNote,
   collapsedContent,
@@ -222,6 +221,7 @@ export function ProcessDisclosure({
   active?: boolean
   syncReasoning?: boolean
   defaultExpanded?: boolean
+  containsChild?: (leafKey: string) => boolean
   header: (expanded: boolean) => React.ReactNode
   statusNote?: React.ReactNode
   collapsedContent?: React.ReactNode
@@ -235,7 +235,8 @@ export function ProcessDisclosure({
   const [expanded, setIsExpanded] = useMessageDisclosureState(
     disclosureKey,
     !!defaultExpanded || focused || selecting,
-    messageId
+    messageId,
+    containsChild
   )
   const [previousPreference, setPreference] = useMessageDisclosureState(
     syncReasoning === undefined ? undefined : `reasoning-preference:${disclosureKey}`,
