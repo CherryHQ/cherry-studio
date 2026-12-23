@@ -1742,7 +1742,6 @@ function AgentWorkbenchRenderBridge({
           )
         case 'terminal-empty':
         case 'terminal':
-        case 'cleanup':
           return sessionId ? (
             <Suspense fallback={null}>
               <AgentWorkbenchTerminalPane
@@ -1750,7 +1749,6 @@ function AgentWorkbenchRenderBridge({
                 sessionId={sessionId}
                 active={active}
                 resourceId={tab.kind === 'terminal' ? tab.id : null}
-                cleanupId={tab.kind === 'cleanup' ? tab.record.id : null}
                 resizeSuspended={resizeSuspended}
                 renderHeaderMenu={({ items, onCloseAutoFocus }) => (
                   <AgentResourceHeaderMenu

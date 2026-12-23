@@ -1,6 +1,9 @@
+import type { ReasoningEffort } from '../schemas/enums'
 import type { ImageModeDef } from '../schemas/model'
 import { googleModels } from './_api'
 import { defineCreator } from './types'
+
+const heliumThinkingLevels: ReasoningEffort[] = ['minimal', 'low', 'medium', 'high']
 
 const nanoBanana3Supports = {
   aspectRatio: {
@@ -41,6 +44,7 @@ export default defineCreator({
     { pattern: '^gemini-4-carbon(?:$|[ @:-])', effort: ['low', 'medium', 'high'], toggle: false },
     { pattern: '^gemini-4-hydrogen(?:$|[ @:-])', effort: ['low', 'medium', 'high', 'xhigh'], toggle: false },
     { pattern: '^gemini-4-neon(?:$|[ @:-])', effort: ['low', 'medium', 'high', 'xhigh'], toggle: false },
+    { pattern: '^gemini-helium(?:$|[ @:-])', effort: heliumThinkingLevels, toggle: false, wireDialect: 'effort' },
     // Native-protocol dialect (google-generate-content). Gemini 2.x takes
     // `thinkingConfig.thinkingBudget` and hard-rejects the Gemini 3
     // `thinkingLevel` field, so the split is declared here rather than inferred
@@ -230,6 +234,37 @@ export default defineCreator({
         controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh'], default: 'high' }],
         defaultEffort: 'high',
         wireDialect: 'effort'
+      },
+      parameterSupport: {
+        temperature: { supported: false },
+        topP: { supported: false },
+        topK: { supported: false },
+        frequencyPenalty: false,
+        presencePenalty: false,
+        maxTokens: true,
+        stopSequences: true,
+        systemMessage: true
+      }
+    },
+    {
+      id: 'gemini-helium',
+      name: 'Gemini Helium',
+      family: 'gemini-4',
+      capabilities: [
+        'reasoning',
+        'function-call',
+        'image-recognition',
+        'audio-recognition',
+        'video-recognition',
+        'structured-output',
+        'file-input'
+      ],
+      inputModalities: ['text', 'image', 'audio', 'video'],
+      outputModalities: ['text'],
+      contextWindow: 1_048_576,
+      maxOutputTokens: 65_536,
+      reasoning: {
+        controls: [{ kind: 'effort', values: heliumThinkingLevels, default: 'high' }]
       },
       parameterSupport: {
         temperature: { supported: false },
