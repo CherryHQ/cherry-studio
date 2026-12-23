@@ -34,6 +34,15 @@ describe('createComposerInputAdapter', () => {
     return editor
   }
 
+  it('ignores a pending focus request after switching away from the editor', () => {
+    const current = createEditor()
+    const adapter = createComposerInputAdapter(current)
+    current.destroy()
+    editor = undefined
+
+    expect(() => adapter.focus()).not.toThrow()
+  })
+
   it('prefixes a native command without replacing a selected draft or its file chips', () => {
     const editor = createEditor()
     const adapter = createComposerInputAdapter(editor)

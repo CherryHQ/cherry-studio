@@ -193,7 +193,8 @@ export function createComposerInputAdapter(editor: Editor): QuickPanelInputAdapt
       deleteComposerTextRange(editor, range)
     },
     focus: () => {
-      editor.commands.focus()
+      // A picker may return after switching conversations has destroyed the editor.
+      if (!editor.isDestroyed) editor.commands.focus()
     }
   }
 }
