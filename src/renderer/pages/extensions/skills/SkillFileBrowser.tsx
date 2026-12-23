@@ -143,7 +143,7 @@ export const SkillFileBrowser = function SkillFileBrowser({
     handleTreeMutation
   )
   const tree = useMemo(() => {
-    void version
+    version
     return root ? projectTree(root) : []
   }, [root, version])
   const filePaths = useMemo(() => collectFiles(tree), [tree])

@@ -15,6 +15,7 @@ import { endpointImpliedCapability, MODALITY, VENDOR_PATTERNS } from '@cherrystu
 import { CHERRYAI_PROVIDER_ID, isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
 import type { Model, ParameterSupport, RuntimeParameterSupport } from '@shared/data/types/model'
 import { MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
 /** Check if model has reasoning capability */
 export const isReasoningModel = (model: Model): boolean =>
@@ -239,7 +240,7 @@ export const isGemini3Model = (model: Model): boolean => isGemini3ModelId(getRaw
 
 /** Gemini 4 uses level-based thinking and ignores sampling parameters. */
 export const isGemini4Model = (model: Model): boolean =>
-  /^gemini-4(?:[.-]|$)/.test(getLowerBaseModelName(getRawModelId(model)))
+  /^gemini-(?:4(?:[.-]|$)|helium(?:$|[ @:-]))/.test(getLowerBaseModelName(getRawModelId(model)))
 
 /** Check if model is a Grok model */
 export const isGrokModel = (model: Model): boolean =>
@@ -259,12 +260,19 @@ export const isOpenAILLMModel = (model: Model): boolean => {
 export const isQwenModel = (model: Model): boolean =>
   VENDOR_PATTERNS.qwen.test(getLowerBaseModelName(getRawModelId(model), '/'))
 
-/** Check if model is a DeepSeek model. */
-export const isDeepSeekModel = (model?: Model): boolean => {
+const DEEPSEEK_MODEL_PATTERN = /(?:^|[-_.:/])deepseek(?:[-_.:/\d]|$)/i
+
+/** Check if model is a DeepSeek model (including cloned DeepSeek providers and vendor-prefixed aliases). */
+export const isDeepSeekModel = (model?: Model, provider?: Pick<Provider, 'id' | 'presetProviderId'>): boolean => {
   if (!model) return false
-  if (VENDOR_PATTERNS.deepseek.test(getLowerBaseModelName(getRawModelId(model), '/'))) return true
-  if (model.providerId === 'deepseek') return true
-  return model.name ? VENDOR_PATTERNS.deepseek.test(model.name.toLowerCase()) : false
+  if (model.providerId === 'deepseek' || provider?.id === 'deepseek' || provider?.presetProviderId === 'deepseek') {
+    return true
+  }
+  const rawId = getRawModelId(model)
+  if (VENDOR_PATTERNS.deepseek.test(getLowerBaseModelName(rawId, '/')) || DEEPSEEK_MODEL_PATTERN.test(rawId)) {
+    return true
+  }
+  return model.name ? DEEPSEEK_MODEL_PATTERN.test(model.name) : false
 }
 
 /** Check if model supports web search in chat completion mode only */

@@ -306,12 +306,10 @@ describe('fileHandlers', () => {
       options: { mode: 'range', offset: 0, length: 1, withContentHash: true }
     } as const
     // @ts-expect-error — an entry handle cannot request a bound content hash
-    const invalidEntry: InputFor<'file.read'> = entryHash
+    entryHash satisfies InputFor<'file.read'>
     // @ts-expect-error — range reads cannot request a bound content hash
-    const invalidRange: InputFor<'file.read'> = rangeHash
-    void valid
-    void invalidEntry
-    void invalidRange
+    rangeHash satisfies InputFor<'file.read'>
+    expect(valid.options?.withContentHash).toBe(true)
   })
 
   it('reads binary content from a managed entry through the generic FileHandle route', async () => {
@@ -661,6 +659,28 @@ describe('fileHandlers', () => {
 
     expect(error).toBeInstanceOf(IpcError)
     expect((error as IpcError).code).toBe(fileErrorCodes.DIRECTORY_TREE_STOPPED)
+  })
+
+  it('classifies file.tree.create EISDIR as an expected environment failure instead of file_operation_failed', async () => {
+    const eisdir = Object.assign(
+      new Error("EISDIR: illegal operation on a directory, watch '\\\\wsl.localhost\\Ubuntu-24.04\\repo'"),
+      { code: 'EISDIR' }
+    )
+    directoryTreeManager.create.mockRejectedValueOnce(eisdir)
+
+    await expect(
+      fileHandlers['file.tree.create']({ rootPath: '/tmp/ws' as AbsoluteFilePath, options: undefined }, windowCtx)
+    ).rejects.toBe(eisdir)
+
+    const entry = mockMainLoggerService.error.mock.calls.at(-1)![1]
+    expect(entry.operation).toBe('file.tree.create')
+    expect(entry.failure).toEqual({
+      source: 'environment',
+      kind: 'expected',
+      reason: 'eisdir',
+      outcome: 'failed'
+    })
+    expect(getSentryLogContext(entry)).toBeUndefined()
   })
 
   it('delegates activate / dispose / rename with the caller as the claimed owner', async () => {

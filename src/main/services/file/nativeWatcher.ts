@@ -7,6 +7,7 @@ import ignore from 'ignore'
 import type { WatcherInput, WatcherMessage } from './watcherProtocol'
 
 const BUILTIN_IGNORE_BASENAMES = new Set(['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini'])
+const WINDOWS_FALLBACK_CODES = ['EPERM', 'EBUSY', 'EISDIR'] as const
 
 function createIgnore({ root, options }: WatcherInput): (candidate: string, stats?: Stats) => boolean {
   const filter = options.filter
@@ -83,15 +84,15 @@ export class NativeWatcher {
   private handleError(error: unknown): void {
     if (this.closed) return
     const message = error instanceof Error ? error.message : String(error)
-    const code = error instanceof Error && 'code' in error ? error.code : undefined
+    const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined
     const { options } = this.input
     const isNarrowScope = options.recursive === false || options.filter?.kind === 'file' || options.maxDepth === 0
     const isEmfile = code === 'EMFILE' || message.includes('EMFILE')
-    const windowsLock =
+    const windowsFallback =
       process.platform === 'win32' &&
-      (code === 'EPERM' || code === 'EBUSY' || message.includes('EPERM') || message.includes('EBUSY'))
+      WINDOWS_FALLBACK_CODES.some((candidate) => code === candidate || message.includes(candidate))
     // Only fall back to polling on narrow scopes or Windows locks; polling a deep recursive tree after EMFILE thrashes disk/CPU.
-    if (!this.usingPolling && (windowsLock || (isEmfile && isNarrowScope))) {
+    if (!this.usingPolling && (windowsFallback || (isEmfile && isNarrowScope))) {
       this.send({ kind: 'warning', message: 'Native watcher failed; falling back to polling', error: message })
       const old = this.watcher
       old.removeAllListeners()
@@ -105,7 +106,7 @@ export class NativeWatcher {
       this.retired.push(closing)
       return
     }
-    this.send({ kind: 'error', message })
+    this.send({ kind: 'error', message, ...(code ? { code } : {}) })
   }
 
   close(): Promise<void> {

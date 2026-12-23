@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { useCommandView } from '@renderer/components/chat/actions/useCommandView'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { commandService } from '@renderer/services/command'
 import type { MessageExportView } from '@renderer/types/messageExport'
@@ -240,9 +241,9 @@ const MessageMenuBar: FC<Props> = (props) => {
       <div className="@container/message-footer flex w-full min-w-0 items-center gap-1.5">
         {toolbar}
         <div className="@container/message-meta flex min-w-12 flex-1 items-center justify-end text-xs leading-5 whitespace-nowrap text-muted-foreground">
-          <span className="truncate" title={aiDisclaimer}>
-            {aiDisclaimer}
-          </span>
+          <OverflowTitle title={aiDisclaimer}>
+            <span className="truncate">{aiDisclaimer}</span>
+          </OverflowTitle>
           <span
             aria-hidden
             className="mx-1.5 h-3 w-px shrink-0 bg-border-strong last:hidden @[15rem]/message-meta:mx-2"

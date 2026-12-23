@@ -113,29 +113,25 @@ function QueuedFollowupRow({
           </Tooltip>
         ) : null}
         {onEdit && (
-          <Tooltip placement="top" content={t('chat.input.followup_queue.edit')}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 shadow-none text-muted-foreground"
-              aria-label={t('chat.input.followup_queue.edit')}
-              onClick={() => onEdit(item.id)}>
-              <Pencil className="size-4" />
-            </Button>
-          </Tooltip>
-        )}
-        <Tooltip placement="top" content={t('chat.input.followup_queue.remove')}>
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
             className="size-7 shadow-none text-muted-foreground"
-            aria-label={t('chat.input.followup_queue.remove')}
-            onClick={() => onRemove(item.id)}>
-            <X className="size-4" />
+            aria-label={t('chat.input.followup_queue.edit')}
+            onClick={() => onEdit(item.id)}>
+            <Pencil className="size-4" />
           </Button>
-        </Tooltip>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="size-7 shadow-none text-muted-foreground"
+          aria-label={t('chat.input.followup_queue.remove')}
+          onClick={() => onRemove(item.id)}>
+          <X className="size-4" />
+        </Button>
       </div>
     </div>
   )

@@ -3771,12 +3771,15 @@ describe('desktop Pi Durable connection', () => {
       value: { found: true, input: { inputId: continuedInput.id, outcome: 'completed' } }
     })
     setScript([assistantReply('child answer after reopen')])
+    const attach = vi.spyOn(ChildThreadProjection.prototype, 'attach')
     const reopened = await connect()
+    expect(attach).not.toHaveBeenCalled()
     const restored = childTimeline(input.sessionId, 'spawn')
     expect(restored?.snapshot().contextId).toBe(contextId)
     expect(JSON.stringify(restored?.snapshot().messages)).toContain('child continued answer')
     expect(text(reopened.events)).toBe('')
     await reopened.connection.messageChild(contextId, 'continue after reopen')
+    expect(attach).toHaveBeenCalledTimes(1)
     await expect
       .poll(() => JSON.stringify(restored!.snapshot().messages), CHILD_WAIT)
       .toContain('child answer after reopen')
@@ -4009,6 +4012,30 @@ describe('desktop Pi Durable connection', () => {
     expect(nativeInputs.at(-1)).toMatchObject({
       outcome: 'failed',
       error: { code: 'model_error', message: '429: CONCURRENCY_LIMITED' }
+    })
+    expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
+    const boundary = events.length
+    await connection.send({ message: message('try again') })
+    await expect.poll(() => events.slice(boundary).some((event) => event.type === 'turn-complete')).toBe(true)
+    expect(attempts).toBe(2)
+    expect(nativeInputs.at(-1)).toMatchObject({ outcome: 'completed' })
+    expect(text(events)).toContain('recovered answer')
+  })
+
+  // Durable-layer handling of a thrown provider error; the gateway stack logging is covered in gatewayModelBinding.test.ts.
+  it('reports a thrown provider TypeError and accepts the next input (#27853)', async () => {
+    let attempts = 0
+    script = respondingModel(() => {
+      if (++attempts === 1) throw new TypeError("Cannot read properties of undefined (reading 'replace')")
+      return assistantReply('recovered answer')
+    })
+    const { connection, events, nativeInputs } = await connect()
+    await connection.send({ message: message('first input') })
+    await done(events)
+    expect(attempts).toBe(1)
+    expect(nativeInputs.at(-1)).toMatchObject({
+      outcome: 'failed',
+      error: { code: 'model_error', message: expect.stringContaining("reading 'replace'") }
     })
     expect(events.some((event) => event.type === 'turn-complete')).toBe(true)
     const boundary = events.length
@@ -5250,48 +5277,51 @@ describe('desktop Pi Durable connection', () => {
     ).toBe('current')
   })
 
-  it('prepares the selected model once after quota exhaustion with a queued follow-up', async () => {
-    const held = gate()
-    script = respondingModel(() => held.wait({ ...assistantReply('', 'error'), errorMessage: '429 QUOTA_EXHAUSTED' }))
-    const { connection, events, nativeInputs } = await connect()
-    const first = message('first')
-    await connection.send({ message: first })
-    await held.reached
-    try {
-      await expect(submitBusy(connection, 'followUp', message('queued'))).resolves.toMatchObject({
-        status: 'acknowledged'
+  it.each(['followUp', 'steer'] as const)(
+    'opens the new model once after quota failure with queued %s',
+    async (kind) => {
+      const held = gate()
+      script = respondingModel(() => held.wait({ ...assistantReply('', 'error'), errorMessage: '429 QUOTA_EXHAUSTED' }))
+      const { connection, events, nativeInputs } = await connect()
+      const first = message('first')
+      await connection.send({ message: first })
+      await held.reached
+      try {
+        await expect(submitBusy(connection, kind, message('queued'))).resolves.toMatchObject({
+          status: 'acknowledged'
+        })
+      } finally {
+        held.open()
+      }
+      await done(events)
+      expect(script.calls).toHaveLength(1)
+      expect(nativeInputs.findLast((state) => state.inputId === first.id)).toMatchObject({
+        outcome: 'failed',
+        error: { message: '429 QUOTA_EXHAUSTED' }
       })
-    } finally {
-      held.open()
-    }
-    await done(events)
-    expect(script.calls).toHaveLength(1)
-    expect(nativeInputs.findLast((state) => state.inputId === first.id)).toMatchObject({
-      outcome: 'failed',
-      error: { message: '429 QUOTA_EXHAUSTED' }
-    })
-    const terminal = events.filter((event) => event.type === 'turn-complete' || event.type === 'error')
-    expect(terminal).toMatchObject([
-      { type: 'turn-complete', nativeRun: { inputs: [{ inputId: first.id, outcome: 'failed' }] } }
-    ])
-    expect(terminal[0]).not.toHaveProperty('status', 'paused')
-    await connection.close()
+      const terminal = events.filter((event) => event.type === 'turn-complete' || event.type === 'error')
+      expect(terminal).toMatchObject([
+        { type: 'turn-complete', nativeRun: { inputs: [{ inputId: first.id, outcome: 'failed' }] } }
+      ])
+      expect(terminal[0]).not.toHaveProperty('status', 'paused')
+      await connection.close()
 
-    const replacement = 'test::replacement'
-    input = { ...input, modelId: replacement, reasoningEffort: 'default', serviceTier: 'standard' }
-    snapshot = { ...snapshot, model: { ...snapshot.model, id: replacement }, signature: 'replacement' }
-    mocks.prompt.mockClear()
-    mocks.mcpServers.mockClear()
-    setScript([assistantReply('recovered answer'), assistantReply('queued answer')])
-    const reopened = await connect()
-    expect(reopened.connection.preparedFor?.(input)).toBe(true)
-    await reopened.connection.send({ message: message('try again') })
-    await done(reopened.events)
-    expect(text(reopened.events)).toContain('recovered answer')
-    expect(mocks.prompt).toHaveBeenCalledTimes(1)
-    expect(mocks.mcpServers).toHaveBeenCalledTimes(1)
-    expect(mocks.binding.mock.calls.at(-1)?.[0].modelId).toBe(replacement)
-  })
+      const replacement = 'test::replacement'
+      input = { ...input, modelId: replacement, reasoningEffort: 'default', serviceTier: 'standard' }
+      snapshot = { ...snapshot, model: { ...snapshot.model, id: replacement }, signature: 'replacement' }
+      mocks.prompt.mockClear()
+      mocks.mcpServers.mockClear()
+      setScript([assistantReply('recovered answer'), assistantReply('queued answer')])
+      const reopened = await connect()
+      expect(reopened.connection.preparedFor?.(input)).toBe(true)
+      await reopened.connection.send({ message: message('try again') })
+      await done(reopened.events)
+      expect(text(reopened.events)).toContain('recovered answer')
+      expect(mocks.prompt).toHaveBeenCalledTimes(1)
+      expect(mocks.mcpServers).toHaveBeenCalledTimes(1)
+      expect(mocks.binding.mock.calls.at(-1)?.[0].modelId).toBe(replacement)
+    }
+  )
 
   it('reports a failed run while its follow-up stays queued', async () => {
     const held = gate()
@@ -5321,8 +5351,14 @@ describe('desktop Pi Durable connection', () => {
       facts: ['accepted', 'queued']
     })
     expect(events.some((event) => event.type === 'run-started')).toBe(false)
+    expect(await drainOutcome(connection.drainChildWrites())).toBe('drained')
     await connection.close()
 
+    const storeId = contexts.context(connection.contextId!).durableStoreId!
+    contexts.markDurableStoreRecoveryCheck(storeId, true)
+    mocks.capture.mockClear()
+    await driver.recoverBackend(contexts.durableStore(storeId), new Set(), () => true)
+    expect(mocks.capture).not.toHaveBeenCalled()
     const reopened = await connect()
     await expect(reopened.connection.lookupInput(reopened.connection.contextId!, second.id)).resolves.toMatchObject({
       status: 'confirmed',
@@ -5889,7 +5925,7 @@ Instructions.
     }
   })
 
-  it('waits for an ordinary queued follow-up despite a paused queue in the same Durable owner', async () => {
+  it('drains writes with both failed and paused queues in the same Durable owner', async () => {
     sharedHosts()
     const sessionId = input.sessionId
     const paused = await connect()
@@ -5950,12 +5986,11 @@ Instructions.
         ])
       })
 
-    const draining = running.connection.drainChildWrites()
-    const outcome = await drainOutcome(draining)
+    expect(await drainOutcome(running.connection.drainChildWrites())).toBe('drained')
+    expect(await nativeInbox(running.connection)).toEqual(ordinaryInbox)
     setScript([assistantReply('queued answer')])
     await running.connection.send({ message: message('continue the fork') })
-    expect(await drainOutcome(draining)).toBe('drained')
-    expect(outcome).toBe('still waiting for native writes')
+    await running.connection.drainChildWrites()
     expect(running.nativeInputs.findLast(({ inputId }) => inputId === queued.id)?.outcome).toBe('completed')
     expect(await nativeInbox(paused.connection)).toEqual(pausedInbox)
   }, 20_000)
@@ -6288,7 +6323,7 @@ Instructions.
     await expect.poll(() => connection['releasedChildren'].size, CHILD_WAIT).toBe(1)
     expect(await connection['childResources']()).toEqual([])
     const [released] = connection['releasedChildren'].values()
-    expect(JSON.stringify(savedChildView(contexts.context(released.contextId)).messages)).toContain(
+    expect(JSON.stringify(savedChildView(contexts.context(released.contextId!)).messages)).toContain(
       'child final answer'
     )
   })

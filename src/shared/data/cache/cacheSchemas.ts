@@ -206,7 +206,10 @@ export type UseCacheSchema = {
 
   // Agent management
   'agent.session.waiting_id_map': Record<string, boolean>
-  'local_agent.versions': Record<string, { path: string; current?: string; latest?: string; canUpgrade: boolean }>
+  'local_agent.versions': Record<
+    string,
+    { path: string; current?: string; latest?: string; canUpgrade: boolean; upgradeHint?: string }
+  >
   'code_cli.versions': Record<string, { snapshot?: BinaryToolSnapshot; latest?: string }>
   'agent.prompt_suggestion.${sessionId}': { turnKey: string; text: string } | null
   // Per-session composer draft. Renderer memory only; app restart discards it.
@@ -401,6 +404,8 @@ export type SharedCacheSchema = {
   'feature.api_gateway.lan_running': boolean
   // Main-owned, session-only local model status and download progress.
   'local_model.statuses': LocalModelStatusSnapshots
+  // Refresh open model lists after a Provider Registry update.
+  'local_model.registry_revision': number
   // Main-owned capsule stack of collapsed selection agent windows on one display, nearest the corner first.
   'selection.agent_capsules.${displayId}': SelectionAgentCapsule[]
   'feature.binary.latest_versions': Record<string, string>
@@ -500,6 +505,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.remote_access.relay_status': { status: 'disabled' },
   'feature.api_gateway.lan_running': false,
   'local_model.statuses': {},
+  'local_model.registry_revision': 0,
   'selection.agent_capsules.${displayId}': [],
   'feature.binary.latest_versions': {},
   'web_search.provider.last_used_key.${providerId}': '',
@@ -571,7 +577,6 @@ export type RendererPersistCacheSchema = {
   'ui.topic.expansion.assistant': string[] | null
   'ui.agent.last_used_session_id': string | null
   'ui.agent.last_used_agent_id': string | null
-  'ui.agent.last_used_workspace_id': string | null
   // Kept separate so the assistant and agent surfaces don't bleed into each other.
   'ui.agent.right_pane_open_override': boolean | null
   'ui.agent.workbench.right_width_custom': boolean
@@ -661,7 +666,6 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.topic.expansion.assistant': null,
   'ui.agent.last_used_session_id': null,
   'ui.agent.last_used_agent_id': null,
-  'ui.agent.last_used_workspace_id': null,
   'ui.agent.right_pane_open_override': null,
   'ui.agent.workbench.right_width_custom': false,
   'ui.agent.workbench.bottom_height': null,

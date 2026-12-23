@@ -1,8 +1,10 @@
-import { use, useMemo } from 'react'
+import { use, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
+import { useToolChanges } from '@renderer/hooks/agent/useToolChanges'
+import { loadRecordedEdits } from '@renderer/services/agentDiff'
 import { cn } from '@renderer/utils/style'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -15,9 +17,9 @@ import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transpor
 import { isPlainRecord } from '@shared/utils/type'
 
 import { BackgroundLabel, BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
-import { extractEditPayloads, getEditLineStats } from '../model/fileEdits'
 import type { ToolExecutionState } from '../model/toolCallView'
 import {
   AgentToolsType,
@@ -43,6 +45,28 @@ import {
   resolveCanonicalToolPresentation
 } from './toolRendererRegistry'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
+
+function RecordedEditBody({ output, filePath }: { output: unknown; filePath: string }) {
+  const { t } = useTranslation()
+  const [record, setRecord] = useState<{ output: unknown; hunks: Awaited<ReturnType<typeof loadRecordedEdits>> }>()
+  useEffect(() => {
+    let active = true
+    void loadRecordedEdits(output)
+      .catch(() => [])
+      .then((hunks) => {
+        if (active) setRecord({ output, hunks })
+      })
+    return () => {
+      active = false
+    }
+  }, [output])
+  if (!record || record.output !== output) return null
+  return record.hunks.length ? (
+    <AgentFileDiffView filePath={filePath} hunks={record.hunks} />
+  ) : (
+    <span>{t('agent.diff.no_patch_content')}</span>
+  )
+}
 
 function shouldShowHeaderErrorText(
   toolName: string | undefined,
@@ -147,12 +171,12 @@ export function AgentToolCallCard({
   showInlineDetails = true
 }: AgentToolCallCardProps) {
   const phase = mapStatusToPhase(status, hasError)
-  const changes = useMemo(
-    () =>
-      phase === 'done' && !isStreaming && !canonicalTool?.turnEnded
-        ? extractEditPayloads(canonicalTool, toolName ?? '', input).filter((change) => change.hunks.length)
-        : [],
-    [canonicalTool, toolName, input, phase, isStreaming]
+  const changes = useToolChanges(
+    toolCallId,
+    phase === 'done' && !isStreaming && !canonicalTool?.turnEnded,
+    canonicalTool,
+    toolName ?? '',
+    input
   )
   const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
@@ -224,7 +248,7 @@ export function AgentToolCallCard({
   const isFile = fileMutation || presentation.key === AgentToolsType.Read
   const showPanel = !!toolCallId && !!actions?.openDiffReview && changes.length > 0
   const diffAction = (change: (typeof changes)[number]) => {
-    const { additions: added, deletions: removed } = getEditLineStats(change) ?? { additions: 0, deletions: 0 }
+    const { additions: added, deletions: removed } = change.stats ?? { additions: 0, deletions: 0 }
     return (
       <button
         type="button"
@@ -283,6 +307,8 @@ export function AgentToolCallCard({
     )
   } else if (showPanel && fileMutation) {
     renderBody = undefined
+  } else if (changes[0]?.inOutput) {
+    renderBody = () => <RecordedEditBody filePath={changes[0].filePath} output={rawOutput} />
   } else if (presentation.key === AgentToolsType.Write && changes.length) {
     renderBody = () => <AgentFileDiffView filePath={changes[0].filePath} hunks={changes[0].hunks} />
   } else if (deferredOutput && !isFile) {
@@ -346,8 +372,10 @@ export function AgentToolCallCard({
       <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
     ) : null
 
+  const compactPreview = use(CompactLivePreviewContext)
   const isLiveStreaming = isStreaming && !canonicalTool?.turnEnded
-  const showPreview = !canonicalTool?.turnEnded && (isStreaming || phase === 'running' || (background && !hasError))
+  const showPreview =
+    !compactPreview && !canonicalTool?.turnEnded && (isStreaming || phase === 'running' || (background && !hasError))
 
   return (
     <ToolRowFrame
@@ -359,7 +387,8 @@ export function AgentToolCallCard({
       isStreaming={isLiveStreaming}
       disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}
       defaultExpanded={
-        presentation.key === AgentToolsType.ExitPlanMode || (isStreaming && toolName === AgentToolsType.Workflow)
+        !compactPreview &&
+        (presentation.key === AgentToolsType.ExitPlanMode || (isStreaming && toolName === AgentToolsType.Workflow))
       }
       expandable={canShowInlineDetails}
       errorText={hasError ? errorText : undefined}

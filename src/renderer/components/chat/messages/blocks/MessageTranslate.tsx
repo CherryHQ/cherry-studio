@@ -2,7 +2,7 @@ import { Languages, Trash } from 'lucide-react'
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Divider, type MarkdownSource, NormalTooltip } from '@cherrystudio/ui'
+import { Divider, type MarkdownSource } from '@cherrystudio/ui'
 import { writing, StreamText } from '@renderer/components/StreamText'
 
 import ChatMarkdown from '../markdown/ChatMarkdown'
@@ -23,14 +23,13 @@ const MessageTranslate: FC<Props> = ({ block, onDelete }) => {
         <div className="flex items-center">
           <Divider className="my-0 flex-1" aria-hidden />
           {onDelete && (
-            <NormalTooltip content={t('translate.close')} side="top">
-              <button
-                type="button"
-                onClick={onDelete}
-                className="flex items-center px-2 text-muted-foreground transition-colors hover:text-foreground">
-                <Trash size={14} />
-              </button>
-            </NormalTooltip>
+            <button
+              type="button"
+              aria-label={t('translate.close')}
+              onClick={onDelete}
+              className="flex items-center px-2 text-muted-foreground transition-colors hover:text-foreground">
+              <Trash size={14} />
+            </button>
           )}
         </div>
       </div>

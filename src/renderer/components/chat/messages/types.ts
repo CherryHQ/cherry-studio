@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
+import type { DiffFileSummary, DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import type { DeleteMessageOptions, MessageDeleteAvailability } from '@renderer/hooks/chat/ChatWriteContext'
 import type { SerializedError } from '@renderer/types/error'
 import type { FileMetadata } from '@renderer/types/file'
@@ -305,6 +305,8 @@ export interface MessageRenderConfig {
   expandToolSteps: boolean
   /** Open running (live) nested tool groups by default; Agent keeps them visible while the turn runs. */
   expandLiveToolSteps: boolean
+  /** Keep intermediate assistant text outside process groups while a turn is actively running. */
+  keepLiveIntermediateAssistantText?: boolean
   keepIntermediateAssistantText: boolean
   mathEnableSingleDollar: boolean
   showMessageOutline: boolean
@@ -357,6 +359,20 @@ export interface MessageTailSlot {
   content: ReactNode
 }
 
+export interface MessageTurnDiffSummary {
+  turnId: string
+  partial: boolean
+  files: readonly DiffFileSummary[]
+  totalAdditions: number
+  totalDeletions: number
+}
+
+export interface MessageTurnDiffStore {
+  hasTurnDiff: (messageId: string) => boolean
+  subscribe: (messageId: string, listener: () => void) => () => void
+  getSnapshot: (messageId: string) => MessageTurnDiffSummary | undefined
+}
+
 export interface MessageListState {
   topic: Topic
   messages: MessageListItem[]
@@ -370,8 +386,10 @@ export interface MessageListState {
   messageTail?: MessageTailSlot
   /** Optional adapter-owned content rendered above the list group that opens with this message. */
   messageHead?: MessageTailSlot
-  /** Optional adapter-owned footer nodes keyed by message id (for example, turn diff summary bars). */
+  /** Optional adapter-owned footer nodes keyed by message id (for example, first-turn activity summaries). */
   messageFooters?: ReadonlyMap<string, ReactNode>
+  /** Optional per-message turn diff subscription store used by message-footer deliverables and diff cards. */
+  turnDiffStore?: MessageTurnDiffStore
   /** Renders the live turn's processing status inline, replacing the default placeholder. Receives
    *  that placeholder as a fallback, so an override (e.g. an ephemeral agent api-retry line) can take
    *  over while active and fall back to the placeholder otherwise. Called only in the message that owns
