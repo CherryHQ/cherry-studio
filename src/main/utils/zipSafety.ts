@@ -35,7 +35,7 @@ export function assertZipEntriesWithin(entryNames: string[], baseDir: string): v
  * @throws Error naming the two colliding paths
  */
 export function assertNoFoldedPathCollisions(paths: readonly string[], subject = 'Archive'): void {
-  type PathNode = { part: string; children: Map<string, PathNode> }
+  type PathNode = { part: string; children: Map<string, PathNode>; entryPath?: string }
   const root = new Map<string, PathNode>()
 
   // One node per directory level: an entry name can nest tens of thousands of levels deep, so
@@ -43,6 +43,7 @@ export function assertNoFoldedPathCollisions(paths: readonly string[], subject =
   for (const entryPath of paths) {
     const parts = entryPath.split('/').filter(Boolean)
     let level = root
+    let leaf: PathNode | undefined
     for (const [index, part] of parts.entries()) {
       const key = foldPathSegment(part)
       let node = level.get(key)
@@ -56,8 +57,15 @@ export function assertNoFoldedPathCollisions(paths: readonly string[], subject =
           `${subject} contains paths that collide once case and Unicode are normalized (${previous}, ${current}).`
         )
       }
+      leaf = node
       level = node.children
     }
+    if (leaf?.entryPath !== undefined) {
+      throw new Error(
+        `${subject} contains paths that collide once case and Unicode are normalized (${leaf.entryPath}, ${entryPath}).`
+      )
+    }
+    if (leaf) leaf.entryPath = entryPath
   }
 }
 
@@ -88,6 +96,9 @@ export async function extractSafeZip(
 
   try {
     const entries = Object.values(await zip.entries())
+    if (entries.length !== (await zip.entriesCount)) {
+      throw new Error(`${label} archive contains duplicate entry names`)
+    }
     const entryNames = entries.map((entry) => entry.name)
     assertZipEntriesWithin(entryNames, destDir)
     assertNoFoldedPathCollisions(entryNames, label)
