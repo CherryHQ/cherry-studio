@@ -216,6 +216,51 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
   expect(item.result).toBe(summary)
 })
 
+it('pages a long failure summary without moving focus and keeps Escape and Tab working', async () => {
+  const user = userEvent.setup()
+  const summary = 'Failure details. '.repeat(100) + 'Final failure cause.'
+  using height = vi.spyOn(Element.prototype, 'clientHeight', 'get')
+  using scroll = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+  height.mockReturnValue(240)
+  scroll.mockImplementation(function (this: Element) {
+    return this.textContent?.includes(summary) ? 1124 : 20
+  })
+  render(
+    <>
+      {runList(
+        [
+          run('failed', { status: 'failed', result: null, error: summary }),
+          run('next-run', { result: 'Next run.', sessionId: 'session', startedAt: '2026-01-01T00:00:00Z' })
+        ],
+        false
+      )}
+      <button type="button">Next</button>
+    </>
+  )
+  await user.tab()
+  const trigger = document.activeElement
+  await screen.findByRole('tooltip')
+  const overlay = document.querySelector<HTMLElement>('[data-slot="tooltip-content"]')!
+  await user.keyboard('{PageDown}')
+  expect(overlay.scrollTop).toBeGreaterThan(0)
+  expect(document.activeElement).toBe(trigger)
+  await user.keyboard('{PageUp}')
+  expect(overlay.scrollTop).toBe(0)
+  scroll.mockImplementation(function (this: Element) {
+    return this === overlay ? 240 : this.textContent === summary ? 1124 : 20
+  })
+  await user.keyboard('{PageDown}')
+  await waitFor(() => expect(screen.getByRole('button', { name: /Next run/ })).toHaveFocus())
+  expect(overlay.scrollTop).toBe(0)
+  await user.keyboard('{PageUp}')
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+  expect(document.activeElement).toBe(trigger)
+  await user.tab()
+  expect(screen.getByRole('button', { name: 'Next' })).toHaveFocus()
+})
+
 // Tabbing through up to 500 rows to reach Load more was the failure this guards against.
 it('takes one tab stop and moves between the runs that open something with arrow keys', async () => {
   const user = userEvent.setup()
