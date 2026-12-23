@@ -186,6 +186,7 @@ patchedDependencies:
   "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch
   # Tolerate non-standard streaming tool_calls deltas (blank/late function.name, ID swap, cumulative args, truncated streams; #12397).
   # @ai-sdk/xai@3.0.156 and @ai-sdk/openai@3.0.150 also tolerate unknown Responses output items/chunks and non-standard error frames (#20940).
+  # @ai-sdk/deepseek@2.0.84 and @ai-sdk/anthropic@3.0.150 also preserve DeepSeek reasoning replay (#18150).
   "@ai-sdk/provider-utils@4.0.69": patches/@ai-sdk__provider-utils@4.0.69.patch
   "@ai-sdk/openai-compatible@2.0.96": patches/@ai-sdk__openai-compatible@2.0.96.patch
   "@ai-sdk/deepseek@2.0.84": patches/@ai-sdk__deepseek@2.0.84.patch

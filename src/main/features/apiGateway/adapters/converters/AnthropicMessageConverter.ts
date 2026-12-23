@@ -310,7 +310,10 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
           const part: ReasoningUIPart = {
             type: 'reasoning',
             text: block.thinking,
-            providerMetadata: replay ?? { anthropic: { signature: block.signature } }
+            providerMetadata: {
+              ...replay,
+              anthropic: { signature: block.signature ?? '', ...replay?.anthropic }
+            }
           }
           parts.push(part)
         } else if (block.type === 'redacted_thinking') {
@@ -318,7 +321,10 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
           const part: ReasoningUIPart = {
             type: 'reasoning',
             text: '',
-            providerMetadata: replay ?? { anthropic: { redactedData: block.data } }
+            providerMetadata: {
+              ...replay,
+              anthropic: { redactedData: block.data, ...replay?.anthropic }
+            }
           }
           parts.push(part)
         } else if (block.type === 'image') {
