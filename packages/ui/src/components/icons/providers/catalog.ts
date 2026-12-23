@@ -49,6 +49,7 @@ import { ComposioIcon } from './composio'
 import { CozeIcon } from './coze'
 import { DangbeiIcon } from './dangbei'
 import { DashscopeIcon } from './dashscope'
+import { DeapiIcon } from './deapi/deapi'
 import { DatabricksIcon } from './databricks'
 import { DeepcogitoIcon } from './deepcogito'
 import { DeepseekIcon } from './deepseek'
@@ -231,6 +232,7 @@ export const PROVIDER_ICON_CATALOG = {
   coze: CozeIcon,
   dangbei: DangbeiIcon,
   dashscope: DashscopeIcon,
+  deapi: DeapiIcon,
   databricks: DatabricksIcon,
   deepcogito: DeepcogitoIcon,
   deepseek: DeepseekIcon,

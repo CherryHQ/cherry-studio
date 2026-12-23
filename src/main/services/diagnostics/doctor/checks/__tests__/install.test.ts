@@ -188,7 +188,11 @@ describe('install-provider-registry-readable', () => {
   const modelFiles = ['models.json', 'provider-models.json'] as const
   const overrideFiles = {
     'models.json': { version: 'models', models: [] },
-    'provider-models.json': { version: 'provider-models', overrides: [] }
+    // One row per bundled provider: a snapshot that lacks a bundled provider's rows is not adopted.
+    'provider-models.json': {
+      version: 'provider-models',
+      overrides: [...new Map(bundledCatalog.providerModels.overrides.map((row) => [row.providerId, row])).values()]
+    }
   }
 
   function writeOverride() {
