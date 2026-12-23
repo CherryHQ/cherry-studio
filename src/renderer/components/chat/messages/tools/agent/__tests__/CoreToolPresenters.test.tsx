@@ -32,13 +32,6 @@ vi.mock('../AgentFileDiffView', () => ({
   )
 }))
 
-vi.mock('../TerminalChrome', () => ({
-  TerminalContainer: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="terminal-container">{children}</div>
-  ),
-  TerminalMetadataBadges: () => null
-}))
-
 vi.mock('../TerminalOutput', () => ({
   TerminalOutput: ({ content }: { content: string }) => <pre data-testid="terminal-output">{content}</pre>
 }))
@@ -65,13 +58,30 @@ vi.mock('react-i18next', () => ({
 }))
 
 describe('Core tool presenters (AC3, AC8, AC9)', () => {
-  it('does not print the Codex receipt of a silent command', () => {
-    const presentation = resolveCanonicalToolPresentation(
-      { kind: 'shell', command: 'true', terminal: { exitCode: 0 } },
-      { output: { type: 'commandExecution', aggregatedOutput: '', exitCode: 0 } }
+  it('expands a silent command without printing the Codex receipt', async () => {
+    const user = userEvent.setup()
+    render(
+      <AgentToolCallCard
+        toolCallId="silent"
+        toolName={AgentToolsType.Bash}
+        canonicalTool={{ kind: 'shell', command: 'true', terminal: { exitCode: 0 } }}
+        output={{ type: 'commandExecution', aggregatedOutput: '', exitCode: 0 }}
+        status="done"
+      />
     )
-    expect(presentation.preview).toBeUndefined()
-    expect(presentation.renderBody).toBeUndefined()
+    await user.click(screen.getByRole('button', { name: /true/ }))
+    expect(screen.getByTestId('collapse-content-Bash')).toHaveTextContent(/^true$/)
+    expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
+  })
+
+  it('shows the first line when collapsed and preserves the exact multiline input on expand', async () => {
+    const user = userEvent.setup()
+    const command = 'echo "two  spaces"\necho done'
+    render(<AgentToolCallCard toolName={AgentToolsType.Bash} input={{ command }} status="done" />)
+    expect(screen.getByTestId('tool-command-preview').textContent).toBe('echo "two  spaces"…')
+    expect(screen.getByText('message.tools.status.success')).toBeVisible()
+    await user.click(screen.getByRole('button'))
+    expect(screen.getByTestId('collapse-content-Bash').textContent).toBe(command)
   })
 
   it('AC3: keeps heavy viewers unmounted while Read, Edit, and Bash rows are collapsed', async () => {
@@ -117,7 +127,10 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     await user.click(screen.getByRole('button'))
     const terminalOutputs = await screen.findAllByTestId('terminal-output')
     expect(terminalOutputs.map((el) => el.textContent)).toEqual(['hello'])
-    expect(screen.getAllByText('echo hello')).toHaveLength(1)
+    expect(within(screen.getByTestId('collapse-content-Bash')).getByText('echo hello')).toBeVisible()
+    expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button'))
+    expect(screen.getByTestId('tool-command-preview')).toHaveTextContent('echo hello')
   })
 
   it('keeps just six recent lines until expanded and honors collapse across updates', async () => {
@@ -133,7 +146,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       />
     )
     const { rerender } = render(shell(''))
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('button', { name: /pnpm test/ })).toHaveAttribute('aria-expanded', 'false')
     const log = 'first\nb\nc\nd\ne\nf\nlast\n'
     rerender(shell(log))
     expect(screen.queryByText(/first/)).toBeNull()
@@ -214,6 +227,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
 
     await user.click(screen.getByRole('button'))
     const expanded = screen.getByTestId('collapse-content-Bash')
+    expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
     expect(within(expanded).getByText(command)).toBeVisible()
     expect(await within(expanded).findByText(/HTTP 502/)).toHaveAttribute('data-testid', 'terminal-output')
   })
@@ -362,8 +376,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.getByText('Match')).toBeInTheDocument()
 
     rerender(<div>{presentation.renderBody?.()}</div>)
-    const body = screen.getByTestId('terminal-container')
-    const links = within(body).getAllByTestId('clickable-file-path')
+    const links = screen.getAllByTestId('clickable-file-path')
     expect(links).toHaveLength(200)
     expect(links[0]).toHaveAttribute('data-path', String.raw`C:\src\win.ts`)
     expect(links[0]).toHaveAttribute('data-line', '42')
@@ -394,10 +407,23 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.getByTestId('clickable-file-path')).toHaveAttribute('data-path', String.raw`D:\repo`)
 
     rerender(<div>{presentation.renderBody?.()}</div>)
-    const links = within(screen.getByTestId('terminal-container')).getAllByTestId('clickable-file-path')
+    const links = screen.getAllByTestId('clickable-file-path')
     expect(links).toHaveLength(200)
     expect(links[0]).toHaveAttribute('data-path', String.raw`D:\repo\index.ts`)
     expect(links[1]).toHaveAttribute('data-path', '/repo/src/main.ts')
     expect(screen.getByText('message.tools.truncated')).toBeInTheDocument()
   })
+})
+
+it('links one Pi edit to its changed lines and leaves multiple or failed edits unanchored', () => {
+  const entry = { oldString: 'keep\nold\nend', newString: 'keep\nnew\nmore\nend', newStartLine: 6 }
+  const call = { kind: 'multi_edit' as const, filePath: '/repo/settings.ts', edits: [entry] }
+  const { rerender } = render(<>{resolveCanonicalToolPresentation(call)?.headerLink}</>)
+  const link = screen.getByTestId('clickable-file-path')
+  expect(link).toHaveTextContent(/^settings.ts$/)
+  expect(link).toHaveAttribute('data-line', '7')
+  rerender(<>{resolveCanonicalToolPresentation({ ...call, edits: [entry, entry] })?.headerLink}</>)
+  expect(link).toHaveAttribute('data-line', '')
+  rerender(<>{resolveCanonicalToolPresentation(call, { hasError: true })?.headerLink}</>)
+  expect(link).toHaveAttribute('data-line', '')
 })

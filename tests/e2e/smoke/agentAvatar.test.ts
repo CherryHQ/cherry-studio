@@ -121,16 +121,20 @@ async function catalog(page: Page, name: string) {
   const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
   await openConversationListOptions(view)
   await page.getByRole('menuitem', { name: 'Manage Agents', exact: true }).click()
-  const card = view
-    .locator('[data-ui~="resource-catalog.card.button"]')
-    .and(view.getByRole('button', { name, exact: true }))
+  const card = view.locator('[data-chat-app-shell-center]:visible').getByRole('button', { name, exact: true })
   await expect(card).toBeVisible()
   return card
 }
 
 async function openSession(page: Page, agentName: string, sessionName: string) {
+  await selectSidebarApp(page, 'Work')
   const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
-  await view.getByRole('button', { name: 'Back', exact: true }).click()
+  const back = view.getByRole('button', { name: 'Back', exact: true })
+  if (await back.isVisible()) {
+    await back.click()
+    await back.waitFor({ state: 'hidden' })
+  }
+
   const sessions = view.getByTestId('resource-list-session')
   const agentHeader = sessions.getByRole('button', { name: agentName, exact: true })
   await agentHeader.click()
@@ -144,7 +148,11 @@ async function openSession(page: Page, agentName: string, sessionName: string) {
 }
 
 function messageAvatar(page: Page, reply: string) {
-  return page.locator('[data-ui~="chat.message"]').filter({ hasText: reply }).locator('.message-header .message-avatar')
+  return page
+    .locator('[data-ui~="chat.message"]')
+    .filter({ has: page.getByText(reply, { exact: true }) })
+    .getByRole('button', { name: "View Avatar Agent Probe's profile", exact: true })
+    .locator(':scope > .message-avatar')
 }
 
 async function sendTurn(page: Page, server: MockChatServer, sessionId: string, prompt: string, reply: string) {
@@ -331,7 +339,10 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   await card.click()
   dialog = page.getByRole('dialog', { name: 'Edit Agent', exact: true })
   await dialog.getByRole('button', { name: 'Choose avatar', exact: true }).first().click()
-  await page.getByRole('button', { name: 'Remove image', exact: true }).click()
+  await dialog
+    .locator('[data-slot="popover-content"]')
+    .getByRole('button', { name: 'Remove image', exact: true })
+    .click()
   await expect.poll(async () => (await readAgent(page, agent.id)).avatarFileId).toBeUndefined()
   expect((await readAgent(page, agent.id)).configuration?.avatar?.trim() || '🤖').toBe(emoji)
   await closeAgentDialog(page)

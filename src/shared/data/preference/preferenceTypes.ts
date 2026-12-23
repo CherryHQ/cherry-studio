@@ -170,6 +170,7 @@ export type AgentSessionFilter =
   | 'imported'
   | 'active'
   | 'needs-you'
+  | 'idle'
   | 'done'
   | 'system'
   | 'user'
@@ -193,6 +194,7 @@ export const SIDEBAR_FAVORITES = [
   'api_gateway',
   'phone_remote',
   'usage',
+  'archive',
   'openclaw'
 ] as const
 

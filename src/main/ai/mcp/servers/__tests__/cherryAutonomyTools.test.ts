@@ -159,7 +159,11 @@ vi.mock('@main/services/MainWindowService', () => ({
   }
 }))
 
-const { registerAutonomyTools } = await import('../cherryAutonomyTools')
+const { registerAgentCollaboration } = await import('../agentCollaboration')
+const { registerAgentManagement } = await import('../agentManagement')
+const { registerMcpTasks } = await import('../cherryAutonomyTools')
+const { registerNotifications } = await import('../notifications')
+const { registerSchedules } = await import('../registerSchedules')
 const WORKSPACE_SOURCE = { type: 'system' as const }
 const WORKSPACE_PATH = '/tmp/cherry-test-workspace'
 const clients: Client[] = []
@@ -173,16 +177,21 @@ async function createServer(
   const trustedNotifyChannels = (Array.isArray(notifyChannelIds) ? notifyChannelIds : [notifyChannelIds]).flatMap(
     (id) => (id ? [{ id, type: 'telegram' as const }] : [])
   )
+  const ctx = {
+    agentId,
+    sessionId: 'session_test',
+    workspaceSource,
+    workspacePath,
+    trustedNotifyChannels,
+    allowAnyOwnedNotifyChannel: typeof notifyChannelIds === 'string'
+  }
   const client = await connectMcpTestClient(() => {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-    registerAutonomyTools(server, {
-      agentId,
-      sessionId: 'session_test',
-      workspaceSource,
-      workspacePath,
-      trustedNotifyChannels,
-      allowAnyOwnedNotifyChannel: typeof notifyChannelIds === 'string'
-    })
+    const server = new McpServer({ name: 'workspace', version: '1.0.0' })
+    registerAgentCollaboration(server, ctx)
+    registerAgentManagement(server, ctx)
+    registerSchedules(server, ctx)
+    if (ctx.trustedNotifyChannels.length > 0) registerNotifications(server, ctx)
+    registerMcpTasks(server, ctx)
     return server
   })
   clients.push(client)

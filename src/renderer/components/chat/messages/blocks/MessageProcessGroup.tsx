@@ -126,15 +126,16 @@ function ProcessHeader({ digest, expanded, props }: { digest: ToolGroupDigest; e
   else if (digest.cancelledCount) label = t('message.tools.cancelled')
 
   let detail
-  if (!expanded && working && running) {
-    const { bucket } = classifyToolActivity(running)
+  const activity = running ?? digest.lastCompletedItem?.view
+  if (!expanded && working && activity) {
+    const { bucket } = classifyToolActivity(activity)
     const actions = {
       read: 'message.tools.labels.readFile',
       edit: 'message.tools.labels.edit',
       shell: 'message.tools.labels.bash',
       search: 'message.tools.labels.search',
       web:
-        running.canonical?.kind === 'web_fetch' || running.identity.displayName === 'WebFetch'
+        activity.canonical?.kind === 'web_fetch' || activity.identity.displayName === 'WebFetch'
           ? 'message.tools.labels.webFetch'
           : 'message.tools.labels.webSearch',
       extension: 'message.tools.labels.tool',

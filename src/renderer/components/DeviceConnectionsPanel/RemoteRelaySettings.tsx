@@ -19,7 +19,6 @@ import {
   SelectValue
 } from '@cherrystudio/ui'
 import { useSharedCacheValue } from '@data/hooks/useCache'
-import { settingsSelectContentClassName } from '@renderer/components/settingsLayoutStyles'
 import { SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
@@ -113,6 +112,7 @@ export function RemoteRelaySettings({
     if (enabled || (await save({ mode: 'official', enabled: true }))) await login()
   }
 
+  const selectedMethodLabel = t(isOfficial ? 'deviceConnections.relay.title' : 'deviceConnections.relay.customize')
   const methodSelect = (
     <Select
       value={isOfficial ? 'official' : 'custom'}
@@ -120,10 +120,16 @@ export function RemoteRelaySettings({
       onValueChange={(next) => {
         if (next === 'official' || next === 'custom') void selectMode(next)
       }}>
-      <SelectTrigger id={methodId} className="w-full">
-        <SelectValue />
+      <SelectTrigger
+        id={methodId}
+        className="w-full min-w-0 *:data-[slot=select-value]:min-w-0 [@container(max-height:160px)]:h-8"
+        title={selectedMethodLabel}>
+        <SelectValue>
+          <span className="block min-w-0 truncate text-start">{selectedMethodLabel}</span>
+        </SelectValue>
       </SelectTrigger>
-      <SelectContent className={settingsSelectContentClassName} align="end" position="popper">
+      {/* Item alignment lets the menu open over the trigger when the window is short. */}
+      <SelectContent className="max-w-[calc(100vw-20px)]" position="item-aligned">
         <SelectItem value="official">{t('deviceConnections.relay.title')}</SelectItem>
         <SelectItem value="custom">{t('deviceConnections.relay.customize')}</SelectItem>
       </SelectContent>
@@ -188,8 +194,10 @@ export function RemoteRelaySettings({
 
   return (
     <div className="flex flex-col gap-4">
-      <Field className="gap-1.5">
-        <FieldLabel htmlFor={methodId}>{t('deviceConnections.relay.method')}</FieldLabel>
+      <Field className="gap-1.5 [@container(max-height:160px)]:gap-0.5">
+        <FieldLabel htmlFor={methodId} className="[@container(max-height:160px)]:text-xs/4">
+          {t('deviceConnections.relay.method')}
+        </FieldLabel>
         {methodSelect}
       </Field>
       {!isOfficial && (

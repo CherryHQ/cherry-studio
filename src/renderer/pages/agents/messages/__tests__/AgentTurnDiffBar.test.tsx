@@ -29,6 +29,7 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
 
 vi.mock('@renderer/components/chat/messages/blocks/MessageDisclosure', () => ({
   useMessageDisclosure: () => ({ isExpanded: true }),
+  useOptionalMessageDisclosure: () => ({ isExpanded: true }),
   MessageDisclosure: {
     Root: ({ children }: PropsWithChildren) => <div>{children}</div>,
     Header: ({ children }: PropsWithChildren) => <div>{children}</div>,
@@ -58,8 +59,7 @@ describe('AgentTurnDiffBar', () => {
       fileHunks: new Map(),
       totalAdditions: 10,
       totalDeletions: 3,
-      toolCallIds: ['tc-1'],
-      fingerprint: 'fp'
+      toolCallIds: ['tc-1']
     }
 
     render(<AgentTurnDiffBar summary={summary} onReview={onReview} />)

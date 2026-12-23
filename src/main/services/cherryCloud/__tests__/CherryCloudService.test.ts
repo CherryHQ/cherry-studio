@@ -1,9 +1,11 @@
-import { createHash, createHmac } from 'node:crypto'
+import { createHash, createHmac, createPublicKey, verify } from 'node:crypto'
+import { gunzipSync, gzipSync } from 'node:zlib'
 
 import { AccountsPortalError } from '@cherryinternal/accounts-portal/client'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as GzipRequestBody from '@main/ai/utils/gzipRequestBody'
 import type { Model } from '@shared/data/types/model'
 
 import type * as AccountCredentialStore from '../CherryAccountCredentialStore'
@@ -48,8 +50,22 @@ const mocks = vi.hoisted(() => ({
   sessionClear: vi.fn(),
   sessionReplace: vi.fn(),
   showMainWindow: vi.fn(),
+  tryGzipJsonBodyOverride: null as
+    | ((body: string | Buffer<ArrayBuffer>, options?: unknown) => Promise<Uint8Array<ArrayBuffer> | null>)
+    | null,
   windowLookup: vi.fn(() => ({ isDestroyed: (): boolean => false }))
 }))
+
+vi.mock('@main/ai/utils/gzipRequestBody', async (importOriginal) => {
+  const actual = await importOriginal<typeof GzipRequestBody>()
+  return {
+    ...actual,
+    tryGzipJsonBody: (body: string | Buffer<ArrayBuffer>, options?: Parameters<typeof actual.tryGzipJsonBody>[1]) =>
+      mocks.tryGzipJsonBodyOverride
+        ? mocks.tryGzipJsonBodyOverride(body, options)
+        : actual.tryGzipJsonBody(body, options)
+  }
+})
 
 vi.mock('@main/i18n', () => ({ t: (key: string) => key }))
 vi.mock('systeminformation', () => ({
@@ -454,6 +470,7 @@ describe('CherryCloudService', () => {
     mocks.appIsPackaged = false
     mocks.savedDevice = null
     mocks.savedSession = null
+    mocks.tryGzipJsonBodyOverride = null
     mocks.modelList.mockReturnValue([])
     mocks.modelCreate.mockReturnValue([])
     mocks.modelBulkUpdate.mockReturnValue([])
@@ -1701,9 +1718,11 @@ describe('CherryCloudService', () => {
   })
 
   describe('after waiting behind a slow refresh', () => {
-    // The 30 s deadline starts when a sync is queued; a slow refresh ahead leaves it two seconds once it runs.
+    // The 30 s deadline starts when a read reaches the head of the queue, so 28 s spent behind a slow refresh
+    // costs it nothing; performance.now() stays fractional, as in production.
     async function queueBehindSlowRefresh(service: CherryCloudService, start: () => Promise<unknown>) {
-      let now = 0
+      // The clock is monotonic, so it continues from the snapshot sign-in already took.
+      let now = Math.ceil(performance.now())
       const timers: { dueAt: number; controller: AbortController }[] = []
       const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
       const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
@@ -1721,9 +1740,10 @@ describe('CherryCloudService', () => {
       mockCloudRoute('/v1/gateway/models', () => new Promise<Response>(() => undefined))
 
       const pending = start()
-      await vi.waitFor(() => expect(timers).toHaveLength(1))
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(timers).toHaveLength(0)
       // performance.now() is fractional, so the time left is too.
-      now = 28_000.25
+      now += 28_000.25
       releaseSlowRefresh()
       await vi.waitFor(() => expect(requestCalls('/v1/gateway/models')).toHaveLength(1))
       // The first timer due fires; the account, model and plan reads have already answered.
@@ -2515,6 +2535,141 @@ describe('CherryCloudService', () => {
     }
   })
 
+  describe('behind a slow Cloud', () => {
+    const entitledModelIds = ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go']
+    const plansPath = '/api/v1/account/plans'
+    const catalogPath = '/v1/models?limit=1000&catalog=full'
+    /** A reply the server sends only after `ms`, the way a loaded Cloud answers. */
+    const after =
+      (ms: number, response: () => Response): RouteReply =>
+      () =>
+        new Promise<Response>((resolve) => setTimeout(() => resolve(response()), ms))
+    let timeout: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      // Node's own timeout timer ignores fake time; this one runs on it with the same 30-second budget.
+      timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+        const controller = new AbortController()
+        setTimeout(
+          () => controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')),
+          ms
+        )
+        return controller.signal
+      })
+    })
+
+    afterEach(() => {
+      timeout.mockRestore()
+      vi.useRealTimers()
+    })
+
+    it('gives a model sync queued behind a failing refresh its own 30 seconds', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => cloudErrorResponse(503, 'SERVICE_UNAVAILABLE')),
+        after(20_000, () => jsonResponse(accountSnapshot))
+      )
+      mockCloudRoute(
+        catalogPath,
+        jsonResponse(cloudModelCatalog),
+        after(20_000, () => jsonResponse(cloudModelCatalog))
+      )
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const settled = Promise.allSettled([
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' }),
+        service['syncEntitledModels']()
+      ])
+      await vi.advanceTimersByTimeAsync(40_000)
+      const [refresh, sync] = await settled
+
+      expect(refresh).toMatchObject({ status: 'fulfilled', value: { outcome: 'failed' } })
+      expect(sync).toMatchObject({ status: 'fulfilled', value: { entitledModelIds } })
+    })
+
+    it('gives a full refresh queued behind a failing model sync its own 30 seconds', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => cloudErrorResponse(503, 'SERVICE_UNAVAILABLE')),
+        after(20_000, () => jsonResponse(accountSnapshot))
+      )
+      mockCloudRoute(catalogPath, jsonResponse(cloudModelCatalog), jsonResponse(cloudModelCatalog))
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const pendingSync = service['syncEntitledModels']()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(requestCalls('/api/v1/account')).toHaveLength(1)
+      const settled = Promise.allSettled([
+        pendingSync,
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      ])
+      await vi.advanceTimersByTimeAsync(40_000)
+      const [sync, refresh] = await settled
+
+      expect(sync).toMatchObject({ status: 'rejected' })
+      expect(refresh).toMatchObject({
+        status: 'fulfilled',
+        value: { outcome: 'refreshed', receipt: { plans: { freshness: 'fresh' } } }
+      })
+    })
+
+    it('answers a model sync from the refresh that ran ahead of it in the queue', async () => {
+      const service = await createSignedInService()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => jsonResponse(accountSnapshot))
+      )
+      mockCloudRoute(catalogPath, jsonResponse(cloudModelCatalog))
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const settled = Promise.allSettled([
+        service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' }),
+        service['syncEntitledModels']()
+      ])
+      await vi.advanceTimersByTimeAsync(20_000)
+      const [refresh, sync] = await settled
+
+      expect(refresh).toMatchObject({ status: 'fulfilled', value: { outcome: 'refreshed' } })
+      expect(sync).toMatchObject({ status: 'fulfilled', value: { entitledModelIds } })
+      expect(requestCalls(catalogPath)).toHaveLength(1)
+    })
+
+    it('reads once for full refreshes that queue up before one starts', async () => {
+      const service = await createSignedInService()
+      const scopeId = service.getCurrentScopeId()
+      mockCloudRoute(
+        '/api/v1/account',
+        after(20_000, () => jsonResponse(accountSnapshot)),
+        jsonResponse(accountSnapshot)
+      )
+      mockCloudRoute(catalogPath, jsonResponse(cloudModelCatalog), jsonResponse(cloudModelCatalog))
+      mockCloudRoute(plansPath, accountPlansWith([]))
+
+      const pendingSync = service['syncEntitledModels']()
+      await vi.advanceTimersByTimeAsync(0)
+      const leaving = new AbortController()
+      const settled = Promise.allSettled([
+        pendingSync,
+        service.refreshAccount({ scopeId, reason: 'notification', signal: leaving.signal }),
+        service.refreshAccount({ scopeId, reason: 'initial' }),
+        service.refreshAccount({ scopeId: 'previous-account', reason: 'notification' }),
+        service.refreshAccount({ scopeId, reason: 'focus_refresh' })
+      ])
+      leaving.abort()
+      await vi.advanceTimersByTimeAsync(20_000)
+      const [, left, initial, stale, focus] = await settled
+
+      expect(left).toMatchObject({ status: 'fulfilled', value: { outcome: 'aborted' } })
+      expect(stale).toMatchObject({ status: 'fulfilled', value: { outcome: 'superseded' } })
+      expect(initial).toMatchObject({ status: 'fulfilled', value: { outcome: 'refreshed' } })
+      expect(focus).toEqual(initial)
+      expect(requestCalls(plansPath)).toHaveLength(1)
+    })
+  })
+
   it('cancels model sync requests when the service stops', async () => {
     const service = await createSignedInService()
     mocks.netFetch.mockImplementation((_url: string, init: RequestInit) => {
@@ -3177,6 +3332,211 @@ describe('CherryCloudService', () => {
 
         expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([])
       })
+
+      it('still marks a large gzipped standalone model request refused on 429', async () => {
+        const service = await signedInWithCatalog()
+        const body = JSON.stringify({
+          model: 'free-default',
+          messages: [{ role: 'user', content: 'quota check '.repeat(150) }]
+        })
+        mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+        stallAccountRefresh()
+
+        await service.modelFetch('/v1/messages', { method: 'POST', body })
+
+        const [[, init]] = requestCalls('/v1/messages')
+        expect(new Headers(init.headers).get('Content-Encoding')).toBe('gzip')
+        expect(exhaustedModelIds(service)).toEqual([freeDefault])
+      })
+    })
+  })
+
+  describe('model request gzip compression', () => {
+    const verifyDeviceSignature = (
+      publicKeyBase64Url: string,
+      method: string,
+      requestTarget: string,
+      headers: Headers,
+      wireBody: Uint8Array
+    ) => {
+      const bodyHash = createHash('sha256').update(wireBody).digest('hex')
+      expect(headers.get('Cherry-Body-SHA256')).toBe(bodyHash)
+      const canonical = [
+        'cherry-device-signature-v2',
+        method.toUpperCase(),
+        requestTarget,
+        headers.get('Cherry-Timestamp') ?? '',
+        headers.get('Cherry-Request-ID') ?? '',
+        bodyHash,
+        headers.get('Idempotency-Key') ?? '',
+        headers.get('Cherry-Machine-Code') ?? ''
+      ].join('\n')
+      const spkiPrefix = Buffer.from('302a300506032b6570032100', 'hex')
+      const key = createPublicKey({
+        key: Buffer.concat([spkiPrefix, Buffer.from(publicKeyBase64Url, 'base64url')]),
+        format: 'der',
+        type: 'spki'
+      })
+      return verify(
+        null,
+        Buffer.from(canonical, 'utf8'),
+        key,
+        Buffer.from(headers.get('Cherry-Signature') ?? '', 'base64url')
+      )
+    }
+
+    it.each(['/v1/messages', '/v1/chat/completions'])(
+      'gzips large signed POST %s bodies and signs the compressed wire bytes',
+      async (path) => {
+        const service = await createSignedInService()
+        const payload = {
+          model: 'claude-sonnet',
+          messages: [{ role: 'user', content: 'hello cherry cloud '.repeat(120) }]
+        }
+        const body = JSON.stringify(payload)
+        mockCloudRoute(path, jsonResponse({ id: 'ok' }))
+
+        const response = await service.modelFetch(path, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': String(Buffer.byteLength(body, 'utf8')),
+            'Content-Encoding': 'br'
+          },
+          body
+        })
+
+        expect(response.status).toBe(200)
+        const [[, init]] = requestCalls(path)
+        const headers = new Headers(init.headers)
+        expect(headers.get('Content-Encoding')).toBe('gzip')
+        expect(headers.get('Content-Length')).toBeNull()
+        const wireBody = init.body as Uint8Array
+        expect(wireBody).toBeInstanceOf(Uint8Array)
+        expect(Buffer.from(gunzipSync(wireBody)).toString('utf8')).toBe(body)
+        expect(verifyDeviceSignature(mocks.savedDevice!.publicKey, 'POST', path, headers, wireBody)).toBe(true)
+      }
+    )
+
+    it('does not compress non-model signed POST routes', async () => {
+      const service = await createSignedInService()
+      const body = JSON.stringify({ pad: 'a'.repeat(2048) })
+      mockCloudRoute('/api/v1/amd/desktop/entry', jsonResponse({ ok: true }))
+
+      const response = await service.authenticatedFetch('/api/v1/amd/desktop/entry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body
+      })
+
+      expect(response.status).toBe(200)
+      const [[, init]] = requestCalls('/api/v1/amd/desktop/entry')
+      const headers = new Headers(init.headers)
+      expect(headers.get('Content-Encoding')).toBeNull()
+      const wireBody = init.body as Uint8Array
+      expect(Buffer.from(wireBody).toString('utf8')).toBe(body)
+      expect(
+        verifyDeviceSignature(mocks.savedDevice!.publicKey, 'POST', '/api/v1/amd/desktop/entry', headers, wireBody)
+      ).toBe(true)
+    })
+
+    it('gzips large guest model POST bodies and computes HMAC over the compressed wire bytes', async () => {
+      const service = await createService()
+      const body = JSON.stringify({
+        model: 'guest-model',
+        messages: [{ role: 'user', content: 'guest payload '.repeat(150) }]
+      })
+      mockCloudRoute('/v1/chat/completions', jsonResponse({ id: 'done' }))
+
+      const response = await service.modelFetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body, 'utf8')) },
+        body
+      })
+
+      expect(response.status).toBe(200)
+      const [[, init]] = requestCalls('/v1/chat/completions')
+      const headers = new Headers(init.headers)
+      const timestamp = headers.get('X-Timestamp')
+      expect(headers.get('Content-Encoding')).toBe('gzip')
+      expect(headers.get('Content-Length')).toBeNull()
+      const wireBody = init.body as Uint8Array
+      expect(wireBody).toBeInstanceOf(Uint8Array)
+      expect(Buffer.from(gunzipSync(wireBody)).toString('utf8')).toBe(body)
+      expect(headers.get('X-Signature')).toBe(
+        createHmac('sha256', 'cloud-login-test-secret')
+          .update(`POST\n/v1/chat/completions\n\ncherry-studio\n${timestamp}\n`)
+          .update(wireBody)
+          .digest('hex')
+      )
+    })
+
+    it('sends guest model POST bodies above 4 MiB uncompressed', async () => {
+      const service = await createService()
+      const padLength = 4 * 1024 * 1024 + 1
+      const body = JSON.stringify({ model: 'guest-model', pad: 'a'.repeat(padLength) })
+      mockCloudRoute('/v1/chat/completions', jsonResponse({ id: 'done' }))
+
+      const response = await service.modelFetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body
+      })
+
+      expect(response.status).toBe(200)
+      const [[, init]] = requestCalls('/v1/chat/completions')
+      const headers = new Headers(init.headers)
+      const timestamp = headers.get('X-Timestamp')
+      expect(headers.get('Content-Encoding')).toBeNull()
+      expect(init.body).toBe(body)
+      expect(headers.get('X-Signature')).toBe(
+        createHmac('sha256', 'cloud-login-test-secret')
+          .update(`POST\n/v1/chat/completions\n\ncherry-studio\n${timestamp}\n${body}`)
+          .digest('hex')
+      )
+    })
+
+    it('aborts signed inference dispatch when local sign-out happens during async gzip', async () => {
+      const service = await createSignedInService()
+      // Prime cached machine code so signedFetch reaches async compression directly.
+      mockCloudRoute(
+        '/api/v1/amd/desktop/status',
+        jsonResponse({ status: 'existing_account', action: 'login', activated: false, registration_enabled: false })
+      )
+      await service.getAmdStatus()
+      mocks.netFetch.mockClear()
+
+      const compressionStarted = deferred<void>()
+      const compression = deferred<Uint8Array<ArrayBuffer> | null>()
+      mocks.tryGzipJsonBodyOverride = () => {
+        compressionStarted.resolve()
+        return compression.promise
+      }
+      const body = JSON.stringify({
+        model: 'claude-sonnet',
+        messages: [{ role: 'user', content: 'signout '.repeat(200) }]
+      })
+
+      const pendingRequest = service.modelFetch('/v1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body
+      })
+      await compressionStarted.promise
+
+      mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
+      await service.revokeCurrentSession()
+      await vi.waitFor(() => expect(requestCalls('/api/v1/product-sessions/current')).toHaveLength(1))
+
+      const gzipped = gzipSync(Buffer.from(body, 'utf8'))
+      const payload = new Uint8Array(gzipped.byteLength)
+      payload.set(gzipped)
+      compression.resolve(payload)
+
+      const response = await pendingRequest
+      expect(response.status).toBe(401)
+      expect(await response.json()).toMatchObject({ error: { type: 'authentication_error' } })
+      expect(requestCalls('/v1/messages')).toHaveLength(0)
     })
   })
 

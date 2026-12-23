@@ -73,6 +73,7 @@ const providerKeyMap = {
   ph8: 'provider.ph8',
   ppio: 'provider.ppio',
   qiniu: 'provider.qiniu',
+  'qwen-token-plan': 'provider.qwen-token-plan',
   qwencloud: 'provider.qwencloud',
   qwenlm: 'provider.qwenlm',
   'radeon-cloud': 'provider.radeon-cloud',
@@ -216,7 +217,7 @@ const sidebarIconKeyMap = {
   notes: 'notes.title',
   api_gateway: 'code.api_gateway.title',
   phone_remote: 'deviceConnections.title',
-  usage: 'settings.usage.title'
+  archive: 'settings.data.trash.title'
 } as const
 
 export const getSidebarIconLabelKey = (key: string): string => {

@@ -1455,7 +1455,7 @@ export function useTerminalView({
         })
     },
     {
-      label: t(resource.cleanup === 'unconfirmed' ? 'terminal.retry_close' : 'terminal.close'),
+      label: t('terminal.close'),
       disabled: closing,
       onSelect: onClose
     }

@@ -11,6 +11,7 @@ import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import { SignatureClient, type SignatureHeaders, type SignatureOptions } from '@main/ai/provider/cherryai'
+import { tryGzipJsonBody } from '@main/ai/utils/gzipRequestBody'
 import {
   BaseService,
   DependsOn,
@@ -79,8 +80,14 @@ const PORTAL_SIGN_IN_TTL_MS = 10 * 60_000
 // `catalog=full` asks for every published model; servers keep the legacy entitled-only list for older clients.
 const CLOUD_MODEL_CATALOG_PATH = '/v1/models?limit=1000&catalog=full'
 const CLOUD_GATEWAY_CATALOG_PATH = '/v1/gateway/models'
-// The gateway catalog is optional: it waits at most 5 s and settles as null 1 s before the sync deadline, even after
-// queueing, so a stalled read never fails the entitlement sync in-app use needs.
+// Aligned with cherry-studio-cloud-api PR #359: only these POST routes accept Content-Encoding: gzip.
+const CLOUD_MODEL_INFERENCE_PATHS = new Set(['/v1/messages', '/v1/chat/completions'])
+const CLOUD_SIGNED_GZIP_MAX_UNCOMPRESSED_BYTES = 32 * 1024 * 1024
+const CLOUD_GUEST_GZIP_MAX_UNCOMPRESSED_BYTES = 4 * 1024 * 1024
+const isCloudModelInferencePost = (method: string, pathname: string) =>
+  method === 'POST' && CLOUD_MODEL_INFERENCE_PATHS.has(pathname)
+// The gateway catalog is optional: it waits at most 5 s and settles as null 1 s before the sync deadline,
+// so a stalled read never fails the entitlement sync in-app use needs.
 const CLOUD_GATEWAY_CATALOG_TIMEOUT_MS = 5_000
 const CLOUD_GATEWAY_CATALOG_DEADLINE_MARGIN_MS = 1_000
 const AMD_MODEL_PROVIDER = 'amd'
@@ -289,6 +296,16 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise
   })
 }
 
+function sessionRequiredResponse(error: CherryCloudSessionRequiredError): Response {
+  return new Response(
+    JSON.stringify({
+      type: 'error',
+      error: { type: 'authentication_error', message: error.message }
+    }),
+    { status: 401, headers: { 'Content-Type': 'application/json' } }
+  )
+}
+
 @Injectable('CherryCloudService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['PowerService'])
@@ -307,6 +324,7 @@ export class CherryCloudService extends BaseService {
   private revision = 0
   private readonly accountRefreshQueue = new Sequencer()
   private readonly accountRefreshes = new Set<AbortController>()
+  private queuedAccountRefresh: { scopeId: string; promise: Promise<CherryCloudAccountRefreshResult> } | null = null
   private receiptReason: CherryCloudRefreshReason = 'initial'
   private accountFact: CherryCloudAccountReceipt['account'] = { freshness: 'unknown', error: null }
   private modelFact: CherryCloudAccountReceipt['models'] = { freshness: 'unknown', error: null }
@@ -866,21 +884,43 @@ export class CherryCloudService extends BaseService {
     reason: Exclude<CherryCloudRefreshReason, 'models'>
     signal?: AbortSignal
   }): Promise<CherryCloudAccountRefreshResult> {
+    const interrupted = (): CherryCloudAccountRefreshResult => ({
+      outcome: !this.isCurrentScope(scopeId) ? 'superseded' : 'aborted',
+      status: this.currentStatus()
+    })
+    if (signal?.aborted) return interrupted()
+    // A late request from a previous account must not take the queued slot from the current one.
+    if (!this.isCurrentScope(scopeId)) return interrupted()
+    // A refresh that has not started yet reads after every caller asked, so later callers share it.
+    const queued = this.queuedAccountRefresh
+    const run = queued?.scopeId === scopeId ? queued.promise : this.queueAccountRefresh(scopeId, reason)
+    if (!signal) return run
+    try {
+      return await abortable(run, signal)
+    } catch (error) {
+      if (signal.aborted) return interrupted()
+      throw error
+    }
+  }
+
+  private queueAccountRefresh(
+    scopeId: string,
+    reason: Exclude<CherryCloudRefreshReason, 'models'>
+  ): Promise<CherryCloudAccountRefreshResult> {
     const controller = new AbortController()
     this.accountRefreshes.add(controller)
-    const deadlineAt = performance.now() + CLOUD_CONTROL_REQUEST_TIMEOUT_MS
-    const deadline = AbortSignal.any([
-      controller.signal,
-      AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS),
-      ...(signal ? [signal] : [])
-    ])
+    let deadline = controller.signal
     const interrupted = (): CherryCloudAccountRefreshResult => ({
       outcome: !this.isCurrentScope(scopeId) ? 'superseded' : 'aborted',
       status: this.currentStatus()
     })
     const task = this.accountRefreshQueue.queue(async (): Promise<CherryCloudAccountRefreshResult> => {
+      if (this.queuedAccountRefresh?.promise === run) this.queuedAccountRefresh = null
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
-      if (deadline.aborted) return interrupted()
+      if (controller.signal.aborted) return interrupted()
+      // The budget starts at the head of the queue, so waiting behind a slow Cloud read cannot spend it.
+      const deadlineAt = performance.now() + CLOUD_CONTROL_REQUEST_TIMEOUT_MS
+      deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)])
       await this.pruneExpiredState()
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
       if (!this.cloudState.session) return { outcome: 'signed-out', status: this.currentStatus() }
@@ -945,14 +985,18 @@ export class CherryCloudService extends BaseService {
       const receipt = this.publishAccountReceipt(reason)
       return { outcome: succeeded ? 'refreshed' : 'failed', receipt }
     })
-    try {
-      return await abortable(task, deadline)
-    } catch (error) {
-      if (deadline.aborted || !this.isCurrentScope(scopeId)) return interrupted()
-      throw error
-    } finally {
-      this.accountRefreshes.delete(controller)
-    }
+    const run = (async (): Promise<CherryCloudAccountRefreshResult> => {
+      try {
+        return await abortable(task, controller.signal)
+      } catch (error) {
+        if (deadline.aborted || !this.isCurrentScope(scopeId)) return interrupted()
+        throw error
+      } finally {
+        this.accountRefreshes.delete(controller)
+      }
+    })()
+    this.queuedAccountRefresh = { scopeId, promise: run }
+    return run
   }
 
   public async startSubscription(senderId: WindowId | null): Promise<void> {
@@ -1063,6 +1107,7 @@ export class CherryCloudService extends BaseService {
   private invalidateAccountRefreshes(): void {
     for (const controller of this.accountRefreshes) controller.abort()
     this.accountRefreshes.clear()
+    this.queuedAccountRefresh = null
   }
 
   private invalidateModelSync(): void {
@@ -1078,11 +1123,16 @@ export class CherryCloudService extends BaseService {
     if (!this.isCurrentScope(scopeId)) throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
     if (this.modelSyncPromise?.generation === generation) return this.modelSyncPromise.promise
     const controller = new AbortController()
-    const deadlineAt = performance.now() + CLOUD_CONTROL_REQUEST_TIMEOUT_MS
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)])
+    const requestedAt = performance.now()
     const task = this.accountRefreshQueue.queue(async () => {
-      signal.throwIfAborted()
+      controller.signal.throwIfAborted()
       if (!this.isCurrentScope(scopeId)) throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
+      // A full refresh that ran ahead in the queue has just read the same account and catalog.
+      const cached = this.modelSyncCache
+      if (cached?.generation === generation && cached.syncedAt > requestedAt) return cached.result
+      // The budget starts at the head of the queue, so waiting behind a slow Cloud read cannot spend it.
+      const deadlineAt = performance.now() + CLOUD_CONTROL_REQUEST_TIMEOUT_MS
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)])
       try {
         const result = await abortable(this.syncEntitledModelsOnce(generation, signal, deadlineAt), signal)
         signal.throwIfAborted()
@@ -1104,7 +1154,7 @@ export class CherryCloudService extends BaseService {
         throw error
       }
     })
-    const sync = abortable(task, signal).finally(() => {
+    const sync = abortable(task, controller.signal).finally(() => {
       if (this.modelSyncPromise?.promise === sync) this.modelSyncPromise = null
     })
     this.modelSyncPromise = { controller, generation, promise: sync }
@@ -1504,22 +1554,25 @@ export class CherryCloudService extends BaseService {
       init?.signal?.throwIfAborted()
       if (error instanceof CherryCloudRefreshError) return error.response.clone()
       if (!(error instanceof CherryCloudSessionRequiredError)) throw error
-      return new Response(
-        JSON.stringify({
-          type: 'error',
-          error: { type: 'authentication_error', message: error.message }
-        }),
-        { status: 401, headers: { 'Content-Type': 'application/json' } }
-      )
+      return sessionRequiredResponse(error)
     }
     const url = this.resolveRequestUrl(path, session.apiOrigin)
     const headers = new Headers(init?.headers)
-    const idempotencyKey =
-      url.pathname === '/v1/messages' || url.pathname === '/v1/chat/completions'
-        ? (headers.get('Idempotency-Key') ?? createIdempotencyKey())
-        : undefined
+    const idempotencyKey = CLOUD_MODEL_INFERENCE_PATHS.has(url.pathname)
+      ? (headers.get('Idempotency-Key') ?? createIdempotencyKey())
+      : undefined
     const generation = this.sessionGeneration
-    let response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey })
+    let response: Response
+    try {
+      response = await this.signedFetch(url, init, session, {
+        bearer: true,
+        idempotencyKey,
+        expectedSessionGeneration: generation
+      })
+    } catch (error) {
+      if (error instanceof CherryCloudSessionRequiredError) return sessionRequiredResponse(error)
+      throw error
+    }
     if (isAccountDisabled(response)) {
       await this.clearSession(session, 'disabled')
       return response
@@ -1568,7 +1621,16 @@ export class CherryCloudService extends BaseService {
     session = this.cloudState.session
 
     discardResponse(response)
-    response = await this.signedFetch(url, init, session, { bearer: true, idempotencyKey })
+    try {
+      response = await this.signedFetch(url, init, session, {
+        bearer: true,
+        idempotencyKey,
+        expectedSessionGeneration: generation
+      })
+    } catch (error) {
+      if (error instanceof CherryCloudSessionRequiredError) return sessionRequiredResponse(error)
+      throw error
+    }
     if (requiresLogin(response)) await this.clearSession(session, signOutReason(response))
     if (
       idempotencyKey &&
@@ -1861,18 +1923,26 @@ export class CherryCloudService extends BaseService {
     url: URL,
     init: CherryCloudRequestInit | undefined,
     session: ProductSession,
-    options: { bearer: boolean; idempotencyKey?: string }
+    options: { bearer: boolean; idempotencyKey?: string; expectedSessionGeneration?: number }
   ): Promise<Response> {
     init?.signal?.throwIfAborted()
     if (url.origin !== new URL(session.apiOrigin).origin) throw new Error('Cherry Cloud session origin mismatch')
     const device = this.cloudState.device
     if (!device) throw new Error('Cherry Cloud device credentials are unavailable')
+    const ensureSessionActive = () => {
+      if (
+        options.expectedSessionGeneration !== undefined &&
+        (this.sessionGeneration !== options.expectedSessionGeneration || this.cloudState.session !== session)
+      ) {
+        throw new CherryCloudSessionRequiredError()
+      }
+    }
     const machineCode = this.machineCode ?? (await getMachineCode())
     init?.signal?.throwIfAborted()
     if (this.cloudState.device !== device) throw new Error('Cherry Cloud device credentials changed')
+    ensureSessionActive()
     this.machineCode = machineCode
     const method = (init?.method ?? 'GET').toUpperCase()
-    const body = Buffer.from(init?.body ?? '', 'utf8')
     const headers = new Headers(init?.headers)
     for (const name of [
       'Cherry-Device-ID',
@@ -1886,6 +1956,23 @@ export class CherryCloudService extends BaseService {
       headers.delete(name)
     }
     headers.delete('Content-Encoding')
+    const rawBytes = Buffer.from(init?.body ?? '', 'utf8')
+    let body: Uint8Array<ArrayBuffer> = rawBytes
+    if (isCloudModelInferencePost(method, url.pathname) && rawBytes.byteLength > 0) {
+      // Reuse rawBytes to avoid encoding large JSON bodies twice during compression.
+      const compressed = await tryGzipJsonBody(rawBytes, {
+        maxUncompressedBytes: CLOUD_SIGNED_GZIP_MAX_UNCOMPRESSED_BYTES,
+        signal: init?.signal
+      })
+      init?.signal?.throwIfAborted()
+      if (this.cloudState.device !== device) throw new Error('Cherry Cloud device credentials changed')
+      ensureSessionActive()
+      if (compressed !== null) {
+        body = compressed
+        headers.set('Content-Encoding', 'gzip')
+        headers.delete('Content-Length')
+      }
+    }
     headers.set('Cherry-Device-ID', session.deviceId)
     if (options.bearer) headers.set('Authorization', `Bearer ${session.accessToken}`)
     else headers.delete('Authorization')
@@ -1906,7 +1993,7 @@ export class CherryCloudService extends BaseService {
       method,
       redirect: 'error',
       headers,
-      body: body.byteLength > 0 ? Buffer.from(body) : undefined
+      body: body.byteLength > 0 ? body : undefined
     })
   }
 
@@ -1984,17 +2071,37 @@ export class CherryCloudService extends BaseService {
   /** A pre-login request: the client HMAC over method, path, query and exact body, with no session headers. */
   private async guestFetch(path: string, init: CherryCloudRequestInit): Promise<Response> {
     const url = this.resolveRequestUrl(path)
+    const method = (init.method ?? 'GET').toUpperCase()
     const headers = new Headers(init.headers)
     headers.delete('Authorization')
+    headers.delete('Content-Encoding')
     for (const name of [...headers.keys()]) if (name.toLowerCase().startsWith('cherry-')) headers.delete(name)
+    let wireBody: Uint8Array<ArrayBuffer> | null = null
+    if (isCloudModelInferencePost(method, url.pathname) && init.body) {
+      wireBody = await tryGzipJsonBody(init.body, {
+        maxUncompressedBytes: CLOUD_GUEST_GZIP_MAX_UNCOMPRESSED_BYTES,
+        signal: init.signal
+      })
+      init.signal?.throwIfAborted()
+      if (wireBody !== null) {
+        headers.set('Content-Encoding', 'gzip')
+        headers.delete('Content-Length')
+      }
+    }
     const signature = this.clientSignature({
-      method: init.method ?? 'GET',
+      method,
       path: url.pathname,
       query: url.search.slice(1),
-      body: init.body ?? ''
+      body: wireBody ?? init.body ?? ''
     })
     for (const [name, value] of Object.entries(signature)) headers.set(name, value)
-    return net.fetch(url.toString(), { ...init, headers, redirect: 'error' })
+    return net.fetch(url.toString(), {
+      ...init,
+      method,
+      headers,
+      body: wireBody ?? init.body,
+      redirect: 'error'
+    })
   }
 
   /** The pre-login client HMAC; it gates unauthenticated requests but never identifies a user. */

@@ -2624,6 +2624,52 @@ describe('ResourceList', () => {
   })
 
   it.each([false, true])(
+    'clears the scroll fade after collapsing a scrolled list (draggable=%s)',
+    async (draggable) => {
+      const user = userEvent.setup()
+      const Provider = ResourceList.Provider<TestItem>
+
+      render(
+        <Provider
+          items={ITEMS}
+          groupBy={() => ({ id: 'cherry', label: 'Cherie' })}
+          sectionBy={() => ({ id: 'assistants', label: 'Assistants' })}>
+          <ResourceList.Frame>
+            <ResourceList.Header
+              actions={
+                <ResourceList.SectionToggleMenuItem
+                  sectionIds={['assistants']}
+                  expandLabel="Expand all"
+                  collapseLabel="Collapse all"
+                />
+              }
+            />
+            <ResourceList.Body<TestItem>
+              draggable={draggable}
+              renderItem={(item) => <ResourceList.Item item={item}>{item.name}</ResourceList.Item>}
+            />
+          </ResourceList.Frame>
+        </Provider>
+      )
+
+      const listbox = screen.getByRole('listbox')
+      fireEvent.scroll(listbox, { target: { scrollTop: 48 } })
+
+      await user.click(screen.getByRole('button', { name: 'Collapse all' }))
+      expect(screen.getByRole('button', { name: 'Cherie' })).toBeVisible()
+      expect(screen.queryByText('Alpha')).not.toBeInTheDocument()
+
+      // Simulate the browser clamping scrollTop when the collapsed list fits.
+      fireEvent.scroll(listbox, { target: { scrollTop: 0 } })
+      expect(listbox).toHaveAttribute('data-resource-list-at-top')
+
+      await user.click(screen.getByRole('button', { name: 'Expand all' }))
+      fireEvent.scroll(listbox, { target: { scrollTop: 48 } })
+      expect(listbox).not.toHaveAttribute('data-resource-list-at-top')
+    }
+  )
+
+  it.each([false, true])(
     'keeps the scroll area below the header without a background fade overlay (draggable=%s)',
     (draggable) => {
       const Provider = ResourceList.Provider<TestItem>
