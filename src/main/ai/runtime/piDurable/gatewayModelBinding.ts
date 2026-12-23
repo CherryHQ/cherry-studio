@@ -25,7 +25,7 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
-import { isExternalCliProvider, resolveEndpointDialect } from '@shared/utils/provider'
+import { isExternalCliProvider, matchesPreset, resolveEndpointDialect } from '@shared/utils/provider'
 
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
 import { resolveReplayRouteId } from '../../provider/sdkConfig'
@@ -117,7 +117,7 @@ export async function createPiGatewayModelBinding(
     await Promise.all([loadPiAi(), loadPiSdk(), loadPiApiStreamSimple(api)])
   const compat: Record<string, unknown> = {
     // CherryIN can omit the signature delta on thinking blocks that must be replayed.
-    ...(provider.id === 'cherryin' && api === 'anthropic-messages' ? { allowEmptySignature: true } : {}),
+    ...(matchesPreset(provider, 'cherryin') && api === 'anthropic-messages' ? { allowEmptySignature: true } : {}),
     // Cherry's endpoint capability overrides pi's always-true stream usage inference
     // (pi-ai `supportsUsageInStreaming !== false` sends `stream_options.include_usage`).
     // `stream_options` is chat-completions-only; Responses never carries it.
@@ -226,6 +226,7 @@ export async function createPiGatewayModelBinding(
               options?.maxTokens ?? (model.api === 'anthropic-messages' && model.maxTokens === 0 ? 8_192 : undefined),
             objectTransports: gateway.createAgentObjectTransports({
               ...input,
+              cacheSessionId: options?.sessionId,
               replayRouteId: routeId,
               autoAttempt: autoAttemptScope.getStore(),
               ...(model.api === 'google-generative-ai' && {

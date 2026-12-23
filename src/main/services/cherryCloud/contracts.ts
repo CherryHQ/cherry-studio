@@ -111,6 +111,11 @@ export const cloudModelListSchema = z.looseObject({
   )
 })
 
+/** `GET /v1/gateway/models`: the models the deployment opens to the API gateway, whatever the account holds. */
+export const cloudGatewayModelListSchema = z.looseObject({
+  data: z.array(z.looseObject({ id: cloudModelIdSchema }))
+})
+
 // Fields of cloud-api `docs/protocol/auto-model-policy.md`. Only the envelope is read until Auto is known to be enabled.
 // Only `schema_version` is required: a later schema may reshape every other envelope field.
 export const autoModelPolicyEnvelopeSchema = z.looseObject({

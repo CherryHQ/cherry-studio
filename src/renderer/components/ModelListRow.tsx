@@ -2,6 +2,7 @@ import type { ReactNode, Ref } from 'react'
 
 import { Avatar, AvatarFallback, RowFlex } from '@cherrystudio/ui'
 import { useModelLogo } from '@renderer/components/icons/useModelLogo'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { cn } from '@renderer/utils/style'
 
 interface ModelListRowProps {
@@ -38,19 +39,19 @@ export default function ModelListRow({ ref, model, detail, identifier, children,
         )}
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="min-w-0 truncate text-sm font-normal select-text" title={model.name}>
-              {model.name}
-            </span>
+            <OverflowTitle title={model.name}>
+              <span className="min-w-0 truncate text-sm font-normal select-text">{model.name}</span>
+            </OverflowTitle>
             {detail && (
-              <span className="max-w-[40%] min-w-0 truncate text-xs text-muted-foreground" title={detail}>
-                {detail}
-              </span>
+              <OverflowTitle title={detail}>
+                <span className="max-w-[40%] min-w-0 truncate text-xs text-muted-foreground">{detail}</span>
+              </OverflowTitle>
             )}
           </div>
           {identifier && (
-            <code className="mt-1 block truncate text-xs text-muted-foreground select-text" title={identifier}>
-              {identifier}
-            </code>
+            <OverflowTitle title={identifier}>
+              <code className="mt-1 block truncate text-xs text-muted-foreground select-text">{identifier}</code>
+            </OverflowTitle>
           )}
         </div>
       </RowFlex>

@@ -135,7 +135,6 @@ vi.mock('@cherrystudio/ui', () => ({
     closeOnOverlayClick,
     ...props
   }: React.ComponentProps<'div'> & { closeOnOverlayClick?: boolean }) => {
-    void closeOnOverlayClick
     return <div {...props}>{children}</div>
   },
   DialogFooter: ({ children, ...props }: React.ComponentProps<'div'>) => <div {...props}>{children}</div>,

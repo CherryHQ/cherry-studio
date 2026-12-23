@@ -33,6 +33,7 @@ export const MCP_RESOURCE_LIST_DESCRIPTION =
   'display only and is not unique.'
 
 const mcpResourceListTool = tool({
+  title: 'List MCP resources',
   description: MCP_RESOURCE_LIST_DESCRIPTION,
   inputSchema: mcpResourceListInputSchema,
   outputSchema: mcpResourceListOutputSchema,

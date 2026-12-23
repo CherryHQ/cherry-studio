@@ -570,8 +570,8 @@ export class MessageService {
               nodes: groupMembers.map((m) => {
                 const memberChildren = childrenMap.get(m.id) || []
                 const node = messageToTreeNode(m, memberChildren.length > 0)
+                // SiblingsGroup carries the parent ID once for all members.
                 const { parentId: _parentId, ...rest } = node
-                void _parentId // Intentionally unused - removing parentId from TreeNode for SiblingsGroup
                 return rest
               })
             })
@@ -2492,16 +2492,16 @@ export class MessageService {
    * Read-only path query for branch-aware UI.
    *
    * Returns the conversation path that passes through `nodeId` and
-   * descends into its subtree to the leaf with the greatest `created_at`
-   * (skipping deleted nodes). If `nodeId` has no live children, the leaf
-   * is `nodeId` itself.
+   * retains the selected active path when it contains that node. Otherwise,
+   * descends into its subtree to the newest live leaf, or the node itself
+   * when it has no live children.
    *
    * Pure read — does not touch `topic.activeNodeId`. Callers that want to
    * persist a navigation result should follow up with `setActiveNode`.
    */
   getPathThrough(topicId: string, nodeId: string): Message[] {
     const db = application.get('DbService').getDb()
-    this.getActiveTopicTx(db, topicId)
+    const topic = this.getActiveTopicTx(db, topicId)
 
     const [node] = db
       .select()
@@ -2511,6 +2511,11 @@ export class MessageService {
       .all()
     if (!node) {
       throw DataApiErrorFactory.notFound('Message', nodeId)
+    }
+
+    if (topic.activeNodeId) {
+      const activePathIds = this.getPathIdsToNodeTx(db, topic.activeNodeId, { topicId })
+      if (activePathIds.includes(nodeId)) return this.getRowsInOrderTx(db, activePathIds).map(rowToMessage)
     }
 
     const pathRows = this.getPathRowsToNodeTx(db, this.resolveNewestLeafIdTx(db, topicId, nodeId), { topicId })

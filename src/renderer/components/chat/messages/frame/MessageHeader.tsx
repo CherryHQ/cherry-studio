@@ -8,6 +8,7 @@ import { Checkbox, Tooltip } from '@cherrystudio/ui'
 import { deriveCherryIpStateFromMessage } from '@renderer/components/Avatar/deriveCherryIpState'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { useModelLogo } from '@renderer/components/icons/useModelLogo'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { useTheme } from '@renderer/hooks/useTheme'
 import type { Model } from '@renderer/types/model'
 import { firstLetter, removeLeadingEmoji } from '@renderer/utils/naming'
@@ -42,11 +43,14 @@ interface Props {
 const GoalRoundBadge: FC<{ round: number }> = ({ round }) => {
   const { t } = useTranslation()
   const label = t('agent.session_turn_origin.goal_round', { round })
+  const [labelRef, labelOverflows] = useTextOverflow<HTMLSpanElement>(label)
   return (
-    <Tooltip content={label}>
+    <Tooltip content={label} isOpen={labelOverflows ? undefined : false}>
       <span className="text-foreground-tertiary flex h-5 max-w-[min(18rem,45vw)] min-w-0 items-center gap-1 text-xs">
         <Target aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="min-w-0 truncate">{label}</span>
+        <span ref={labelRef} className="min-w-0 truncate">
+          {label}
+        </span>
       </span>
     </Tooltip>
   )
@@ -63,13 +67,16 @@ export const AgentSessionDeliveryBadge: FC<{
     agent: senderAgentLabel,
     session: senderSessionLabel
   })
+  const [senderRef, senderOverflows] = useTextOverflow<HTMLSpanElement>(senderLabel)
   const failureLabel = getSessionDeliveryProblem(delivery.status, delivery.outcome, t)
   const failureReason = failureLabel ? delivery.error?.message : undefined
   const label = failureLabel ? `${senderLabel} · ${failureLabel}` : senderLabel
   const content = (
     <>
       <MessagesSquare aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate">{senderLabel}</span>
+      <span ref={senderRef} className="min-w-0 truncate">
+        {senderLabel}
+      </span>
       {failureLabel && <span className="shrink-0 text-xs text-error">{failureLabel}</span>}
       {actions?.navigateToRoute ? <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" /> : null}
     </>
@@ -81,7 +88,9 @@ export const AgentSessionDeliveryBadge: FC<{
   }
 
   return (
-    <Tooltip content={failureReason ? `${label} · ${failureReason}` : label}>
+    <Tooltip
+      content={failureReason ? `${label} · ${failureReason}` : label}
+      isOpen={senderOverflows || failureReason ? undefined : false}>
       {actions?.navigateToRoute ? (
         <button
           type="button"

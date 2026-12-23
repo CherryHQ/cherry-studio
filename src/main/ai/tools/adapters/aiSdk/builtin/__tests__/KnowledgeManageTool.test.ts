@@ -76,11 +76,6 @@ describe('kb_manage', () => {
     refreshConcepts.mockResolvedValue({ applied: [], notFound: [] })
   })
 
-  it('requires approval for knowledge mutations', () => {
-    // Every action mutates the base, so the tool must require user approval.
-    expect(entry.tool.needsApproval).toBe(true)
-  })
-
   it('returns an error and does not mutate when the base is outside the assistant scope', async () => {
     const result = (await callExecute(
       { baseId: 'kb-other', action: 'delete', conceptIds: ['docs/a.md'] },

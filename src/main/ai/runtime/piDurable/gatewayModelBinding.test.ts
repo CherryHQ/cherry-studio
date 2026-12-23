@@ -59,7 +59,7 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
 
 const gateway = vi.hoisted(() => ({
   baseUrl: '',
-  requests: [] as { api: string; body: unknown }[],
+  requests: [] as { api: string; body: unknown; cacheSessionId?: string }[],
   /** Scripts a transport answer in place of the local HTTP server. */
   respond: undefined as ((input: Record<string, unknown>, body: unknown) => Promise<unknown>) | undefined
 }))
@@ -73,12 +73,16 @@ vi.mock('@application', async () => {
   const overrides = {
     ...defaultServiceInstances,
     ApiGatewayService: {
-      createAgentObjectTransports: (input: { headers?: Record<string, string | null>; reasoningEffort?: string }) =>
+      createAgentObjectTransports: (input: {
+        cacheSessionId?: string
+        headers?: Record<string, string | null>
+        reasoningEffort?: string
+      }) =>
         Object.fromEntries(
           ['anthropic-messages', 'openai-completions', 'openai-responses', 'google-generative-ai'].map((api) => [
             api,
             async (body: unknown) => {
-              gateway.requests.push({ api, body })
+              gateway.requests.push({ api, body, cacheSessionId: input.cacheSessionId })
               if (gateway.respond) return gateway.respond(input, body)
               if (!gateway.baseUrl) throw new Error('request capture')
               const request = body as { model: string; contents?: unknown; config?: Record<string, unknown> }
@@ -754,114 +758,131 @@ it('preserves each model route and usage owner when a child shares the native ga
     { sessionId: 'native-child', readOnlyFork: true, skipCacheWrite: true, disableContinuation: true }
   )
   expect(prediction.stopReason).toBe('stop')
+  const ids = gateway.requests.slice(-3).map((r) => r.cacheSessionId)
+  expect(ids).toEqual(['native-child', 'child-session', 'native-child'])
   expect(requests[2]).toMatchObject({ body: { model: 'local:wire-name' } })
 
   expect(usages).toEqual([{ sessionId: 'native-child', responseId: 'r', tokens: 15 }])
 })
 
 // A direct-provider replay workaround must not invent a thinking signature from a gateway message ID.
-it.each([false, true])('replays CherryIN thinking only when present (empty signature: %s)', async (hasThinking) => {
-  let body: { messages: Array<{ role: string; content: unknown[] }> } | undefined
-  const server = createServer(async (req, res) => {
-    let raw = ''
-    for await (const chunk of req) raw += chunk
-    body = JSON.parse(raw)
-    const events = [
-      {
-        type: 'message_start',
-        message: {
-          id: 'msg_gateway_answer',
-          type: 'message',
-          role: 'assistant',
-          model: 'cherryin:anthropic/claude-sonnet-4.6',
-          content: [],
-          usage: { input_tokens: 10, output_tokens: 0 }
-        }
-      },
-      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Read confirmed' } },
-      { type: 'content_block_stop', index: 0 },
-      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } },
-      { type: 'message_stop' }
-    ]
-    res.writeHead(200, { 'content-type': 'text/event-stream' })
-    res.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''))
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  onTestFinished(() => {
-    server.closeAllConnections()
-    server.close()
-  })
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('No test listener')
-  gateway.baseUrl = `http://127.0.0.1:${address.port}`
-  const provider = ProviderSchema.parse({
-    id: 'cherryin',
-    name: 'CherryIN',
-    reportsActualCost: false,
-    isEnabled: true,
-    apiKeys: [],
-    authType: 'api-key',
-    settings: {}
-  })
-  const model = ModelSchema.parse({
-    id: 'cherryin::anthropic/claude-sonnet-4.6',
-    providerId: 'cherryin',
-    name: 'Claude Sonnet 4.6',
-    apiModelId: 'anthropic/claude-sonnet-4.6',
-    endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
-    capabilities: [],
-    isEnabled: true,
-    isHidden: false,
-    supportsStreaming: true
-  })
-  registerGatewayModels(provider, [model])
-  const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
-  const answer = await binding.modelRuntime
-    .streamSimple(
-      binding.model,
-      normalizeContext({
-        messages: [
-          { role: 'user', content: 'Read facts.txt', timestamp: 1 },
-          {
+it.each([
+  { providerId: 'cherryin', presetProviderId: undefined, hasThinking: false },
+  { providerId: 'cherryin', presetProviderId: undefined, hasThinking: true },
+  { providerId: 'copied-cherryin', presetProviderId: 'cherryin', hasThinking: false },
+  { providerId: 'copied-cherryin', presetProviderId: 'cherryin', hasThinking: true }
+])(
+  'replays CherryIN thinking only when present ($providerId, empty signature: $hasThinking)',
+  async ({ providerId, presetProviderId, hasThinking }) => {
+    let body: { messages: Array<{ role: string; content: unknown[] }> } | undefined
+    const server = createServer(async (req, res) => {
+      let raw = ''
+      for await (const chunk of req) raw += chunk
+      body = JSON.parse(raw)
+      const events = [
+        {
+          type: 'message_start',
+          message: {
+            id: 'msg_gateway_answer',
+            type: 'message',
             role: 'assistant',
-            api: 'anthropic-messages',
-            provider: 'cherryin',
-            model: binding.model.id,
-            responseId: 'msg_gateway_generated_id',
-            content: [
-              ...(hasThinking ? [{ type: 'thinking' as const, thinking: 'Read the file', thinkingSignature: '' }] : []),
-              { type: 'toolCall', id: 'call_read', name: 'read', arguments: { path: 'facts.txt' } }
-            ],
-            stopReason: 'toolUse',
-            timestamp: 2,
-            usage: {
-              input: 10,
-              output: 2,
-              totalTokens: 12,
-              cacheRead: 0,
-              cacheWrite: 0,
-              cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 }
-            }
-          },
-          {
-            role: 'toolResult',
-            toolCallId: 'call_read',
-            toolName: 'read',
-            content: [{ type: 'text', text: 'Orchard' }],
-            isError: false,
-            timestamp: 3
+            model: 'cherryin:anthropic/claude-sonnet-4.6',
+            content: [],
+            usage: { input_tokens: 10, output_tokens: 0 }
           }
-        ]
-      })
-    )
-    .result()
-  expect(answer.stopReason, answer.errorMessage).toBe('stop')
-  expect(body?.messages.find((message) => message.role === 'assistant')?.content).toEqual([
-    ...(hasThinking ? [{ type: 'thinking', thinking: 'Read the file', signature: '' }] : []),
-    { type: 'tool_use', id: 'call_read', name: 'read', input: { path: 'facts.txt' } }
-  ])
-})
+        },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Read confirmed' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } },
+        { type: 'message_stop' }
+      ]
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''))
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    onTestFinished(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('No test listener')
+    gateway.baseUrl = `http://127.0.0.1:${address.port}`
+    const provider = ProviderSchema.parse({
+      id: providerId,
+      ...(presetProviderId ? { presetProviderId } : {}),
+      name: 'CherryIN',
+      reportsActualCost: false,
+      isEnabled: true,
+      apiKeys: [],
+      authType: 'api-key',
+      settings: {},
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://open.cherryin.net' }
+      }
+    })
+    const model = ModelSchema.parse({
+      id: `${providerId}::anthropic/claude-sonnet-4.6`,
+      providerId,
+      name: 'Claude Sonnet 4.6',
+      apiModelId: 'anthropic/claude-sonnet-4.6',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      capabilities: [],
+      isEnabled: true,
+      isHidden: false,
+      supportsStreaming: true
+    })
+    registerGatewayModels(provider, [model])
+    const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
+    const answer = await binding.modelRuntime
+      .streamSimple(
+        binding.model,
+        normalizeContext({
+          messages: [
+            { role: 'user', content: 'Read facts.txt', timestamp: 1 },
+            {
+              role: 'assistant',
+              api: 'anthropic-messages',
+              provider: providerId,
+              model: binding.model.id,
+              responseId: 'msg_gateway_generated_id',
+              content: [
+                ...(hasThinking
+                  ? [{ type: 'thinking' as const, thinking: 'Read the file', thinkingSignature: '' }]
+                  : []),
+                { type: 'toolCall', id: 'call_read', name: 'read', arguments: { path: 'facts.txt' } }
+              ],
+              stopReason: 'toolUse',
+              timestamp: 2,
+              usage: {
+                input: 10,
+                output: 2,
+                totalTokens: 12,
+                cacheRead: 0,
+                cacheWrite: 0,
+                cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 }
+              }
+            },
+            {
+              role: 'toolResult',
+              toolCallId: 'call_read',
+              toolName: 'read',
+              content: [{ type: 'text', text: 'Orchard' }],
+              isError: false,
+              timestamp: 3
+            }
+          ]
+        })
+      )
+      .result()
+    expect(answer.stopReason, answer.errorMessage).toBe('stop')
+    expect(body?.messages.find((message) => message.role === 'assistant')?.content).toEqual([
+      ...(hasThinking ? [{ type: 'thinking', thinking: 'Read the file', signature: '' }] : []),
+      { type: 'tool_use', id: 'call_read', name: 'read', input: { path: 'facts.txt' } }
+    ])
+  }
+)
 
 it('switches a plain-reasoning DeepSeek tool continuation to Anthropic while pinning signed continuations', async () => {
   const provider = ProviderSchema.parse({

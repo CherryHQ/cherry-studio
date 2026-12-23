@@ -18,6 +18,7 @@ import { channelMessageHandler } from './ChannelMessageHandler'
 import { ChannelRegistration } from './ChannelRegistration'
 import { ChannelRuntime, type ChannelRuntimeDesired } from './ChannelRuntime'
 import type { ChannelLogEntry, ChannelStatusEvent } from './types'
+import { formatChannelError } from './utils'
 
 const logger = loggerService.withContext('ChannelManager')
 
@@ -365,7 +366,7 @@ export class ChannelManager extends BaseService {
   private logRuntimeError(channelId: string, error: unknown): void {
     logger.error('Channel runtime reconciliation failed', {
       channelId,
-      error: error instanceof Error ? error.message : String(error)
+      ...formatChannelError(error)
     })
   }
 }

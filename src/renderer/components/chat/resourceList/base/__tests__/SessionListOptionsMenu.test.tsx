@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
+import { Activity } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
@@ -10,6 +11,7 @@ import {
   type AgentSessionSidebarBadgeSlotContribution
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as Ui from '@cherrystudio/ui'
+import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { getBuiltinUiPlugins } from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
@@ -54,13 +56,10 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 })
 
-vi.mock('react-i18next', async (importOriginal) => ({
-  ...(await importOriginal<typeof ReactI18next>()),
-  useTranslation: () => ({
-    i18n: testI18n,
-    t: testI18n.t
-  })
-}))
+vi.mock('react-i18next', async (importOriginal) => {
+  const actual = await importOriginal<typeof ReactI18next>()
+  return { ...actual, useTranslation: () => actual.useTranslation(undefined, { i18n: testI18n }) }
+})
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
   usePreference: (key: string) => {
@@ -104,6 +103,55 @@ describe('SessionListOptionsMenu', () => {
       fallbackLng: 'en-US',
       resources: { 'en-US': { translation: {} } }
     })
+  })
+
+  it('keeps grouping on the agent rail and session controls in the right panel', async () => {
+    const user = userEvent.setup()
+    testI18n.addResourceBundle('en-US', 'translation', enUS)
+    const rail = render(<SessionListOptionsMenu placement="agent-rail" mode="agent" onChange={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'List options' }))
+    expect(screen.getByRole('menuitem', { name: /^Group by/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /^(Sort by|Filters|Session display)/ })).not.toBeInTheDocument()
+    rail.unmount()
+
+    render(<SessionListOptionsMenu placement="right-panel" mode="time" hasAgentFilter />)
+    await user.click(screen.getByRole('button', { name: 'List options' }))
+    expect(screen.queryByRole('menuitem', { name: /^Group by/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /^Sort by/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /^Filters/ })).toBeInTheDocument()
+    await user.hover(screen.getByRole('menuitem', { name: /^Session display/ }))
+    expect(await screen.findByRole('menuitemcheckbox', { name: 'Time' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitemcheckbox', { name: /Agent avatar/ })).not.toBeInTheDocument()
+  })
+
+  it('bounds the Filters submenu and enables scrolling so Reset can be reached on short viewports', async () => {
+    const user = userEvent.setup()
+    testI18n.addResourceBundle('en-US', 'translation', enUS)
+    render(<SessionListOptionsMenu mode="time" onChange={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: 'List options' }))
+    await user.hover(screen.getByRole('menuitem', { name: 'Filters' }))
+    const submenu = await screen.findByRole('menu', { name: 'Filters' })
+
+    // At high zoom, an unbounded submenu with hidden overflow strands Reset below the window.
+    expect(submenu).toHaveClass('max-h-(--radix-dropdown-menu-content-available-height)', 'overflow-y-auto')
+  })
+
+  it('keeps Filters within the viewport when neither side of the trigger has room', async () => {
+    const user = userEvent.setup()
+    testI18n.addResourceBundle('en-US', 'translation', enUS)
+    render(<SessionListOptionsMenu mode="time" onChange={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: 'List options' }))
+    await user.hover(screen.getByRole('menuitem', { name: 'Filters' }))
+    const submenu = await screen.findByRole('menu', { name: 'Filters' })
+
+    // Side collisions can leave only a sliver visible. Cap the width and translate the overflow back into view.
+    expect(submenu).toHaveClass(
+      'max-w-dvw',
+      'data-[side=left]:translate-x-[max(0px,calc(100%_-_var(--radix-dropdown-menu-content-available-width)))]',
+      'data-[side=right]:translate-x-[min(0px,calc(var(--radix-dropdown-menu-content-available-width)_-_100%))]'
+    )
   })
 
   it('preserves all rapid Show toggles while earlier preference writes remain queued', async () => {
@@ -169,6 +217,54 @@ describe('SessionListOptionsMenu', () => {
     await waitFor(() => expect(screen.getByRole('menuitemcheckbox', { name: 'Live Status' })).toBeInTheDocument())
   })
 
+  it('updates every Show label after the Work Activity is hidden during a language change', async () => {
+    const user = userEvent.setup()
+    testI18n.addResourceBundle('en-US', 'translation', enUS)
+    testI18n.addResourceBundle('zh-CN', 'translation', zhCN)
+    const registry = new PluginRegistry.UiPluginRegistry()
+    const bridge = PluginRegistry.attachPluginI18nBridge(registry, testI18n)
+    const registrations = getBuiltinUiPlugins().map((plugin) => registry.registerPlugin(plugin))
+    onTestFinished(() => {
+      for (const registration of registrations) registration.dispose()
+      bridge.dispose()
+    })
+    badgeMocks.entries = [...registry.getExtensions(agentSessionSidebarBadgeSlot)]
+    prefMocks.showValue = { ...DEFAULT_AGENT_SESSION_SHOW_CONFIG, time: true, slots: { 'builtin.vcs:worktree': true } }
+    const onChange = vi.fn()
+    const view = render(
+      <Activity mode="visible">
+        <SessionListOptionsMenu mode="workdir" onChange={onChange} />
+      </Activity>
+    )
+    for (const [language, options, show, labels] of [
+      ['en-US', 'List options', /^Session display/, ['Agent avatar', 'Time', 'Project', 'Model', 'Worktree']],
+      ['zh-CN', '列表选项', /^会话显示/, ['智能体头像', '时间', '项目', '模型', '工作树']],
+      ['en-US', 'List options', /^Session display/, ['Agent avatar', 'Time', 'Project', 'Model', 'Worktree']]
+    ] as const) {
+      view.rerender(
+        <Activity mode="hidden">
+          <SessionListOptionsMenu mode="workdir" onChange={onChange} />
+        </Activity>
+      )
+      await act(() => testI18n.changeLanguage(language))
+      view.rerender(
+        <Activity mode="visible">
+          <SessionListOptionsMenu mode="workdir" onChange={onChange} />
+        </Activity>
+      )
+      await user.click(screen.getByRole('button', { name: options }))
+      await user.click(screen.getByRole('menuitem', { name: show }))
+      await user.keyboard('{ArrowRight}')
+      for (const [index, label] of labels.entries()) {
+        expect(await screen.findByRole('menuitemcheckbox', { name: new RegExp(label) })).toHaveAttribute(
+          'aria-checked',
+          index === 0 || index === 1 || index === 4 ? 'true' : 'false'
+        )
+      }
+      await user.keyboard('{Escape}{Escape}')
+    }
+  })
+
   it('labels the built-in Git worktree toggle in Simplified Chinese', async () => {
     const user = userEvent.setup()
     testI18n.addResourceBundle('zh-CN', 'translation', zhCN)
@@ -185,7 +281,7 @@ describe('SessionListOptionsMenu', () => {
 
     render(<SessionListOptionsMenu mode="workdir" onChange={vi.fn()} />)
     await user.click(screen.getByRole('button', { name: '列表选项' }))
-    await user.click(screen.getByRole('menuitem', { name: /^显示/ }))
+    await user.click(screen.getByRole('menuitem', { name: /^会话显示/ }))
     await user.keyboard('{ArrowRight}')
 
     expect(await screen.findByRole('menuitemcheckbox', { name: '工作树' })).toBeInTheDocument()

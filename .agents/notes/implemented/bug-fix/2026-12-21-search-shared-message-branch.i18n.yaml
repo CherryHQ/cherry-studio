@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-21-search-shared-message-branch.md
+2026-12-21-search-shared-message-branch.md: 9e6ce71d59d8341cb7aa7a03d36024596d44c8ce
+2026-12-21-search-shared-message-branch.zh.md: 58daa90567cb54bee1746aa65b795d32a241d32f

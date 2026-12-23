@@ -377,7 +377,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       protocol === 'acp'
         ? {
             protocolVersion: 1,
-            agentInfo: { name: 'fixture', version: '1.0' },
+            agentInfo: { name: 'fixture', version: scenario === 'acp-antigravity-warning-grant' ? '1.6.1' : '1.0' },
             ...(scenario.startsWith('opencode-compaction') ? { _meta: { steering: { supported: true } } } : {}),
             agentCapabilities: {
               loadSession: scenario !== 'no-resume' && scenario !== 'resume-only',

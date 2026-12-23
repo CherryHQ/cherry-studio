@@ -35,12 +35,12 @@ import { attachErrorAttribution, type ErrorAttribution } from '../../../utils/er
 import { getTerminalModelError } from '../../../utils/retryError'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
 import { canRepairAutoToolChoice, chatAutoToolChoiceRetry } from './chatAutoToolChoiceRetry'
+import { chatBodyRetry } from './chatBodyRetry'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
-import { chatTokenFieldRetry } from './chatTokenFieldRetry'
 import { insufficientCreditRetry } from './insufficientCreditRetry'
 import { outputTokenRetry } from './outputTokenRetry'
 import { MAX_REACTIVE_MEDIA_RETRIES, reactiveMediaRetry } from './reactiveMediaRetry'
-import { responsesDeveloperRoleRetry } from './responsesDeveloperRoleRetry'
+import { developerRoleRetry } from './responsesDeveloperRoleRetry'
 import { createModelRetryEvents } from './retryEvents'
 import type { RetryPolicy } from './retryPolicy'
 
@@ -91,7 +91,7 @@ export interface CreateRetryableWrapOptions {
   requestRepairRetries?: number
   primaryToolChoice?: { endpointType: string | undefined; model: Pick<Model, 'customParameters'> }
   hasPersistedOutputs?: () => boolean
-  repairResponsesDeveloperRole?: boolean
+  labelClaudeCodeRuntimeContext?: boolean
   /** Stable request identifiers attached to retry diagnostics. */
   diagnosticContext?: Readonly<Record<string, unknown>>
   /** Invoked when retry starts or settles (e.g. to reconcile a live UI status part). */
@@ -197,7 +197,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   const autoToolChoiceEligible = new WeakSet<LanguageModel>()
   const requestRepairs = options.requestRepairRetries
     ? [
-        chatTokenFieldRetry(options.requestRepairRetries),
+        chatBodyRetry(options.requestRepairRetries),
         chatStreamOptionsRetry(options.requestRepairRetries),
         ...(repairPrimary || (options.retryPolicy.enabled && fallbackResolvers.length > 0)
           ? [
@@ -207,7 +207,9 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
               })
             ]
           : []),
-        ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
+        developerRoleRetry(options.requestRepairRetries, {
+          labelClaudeCodeRuntimeContext: options.labelClaudeCodeRuntimeContext
+        }),
         outputTokenRetry(options.requestRepairRetries),
         insufficientCreditRetry(options.requestRepairRetries),
         reactiveMediaRetry(Math.min(options.requestRepairRetries, MAX_REACTIVE_MEDIA_RETRIES))

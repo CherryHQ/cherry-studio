@@ -101,6 +101,7 @@ function receipt(reason: 'initial' | 'focus_refresh' | 'notification', fresh = t
             amdActivationRequiredModels: [],
             signInRequiredModels: [],
             catalogModelIds: [FREE_DEFAULT_ID],
+            gatewayAvailableModelIds: [FREE_DEFAULT_ID],
             autoPolicy: cloudModels.autoPolicy
           }
         }
