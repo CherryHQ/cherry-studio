@@ -161,12 +161,14 @@ export default function ScheduledTasksPage() {
     setConversation(null)
     void navigate({ to: '/app/scheduled-tasks', search: { taskId: id }, replace: true })
   }
+  const [focusSequence, setFocusSequence] = useState(0)
   const viewRun = useCallback(
     (id: string, targetRunId: string) => {
+      if (taskId === id && runId === targetRunId) setFocusSequence((sequence) => sequence + 1)
       setConversation(null)
       void navigate({ to: '/app/scheduled-tasks', search: { taskId: id, runId: targetRunId }, replace: true })
     },
-    [navigate]
+    [navigate, taskId, runId]
   )
   const viewConversation = (run: AgentTaskRunListItem, conversationId: string) => {
     const isReport = conversationId === run.reportSessionId
@@ -302,7 +304,8 @@ export default function ScheduledTasksPage() {
           owner && avatar && isEmoji(avatar) ? `${avatar} ${owner.name}` : (owner?.name ?? selectedTask.agentId)
         }
         runs={taskRuns.runs}
-        focusRunId={conversation ? undefined : runId}
+        focusRunId={runId}
+        focusSequence={focusSequence}
         hasMore={taskRuns.hasMore}
         loading={taskRuns.isLoading}
         error={taskRuns.error}

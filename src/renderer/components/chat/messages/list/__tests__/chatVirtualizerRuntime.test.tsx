@@ -28,7 +28,7 @@ interface RuntimeProbeProps {
 }
 
 interface RuntimeDomProbeProps extends RuntimeProbeProps {
-  content?: string
+  content?: ReactNode
   nonce?: number
 }
 

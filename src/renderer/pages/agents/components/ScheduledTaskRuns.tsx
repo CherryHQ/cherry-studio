@@ -146,7 +146,7 @@ function TaskRunRow({
   task,
   agentLabel,
   showTask,
-  focused,
+  focusSequence,
   joinsPrevious,
   joinsNext,
   onViewConversation,
@@ -156,7 +156,7 @@ function TaskRunRow({
   task?: ScheduledTaskListItem
   agentLabel?: string
   showTask: boolean
-  focused: boolean
+  focusSequence?: number
   /** Draws the timeline line to the run above or below in the same day. */
   joinsPrevious: boolean
   joinsNext: boolean
@@ -183,14 +183,14 @@ function TaskRunRow({
   )
   const conversationId = runConversationId(run, task)
   const ref = useRef<HTMLDivElement>(null)
-  const [flash, setFlash] = useState(focused)
+  const [flash, setFlash] = useState(focusSequence !== undefined)
   useEffect(() => {
-    if (!focused) return
+    if (focusSequence === undefined) return
     ref.current?.scrollIntoView({ block: 'center' })
     setFlash(true)
     const timer = setTimeout(() => setFlash(false), 1600)
     return () => clearTimeout(timer)
-  }, [focused])
+  }, [focusSequence])
 
   const open = conversationId
     ? { label: t('scheduledTasks.run.viewConversation'), run: () => onViewConversation(run, conversationId) }
@@ -247,7 +247,12 @@ function TaskRunRow({
               )}
             </>
           )}
-          <span className={showTask || resultFirst ? 'sr-only' : 'text-sm font-medium text-foreground'}>
+          <span
+            className={
+              resultFirst || (showTask && status.tone !== 'warning')
+                ? 'sr-only'
+                : cn('text-sm font-medium text-foreground', showTask && 'col-span-full')
+            }>
             {status.label}
           </span>
           {resultFirst && (
@@ -296,7 +301,10 @@ function TaskRunRow({
   return (
     <div
       ref={ref}
-      className={cn('flex flex-col rounded-lg transition-colors duration-700', focused && flash && 'bg-primary/10')}>
+      className={cn(
+        'flex flex-col rounded-lg transition-colors duration-700',
+        focusSequence !== undefined && flash && 'bg-primary/10'
+      )}>
       {open || tooltip ? (
         <Tooltip
           asChild
@@ -334,6 +342,7 @@ export function TaskRunList({
   tasks,
   agentLabels,
   focusRunId,
+  focusSequence = 0,
   hasMore,
   loading,
   error,
@@ -347,6 +356,7 @@ export function TaskRunList({
   tasks: ReadonlyMap<string, ScheduledTaskListItem>
   agentLabels: ReadonlyMap<string, string>
   focusRunId?: string
+  focusSequence?: number
   hasMore: boolean
   loading: boolean
   error?: unknown
@@ -394,7 +404,7 @@ export function TaskRunList({
                 task={tasks.get(run.scheduleId)}
                 agentLabel={agentLabels.get(run.agentId)}
                 showTask={showTask}
-                focused={run.id === focusRunId}
+                focusSequence={run.id === focusRunId ? focusSequence : undefined}
                 joinsPrevious={index > 0}
                 joinsNext={index < day.runs.length - 1}
                 onViewConversation={onViewConversation}

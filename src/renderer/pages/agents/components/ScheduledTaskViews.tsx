@@ -38,6 +38,7 @@ const SelectableTaskFormDialog = lazy(() =>
 
 type RunListProps = Pick<
   Parameters<typeof TaskRunList>[0],
+  | 'focusSequence'
   | 'hasMore'
   | 'loading'
   | 'error'

@@ -57,7 +57,8 @@ import { ScheduledRunNavigationContext } from './ScheduledRunNavigationContext'
 import { CHAT_CAPTURE_BACKDROP_VARIABLE, defaultMessageRenderConfig, type MessageListItem } from './types'
 import {
   dispatchLocateMessage,
-  highlightLocatedMessages,
+  highlightLocatedMessage,
+  LOCATE_HIGHLIGHT_DURATION_MS,
   LOCATE_HIGHLIGHT_DELAY_MS
 } from './utils/dispatchLocateMessage'
 import { getLatestAssistantGroupKey, getMessageGroupKey, withHistoricalProcessGroups } from './utils/messageGroupKey'
@@ -253,7 +254,7 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     [data.messages, partsByMessageId]
   )
   const [isLoadingMore, setIsLoadingMore] = useState(false)
-  const { setTimeoutTimer } = useTimer()
+  const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
   const isMultiSelectMode = selection?.isMultiSelectMode ?? false
   const selectedMessageIds = selection?.selectedMessageIds ?? []
   const [activeOutline, setActiveOutline] = useState<ActiveMessageOutline | null>(null)
@@ -371,13 +372,43 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     return () => setForceWideLayout(false)
   }, [setForceWideLayout, useWideMessageLayout])
 
-  const registerMessageElement = useCallback((id: string, element: HTMLElement | null) => {
-    if (element) {
-      messageElements.current.set(id, element)
-    } else {
-      messageElements.current.delete(id)
+  const reportHighlight = useRef<{
+    ids: string[]
+    startedAt: number
+    cleanups: Map<string, () => void>
+  } | null>(null)
+  const cancelReportHighlight = useCallback(() => {
+    clearTimeoutTimer('scheduled-report-highlight')
+    clearTimeoutTimer('scheduled-report-end')
+    reportHighlight.current?.cleanups.forEach((cleanup) => cleanup())
+    reportHighlight.current = null
+  }, [clearTimeoutTimer])
+  useEffect(() => cancelReportHighlight, [cancelReportHighlight, topic.id])
+
+  const updateReportHighlight = useCallback((id: string, element: HTMLElement | null) => {
+    const active = reportHighlight.current
+    if (!active) return
+    const index = active.ids.indexOf(id)
+    if (index < 0) return
+    active.cleanups.get(id)?.()
+    active.cleanups.delete(id)
+    const elapsed = performance.now() - active.startedAt
+    if (element && elapsed < LOCATE_HIGHLIGHT_DURATION_MS) {
+      active.cleanups.set(id, highlightLocatedMessage(element, index === 0, index === active.ids.length - 1, elapsed))
     }
   }, [])
+
+  const registerMessageElement = useCallback(
+    (id: string, element: HTMLElement | null) => {
+      if (element) {
+        messageElements.current.set(id, element)
+      } else {
+        messageElements.current.delete(id)
+      }
+      updateReportHighlight(id, element)
+    },
+    [updateReportHighlight]
+  )
 
   const getMessageElement = useCallback((id: string) => messageElements.current.get(id) ?? null, [])
 
@@ -398,22 +429,23 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     (messageId: string) => {
       const target = messageByIdRef.current.get(messageId)
       if (!target) return
+      cancelReportHighlight()
       const key = getMessageGroupKey(target)
       if (scheduledNavigation && getScheduledRunReport(target)) {
         setTimeoutTimer(
           'scheduled-report-highlight',
           () => {
-            // Report markers and replies are separate virtual rows. Stop at the next turn.
-            const elements: HTMLElement[] = []
+            // Determine turn boundaries from data, not the subset mounted by the virtualizer.
+            const ids: string[] = []
             for (const message of messageByIdRef.current.values()) {
-              if (elements.length === 0) {
+              if (!ids.length) {
                 if (message.id !== messageId) continue
               } else if (message.role !== 'assistant' || message.isContextBoundary) break
-              const element = messageElements.current.get(message.id)
-              if (!element) break
-              elements.push(element)
+              ids.push(message.id)
             }
-            highlightLocatedMessages(elements)
+            reportHighlight.current = { ids, startedAt: performance.now(), cleanups: new Map() }
+            for (const id of ids) updateReportHighlight(id, getMessageElement(id))
+            setTimeoutTimer('scheduled-report-end', cancelReportHighlight, LOCATE_HIGHLIGHT_DURATION_MS)
           },
           LOCATE_HIGHLIGHT_DELAY_MS
         )
@@ -422,7 +454,7 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
         messageListRef.current?.scrollToKey(key, 'start')
       }
     },
-    [scheduledNavigation, setTimeoutTimer]
+    [scheduledNavigation, setTimeoutTimer, cancelReportHighlight, getMessageElement, updateReportHighlight]
   )
 
   const scrollToOutlineElement = useCallback((element: HTMLElement) => {
