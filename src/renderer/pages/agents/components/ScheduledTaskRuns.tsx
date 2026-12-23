@@ -24,7 +24,12 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
-import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import { TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import {
+  type ScheduledTaskFormat,
+  startOfDay,
+  useScheduledTaskFormat
+} from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import { classifyError, getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
@@ -40,32 +45,6 @@ const TONE_CLASS: Record<RunTone, string> = {
   success: 'text-success',
   error: 'text-error',
   muted: 'text-foreground-tertiary'
-}
-
-const startOfDay = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
-const dayOffset = (iso: string) => Math.round((startOfDay(new Date(iso)) - startOfDay(new Date())) / 86_400_000)
-const clock = (iso: string, language: string | undefined) =>
-  new Date(iso).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit', hour12: false })
-
-/** "Today 09:00", "Tomorrow 09:00" or a short date, for upcoming and next runs. */
-export function formatRunWhen(iso: string, t: TFunction, language: string | undefined): string {
-  const offset = dayOffset(iso)
-  if (offset === 0) return t('scheduledTasks.when.today', { time: clock(iso, language) })
-  if (offset === 1) return t('scheduledTasks.when.tomorrow', { time: clock(iso, language) })
-  if (offset === -1) return t('scheduledTasks.when.yesterday', { time: clock(iso, language) })
-  return formatTaskCardTime(iso, language)
-}
-
-function formatDay(iso: string, t: TFunction, language: string | undefined) {
-  const offset = dayOffset(iso)
-  const date = new Date(iso)
-  if (offset === 0 || offset === -1) {
-    return {
-      label: t(offset === 0 ? 'scheduledTasks.day.today' : 'scheduledTasks.day.yesterday'),
-      shortDate: date.toLocaleDateString(language, { month: 'short', day: 'numeric' })
-    }
-  }
-  return { label: date.toLocaleDateString(language, { month: 'long', day: 'numeric', weekday: 'short' }) }
 }
 
 function formatDuration(ms: number, t: TFunction): string {
@@ -163,7 +142,8 @@ function TaskRunRow({
   onViewConversation: (run: AgentTaskRunListItem, conversationId: string) => void
   onViewProcess: (run: AgentTaskRunListItem) => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const running = run.status === 'running'
   useMinuteTick(running)
   const status = presentRun(run, t)
@@ -204,7 +184,7 @@ function TaskRunRow({
   const content = (
     <>
       <span className="w-10 shrink-0 text-[13px] leading-5 text-muted-foreground tabular-nums">
-        {clock(run.startedAt, i18n.resolvedLanguage)}
+        {format.clock(run.startedAt)}
       </span>
       <span aria-hidden title={status.label} className="flex w-4 shrink-0 flex-col items-center self-stretch">
         <span className={cn('-mt-3.5 mb-1 h-3 w-px', joinsPrevious && 'bg-border')} />
@@ -323,14 +303,14 @@ function TaskRunRow({
   )
 }
 
-function groupRunsByDay(runs: AgentTaskRunListItem[], t: TFunction, language: string | undefined) {
+function groupRunsByDay(runs: AgentTaskRunListItem[], format: ScheduledTaskFormat) {
   const entries = runs.map((run) => ({ run, timestamp: Date.parse(run.startedAt) }))
   const days = Map.groupBy(entries, ({ timestamp }) =>
     Number.isFinite(timestamp) ? startOfDay(new Date(timestamp)) : Number.NEGATIVE_INFINITY
   )
   return Array.from(days, ([dayStart, items]) => ({
     dayStart,
-    ...formatDay(items[0].run.startedAt, t, language),
+    ...format.day(items[0].run.startedAt),
     runs: items.sort((a, b) => b.timestamp - a.timestamp).map(({ run }) => run)
   })).sort((a, b) => b.dayStart - a.dayStart)
 }
@@ -365,7 +345,8 @@ export function TaskRunList({
   onViewConversation: (run: AgentTaskRunListItem, conversationId: string) => void
   onViewProcess: (run: AgentTaskRunListItem) => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   if (error && !runs.length) {
     return (
       <div role="alert" className="flex items-center gap-2 px-2.5 py-3 text-sm">
@@ -385,7 +366,7 @@ export function TaskRunList({
       </p>
     )
   }
-  const days = groupRunsByDay(runs, t, i18n.resolvedLanguage)
+  const days = groupRunsByDay(runs, format)
   // One tab stop for the whole list: arrow keys reach both actions and run details.
   return (
     <div className="flex flex-col gap-1">
@@ -465,7 +446,8 @@ function daysUntil(time: string): number {
 }
 
 export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem | null; onClose: () => void }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const running = run?.status === 'running'
   const { data, error, isLoading, refetch } = useQuery('/agent-task-runs/:runId/process', {
     params: { runId: run?.id ?? '' },
@@ -535,7 +517,7 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
                   </span>
                 </Tooltip>{' '}
                 <span className="font-normal text-sm text-foreground-tertiary tabular-nums">
-                  {formatRunWhen(run.startedAt, t, i18n.resolvedLanguage)}
+                  {format.runWhen(run.startedAt)}
                   {!running && run.durationMs != null && ` · ${formatDuration(run.durationMs, t)}`}
                 </span>
               </>

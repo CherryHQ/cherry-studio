@@ -4,6 +4,10 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
+import {
+  type ScheduledTaskFormat,
+  useScheduledTaskFormat
+} from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { isTaskRunQueued, isTaskRunRunning, type TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { cn } from '@renderer/utils/style'
 import {
@@ -12,7 +16,7 @@ import {
   type McpEventSubscriptionSummary
 } from '@shared/types/mcpEvents'
 
-import { formatRunWhen, useMinuteTick } from '../ScheduledTaskRuns'
+import { useMinuteTick } from '../ScheduledTaskRuns'
 import { WATCH_STATUS_LABEL_KEYS } from './SessionMcpConnectorsSection'
 
 export function getAutomationsIndicator(
@@ -45,7 +49,7 @@ export function getAutomationsSummary(
 function scheduledTaskSubtitle(
   { task, run }: TaskConversation,
   t: TFunction,
-  language: string | undefined
+  format: ScheduledTaskFormat
 ): string | null {
   if (isTaskRunQueued(run)) return t('scheduledTasks.conversation.queued')
   if (isTaskRunRunning(run)) {
@@ -55,7 +59,7 @@ function scheduledTaskSubtitle(
   if (task.status === 'paused') return t('agent.tasks.status.paused')
   if (task.status === 'missed') return t('scheduledTasks.missedTime')
   if (task.status === 'completed') return t('scheduledTasks.conversation.ended')
-  return task.nextRun ? `${t('scheduledTasks.detail.nextRun')} ${formatRunWhen(task.nextRun, t, language)}` : null
+  return task.nextRun ? `${t('scheduledTasks.detail.nextRun')} ${format.runWhen(task.nextRun)}` : null
 }
 
 function renderScheduledTaskIcon({ task, run }: TaskConversation) {
@@ -109,13 +113,14 @@ export function SessionAutomationsList({
   onResumeWatch?: (subscriptionId: string) => void
   onDeleteWatch?: (subscriptionId: string) => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   useMinuteTick(scheduledTasks.some(({ task, run }) => Boolean(task.nextRun) || isTaskRunRunning(run)))
 
   return (
     <div className="space-y-2">
       {scheduledTasks.map((binding) => {
-        const subtitle = scheduledTaskSubtitle(binding, t, i18n.resolvedLanguage)
+        const subtitle = scheduledTaskSubtitle(binding, t, format)
         return (
           <div key={binding.task.id} className="space-y-1 py-0.5 text-xs">
             <div className="flex min-w-0 items-center justify-between gap-1.5">

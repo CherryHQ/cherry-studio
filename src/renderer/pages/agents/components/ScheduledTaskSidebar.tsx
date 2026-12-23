@@ -13,8 +13,8 @@ import {
 } from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
-import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
 import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
+import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import {
   type useAllTasks,
   useDeleteTask,
@@ -57,7 +57,8 @@ function TaskRow({
   onSelect: () => void
   onDeleted?: () => void | Promise<void>
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const { setTaskEnabled } = useSetTaskEnabled()
   const { runTask } = useRunTask()
   const { updateTask } = useUpdateTask()
@@ -67,7 +68,7 @@ function TaskRow({
   const [editOpen, setEditOpen] = useState<boolean>()
   const [deleteOpen, setDeleteOpen] = useState<boolean>()
   const paused = task.status === 'paused'
-  const summary = getTriggerSummary(task.trigger, t, i18n.resolvedLanguage)
+  const summary = format.triggerSummary(task.trigger)
   const perform = async (command: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true)

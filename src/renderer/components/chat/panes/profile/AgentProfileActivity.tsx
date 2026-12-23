@@ -6,8 +6,8 @@ import { Switch } from '@cherrystudio/ui'
 import { requestComposerPrefill } from '@renderer/components/composer/variants/shared/useComposerPrefill'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
-import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
 import { SelectableTaskFormDialog } from '@renderer/components/ScheduledTask/SelectableTaskFormDialog'
+import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgentSessionStreamStatuses } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { useSetTaskEnabled, useUpdateTask } from '@renderer/hooks/agent/useTasks'
@@ -130,7 +130,8 @@ function ScheduledTasksSection({
   tasks: ScheduledTaskEntity[]
   onFillComposer?: (text: string) => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const { setTaskEnabled } = useSetTaskEnabled()
   const { updateTask } = useUpdateTask()
   const [editingTask, setEditingTask] = useState<ScheduledTaskEntity | null>(null)
@@ -162,9 +163,7 @@ function ScheduledTasksSection({
               <span className="min-w-0">
                 <span className="block truncate text-foreground text-sm">{task.name}</span>
                 <span className="block truncate text-muted-foreground text-xs">
-                  {task.enabled
-                    ? getTriggerSummary(task.trigger, t, i18n.resolvedLanguage)
-                    : t('agent.tasks.status.paused')}
+                  {task.enabled ? format.triggerSummary(task.trigger) : t('agent.tasks.status.paused')}
                 </span>
               </span>
             </button>
