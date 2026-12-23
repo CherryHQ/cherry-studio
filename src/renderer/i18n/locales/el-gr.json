@@ -6686,8 +6686,6 @@
   "settings.plugins.notFound": "Το πρόσθετο δεν βρέθηκε.",
   "settings.plugins.previewInstall": "Προεπισκόπηση",
   "settings.plugins.resetField": "Επαναφορά προεπιλογής",
-  "settings.plugins.showLess": "Εμφάνιση λιγότερων",
-  "settings.plugins.showMore": "Εμφάνιση {{count}} ακόμη",
   "settings.plugins.skillsCountBadge_one": "{{count}} δεξιότητα",
   "settings.plugins.skillsCountBadge_other": "{{count}} δεξιότητες",
   "settings.plugins.skillsSection": "Δεξιότητες ({{count}})",

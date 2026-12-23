@@ -1,4 +1,19 @@
 import type { TFunction } from 'i18next'
+import {
+  Activity,
+  Blocks,
+  BookOpen,
+  CalendarClock,
+  CodeXml,
+  Files,
+  FolderOpen,
+  Globe,
+  Image,
+  LayoutTemplate,
+  Monitor,
+  PanelsTopLeft,
+  type LucideIcon
+} from 'lucide-react'
 import { useCallback } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 
@@ -8,24 +23,28 @@ import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 export const PLUGIN_CATALOG_SWR_KEY = 'plugins:catalog'
 export const EMPTY_PLUGIN_CATALOG: readonly PluginCatalogItem[] = []
 
-const builtinNameKeys: Readonly<Record<string, string>> = {
-  'builtin.app': 'settings.plugins.names.builtin.app',
-  'builtin.browser': 'settings.plugins.names.builtin.browser',
-  'builtin.code-mate': 'settings.plugins.names.builtin.code-mate',
-  'builtin.computer-use': 'settings.plugins.names.builtin.computer-use',
-  'builtin.extensions': 'settings.plugins.names.builtin.extensions',
-  'builtin.files': 'settings.plugins.names.builtin.files',
-  'builtin.gen-ui': 'settings.plugins.names.builtin.gen-ui',
-  'builtin.image-generation': 'settings.plugins.names.builtin.image-generation',
-  'builtin.knowledge': 'settings.plugins.names.builtin.knowledge',
-  'builtin.schedules': 'settings.plugins.names.builtin.schedules',
-  'builtin.web-search': 'settings.plugins.names.builtin.web-search',
-  'builtin.workspace': 'settings.plugins.names.builtin.workspace'
+const builtinPlugins: Readonly<Record<string, { nameKey: string; icon: LucideIcon }>> = {
+  'builtin.app': { nameKey: 'settings.plugins.names.builtin.app', icon: Activity },
+  'builtin.browser': { nameKey: 'settings.plugins.names.builtin.browser', icon: PanelsTopLeft },
+  'builtin.code-mate': { nameKey: 'settings.plugins.names.builtin.code-mate', icon: CodeXml },
+  'builtin.computer-use': { nameKey: 'settings.plugins.names.builtin.computer-use', icon: Monitor },
+  'builtin.extensions': { nameKey: 'settings.plugins.names.builtin.extensions', icon: Blocks },
+  'builtin.files': { nameKey: 'settings.plugins.names.builtin.files', icon: Files },
+  'builtin.gen-ui': { nameKey: 'settings.plugins.names.builtin.gen-ui', icon: LayoutTemplate },
+  'builtin.image-generation': { nameKey: 'settings.plugins.names.builtin.image-generation', icon: Image },
+  'builtin.knowledge': { nameKey: 'settings.plugins.names.builtin.knowledge', icon: BookOpen },
+  'builtin.schedules': { nameKey: 'settings.plugins.names.builtin.schedules', icon: CalendarClock },
+  'builtin.web-search': { nameKey: 'settings.plugins.names.builtin.web-search', icon: Globe },
+  'builtin.workspace': { nameKey: 'settings.plugins.names.builtin.workspace', icon: FolderOpen }
+}
+
+export function getPluginFallbackIcon(item: PluginCatalogItem | null) {
+  return item?.builtin ? builtinPlugins[item.id]?.icon : undefined
 }
 
 export function getPluginDisplayName(item: PluginCatalogItem, t: TFunction): string {
   const defaultValue = item.display?.displayName ?? item.id
-  const key = item.builtin && builtinNameKeys[item.id]
+  const key = item.builtin && builtinPlugins[item.id]?.nameKey
   return key ? t(key, { defaultValue }) : defaultValue
 }
 

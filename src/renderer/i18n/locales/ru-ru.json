@@ -6786,8 +6786,6 @@
   "settings.plugins.notFound": "Плагин не найден.",
   "settings.plugins.previewInstall": "Проверить",
   "settings.plugins.resetField": "Сбросить по умолчанию",
-  "settings.plugins.showLess": "Свернуть",
-  "settings.plugins.showMore": "Показать ещё {{count}}",
   "settings.plugins.skillsCountBadge_few": "{{count}} навыка",
   "settings.plugins.skillsCountBadge_many": "{{count}} навыков",
   "settings.plugins.skillsCountBadge_one": "{{count}} навык",

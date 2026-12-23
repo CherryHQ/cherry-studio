@@ -6686,8 +6686,6 @@
   "settings.plugins.notFound": "プラグインが見つかりません。",
   "settings.plugins.previewInstall": "プレビュー",
   "settings.plugins.resetField": "デフォルトに戻す",
-  "settings.plugins.showLess": "折りたたむ",
-  "settings.plugins.showMore": "さらに {{count}} 件表示",
   "settings.plugins.skillsCountBadge_one": "スキル {{count}} 件",
   "settings.plugins.skillsCountBadge_other": "スキル {{count}} 件",
   "settings.plugins.skillsSection": "スキル ({{count}})",

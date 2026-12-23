@@ -6686,8 +6686,6 @@
   "settings.plugins.notFound": "未找到该插件。",
   "settings.plugins.previewInstall": "预览",
   "settings.plugins.resetField": "恢复默认",
-  "settings.plugins.showLess": "收起",
-  "settings.plugins.showMore": "展开其余 {{count}} 项",
   "settings.plugins.skillsCountBadge_one": "{{count}} 个技能",
   "settings.plugins.skillsCountBadge_other": "{{count}} 个技能",
   "settings.plugins.skillsSection": "技能 ({{count}})",

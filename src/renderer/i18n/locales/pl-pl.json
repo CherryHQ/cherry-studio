@@ -6786,8 +6786,6 @@
   "settings.plugins.notFound": "Nie znaleziono wtyczki.",
   "settings.plugins.previewInstall": "Podgląd",
   "settings.plugins.resetField": "Przywróć domyślne",
-  "settings.plugins.showLess": "Pokaż mniej",
-  "settings.plugins.showMore": "Pokaż jeszcze {{count}}",
   "settings.plugins.skillsCountBadge_few": "{{count}} umiejętności",
   "settings.plugins.skillsCountBadge_many": "{{count}} umiejętności",
   "settings.plugins.skillsCountBadge_one": "{{count}} umiejętność",

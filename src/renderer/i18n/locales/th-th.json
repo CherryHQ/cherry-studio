@@ -6686,8 +6686,6 @@
   "settings.plugins.notFound": "ไม่พบปลั๊กอิน",
   "settings.plugins.previewInstall": "ดูตัวอย่าง",
   "settings.plugins.resetField": "รีเซ็ตเป็นค่าเริ่มต้น",
-  "settings.plugins.showLess": "แสดงน้อยลง",
-  "settings.plugins.showMore": "แสดงเพิ่มอีก {{count}} รายการ",
   "settings.plugins.skillsCountBadge_one": "{{count}} สกิล",
   "settings.plugins.skillsCountBadge_other": "{{count}} สกิล",
   "settings.plugins.skillsSection": "สกิล ({{count}})",

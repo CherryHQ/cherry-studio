@@ -6686,8 +6686,6 @@
   "settings.plugins.notFound": "Plugin not found.",
   "settings.plugins.previewInstall": "Preview",
   "settings.plugins.resetField": "Reset to default",
-  "settings.plugins.showLess": "Show less",
-  "settings.plugins.showMore": "Show {{count}} more",
   "settings.plugins.skillsCountBadge_one": "{{count}} Skill",
   "settings.plugins.skillsCountBadge_other": "{{count}} Skills",
   "settings.plugins.skillsSection": "Skills ({{count}})",

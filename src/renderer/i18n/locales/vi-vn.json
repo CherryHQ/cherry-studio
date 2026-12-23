@@ -6686,8 +6686,6 @@
   "settings.plugins.notFound": "Không tìm thấy plugin.",
   "settings.plugins.previewInstall": "Xem trước",
   "settings.plugins.resetField": "Khôi phục mặc định",
-  "settings.plugins.showLess": "Thu gọn",
-  "settings.plugins.showMore": "Hiển thị thêm {{count}} mục",
   "settings.plugins.skillsCountBadge_one": "{{count}} kỹ năng",
   "settings.plugins.skillsCountBadge_other": "{{count}} kỹ năng",
   "settings.plugins.skillsSection": "Kỹ năng ({{count}})",

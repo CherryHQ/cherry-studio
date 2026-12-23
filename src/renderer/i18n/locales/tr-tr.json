@@ -6686,8 +6686,6 @@
   "settings.plugins.notFound": "Eklenti bulunamadı.",
   "settings.plugins.previewInstall": "Önizle",
   "settings.plugins.resetField": "Varsayılana sıfırla",
-  "settings.plugins.showLess": "Daha az göster",
-  "settings.plugins.showMore": "{{count}} tane daha göster",
   "settings.plugins.skillsCountBadge_one": "{{count}} Beceri",
   "settings.plugins.skillsCountBadge_other": "{{count}} Beceri",
   "settings.plugins.skillsSection": "Beceriler ({{count}})",

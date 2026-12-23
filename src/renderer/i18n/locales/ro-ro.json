@@ -6691,8 +6691,6 @@
   "settings.plugins.notFound": "Pluginul nu a fost găsit.",
   "settings.plugins.previewInstall": "Previzualizare",
   "settings.plugins.resetField": "Resetează la implicit",
-  "settings.plugins.showLess": "Arată mai puțin",
-  "settings.plugins.showMore": "Arată încă {{count}}",
   "settings.plugins.skillsCountBadge_few": "{{count}} abilități",
   "settings.plugins.skillsCountBadge_one": "{{count}} abilitate",
   "settings.plugins.skillsCountBadge_other": "{{count}} de abilități",

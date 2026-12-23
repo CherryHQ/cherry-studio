@@ -31,7 +31,7 @@ import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isTruePlugin } from '@shared/utils/pluginClassification'
 
-import { getPluginDisplayName, usePluginCatalog } from './usePluginCatalog'
+import { getPluginDisplayName, getPluginFallbackIcon, usePluginCatalog } from './usePluginCatalog'
 
 interface PluginsSettingsProps {
   readonly registry?: UiPluginRegistry
@@ -108,18 +108,19 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                 decoding="async"
                 className="size-5 shrink-0 rounded object-contain"
               />
-            ) : pluginIcon ? (
+            ) : (
               <PluginIcon
-                icon={pluginIcon.icon}
-                svgIcon={pluginIcon.svgIcon}
+                icon={pluginIcon?.icon}
+                fallback={getPluginFallbackIcon(item)}
+                svgIcon={pluginIcon?.svgIcon}
                 prefer="svgIcon"
                 size={20}
-                className="size-5 shrink-0 rounded object-contain"
+                className="size-5 shrink-0 rounded object-contain text-muted-foreground"
               />
-            ) : null}
+            )}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <SettingRowTitle className="font-medium">{title}</SettingRowTitle>
+                <SettingRowTitle className="font-medium wrap-anywhere">{title}</SettingRowTitle>
                 {!item.builtin && item.version && item.version !== '0.0.0' && (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{item.version}</span>
                 )}

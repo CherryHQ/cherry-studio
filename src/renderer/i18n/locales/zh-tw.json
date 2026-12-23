@@ -6686,8 +6686,6 @@
   "settings.plugins.notFound": "找不到該外掛。",
   "settings.plugins.previewInstall": "預覽",
   "settings.plugins.resetField": "重設為預設值",
-  "settings.plugins.showLess": "收合",
-  "settings.plugins.showMore": "顯示其餘 {{count}} 項",
   "settings.plugins.skillsCountBadge_one": "{{count}} 個技能",
   "settings.plugins.skillsCountBadge_other": "{{count}} 個技能",
   "settings.plugins.skillsSection": "技能 ({{count}})",
