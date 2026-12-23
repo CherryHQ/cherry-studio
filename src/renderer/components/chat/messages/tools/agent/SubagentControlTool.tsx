@@ -181,7 +181,7 @@ function SubagentControlLabel({
 
 function SubagentJumpAction({ tool, toolCallId }: { tool: SubagentControlToolCall; toolCallId?: string }) {
   const { t } = useTranslation()
-  const messageListActions = useOptionalMessageListActions()
+  const messageListActions = useOptionalMessageListActions('tool')
   if (!toolCallId || !tool.targetIds?.length || !messageListActions?.openAgentToolFlow) return null
 
   const flowTitle = tool.targetLabel?.trim() || tool.title?.trim() || t(getSubagentControlActionLabelKey(tool.action))

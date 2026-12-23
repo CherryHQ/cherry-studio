@@ -327,3 +327,7 @@ Prediction requires at least two assistant messages, a successful latest respons
 and documented uncached/cache-write token gates. The host owns turn-end scheduling,
 focus/Plan/preference gates and source-reply validation; renderer reads consume the
 existing ephemeral result without triggering another query.
+
+Placement defaults to `in-process`. Process placement requests return `unsupported`
+before storage opens. The runtime releases the native Harness after outstanding work
+and before registry teardown.

@@ -1133,7 +1133,7 @@ export class AiService extends BaseService {
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
-        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
+        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model, provider),
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
@@ -1374,7 +1374,7 @@ export class AiService extends BaseService {
       if (retryPolicy.enabled || apiKeyFallbacks.length > 0) sdkMaxRetries = 0
       wrapModel = createRetryableWrap({
         primaryReplayRouteId,
-        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
+        primaryRequiresPlainReasoning: needsPlainToolReasoning(endpointType, model, provider),
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,

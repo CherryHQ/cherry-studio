@@ -5,6 +5,7 @@ import type { SpeechModelV3 } from '@ai-sdk/provider'
 
 import { application } from '@application'
 import type { SpeechOptions } from '@cherrystudio/ai-core'
+import { resolveDownloadSourcePreference } from '@main/ai/localModel'
 import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
 import { regionService } from '@main/services/RegionService'
 import {
@@ -281,7 +282,7 @@ export const qwen3SpeechDefinition: SpeechModelDefinition = {
   download: () =>
     application
       .get('LocalModelService')
-      .download(QWEN3_TTS_BUNDLE_ID, async () => ((await regionService.isInChina()) ? 'china-first' : 'global-first'))
+      .download(QWEN3_TTS_BUNDLE_ID, () => resolveDownloadSourcePreference(regionService))
       .catch(() => {
         throw new VoiceRuntimeError('download_failed')
       }),

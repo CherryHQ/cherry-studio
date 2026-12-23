@@ -29,11 +29,11 @@ call.tool = 'other'
 // @ts-expect-error The adapter cannot replace the call arguments.
 call.args = { substitute: true }
 // @ts-expect-error The approval port cannot execute tools.
-void approvals.execute
+approvals.execute
 // @ts-expect-error The Claude adapter cannot access the gate's internal decision.
-void hook.review
+hook.review
 // @ts-expect-error The Claude gate cannot execute tools.
-void hook.execute
+hook.execute
 // @ts-expect-error A bound Chat caller cannot select a different server.
 void bound.execute({}, options, { serverId: 'other' })
 // @ts-expect-error Transport options cannot override the approved input.
@@ -41,6 +41,6 @@ void bound.execute({}, options, { args: { substitute: true } })
 // @ts-expect-error The pre-dispatch recheck belongs to the transport.
 runtime.bindDispatch(server, 'lookup')
 // @ts-expect-error Built-in Chat tools bind execution directly without exposing a raw check.
-void builtinChat?.check
+builtinChat?.check
 // @ts-expect-error Native authorization stays private inside the Claude gate.
-void hook.authorizeNativeTool
+hook.authorizeNativeTool

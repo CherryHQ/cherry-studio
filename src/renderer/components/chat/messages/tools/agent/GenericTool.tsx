@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
-import { technical, StreamText } from '@renderer/components/StreamText'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
 import { builtinToolLabelKey, isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { tryFileUrlToPath } from '@shared/utils/file'
@@ -309,7 +309,7 @@ function ToolMarkdownBlock({ text }: { text: string }) {
   const id = useId()
   const live = useIsStreaming()
   return (
-    <StreamText source={text} live={live} settings={technical} markdown>
+    <StreamText source={text} live={live} settings={sourceCode} markdown>
       {(shown, busy) => (
         <ChatMarkdown block={{ id, content: shown, status: busy ? 'streaming' : 'success' }} linkifyFilePaths />
       )}
@@ -536,7 +536,7 @@ function GenericToolDetails({
   toolCallId
 }: GenericToolProps & { command?: { key: string; command: string } }) {
   const { t } = useTranslation()
-  const messageListActions = useOptionalMessageListActions()
+  const messageListActions = useOptionalMessageListActions('tool')
 
   const argsEntries = getFilteredArgEntries(tool.args, command?.key)
   const filteredArgs =

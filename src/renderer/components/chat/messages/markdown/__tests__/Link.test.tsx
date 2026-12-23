@@ -42,7 +42,7 @@ vi.mock('@renderer/components/icons/FallbackFavicon', () => ({ __esModule: true,
 vi.mock('../CitationTooltip', () => ({ default: mocks.CitationTooltip }))
 vi.mock('@renderer/components/markdown/MarkdownHyperlink', () => ({ default: mocks.Hyperlink }))
 vi.mock('../../MessageListProvider', () => ({
-  useOptionalMessageListActions: () => mocks.messageListActions
+  useOptionalMarkdownActions: () => mocks.messageListActions
 }))
 
 const supNode = { children: [{ tagName: 'sup' }] } as never
