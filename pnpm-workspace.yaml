@@ -181,6 +181,9 @@ patchedDependencies:
   # Drop task validators after terminal reads, pushed completion or abandoned waits.
   # Remove when the SDK handles those paths without releaseTaskOutputCheck.
   "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch
+  # Tolerate unknown Responses output items/chunks and non-standard error frames (#20940).
+  # Remove when upstream @ai-sdk/xai loosens its Responses schemas or Cherry moves to #21945.
+  "@ai-sdk/xai@3.0.126": patches/@ai-sdk__xai@3.0.126.patch
 
 allowBuilds:
   "@google/genai": false
