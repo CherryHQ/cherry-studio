@@ -14,7 +14,7 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { sendChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import { readActiveRoute, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
 import { revealVirtualized } from '../helpers/virtualList'
 import type { RegressionApp } from '../RegressionApp'
@@ -27,28 +27,6 @@ const OPEN_LABEL = '📍 Open ✓'
 const PROMPTS_LABEL = '⚡ Prompts'
 const LINKS_MARKER = 'MP180_LINKS_READY'
 const REPLAY_MARKER = 'MP180_NAVIGATE_REPLAY'
-
-interface ActiveRoute {
-  pathname: string
-  params: Record<string, string>
-}
-
-/** Tab routes live in a per-tab MemoryRouter; the persisted tab cache is the only place the URL shows up. */
-const readActiveRoute = (page: Page): Promise<ActiveRoute | null> =>
-  page.evaluate(() => {
-    const raw = localStorage.getItem('cs_cache_persist')
-    if (!raw) return null
-    const cache = JSON.parse(raw) as {
-      'ui.tab.normal_tabs'?: { id: string; url: string }[]
-      'ui.tab.pinned_tabs'?: { id: string; url: string }[]
-      'ui.tab.active_tab_id'?: string
-    }
-    const tabs = [...(cache['ui.tab.normal_tabs'] ?? []), ...(cache['ui.tab.pinned_tabs'] ?? [])]
-    const tab = tabs.find((candidate) => candidate.id === cache['ui.tab.active_tab_id'])
-    if (!tab) return null
-    const url = new URL(tab.url, 'https://mp180.invalid')
-    return { pathname: url.pathname, params: Object.fromEntries(url.searchParams) }
-  })
 
 /**
  * MP-180: chat links to app routes keep their authored text and navigate buttons keep readable labels.
