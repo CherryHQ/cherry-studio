@@ -2314,3 +2314,133 @@ it('records a full handoff divider when a missing Pi Durable edit fork is rebuil
     data: { mode: 'full', fromAgent: { id: 'ag-pi-rebuild' }, toAgent: { id: 'ag-pi-rebuild' } }
   })
 })
+
+it('keeps the runtime connection alive when a resumed background turn references a missing recoveredInputId (#29694)', async () => {
+  const f = await fixture({ recovery: true })
+  contexts.saveRootProjectionTx(dbh.db, 'root', {
+    contextId: f.context.id,
+    root: {
+      version: 3,
+      sources: { 'prior-native-answer': { messageId: f.replyB.id, offset: 0, count: 0 } },
+      removed: []
+    }
+  })
+
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' },
+    recoveredInputId: 'missing-input-after-restart'
+  })
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+
+  expect(f.failures).toEqual([])
+  expect(f.starts).toEqual([])
+  expect(f.service.isSessionBusy('root')).toBe(false)
+
+  const nextUser = messages.saveMessage({
+    sessionId: 'root',
+    parentId: f.replyB.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'still usable' }] } }
+  })
+  const nextReply = messages.saveMessage({
+    sessionId: 'root',
+    parentId: nextUser.id,
+    message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+  })
+  const next = f.service.beginTurn({
+    sessionId: 'root',
+    topicId: 'agent-session:root',
+    agentId: 'agent',
+    agentType: 'pi-durable',
+    modelId: 'test::model',
+    assistantMessageId: nextReply.id,
+    traceId: 'b'.repeat(32),
+    userMessage: nextUser,
+    messageSnapshot: snapshot
+  })
+  const finishNext = f.open({
+    request: {
+      conversation: { id: 'root', topicId: 'agent-session:root' },
+      trigger: 'submit-message',
+      messageId: nextReply.id,
+      runtime: { kind: 'agent-session', sessionId: 'root', turnId: next.turnId }
+    },
+    abortController: next.abortController,
+    listeners: next.listeners
+  })
+  await vi.waitFor(() => expect(f.sent).toEqual([nextUser.id]))
+  await f.project('next-answer', 'RECOVERED_SESSION_OK')
+  await f.emit({ type: 'turn-complete' })
+  await finishNext()
+  expect(messages.getSessionMessage('root', nextReply.id).data.parts).toEqual(
+    expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'RECOVERED_SESSION_OK' })])
+  )
+})
+
+it('falls back to a synthetic user message when a non-background autonomous turn has a missing recoveredInputId (#29694)', async () => {
+  const f = await fixture({ recovery: true })
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'goal-round', round: 1 },
+    recoveredInputId: 'missing-goal-input'
+  })
+  await vi.waitFor(() => expect(f.starts).toHaveLength(1))
+  const finish = f.open(f.starts[0])
+  await f.project('goal-answer', 'GOAL_OUTPUT_OK')
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+  await finish()
+
+  expect(f.failures).toEqual([])
+  expect(f.service.isSessionBusy('root')).toBe(false)
+  const goalReplyId = f.starts[0].request.messageId!
+  expect(messages.getSessionMessage('root', goalReplyId).data.parts).toEqual(
+    expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'GOAL_OUTPUT_OK' })])
+  )
+})
+
+it('tolerates stale projection updates and background continuations targeting a deleted reply row (#29694)', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.project('answer-to-delete', 'Initial body')
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  // Simulate the reply row disappearing from SQLite while still referenced by the live projection.
+  dbh.db.delete(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, f.replyB.id)).run()
+  dbh.db.update(agentSessionTable).set({ activeNodeId: f.user.id }).where(eq(agentSessionTable.id, 'root')).run()
+
+  await f.emit({
+    type: 'message-projection',
+    projection: {
+      contextId: f.context.id,
+      messages: [
+        { id: 'answer-to-delete', role: 'assistant', parts: [{ type: 'text', text: 'Stale late edit', state: 'done' }] }
+      ],
+      live: [],
+      refresh: ['answer-to-delete'],
+      removed: [],
+      replaces: {}
+    }
+  })
+  await f.emit({
+    type: 'autonomous-turn-state',
+    state: 'started',
+    origin: { kind: 'background-work' }
+  })
+  await f.emit({ type: 'turn-complete' })
+  await f.emit({ type: 'autonomous-turn-state', state: 'finished' })
+
+  expect(f.failures).toEqual([])
+  expect(f.starts).toEqual([])
+  expect(f.service.isSessionBusy('root')).toBe(false)
+
+  // Connection loop must still be alive and processing subsequent runtime events cleanly.
+  await f.emit({ type: 'session-title', title: 'Loop Still Alive' })
+  const sessionRow = dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'root')).get()
+  expect(sessionRow?.name).toBe('Loop Still Alive')
+})
