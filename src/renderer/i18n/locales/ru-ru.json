@@ -3751,6 +3751,7 @@
   "message.tools.digest.webLookups_one": "{{count}} веб-запрос",
   "message.tools.digest.webLookups_other": "Веб-запросов: {{count}}",
   "message.tools.error": "Произошла ошибка",
+  "message.tools.error_output_too_large": "Вывод инструмента слишком велик для предпросмотра, поэтому сообщение об ошибке не может быть показано.",
   "message.tools.groupHeader": "{{count}} вызовов инструментов",
   "message.tools.identity_card.changes_few": "Изменено настроек: {{count}}",
   "message.tools.identity_card.changes_many": "Изменено настроек: {{count}}",

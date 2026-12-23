@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "웹 조회 {{count}}회",
   "message.tools.digest.webLookups_other": "웹 조회 {{count}}회",
   "message.tools.error": "오류 발생",
+  "message.tools.error_output_too_large": "도구 출력이 너무 커서 미리 볼 수 없으므로 오류 메시지를 표시할 수 없습니다.",
   "message.tools.groupHeader": "도구 호출 {{count}}회",
   "message.tools.identity_card.changes_one": "설정 {{count}}개 변경됨",
   "message.tools.identity_card.changes_other": "설정 {{count}}개 변경됨",

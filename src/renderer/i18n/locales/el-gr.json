@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "{{count}} αναζήτηση ιστού",
   "message.tools.digest.webLookups_other": "{{count}} αναζητήσεις ιστού",
   "message.tools.error": "Προέκυψε σφάλμα",
+  "message.tools.error_output_too_large": "Η έξοδος του εργαλείου είναι πολύ μεγάλη για προεπισκόπηση, επομένως το μήνυμα σφάλματος δεν μπορεί να εμφανιστεί.",
   "message.tools.groupHeader": "{{count}} κλήσεις εργαλείων",
   "message.tools.identity_card.changes_one": "Άλλαξε {{count}} ρύθμιση",
   "message.tools.identity_card.changes_other": "Άλλαξαν {{count}} ρυθμίσεις",

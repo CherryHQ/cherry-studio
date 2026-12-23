@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "{{count}} ricerca web",
   "message.tools.digest.webLookups_other": "{{count}} ricerche web",
   "message.tools.error": "Si è verificato un errore",
+  "message.tools.error_output_too_large": "L'output dello strumento è troppo grande per l'anteprima, quindi il messaggio di errore non può essere mostrato.",
   "message.tools.groupHeader": "{{count}} chiamate agli strumenti",
   "message.tools.identity_card.changes_one": "{{count}} impostazione modificata",
   "message.tools.identity_card.changes_other": "{{count}} impostazioni modificate",

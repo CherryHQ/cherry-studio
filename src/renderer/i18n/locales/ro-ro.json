@@ -3709,6 +3709,7 @@
   "message.tools.digest.webLookups_one": "{{count}} căutare web",
   "message.tools.digest.webLookups_other": "{{count}} căutări web",
   "message.tools.error": "A apărut o eroare",
+  "message.tools.error_output_too_large": "Ieșirea instrumentului este prea mare pentru previzualizare, așa că mesajul de eroare nu poate fi afișat.",
   "message.tools.groupHeader": "{{count}} apeluri de instrumente",
   "message.tools.identity_card.changes_few": "{{count}} setări modificate",
   "message.tools.identity_card.changes_one": "{{count}} setare modificată",

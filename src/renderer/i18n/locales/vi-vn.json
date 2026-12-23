@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "{{count}} lần tra cứu web",
   "message.tools.digest.webLookups_other": "{{count}} lần tra cứu web",
   "message.tools.error": "Đã xảy ra lỗi",
+  "message.tools.error_output_too_large": "Đầu ra của công cụ quá lớn để xem trước nên không thể hiển thị thông báo lỗi.",
   "message.tools.groupHeader": "{{count}} lệnh gọi công cụ",
   "message.tools.identity_card.changes_one": "Đã thay đổi {{count}} cài đặt",
   "message.tools.identity_card.changes_other": "Đã thay đổi {{count}} cài đặt",

@@ -162,18 +162,26 @@ export function AgentToolCallCard({
   const { t } = useTranslation()
   const failed = hasError || status === 'error'
   // An oversized failure arrives as a reference; Details reads its bounded preview for the cause.
-  const { output: deferredFault, isLoading: faultLoading } = useToolResult(
-    failed ? deferredOutput?.$deferredToolResult : undefined
-  )
+  const {
+    output: deferredFault,
+    isLoading: faultLoading,
+    state: faultState
+  } = useToolResult(failed ? deferredOutput?.$deferredToolResult : undefined)
   const faultOutput = output ?? deferredFault
   const faultPending = failed && output === undefined && faultLoading
   const rawErrorText = failed ? extractToolErrorText(faultOutput) : undefined
+  // Main drops a preview that still exceeds its budget; Details then reports what is known.
+  const faultTooLarge = faultState.status === 'ready' && faultState.purpose === 'preview' && faultState.output == null
   const toolFault = useMemo(() => {
     if (!failed) return undefined
     if (rawErrorText) return rawErrorText
-    if (faultOutput !== undefined) return faultOutput
-    return { status: 'error' as const }
-  }, [failed, faultOutput, rawErrorText])
+    if (faultOutput != null) return faultOutput
+    return {
+      status: 'error' as const,
+      ...(toolName ? { name: toolName } : {}),
+      ...(faultTooLarge ? { message: t('message.tools.error_output_too_large') } : {})
+    }
+  }, [failed, faultOutput, faultTooLarge, rawErrorText, t, toolName])
   // Details sits on the header row, even when the disclosure below it is expanded.
   const withToolFault = (node: ReactNode, headerHeightClass: string) =>
     toolFault ? (

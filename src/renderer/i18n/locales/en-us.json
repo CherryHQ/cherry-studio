@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "{{count}} web lookup",
   "message.tools.digest.webLookups_other": "{{count}} web lookups",
   "message.tools.error": "Error occurred",
+  "message.tools.error_output_too_large": "The tool output is too large to preview, so its error message can't be shown.",
   "message.tools.groupHeader": "{{count}} tool calls",
   "message.tools.identity_card.changes_one": "Changed {{count}} setting",
   "message.tools.identity_card.changes_other": "Changed {{count}} settings",

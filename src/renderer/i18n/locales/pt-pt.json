@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "{{count}} consulta na Web",
   "message.tools.digest.webLookups_other": "{{count}} consultas na Web",
   "message.tools.error": "Ocorreu um erro",
+  "message.tools.error_output_too_large": "A saída da ferramenta é demasiado grande para pré-visualizar, pelo que a mensagem de erro não pode ser apresentada.",
   "message.tools.groupHeader": "{{count}} chamadas de ferramenta",
   "message.tools.identity_card.changes_one": "{{count}} definição alterada",
   "message.tools.identity_card.changes_other": "{{count}} definições alteradas",

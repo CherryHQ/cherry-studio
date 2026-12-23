@@ -3751,6 +3751,7 @@
   "message.tools.digest.webLookups_one": "{{count}} zapytanie w sieci",
   "message.tools.digest.webLookups_other": "{{count}} zapytań w sieci",
   "message.tools.error": "Wystąpił błąd",
+  "message.tools.error_output_too_large": "Dane wyjściowe narzędzia są zbyt duże do podglądu, więc nie można wyświetlić komunikatu o błędzie.",
   "message.tools.groupHeader": "Wywołania narzędzi: {{count}}",
   "message.tools.identity_card.changes_few": "Zmieniono {{count}} ustawienia",
   "message.tools.identity_card.changes_many": "Zmieniono {{count}} ustawień",

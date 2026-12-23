@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "联网检索 {{count}} 次",
   "message.tools.digest.webLookups_other": "联网检索 {{count}} 次",
   "message.tools.error": "发生错误",
+  "message.tools.error_output_too_large": "工具输出过大，无法预览，因此无法显示其错误信息。",
   "message.tools.groupHeader": "{{count}} 个工具调用",
   "message.tools.identity_card.changes_one": "修改了 {{count}} 项设置",
   "message.tools.identity_card.changes_other": "修改了 {{count}} 项设置",

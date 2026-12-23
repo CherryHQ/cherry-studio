@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "{{count}} web sorgusu",
   "message.tools.digest.webLookups_other": "{{count}} web sorgusu",
   "message.tools.error": "Hata oluştu",
+  "message.tools.error_output_too_large": "Araç çıktısı önizleme için çok büyük, bu nedenle hata mesajı gösterilemiyor.",
   "message.tools.groupHeader": "{{count}} araç çağrısı",
   "message.tools.identity_card.changes_one": "{{count}} ayar değiştirildi",
   "message.tools.identity_card.changes_other": "{{count}} ayar değiştirildi",

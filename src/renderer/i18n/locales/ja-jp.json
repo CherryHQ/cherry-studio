@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "{{count}}回のWeb参照",
   "message.tools.digest.webLookups_other": "{{count}}回のWeb参照",
   "message.tools.error": "エラーが発生しました",
+  "message.tools.error_output_too_large": "ツールの出力が大きすぎてプレビューできないため、エラーメッセージを表示できません。",
   "message.tools.groupHeader": "{{count}}ツール呼び出し",
   "message.tools.identity_card.changes_one": "{{count}} 件の設定を変更",
   "message.tools.identity_card.changes_other": "{{count}} 件の設定を変更",

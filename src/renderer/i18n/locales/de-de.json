@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "{{count}} Webabfrage",
   "message.tools.digest.webLookups_other": "{{count}} Webabfragen",
   "message.tools.error": "Fehler aufgetreten",
+  "message.tools.error_output_too_large": "Die Tool-Ausgabe ist zu groß für eine Vorschau, daher kann die Fehlermeldung nicht angezeigt werden.",
   "message.tools.groupHeader": "{{count}} Toolaufrufe",
   "message.tools.identity_card.changes_one": "{{count}} Einstellung geändert",
   "message.tools.identity_card.changes_other": "{{count}} Einstellungen geändert",

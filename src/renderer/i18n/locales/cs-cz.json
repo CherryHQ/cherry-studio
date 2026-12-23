@@ -3709,6 +3709,7 @@
   "message.tools.digest.webLookups_one": "{{count}} webový dotaz",
   "message.tools.digest.webLookups_other": "{{count}} webových dotazů",
   "message.tools.error": "Došlo k chybě",
+  "message.tools.error_output_too_large": "Výstup nástroje je příliš velký pro náhled, proto nelze zobrazit chybovou zprávu.",
   "message.tools.groupHeader": "{{count}} volání nástrojů",
   "message.tools.identity_card.changes_few": "Změněna {{count}} nastavení",
   "message.tools.identity_card.changes_one": "Změněno {{count}} nastavení",

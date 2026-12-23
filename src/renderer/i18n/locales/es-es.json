@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "{{count}} consulta web",
   "message.tools.digest.webLookups_other": "{{count}} consultas web",
   "message.tools.error": "Se ha producido un error",
+  "message.tools.error_output_too_large": "La salida de la herramienta es demasiado grande para previsualizarla, por lo que no se puede mostrar su mensaje de error.",
   "message.tools.groupHeader": "{{count}} llamadas a herramientas",
   "message.tools.identity_card.changes_one": "{{count}} ajuste cambiado",
   "message.tools.identity_card.changes_other": "{{count}} ajustes cambiados",

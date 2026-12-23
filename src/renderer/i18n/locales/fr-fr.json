@@ -3705,6 +3705,7 @@
   "message.tools.digest.webLookups_one": "{{count}} recherche Web",
   "message.tools.digest.webLookups_other": "{{count}} recherches Web",
   "message.tools.error": "Une erreur s'est produite",
+  "message.tools.error_output_too_large": "La sortie de l'outil est trop volumineuse pour être prévisualisée ; son message d'erreur ne peut donc pas être affiché.",
   "message.tools.groupHeader": "{{count}} appels d'outil",
   "message.tools.identity_card.changes_one": "{{count}} réglage modifié",
   "message.tools.identity_card.changes_other": "{{count}} réglages modifiés",
