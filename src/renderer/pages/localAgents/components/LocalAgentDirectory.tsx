@@ -1191,6 +1191,7 @@ export function LocalAgentDetails({
                     latestVersion={updateVersion}
                     upgrading={upgradeTargetVersion !== undefined}
                     disabled={busy}
+                    upgradeHint={version?.upgradeHint}
                     onUpgrade={
                       version?.canUpgrade || upgradeTargetVersion !== undefined
                         ? () => void install(version?.latest)

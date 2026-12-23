@@ -1,3 +1,5 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { createElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { preferenceService } from '@data/PreferenceService'
@@ -19,10 +21,44 @@ describe('prepareWindow', () => {
     vi.clearAllMocks()
   })
 
-  it('lets a window start without requesting an edition it does not use', async () => {
-    await prepareWindow({ preference: ['app.language'] })
+  it("renders a light window before main's edition arrives, then links its download page to that edition", async () => {
+    vi.resetModules()
+    const { prepareWindow: prepareFreshWindow } = await import('../prepareWindow')
+    const { appEditionService: freshEditionService } = await import('@renderer/services/AppEditionService')
+    const { ErrorUpdateBanner } = await import('@renderer/components/ErrorDetailModal/ErrorUpdateBanner')
+    let replyWithSnapshot!: (result: { ok: true; data: 'cn' }) => void
+    vi.mocked(window.api.ipcApi.request).mockImplementationOnce(
+      () => new Promise((resolve) => (replyWithSnapshot = resolve))
+    )
 
-    expect(window.api.ipcApi.request).not.toHaveBeenCalled()
+    // Same options shape as the quick assistant and selection entry points: no `appEdition`.
+    await prepareFreshWindow({ preference: ['app.language'] })
+    replyWithSnapshot?.({ ok: true, data: 'cn' })
+    await vi.waitFor(() => expect(freshEditionService.getEdition()).toBe('cn'))
+    render(
+      createElement(ErrorUpdateBanner, {
+        appUpdateState: {
+          info: null,
+          checking: false,
+          downloading: false,
+          downloaded: false,
+          downloadProgress: 0,
+          available: false,
+          ignore: false,
+          lastErrorKey: 'settings.about.updateError'
+        },
+        noticeKey: 'settings.about.updateError',
+        onRetry: vi.fn(),
+        availableVersion: null,
+        onUpdate: vi.fn()
+      })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'error.update_banner.open_releases' }))
+
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith(
+      'system.shell.open_external_website',
+      'https://cherryai.com.cn/download'
+    )
   })
 
   it('starts with the default edition when the snapshot is unavailable and still receives updates', async () => {

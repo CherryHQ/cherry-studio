@@ -79,6 +79,8 @@ const definition = defineUtilityProcess<TerminalHostContract, TerminalHostInit>(
   cancellation: 'cooperative'
 })
 const limits = { maxFrameBytes: 64 * 1024, maxBufferedBytes: 256 * 1024, maxBufferedFrames: 8, maxPendingWrites: 2 }
+// Allow the five-second scope close deadline plus time for the final IPC reply.
+const recoverySealTimeoutMs = 5500
 const userTerminalContextId = 'user-terminal'
 export interface TerminalLease {
   conversationId: TerminalConversationId
@@ -1441,9 +1443,48 @@ export class TerminalService extends BaseService {
       this.updateUsage(execution)
       if (execution.state) this.resourceStates.fire(execution.state)
     }
-    logger.error('Terminal Host lost; cleanup remains unconfirmed', { error, host: host.identity })
+    logger.error('Terminal Host observation lost', { error, host: host.identity })
     this.changes.fire(conversation.id)
-    host.retirement = this.retire(conversation, host)
+    host.retirement = this.retire(conversation, host, true)
+  }
+
+  private async recoverCleanup(conversation: Conversation, host: Host): Promise<void> {
+    // The observation stream can fail while the original Host can still confirm cleanup.
+    try {
+      const states = await host.instance.request(
+        'seal',
+        { host: host.identity, admissionRevision: conversation.revision },
+        { signal: AbortSignal.timeout(recoverySealTimeoutMs) }
+      )
+      for (const state of states) {
+        if (
+          state.cleanup !== 'confirmed' ||
+          state.host.conversationId !== conversation.id ||
+          state.host.generation !== host.identity.generation ||
+          !host.resources.has(state.id)
+        )
+          continue
+        const execution = conversation.executions.get(state.id)
+        if (
+          !execution?.state ||
+          execution.ref.host.generation !== host.identity.generation ||
+          execution.state.cleanup !== 'unconfirmed'
+        )
+          continue
+
+        // Sealing cannot recover missing output or the command result.
+        execution.state = {
+          ...execution.state,
+          cleanup: 'confirmed',
+          revision: Math.max(execution.state.revision, state.revision) + 1
+        }
+        this.updateUsage(execution)
+        this.resourceStates.fire(execution.state)
+      }
+      this.changes.fire(conversation.id)
+    } catch (error) {
+      logger.warn('Could not confirm cleanup before terminal Host retirement', { error, host: host.identity })
+    }
   }
 
   private async recycle(conversation: Conversation, host: Host): Promise<void> {
@@ -1460,8 +1501,9 @@ export class TerminalService extends BaseService {
     await host.retirement
   }
 
-  private async retire(conversation: Conversation, host: Host): Promise<void> {
+  private async retire(conversation: Conversation, host: Host, recover = false): Promise<void> {
     host.observer.abort()
+    if (recover && host.resources.size) await this.recoverCleanup(conversation, host)
     try {
       await host.instance.stop()
       await host.instance.dispose()

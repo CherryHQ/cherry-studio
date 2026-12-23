@@ -192,6 +192,31 @@ export function pickRandomCherryIpOutfit(current?: CherryIpOutfitId): CherryIpOu
   return pool[Math.floor(Math.random() * pool.length)]
 }
 
+const CHERRY_IP_AVATAR_COUNT = CHERRY_IP_OUTFIT_IDS.length * CHERRY_IP_COLOR_IDS.length
+
+/** Index 0 is the default sprout/cherry pairing; every outfit × color pairing has one index. */
+function cherryIpAvatarAt(index: number): string {
+  return tagCherryIpAvatar(
+    CHERRY_IP_OUTFIT_IDS[index % CHERRY_IP_OUTFIT_IDS.length],
+    CHERRY_IP_COLOR_IDS[Math.floor(index / CHERRY_IP_OUTFIT_IDS.length) % CHERRY_IP_COLOR_IDS.length]
+  )
+}
+
+/**
+ * A random outfit and color as a `cherry-ip:` tag. Never the default sprout/cherry pairing,
+ * so a random avatar stays distinguishable from an untouched default.
+ */
+export function pickRandomCherryIpAvatar(): string {
+  return cherryIpAvatarAt(1 + Math.floor(Math.random() * (CHERRY_IP_AVATAR_COUNT - 1)))
+}
+
+/** A stable outfit and color for `seed` (e.g. an entity ID) as a `cherry-ip:` tag. */
+export function deriveCherryIpAvatar(seed: string): string {
+  let hash = 0
+  for (const char of seed) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0
+  return cherryIpAvatarAt(hash)
+}
+
 export function isCherryIpOutfitId(value: string): value is CherryIpOutfitId {
   return CHERRY_IP_OUTFIT_ID_SET.has(value)
 }

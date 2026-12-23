@@ -155,12 +155,13 @@ export class AppUpdaterService extends BaseService {
   private retirements = 0
   // electron-updater installs whatever it cached last, so installation names the version it confirmed.
   private downloadedVersion: string | null = null
-  // BaseUpdater reports install failures inside quitAndInstall; Squirrel.Mac reports them later on the native updater.
+  // BaseUpdater reports install failures until its deferred handoff; Squirrel.Mac reports them on the native updater.
   private failInstall: ((error: Error) => void) | null = null
   // MacUpdater re-emits that native failure on the shared error stream, where it is not a lookup error.
   private nativeInstallError: Error | null = null
   private pendingInstall: Promise<void> | null = null
-  // MacUpdater keeps a failed attempt claimed and ignores later installs until the app restarts.
+  // A failed Squirrel.Mac attempt, or a BaseUpdater launch failing after quitAndInstall returned, stays claimed
+  // inside electron-updater, which then ignores later installs without an error until the app restarts.
   private installClaimed = false
   // Queued or running checks plus unsettled downloads; the read-only query must not add a feed request.
   private updaterActivity = 0
@@ -494,9 +495,11 @@ export class AppUpdaterService extends BaseService {
     updater.allowDowngrade = false
     const result = await updater.checkForUpdates()
     if (!result) throw new Error('Update query did not produce a result')
-    return result.isUpdateAvailable
-      ? { status: 'available', currentVersion, version: result.updateInfo.version }
-      : { status: 'current', currentVersion }
+    if (result.isUpdateAvailable) return { status: 'available', currentVersion, version: result.updateInfo.version }
+    const { feedVersion, isCurrent } = this.resolveNotAvailableResult(result.updateInfo)
+    return isCurrent || !feedVersion
+      ? { status: 'current', currentVersion }
+      : { status: 'withheld', currentVersion, version: feedVersion }
   }
 
   public async getLatestReleaseNotes(): Promise<ReleaseNotesEntry | null> {
@@ -723,6 +726,8 @@ export class AppUpdaterService extends BaseService {
     application.markQuitting()
     await new Promise((resolve) => setImmediate(resolve))
     let settle: (failure: Error | null) => void = () => undefined
+    let returned = false
+    let quitStillScheduled = false
     const handedOff = () => settle(null)
     const nativeFailed = (error: Error) => {
       this.nativeInstallError = error
@@ -735,9 +740,15 @@ export class AppUpdaterService extends BaseService {
         nativeUpdater.once('before-quit-for-update', handedOff)
         // Prepended so the attempt claims the error before MacUpdater re-emits it.
         nativeUpdater.prependListener('error', nativeFailed)
-        this.failInstall = resolve
+        this.failInstall = (error) => {
+          // NsisUpdater's installer launch rejects after quitAndInstall returned, which already scheduled the quit.
+          quitStillScheduled = returned
+          resolve(error)
+        }
         autoUpdater.quitAndInstall(true, true)
-        this.failInstall = null
+        returned = true
+        // MacUpdater's shared stream also carries lookup errors; Squirrel's own failures arrive natively.
+        if (isMac) this.failInstall = null
       })
     } finally {
       this.failInstall = null
@@ -746,9 +757,20 @@ export class AppUpdaterService extends BaseService {
       nativeUpdater.removeListener('error', nativeFailed)
     }
     if (!failure) return
-    if (isMac) this.installClaimed = true
+    if (quitStillScheduled) this.refuseScheduledQuit()
+    if (isMac || quitStillScheduled) this.installClaimed = true
     logFailure(logger, 'update install failed', failure, 'update.install', classifyUpdateFailure(failure))
     throw new IpcError(IpcErrorCode.INTERNAL, 'The downloaded update could not be installed')
+  }
+
+  /**
+   * BaseUpdater still emits `before-quit-for-update` and calls `app.quit()` on its next turn after a launch
+   * failure it reported late. Hold that quit so the app stays open with the failed installation's error.
+   */
+  private refuseScheduledQuit(): void {
+    const hold = application.preventQuit('The update installer failed to start')
+    // app.quit() runs synchronously after that emit, so release the hold on the following turn.
+    nativeUpdater.once('before-quit-for-update', () => setImmediate(() => hold.dispose()))
   }
 
   /**
