@@ -142,6 +142,13 @@ describe('model bundles', () => {
 
     expect(chatBundles.length).toBeGreaterThan(0)
     for (const bundle of chatBundles) {
+      if (bundle.release.format === 'safetensors') {
+        expect(requiredArtifacts(bundle.runtime)).toEqual(['mlx-node'])
+        expect(bundleFile(bundle, 'weights').relPath).toBe('model.safetensors')
+        expect(bundle.runtime.projector).toBeUndefined()
+        expect(chatCandidates().get(bundle.id)?.llmModel.inputModalities).toContain('image')
+        continue
+      }
       const multimodal = bundle.files.some((file) => file.key === 'projector')
       expect(requiredArtifacts(bundle.runtime)).toEqual(
         multimodal ? ['llama-server', 'ffmpeg'] : [bundle.release.engine]

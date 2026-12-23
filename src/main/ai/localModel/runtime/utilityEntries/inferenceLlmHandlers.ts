@@ -10,6 +10,8 @@ import {
   type LlmChatMessage,
   type LlmGenerateInput,
   type LlmGenerateResult,
+  type LlmGenerationRequest,
+  type LlmWorkerGenerateEvent,
   type LlmInferenceContract,
   type LlmInitData
 } from '@main/ai/localModel/capabilities/llm/protocol'
@@ -19,6 +21,7 @@ import type {
   UtilityProcessLogger
 } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
+import { disposeMlx, generateMlx } from './mlxChat'
 import { generateMultimodal, stopMultimodalServer } from './multimodalServer'
 
 interface LoadedModel {
@@ -54,6 +57,7 @@ export function initializeLlm(data: LlmInitData, context: { logger: UtilityProce
 
 export async function disposeLlm(): Promise<void> {
   await stopMultimodalServer()
+  await disposeMlx()
   const previous = loaded
   loaded = undefined
   await previous?.model.dispose()
@@ -284,90 +288,101 @@ export const llmHandlers: UtilityProcessHandlers<LlmInferenceContract> = {
   generate(input, { signal, emit }) {
     const run = queue.then(async (): Promise<LlmGenerateResult> => {
       signal.throwIfAborted()
-      if (input.multimodal) {
-        if (loaded) await disposeLlm()
-        return generateMultimodal(input, signal, emit)
-      }
-      await stopMultimodalServer()
-      if (input.messages.some((message) => message.role === 'user' && message.parts)) {
-        throw new Error('This local model only supports text input')
-      }
-      const sequence = await loadSequence(input.modelPath, input.runtime.maxContextSize, signal)
-      signal.throwIfAborted()
-      emit({ type: 'context_info', effectiveContextSize: sequence.contextSize })
-      const sampling = { ...input.runtime.sampling, ...input.sampling }
-      // The model's own chat wrapper opens a thought segment on every reply, and LlamaChat checkpoints
-      // the hybrid model's state just before it, so the next turn resumes there instead of re-reading the prompt.
-      const chat = new runtime!.LlamaChat({ contextSequence: sequence })
-      let outputTokens = 0
-      let functionParams = ''
-      let textStarted = false
-      try {
-        const history = toChatHistory(input.messages)
-        const functions = toFunctions(input.tools)
-        if (input.maxInputTokens) {
-          const { contextText } = chat.chatWrapper.generateContextState({
-            chatHistory: history,
-            availableFunctions: functions
-          })
-          const count = contextText.tokenize(sequence.model.tokenizer).length
-          if (count > input.maxInputTokens) {
-            throw contextOverflowError(
-              `Prompt contains ${count} tokens and exceeds the configured input limit of ${input.maxInputTokens}`
-            )
-          }
-        }
-        const result = await chat.generateResponse(history, {
-          signal,
-          stopOnAbortSignal: true,
-          functions,
-          budgets: input.thinking ? undefined : { thoughtTokens: 0 },
-          maxTokens: input.maxOutputTokens,
-          temperature: sampling.temperature,
-          topP: sampling.topP,
-          topK: sampling.topK,
-          repeatPenalty: { presencePenalty: sampling.presencePenalty },
-          // Tool-call parameters bypass onResponseChunk, so their tokens are counted from this text.
-          onFunctionCallParamsChunk: (chunk) => {
-            functionParams += chunk.paramsChunk
-          },
-          onResponseChunk: (chunk) => {
-            outputTokens += chunk.tokens.length
-            if (chunk.type === 'segment') {
-              // A zero thought budget still lets the first thought token through.
-              if (input.thinking && chunk.text) emit({ type: 'reasoning', delta: chunk.text })
-              return
-            }
-            const delta = textStarted ? chunk.text : chunk.text.trimStart()
-            if (!delta) return
-            textStarted = true
-            emit({ type: 'text', delta })
-          }
-        })
-        outputTokens += functionParams ? sequence.model.tokenize(functionParams).length : 0
-        return {
-          finishReason: FINISH_REASONS[result.metadata.stopReason],
-          toolCalls: result.functionCalls?.map((call) => ({
-            name: call.functionName,
-            params: toToolArguments(
-              input.tools?.find((tool) => tool.name === call.functionName)?.parameters,
-              call.params
-            )
-          })),
-          usage: { inputTokens: sequence.contextTokens.length - outputTokens, outputTokens },
-          effectiveContextSize: sequence.contextSize
-        }
-      } catch (error) {
-        throw isContextOverflow(error)
-          ? contextOverflowError(
-              `Prompt is too long for this local model's ${sequence.contextSize}-token context window`
-            )
-          : error
-      } finally {
-        chat.dispose({ disposeSequence: false })
+      switch (input.engine) {
+        case 'mlx':
+          if (loaded) await disposeLlm()
+          else await stopMultimodalServer()
+          return generateMlx(input, signal, emit)
+        case 'llama-server':
+          if (loaded) await disposeLlm()
+          else await disposeMlx()
+          return generateMultimodal(input, signal, emit)
+        case 'node-llama-cpp':
+          await disposeMlx()
+          await stopMultimodalServer()
+          return generateLlamaCpp(input, signal, emit)
       }
     })
     queue = run.catch(() => undefined)
     return run
+  }
+}
+
+async function generateLlamaCpp(
+  input: Extract<LlmGenerationRequest, { engine: 'node-llama-cpp' }>,
+  signal: AbortSignal,
+  emit: (event: LlmWorkerGenerateEvent) => void
+): Promise<LlmGenerateResult> {
+  if (input.messages.some((message) => message.role === 'user' && message.parts)) {
+    throw new Error('This local model only supports text input')
+  }
+  const sequence = await loadSequence(input.modelPath, input.runtime.maxContextSize, signal)
+  signal.throwIfAborted()
+  emit({ type: 'context_info', effectiveContextSize: sequence.contextSize })
+  const sampling = { ...input.runtime.sampling, ...input.sampling }
+  // The model's own chat wrapper opens a thought segment on every reply, and LlamaChat checkpoints
+  // the hybrid model's state just before it, so the next turn resumes there instead of re-reading the prompt.
+  const chat = new runtime!.LlamaChat({ contextSequence: sequence })
+  let outputTokens = 0
+  let functionParams = ''
+  let textStarted = false
+  try {
+    const history = toChatHistory(input.messages)
+    const functions = toFunctions(input.tools)
+    if (input.maxInputTokens) {
+      const { contextText } = chat.chatWrapper.generateContextState({
+        chatHistory: history,
+        availableFunctions: functions
+      })
+      const count = contextText.tokenize(sequence.model.tokenizer).length
+      if (count > input.maxInputTokens) {
+        throw contextOverflowError(
+          `Prompt contains ${count} tokens and exceeds the configured input limit of ${input.maxInputTokens}`
+        )
+      }
+    }
+    const result = await chat.generateResponse(history, {
+      signal,
+      stopOnAbortSignal: true,
+      functions,
+      budgets: input.thinking ? undefined : { thoughtTokens: 0 },
+      maxTokens: input.maxOutputTokens,
+      temperature: sampling.temperature,
+      topP: sampling.topP,
+      topK: sampling.topK,
+      repeatPenalty: { presencePenalty: sampling.presencePenalty },
+      // Tool-call parameters bypass onResponseChunk, so their tokens are counted from this text.
+      onFunctionCallParamsChunk: (chunk) => {
+        functionParams += chunk.paramsChunk
+      },
+      onResponseChunk: (chunk) => {
+        outputTokens += chunk.tokens.length
+        if (chunk.type === 'segment') {
+          // A zero thought budget still lets the first thought token through.
+          if (input.thinking && chunk.text) emit({ type: 'reasoning', delta: chunk.text })
+          return
+        }
+        const delta = textStarted ? chunk.text : chunk.text.trimStart()
+        if (!delta) return
+        textStarted = true
+        emit({ type: 'text', delta })
+      }
+    })
+    outputTokens += functionParams ? sequence.model.tokenize(functionParams).length : 0
+    return {
+      finishReason: FINISH_REASONS[result.metadata.stopReason],
+      toolCalls: result.functionCalls?.map((call) => ({
+        name: call.functionName,
+        params: toToolArguments(input.tools?.find((tool) => tool.name === call.functionName)?.parameters, call.params)
+      })),
+      usage: { inputTokens: sequence.contextTokens.length - outputTokens, outputTokens },
+      effectiveContextSize: sequence.contextSize
+    }
+  } catch (error) {
+    throw isContextOverflow(error)
+      ? contextOverflowError(`Prompt is too long for this local model's ${sequence.contextSize}-token context window`)
+      : error
+  } finally {
+    chat.dispose({ disposeSequence: false })
   }
 }

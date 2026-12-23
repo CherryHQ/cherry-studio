@@ -32,7 +32,7 @@ const bundleInput = z.object({ id: bundleIdSchema })
 const chatRelease = z.object({
   releaseId: z.string(),
   capabilities: ModelSchema.shape.capabilities,
-  engine: z.enum(['llama-server', 'node-llama-cpp']),
+  engine: z.enum(['llama-server', 'node-llama-cpp', 'mlx']),
   contextSize: z.number(),
   weightBytes: z.number()
 })

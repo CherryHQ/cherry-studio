@@ -54,7 +54,7 @@ export function videoDecoder(runtime: ChatRuntime) {
   return runtime.engine === 'llama-server' && runtime.projector ? 'ffmpeg' : undefined
 }
 
-type ChatArtifacts = readonly [ChatRuntime['engine']] | readonly ['llama-server', 'ffmpeg']
+type ChatArtifacts = readonly [Exclude<ChatRuntime['engine'], 'mlx'> | 'mlx-node'] | readonly ['llama-server', 'ffmpeg']
 
 export function requiredArtifacts(runtime: ChatRuntime, needsVideo?: boolean): ChatArtifacts
 export function requiredArtifacts(runtime: ModelRuntime): readonly SharedArtifactId[]

@@ -18,6 +18,7 @@ import type {
   LlmGenerateEvent,
   LlmGenerateInput,
   LlmGenerateResult,
+  LlmGenerationRequest,
   LlmInferenceContract,
   LlmInitData
 } from './protocol'
@@ -53,7 +54,8 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
   }
 
   protected override async runtimeProfileId(modelId: LocalModelBundleId) {
-    if (this.inferenceBundle(modelId).runtime.engine === 'llama-server') return 'llama-server'
+    const { engine } = this.inferenceBundle(modelId).runtime
+    if (engine !== 'node-llama-cpp') return engine
     return (await resolveBackend()) || 'cpu'
   }
 
@@ -88,7 +90,7 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
     const result = await this.run(
       modelId,
       'generate',
-      () => {
+      (): LlmGenerationRequest => {
         const bundle = this.inferenceBundle(modelId)
         if (bundle.task !== 'llm') throw new Error(`${modelId} is not a local chat model`)
         const runtime = bundle.runtime.config
@@ -104,18 +106,8 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
           getLocalChatSettings(modelId).settings
         configuredContextSize = contextSize
         this.applyIdleTimeout(idleUnloadMinutes)
-        const usesLlamaServer = bundle.runtime.engine === 'llama-server'
-        const { projector } = bundle.runtime
-        const decoder = videoDecoder(bundle.runtime)
-        return {
+        const request = {
           ...input,
-          ...(usesLlamaServer && {
-            multimodal: {
-              executable: runtimeArtifactManager.entryPath('llama-server'),
-              ...(projector && { projector: path.join(modelDir, projector) }),
-              ...(decoder && { ffmpegDir: path.dirname(runtimeArtifactManager.entryPath(decoder)) })
-            }
-          }),
           maxInputTokens: maxInputTokens || undefined,
           maxOutputTokens:
             maxOutputTokens > 0
@@ -123,6 +115,23 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
               : input.maxOutputTokens,
           modelPath: path.join(modelDir, bundleFile(bundle, 'weights').relPath),
           runtime: { ...runtime, maxContextSize: contextSize, sampling: { ...runtime.sampling, ...sampling } }
+        }
+        const { engine, projector } = bundle.runtime
+        switch (engine) {
+          case 'mlx':
+            return { ...request, engine, bindingPath: runtimeArtifactManager.entryPath('mlx-node') }
+          case 'llama-server': {
+            const decoder = videoDecoder(bundle.runtime)
+            return {
+              ...request,
+              engine,
+              executable: runtimeArtifactManager.entryPath(engine),
+              ...(projector && { projector: path.join(modelDir, projector) }),
+              ...(decoder && { ffmpegDir: path.dirname(runtimeArtifactManager.entryPath(decoder)) })
+            }
+          }
+          case 'node-llama-cpp':
+            return { ...request, engine }
         }
       },
       {

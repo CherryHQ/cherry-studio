@@ -129,6 +129,7 @@ function chatReleaseId(entry: LocalModelRelease) {
     id: entry.id,
     modelId: entry.modelId,
     format: entry.format,
+    architecture: entry.architecture,
     files: entry.files.map(({ key, relPath, sha256, sizeBytes }) => [key, relPath, sha256, sizeBytes]),
     engine: entry.engine,
     contextWindow: entry.contextWindow,

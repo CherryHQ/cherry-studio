@@ -14,7 +14,7 @@ sources:
 
 Cherry Studio can run five model tasks on the user's own machine: knowledge-base
 embedding, PaddleOCR text recognition, speech recognition with FunASR Nano or Qwen3-ASR, speech synthesis with Qwen3-TTS or Kokoro,
-and GGUF chat models through llama.cpp on Apple Silicon, Windows x64, and Linux x64. Their model
+and local chat through llama.cpp (GGUF) or MLX (Apple Silicon, macOS 26.2+). Their model
 bundles and required native runtimes are fetched on demand rather than shipped in the installer.
 
 One module owns the whole path: what can be installed, how bytes get onto disk safely,
@@ -59,9 +59,9 @@ src/main/ai/localModel/
 
 ## Model definitions and desktop installation
 
-Provider Registry publishes GGUF candidates in `local-models.json`. The bundled snapshot marks default chat entries with `preset`. Hardware recommendations filter the other candidates. LocalModelService joins the catalog with Storage by bundle ID, keeping local installations visible even if a candidate disappears.
+Provider Registry publishes GGUF and MLX candidates in `local-models.json`. The bundled snapshot marks default chat entries with `preset`. Hardware recommendations filter the other candidates. LocalModelService joins the catalog with Storage by bundle ID, keeping local installations visible even if a candidate disappears.
 
-Storage keeps each set of GGUF files under `feature.llm.models/<bundle-id>/<file-set-digest>`. The digest covers the ordered relative paths and SHA-256 values. The downloader verifies each file before Storage records its filesystem identity in `pending.json`. A pending release without reusable data is ignored on restart. Once every file is present, Storage atomically renames the pending manifest to `manifest.json`. An interrupted replacement leaves the previous manifest and weights available. On the next startup, a verified current installation allows Storage to reclaim superseded file sets while preserving a staged replacement. Removal deletes the bundle root.
+Storage keeps each set of chat model files under `feature.llm.models/<bundle-id>/<file-set-digest>`. The digest covers the ordered relative paths and SHA-256 values. The downloader verifies each file before Storage records its filesystem identity in `pending.json`. A pending release without reusable data is ignored on restart. Once every file is present, Storage atomically renames the pending manifest to `manifest.json`. An interrupted replacement leaves the previous manifest and weights available. On the next startup, a verified current installation allows Storage to reclaim superseded file sets while preserving a staged replacement. Removal deletes the bundle root.
 
 The manifest records the release, required runtime versions and verified file identities. Loading checks the installed version, file sizes and identities, and runtime availability. A changed file needs repair even when its size matches. Listing models does not hash the weights again.
 
@@ -108,7 +108,7 @@ This metadata is for auditability; `repo` or `sources` still own the actual down
   and capabilities of the installed release, then the pending or available release.
 - A **bundle ID** identifies a logical model selection across release changes.
   Status, download, cancellation, removal and inference preserve this identity.
-- A **release ID** identifies a GGUF bundle's base model, format, ordered file roles, paths, sizes and hashes, engine, context limits, input modalities, function calling, thinking toggle and sampling defaults. Changes to labels, download mirrors or hardware recommendations preserve the ID. Runtime artifact versions are pinned separately in the manifest.
+- A **release ID** identifies a chat bundle's base model, format, architecture, ordered file roles, paths, sizes and hashes, engine, context limits, input modalities, function calling, thinking toggle and sampling defaults. Changes to labels, download mirrors or hardware recommendations preserve the ID. Runtime artifact versions are pinned separately in the manifest.
 
 `DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK` holds recommendations for consumers without a model
 selector. `isDefaultModelReady(task)` is only for those consumers; selected models use
@@ -116,7 +116,7 @@ selector. `isDefaultModelReady(task)` is only for those consumers; selected mode
 The catalog allows multiple bundles with the same task. Engine process initialization
 names its runtime artifacts directly; it does not resolve them through a default model.
 
-For GGUF models, `chatVersions(id)` exposes the Registry candidate, committed installation and pending installation independently. An active installer keeps its selected bundle until the operation finishes.
+For chat models, `chatVersions(id)` exposes the Registry candidate, committed installation and pending installation independently. An active installer keeps its selected bundle until the operation finishes.
 
 | Operation | Data source |
 | --- | --- |
@@ -133,7 +133,7 @@ Runtime IDs must match the release. Each verification record must reference a de
 ### Shared artifacts
 
 A **shared artifact** is a pinned native runtime. Embedding and OCR use
-`onnxruntime-node`; FunASR and Kokoro use `sherpa-onnx`; Qwen3-ASR and Qwen3-TTS share a Cherry-distributed mlx-node archive. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
+`onnxruntime-node`; FunASR and Kokoro use `sherpa-onnx`; Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
 
 The runtime registry resolves a platform entry into one base archive and optional
 accelerator groups. Each group requires all its archives. For example, the CUDA
@@ -230,7 +230,7 @@ LFS pointers and captive-portal pages as a side effect.
 ## Install state comes from disk
 
 `LocalModelStorageService` checks native model files against their minimum sizes.
-For GGUF it checks the file sizes and identities recorded in the installation manifest.
+For chat it checks the file sizes and identities recorded in the installation manifest.
 The downloader verifies SHA-256 when the bytes arrive. Status queries do not hash weights.
 `modelResources.ts` combines these checks with runtime availability and download sizes
 from `RuntimeArtifactManager`. Neither resource owner depends on the other.
@@ -340,7 +340,7 @@ worker and manifest intact. Later requests resolve the newly committed release.
 `LocalModelService` requests runtime cleanup after removal, replacement or an interrupted download.
 `RuntimeArtifactManager` keeps one state per artifact with a reservation count and
 at most one operation (install, sweep or removal). It checks current Storage references
-and publishes the operation synchronously before starting I/O. Committed and pending GGUF
+and publishes the operation synchronously before starting I/O. Committed and pending chat model
 manifests retain their dependencies even after catalog withdrawal. Native bundles retain
 theirs while their files are complete. A new reservation waits for an ongoing removal.
 
@@ -468,7 +468,7 @@ described below.
 
 ## Adding a model
 
-For GGUF chat models, edit `packages/provider-registry/src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. All catalog releases are listed. Hardware profiles and global ratings are optional. Unrated releases use the local memory assessment. Searching or expanding the list reveals models that exceed the memory budget. Users can download or resume those models on supported platforms. Provider Registry publishes the snapshot through its existing versioned workflow.
+For chat models, edit `packages/provider-registry/src/localModels.ts`, run `pnpm --filter @cherrystudio/provider-registry generate:local`, and commit the generated catalog with its source. All catalog releases are listed. Hardware profiles and global ratings are optional. Unrated releases use the local memory assessment. Searching or expanding the list reveals models that exceed the memory budget. Users can download or resume those models on supported platforms. Provider Registry publishes the snapshot through its existing versioned workflow.
 
 For other tasks, follow the desktop bundle checklist.
 
@@ -491,7 +491,14 @@ rather than on a user's machine.
 
 ## Local chat
 
-The `inference.llm` utility process owns the local chat runtime. Qwen3.5, Qwen3.6, Qwen3.8 and Gemma 4
+The `inference.llm` utility process owns the local chat runtime. LlmInferenceService reads the engine
+from the installed release and sends a typed request. The worker dispatches on `engine` only.
+MLX requires a binding path. The llama.cpp server requires an executable and accepts an optional
+projector and video decoder directory. The in-process node-llama-cpp engine uses the worker's
+initialization data. Rebuild the utility process with `pnpm build:utility-process` and restart
+Electron after changing this protocol.
+
+GGUF releases of Qwen3.5, Qwen3.6, Qwen3.8 and Gemma 4
 use the pinned llama.cpp server with a matching multimodal projector. The worker starts one
 authenticated server on loopback. Its stdin is tied to the worker lifetime. Windows and Linux
 x64 use the Vulkan build with CPU backends. Apple Silicon uses Metal. The installer verifies
@@ -536,7 +543,7 @@ are long:
 
 The main process rates models using total system RAM and dedicated GPU capacity. Live free memory is shown separately and does not change the rating or block downloads. This check makes no network requests. Model size includes the projector for multimodal bundles. A matching tool-loop trial takes precedence. Its **Recommended** rating requires 20% free headroom, median time to first token at most five seconds and generation of at least ten tokens per second.
 
-Without a matching trial, the rating estimates capacity. When no backend-specific estimate exists, the budget includes the GGUF file sizes plus the larger of 2 GiB or half the weight size for context and working buffers. A GPU fit with 20% headroom is **Recommended**. A CPU or split RAM/VRAM fit is **Usable**. Dedicated GPU backends also reserve 2 GiB of host RAM. Shared GPU memory counts once. A model whose weights cannot fit in the physical memory pools is **Incompatible**. When the dedicated GPU capacity is unknown, free VRAM alone cannot establish a rating. Insufficient information or uncertain headroom leaves the rating **Unverified**.
+Without a matching trial, the rating estimates capacity. When no backend-specific estimate exists, the budget includes the model file sizes plus the larger of 2 GiB or half the weight size for context and working buffers. A GPU fit with 20% headroom is **Recommended**. A CPU or split RAM/VRAM fit is **Usable**. Dedicated GPU backends also reserve 2 GiB of host RAM. Shared GPU memory counts once. A model whose weights cannot fit in the physical memory pools is **Incompatible**. When the dedicated GPU capacity is unknown, free VRAM alone cannot establish a rating. Insufficient information or uncertain headroom leaves the rating **Unverified**.
 
 The historical Qwen3.5 4B Metal trial used node-llama-cpp. Multimodal bundles use size-based ratings until measurements exist for the current runtime.
 
@@ -579,26 +586,26 @@ model and provider to be enabled. Membership changes invalidate both list and de
   in seconds.
 
 
+## MLX chat
+
+The Qwen3.5 0.8B 4-bit release uses a safetensors directory with its own tokenizer, chat
+template and image processor. Registry validates the file set and the Qwen3.5 architecture.
+The chat worker opens the installed directory through the shared MLX binding, counts expanded
+image tokens against the configured limits and streams text and reasoning. Tool calls come
+from the final parsed response. A model or context change releases the previous allocation.
+GGUF releases retain their own inference engines and independent installations.
+
 ## Downloadable Qwen3-TTS
 
 The initial package is CustomVoice 0.6B, affine 8-bit/group-size 64, with the dense speech
-codec. The native runtime is pinned in `acquisition/mlxNodeRelease.json`. The model revision and file digests live in `packages/provider-registry/src/qwen3TtsRelease.json`. The JavaScript API is an application dependency,
-`@cherrystudio/mlx-tts`, pinned to a commit in the
-[CherryHQ/mlx-node fork](https://github.com/CherryHQ/mlx-node/tree/cherry/tts-package/distribution).
-The fork owns package generation; Cherry Studio does not compile MLX or repackage its API.
-The package includes the upstream NAPI-RS loader, but no native binaries or model weights.
-The utility process resolves it from the application root and sets
-`NAPI_RS_NATIVE_LIBRARY_PATH` before loading a model.
+codec. The native runtime is pinned in `acquisition/mlxNodeRelease.json`. The model revision and file digests live in `packages/provider-registry/src/qwen3TtsRelease.json`.
 
-Native files and model weights remain separate downloads managed by `LocalModelService`.
-The native artifact contains only the `.node` entry, Metal libraries and license files. It is
-published in the `CherryHQ/mlx-node` GitHub fork and mirrored in the separate
-`CherryHQ/mlx-node` ModelScope repository. Model weights use the existing GitHub release
-assets and `CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit` on ModelScope.
-Both downloads prefer ModelScope for China egress and GitHub elsewhere, falling back to the
-other source on network or checksum failure. Cancellation stops fallback. ModelScope URLs
-pin commit revisions; SHA-256 pins the same bytes at both sources. The native files are
-unchanged from the previous archive, so its installation directory remains reusable.
+The app ships the JavaScript packages `@mlx-node/core`, `@mlx-node/tts` and `@mlx-node/asr`
+at the same version as the native runtime. The workspace excludes optional platform binaries.
+RuntimeArtifactManager downloads the pinned `@mlx-node/core-darwin-arm64` npm archive on demand,
+verifies its SHA-256 and installs the binding and both Metal libraries in a versioned directory.
+Speech workers set `NAPI_RS_NATIVE_LIBRARY_PATH` before importing the JavaScript packages.
+TTS weights have independent hashes and remain available from GitHub and ModelScope.
 
 It currently requires Apple Silicon and macOS 26.2+. Unsupported targets keep existing speech
 providers; Sherpa 1.13.6 does not implement Qwen3-TTS.
@@ -651,8 +658,8 @@ changes preserve compatible voices. Unsupported combinations remain unavailable.
 ## Downloadable Qwen3-ASR
 
 `qwen3-asr-1.7b-8bit` provides complete-audio and streaming PCM recognition on Apple Silicon with macOS 26.2+.
-It uses the existing MLX native artifact shared with Qwen3-TTS and an application-owned
-`@cherrystudio/mlx-asr` JavaScript package. Its official 1.7B checkpoint, conversion revision,
+It uses the existing MLX native artifact shared with chat and Qwen3-TTS and the upstream
+`@mlx-node/asr` JavaScript package. Its official 1.7B checkpoint, conversion revision,
 standard safetensors shards and checksums are pinned in `packages/provider-registry/src/qwen3AsrRelease.json`.
 The audio encoder stays dense; the decoder uses affine 8-bit/group-size 64 quantization.
 Model files use pinned GitHub release assets and a pinned ModelScope revision, with the same
@@ -668,7 +675,7 @@ results fail instead of returning partial text as complete recognition.
 The ASR queue owns one resident model. Switching models, cancelling native work or removing
 resident weights waits for process exit. Successful calls may reuse the warm model until idle
 release. The pinned native API has no model-dispose method; process exit releases its model
-thread and allocations. ASR removal preserves the MLX artifact while installed TTS still
+thread and allocations. ASR removal preserves the MLX artifact while another installed model
 requires it, and does not stop the independent TTS process.
 
 Streaming dictation uses the same ASR queue for the full stream lifetime. Renderer `PcmCapture`

@@ -29,7 +29,12 @@ const logger = loggerService.withContext('LocalModelStorageService')
 const manifestSchema = z.object({
   release: LocalModelReleaseSchema,
   runtimes: z
-    .array(z.object({ id: z.enum(['llama-server', 'node-llama-cpp', 'ffmpeg']), version: z.string().trim().min(1) }))
+    .array(
+      z.object({
+        id: z.enum(['llama-server', 'node-llama-cpp', 'mlx-node', 'ffmpeg']),
+        version: z.string().trim().min(1)
+      })
+    )
     .min(1),
   verified: z.record(z.string(), z.string())
 })
@@ -49,7 +54,7 @@ function parseInstallation(raw: string, id: string, state: 'installed' | 'pendin
     manifest.runtimes.length !== artifacts.length ||
     manifest.runtimes.some((runtime, index) => runtime.id !== artifacts[index])
   ) {
-    throw new Error('Manifest runtimes do not match the GGUF release')
+    throw new Error('Manifest runtimes do not match the chat release')
   }
   const sizes = new Map(manifest.release.files.map((file) => [file.relPath, file.sizeBytes]))
   const verified = Object.entries(manifest.verified)
@@ -161,7 +166,7 @@ export class LocalModelStorageService {
     const record = this.pending.get(bundle.id)
     if (!record || record.bundle !== bundle) throw new Error('No matching staged release')
     const stat = await fs.promises.stat(this.bundleFilePath(bundle, file))
-    if (!stat.isFile() || stat.size !== file.sizeBytes) throw new Error('Unexpected GGUF file size')
+    if (!stat.isFile() || stat.size !== file.sizeBytes) throw new Error('Unexpected chat model file size')
     const manifest = {
       ...record.manifest,
       verified: { ...record.manifest.verified, [file.relPath]: fileIdentity(stat) }
@@ -176,7 +181,7 @@ export class LocalModelStorageService {
   async commitRelease(bundle: ChatBundle): Promise<void> {
     const record = this.pending.get(bundle.id)
     if (!record || record.bundle !== bundle || this.missingFilesIn(bundle, this.bundleInstallDir(bundle)).length) {
-      throw new Error('Cannot commit incomplete GGUF release')
+      throw new Error('Cannot commit incomplete chat release')
     }
     const root = this.bundleRootDir(bundle)
     await fs.promises.rename(path.join(root, 'pending.json'), path.join(root, 'manifest.json'))

@@ -11,7 +11,7 @@ import {
   LLM_CONTEXT_OVERFLOW,
   type LlmChatMessage,
   type LlmGenerateResult,
-  type LlmGenerationRequest,
+  type LlamaServerGenerationRequest,
   type LlmWorkerGenerateEvent
 } from '../../capabilities/llm/protocol'
 
@@ -61,11 +61,11 @@ export function formatLlamaServerExitDiagnostic(lines: string[]): string {
   return joined.length > DIAGNOSTIC_CHAR_LIMIT ? `${joined.slice(0, DIAGNOSTIC_CHAR_LIMIT)}…` : joined
 }
 
-async function loadServer(input: LlmGenerationRequest, signal: AbortSignal) {
+async function loadServer(input: LlamaServerGenerationRequest, signal: AbortSignal) {
   if (resident?.model === input.modelPath && resident.context === input.runtime.maxContextSize) return resident
   await stopMultimodalServer()
   signal.throwIfAborted()
-  const { executable, projector, ffmpegDir } = input.multimodal!
+  const { executable, projector, ffmpegDir } = input
   const key = randomBytes(32).toString('hex')
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('LLAMA_'))
@@ -223,7 +223,7 @@ interface ChatChunk {
 }
 
 export async function generateMultimodal(
-  input: LlmGenerationRequest,
+  input: LlamaServerGenerationRequest,
   signal: AbortSignal,
   emit: (event: LlmWorkerGenerateEvent) => void
 ): Promise<LlmGenerateResult> {

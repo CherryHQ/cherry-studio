@@ -61,9 +61,6 @@ export interface RuntimeArchive {
 
 const ONNXRUNTIME_NODE_TARBALL_SHA256 = '582c44aac00414a5580fe9dcbebcb12c8bf1cc703ab3507203455db842e168f9'
 
-const mlxRuntimeReleaseUrl = `https://github.com/${mlxNodeRelease.runtime.repository}/releases/download/${mlxNodeRelease.runtime.tag}`
-const mlxRuntimeMirrorUrl = `https://www.modelscope.cn/models/${mlxNodeRelease.runtime.modelscope.repo}/resolve/${mlxNodeRelease.runtime.modelscope.revision}`
-
 export const SHARED_ARTIFACTS = {
   ffmpeg: {
     id: 'ffmpeg',
@@ -95,7 +92,7 @@ export const SHARED_ARTIFACTS = {
   },
   'mlx-node': {
     id: 'mlx-node',
-    version: mlxNodeRelease.sourceRevision,
+    version: mlxNodeRelease.version,
     minimumMacOS: '26.2',
     installDirKey: 'feature.mlx.binary',
     provenance: {
@@ -107,15 +104,10 @@ export const SHARED_ARTIFACTS = {
     },
     platforms: {
       'darwin-arm64': {
-        packageName: 'cherry-mlx-node',
-        tarballUrls: {
-          china: `${mlxRuntimeMirrorUrl}/${mlxNodeRelease.runtime.asset}`,
-          global: `${mlxRuntimeReleaseUrl}/${mlxNodeRelease.runtime.asset}`
-        },
+        packageName: '@mlx-node/core-darwin-arm64',
         tarballSha256: mlxNodeRelease.runtime.sha256,
-        tarballPrefix: 'runtime/',
-        // The native files are unchanged; retain the directory of existing installations.
-        installSubdir: 'mlx-node-5db3d24bc87a-r1/darwin/arm64',
+        tarballPrefix: 'package/',
+        installSubdir: `mlx-node-${mlxNodeRelease.version}/darwin/arm64`,
         entryFile: mlxNodeRelease.runtime.entryFile,
         supportFiles: mlxNodeRelease.runtime.supportFiles
       }

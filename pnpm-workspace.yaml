@@ -17,6 +17,10 @@ packageExtensions:
       devlop: "1.1.0"
 
 overrides:
+  # RuntimeArtifactManager installs the pinned MLX binding on demand.
+  "@mlx-node/core>@mlx-node/core-darwin-arm64": "-"
+  "@mlx-node/core>@mlx-node/core-linux-arm64-gnu": "-"
+  "@mlx-node/core>@mlx-node/core-win32-arm64-msvc": "-"
   # remend 1.3.0 treats a backslash-escaped backtick inside a code span as escaped, so a
   # trailing-backslash inline code span is completed with a stray backtick while streaming (#25959).
   # 1.4.0 rewrote code-region detection against CommonMark; 1.5.x regresses balanced bold

@@ -256,7 +256,7 @@ it('counts all GGUF shards and the projector when reporting weight size for the 
   expect(models.find(({ id }) => id === 'qwen3.8-flash-next-iq4_nl')?.weightBytes).toBe(102_048_909_152 + 616_703_104)
 })
 
-it('groups exactly the AMD-measured builds under AMD and leaves every other model ungrouped', async () => {
+it('groups vendor-specific builds under AMD and Apple', async () => {
   const { models } = await localModelService.listModels()
   expect(
     models
@@ -266,7 +266,8 @@ it('groups exactly the AMD-measured builds under AMD and leaves every other mode
   ).toEqual([
     ['qwen3.5-4b-q4_0', 'amd'],
     ['qwen3.5-9b-q4_0', 'amd'],
-    ['qwen3.6-35b-a3b-iq4_xs', 'amd']
+    ['qwen3.6-35b-a3b-iq4_xs', 'amd'],
+    ['qwen3.5-0.8b-mlx-4bit', 'apple']
   ])
 })
 
@@ -498,7 +499,7 @@ it('resumes a withdrawn download without using a committed release as a new down
   const source = chatCandidates().get('lfm2.5-1.2b-q4_k_m')!.bundle.release
   const id = 'withdrawn-gguf'
   const installed = materializeChatModel({ ...source, id })
-  const pending = materializeChatModel({ ...source, id, engine: 'llama-server' })
+  const pending = materializeChatModel(LocalModelReleaseSchema.parse({ ...source, id, engine: 'llama-server' }))
   getInstallation.mockReturnValue(installed)
   const preference = vi.fn(async () => 'global-first' as const)
   await expect(localModelService.download(id, preference)).rejects.toThrow(/No downloadable/)
@@ -863,7 +864,9 @@ describe('shared artifact cleanup', () => {
   it('collects the previous engine after a successful replacement', async () => {
     const id = 'lfm2.5-1.2b-q4_k_m'
     const target = chatCandidates().get(id)!
-    const old = materializeChatModel({ ...target.bundle.release, engine: 'llama-server' })
+    const old = materializeChatModel(
+      LocalModelReleaseSchema.parse({ ...target.bundle.release, engine: 'llama-server' })
+    )
     getInstallation.mockImplementation((key) => (key === id ? old : undefined))
     onDisk({ [id]: INSTALLED })
     const { localModelStorageService } = await import('../installation/LocalModelStorageService')

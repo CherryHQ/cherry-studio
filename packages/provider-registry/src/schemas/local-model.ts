@@ -15,7 +15,17 @@ const recommendation = z.object({
 })
 const license = z.object({ spdx: z.string(), url: z.string() })
 const upstream = z.object({ url: z.string(), revision: z.string() })
-const file = z.object({
+const mlxFiles = new Set([
+  'model.safetensors',
+  'chat_template.jinja',
+  'config.json',
+  'model.safetensors.index.json',
+  'preprocessor_config.json',
+  'processor_config.json',
+  'tokenizer.json',
+  'tokenizer_config.json'
+])
+const ggufFile = z.object({
   key: z.string().optional(),
   relPath: z
     .string()
@@ -39,12 +49,26 @@ const file = z.object({
     .min(1)
 })
 
+const mlxFile = ggufFile.extend({ relPath: z.string().refine((name) => mlxFiles.has(name)) })
+const distribution = z.discriminatedUnion('format', [
+  z.object({
+    format: z.literal('safetensors'),
+    engine: z.literal('mlx'),
+    architecture: z.literal('qwen3_5'),
+    files: z.array(mlxFile).length(mlxFiles.size)
+  }),
+  z.object({
+    format: z.literal('gguf'),
+    engine: z.enum(['llama-server', 'node-llama-cpp']).optional(),
+    architecture: z.never().optional(),
+    files: z.array(ggufFile).min(1)
+  })
+])
+
 export const LocalModelReleaseSchema = recommendation
   .extend({
-    engine: z.enum(['llama-server', 'node-llama-cpp']).optional(),
     preset: z.boolean().optional(),
     modelId: z.string().min(1),
-    format: z.literal('gguf'),
     name: text,
     summary: text.optional(),
     vendor: z.string().optional(),
@@ -64,29 +88,51 @@ export const LocalModelReleaseSchema = recommendation
         presencePenalty: z.number()
       })
       .default({ temperature: 0.7, topP: 0.9, topK: 40, presencePenalty: 0 }),
-    provenance: z.object({ license, upstream, conversion: upstream.extend({ license }).optional() }).optional(),
-    files: z.array(file).min(1)
+    provenance: z.object({ license, upstream, conversion: upstream.extend({ license }).optional() }).optional()
   })
+  .and(distribution)
   .transform((model, ctx) => {
-    let weights = 0
+    const paths = new Set(model.files.map((file) => file.relPath.toLowerCase()))
+    if (paths.size !== model.files.length) {
+      ctx.addIssue({ code: 'custom', path: ['files'], message: 'Expected distinct model files' })
+      return z.NEVER
+    }
     const files = model.files.map((file) => {
+      const sources = file.sources.map((source) => ({ ...source, remoteFile: source.remoteFile ?? file.relPath }))
+      return { ...file, sources: [sources[0], ...sources.slice(1)] as const }
+    })
+    const contextSize = Math.min(model.contextSize ?? 32_768, model.contextWindow)
+    const repoLinks = model.repoLinks?.length
+      ? model.repoLinks
+      : [...new Set(files.flatMap((file) => file.sources.map((source) => source.repo)))]
+    if (model.format === 'safetensors') {
+      if (model.inputModalities.some((m) => m !== 'text' && m !== 'image')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['inputModalities'],
+          message: 'MLX Qwen3.5 supports text and image input'
+        })
+        return z.NEVER
+      }
+      return {
+        ...model,
+        contextSize,
+        repoLinks,
+        files: files.map((file) => ({ ...file, key: file.relPath === 'model.safetensors' ? 'weights' : file.relPath }))
+      }
+    }
+    let weights = 0
+    const ggufFiles = files.map((file) => {
       const projector = file.key === 'projector' || /mmproj/i.test(file.relPath)
       const key = projector ? 'projector' : ++weights === 1 ? 'weights' : `weights-${weights}`
-      const sources = file.sources.map((source) => ({ ...source, remoteFile: source.remoteFile ?? file.relPath }))
-      return { ...file, key, sources: [sources[0], ...sources.slice(1)] as const }
+      return { ...file, key }
     })
     const projectors = files.length - weights
-    const paths = new Set(files.map((file) => file.relPath.toLowerCase()))
-    if (
-      paths.size !== files.length ||
-      !weights ||
-      projectors > 1 ||
-      (!projectors && model.inputModalities.some((m) => m !== 'text'))
-    ) {
+    if (!weights || projectors > 1 || (!projectors && model.inputModalities.some((m) => m !== 'text'))) {
       ctx.addIssue({
         code: 'custom',
         path: ['files'],
-        message: 'Expected distinct weights and a single projector for media input'
+        message: 'Expected weights and a single projector for media input'
       })
       return z.NEVER
     }
@@ -95,15 +141,7 @@ export const LocalModelReleaseSchema = recommendation
       return z.NEVER
     }
     const engine = model.engine ?? (projectors ? 'llama-server' : 'node-llama-cpp')
-    return {
-      ...model,
-      files,
-      engine,
-      contextSize: Math.min(model.contextSize ?? 32_768, model.contextWindow),
-      repoLinks: model.repoLinks?.length
-        ? model.repoLinks
-        : [...new Set(files.flatMap((file) => file.sources.map((source) => source.repo)))]
-    }
+    return { ...model, files: ggufFiles, engine, contextSize, repoLinks }
   })
 
 const pattern = z

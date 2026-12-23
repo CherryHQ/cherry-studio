@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { classifyErrorCategory } from '@shared/utils/errorCategory'
 
-import type { LlmGenerationRequest } from '../../../capabilities/llm/protocol'
+import type { LlamaServerGenerationRequest } from '../../../capabilities/llm/protocol'
 
 const { spawnMock, agentRequestMock, agentDestroyMock } = vi.hoisted(() => ({
   spawnMock: vi.fn(),
@@ -47,7 +47,7 @@ function makeChildProcess() {
   return proc
 }
 
-const REQUEST: LlmGenerationRequest = {
+const REQUEST: LlamaServerGenerationRequest = {
   modelPath: '/tmp/model.gguf',
   runtime: {
     maxContextSize: 8192,
@@ -55,11 +55,10 @@ const REQUEST: LlmGenerationRequest = {
   },
   messages: [{ role: 'user', text: 'hi' }],
   thinking: false,
-  multimodal: {
-    executable: '/tmp/llama-server',
-    projector: '/tmp/mmproj.gguf',
-    ffmpegDir: '/tmp/ffmpeg'
-  }
+  engine: 'llama-server',
+  executable: '/tmp/llama-server',
+  projector: '/tmp/mmproj.gguf',
+  ffmpegDir: '/tmp/ffmpeg'
 }
 
 beforeEach(async () => {
@@ -131,7 +130,7 @@ describe('multimodalServer', () => {
     })
 
     const run = generateMultimodal(
-      { ...REQUEST, multimodal: { executable: '/tmp/llama-server' } },
+      { ...REQUEST, projector: undefined, ffmpegDir: undefined },
       new AbortController().signal,
       vi.fn()
     )

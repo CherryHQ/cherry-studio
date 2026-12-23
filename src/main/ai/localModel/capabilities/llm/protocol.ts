@@ -45,12 +45,28 @@ export interface LlmGenerateResult {
   effectiveContextSize?: number
 }
 
-export interface LlmGenerationRequest extends LlmGenerateInput {
+interface GenerationRequest extends LlmGenerateInput {
   modelPath: string
   runtime: ChatModelRuntime
   maxInputTokens?: number
-  multimodal?: { executable: string; projector?: string; ffmpegDir?: string }
 }
+
+export interface MlxGenerationRequest extends GenerationRequest {
+  engine: 'mlx'
+  bindingPath: string
+}
+
+export interface LlamaServerGenerationRequest extends GenerationRequest {
+  engine: 'llama-server'
+  executable: string
+  projector?: string
+  ffmpegDir?: string
+}
+
+export type LlmGenerationRequest =
+  | MlxGenerationRequest
+  | LlamaServerGenerationRequest
+  | (GenerationRequest & { engine: 'node-llama-cpp' })
 
 export type LlmInferenceContract = {
   methods: {

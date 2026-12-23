@@ -10,6 +10,7 @@ const { clientRequestMock, clientStopMock, clientWithStoppedMock, clientSetIdleT
   clientSetIdleTimeoutMock: vi.fn()
 }))
 
+const MLX_MODEL = 'qwen3.5-0.8b-mlx-4bit'
 const MODEL_A = 'qwen3.5-4b-q4_k_m' as const
 const MODEL_B = 'qwen3.5-9b-q4_k_m' as const
 const CONFIGURED_CTX = 32_768
@@ -42,7 +43,9 @@ const hasAccelerator = vi.hoisted(() => vi.fn(() => false))
 vi.mock('../../../installation/LocalModelStorageService', () => ({
   localModelStorageService: {
     getInstallation: (id: string) =>
-      id === MODEL_A || id === MODEL_B || id === 'lfm2.5-1.2b-q4_k_m' ? chatCandidates().get(id) : undefined,
+      id === MLX_MODEL || id === MODEL_A || id === MODEL_B || id === 'lfm2.5-1.2b-q4_k_m'
+        ? chatCandidates().get(id)
+        : undefined,
     isCommitted: () => true,
     resolveInstalledDir: () => '/models/chat'
   }
@@ -93,6 +96,21 @@ beforeEach(async () => {
 })
 
 describe('LlmInferenceService effectiveContextSize tracking', () => {
+  it.each([
+    [MLX_MODEL, 'mlx'],
+    [MODEL_A, 'llama-server'],
+    ['lfm2.5-1.2b-q4_k_m', 'node-llama-cpp']
+  ] as const)('routes installed %s through %s', async (id, engine) => {
+    clientRequestMock.mockResolvedValueOnce({ finishReason: 'stop' })
+    await service.generate(id, { messages: [], thinking: false }, { onEvent: vi.fn() })
+    const [, input] = clientRequestMock.mock.calls[0]
+    expect(input.engine).toBe(engine)
+    expect(input.bindingPath).toBe(engine === 'mlx' ? '/bins/mlx-node' : undefined)
+    expect(input.executable).toBe(engine === 'llama-server' ? '/bins/llama-server' : undefined)
+    if (engine === 'mlx') expect(input.modelPath).toMatch(/model\.safetensors$/)
+    if (engine === 'llama-server') expect(input.projector).toMatch(/mmproj/i)
+  })
+
   it('rejects an available but uncommitted chat model before launching inference', async () => {
     await expect(
       service.generate('gpt-oss-20b-mxfp4', { messages: [], thinking: false }, { onEvent: vi.fn() })

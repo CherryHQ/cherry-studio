@@ -163,6 +163,9 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@mlx-node/core>@mlx-node/core-darwin-arm64': '-'
+  '@mlx-node/core>@mlx-node/core-linux-arm64-gnu': '-'
+  '@mlx-node/core>@mlx-node/core-win32-arm64-msvc': '-'
   remend: 1.4.0
   '@aiany/sqlite-vec-linux-x64': npm:sqlite-vec-linux-x64@0.1.9
   picomatch: 4.0.4
@@ -309,12 +312,6 @@ importers:
       '@cherrystudio/agent-runtime-pi-durable':
         specifier: workspace:*
         version: link:packages/agent-runtime-pi-durable
-      '@cherrystudio/mlx-asr':
-        specifier: github:CherryHQ/mlx-node#ad3bf3ec3a141ec06fb8f73933685b1420ed09ac&path:distribution/asr
-        version: https://codeload.github.com/CherryHQ/mlx-node/tar.gz/ad3bf3ec3a141ec06fb8f73933685b1420ed09ac#path:distribution/asr
-      '@cherrystudio/mlx-tts':
-        specifier: github:CherryHQ/mlx-node#f4c21043f557965345b527bc04179ad26d08378f&path:distribution/tts
-        version: https://codeload.github.com/CherryHQ/mlx-node/tar.gz/f4c21043f557965345b527bc04179ad26d08378f#path:distribution/tts
       '@cherrystudio/sandbox':
         specifier: workspace:*
         version: link:packages/sandbox
@@ -345,6 +342,15 @@ importers:
       '@huggingface/transformers':
         specifier: 4.2.0
         version: 4.2.0(@types/node@24.10.4)
+      '@mlx-node/asr':
+        specifier: 0.0.38
+        version: 0.0.38
+      '@mlx-node/core':
+        specifier: 0.0.38
+        version: 0.0.38
+      '@mlx-node/tts':
+        specifier: 0.0.38
+        version: 0.0.38
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6)
@@ -4132,14 +4138,6 @@ packages:
     resolution: {integrity: sha512-eZ7Dv8xte9YA1bk8Xx2f5h8oe0R4spRioiN+3Yg3L5gb3q8yvet+gSvsk+3YFyNDF7N7qICjaMFOgpkGDdh5Wg==}
     engines: {node: '>=24'}
 
-  '@cherrystudio/mlx-asr@https://codeload.github.com/CherryHQ/mlx-node/tar.gz/ad3bf3ec3a141ec06fb8f73933685b1420ed09ac#path:distribution/asr':
-    resolution: {gitHosted: true, integrity: sha512-oUswcywFB8j5sfDyKfn+QICE4ax0mwE/VgsN22if1ipkd8nsQ2FOyq3C3kzlZjMUjqgUgyPktyhCsceWhLaaKA==, path: distribution/asr, tarball: https://codeload.github.com/CherryHQ/mlx-node/tar.gz/ad3bf3ec3a141ec06fb8f73933685b1420ed09ac}
-    version: 0.0.16-cherry.1
-
-  '@cherrystudio/mlx-tts@https://codeload.github.com/CherryHQ/mlx-node/tar.gz/f4c21043f557965345b527bc04179ad26d08378f#path:distribution/tts':
-    resolution: {gitHosted: true, integrity: sha512-5d0uEhagGMP3xQaML3xsNzOXEsQR8OK4NYsFuUDSzmxbenvl079rahSvxACOqfBP0ssIXJhbzsYY9B5WS15NPg==, path: distribution/tts, tarball: https://codeload.github.com/CherryHQ/mlx-node/tar.gz/f4c21043f557965345b527bc04179ad26d08378f}
-    version: 0.0.16-cherry.1
-
   '@cherrystudio/openai@6.15.0':
     resolution: {integrity: sha512-w7JNWd73u9dr1DiA7+lmpGj+Cms4IEiwMp9ibCxMpGnGuiFaVvqrPky+MeOur2CWNMZLmnGAjZhX2mDBOMvPCg==}
     hasBin: true
@@ -5658,6 +5656,15 @@ packages:
 
   '@mixmark-io/domino@2.2.0':
     resolution: {integrity: sha512-Y28PR25bHXUg88kCV7nivXrP2Nj2RueZ3/l/jdx6J9f8J4nsEGcgX0Qe6lt7Pa+J79+kPiJU3LguR6O/6zrLOw==}
+
+  '@mlx-node/asr@0.0.38':
+    resolution: {integrity: sha512-Yq+Lb0jAuLWxPg1cu8goC6imb903Ebgk4q8z22AxNSPzQ8IHoMOPg3iLNESYXOOQNaZgLIYTCc3hQupFOd4+rA==}
+
+  '@mlx-node/core@0.0.38':
+    resolution: {integrity: sha512-H35I3HqkRHT11Hl95aOIDkKdQREZSYz21eg2emqiC8+r+VHRyqcaadeDyWnv6mHKd9bfaRhj4IZABOllDwTqxA==}
+
+  '@mlx-node/tts@0.0.38':
+    resolution: {integrity: sha512-vZIBmJZ2IGXS2SvFPKa78Oyg8xwG3xwkT56PbyQJf3TD3UmtVGyONi4bO9GtTITQhyKgh+5ayaDapNt/Ga6enQ==}
 
   '@modelcontextprotocol/client@2.6.0':
     resolution: {integrity: sha512-I7lOxh0EitQQ8NkzuA7uQ5iF2adnJerxi0TVoLm5ARl7SnlrzpxeO6oH5QjedITWgndGT/j1gJJeUDLbqPOY3A==}
@@ -19040,10 +19047,6 @@ snapshots:
       '@cherrystudio/computer-use-win32-arm64': 0.4.2
       '@cherrystudio/computer-use-win32-x64': 0.4.2
 
-  '@cherrystudio/mlx-asr@https://codeload.github.com/CherryHQ/mlx-node/tar.gz/ad3bf3ec3a141ec06fb8f73933685b1420ed09ac#path:distribution/asr': {}
-
-  '@cherrystudio/mlx-tts@https://codeload.github.com/CherryHQ/mlx-node/tar.gz/f4c21043f557965345b527bc04179ad26d08378f#path:distribution/tts': {}
-
   '@cherrystudio/openai@6.15.0(ws@8.21.3)(zod@4.6.6)':
     optionalDependencies:
       ws: 8.21.3
@@ -20890,6 +20893,16 @@ snapshots:
       zod-to-json-schema: 3.25.1(zod@4.6.6)
 
   '@mixmark-io/domino@2.2.0': {}
+
+  '@mlx-node/asr@0.0.38':
+    dependencies:
+      '@mlx-node/core': 0.0.38
+
+  '@mlx-node/core@0.0.38': {}
+
+  '@mlx-node/tts@0.0.38':
+    dependencies:
+      '@mlx-node/core': 0.0.38
 
   '@modelcontextprotocol/client@2.6.0(patch_hash=3b59f4cd2e054af09bd3b7773dafb88526c0ae400373c74824bc09b79de1d1c0)':
     dependencies:

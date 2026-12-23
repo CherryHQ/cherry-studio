@@ -45,6 +45,21 @@ describe('local releases', () => {
     expect(LocalModelReleaseSchema.safeParse({ ...media, engine: 'node-llama-cpp' }).success).toBe(false)
   })
 
+  it('round-trips MLX installations and rejects incomplete or mixed engine releases', () => {
+    const mlx = LocalModelReleaseSchema.parse(data.models.find((m) => m.format === 'safetensors'))
+    expect(LocalModelReleaseSchema.parse(JSON.parse(JSON.stringify(mlx)))).toEqual(mlx)
+    expect(mlx.files.find((f) => f.key === 'weights')?.relPath).toBe('model.safetensors')
+    for (const patch of [
+      { engine: 'llama-server' },
+      { format: 'gguf' },
+      { architecture: undefined },
+      { inputModalities: ['video'] },
+      { files: mlx.files.filter((f) => f.relPath !== 'tokenizer.json') },
+      { files: [...mlx.files, data.models[0].files[0]] }
+    ])
+      expect(LocalModelReleaseSchema.safeParse({ ...mlx, ...patch }).success).toBe(false)
+  })
+
   it('rejects unusable releases before snapshot activation', () => {
     const { models } = LocalModelListSchema.parse(data)
     const media = models.find((m) => m.inputModalities.includes('image'))!

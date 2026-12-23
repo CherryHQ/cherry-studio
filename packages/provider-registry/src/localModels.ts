@@ -20,6 +20,11 @@ function sources(repo: string, huggingface: string, modelscope: string, first: '
   return first === 'huggingface' ? entries : entries.reverse()
 }
 
+const mlxQwen = {
+  repo: 'mlx-community/Qwen3.5-0.8B-4bit',
+  revision: 'da28692b5f139cb0ec58a356b437486b7dac7462'
+}
+
 export const localModels = {
   models: [
     {
@@ -1021,6 +1026,75 @@ export const localModels = {
       },
       thinkingToggle: false,
       vendor: 'OpenBMB'
+    },
+    {
+      id: 'qwen3.5-0.8b-mlx-4bit',
+      modelId: 'qwen3-5-0-8b',
+      name: 'Qwen3.5 0.8B',
+      vendor: 'Qwen',
+      group: 'Qwen',
+      engine: 'mlx',
+      architecture: 'qwen3_5',
+      format: 'safetensors',
+      quant: 'MLX 4-bit',
+      tunedFor: 'apple',
+      contextWindow: 262144,
+      contextSize: 32768,
+      inputModalities: ['text', 'image'],
+      functionCall: true,
+      thinkingToggle: true,
+      provenance: {
+        license: { spdx: 'Apache-2.0', url: 'https://www.apache.org/licenses/LICENSE-2.0' },
+        upstream: { url: `https://huggingface.co/${mlxQwen.repo}`, revision: mlxQwen.revision }
+      },
+      files: [
+        {
+          relPath: 'model.safetensors',
+          sha256: 'f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e',
+          sizeBytes: 625229487
+        },
+        {
+          relPath: 'chat_template.jinja',
+          sha256: '273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80',
+          sizeBytes: 7755
+        },
+        {
+          relPath: 'config.json',
+          sha256: 'ba7770da23eae5ebd6827571f086e331956b33f4442a9e876fb4aa10969a6772',
+          sizeBytes: 3112
+        },
+        {
+          relPath: 'model.safetensors.index.json',
+          sha256: '6e48f2fa5d6f033a6d77bf833abfa9698ca24d1715ecea4c67447bcfaee44650',
+          sizeBytes: 71473
+        },
+        {
+          relPath: 'preprocessor_config.json',
+          sha256: '27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516',
+          sizeBytes: 390
+        },
+        {
+          relPath: 'processor_config.json',
+          sha256: '14932921ca485d458a04dafd8069fbb0a4505622a48208d19ed247115801385b',
+          sizeBytes: 1300
+        },
+        {
+          relPath: 'tokenizer.json',
+          sha256: '87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4',
+          sizeBytes: 19989343
+        },
+        {
+          relPath: 'tokenizer_config.json',
+          sha256: 'e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182',
+          sizeBytes: 1139
+        }
+      ].map((file) => ({
+        ...file,
+        sources: [
+          { source: 'huggingface', ...mlxQwen },
+          { source: 'hf-mirror', ...mlxQwen }
+        ]
+      }))
     }
   ],
   officialProfiles: [

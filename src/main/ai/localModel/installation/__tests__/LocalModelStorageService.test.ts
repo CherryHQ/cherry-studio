@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import { assert, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { LocalModelReleaseSchema } from '@cherrystudio/provider-registry'
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 
@@ -124,7 +125,7 @@ describe('GGUF installation identity', () => {
   it('tracks both runtime references across restart and releases the old one after commit', async () => {
     const old = await stage('one')
     await storage.commitRelease(old)
-    const next = materializeChatModel({ ...old.release, engine: 'llama-server' }).bundle
+    const next = materializeChatModel(LocalModelReleaseSchema.parse({ ...old.release, engine: 'llama-server' })).bundle
     await storage.beginRelease(next)
     storage.restoreInstallations()
     expect(storage.referencesRuntime('node-llama-cpp')).toBe(true)
@@ -176,7 +177,11 @@ describe('GGUF installation identity', () => {
     }).bundle
     expect(storage.isCommitted(updated)).toBe(true)
     expect(storage.isCommitted(materializeChatModel(release('two')).bundle)).toBe(false)
-    expect(storage.isCommitted(materializeChatModel({ ...updated.release, engine: 'llama-server' }).bundle)).toBe(false)
+    expect(
+      storage.isCommitted(
+        materializeChatModel(LocalModelReleaseSchema.parse({ ...updated.release, engine: 'llama-server' })).bundle
+      )
+    ).toBe(false)
   })
 
   it('reuses identical weights without activating changed sampling before commit', async () => {
