@@ -2567,6 +2567,7 @@
   "import.claude.title": "นำเข้าการสนทนา Claude",
   "import.claude.untitled_conversation": "การสนทนาที่ไม่มีชื่อ",
   "import.error.invalid_format": "รูปแบบ {{name}} ไม่ถูกต้อง",
+  "import.error.save_failed": "นำเข้าไม่สำเร็จขณะบันทึกการสนทนา",
   "knowledge.add.group": "กลุ่ม",
   "knowledge.add.submit": "สร้าง",
   "knowledge.add.title": "ฐานความรู้ใหม่",

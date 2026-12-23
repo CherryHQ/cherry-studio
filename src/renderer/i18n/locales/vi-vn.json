@@ -2567,6 +2567,7 @@
   "import.claude.title": "Nhập các cuộc trò chuyện Claude",
   "import.claude.untitled_conversation": "Cuộc trò chuyện chưa đặt tên",
   "import.error.invalid_format": "Định dạng {{name}} không hợp lệ",
+  "import.error.save_failed": "Nhập thất bại khi lưu các cuộc trò chuyện",
   "knowledge.add.group": "Nhóm",
   "knowledge.add.submit": "Tạo",
   "knowledge.add.title": "Cơ sở tri thức mới",

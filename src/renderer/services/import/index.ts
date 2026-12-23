@@ -1,3 +1,3 @@
 export { ChatgptImporter } from './importers/ChatgptImporter'
 export { importChatGPTConversations, importService } from './ImportService'
-export type { ConversationImporter, ImportResponse, ImportResult } from './types'
+export type { ConversationImporter, ImportFailureStage, ImportResponse, ImportResult } from './types'

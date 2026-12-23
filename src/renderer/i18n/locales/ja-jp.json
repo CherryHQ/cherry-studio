@@ -2567,6 +2567,7 @@
   "import.claude.title": "Claudeの会話をインポート",
   "import.claude.untitled_conversation": "無題の会話",
   "import.error.invalid_format": "{{name}} の形式が無効です",
+  "import.error.save_failed": "会話の保存中にインポートに失敗しました",
   "knowledge.add.group": "グループ",
   "knowledge.add.submit": "作成",
   "knowledge.add.title": "新しいナレッジベース",

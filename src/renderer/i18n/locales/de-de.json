@@ -2567,6 +2567,7 @@
   "import.claude.title": "Claude-Konversationen importieren",
   "import.claude.untitled_conversation": "Unbenanntes Gespräch",
   "import.error.invalid_format": "Ungültiges {{name}}-Format",
+  "import.error.save_failed": "Import beim Speichern der Unterhaltungen fehlgeschlagen",
   "knowledge.add.group": "Gruppe",
   "knowledge.add.submit": "Erstellen",
   "knowledge.add.title": "Neue Wissensdatenbank",

@@ -2570,6 +2570,7 @@
   "import.claude.title": "Importovat konverzace z Claude",
   "import.claude.untitled_conversation": "Konverzace bez názvu",
   "import.error.invalid_format": "Neplatný formát {{name}}",
+  "import.error.save_failed": "Import se nezdařil při ukládání konverzací",
   "knowledge.add.group": "Skupina",
   "knowledge.add.submit": "Vytvořit",
   "knowledge.add.title": "Nová znalostní báze",

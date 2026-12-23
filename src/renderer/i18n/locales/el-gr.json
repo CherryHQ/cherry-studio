@@ -2567,6 +2567,7 @@
   "import.claude.title": "Εισαγωγή Συζητήσεων Claude",
   "import.claude.untitled_conversation": "Συνομιλία χωρίς τίτλο",
   "import.error.invalid_format": "Μη έγκυρη μορφή {{name}}",
+  "import.error.save_failed": "Η εισαγωγή απέτυχε κατά την αποθήκευση των συνομιλιών",
   "knowledge.add.group": "Ομάδα",
   "knowledge.add.submit": "Δημιουργία",
   "knowledge.add.title": "Νέα Βάση Γνώσης",

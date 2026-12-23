@@ -9,7 +9,7 @@ import { isTrashTargetNotFoundError } from '@shared/ipc/errors/trash'
 
 import { AnthropicImporter } from './importers/AnthropicImporter'
 import { ChatgptImporter } from './importers/ChatgptImporter'
-import type { ConversationImporter, ImportMessageNode, ImportResponse, ImportResult } from './types'
+import type { ConversationImporter, ImportFailureStage, ImportMessageNode, ImportResponse, ImportResult } from './types'
 
 const logger = loggerService.withContext('ImportService')
 
@@ -70,6 +70,8 @@ class ImportService {
     importerName?: string,
     onProgress?: ImportProgressCallback
   ): Promise<ImportResponse> {
+    // Callers word the failure by stage: only a parse failure is the file's fault.
+    let stage: ImportFailureStage = 'parse'
     try {
       logger.info('Starting import...')
       onProgress?.(0)
@@ -85,7 +87,8 @@ class ImportService {
             success: false,
             topicsCount: 0,
             messagesCount: 0,
-            error: `Importer "${importerName}" not found`
+            error: `Importer "${importerName}" not found`,
+            failedStage: 'parse'
           }
         }
         importer = foundImporter
@@ -97,7 +100,8 @@ class ImportService {
             success: false,
             topicsCount: 0,
             messagesCount: 0,
-            error: i18n.t('import.error.unsupported_format', { defaultValue: 'Unsupported file format' })
+            error: i18n.t('import.error.unsupported_format', { defaultValue: 'Unsupported file format' }),
+            failedStage: 'parse'
           }
         }
       }
@@ -111,7 +115,8 @@ class ImportService {
           error: i18n.t('import.error.invalid_format', {
             name: importer.name,
             defaultValue: `Invalid ${importer.name} format`
-          })
+          }),
+          failedStage: 'parse'
         }
       }
       onProgress?.(5)
@@ -119,6 +124,7 @@ class ImportService {
       // Parse before creating anything: a failed import must be side-effect free.
       const result = await importer.parse(fileContent)
       onProgress?.(10)
+      stage = 'persist'
 
       const importerKey = `import.${importer.name.toLowerCase()}.assistant_name`
       const dto: CreateAssistantDto = {
@@ -160,7 +166,8 @@ class ImportService {
         topicsCount: 0,
         messagesCount: 0,
         error:
-          error instanceof Error ? error.message : i18n.t('import.error.unknown', { defaultValue: 'Unknown error' })
+          error instanceof Error ? error.message : i18n.t('import.error.unknown', { defaultValue: 'Unknown error' }),
+        failedStage: stage
       }
     }
   }

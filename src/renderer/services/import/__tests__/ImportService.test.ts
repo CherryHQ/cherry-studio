@@ -284,7 +284,8 @@ describe('importService.importConversations', () => {
 
     const response = await importService.importConversations(chatgptExport(), 'chatgpt')
 
-    expect(response).toMatchObject({ success: false, topicsCount: 0, messagesCount: 0 })
+    // A valid export that fails to save must not be reported as a file-format problem.
+    expect(response).toMatchObject({ success: false, topicsCount: 0, messagesCount: 0, failedStage: 'persist' })
     // The assistant row was created before persistence started, so the failure
     // path must remove what the import created. Only the topics this import
     // created may be hard-deleted (a user can move existing topics under the
@@ -309,7 +310,7 @@ describe('importService.importConversations', () => {
 
     const response = await importService.importConversations(brokenExport, 'chatgpt')
 
-    expect(response).toMatchObject({ success: false, topicsCount: 0, messagesCount: 0 })
+    expect(response).toMatchObject({ success: false, topicsCount: 0, messagesCount: 0, failedStage: 'parse' })
     expect(vi.mocked(dataApiService.post)).not.toHaveBeenCalled()
     expect(vi.mocked(ipcApi.request)).not.toHaveBeenCalled()
   })
@@ -417,7 +418,8 @@ describe('importService.importConversations', () => {
       success: false,
       topicsCount: 0,
       messagesCount: 0,
-      error: 'database unavailable'
+      error: 'database unavailable',
+      failedStage: 'persist'
     })
     expect(vi.mocked(dataApiService.post)).toHaveBeenCalledOnce()
     expect(vi.mocked(ipcApi.request)).not.toHaveBeenCalled()

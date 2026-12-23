@@ -2567,6 +2567,7 @@
   "import.claude.title": "Claude Konuşmalarını İçe Aktar",
   "import.claude.untitled_conversation": "Başlıksız Konuşma",
   "import.error.invalid_format": "Geçersiz {{name}} biçimi",
+  "import.error.save_failed": "Sohbetler kaydedilirken içe aktarma başarısız oldu",
   "knowledge.add.group": "Grup",
   "knowledge.add.submit": "Oluştur",
   "knowledge.add.title": "Yeni Bilgi Tabanı",

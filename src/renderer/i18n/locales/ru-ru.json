@@ -2601,6 +2601,7 @@
   "import.claude.title": "Импорт бесед Claude",
   "import.claude.untitled_conversation": "Безымянный разговор",
   "import.error.invalid_format": "Недопустимый формат {{name}}",
+  "import.error.save_failed": "Импорт не удался при сохранении бесед",
   "knowledge.add.group": "Группа",
   "knowledge.add.submit": "Создать",
   "knowledge.add.title": "Новая база знаний",

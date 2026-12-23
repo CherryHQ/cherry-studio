@@ -2567,6 +2567,7 @@
   "import.claude.title": "Import Claude Conversations",
   "import.claude.untitled_conversation": "Untitled Conversation",
   "import.error.invalid_format": "Invalid {{name}} format",
+  "import.error.save_failed": "Import failed while saving conversations",
   "knowledge.add.group": "Group",
   "knowledge.add.submit": "Create",
   "knowledge.add.title": "New Knowledge Base",

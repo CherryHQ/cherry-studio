@@ -2601,6 +2601,7 @@
   "import.claude.title": "Importuj rozmowy z Claude",
   "import.claude.untitled_conversation": "Rozmowa bez tytułu",
   "import.error.invalid_format": "Nieprawidłowy format {{name}}",
+  "import.error.save_failed": "Import nie powiódł się podczas zapisywania rozmów",
   "knowledge.add.group": "Grupa",
   "knowledge.add.submit": "Utwórz",
   "knowledge.add.title": "Nowa baza wiedzy",
