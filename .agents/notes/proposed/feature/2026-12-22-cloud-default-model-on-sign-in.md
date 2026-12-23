@@ -38,7 +38,7 @@ Model sync already reports the catalog's `is_default` model as `defaultModelId` 
 
 ## Risks
 
-- The production rollout of Cloud API #392 is not verified here.
+- The server team confirmed that Cloud API #392 is deployed to production.
 - A new subscriber stays on the free default until they pick a plan model themselves.
 - A user who chose the built-in model or a Cherry Cloud model is moved at each sign-in, as plan activation did before.
 - A main window that is not open while the user signs in in the browser, or that reloads during it, misses the `authorizing` phase and adopts nothing for that sign-in.
