@@ -484,7 +484,10 @@ describe('SkillDetails', () => {
     )
     expect(mocks.flushBrowser).toHaveBeenCalledTimes(2)
   })
-  it('labels an editor flush failure before a remote check as the flush, not the check', async () => {
+  it.each([
+    ['check', 'settings.skills.remote.check'],
+    ['update', 'settings.skills.remote.update']
+  ])('reports an editor flush failure before a remote %s as a masked save failure', async (step) => {
     const user = userEvent.setup()
     mocks.query = {
       data: createSkill({
@@ -495,22 +498,36 @@ describe('SkillDetails', () => {
       error: undefined,
       isLoading: false
     }
-    mocks.flushBrowser.mockRejectedValueOnce(new Error('disk full'))
+    mocks.ipcRequest.mockImplementation(async (route: string) =>
+      route === 'skill.remote.check'
+        ? { state: 'available', localChanges: false, remoteVersion: '2.0.0', revision: 'revision-1' }
+        : undefined
+    )
+    const flushError = new Error("ENOSPC: no space left on device, write '/managed/skills/writer/SKILL.md'")
+    if (step === 'check') mocks.flushBrowser.mockRejectedValueOnce(flushError)
+    else mocks.flushBrowser.mockResolvedValueOnce(undefined).mockRejectedValueOnce(flushError)
     render(<SkillDetails skillId="skill-1" />)
 
     await user.click(screen.getByRole('button', { name: 'common.more' }))
     await user.click(screen.getByRole('menuitem', { name: 'settings.skills.remote.check' }))
+    if (step === 'update') {
+      await user.click(await screen.findByRole('button', { name: 'settings.skills.remote.update' }))
+    }
 
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            errorContext: expect.objectContaining({ operation: 'skill.files.flush', message: 'disk full' })
-          })
-        })
-      )
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
+    const notice = vi.mocked(toast.error).mock.calls[0][0] as {
+      title: string
+      data: { errorContext: { operation: string } }
+    }
+    expect(notice.title).toBe('settings.skills.editor.saveFailed')
+    expect(notice.data.errorContext.operation).toBe('skill.files.flush')
+    const serialized = JSON.stringify(notice)
+    expect(serialized).toContain('<skill>/SKILL.md')
+    expect(serialized).not.toContain('/managed/skills/writer')
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith(
+      step === 'check' ? 'skill.remote.check' : 'skill.remote.apply',
+      expect.anything()
     )
-    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('skill.remote.check', expect.anything())
   })
 
   it.each([

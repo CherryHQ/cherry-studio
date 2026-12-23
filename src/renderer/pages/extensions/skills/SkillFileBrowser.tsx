@@ -13,11 +13,11 @@ import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { useFileEditSession } from '@renderer/hooks/useFileEditSession'
 import { ipcApi } from '@renderer/ipc'
-import { diagnosticErrorFromUnknown } from '@renderer/services/AppErrorContextService'
 import { toastAppError } from '@renderer/services/AppErrorDetailService'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle, type TreeDir, type TreeMutationEvent, type TreeNode } from '@shared/utils/file'
-import { redactSecretLiterals } from '@shared/utils/redaction'
+
+import { maskSkillRoot } from './maskSkillRoot'
 
 const logger = loggerService.withContext('SkillFileBrowser')
 const MARKDOWN_EXTENSIONS = new Set(['md', 'mdx', 'markdown'])
@@ -41,16 +41,6 @@ function fileRecordIdOf(skillId: string, rootPath: string, filePath: string | nu
   const file = filePath?.replace(/\\/g, '/')
   if (!file?.startsWith(`${root}/`)) return skillId
   return `${skillId}:${file.slice(root.length + 1)}`
-}
-
-// Native fs errors echo the absolute Skill path, which home-directory masking misses in a relocated profile.
-function maskSkillRoot(error: unknown, rootPath: string): unknown {
-  if (!error) return error
-  return redactSecretLiterals(
-    diagnosticErrorFromUnknown(error) ?? error,
-    [rootPath, rootPath.replace(/\\/g, '/')],
-    '<skill>'
-  )
 }
 
 function isMarkdownFile(filePath: string): boolean {

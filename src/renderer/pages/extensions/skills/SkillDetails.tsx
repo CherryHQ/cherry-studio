@@ -41,6 +41,7 @@ import { skillErrorCodes } from '@shared/ipc/errors/skill'
 import type { SkillRemoteUpdateCheck } from '@shared/types/skill'
 import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
+import { maskSkillRoot } from './maskSkillRoot'
 import { SkillFileBrowser, type SkillFileBrowserHandles } from './SkillFileBrowser'
 
 const logger = loggerService.withContext('SkillDetails')
@@ -141,6 +142,17 @@ export function SkillDetails({ skillId }: { skillId: string }) {
     return true
   }
 
+  // A flush failure is a failed save of the editor's edits, so it gets the editor's summary and Skill-root mask.
+  const toastRemoteFailure = (remoteSummary: string, operation: string, error: unknown) => {
+    const flushFailed = operation === 'skill.files.flush'
+    const rootPath = folder.data?.rootPath
+    toastAppError(
+      flushFailed ? t('settings.skills.editor.saveFailed') : remoteSummary,
+      flushFailed && rootPath ? maskSkillRoot(error, rootPath) : error,
+      { source: 'skills', operation, recordId: skillId }
+    )
+  }
+
   const checkRemoteUpdate = async () => {
     setCheckingRemote(true)
     // Pending edits are saved and synced first; a failure there never reached the remote.
@@ -170,11 +182,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
       setRemoteCheck(result)
     } catch (error) {
       logger.error('Failed to check Skill update', error as Error, { skillId })
-      toastAppError(t('settings.skills.remote.checkFailed'), error, {
-        source: 'skills',
-        operation,
-        recordId: skillId
-      })
+      toastRemoteFailure(t('settings.skills.remote.checkFailed'), operation, error)
     } finally {
       setCheckingRemote(false)
     }
@@ -206,11 +214,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
         setTimeout(() => void checkRemoteUpdate(), 0)
       } else {
         logger.error('Failed to apply Skill update', error as Error, { skillId })
-        toastAppError(t('settings.skills.remote.applyFailed'), error, {
-          source: 'skills',
-          operation,
-          recordId: skillId
-        })
+        toastRemoteFailure(t('settings.skills.remote.applyFailed'), operation, error)
       }
     } finally {
       setApplyingRemote(false)
