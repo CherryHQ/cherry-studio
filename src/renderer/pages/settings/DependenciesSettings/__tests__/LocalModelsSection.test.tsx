@@ -51,6 +51,8 @@ const EMBEDDING = 'qwen3-embedding-0.6b'
 const OCR = 'pp-ocrv6-medium'
 
 const HOST = {
+  platform: 'darwin',
+  arch: 'arm64',
   cpu: 'Apple M5',
   gpu: 'Apple M5 GPU',
   totalBytes: 24 * 1024 ** 3,
@@ -84,6 +86,11 @@ const cardNamed = (name: string) => screen.getAllByRole('listitem').find((item) 
 
 async function openMachinePopover(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: /settings\.dependencies\.localModels\.machine\.label/ }))
+}
+
+async function openAdvanced(user: ReturnType<typeof userEvent.setup>) {
+  await openMachinePopover(user)
+  await user.click(await screen.findByRole('button', { name: 'settings.dependencies.localModels.machine.advanced' }))
 }
 
 describe('LocalModelsSection', () => {
@@ -191,59 +198,58 @@ describe('LocalModelsSection', () => {
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id })
   })
 
-  it('shows a supported acceleration switch and persists the user choice', async () => {
+  it('reads runtime installations on demand and persists the embedding and OCR acceleration switch', async () => {
     const user = userEvent.setup()
-    mockRoutes((route) => {
-      if (route === 'local_model.get_acceleration_capability') return Promise.resolve({ supported: true })
-      return Promise.resolve()
-    })
-
+    mockRoutes((route) =>
+      route === 'local_model.get_runtime_info'
+        ? {
+            onnxProvider: 'coreml',
+            runtimes: [
+              { id: 'onnxruntime-node', installed: true },
+              { id: 'mlx-node', installed: false }
+            ]
+          }
+        : undefined
+    )
     render(<LocalModelsSection />)
     await openMachinePopover(user)
-
+    expect(mockRequest).not.toHaveBeenCalledWith('local_model.get_runtime_info')
+    expect(screen.queryByText('Apple M5 GPU')).not.toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: 'settings.dependencies.localModels.machine.advanced' })
+    await user.click(toggle)
     const acceleration = await screen.findByRole('switch', {
       name: /settings\.dependencies\.localModels\.acceleration\.label/
     })
     expect(acceleration).not.toBeChecked()
-
-    await user.click(acceleration)
-
-    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.hardware_acceleration.enabled')).toBe(true)
-  })
-
-  it('hides the acceleration switch when the main process reports no supported provider', async () => {
-    mockRoutes((route) => {
-      if (route === 'local_model.get_acceleration_capability') return Promise.resolve({ supported: false })
-      return Promise.resolve()
-    })
-
-    render(<LocalModelsSection />)
-
-    await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.get_acceleration_capability'))
-    await openMachinePopover(userEvent.setup())
-    expect(await screen.findByText('Apple M5')).toBeInTheDocument()
-    expect(
-      screen.queryByRole('switch', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
-    ).not.toBeInTheDocument()
-  })
-
-  it('logs acceleration capability probe failures while keeping the switch hidden', async () => {
-    const error = new Error('capability probe failed')
-    const warnSpy = vi.spyOn(mockRendererLoggerService, 'warn').mockImplementation(() => {})
-    mockRoutes((route) => {
-      if (route === 'local_model.get_acceleration_capability') return Promise.reject(error)
-      return Promise.resolve()
-    })
-
-    render(<LocalModelsSection />)
-
-    await waitFor(() =>
-      expect(warnSpy).toHaveBeenCalledWith('Failed to detect local inference hardware acceleration', error)
+    expect(screen.getByText('ONNX Runtime').parentElement).toHaveTextContent(
+      'settings.dependencies.localModels.machine.installed'
     )
-    await openMachinePopover(userEvent.setup())
-    expect(
-      screen.queryByRole('switch', { name: /settings\.dependencies\.localModels\.acceleration\.label/ })
-    ).not.toBeInTheDocument()
+    expect(screen.getByText('MLX').parentElement).toHaveTextContent(
+      'settings.dependencies.localModels.machine.notInstalled'
+    )
+    await user.click(acceleration)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.hardware_acceleration.enabled')).toBe(true)
+    await user.click(toggle)
+    expect(screen.queryByText('ONNX Runtime')).not.toBeInTheDocument()
+  })
+
+  it('lists installed runtimes without an acceleration switch on CPU-only hosts', async () => {
+    mockRoutes(() => ({ onnxProvider: 'cpu', runtimes: [{ id: 'onnxruntime-node', installed: true }] }))
+    render(<LocalModelsSection />)
+    await openAdvanced(userEvent.setup())
+    expect(await screen.findByText('ONNX Runtime')).toBeInTheDocument()
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+  })
+
+  it('keeps hardware details visible if runtime discovery fails', async () => {
+    const error = new Error('runtime probe failed')
+    const warnSpy = vi.spyOn(mockRendererLoggerService, 'warn').mockImplementation(() => {})
+    mockRoutes((route) => (route === 'local_model.get_runtime_info' ? Promise.reject(error) : undefined))
+    render(<LocalModelsSection />)
+    await openAdvanced(userEvent.setup())
+    await waitFor(() => expect(warnSpy).toHaveBeenCalledWith('Failed to read local runtimes', error))
+    expect(screen.getByText('Apple M5 GPU')).toBeInTheDocument()
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   })
 
   it('renders live percent, and cancelling neither fails nor shows a failure notice', async () => {
@@ -836,7 +842,7 @@ describe('LocalModelsSection', () => {
     expect(screen.getByText('Qwen4 35B A3B')).toBeInTheDocument()
   })
 
-  it('lists a detected NPU as not enabled and leaves the row out when none was found', async () => {
+  it('lists a detected NPU under advanced and leaves the row out when none was found', async () => {
     const user = userEvent.setup()
     const listWith = (host: typeof HOST & { npu?: string }) =>
       mockRequest.mockImplementation(async (route) =>
@@ -845,15 +851,14 @@ describe('LocalModelsSection', () => {
 
     listWith({ ...HOST, npu: 'NPU Compute Accelerator Device' })
     const { unmount } = render(<LocalModelsSection />)
-    await openMachinePopover(user)
+    await openAdvanced(user)
     expect(await screen.findByText('NPU Compute Accelerator Device')).toBeInTheDocument()
-    expect(screen.getByText('settings.dependencies.localModels.machine.npuNotEnabled')).toBeInTheDocument()
     unmount()
 
     listWith(HOST)
     render(<LocalModelsSection />)
-    await openMachinePopover(user)
-    await screen.findByText('settings.dependencies.localModels.machine.memory')
+    await openAdvanced(user)
+    await screen.findByText('Apple M5 GPU')
     expect(screen.queryByText('settings.dependencies.localModels.machine.npu')).not.toBeInTheDocument()
   })
 
@@ -917,17 +922,100 @@ describe('LocalModelsSection', () => {
     expect(container.querySelector('[aria-busy="true"]')).not.toBeInTheDocument()
   })
 
-  it('shows the machine the fit ratings were computed for', async () => {
-    mockRoutes(() => ({ supported: false }))
+  it('only samples memory while visible, without reloading the model list or overlapping requests', async () => {
+    const user = userEvent.setup()
+    const reading = Promise.withResolvers<number>()
+    const read = vi.fn().mockReturnValueOnce(reading.promise).mockResolvedValue(1024)
+    mockRoutes((route) => (route === 'local_model.get_available_memory' ? read() : undefined))
+    render(<LocalModelsSection />)
+    await screen.findAllByRole('listitem')
+    expect(read).not.toHaveBeenCalled()
+    await openMachinePopover(user)
+    expect(read).toHaveBeenCalledTimes(1)
+    vi.useFakeTimers()
+    const hidden = vi.spyOn(document, 'hidden', 'get')
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000)
+      })
+      expect(read).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        reading.resolve(2048)
+        await reading.promise
+      })
+      const progress = screen.getByRole('progressbar', { name: 'settings.dependencies.localModels.machine.unified' })
+      expect(progress).toHaveAttribute('value', '2048')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000)
+      })
+      expect(progress).toHaveAttribute('value', '1024')
+      hidden.mockReturnValue(true)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000)
+      })
+      expect(read).toHaveBeenCalledTimes(2)
+      hidden.mockReturnValue(false)
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(read).toHaveBeenCalledTimes(3)
+      expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.list')).toHaveLength(1)
+    } finally {
+      hidden.mockRestore()
+      vi.useRealTimers()
+    }
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it('shows a single unified memory pool on Apple Silicon and keeps technical details collapsed', async () => {
+    mockRoutes(() => undefined)
     render(<LocalModelsSection />)
     await openMachinePopover(userEvent.setup())
-
     const popover = within(await screen.findByRole('dialog'))
     expect(popover.getByText('Apple M5')).toBeInTheDocument()
-    expect(popover.getByText('Apple M5 GPU')).toBeInTheDocument()
-    expect(popover.getByText('settings.dependencies.localModels.machine.backendAuto')).toBeInTheDocument()
-    expect(popover.getByText('settings.dependencies.localModels.machine.memoryValue')).toBeInTheDocument()
+    expect(popover.getByText('macOS · arm64')).toBeInTheDocument()
+    expect(
+      popover.getByRole('progressbar', { name: 'settings.dependencies.localModels.machine.unified' })
+    ).toHaveAttribute('value', String(HOST.availableBytes))
+    expect(popover.getAllByRole('progressbar')).toHaveLength(1)
+    expect(popover.queryByText('Metal')).not.toBeInTheDocument()
   })
+
+  it.each([undefined, 0, 2 * 1024 ** 3])(
+    'shows dedicated VRAM without inventing a free capacity (%s)',
+    async (freeBytes) => {
+      const host = {
+        ...HOST,
+        platform: 'win32',
+        arch: 'x64',
+        cpu: 'Intel Core',
+        gpu: 'GeForce RTX',
+        gpuVendor: 'nvidia',
+        vram: { totalBytes: 8 * 1024 ** 3, freeBytes },
+        fellBackToCpu: true
+      }
+      mockRequest.mockImplementation(async (route) =>
+        route === 'local_model.list' ? { ...LISTED_MODELS, host } : undefined
+      )
+      render(<LocalModelsSection />)
+      await openMachinePopover(userEvent.setup())
+      const popover = within(await screen.findByRole('dialog'))
+      expect(popover.getByText('GeForce RTX')).toBeInTheDocument()
+      expect(popover.getByText('settings.dependencies.localModels.engine.fallback')).toBeInTheDocument()
+      expect(popover.getAllByRole('progressbar')).toHaveLength(freeBytes === undefined ? 1 : 2)
+      expect(
+        popover.getByText(
+          freeBytes === undefined
+            ? 'settings.dependencies.localModels.machine.vram'
+            : 'settings.dependencies.localModels.machine.freeVram'
+        )
+      ).toBeInTheDocument()
+    }
+  )
 
   it('hides unsupported model downloads while retaining the supported ASR card', async () => {
     mockRequest.mockImplementation(async (route) => {

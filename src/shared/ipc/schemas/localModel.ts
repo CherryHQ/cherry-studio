@@ -5,6 +5,7 @@ import { localChatSettingsPatchSchema, localChatSettingsSchema } from '@shared/d
 import {
   isValidLocalModelBundleId,
   LOCAL_CHAT_MODEL_FITS,
+  LOCAL_INFERENCE_RUNTIMES,
   LOCAL_MODEL_DOWNLOAD_RESULTS,
   LOCAL_MODEL_ERROR_CODES,
   LOCAL_MODEL_HARDWARE_VENDORS,
@@ -49,9 +50,13 @@ export const localModelRequestSchemas = {
     input: bundleInput.extend({ settings: localChatSettingsPatchSchema }),
     output: z.void()
   }),
-  'local_model.get_acceleration_capability': defineRoute({
+  'local_model.get_available_memory': defineRoute({ input: z.void(), output: z.number().nonnegative() }),
+  'local_model.get_runtime_info': defineRoute({
     input: z.void(),
-    output: z.object({ supported: z.boolean() })
+    output: z.object({
+      onnxProvider: z.enum(['coreml', 'directml', 'cpu']),
+      runtimes: z.array(z.object({ id: z.enum(LOCAL_INFERENCE_RUNTIMES), installed: z.boolean() }))
+    })
   }),
   // Everything installable, in catalog order. `task` is what the cards render
   // their name/icon from, so a new bundle needs no component change. Chat models add the
@@ -61,7 +66,12 @@ export const localModelRequestSchemas = {
     input: z.void(),
     output: z.object({
       host: z.object({
+        platform: z.string(),
+        arch: z.string(),
         cpu: z.string(),
+        vram: z
+          .object({ totalBytes: z.number().positive(), freeBytes: z.number().nonnegative().optional() })
+          .optional(),
         gpu: z.string().optional(),
         /** Vendor of {@link gpu}; the chat models tuned for it are this machine's. */
         gpuVendor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).optional(),

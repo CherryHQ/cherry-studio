@@ -1,5 +1,6 @@
 import type { DownloadUrls, ModelProvenance } from '@cherrystudio/provider-registry'
 import type { PathKey } from '@main/core/paths/pathRegistry'
+import type { LOCAL_INFERENCE_RUNTIMES } from '@shared/data/presets/localModel'
 
 import ffmpegRelease from './ffmpegRelease.json'
 import llamaServerRelease from './llamaServerRelease.json'
@@ -35,13 +36,7 @@ export interface SharedArtifact {
   provenance?: ModelProvenance
 }
 
-export type SharedArtifactId =
-  | 'onnxruntime-node'
-  | 'sherpa-onnx'
-  | 'mlx-node'
-  | 'node-llama-cpp'
-  | 'llama-server'
-  | 'ffmpeg'
+export type SharedArtifactId = (typeof LOCAL_INFERENCE_RUNTIMES)[number] | 'ffmpeg'
 
 /** The files one platform needs, and where they sit inside the tarball. */
 export interface RuntimeArchive {

@@ -270,11 +270,32 @@ it('groups exactly the AMD-measured builds under AMD and leaves every other mode
   ])
 })
 
+it('reports only supported inference runtimes and checks installations independently of model status', ({
+  onTestFinished
+}) => {
+  vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => '26.1' })
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  isArtifactReady.mockImplementation((id) => id === 'sherpa-onnx')
+  const info = localModelRequestSchemas['local_model.get_runtime_info'].output.parse(localModelService.getRuntimeInfo())
+  expect(info.runtimes.filter((r) => r.installed)).toEqual([{ id: 'sherpa-onnx', installed: true }])
+  expect(info.runtimes.some((r) => r.id === 'mlx-node')).toBe(false)
+  vi.stubGlobal('process', { ...process, getSystemVersion: () => '26.2' })
+  expect(localModelService.getRuntimeInfo().runtimes).toContainEqual({ id: 'mlx-node', installed: false })
+})
+
 it('reports the machine the fit ratings were computed for, falling back to CPU without an accelerator', async () => {
   const { host } = await localModelService.listModels()
   expect(host.totalBytes).toBe(os.totalmem())
   expect(host.backend).toBe(process.platform === 'darwin' ? 'metal' : 'cpu')
-  expect(host).toMatchObject({ gpu: 'Test GPU', gpuVendor: 'amd', npu: 'Test NPU' })
+  expect(host).toMatchObject({
+    platform: process.platform,
+    arch: process.arch,
+    gpu: 'Test GPU',
+    gpuVendor: 'amd',
+    npu: 'Test NPU'
+  })
   // Exactly one engine is in use, and it is the backend the ratings were computed for.
   expect(host.engines.filter(({ status }) => status === 'active')).toEqual([
     { backend: host.backend, status: 'active' }
@@ -483,6 +504,25 @@ it('reports CPU fallback only while the preferred GPU runtime is incomplete', as
     detected.mockRestore()
     Object.defineProperty(process, 'platform', { value: platform })
   }
+})
+
+it('keeps shared GPU memory out of the dedicated VRAM display and preserves a zero free reading', async ({
+  onTestFinished
+}) => {
+  const acceleration = await import('../acquisition/llamaAcceleration')
+  vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64' })
+  const gpu = vi.spyOn(acceleration, 'readGpu').mockResolvedValue({ name: 'Test GPU', dedicatedVramBytes: 4096 })
+  const memory = vi.spyOn(acceleration, 'readLlamaGpuMemory')
+  onTestFinished(() => {
+    gpu.mockRestore()
+    memory.mockRestore()
+    vi.unstubAllGlobals()
+  })
+  memory.mockResolvedValueOnce({ kind: 'shared' })
+  expect((await localModelService.listModels()).host.vram).toBeUndefined()
+  memory.mockResolvedValueOnce({ kind: 'dedicated', totalBytes: 8192, freeBytes: 0 })
+  expect((await localModelService.listModels()).host.vram).toEqual({ totalBytes: 8192, freeBytes: 0 })
+  expect((await localModelService.listModels()).host.vram).toEqual({ totalBytes: 4096 })
 })
 
 it('passes dedicated GPU VRAM from readGpu when readLlamaGpuMemory is unavailable (Intel Arc Pro B60)', async () => {

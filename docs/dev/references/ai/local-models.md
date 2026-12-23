@@ -425,9 +425,10 @@ Commands use one generic IPC surface (`local_model.*`), addressed by bundle id:
 
 | Route | Purpose |
 |---|---|
-| `list` | Available and local models, with each bundle's `task` (and a chat model's memory fit and the GPU vendor it is tuned for), plus the `host` snapshot those fits were computed from (CPU, GPU name and vendor, a detected NPU, total and available memory, free disk, the active backend, every chat backend's status, and whether a GPU runtime fell back to CPU) |
+| `list` | Available and local models, with each bundle's `task` (and a chat model's memory fit and the GPU vendor it is tuned for), plus the `host` snapshot those fits were computed from (platform, architecture, CPU, dedicated VRAM when reported, GPU name and vendor, a detected NPU, total and available memory, free disk, the active backend, every chat backend's status, and whether a GPU runtime fell back to CPU) |
 | `get_status` / `download` / `cancel` / `remove` | That bundle's lifecycle |
-| `get_acceleration_capability` | Whether this platform has a hardware provider |
+| `get_available_memory` | Available RAM in bytes. While visible, the machine popover samples this value every two seconds without repeating hardware probes or model recommendations. |
+| `get_runtime_info` | Supported inference runtimes and their installation status, plus the ONNX provider available with acceleration enabled |
 
 Live state is not a second command response or a custom event. `LocalModelService` is the
 only writer of the session-only Shared Cache map `local_model.statuses`; each entry contains
@@ -456,9 +457,9 @@ grid. The vendor filter applies to chat models only: Recommended lists those wit
 and each vendor lists the bundles a team measurement tuned for it. The host's GPU vendor is marked
 as this machine. Chat models rated
 Incompatible (or unsupported on this platform) stay hidden behind a count until the user reveals
-them, searches for them, or filters by download state. The header button shows the `host`
-snapshot (a detected NPU is listed as not enabled; nothing runs on it), lists the chat backends on
-demand, and holds the embedding/OCR acceleration switch. Shipping a new task therefore
+them, searches for them, or filters by download state. The header button shows the host and available resources. Advanced details include detected
+hardware, chat backends and the embedding/OCR acceleration switch. Expanding them reads
+runtime installations independently of model downloads. An installation does not imply active inference. Shipping a new task therefore
 needs no new route or handler, but does require the catalog, shared vocabulary and presentation
 described below.
 

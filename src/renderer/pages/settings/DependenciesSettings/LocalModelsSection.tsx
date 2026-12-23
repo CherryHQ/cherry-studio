@@ -6,8 +6,6 @@ import {
   CircleAlert,
   CircleHelp,
   CirclePause,
-  ChevronRight,
-  Cpu,
   Download,
   Ellipsis,
   ExternalLink,
@@ -23,7 +21,7 @@ import {
   X
 } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { ModelTask } from '@cherrystudio/provider-registry'
@@ -35,24 +33,17 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuTrigger,
-  HelpTooltip,
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
-  Label,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   Progress,
   SegmentedControl,
   Skeleton,
-  Switch,
   Tooltip
 } from '@cherrystudio/ui'
 import { type IconRef, modelIconRef, providerIconRef, useIcon } from '@cherrystudio/ui/icons'
 import { dataApiService } from '@data/DataApiService'
 import { useSharedCacheValue } from '@data/hooks/useCache'
-import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
 import {
@@ -80,6 +71,8 @@ import {
 } from '@shared/data/presets/localModel'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
+
+import { MachineButton } from './MachineButton'
 
 const logger = loggerService.withContext('LocalModelsSection')
 
@@ -175,14 +168,6 @@ function formatEta(seconds: number): string {
   const remMins = mins % 60
   return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`
 }
-
-const ENGINE_STATUS_KEYS = {
-  active: 'settings.dependencies.localModels.engine.active',
-  available: 'settings.dependencies.localModels.engine.available',
-  notApplicable: 'settings.dependencies.localModels.engine.notApplicable'
-} as const
-
-const BACKEND_LABELS = { metal: 'Metal', cuda: 'CUDA', vulkan: 'Vulkan', cpu: 'CPU' } as const
 
 /** Display metadata belongs to the installed model, not its task. */
 const MODEL_CARDS = {
@@ -726,121 +711,6 @@ const ModelRow: FC<ModelRowProps> = ({
   )
 }
 
-/** The machine the fit ratings describe; the embedding/OCR acceleration preference lives with it. */
-const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ host, accelerationSupported }) => {
-  const { t } = useTranslation()
-  const accelerationId = useId()
-  const [hardwareAccelerationEnabled, setHardwareAccelerationEnabled] = usePreference(
-    'feature.local_model.hardware_acceleration.enabled'
-  )
-  const [showEngines, setShowEngines] = useState(false)
-  const total = formatFileSize(host.totalBytes)
-  const row = (labelKey: string, value: ReactNode) => (
-    <>
-      <dt className="text-muted-foreground">{t(labelKey)}</dt>
-      <dd className="m-0 text-right text-foreground">{value}</dd>
-    </>
-  )
-
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="h-8 max-w-80 gap-2 font-normal text-muted-foreground">
-          <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
-          <Cpu className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>{t('settings.dependencies.localModels.machine.label')}</span>
-          <span className="truncate font-medium text-foreground">{host.cpu ? `${host.cpu} · ${total}` : total}</span>
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 space-y-3 text-xs">
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
-          {host.cpu && row('settings.dependencies.localModels.machine.cpu', host.cpu)}
-          {/* An integrated GPU often reports the same name as the SoC. */}
-          {host.gpu && host.gpu !== host.cpu && row('settings.dependencies.localModels.machine.gpu', host.gpu)}
-          {row(
-            'settings.dependencies.localModels.machine.memory',
-            t('settings.dependencies.localModels.machine.memoryValue', {
-              total,
-              available: formatFileSize(host.availableBytes)
-            })
-          )}
-          {host.npu &&
-            row(
-              'settings.dependencies.localModels.machine.npu',
-              <>
-                {host.npu}
-                <span className="block text-foreground-tertiary">
-                  {t('settings.dependencies.localModels.machine.npuNotEnabled')}
-                </span>
-              </>
-            )}
-          {host.diskFreeBytes !== undefined &&
-            row('settings.dependencies.localModels.machine.disk', formatFileSize(host.diskFreeBytes))}
-        </dl>
-        <div className="space-y-2 border-border-subtle border-t pt-3">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-muted-foreground">{t('settings.dependencies.localModels.machine.backend')}</span>
-            <span className="font-medium text-foreground">
-              {t('settings.dependencies.localModels.machine.backendAuto', { name: BACKEND_LABELS[host.backend] })}
-            </span>
-          </div>
-          {host.fellBackToCpu && (
-            <p className="flex items-start gap-1.5 rounded-md bg-warning-subtle px-2 py-1.5 text-warning-subtle-foreground">
-              <CircleAlert className="mt-px size-3.5 shrink-0 text-current" aria-hidden="true" />
-              {t('settings.dependencies.localModels.engine.fallback')}
-            </p>
-          )}
-          {host.engines.length > 1 &&
-            (showEngines ? (
-              <ul className="m-0 list-none space-y-1 p-0">
-                {host.engines.map((engine) => (
-                  <li
-                    key={engine.backend}
-                    className={cn(
-                      'flex items-center justify-between',
-                      engine.status === 'notApplicable' ? 'text-foreground-tertiary' : 'text-foreground'
-                    )}>
-                    <span>{BACKEND_LABELS[engine.backend]}</span>
-                    <span
-                      className={
-                        engine.status === 'active' ? 'text-success-subtle-foreground' : 'text-foreground-tertiary'
-                      }>
-                      {t(ENGINE_STATUS_KEYS[engine.status])}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <Button
-                variant="link"
-                size="sm"
-                className="h-auto gap-0.5 p-0 text-link text-xs"
-                onClick={() => setShowEngines(true)}>
-                {t('settings.dependencies.localModels.machine.showEngines')}
-                <ChevronRight className="size-3" />
-              </Button>
-            ))}
-        </div>
-        {accelerationSupported && (
-          <div className="flex items-center justify-between gap-3 border-border-subtle border-t pt-3">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <Label htmlFor={accelerationId} className="cursor-pointer font-normal text-foreground text-xs">
-                {t('settings.dependencies.localModels.acceleration.label')}
-              </Label>
-              <HelpTooltip content={t('settings.dependencies.localModels.acceleration.description')} />
-            </div>
-            <Switch
-              id={accelerationId}
-              checked={hardwareAccelerationEnabled}
-              onCheckedChange={(enabled) => void setHardwareAccelerationEnabled(enabled)}
-            />
-          </div>
-        )}
-      </PopoverContent>
-    </Popover>
-  )
-}
-
 /**
  * Local model download rows, one per installable bundle as reported by the registry.
  * Language models come first; each remaining task renders in its own group.
@@ -852,7 +722,6 @@ const LocalModelsSection: FC = () => {
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
   const agentCreated = useRef(false)
   const [loading, setLoading] = useState(true)
-  const [accelerationSupported, setAccelerationSupported] = useState(false)
   const [models, setModels] = useState<ListedModel[]>([])
   const [host, setHost] = useState<Host>()
   const [tab, setTab] = useState<CategoryTab>('all')
@@ -861,19 +730,6 @@ const LocalModelsSection: FC = () => {
   const snapshots = useSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
   const registryRevision = useSharedCacheValue(LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY) ?? 0
   const statusOf = (id: LocalModelBundleId) => snapshots?.[id]?.status ?? 'not_downloaded'
-
-  useEffect(() => {
-    let mounted = true
-    void ipcApi
-      .request('local_model.get_acceleration_capability')
-      .then(({ supported }) => {
-        if (mounted) setAccelerationSupported(supported)
-      })
-      .catch((error) => logger.warn('Failed to detect local inference hardware acceleration', error as Error))
-    return () => {
-      mounted = false
-    }
-  }, [])
 
   useEffect(() => {
     let mounted = true
@@ -1018,9 +874,7 @@ const LocalModelsSection: FC = () => {
       <SettingsPageHeader
         title={t('settings.dependencies.localModels.title')}
         help={t('settings.dependencies.localModels.description')}
-        action={
-          host && !unsupported ? <MachineButton host={host} accelerationSupported={accelerationSupported} /> : null
-        }
+        action={host && !unsupported ? <MachineButton host={host} /> : null}
       />
       {loading ? (
         <div aria-busy="true" className="min-w-0">

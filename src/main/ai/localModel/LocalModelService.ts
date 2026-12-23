@@ -8,7 +8,7 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
-import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK } from '@shared/data/presets/localModel'
+import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK, LOCAL_INFERENCE_RUNTIMES } from '@shared/data/presets/localModel'
 import type {
   LocalModelBundleId,
   LocalModelDownloadResult,
@@ -24,7 +24,7 @@ import {
   readMetalWorkingSetBytes
 } from './acquisition/llamaAcceleration'
 import { readNpuName } from './acquisition/npuDetection'
-import { getSharedArtifact } from './acquisition/runtimeArtifacts'
+import { getSharedArtifact, isArtifactSupported } from './acquisition/runtimeArtifacts'
 import { setChatRecommendations } from './capabilities/llm/chatSettings'
 import { type ChatModelHost, chatModelMemoryFit } from './capabilities/llm/memoryFit'
 import {
@@ -59,7 +59,7 @@ import {
   type InstallationInterruption
 } from './installation/modelResources'
 import { runtimeArtifactManager } from './installation/RuntimeArtifactManager'
-import { isLocalInferenceHardwareAccelerationSupported } from './runtime/inferenceAcceleration'
+import { resolveLocalInferenceProfile } from './runtime/inferenceAcceleration'
 import { requiredArtifacts } from './runtime/modelRuntime'
 
 const logger = loggerService.withContext('LocalModelService')
@@ -291,8 +291,17 @@ export class LocalModelService extends BaseService {
     })
     // The same snapshot the fit ratings were computed from, so the page can explain them.
     const { cpu, totalBytes, availableBytes, backend } = host
+    // Metal's working set and shared GPU memory both draw from system RAM.
+    const dedicated = host.gpuMemory?.kind === 'dedicated' ? host.gpuMemory : undefined
+    const vramBytes =
+      process.platform === 'darwin' || host.gpuMemory?.kind === 'shared'
+        ? undefined
+        : (dedicated?.totalBytes ?? gpu?.dedicatedVramBytes)
     return {
       host: {
+        platform: process.platform,
+        arch: process.arch,
+        vram: vramBytes ? { totalBytes: vramBytes, freeBytes: dedicated?.freeBytes } : undefined,
         cpu,
         gpu: gpu?.name,
         gpuVendor: gpu?.vendor,
@@ -479,8 +488,14 @@ export class LocalModelService extends BaseService {
     return getBundleStatus(this.statusBundle(modelId), this.interruptions.get(modelId)).status === 'ready'
   }
 
-  isHardwareAccelerationSupported(): boolean {
-    return isLocalInferenceHardwareAccelerationSupported()
+  getRuntimeInfo() {
+    return {
+      onnxProvider: resolveLocalInferenceProfile(true).id,
+      runtimes: LOCAL_INFERENCE_RUNTIMES.filter((id) => isArtifactSupported(getSharedArtifact(id))).map((id) => ({
+        id,
+        installed: runtimeArtifactManager.isReady(id)
+      }))
+    }
   }
 
   private statusBundle(id: LocalModelBundleId) {
