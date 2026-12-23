@@ -3,6 +3,8 @@ import { PassThrough, Readable } from 'node:stream'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { classifyErrorCategory } from '@shared/utils/errorCategory'
+
 import type { LlmGenerationRequest } from '../../../capabilities/llm/protocol'
 
 const { spawnMock, agentRequestMock, agentDestroyMock } = vi.hoisted(() => ({
@@ -22,7 +24,8 @@ vi.mock('undici', () => ({
   }
 }))
 
-const { generateMultimodal, stopMultimodalServer } = await import('../multimodalServer')
+const { formatLlamaServerExitDiagnostic, generateMultimodal, stopMultimodalServer } =
+  await import('../multimodalServer')
 
 function makeChildProcess() {
   const proc = new EventEmitter() as EventEmitter & {
@@ -110,5 +113,61 @@ describe('multimodalServer', () => {
       { type: 'context_info', effectiveContextSize: 4096 },
       { type: 'text', delta: 'ok' }
     ])
+  })
+
+  it('omits --mmproj and --video-ffmpeg-dir for text-only llama-server requests', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 32768 } }), dump: async () => undefined }
+        }
+      }
+      const sse =
+        'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}\n\ndata: [DONE]\n\n'
+      return { statusCode: 200, body: Readable.from([Buffer.from(sse)]) }
+    })
+
+    const run = generateMultimodal(
+      { ...REQUEST, multimodal: { executable: '/tmp/llama-server' } },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22345\n')
+    await run
+
+    const spawnedArgs = spawnMock.mock.calls[0][1] as string[]
+    expect(spawnedArgs).toContain('--model')
+    expect(spawnedArgs).not.toContain('--mmproj')
+    expect(spawnedArgs).not.toContain('--video-ffmpeg-dir')
+  })
+
+  it('prioritizes actionable error lines ahead of startup noise when llama-server exits', async () => {
+    const qwen4Diagnostic = formatLlamaServerExitDiagnostic([
+      '0.00.268.212 I cmn common_param: verbosity = 3',
+      '0.00.268.542 I srv init_listene: The UI is disabled',
+      "0.00.277.462 I srv load_model: loading model 'Qwen4.gguf'",
+      "0.02.907.066 E llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'",
+      '0.02.907.082 E llama_model_load_from_file_impl: failed to load model',
+      '0.03.243.006 I srv operator(): cleaning up before exit...',
+      '0.03.247.121 E srv server_run_i: exiting due to model loading error'
+    ])
+    expect(qwen4Diagnostic.startsWith('0.02.907.066 E llama_model_load:')).toBe(true)
+    expect(qwen4Diagnostic).toContain("unknown pre-tokenizer type: 'qwen4'")
+    expect(qwen4Diagnostic).not.toContain('verbosity = 3')
+    expect(qwen4Diagnostic).not.toContain('exiting due to model loading error')
+
+    const oomDiagnostic = formatLlamaServerExitDiagnostic([
+      '0.00.289.304 I srv init_listene: Use --ui/--no-ui to enable/disable',
+      'ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory',
+      '0.44.078.799 E ggml_backend_buft_alloc_buffer_n_default: failed to allocate Vulkan0 buffer of size 1073741824',
+      '0.44.083.157 E llama_init_from_model: failed to initialize the context: failed to allocate buffer for kv cache'
+    ])
+    expect(oomDiagnostic).toContain('ErrorOutOfDeviceMemory')
+    expect(oomDiagnostic).toContain('failed to allocate buffer for kv cache')
+    expect(classifyErrorCategory({ text: `Local llama-server exited (1): ${oomDiagnostic}` })).toBe('prefill_memory')
   })
 })

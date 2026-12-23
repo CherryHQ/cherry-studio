@@ -91,6 +91,17 @@ describe('scanBundleFiles', () => {
     expect(localModelStorageService.pendingBundleFiles(bundle).map((file) => file.key)).toEqual(['projector'])
   })
 
+  it('never falls back to node-llama-cpp for text-only llama-server bundles without a projector', () => {
+    const bundle: ModelBundle = {
+      ...BUNDLE,
+      requires: ['llama-server'],
+      files: [{ ...BUNDLE.files[0], key: 'weights' }]
+    }
+    writeBundleFile('a.onnx', 20)
+    artifactInstalled.mockReturnValueOnce(true)
+    expect(localModelStorageService.legacyChatDir(bundle)).toBeNull()
+  })
+
   it('keeps the installed server usable for images while a missing video decoder is repaired', () => {
     const bundle: ModelBundle = { ...BUNDLE, requires: ['llama-server', 'ffmpeg'] }
     writeBundleFile('a.onnx', 20)

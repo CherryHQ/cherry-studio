@@ -49,7 +49,7 @@ export interface LlmGenerationRequest extends LlmGenerateInput {
   modelPath: string
   runtime: ChatModelRuntime
   maxInputTokens?: number
-  multimodal?: { executable: string; projector: string; ffmpegDir: string }
+  multimodal?: { executable: string; projector?: string; ffmpegDir?: string }
 }
 
 export type LlmInferenceContract = {

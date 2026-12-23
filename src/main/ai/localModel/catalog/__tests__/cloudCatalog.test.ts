@@ -371,6 +371,24 @@ describe('materializeDynamicChatModel', () => {
     expect(multimodal?.llmModel.inputModalities).toEqual(['text', 'image'])
     expect(multimodal?.display.repoLinks).toEqual(['unsloth/Qwen4-35B-A3B-GGUF'])
 
+    const textOnlyLlamaServer = materializeDynamicChatModel({
+      id: 'minicpm5-test-llama-server',
+      capability: 'llm',
+      name: 'MiniCPM5 Test',
+      fit: null,
+      engine: 'llama-server',
+      files: [
+        {
+          relPath: 'MiniCPM5.gguf',
+          sha256: 'c'.repeat(64),
+          sizeBytes: 9_000_000_000,
+          sources: [{ source: 'modelscope', repo: 'openbmb/MiniCPM5-15B-A2.5B-GGUF' }]
+        }
+      ]
+    })
+    expect(textOnlyLlamaServer?.bundle.requires).toEqual(['llama-server'])
+    expect(textOnlyLlamaServer?.llmModel.inputModalities).toEqual(['text'])
+
     // Built-in bundle IDs are overrides, not duplicate dynamic bundles.
     expect(
       materializeDynamicChatModel({
@@ -730,6 +748,12 @@ describe('checked-in cloudCatalog.json seed contract', () => {
       .map((entry) => materializeDynamicChatModel(entry))
       .filter((item): item is NonNullable<typeof item> => item !== null)
     expect(dynamic).toHaveLength(10)
+
+    const minicpm5 = dynamic.find((item) => item.id === 'minicpm5-15b-a2.5b-q4_k_m')
+    expect(minicpm5?.bundle.requires).toEqual(['llama-server'])
+
+    const profileModelIds = parsed!.officialProfiles.flatMap((profile) => profile.models.map((m) => m.id))
+    expect(profileModelIds.some((id) => id.startsWith('qwen4-'))).toBe(false)
 
     expect(
       matchOfficialProfile(

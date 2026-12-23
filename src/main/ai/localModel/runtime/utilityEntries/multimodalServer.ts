@@ -34,6 +34,33 @@ export async function stopMultimodalServer(): Promise<void> {
   await previous?.stop()
 }
 
+const DIAGNOSTIC_LINE_LIMIT = 80
+const DIAGNOSTIC_CHAR_LIMIT = 600
+const PRIORITY_DIAGNOSTIC_RE =
+  /^\s*[\d.]+\s+E\s|\b(?:error|failed|out of (?:device )?memory|ErrorOutOfDeviceMemory|unknown (?:model architecture|pre-tokenizer))\b/i
+const BOILERPLATE_DIAGNOSTIC_RE = /\b(?:exiting due to model loading error|cleaning up before exit)\b/i
+
+export function formatLlamaServerExitDiagnostic(lines: string[]): string {
+  const unique = (items: string[]) => {
+    const seen = new Set<string>()
+    const result: string[] = []
+    for (const raw of items) {
+      const line = raw.trim()
+      if (!line || seen.has(line)) continue
+      seen.add(line)
+      result.push(line)
+    }
+    return result
+  }
+
+  const cleaned = unique(lines)
+  const prioritized = cleaned.filter((line) => PRIORITY_DIAGNOSTIC_RE.test(line))
+  const specific = prioritized.filter((line) => !BOILERPLATE_DIAGNOSTIC_RE.test(line))
+  const chosen = specific.length > 0 ? specific : prioritized.length > 0 ? prioritized : cleaned.slice(-6)
+  const joined = chosen.join('\n')
+  return joined.length > DIAGNOSTIC_CHAR_LIMIT ? `${joined.slice(0, DIAGNOSTIC_CHAR_LIMIT)}…` : joined
+}
+
 async function loadServer(input: LlmGenerationRequest, signal: AbortSignal) {
   if (resident?.model === input.modelPath && resident.context === input.runtime.maxContextSize) return resident
   await stopMultimodalServer()
@@ -43,43 +70,38 @@ async function loadServer(input: LlmGenerationRequest, signal: AbortSignal) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('LLAMA_'))
   )
-  const child = spawn(
-    executable,
-    [
-      '--model',
-      input.modelPath,
-      '--mmproj',
-      projector,
-      '--video-ffmpeg-dir',
-      ffmpegDir,
-      '--ctx-size',
-      String(input.runtime.maxContextSize),
-      '--parallel',
-      '1',
-      '--host',
-      '127.0.0.1',
-      '--port',
-      '0',
-      '--offline',
-      '--no-webui',
-      '--log-colors',
-      'off'
-    ],
-    {
-      cwd: path.dirname(executable),
-      // llama.cpp's managed child exits on stdin EOF, including when Electron kills the utility process.
-      env: { ...env, LLAMA_SERVER_ROUTER_PORT: '0', LLAMA_API_KEY: key },
-      stdio: ['pipe', 'ignore', 'pipe'],
-      windowsHide: true
-    }
-  )
+  const args = [
+    '--model',
+    input.modelPath,
+    ...(projector ? ['--mmproj', projector] : []),
+    ...(ffmpegDir ? ['--video-ffmpeg-dir', ffmpegDir] : []),
+    '--ctx-size',
+    String(input.runtime.maxContextSize),
+    '--parallel',
+    '1',
+    '--host',
+    '127.0.0.1',
+    '--port',
+    '0',
+    '--offline',
+    '--no-webui',
+    '--log-colors',
+    'off'
+  ]
+  const child = spawn(executable, args, {
+    cwd: path.dirname(executable),
+    // llama.cpp's managed child exits on stdin EOF, including when Electron kills the utility process.
+    env: { ...env, LLAMA_SERVER_ROUTER_PORT: '0', LLAMA_API_KEY: key },
+    stdio: ['pipe', 'ignore', 'pipe'],
+    windowsHide: true
+  })
   const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
   const stop = async () => {
     child.stdin.end()
     child.kill()
     await closed
   }
-  let diagnostic = ''
+  const recentLines: string[] = []
   const url = await new Promise<string>((resolve, reject) => {
     const abort = () => {
       child.kill()
@@ -92,7 +114,11 @@ async function loadServer(input: LlmGenerationRequest, signal: AbortSignal) {
       signal.removeEventListener('abort', abort)
     }
     const onLine = (line: string) => {
-      diagnostic = (diagnostic + '\n' + line).slice(-1500)
+      const trimmed = line.trim()
+      if (trimmed) {
+        recentLines.push(trimmed)
+        if (recentLines.length > DIAGNOSTIC_LINE_LIMIT) recentLines.shift()
+      }
       const match = /listening on (http:\/\/127\.0\.0\.1:\d+)\s*$/.exec(line)
       if (match) {
         cleanup()
@@ -104,7 +130,7 @@ async function loadServer(input: LlmGenerationRequest, signal: AbortSignal) {
     child.once('close', (code) => {
       cleanup()
       if (resident?.key === key) resident = undefined
-      reject(new Error(`Local multimodal runtime exited (${code}): ${diagnostic}`))
+      reject(new Error(`Local llama-server exited (${code}): ${formatLlamaServerExitDiagnostic(recentLines)}`))
     })
   }).catch(async (error) => {
     await stop()

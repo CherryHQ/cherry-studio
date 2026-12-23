@@ -38,7 +38,7 @@ export const CLOUD_CATALOG_URL_GITCODE = `https://raw.gitcode.com/CherryHQ/cherr
 export const DEFAULT_CLOUD_CATALOG_TTL_MS = 6 * 60 * 60 * 1000
 export const CLOUD_CATALOG_FETCH_TIMEOUT_MS = 4000
 
-const CLOUD_CACHE_SCHEMA_VERSION = 2
+const CLOUD_CACHE_SCHEMA_VERSION = 3
 const BUILTIN_BUNDLE_ID_SET = new Set<string>(LOCAL_MODEL_BUNDLE_IDS)
 const SUPPORTED_SOURCES = new Set<ModelSourceId>(['huggingface', 'hf-mirror', 'modelscope'])
 const VALID_SHA256_RE = /^[a-f0-9]{64}$/i
@@ -67,6 +67,7 @@ export const cloudCatalogHostSchema = z.object({
 
 export type CloudCatalogHostInfo = z.infer<typeof cloudCatalogHostSchema>
 
+const cloudModelEngineSchema = z.enum(['llama-server', 'node-llama-cpp'])
 const localizedTextSchema = z.union([z.string(), z.record(z.string(), z.string())])
 const inputModalitySchema = z.enum(['text', 'image', 'audio', 'video'])
 const samplingSchema = z.object({
@@ -134,6 +135,7 @@ const rawCloudModelSchema = z.object({
   contextSize: z.number().int().positive().optional(),
   reason: localizedTextSchema.optional(),
   tunedFor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).nullable().optional(),
+  engine: cloudModelEngineSchema.optional(),
   files: z.array(cloudModelFileSchema).optional(),
   recommendation: recommendationBlockSchema.nullable().optional(),
   display: displayBlockSchema.optional(),
@@ -166,6 +168,7 @@ export interface CloudCatalogModelEntry {
   contextSize?: number
   reason?: CloudLocalizedText
   tunedFor?: LocalModelHardwareVendor | null
+  engine?: z.infer<typeof cloudModelEngineSchema>
   files?: CloudCatalogModelFile[]
 }
 
@@ -238,6 +241,7 @@ const storedEntrySchema = z.object({
   contextSize: z.number().int().positive().optional(),
   reason: localizedTextSchema.optional(),
   tunedFor: z.enum(LOCAL_MODEL_HARDWARE_VENDORS).nullable().optional(),
+  engine: cloudModelEngineSchema.optional(),
   files: z.array(cloudModelFileSchema).optional()
 })
 
@@ -289,6 +293,7 @@ function normalizeModelEntry(raw: z.infer<typeof rawCloudModelSchema>): CloudCat
     ...(contextSize !== undefined && { contextSize }),
     ...(raw.reason !== undefined ? { reason: raw.reason } : rec?.reason !== undefined && { reason: rec.reason }),
     ...(raw.tunedFor !== undefined && { tunedFor: raw.tunedFor }),
+    ...(raw.engine !== undefined && { engine: raw.engine }),
     ...(raw.files !== undefined && { files: raw.files })
   }
 }
@@ -388,7 +393,11 @@ export function materializeDynamicChatModel(entry: CloudCatalogModelEntry): Dyna
     capability: 'llm',
     installDirKey: 'feature.llm.cloud_models',
     rootSubdir: entry.id,
-    requires: hasProjector ? ['llama-server', 'ffmpeg'] : ['node-llama-cpp'],
+    requires: hasProjector
+      ? ['llama-server', 'ffmpeg']
+      : entry.engine === 'llama-server'
+        ? ['llama-server']
+        : ['node-llama-cpp'],
     ...(entry.tunedFor && { tunedFor: entry.tunedFor }),
     runtime: {
       chat: {

@@ -58,7 +58,9 @@ export class LocalModelStorageService {
 
   /** A pre-projector installation can still serve text while its multimodal files are pending. */
   legacyChatDir(bundle: ModelBundle): string | null {
-    if (!bundle.requires.includes('llama-server')) return null
+    if (!bundle.requires.includes('llama-server') || !bundle.files.some((file) => file.key === 'projector')) {
+      return null
+    }
     const weights = bundle.files.filter((file) => file.key !== 'projector')
     const dir = this.resolveInstalledDir({ ...bundle, files: weights })
     return dir && this.isArtifactSupported('node-llama-cpp') && this.isArtifactReady('node-llama-cpp') ? dir : null

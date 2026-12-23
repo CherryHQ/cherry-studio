@@ -98,14 +98,16 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
           getLocalChatSettings(modelId).settings
         configuredContextSize = contextSize
         this.applyIdleTimeout(idleUnloadMinutes)
-        const projector = installedDir && bundle.files.find((file) => file.key === 'projector')
+        const usesLlamaServer = Boolean(installedDir && bundle.requires.includes('llama-server'))
+        const projector = usesLlamaServer ? bundle.files.find((file) => file.key === 'projector') : undefined
+        const hasFfmpeg = usesLlamaServer && bundle.requires.includes('ffmpeg')
         return {
           ...input,
-          ...(projector && {
+          ...(usesLlamaServer && {
             multimodal: {
               executable: localModelStorageService.artifactPath('llama-server'),
-              projector: path.join(modelDir, projector.relPath),
-              ffmpegDir: path.dirname(localModelStorageService.artifactPath('ffmpeg'))
+              ...(projector && { projector: path.join(modelDir, projector.relPath) }),
+              ...(hasFfmpeg && { ffmpegDir: path.dirname(localModelStorageService.artifactPath('ffmpeg')) })
             }
           }),
           maxInputTokens: maxInputTokens || undefined,
