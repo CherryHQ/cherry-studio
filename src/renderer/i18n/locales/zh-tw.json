@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4 秒",
   "settings.messages.process_preview.final_answer": "已確認設定正常，全部 24 項測試通過。",
   "settings.messages.process_preview.intermediate_text": "我先檢查設定，再執行回歸測試。",
+  "settings.messages.process_preview.pause": "暫停預覽動效",
+  "settings.messages.process_preview.resume": "繼續預覽動效",
   "settings.messages.process_preview.section_title": "過程與思考",
   "settings.messages.process_preview.step_read": "檢視",
   "settings.messages.process_preview.step_run": "執行",

@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4 giây",
   "settings.messages.process_preview.final_answer": "Đã xác minh cấu hình và tất cả 24 bài kiểm thử đều đạt.",
   "settings.messages.process_preview.intermediate_text": "Tôi sẽ kiểm tra cấu hình trước rồi chạy các bài kiểm thử.",
+  "settings.messages.process_preview.pause": "Tạm dừng hiệu ứng xem trước",
+  "settings.messages.process_preview.resume": "Tiếp tục hiệu ứng xem trước",
   "settings.messages.process_preview.section_title": "Quá trình và suy luận",
   "settings.messages.process_preview.step_read": "Đọc",
   "settings.messages.process_preview.step_run": "Chạy",

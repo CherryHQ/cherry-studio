@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4 s",
   "settings.messages.process_preview.final_answer": "Configuración verificada y las 24 pruebas superadas.",
   "settings.messages.process_preview.intermediate_text": "Primero revisaré la configuración y luego ejecutaré las pruebas.",
+  "settings.messages.process_preview.pause": "Pausar animación de vista previa",
+  "settings.messages.process_preview.resume": "Reanudar animación de vista previa",
   "settings.messages.process_preview.section_title": "Proceso y razonamiento",
   "settings.messages.process_preview.step_read": "Leer",
   "settings.messages.process_preview.step_run": "Ejecutar",

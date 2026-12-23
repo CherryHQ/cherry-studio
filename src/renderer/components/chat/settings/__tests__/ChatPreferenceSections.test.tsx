@@ -387,6 +387,18 @@ describe('ChatPreferenceSections', () => {
     // Manual tab switch lets the user inspect the completed state at any time.
     await user.click(screen.getByRole('radio', { name: 'settings.messages.process_preview.tab_completed' }))
     expect(screen.getByTestId('message-process-preview')).toHaveAttribute('data-preview-view', 'completed')
+    expect(screen.queryByRole('button', { name: 'settings.messages.process_preview.pause' })).toBeNull()
+
+    // Switching back to live exposes the pause control and stops/resumes live animation cleanly.
+    await user.click(screen.getByRole('radio', { name: 'settings.messages.process_preview.tab_live' }))
+    const pauseButton = screen.getByRole('button', { name: 'settings.messages.process_preview.pause' })
+    expect(pauseButton).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId('message-process-preview')).toHaveAttribute('data-animation-active', 'true')
+
+    await user.click(pauseButton)
+    const resumeButton = screen.getByRole('button', { name: 'settings.messages.process_preview.resume' })
+    expect(resumeButton).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('message-process-preview')).toHaveAttribute('data-animation-active', 'false')
   })
 
   it('syncs the font-size slider draft when the preference changes externally', async () => {

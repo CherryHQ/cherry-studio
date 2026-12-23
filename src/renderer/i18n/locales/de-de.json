@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4 s",
   "settings.messages.process_preview.final_answer": "Konfiguration geprüft und alle 24 Tests bestanden.",
   "settings.messages.process_preview.intermediate_text": "Ich prüfe zuerst die Konfiguration und führe dann die Tests aus.",
+  "settings.messages.process_preview.pause": "Vorschauanimation pausieren",
+  "settings.messages.process_preview.resume": "Vorschauanimation fortsetzen",
   "settings.messages.process_preview.section_title": "Prozess & Denken",
   "settings.messages.process_preview.step_read": "Lesen",
   "settings.messages.process_preview.step_run": "Ausführen",

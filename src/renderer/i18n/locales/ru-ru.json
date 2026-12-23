@@ -6583,6 +6583,8 @@
   "settings.messages.process_preview.elapsed_short": "4 с",
   "settings.messages.process_preview.final_answer": "Конфигурация проверена, все 24 теста пройдены.",
   "settings.messages.process_preview.intermediate_text": "Сначала проверю конфигурацию, затем запущу тесты.",
+  "settings.messages.process_preview.pause": "Приостановить анимацию предпросмотра",
+  "settings.messages.process_preview.resume": "Возобновить анимацию предпросмотра",
   "settings.messages.process_preview.section_title": "Процесс и рассуждения",
   "settings.messages.process_preview.step_read": "Чтение",
   "settings.messages.process_preview.step_run": "Запуск",

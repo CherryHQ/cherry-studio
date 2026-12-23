@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4 วิ",
   "settings.messages.process_preview.final_answer": "ตรวจสอบการตั้งค่าแล้ว และผ่านการทดสอบทั้งหมด 24 รายการ",
   "settings.messages.process_preview.intermediate_text": "ฉันจะตรวจสอบการตั้งค่าก่อน แล้วจึงรันการทดสอบ",
+  "settings.messages.process_preview.pause": "หยุดแอนิเมชันตัวอย่างชั่วคราว",
+  "settings.messages.process_preview.resume": "เล่นแอนิเมชันตัวอย่างต่อ",
   "settings.messages.process_preview.section_title": "กระบวนการและการคิด",
   "settings.messages.process_preview.step_read": "อ่าน",
   "settings.messages.process_preview.step_run": "รัน",

@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4 秒",
   "settings.messages.process_preview.final_answer": "已确认配置正常，全部 24 项测试通过。",
   "settings.messages.process_preview.intermediate_text": "我先检查配置，再运行回归测试。",
+  "settings.messages.process_preview.pause": "暂停预览动效",
+  "settings.messages.process_preview.resume": "继续预览动效",
   "settings.messages.process_preview.section_title": "过程与思考",
   "settings.messages.process_preview.step_read": "查看",
   "settings.messages.process_preview.step_run": "运行",

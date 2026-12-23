@@ -6496,6 +6496,8 @@
   "settings.messages.process_preview.elapsed_short": "4 s",
   "settings.messages.process_preview.final_answer": "Configurația a fost verificată și toate cele 24 de teste au trecut.",
   "settings.messages.process_preview.intermediate_text": "Voi verifica mai întâi configurația, apoi voi rula testele.",
+  "settings.messages.process_preview.pause": "Pune în pauză animația previzualizării",
+  "settings.messages.process_preview.resume": "Reia animația previzualizării",
   "settings.messages.process_preview.section_title": "Proces și raționament",
   "settings.messages.process_preview.step_read": "Citire",
   "settings.messages.process_preview.step_run": "Rulare",

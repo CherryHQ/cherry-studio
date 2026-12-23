@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4秒",
   "settings.messages.process_preview.final_answer": "設定を確認し、24件のテストがすべて成功しました。",
   "settings.messages.process_preview.intermediate_text": "まず設定を確認してからテストを実行します。",
+  "settings.messages.process_preview.pause": "プレビューアニメーションを一時停止",
+  "settings.messages.process_preview.resume": "プレビューアニメーションを再開",
   "settings.messages.process_preview.section_title": "処理と推論",
   "settings.messages.process_preview.step_read": "読み込み",
   "settings.messages.process_preview.step_run": "実行",

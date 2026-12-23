@@ -1,10 +1,10 @@
-import { ChevronRight, FileText, Lightbulb, Terminal } from 'lucide-react'
+import { ChevronRight, FileText, Lightbulb, Pause, Play, Terminal } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import type { FC } from 'react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { SegmentedControl, type SegmentedControlOption } from '@cherrystudio/ui'
+import { SegmentedControl, type SegmentedControlOption, Tooltip } from '@cherrystudio/ui'
 import { PlaceholderShimmerText } from '@renderer/components/chat/messages/blocks/PlaceholderShimmerText'
 import { cn } from '@renderer/utils/style'
 
@@ -30,7 +30,14 @@ const MessageProcessPreview: FC<MessageProcessPreviewProps> = ({
 }) => {
   const { t } = useTranslation()
   const reducedMotion = useReducedMotion()
+  const containerRef = useRef<HTMLDivElement>(null)
   const [compactStepIndex, setCompactStepIndex] = useState(2)
+  const [isPaused, setIsPaused] = useState(false)
+  const [isHovered, setIsHovered] = useState(false)
+  const [isInView, setIsInView] = useState(() => typeof IntersectionObserver === 'undefined')
+  const [isDocumentVisible, setIsDocumentVisible] = useState(() =>
+    typeof document === 'undefined' ? true : !document.hidden
+  )
   const activeTab: 'live' | 'completed' = view === 'completed' ? 'completed' : 'live'
 
   const tabOptions = useMemo<readonly SegmentedControlOption<'live' | 'completed'>[]>(
@@ -41,14 +48,38 @@ const MessageProcessPreview: FC<MessageProcessPreviewProps> = ({
     [t]
   )
 
+  // Pause timers and CSS shimmer whenever scrolled offscreen or the window is hidden.
+  useEffect(() => {
+    const node = containerRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setIsInView(entries.some((entry) => entry.isIntersecting))
+      },
+      { threshold: 0.05 }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const handleVisibilityChange = () => setIsDocumentVisible(!document.hidden)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }, [])
+
+  const isLiveAnimationActive = !reducedMotion && !isPaused && isInView && isDocumentVisible && view !== 'completed'
+  const shouldCycleCompactSteps = isLiveAnimationActive && !isHovered && view === 'live' && !expandLiveProcess
+
   // Gently cycle through the 3 sample steps in compact live mode so users feel the constant-height latest-row swap.
   useEffect(() => {
-    if (reducedMotion || view !== 'live' || expandLiveProcess) return
+    if (!shouldCycleCompactSteps) return
     const timer = window.setInterval(() => {
       setCompactStepIndex((current) => (current + 1) % 3)
     }, COMPACT_STEP_INTERVAL_MS)
     return () => window.clearInterval(timer)
-  }, [expandLiveProcess, reducedMotion, view])
+  }, [shouldCycleCompactSteps])
 
   const processingLabel = t('message.processing').replace(/(?:\.{3}|…)\s*$/u, '')
   const processedLabel = t('message.tools.processed')
@@ -68,6 +99,12 @@ const MessageProcessPreview: FC<MessageProcessPreviewProps> = ({
 
   const expandTransition = reducedMotion ? { duration: 0 } : { duration: 0.18, ease: DISCLOSURE_EASE }
   const rowTransition = reducedMotion ? { duration: 0 } : { duration: 0.2, ease: DISCLOSURE_EASE }
+  const pauseActionLabel = isPaused
+    ? t('settings.messages.process_preview.resume')
+    : t('settings.messages.process_preview.pause')
+
+  const renderStatusLabel = (label: string) =>
+    isLiveAnimationActive ? <PlaceholderShimmerText>{label}</PlaceholderShimmerText> : <span>{label}</span>
 
   const renderCompactLatestStep = (step: number) => {
     if (step === 0) {
@@ -103,8 +140,12 @@ const MessageProcessPreview: FC<MessageProcessPreviewProps> = ({
 
   return (
     <div
+      ref={containerRef}
       data-testid="message-process-preview"
       data-preview-view={view}
+      data-animation-active={String(isLiveAnimationActive)}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
       className="relative my-3 w-full overflow-hidden rounded-xl bg-background-subtle px-5 py-4 text-[13px] leading-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
@@ -116,7 +157,7 @@ const MessageProcessPreview: FC<MessageProcessPreviewProps> = ({
               transition={rowTransition}
               className="flex flex-col gap-2">
               <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                <PlaceholderShimmerText>{thinkingLabel}</PlaceholderShimmerText>
+                {renderStatusLabel(thinkingLabel)}
                 <span className="tabular-nums">· {t('settings.messages.process_preview.elapsed_short')}</span>
                 <ChevronRight
                   aria-hidden="true"
@@ -189,7 +230,7 @@ const MessageProcessPreview: FC<MessageProcessPreviewProps> = ({
               </AnimatePresence>
 
               <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                <PlaceholderShimmerText>{liveHeaderLabel}</PlaceholderShimmerText>
+                {renderStatusLabel(liveHeaderLabel)}
                 <span className="tabular-nums">· {liveElapsedText}</span>
                 <ChevronRight
                   aria-hidden="true"
@@ -332,14 +373,31 @@ const MessageProcessPreview: FC<MessageProcessPreviewProps> = ({
           )}
         </div>
 
-        <SegmentedControl<'live' | 'completed'>
-          size="sm"
-          aria-label={t('settings.messages.process_preview.section_title')}
-          value={activeTab}
-          options={tabOptions}
-          onValueChange={onViewChange}
-          className="shrink-0"
-        />
+        <div className="flex shrink-0 items-center gap-1.5">
+          {view !== 'completed' && !reducedMotion && (
+            <Tooltip content={pauseActionLabel}>
+              <button
+                type="button"
+                aria-label={pauseActionLabel}
+                aria-pressed={isPaused}
+                onClick={() => setIsPaused((paused) => !paused)}
+                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                {isPaused ? (
+                  <Play aria-hidden="true" className="size-3.5" />
+                ) : (
+                  <Pause aria-hidden="true" className="size-3.5" />
+                )}
+              </button>
+            </Tooltip>
+          )}
+          <SegmentedControl<'live' | 'completed'>
+            size="sm"
+            aria-label={t('settings.messages.process_preview.section_title')}
+            value={activeTab}
+            options={tabOptions}
+            onValueChange={onViewChange}
+          />
+        </div>
       </div>
     </div>
   )

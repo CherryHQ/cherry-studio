@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4 s",
   "settings.messages.process_preview.final_answer": "Configurazione verificata e tutti i 24 test superati.",
   "settings.messages.process_preview.intermediate_text": "Controllo prima la configurazione, poi eseguo i test.",
+  "settings.messages.process_preview.pause": "Metti in pausa l’anteprima",
+  "settings.messages.process_preview.resume": "Riprendi l’anteprima",
   "settings.messages.process_preview.section_title": "Processo e ragionamento",
   "settings.messages.process_preview.step_read": "Leggi",
   "settings.messages.process_preview.step_run": "Esegui",

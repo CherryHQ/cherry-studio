@@ -6583,6 +6583,8 @@
   "settings.messages.process_preview.elapsed_short": "4 s",
   "settings.messages.process_preview.final_answer": "Konfiguracja zweryfikowana, wszystkie 24 testy zakończyły się pomyślnie.",
   "settings.messages.process_preview.intermediate_text": "Najpierw sprawdzę konfigurację, a potem uruchomię testy.",
+  "settings.messages.process_preview.pause": "Wstrzymaj animację podglądu",
+  "settings.messages.process_preview.resume": "Wznów animację podglądu",
   "settings.messages.process_preview.section_title": "Proces i rozumowanie",
   "settings.messages.process_preview.step_read": "Odczyt",
   "settings.messages.process_preview.step_run": "Uruchom",

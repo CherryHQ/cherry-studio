@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4s",
   "settings.messages.process_preview.final_answer": "Configuration verified and all 24 tests passed.",
   "settings.messages.process_preview.intermediate_text": "I'll check the configuration first, then run the tests.",
+  "settings.messages.process_preview.pause": "Pause preview animation",
+  "settings.messages.process_preview.resume": "Resume preview animation",
   "settings.messages.process_preview.section_title": "Process & Reasoning",
   "settings.messages.process_preview.step_read": "Read",
   "settings.messages.process_preview.step_run": "Run",

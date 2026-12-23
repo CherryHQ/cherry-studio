@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4 δ.",
   "settings.messages.process_preview.final_answer": "Η ρύθμιση επαληθεύτηκε και πέρασαν και οι 24 δοκιμές.",
   "settings.messages.process_preview.intermediate_text": "Θα ελέγξω πρώτα τις ρυθμίσεις και μετά θα εκτελέσω τις δοκιμές.",
+  "settings.messages.process_preview.pause": "Παύση κινούμενης προεπισκόπησης",
+  "settings.messages.process_preview.resume": "Συνέχιση κινούμενης προεπισκόπησης",
   "settings.messages.process_preview.section_title": "Διεργασία και συλλογιστική",
   "settings.messages.process_preview.step_read": "Ανάγνωση",
   "settings.messages.process_preview.step_run": "Εκτέλεση",

@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4초",
   "settings.messages.process_preview.final_answer": "설정을 확인했으며 24개의 테스트가 모두 통과했습니다.",
   "settings.messages.process_preview.intermediate_text": "먼저 설정을 확인한 뒤 테스트를 실행하겠습니다.",
+  "settings.messages.process_preview.pause": "미리보기 애니메이션 일시정지",
+  "settings.messages.process_preview.resume": "미리보기 애니메이션 재개",
   "settings.messages.process_preview.section_title": "처리 및 추론",
   "settings.messages.process_preview.step_read": "읽기",
   "settings.messages.process_preview.step_run": "실행",

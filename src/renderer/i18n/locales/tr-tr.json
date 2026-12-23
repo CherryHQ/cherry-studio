@@ -6491,6 +6491,8 @@
   "settings.messages.process_preview.elapsed_short": "4 sn",
   "settings.messages.process_preview.final_answer": "Yapılandırma doğrulandı ve 24 testin tamamı geçti.",
   "settings.messages.process_preview.intermediate_text": "Önce yapılandırmayı kontrol edip ardından testleri çalıştıracağım.",
+  "settings.messages.process_preview.pause": "Önizleme animasyonunu duraklat",
+  "settings.messages.process_preview.resume": "Önizleme animasyonunu sürdür",
   "settings.messages.process_preview.section_title": "Süreç ve akıl yürütme",
   "settings.messages.process_preview.step_read": "Oku",
   "settings.messages.process_preview.step_run": "Çalıştır",

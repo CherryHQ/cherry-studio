@@ -6496,6 +6496,8 @@
   "settings.messages.process_preview.elapsed_short": "4 s",
   "settings.messages.process_preview.final_answer": "Konfigurace ověřena a všech 24 testů prošlo.",
   "settings.messages.process_preview.intermediate_text": "Nejprve zkontroluji konfiguraci a potom spustím testy.",
+  "settings.messages.process_preview.pause": "Pozastavit animaci náhledu",
+  "settings.messages.process_preview.resume": "Obnovit animaci náhledu",
   "settings.messages.process_preview.section_title": "Proces a uvažování",
   "settings.messages.process_preview.step_read": "Číst",
   "settings.messages.process_preview.step_run": "Spustit",
