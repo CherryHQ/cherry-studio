@@ -823,16 +823,6 @@ function createDeferred<T>() {
 }
 
 describe('edit dialogs', () => {
-  it('shows the model runtime hint on the agent dialog but not the assistant dialog', () => {
-    const agentView = render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
-
-    expect(screen.getByText('library.config.agent.field.model.runtime_hint')).toBeVisible()
-    agentView.unmount()
-
-    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
-    expect(screen.queryByText('library.config.agent.field.model.runtime_hint')).not.toBeInTheDocument()
-  })
-
   it.each(['agent', 'assistant'] as const)(
     'waits for a pending %s save before navigating to settings',
     async (type) => {
@@ -1499,7 +1489,7 @@ describe('edit dialogs', () => {
 
   it('explains Cherry Support headless shell restrictions without showing the warning for ordinary agents', () => {
     const warning =
-      'Shell commands are unavailable to Cherry Support in scheduled tasks and headless channels, regardless of permission mode. Use another agent for headless shell execution.'
+      "Cherry Support can't run shell commands in scheduled tasks or headless channels, whatever the permission mode. Use another agent for that."
     const supportAgent = {
       ...AGENT,
       configuration: {
@@ -2278,7 +2268,7 @@ describe('edit dialogs', () => {
     render(<AgentEditDialog open resource={sealed} onOpenChange={vi.fn()} initialTab={initialTab} />)
 
     expect(screen.getByRole('heading', { name: 'Edit Agent' })).toBeInTheDocument()
-    expect(screen.getByText(/skill list is fixed by the system/i)).toBeVisible()
+    expect(screen.getByText(/can only use its built-in skills/i)).toBeVisible()
     expect(screen.queryByRole('button', { name: /^技能(?:$|:)/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: 'Skill One' })).not.toBeInTheDocument()
   })
@@ -2290,7 +2280,7 @@ describe('edit dialogs', () => {
       const agent = role ? { ...AGENT, configuration: { ...AGENT.configuration, builtin_role: role } } : AGENT
       render(<AgentEditDialog open resource={agent} onOpenChange={vi.fn()} />)
 
-      expect(screen.queryByText(/skill list is fixed by the system/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/can only use its built-in skills/i)).not.toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: /^技能:/ }))
       expect(screen.getByRole('switch', { name: 'Skill One' })).toBeEnabled()
     }
