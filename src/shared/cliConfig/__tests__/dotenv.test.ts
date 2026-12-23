@@ -146,12 +146,14 @@ describe('renderDotenvFile', () => {
     expect(renderDotenvFile(new Map([['KEY', `a'b"c\\`]]))).toBe('KEY=a\'b"c\\\n')
   })
 
-  it('never wraps a value in backticks when single and double quotes both conflict', () => {
-    // python-dotenv (Vibe, Hermes) keeps backticks as literal characters instead of delimiters.
-    const rendered = renderDotenvFile(new Map([['KEY', `a'b"#c`]]))
-    expect(rendered).toBe(`KEY="a'b"#c"\n`)
-    expect(rendered).not.toContain('`')
-  })
+  it.each([`a'b"#c`, ` 'a"b `, `it's\\n # comment`, ` leading\\\\backslash`])(
+    'rejects %j instead of emitting a value both parsers cannot read back unchanged',
+    (value) => {
+      expect(() => renderDotenvFile(new Map([['KEY', value]]))).toThrow(
+        'Cannot render dotenv value compatibly with npm dotenv and python-dotenv'
+      )
+    }
+  )
 })
 
 describe('renderDotenvFile output round-trips through npm dotenv and python-dotenv', () => {

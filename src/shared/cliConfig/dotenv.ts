@@ -48,7 +48,9 @@ function quoteDotenvValue(value: string): string {
   if (canSingleQuote(value)) return `'${value}'`
   if (canDoubleQuote(value)) return doubleQuoteDotenvValue(value)
   if (canRenderBare(value)) return value
-  return doubleQuoteDotenvValue(value)
+  // No quoting style round-trips such values through both parsers; writing one would silently
+  // corrupt it on read-back.
+  throw new Error('Cannot render dotenv value compatibly with npm dotenv and python-dotenv')
 }
 
 function renderDotenvEntry(key: string, value: string): string {
