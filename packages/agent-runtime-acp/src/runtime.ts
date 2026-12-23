@@ -9,6 +9,8 @@ import {
 } from '@agentclientprotocol/sdk'
 
 import {
+  createResourcePool,
+  type PlacementRequest,
   formatRuntimeCommand,
   runtimeId,
   type InputState,
@@ -70,7 +72,8 @@ export type DesktopOptions = Pick<
   AcpClientOptions,
   'clientInfo' | 'callbacks' | 'harness' | 'denyMutation' | 'authCapabilities'
 > & {
-  events: AcpDesktopEvents
+  /** With per-session observers, initialize(events) binds one chat and release closes its native session. */
+  events: AcpDesktopEvents | 'per-session'
 }
 
 type Configure = (handle: AcpThreadHandle<true>) => Promise<void>
@@ -82,6 +85,24 @@ const stopOutcomes = {
   max_turn_requests: 'unanswered',
   refusal: 'unanswered'
 } satisfies Record<StopReason, NonNullable<InputState['outcome']>>
+
+/** Each pool shares only one backend configuration, including its callbacks and credentials. */
+export function createAcpRuntimePool(options: AcpRuntimeOptions, placement: PlacementRequest = 'auto') {
+  function start() {
+    const { replay, drainPrompts } = buildAcpRuntime(options)
+    const { shutdown, ...resource } = replay
+    return {
+      ownership: 'owned' as const,
+      resource,
+      async close() {
+        await drainPrompts()
+        const result = await shutdown()
+        if (result.status !== 'confirmed') throw new Error(result.error.message)
+      }
+    }
+  }
+  return createResourcePool(placement, 'isolated', { isolated: start, shared: start })
+}
 
 export function createAcpRuntime(options: AcpRuntimeOptions): AcpRuntime {
   return buildAcpRuntime(options).replay
@@ -685,6 +706,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
 
   function desktopAccess(owner: Owner, ownsObserver = false): AcpThreadHandle<true> {
     const { handle, acp, startPrompt, available, runControl, commit } = access(owner)
+    let detaching: Promise<void> | undefined
     const updates = owner.desktop!
     const compact = updates.compact
     const runPrompt = async (draft: AcpInputDraft): Promise<AcpPromptOutcome> => {
@@ -696,6 +718,17 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       ...handle,
       compact: compact && (async () => (available() ? compact() : unavailable('compact', 'access-closed', 'rejected'))),
       async release() {
+        if (ownsObserver && desktop?.events === 'per-session') {
+          detaching ??= (async () => {
+            if (owners.get(owner.thread.id) !== owner) return
+            if (!owner.lost && (owner.active || updates.work)) {
+              const result = await interrupt(owner)
+              if (result.status !== 'confirmed') lose(owner, 'unconfirmed-cancellation')
+            }
+            await discard(owner)
+          })()
+          await detaching
+        }
         if (ownsObserver) updates.releaseObserver()
         await handle.release()
       },
@@ -755,7 +788,8 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     owner: Owner,
     { session, configuration }: { session: AcpSession; configuration: AcpSessionConfiguration },
     setup: Setup,
-    configure?: Configure
+    configure?: Configure,
+    events?: AcpDesktopEvents
   ) {
     owner.session = session
     if (setup.overflow) throw new Error('ACP setup update buffer overflow')
@@ -765,9 +799,11 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     owner.projection?.publishConfiguration()
     let handle: AcpThreadHandle<true> | undefined
     if (desktop) {
-      owner.desktop = bindDesktopUpdates(session, owner.controls, desktop.events, () => !!owner.active)
+      const observer = events ?? desktop.events
+      if (observer === 'per-session') throw new Error('Missing desktop session observer')
+      owner.desktop = bindDesktopUpdates(session, owner.controls, observer, () => !!owner.active)
       handle = desktopAccess(owner, true)
-      desktop.events.opened(handle, { ...configuration, configOptions: owner.controls.extraOptions })
+      observer.opened(handle, { ...configuration, configOptions: owner.controls.extraOptions })
     }
     const replayed = setup.mode === 'load'
     for (const frame of setup.frames) {
@@ -789,7 +825,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     return handle
   }
 
-  function create(config: NewSessionRequest, configure?: Configure) {
+  function create(config: NewSessionRequest, configure?: Configure, events?: AcpDesktopEvents) {
     const work = creating.then(async () => {
       const agent = await start()
       validateConfiguration(config)
@@ -797,10 +833,11 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
       provisional = setup
       try {
         const opened = await agent.create(config)
-        if (owners.has(opened.session.id)) throw new Error('Agent returned an already owned session')
+        if (owners.has(opened.session.id) || (events && opening.has(opened.session.id)))
+          throw new Error('Agent returned an already owned session')
         const owner = newOwner(opened.session.id)
         try {
-          return { owner, handle: await bind(owner, opened, setup, configure) }
+          return { owner, handle: await bind(owner, opened, setup, configure, events) }
         } catch (error) {
           await discard(owner)
           throw error
@@ -817,7 +854,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   }
 
   async function discard(owner: Owner) {
-    owners.delete(owner.thread.id)
+    if (desktop?.events !== 'per-session') owners.delete(owner.thread.id)
     clearChildren(owner.thread.id)
     owner.lost = true
     owner.desktop?.close()
@@ -826,6 +863,7 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
     if (owner.session?.close && !connection?.signal.aborted) {
       await deadline(owner.session.close()).catch(report)
     }
+    if (owners.get(owner.thread.id) === owner) owners.delete(owner.thread.id)
   }
 
   function restoreMethod(agent: AcpAgent) {
@@ -843,10 +881,12 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
           : undefined
   }
 
-  async function open(thread: Thread, config?: NewSessionRequest, configure?: Configure) {
+  async function open(thread: Thread, config?: NewSessionRequest, configure?: Configure, events?: AcpDesktopEvents) {
     if (thread.backendId !== options.backendId)
       throw new AcpControlError('rejected', 'backend-mismatch', 'Invalid backend')
     if (state !== 'running') throw new AcpControlError('rejected', 'runtime-closed', 'Runtime is shutting down')
+    if (events && (opening.has(thread.id) || owners.has(thread.id)))
+      throw new Error('ACP desktop session already bound')
     let pending = opening.get(thread.id)
     if (!pending) {
       const live = owners.get(thread.id)
@@ -869,7 +909,8 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
             owner,
             await selected.restore({ ...params, sessionId: thread.id }),
             setup,
-            configure
+            configure,
+            events
           )
           await owner.projection?.finish('complete')
           return { owner, handle }
@@ -955,16 +996,22 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   }
   return {
     replay,
+    async drainPrompts() {
+      await Promise.all([...owners.values()].flatMap((owner) => (owner.active ? [owner.active.done] : [])))
+    },
     signal: transport.signal,
     disconnect,
-    async initializeDesktop() {
+    async initializeDesktop(events?: AcpDesktopEvents) {
+      if ((desktop?.events === 'per-session') !== !!events) throw new Error('Invalid ACP observer scope')
       const agent = await start()
       return {
         response: agent.response,
-        create: async (config: NewSessionRequest, configure: Configure) => (await create(config, configure)).handle!,
+        create: async (config: NewSessionRequest, configure: Configure) =>
+          (await create(config, configure, events)).handle!,
         restore: restoreMethod(agent)
           ? async ({ sessionId, ...config }: NewSessionRequest & { sessionId: string }, configure: Configure) =>
-              (await open({ backendId: options.backendId, id: runtimeId(sessionId) }, config, configure)).handle!
+              (await open({ backendId: options.backendId, id: runtimeId(sessionId) }, config, configure, events))
+                .handle!
           : undefined
       }
     }

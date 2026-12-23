@@ -546,7 +546,7 @@ function CommandPreview({ command }: { command: string }) {
     <span
       data-testid="tool-command-preview"
       title={command}
-      className="block min-w-0 max-w-[clamp(6rem,42vw,32rem)] shrink truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4">
+      className="block min-w-0 max-w-full shrink truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4">
       {commandHead(command)}
     </span>
   )

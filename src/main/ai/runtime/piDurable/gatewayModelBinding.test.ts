@@ -1171,3 +1171,89 @@ it('switches a plain-reasoning DeepSeek tool continuation to Anthropic while pin
   expect(gateway.requests).toHaveLength(1)
   expect(gateway.requests[0].body).toMatchObject({ model: 'switch-fixture:deepseek-flash' })
 })
+
+it('enables allowEmptySignature for non-Claude Anthropic models while keeping Claude protected, and enables DeepSeek openai-completions reasoning_content', async () => {
+  const deepseekProvider = ProviderSchema.parse({
+    id: 'deepseek',
+    name: 'DeepSeek',
+    reportsActualCost: false,
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://api.deepseek.com',
+        adapterFamily: 'deepseek'
+      },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        baseUrl: 'https://api.deepseek.com/anthropic',
+        adapterFamily: 'anthropic'
+      }
+    }
+  })
+  const deepseekAnthropicModel = ModelSchema.parse({
+    id: 'deepseek::deepseek-flash',
+    providerId: 'deepseek',
+    apiModelId: 'deepseek-flash',
+    name: 'DeepSeek Flash',
+    capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+  const deepseekChatOnlyModel = ModelSchema.parse({
+    id: 'deepseek::deepseek-chat',
+    providerId: 'deepseek',
+    apiModelId: 'deepseek-chat',
+    name: 'DeepSeek Chat',
+    capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+  const anthropicProvider = ProviderSchema.parse({
+    id: 'anthropic',
+    name: 'Anthropic',
+    reportsActualCost: false,
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        baseUrl: 'https://api.anthropic.com/v1',
+        adapterFamily: 'anthropic'
+      }
+    }
+  })
+  const claudeModel = ModelSchema.parse({
+    id: 'anthropic::claude-sonnet-4-6',
+    providerId: 'anthropic',
+    apiModelId: 'claude-sonnet-4-6',
+    name: 'Claude Sonnet 4.6',
+    capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+    endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true
+  })
+
+  const dsAnthropic = await createPiGatewayModelBinding({ sessionId: 's1' }, deepseekProvider, deepseekAnthropicModel)
+  expect(dsAnthropic.model.api).toBe('anthropic-messages')
+  expect((dsAnthropic.model.compat as Record<string, unknown> | undefined)?.allowEmptySignature).toBe(true)
+
+  const dsChat = await createPiGatewayModelBinding({ sessionId: 's2' }, deepseekProvider, deepseekChatOnlyModel)
+  expect(dsChat.model.api).toBe('openai-completions')
+  expect(
+    (dsChat.model.compat as Record<string, unknown> | undefined)?.requiresReasoningContentOnAssistantMessages
+  ).toBe(true)
+
+  const claude = await createPiGatewayModelBinding({ sessionId: 's3' }, anthropicProvider, claudeModel)
+  expect(claude.model.api).toBe('anthropic-messages')
+  expect((claude.model.compat as Record<string, unknown> | undefined)?.allowEmptySignature).toBeUndefined()
+})

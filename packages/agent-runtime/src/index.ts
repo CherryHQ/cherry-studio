@@ -80,3 +80,12 @@ export {
   type ToolApprovalOptionLabel,
   type ToolApprovalPrompt
 } from './tools'
+export {
+  createResourcePool,
+  leaseResource,
+  resolvePlacement,
+  type ResourceLease,
+  type PlacementRequest,
+  type ResourcePlacement,
+  type RuntimeResource
+} from './placement'

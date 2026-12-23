@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import type { Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 
-import { formatRuntimeCommand } from '@cherrystudio/agent-runtime'
+import { formatRuntimeCommand, resolvePlacement } from '@cherrystudio/agent-runtime'
 import type {
   InputDraft,
   InputId,
@@ -32,6 +32,7 @@ import type {
 type SettingsQuery = { getSettings(): Promise<ClaudeLoadedSettings> }
 
 export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): ClaudeCodeRuntime {
+  resolvePlacement(options.placement, 'isolated', ['isolated'])
   options = { ...options }
   if (!path.isAbsolute(options.configDir)) throw new TypeError('Claude configuration directory must be absolute')
   const owners = new Map<string, Promise<ClaudeOwner | undefined>>()

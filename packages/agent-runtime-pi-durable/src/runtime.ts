@@ -39,6 +39,9 @@ import {
   runtimeId,
   type AgentRuntime,
   type RuntimeMessage,
+  leaseResource,
+  resolvePlacement,
+  type PlacementRequest,
   type BackendId,
   type InputId,
   type LookupInput,
@@ -98,6 +101,7 @@ function isCompletedDynamicTool(part: RuntimeMessage['parts'][number] | undefine
 }
 
 export interface PiDurableRuntimeOptions {
+  readonly placement?: PlacementRequest
   readonly backendId: BackendId
   /** Returns exclusively owned storage; shutdown closes it together with its Harness. */
   readonly openStorage: () => Promise<Storage>
@@ -294,6 +298,11 @@ const nativeId = (id: string): number | undefined =>
 export async function createPiDurableRuntime(
   options: PiDurableRuntimeOptions
 ): Promise<OperationResult<PiDurableRuntime>> {
+  try {
+    resolvePlacement(options.placement, 'in-process', ['in-process'])
+  } catch {
+    return { status: 'unsupported', error: error('initialize', 'unsupported-placement') }
+  }
   const report = (cause: unknown) => {
     try {
       options.onError?.(cause)
@@ -396,7 +405,12 @@ export async function createPiDurableRuntime(
     }
   }
   const committedStorage = storage
-  const native = harness
+  const lease = leaseResource('in-process', {
+    ownership: 'owned',
+    resource: harness,
+    close: () => harness.close(context)
+  })
+  const native = lease.resource
   const entries = new Map<number, Promise<OperationResult<Entry>>>()
   let closing = false
   const closingAccess = new AbortController()
@@ -1425,7 +1439,7 @@ export async function createPiDurableRuntime(
         }
         await runStep(() => behavior?.close())
         await Promise.allSettled([...pending])
-        await runStep(() => native.close(context))
+        await runStep(lease.release)
         await runStep(() => stopRegistry?.())
         await Promise.allSettled([...pending])
         for (const entry of live.values()) await runStep(() => entry.projection.close())

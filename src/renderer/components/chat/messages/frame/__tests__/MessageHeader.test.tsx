@@ -17,7 +17,14 @@ const providerState = vi.hoisted(() => ({
     toggleAuthorProfile?: () => void
   },
   selection: undefined as { isMultiSelectMode: boolean; selectedMessageIds: string[] } | undefined,
-  meta: {} as Partial<MessageListMeta>
+  meta: {} as Partial<MessageListMeta>,
+  activityState: {
+    isProcessing: false,
+    isStreamLive: false,
+    isActiveTurnProcessing: false,
+    isApprovalAnchor: false,
+    isStreamTarget: false
+  }
 }))
 
 vi.mock('@cherrystudio/ui', async (original) => {
@@ -74,12 +81,7 @@ vi.mock('../../MessageListProvider', () => ({
     ...providerState.meta
   }),
   useMessageListSelection: () => providerState.selection,
-  useOptionalMessageListItemActivityState: () => ({
-    isProcessing: false,
-    isStreamLive: false,
-    isAwaitingApproval: false,
-    awaitingApprovalAnchors: []
-  }),
+  useOptionalMessageListItemActivityState: () => providerState.activityState,
   useMessageRenderConfig: () => ({
     userName: 'User',
     messageStyle: 'plain'
@@ -110,6 +112,13 @@ describe('MessageHeader', () => {
     providerState.actions = {}
     providerState.selection = undefined
     providerState.meta = {}
+    providerState.activityState = {
+      isProcessing: false,
+      isStreamLive: false,
+      isActiveTurnProcessing: false,
+      isApprovalAnchor: false,
+      isStreamTarget: false
+    }
   })
 
   it('shows the user avatar and opens only the user profile when available', async () => {
@@ -127,6 +136,25 @@ describe('MessageHeader', () => {
     await user.click(screen.getByRole('button', { name: 'chat.profile_pane.open' }))
     expect(openUserProfile).toHaveBeenCalledOnce()
     expect(toggleAuthorProfile).not.toHaveBeenCalled()
+  })
+
+  it('shows a paused avatar when an interrupted message still reports active turn state', () => {
+    providerState.activityState = {
+      isProcessing: true,
+      isStreamLive: false,
+      isActiveTurnProcessing: true,
+      isApprovalAnchor: false,
+      isStreamTarget: true
+    }
+    render(
+      <MessageHeader
+        message={createMessage('assistant', {
+          status: 'paused',
+          messageSnapshot: { id: 'agent-1', name: 'Agent', emoji: 'cherry-ip:sprout' }
+        })}
+      />
+    )
+    expect(document.querySelector('[data-cherry-ip-state="paused"]')).not.toBeNull()
   })
 
   it('attributes historical system records to the system instead of the user', () => {

@@ -1,6 +1,6 @@
 # ACP v1 runtime
 
-`@cherrystudio/agent-runtime-acp/v1` adapts stable ACP v1 to the [common runtime](../agent-runtime/README.md). The SDK owns protocol framing. The host supplies an exclusive transport lease or a platform spawn operation, native session configuration, credentials, and supported callbacks.
+`@cherrystudio/agent-runtime-acp/v1` adapts stable ACP v1 to the [common runtime](../agent-runtime/README.md). The SDK owns protocol framing. The host supplies native session configuration, credentials and supported callbacks. Use `launchAcpStdio(spec, attach, onExit)` for local Node processes. Hosts can still pass a custom launcher as the second argument or supply an exclusive transport lease.
 
 Implementation follows the [ACP Spec](../../.agents/notes/implemented/architecture/2026-11-09-agent-runtime-acp-v1.md). Desktop protocol extensions share the `AcpHarnessAdapter` contract. Each harness with native extensions owns its adapter in an independent `@cherrystudio/agent-runtime-<harness>-acp` package. Ordinary ACP commands use the common adapter.
 
@@ -77,3 +77,24 @@ pnpm test:agent-runtime-acp packages/agent-runtime-acp/tests/native.test.ts
 These tests use isolated homes, local model endpoints, synthetic credentials and real native file tools. Each harness must complete a conversation, request tool permission, cancel an in-flight model response, and reload its native history in a fresh process. Claude uses its advertised `default` permission mode; the fixture separately answers native title-generation requests. Gemini 0.67.0 returns `session/load` before finishing replay, so acceptance awaits observed history rather than treating the load response as a complete archive snapshot. This differs from the newer Gemini source pinned in the research note.
 
 Native acceptance was run on macOS with Node 24.21.0. It is skipped without the executable variables and on Windows; a skip is not acceptance. These tests do not establish Electron integration, provider installation, account UI, real-provider billing, or Windows packaging.
+
+## Optional runtime pool
+
+Use `createAcpRuntimePool(options, 'shared')` for an agent that routes concurrent sessions
+by ID. Each `await pool.acquire()` returns a lease. Use `lease.resource.create(config)`
+or `lease.resource.open(thread)` and release handles independently. The final
+`await lease.release()` waits for admitted prompts before shutdown. Interrupt a stuck
+prompt before releasing access. Authentication and callbacks apply to the entire pool.
+Create a separate pool per trust boundary. The default `auto` uses isolated runtimes
+and requires a fresh transport from each call to `connect()`.
+
+The optional CLI preset field `processSharing` describes compatibility for hosts
+that opt into pooling. Keep unmarked presets isolated. With `without-mcp`, share
+only sessions with no injected MCP servers. With `session-mcp`, supply each
+session's own servers and credentials. With `unique-session-mcp`, also give each
+server a unique name within the process. These hints do not change the pool default.
+
+For desktop stdio clients, pass `events: 'per-session'` to `connectAcpStdio` and
+call `client.initialize(events)` for each chat. Route host callbacks by native session
+ID. Releasing a scoped handle interrupts its pending prompt and detaches the session.
+Keep the client alive until every chat has released its handle, then call `client.shutdown()`.

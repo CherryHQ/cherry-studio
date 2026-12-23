@@ -37,6 +37,8 @@ export interface AcpLoginProfile {
 }
 
 export interface AcpCliOptions {
+  /** Verified concurrent session support. Omit to isolate each launch. */
+  processSharing?: 'without-mcp' | 'session-mcp' | 'unique-session-mcp'
   accountArgs?: readonly string[]
   auth?: AcpLoginProfile
   gatewayModelEndpoint?: AcpGatewayModelEndpoint

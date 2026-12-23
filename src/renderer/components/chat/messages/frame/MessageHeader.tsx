@@ -122,7 +122,10 @@ const LiveCherryMessageAvatar: FC<{
 }> = memo(({ message, avatar, fallback, onErrorCapture }) => {
   const liveParts = useMessageParts(message.id)
   const activityState = useOptionalMessageListItemActivityState(message)
-  const isTurnActive = activityState.isProcessing || activityState.isStreamLive || message.status === 'pending'
+  // Turn-aware flags, not raw message status: after Stop the topic turn is terminal
+  // even while a stale pending row is still being replaced by history.
+  const isTurnActive = activityState.isActiveTurnProcessing || activityState.isStreamLive
+  const isTerminalStatus = message.status === 'paused' || message.status === 'error' || message.status === 'success'
   const prevActiveRef = useRef(isTurnActive)
   const [justCompleted, setJustCompleted] = useState(false)
 
@@ -149,7 +152,7 @@ const LiveCherryMessageAvatar: FC<{
     <MessageAvatar
       avatar={avatar}
       cherryState={cherryState}
-      animated={isTurnActive || justCompleted}
+      animated={(isTurnActive && !isTerminalStatus) || justCompleted}
       fallback={fallback}
       onErrorCapture={onErrorCapture}
     />

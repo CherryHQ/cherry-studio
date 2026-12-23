@@ -1,5 +1,12 @@
 # @cherrystudio/agent-runtime-glm-acp
 
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies [[`c264ae0`](https://github.com/CherryHQ/cherry-studio/commit/c264ae073dd3a3f4848decd190c689a9a4e343c9), [`c264ae0`](https://github.com/CherryHQ/cherry-studio/commit/c264ae073dd3a3f4848decd190c689a9a4e343c9), [`44a1b19`](https://github.com/CherryHQ/cherry-studio/commit/44a1b1907d9d85501851137529092409a923d7ac), [`422c06c`](https://github.com/CherryHQ/cherry-studio/commit/422c06c95c10e49c9b47d0be9706be3946fe1b8a)]:
+  - @cherrystudio/agent-runtime-acp@0.2.0
+
 ## 0.1.2
 
 ### Patch Changes
