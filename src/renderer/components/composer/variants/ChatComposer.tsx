@@ -402,7 +402,7 @@ const toRestoredDraftSnapshot = (
     modelMultiSelectMode: boolean
   },
   availableKnowledgeTokenIds?: ReadonlySet<string>,
-  ignoreChipSeparatorSpace = false
+  keepChipSeparatorSpace = false
 ): string => {
   // The editor drops a knowledge chip whose base is no longer available, and it takes the chip's
   // prompt sentence out of the text with it. That removal is reconciliation, not a user edit, so
@@ -410,13 +410,12 @@ const toRestoredDraftSnapshot = (
   const reconciled = availableKnowledgeTokenIds
     ? excludeComposerDraftTokens(
         { text: draft.text, tokens: draft.tokens },
-        (token) => token.kind === 'knowledge' && !availableKnowledgeTokenIds.has(token.id)
+        (token) => token.kind === 'knowledge' && !availableKnowledgeTokenIds.has(token.id),
+        { keepSeparatorSpace: keepChipSeparatorSpace }
       )
     : { text: draft.text, tokens: draft.tokens }
   return JSON.stringify({
-    // Dropping a chip leaves the separator space the editor put after it, while the exclusion above
-    // swallows it. Only the space at that seam differs, so compare with it normalized away.
-    text: ignoreChipSeparatorSpace ? reconciled.text.replace(/ {2,}/g, ' ').trim() : reconciled.text,
+    text: reconciled.text,
     tokens: reconciled.tokens.map((token) => {
       const { payload, ...rest } = { ...(token as unknown as Record<string, unknown>) }
       delete rest.textOffset
@@ -1088,10 +1087,15 @@ const ChatComposerInner = ({
         const droppedUnavailableChip = restored.draft.tokens.some(
           (token) => token.kind === 'knowledge' && !availableKnowledgeTokenIds.has(token.id)
         )
-        if (
-          toRestoredDraftSnapshot(payload, availableKnowledgeTokenIds, droppedUnavailableChip) ===
-          toRestoredDraftSnapshot(restored.draft, availableKnowledgeTokenIds, droppedUnavailableChip)
-        ) {
+        // The editor may keep or swallow the separator space after a dropped chip, so either
+        // reconciliation of the restored draft counts as restored content.
+        const restoredSnapshots = droppedUnavailableChip
+          ? [
+              toRestoredDraftSnapshot(restored.draft, availableKnowledgeTokenIds, false),
+              toRestoredDraftSnapshot(restored.draft, availableKnowledgeTokenIds, true)
+            ]
+          : [toRestoredDraftSnapshot(restored.draft, availableKnowledgeTokenIds)]
+        if (restoredSnapshots.includes(toRestoredDraftSnapshot(payload, availableKnowledgeTokenIds))) {
           restored.serialized = serialized
           return
         }
