@@ -2120,6 +2120,7 @@
   "error.finishReason": "Sonlanma Nedeni",
   "error.functionality": "İşlevsellik",
   "error.http.503": "Hizmet kullanılamıyor. Lütfen daha sonra tekrar deneyin",
+  "error.http.504": "Ağ geçidi zaman aşımına uğradı. Lütfen daha sonra tekrar deneyin",
   "error.image_unreadable_for_non_vision_model": "Seçilen model görüntü girişi için yapılandırılmamış ve Cherry Studio ekteki dosyadan okunabilir metin çıkaramadı. Sağlayıcı Ayarları'nda bu model için Vision özelliğini etkinleştirin, görüntü işleyebilen başka bir model seçin veya görüntüyü kaldırıp tekrar deneyin.",
   "error.lastError": "Son Hata",
   "error.maxEmbeddingsPerCall": "Çağrı Başına Maksimum Gömme Sayısı",

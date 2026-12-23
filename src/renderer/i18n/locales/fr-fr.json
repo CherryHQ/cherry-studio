@@ -2120,6 +2120,7 @@
   "error.finishReason": "Raison de la fin",
   "error.functionality": "fonction",
   "error.http.503": "Service indisponible, veuillez réessayer plus tard.",
+  "error.http.504": "Délai d'expiration de la passerelle, veuillez réessayer plus tard.",
   "error.image_unreadable_for_non_vision_model": "Le modèle sélectionné n’est pas configuré pour accepter les images et Cherry Studio n’a pas pu extraire de texte lisible de la pièce jointe. Activez Image pour ce modèle dans les paramètres du fournisseur, choisissez un autre modèle compatible avec les images ou retirez l’image, puis réessayez.",
   "error.lastError": "Dernière erreur",
   "error.maxEmbeddingsPerCall": "Nombre maximal d'embeddings par appel",
