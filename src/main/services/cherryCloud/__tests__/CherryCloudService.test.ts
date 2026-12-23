@@ -981,6 +981,147 @@ describe('CherryCloudService', () => {
       expect(policyCalls()).toHaveLength(1)
     })
 
+    it('publishes when the refresh read answers, even with an unchanged policy, that it follows the plans', async () => {
+      const service = await createSignedInService()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+      await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      await publishedPolicy(service)
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+
+      const policyRead = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, policyRead.promise)
+      const refreshed = await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      // The plans are new, but the policy they carry was read before them.
+      expect(refreshed).toMatchObject({ receipt: { autoPolicyFollowsPlans: false } })
+      mocks.broadcast.mockClear()
+
+      policyRead.resolve(jsonResponse(enabledPolicy()))
+      await publishedPolicy(service)
+
+      expect(mocks.broadcast).toHaveBeenCalledWith(
+        'cherry_cloud.account_changed',
+        expect.objectContaining({
+          autoPolicyFollowsPlans: true,
+          models: expect.objectContaining({ value: expect.objectContaining({ autoPolicy: expect.anything() }) })
+        })
+      )
+    })
+
+    it('does not count a policy read that started before the plans read as following them', async () => {
+      const service = await createSignedInService()
+      const olderRead = deferred<Response>()
+      const refreshRead = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, olderRead.promise)
+      service['dropModelSnapshots']()
+      await service['syncEntitledModels']()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, refreshRead.promise)
+      await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+
+      olderRead.resolve(jsonResponse(enabledPolicy()))
+      await vi.waitFor(() =>
+        expect(service.getAccountReceipt().models).toMatchObject({
+          value: { autoPolicy: { version: `plan/${planId}/4` } }
+        })
+      )
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(false)
+
+      refreshRead.resolve(jsonResponse(enabledPolicy({ revision: 5 })))
+      expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/5`)
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+    })
+
+    it('reads the policy for a refresh only after its plans answer', async () => {
+      const service = await createSignedInService()
+      await publishedPolicy(service)
+      const plansReply = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', plansReply.promise)
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+
+      const refresh = service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      await vi.waitFor(() => expect(requestCalls('/api/v1/account/plans')).toHaveLength(1))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      // A plan activated between the two requests would otherwise be missing from the policy.
+      expect(policyCalls()).toHaveLength(0)
+
+      plansReply.resolve(accountPlansWith([]))
+      await refresh
+      await vi.waitFor(() => expect(policyCalls()).toHaveLength(1))
+      await publishedPolicy(service)
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+    })
+
+    it.each(['a failed', 'a backed-off', 'an aborted'] as const)(
+      'leaves the policy behind the plans after %s read',
+      async (kind) => {
+        const service = await createSignedInService()
+        const refresh = async () => {
+          mockModelSync()
+          mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+          await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+        }
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+        await refresh()
+        await vi.waitFor(() => expect(policyCalls()).toHaveLength(1))
+        await publishedPolicy(service)
+        expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+
+        const unavailable = cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE')
+        if (kind === 'a backed-off') {
+          unavailable.headers.set('Retry-After', '1200')
+          mockCloudRoute(AUTO_POLICY_PATH, unavailable)
+          await refresh()
+          await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+          await publishedPolicy(service)
+          // The next refresh moves the floor but sends no read while Retry-After lasts.
+          await refresh()
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          expect(policyCalls()).toHaveLength(2)
+        } else if (kind === 'a failed') {
+          mockCloudRoute(AUTO_POLICY_PATH, unavailable)
+          await refresh()
+          await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+        } else {
+          const policyRead = deferred<Response>()
+          mockCloudRoute(AUTO_POLICY_PATH, policyRead.promise)
+          await refresh()
+          await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+          // As after a quota refusal or a wake-up, which retire the pending read.
+          service['dropModelSnapshots']()
+          policyRead.resolve(jsonResponse(enabledPolicy({ revision: 5 })))
+        }
+        await publishedPolicy(service)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+
+        expect(service.getAccountReceipt()).toMatchObject({
+          autoPolicyFollowsPlans: false,
+          models: { value: { autoPolicy: { version: `plan/${planId}/4` } } }
+        })
+      }
+    )
+
+    it('does not republish an unchanged policy while no plans are known', async () => {
+      const service = await createService()
+      const policyRead = deferred<Response>()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, policyRead.promise)
+      await service['syncEntitledModels']()
+      mocks.broadcast.mockClear()
+
+      policyRead.resolve(jsonResponse(disabledAutoPolicy))
+      await publishedPolicy(service)
+
+      expect(service.getAccountReceipt().autoPolicyFollowsPlans).toBe(true)
+      expect(mocks.broadcast).not.toHaveBeenCalledWith('cherry_cloud.account_changed', expect.anything())
+    })
+
     it('publishes a withdrawal read during a refresh whose catalog read fails', async () => {
       const service = await createSignedInService()
       mockModelSync()

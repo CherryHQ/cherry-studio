@@ -31,7 +31,8 @@ vi.mock('@renderer/ipc', async () => {
       reason: 'models' as const,
       account: { freshness: 'unknown' as const, error: null },
       models: { freshness: 'unknown' as const, error: null },
-      plans: { freshness: 'unknown' as const, error: null }
+      plans: { freshness: 'unknown' as const, error: null },
+      autoPolicyFollowsPlans: false
     }
   }
   return {

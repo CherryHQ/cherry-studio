@@ -1,15 +1,17 @@
+import { mockCacheService } from '@test-mocks/renderer/CacheService'
 import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { dataApiService } from '@data/DataApiService'
 import { toast } from '@renderer/services/toast'
+import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type {
   CherryCloudAccountPlans,
   CherryCloudAccountReceipt,
+  CherryCloudAutoPolicy,
   CherryCloudStatus
 } from '@shared/ipc/schemas/cherryCloud'
 
@@ -18,7 +20,31 @@ import { useCherryCloudSubscriptionReminder } from '../useCherryCloudSubscriptio
 const request = vi.mocked(window.api.ipcApi.request)
 let status: CherryCloudStatus
 let plans: CherryCloudAccountPlans
-let defaultModelId: UniqueModelId | null
+/** The Cloud model fact a receipt carries; null leaves it unknown. */
+let cloudModels: { autoPolicy: CherryCloudAutoPolicy | null; general: UniqueModelId[] } | null
+/** Whether the receipt's policy was read with or after its plans. */
+let policyFollowsPlans: boolean
+
+const PLAN_ID = '22222222-2222-4222-8222-222222222222'
+const FREE_DEFAULT_ID: UniqueModelId = 'cherryai-subscription::free-chat'
+const autoPolicy = (version: string, isDefault = true): CherryCloudAutoPolicy => ({
+  version,
+  policyHash: version,
+  autoModel: {
+    displayName: 'auto',
+    description: null,
+    isDefault,
+    isFree: false,
+    capabilities: [],
+    contextWindow: 128_000,
+    maxOutputTokens: 8_192,
+    availableFeatures: ['chat']
+  },
+  defaultProfile: 'chat',
+  stickiness: { mode: 'upgrade_only', resetOnRevisionChange: false },
+  fallback: { maxAttempts: 3, retryOnErrors: [] },
+  profiles: {}
+})
 
 const signedIn = (accountId: string): CherryCloudStatus => ({
   phase: 'signed-in',
@@ -39,7 +65,7 @@ const paid = (planName: string): CherryCloudAccountPlans => ({
       id: '11111111-1111-4111-8111-111111111111',
       source: 'stripe',
       plan: {
-        id: '22222222-2222-4222-8222-222222222222',
+        id: PLAN_ID,
         display_name: planName,
         is_free: false,
         default_for_new_accounts: false,
@@ -62,26 +88,27 @@ function receipt(reason: 'initial' | 'focus_refresh' | 'notification', fresh = t
     status: { ...status, revision: next },
     reason,
     account: { freshness: 'fresh' as const },
-    models: defaultModelId
+    models: cloudModels
       ? {
           freshness: 'fresh' as const,
           observedRevision: next,
           value: {
-            entitledModelIds: [defaultModelId],
-            freeModelIds: [],
-            defaultModelId,
-            availableModelIds: { agent: [defaultModelId], general: [defaultModelId] },
+            entitledModelIds: [FREE_DEFAULT_ID],
+            freeModelIds: [FREE_DEFAULT_ID],
+            defaultModelId: FREE_DEFAULT_ID,
+            availableModelIds: { agent: [FREE_DEFAULT_ID], general: cloudModels.general },
             quotaExhaustedModelIds: [],
             amdActivationRequiredModels: [],
             signInRequiredModels: [],
-            catalogModelIds: [defaultModelId],
-            autoPolicy: null
+            catalogModelIds: [FREE_DEFAULT_ID],
+            autoPolicy: cloudModels.autoPolicy
           }
         }
       : { freshness: 'unknown' as const, error: null },
     plans: fresh
       ? { freshness: 'fresh' as const, value: plans, observedRevision: next }
-      : { freshness: 'unknown' as const, error: null }
+      : { freshness: 'unknown' as const, error: null },
+    autoPolicyFollowsPlans: policyFollowsPlans
   }
 }
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -98,7 +125,12 @@ beforeEach(() => {
   revision = 0
   status = signedIn('account-1')
   plans = unpaid()
-  defaultModelId = null
+  cloudModels = null
+  policyFollowsPlans = false
+  mockCacheService._resetMockState()
+  mockPreferenceState.set('chat.default_model_id', 'cherryai::qwen')
+  mockPreferenceState.set('feature.translate.model_id', null)
+  mockPreferenceState.set('feature.quick_assistant.model_id', null)
   vi.mocked(window.api.ipcApi.on).mockImplementation((event, listener) => {
     if (event === 'cherry_cloud.account_changed') listeners.add(listener)
     return () => {
@@ -208,86 +240,119 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await act(async () => Promise.resolve())
     expect(toast.success).not.toHaveBeenCalled()
   })
-  async function activateWithAdoption(adopted: boolean, name = 'Auto Router', adoption?: Promise<boolean>) {
-    const fallback = request.getMockImplementation()!
-    request.mockImplementation(async (route, input) =>
-      route === 'cherry_cloud.default_model.adopt'
-        ? { ok: true, data: adoption ? await adoption : adopted }
-        : fallback(route, input)
-    )
-    vi.mocked(dataApiService.get).mockImplementation(async (path: string) =>
-      path === '/models/cherryai-subscription::auto' ? { name } : undefined
-    )
-    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+  const offered = (autoPolicy: CherryCloudAutoPolicy | null) => ({
+    autoPolicy,
+    general: [FREE_DEFAULT_ID, CHERRY_CLOUD_AUTO_MODEL_ID]
+  })
+  const autoAdoption = ['cherry_cloud.default_model.adopt', { modelId: CHERRY_CLOUD_AUTO_MODEL_ID }]
+  const adoptions = () => request.mock.calls.filter(([route]) => route === 'cherry_cloud.default_model.adopt')
+  function publish() {
+    act(() => {
+      const next = receipt('notification')
+      listeners.forEach((listener) => listener(next))
+    })
+  }
+  /** Establishes an unpaid baseline, then activates Plus with the Cloud models the activation receipt carries. */
+  async function activate(models: typeof cloudModels, followsPlans: boolean) {
+    const rendered = renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
     await waitFor(() =>
       expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
     )
     await act(async () => Promise.resolve())
-    defaultModelId = 'cherryai-subscription::auto'
-    mockPreferenceState.set('chat.default_model_id', adopted ? defaultModelId : null)
-    mockPreferenceState.set('feature.translate.model_id', adopted ? defaultModelId : null)
-    mockPreferenceState.set('feature.quick_assistant.model_id', null)
+    cloudModels = models
+    policyFollowsPlans = followsPlans
     plans = paid('Plus')
     await returnFromBrowser()
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Plus 已生效'))
-    expect(request).toHaveBeenCalledWith('cherry_cloud.default_model.adopt', { modelId: 'cherryai-subscription::auto' })
+    return rendered
   }
-  it('names the adopted model when main reports that a default changed', async () => {
-    await activateWithAdoption(true)
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 Auto Router'))
-  })
-  it.each(['', '   '])('names the adopted model by ID when its display name is %j', async (name) => {
-    await activateWithAdoption(true, name)
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 auto'))
-  })
-  it('shows no model notice when main reports that no default changed', async () => {
-    await activateWithAdoption(false)
+  it.each(['global//2', `plan/${PLAN_ID}/4`])(
+    'silently adopts Auto when the policy read after the activation makes it the default (%s)',
+    async (version) => {
+      await activate(offered(autoPolicy(version)), true)
+      await waitFor(() => expect(adoptions()).toEqual([autoAdoption]))
+      publish()
+      await returnFromBrowser()
+      expect(adoptions()).toHaveLength(1)
+      expect(toast.info).not.toHaveBeenCalled()
+      expect(toast.success).toHaveBeenCalledOnce()
+    }
+  )
+  it.each([
+    ['the policy is disabled', offered(null)],
+    ['Auto is not the default', offered(autoPolicy('global//2', false))],
+    ['Auto is not offered', { autoPolicy: autoPolicy('global//2'), general: [FREE_DEFAULT_ID] }]
+  ])('adopts nothing, not even the catalog default, and stops waiting when %s', async (_, models) => {
+    await activate(models, true)
+    cloudModels = offered(autoPolicy('global//3'))
+    publish()
     await act(async () => Promise.resolve())
+    expect(adoptions()).toEqual([])
     expect(toast.info).not.toHaveBeenCalled()
   })
-  it.each([null, 'feature.translate.model_id', 'feature.quick_assistant.model_id'] as const)(
-    'checks defaults again after a delayed model lookup (remaining cloud default: %s)',
-    async (remaining) => {
-      const lookup = Promise.withResolvers<{ name: string }>()
-      vi.mocked(dataApiService.get).mockImplementationOnce(() => lookup.promise)
-      await activateWithAdoption(true)
-      expect(dataApiService.get).toHaveBeenCalledWith('/models/cherryai-subscription::auto')
-      mockPreferenceState.set('chat.default_model_id', 'openai::gpt-4o-mini')
-      mockPreferenceState.set('feature.translate.model_id', 'openai::gpt-4o-mini')
-      if (remaining) mockPreferenceState.set(remaining, defaultModelId)
-      await returnFromBrowser()
-      await act(async () => {
-        lookup.resolve({ name: 'Auto Router' })
-        await lookup.promise
-      })
-
-      if (remaining) expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 Auto Router')
-      else expect(toast.info).not.toHaveBeenCalled()
-      expect(mockPreferenceState.get('chat.default_model_id')).toBe('openai::gpt-4o-mini')
+  it('ignores a policy read before the activation and decides once on the next read', async () => {
+    await activate(offered(autoPolicy('global//2')), false)
+    publish()
+    await act(async () => Promise.resolve())
+    expect(adoptions()).toEqual([])
+    policyFollowsPlans = true
+    publish()
+    await waitFor(() => expect(adoptions()).toEqual([autoAdoption]))
+    publish()
+    await returnFromBrowser()
+    expect(adoptions()).toHaveLength(1)
+  })
+  it('keeps waiting for the policy across a remount', async () => {
+    const { unmount } = await activate(offered(autoPolicy('global//2')), false)
+    unmount()
+    policyFollowsPlans = true
+    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() => expect(adoptions()).toEqual([autoAdoption]))
+  })
+  it('keeps waiting when a restored session first reads as signed out', async () => {
+    mockCacheService.setPersist('feature.cherry_cloud.pending_auto_default', {
+      accountId: 'account-1',
+      defaultModelIds: ['cherryai::qwen', null, null]
+    })
+    status = { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'boot', revision: 0 }
+    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await act(async () => Promise.resolve())
+    status = signedIn('account-1')
+    cloudModels = offered(autoPolicy('global//2'))
+    policyFollowsPlans = true
+    publish()
+    await waitFor(() => expect(adoptions()).toEqual([autoAdoption]))
+  })
+  it.each(['chat.default_model_id', 'feature.translate.model_id', 'feature.quick_assistant.model_id'] as const)(
+    'keeps a default the user picked while the policy was pending (%s)',
+    async (key) => {
+      await activate(offered(autoPolicy('global//2')), false)
+      mockPreferenceState.set(key, 'cherryai-subscription::glm-flash')
+      policyFollowsPlans = true
+      publish()
+      await act(async () => Promise.resolve())
+      expect(adoptions()).toEqual([])
+      expect(mockCacheService.getPersist('feature.cherry_cloud.pending_auto_default')).toBeNull()
     }
   )
-  it.each(['adoption', 'lookup'] as const)(
-    'discards a previous account notice after sign-out during %s',
-    async (stage) => {
-      const adoption = Promise.withResolvers<boolean>()
-      const lookup = Promise.withResolvers<{ name: string }>()
-      if (stage === 'lookup') vi.mocked(dataApiService.get).mockImplementationOnce(() => lookup.promise)
-      await activateWithAdoption(true, 'Auto Router', stage === 'adoption' ? adoption.promise : undefined)
-      status = { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'out', revision: ++revision }
-      act(() => {
-        const next = receipt('initial', false)
-        listeners.forEach((listener) => listener(next))
-      })
-      await act(async () => {
-        adoption.resolve(true)
-        lookup.resolve({ name: 'Auto Router' })
-        await Promise.all([adoption.promise, lookup.promise])
-      })
-      expect(toast.info).not.toHaveBeenCalled()
-    }
-  )
+  it.each(['a sign-out', 'an account change'] as const)('drops a pending Auto decision after %s', async (change) => {
+    await activate(offered(null), false)
+    status =
+      change === 'a sign-out'
+        ? { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'out', revision: ++revision }
+        : signedIn('account-2')
+    publish()
+    status = change === 'a sign-out' ? { ...signedIn('account-1'), scopeId: 'relogin' } : signedIn('account-2')
+    cloudModels = offered(autoPolicy('global//2'))
+    policyFollowsPlans = true
+    publish()
+    await act(async () => Promise.resolve())
+    expect(adoptions()).toEqual([])
+    expect(mockCacheService.getPersist('feature.cherry_cloud.pending_auto_default')).toBeNull()
+  })
   it('leaves defaults alone when the account was already paid at sign-in', async () => {
-    defaultModelId = 'cherryai-subscription::auto'
+    cloudModels = offered(autoPolicy('global//2'))
+    policyFollowsPlans = true
     plans = paid('Plus')
     renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
     await waitFor(() =>
@@ -295,7 +360,7 @@ describe('useCherryCloudSubscriptionReminder', () => {
     )
     await returnFromBrowser()
     await act(async () => Promise.resolve())
-    expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.default_model.adopt')).toBe(false)
+    expect(adoptions()).toEqual([])
     expect(toast.info).not.toHaveBeenCalled()
   })
 })
