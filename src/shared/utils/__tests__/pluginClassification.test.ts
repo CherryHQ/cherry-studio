@@ -148,6 +148,33 @@ describe('pluginClassification', () => {
     expect(isPluginManagedSkill(skill, context)).toBe(false)
   })
 
+  it.each([
+    ['skill-system-design-20261222', '/tmp/skill-system-design-20261222.zip'],
+    ['skill-system-design-20261221', 'skill-system-design-20261221.zip']
+  ])('keeps a ZIP skill named like a system wrapper ID %s local', (id, sourceUrl) => {
+    const skill = { source: 'plugin' as const, sourcePluginId: id, sourceUrl, namespace: id }
+    const context = {
+      standaloneWrapperIds: new Set([id]),
+      localStandaloneWrapperIds: new Set<string>()
+    }
+    expect(resolveEffectiveSkillSource(skill, context)).toBe('local')
+  })
+
+  it('keeps a system import with a wrapper-shaped ID and discovery namespace system', () => {
+    const id = 'skill-system-design-20261222'
+    expect(
+      resolveEffectiveSkillSource(
+        {
+          source: 'plugin',
+          sourceUrl: 'file:///Users/demo/.codex/skills/design',
+          sourcePluginId: id,
+          namespace: 'codex'
+        },
+        { standaloneWrapperIds: new Set([id]), localStandaloneWrapperIds: new Set<string>() }
+      )
+    ).toBe('system')
+  })
+
   it.each(['skill-mcv-archive-deadbeef.zip', '/tmp/skill-mcv-archive-deadbeef.zip'])(
     'keeps archive-installed wrapper skill %s out of Marketplace',
     (sourceUrl) => {

@@ -77,7 +77,9 @@ directories fail explicitly.
 
 Local Code Mate tasks use `agent_list` and `agent_delegate`. Startup removes retired
 shell wrappers only when the installed skills are app-owned. User-owned copies
-are preserved.
+are preserved. The Code Mate plugin lists the conditional CLI skills installed
+for matching presets and namespaces. Disabling it hides those skills from Agents
+while retaining CLI installations and per-Agent skill choices.
 
 ## Ownership and routing
 
@@ -171,8 +173,10 @@ are preserved.
   `readonly`, or `disabled`, defaulting to `disabled` for custom ACP) and session mode
   (`plan` / `readOnly`) enforce read-only or disabled isolation; headless scheduled tasks
   and OpenClaw's ACP bridge (which rejects per-session `mcpServers`) omit browser
-  injection, and injected `automation` tool calls auto-approve across Claude, Codex, and
-  ACP when host control is allowed. The bundled Pi ACP bridge receives the MCP descriptor.
+  injection. A native protocol may allow the request to reach the browser bridge.
+  The bridge applies the [MCP approval contract](./tool-approval.md#mcp-approval-contract)
+  before running code or resetting the REPL. A manual call waits for a separate
+  Cherry response. Ending the turn cancels the wait. The bundled Pi ACP bridge receives the MCP descriptor.
   Registering that descriptor with Pi on session creation and resume remains pending for `pi-acp@0.0.34`.
 
 When the active connection binds a native steer, the session scheduler saves the input

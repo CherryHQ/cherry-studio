@@ -71,7 +71,11 @@ export interface CallOverrides {
  * party that knows its unit of work (a topic, an agent session, one probe).
  */
 export interface ConversationRef {
+  /** One-off probe with no subsequent turns to reuse a connection. */
+  singleShot?: boolean
   id: string
+  /** Latest chat clear boundary, independent of the provider selected for each attempt. */
+  clearContextMarkerId?: string
   /** The stream manager's topic key (a chat topic, or a prompt stream's own id); absent for probes. */
   topicId?: string
 }
@@ -119,6 +123,8 @@ export interface AiChatRequest extends AiRequest {
   replayProviderState?: boolean
   /** Trusted desktop gateway caller opting into model request repair. */
   repairRejectedRequest?: boolean
+  /** Trusted caller-owned request opting into API-key failover and configured fallback models. */
+  allowCallerFallbacks?: boolean
   /** Per-request overrides (in-process only; assistant-less callers like the API gateway). */
   callOverrides?: CallOverrides
   /** In-process caller identity used only for targeted embedded MCP authorization. */

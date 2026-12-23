@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next'
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { technical, StreamText } from '@renderer/components/StreamText'
+import { builtinToolLabelKey, isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
+import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -12,7 +14,7 @@ import MessageImageBlock from '../../blocks/MessageImageBlock'
 import ChatMarkdown from '../../markdown/ChatMarkdown'
 import Link from '../../markdown/Link'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
-import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
+import { AgentToolsType, type ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { ToolText, useIsStreaming } from '../shared/GenericTools'
@@ -33,6 +35,13 @@ type GenericToolProps = {
 }
 
 const RAW_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
+
+// Claude Code projects these tools as generic calls whose titles are fixed English names.
+const GENERIC_TOOL_LABEL_KEYS = new Map<string, string>([
+  ['EnterPlanMode', 'message.tools.labels.enterPlanMode'],
+  [AgentToolsType.EnterWorktree, 'message.tools.labels.enterWorktree'],
+  [AgentToolsType.ExitWorktree, 'message.tools.labels.exitWorktree']
+])
 
 function extractCommand(args: unknown): { key: string; command: string } | undefined {
   if (!isPlainRecord(args)) return undefined
@@ -370,11 +379,21 @@ function GenericToolHeader({
   labelText: string
   preview?: string
 }) {
+  const { t } = useTranslation()
+  const parsed = parseFunctionCallToolName(tool.name)
+  const name =
+    parsed && isKnownCherryMcpServer(parsed.serverPart) ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
+  const labelKey = tool.name ? GENERIC_TOOL_LABEL_KEYS.get(tool.name) : undefined
+  const title = labelKey
+    ? t(labelKey)
+    : name && (tool.title === name || tool.title === tool.name)
+      ? t(builtinToolLabelKey(name), { defaultValue: labelText })
+      : labelText
   const Icon = genericCategoryIcon(tool.category)
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate font-medium text-foreground">{labelText}</span>
+      <span className="truncate font-medium text-foreground">{title}</span>
       {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
     </span>
   )
@@ -480,7 +499,7 @@ function GenericToolBlockView({
       return (
         <div className="space-y-1">
           <LazyTerminalOutput content={block.output ?? block.terminalId} maxHeight="16rem" />
-          <TerminalMetadataBadges exitCode={block.exitCode} signal={block.signal} truncated={block.truncated} />
+          <TerminalMetadataBadges signal={block.signal} truncated={block.truncated} />
         </div>
       )
     case 'subagent_link':

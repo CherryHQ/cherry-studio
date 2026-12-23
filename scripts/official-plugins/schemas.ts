@@ -13,6 +13,21 @@ import {
 } from '../../src/main/features/plugins/package/official/contracts'
 import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
 
+// A range operator needs a numeric or wildcard operand. The CLI still applies full semver validation.
+const engineRangeOperand = { type: 'string', pattern: '^(?![\\s\\S]*[~^<>=](?![>=v\\s]*[0-9xX*]))' }
+const engineRangeSyntax = {
+  type: 'object',
+  properties: {
+    engines: {
+      type: 'object',
+      properties: {
+        sdk: engineRangeOperand,
+        cherry: engineRangeOperand
+      }
+    }
+  }
+}
+
 const baseExtension = {
   $schema: extensionId,
   engines: { sdk: '^1.0.0', cherry: '>=2.3.0 <3' },
@@ -28,7 +43,8 @@ const sample = {
 
 export function generateSchemas(): Map<string, string> {
   // Inline both contracts so the editor can validate a manifest without fetching nested schema URLs.
-  const embedded = { ...extensionSchema }
+  const generatedExtension = { ...extensionSchema, allOf: [engineRangeSyntax] }
+  const embedded = { ...generatedExtension }
   const fields = { ...officialFieldsSchema }
   delete fields.$schema
   delete embedded.$schema
@@ -43,9 +59,13 @@ export function generateSchemas(): Map<string, string> {
     ]
   }
   const files = {
-    'extension.schema.json': extensionSchema,
+    'extension.schema.json': generatedExtension,
     'plugin.schema.json': plugin,
-    'catalog.schema.json': { ...catalogSchema, $id: `${schemaBase}/catalog.schema.json` },
+    'catalog.schema.json': {
+      ...catalogSchema,
+      $id: `${schemaBase}/catalog.schema.json`,
+      allOf: [{ type: 'object', properties: { releases: { type: 'array', items: engineRangeSyntax } } }]
+    },
     'examples/minimal.json': sample
   }
   const contents = Object.entries(files).map(([path, value]) => [path, JSON.stringify(value, null, 2) + '\n'] as const)

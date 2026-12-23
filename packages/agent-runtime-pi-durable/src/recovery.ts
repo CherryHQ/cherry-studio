@@ -11,8 +11,6 @@ import {
   type Tx,
   type EntryId,
   type ConversationId,
-  type ConversationDocToken,
-  type JsonObject,
   type Cursor,
   type Storage,
   type TaskId,
@@ -113,37 +111,16 @@ async function needsBehaviorRecovery(storage: Storage, id: ConversationId) {
   return needsReopen(history)
 }
 
-async function hasParkedFollowups(storage: Storage, conversationId: ConversationId) {
-  async function read<T extends JsonObject>({ definition }: ConversationDocToken<T>) {
-    const address = await storage.findDocument(
-      { scope: { kind: 'conversation', conversationId }, kind: definition.kind },
-      'current',
-      ctx
-    )
-    const doc = address && (await storage.document(address.id, 'current', ctx))
-    if (!doc) return definition.initial()
-    if (doc.version === definition.version) return doc.value as T
-    if (doc.version < definition.version && definition.migrate) return definition.migrate(doc.value, doc.version)
-    throw new Error(`Unsupported ${definition.kind} document version ${doc.version}`)
-  }
-
-  const inbox = await read(InboxDoc)
-  const first = inbox.items[0]
-  if (first?.mode !== 'followUp' || inbox.items.some((item) => item.mode !== 'followUp')) return false
-  if (inbox.followUpsPaused || (inbox.followUpsDeferred && first.editHold)) return true
-  // A failed generation can leave ordinary follow-ups waiting for the next user input.
-  return !(await read(LiveDoc)).run
-}
-
 export async function readDurableWork(
   storage: Storage,
-  hasProductHost: (root: ThreadId) => boolean = () => true
+  hasProductHost: (root: ThreadId) => boolean = () => true,
+  scope: 'all' | 'resume' = 'all'
 ): Promise<DurableRecoveryWork> {
   const archives = new Set<ConversationId>()
   const behavior = new Set<ConversationId>()
   const legacyBehavior: ThreadId[] = []
-  const executingIds = new Set<ConversationId>()
-  const queuedIds = new Set<ConversationId>()
+  const taskConversations = new Set<ConversationId>()
+  const submissionConversations = new Set<ConversationId>()
   const pinnedModels: { conversation: ConversationId; model: ModelRef }[] = []
   const abandoned = new Set<TaskId>()
   for (const status of nonterminalTaskStates) {
@@ -151,7 +128,7 @@ export async function readDurableWork(
     do {
       const page = await storage.scanTasks({ status }, 128, cursor, ctx)
       for (const task of page.items) {
-        executingIds.add(task.conversationId)
+        taskConversations.add(task.conversationId)
         if (task.kind === GenerationTask.definition.name || task.kind === CompactionTask.definition.name) {
           const checkpoint = task.state.checkpoint as GenerationCheckpoint | CompactionCheckpoint | undefined
           const model =
@@ -168,12 +145,13 @@ export async function readDurableWork(
       cursor = page.next
     } while (cursor)
   }
+  // A queued submission needs the next input, not a host at startup. Tasks and archives are scanned separately.
   for (const status of ['queued', 'placed'] as const) {
+    if (scope === 'resume' && status === 'queued') continue
     let cursor: Cursor | undefined
     do {
       const page = await storage.scanSubmissions({ status }, 128, cursor, ctx)
-      const ids = status === 'queued' ? queuedIds : executingIds
-      for (const record of page.items) ids.add(record.conversationId)
+      for (const record of page.items) submissionConversations.add(record.conversationId)
       cursor = page.next
     } while (cursor)
   }
@@ -224,12 +202,10 @@ export async function readDurableWork(
     roots.set(thread, root)
     return root
   }
-  for (const id of executingIds) await resolve(id, false)
+  for (const id of taskConversations) await resolve(id, false)
   const executingRoots = new Set(roots.values())
-  for (const id of queuedIds) {
-    const root = await resolve(id, false)
-    if (root && !executingRoots.has(root) && !(await hasParkedFollowups(storage, id))) executingRoots.add(root)
-  }
+  // Submissions survive failed runs. Only live tasks require the original execution settings.
+  for (const id of submissionConversations) await resolve(id, false)
   for (const id of legacyBehavior) await resolve(Number(id) as ConversationId, false)
   for (const id of behavior) {
     // A behavior hint can outlive the goal or child that recorded it until the next clean close.

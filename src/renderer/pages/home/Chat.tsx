@@ -18,6 +18,7 @@ import {
   type ChatConversationControlsProps
 } from '@renderer/components/composer/variants/chat/ChatConversationControls'
 import type { ChatConversationControlsSnapshot } from '@renderer/components/composer/variants/ChatComposer'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import PromptPopup from '@renderer/components/popups/PromptPopup'
 import { useClearTopicMessages } from '@renderer/hooks/chat/useClearTopicMessages'
 import { useCommandHandler } from '@renderer/hooks/command'
@@ -59,9 +60,9 @@ function ChatTopBarControls({ topicTitle, ...props }: ChatTopBarControlsProps) {
     <>
       <ChatConversationControls {...props} side="bottom" iconOnly={iconOnly} />
       {topicTitle && (
-        <span className="min-w-0 truncate text-xs font-medium text-foreground" title={topicTitle}>
-          {topicTitle}
-        </span>
+        <OverflowTitle title={topicTitle}>
+          <span className="min-w-0 truncate text-xs font-medium text-foreground">{topicTitle}</span>
+        </OverflowTitle>
       )}
     </>
   )

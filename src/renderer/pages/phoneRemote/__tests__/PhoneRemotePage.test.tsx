@@ -2,9 +2,13 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { assert, beforeEach, describe, expect, it, vi } from 'vitest'
+import { assert, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { WindowFrameProvider } from '@renderer/components/chat/shell/WindowFrameContext'
 import enUS from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
+import { isMac } from '@renderer/utils/platform'
 
 import PhoneRemotePage from '../PhoneRemotePage'
 
@@ -43,6 +47,35 @@ describe('PhoneRemotePage', () => {
     expect(MockUseCacheUtils.getPersistCacheValue('settings.device_connections.step')).toBe('connect')
   })
 
+  it('lets a detached window retry again after a failed identity recovery', async () => {
+    MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'connect')
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.identity_failure', { status: 'retry' })
+    const route = 'api_gateway.remote.recover_identity'
+    const request = vi.mocked(ipcApi.request)
+    render(
+      <WindowFrameProvider value={{ mode: 'window' }}>
+        <PhoneRemotePage />
+      </WindowFrameProvider>
+    )
+    expect(request).toHaveBeenCalledWith(route, { action: 'check' })
+
+    const retry = screen.getByRole('button', { name: enUS['common.retry'] })
+    request.mockResolvedValueOnce(false)
+    await userEvent.click(retry)
+    expect(request).toHaveBeenLastCalledWith(route, { action: 'retry' })
+    expect(toast.error).toHaveBeenCalledWith(enUS['deviceConnections.identity.unavailable'])
+    const warning = isMac ? enUS['deviceConnections.identity.keychain'] : enUS['deviceConnections.identity.unavailable']
+    expect(screen.getByText(warning)).toBeVisible()
+    expect(retry).toBeVisible()
+    expect(retry).toBeEnabled()
+
+    request.mockResolvedValueOnce(true)
+    await userEvent.click(retry)
+    expect(request).toHaveBeenLastCalledWith(route, { action: 'retry' })
+    expect(toast.success).toHaveBeenCalledWith(enUS['common.success'])
+    expect(retry).toBeEnabled()
+  })
+
   it('starts the pairing step at the top after scrolling down to continue', async () => {
     MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'download')
     const { rerender } = render(<PhoneRemotePage />)
@@ -61,4 +94,44 @@ describe('PhoneRemotePage', () => {
     const method = screen.getByRole('combobox', { name: enUS['deviceConnections.relay.method'] })
     expect(method.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')?.scrollTop).toBe(0)
   })
+
+  it.each([
+    { size: '480 × 400', width: 240, bottom: 200, headingTop: 288, downloadScroll: 856.25 },
+    { size: '400 × 300', width: 200, bottom: 150, headingTop: 328, downloadScroll: 913.75 }
+  ])(
+    'brings the pairing heading into view at $size and 200% zoom',
+    async ({ width, bottom, headingTop, downloadScroll }) => {
+      MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'download')
+      const { rerender } = render(<PhoneRemotePage />)
+      const user = userEvent.setup()
+      const continueButton = screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] })
+      const viewport = continueButton.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')
+      assert(viewport, 'The download button is in a scroll viewport')
+      viewport.scrollTop = downloadScroll
+
+      // Replay the detached viewport and heading bounds measured by QA in #29494.
+      const viewportBounds = new DOMRect(0, 38, width, bottom - 38)
+      const title = enUS['deviceConnections.pairing.title']
+      const getBounds = HTMLElement.prototype.getBoundingClientRect
+      const bounds = vi
+        .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+        .mockImplementation(function (this: HTMLElement) {
+          if (this === viewport) return viewportBounds
+          if (this.matches('h2, [role="heading"]') && this.textContent === title) {
+            return new DOMRect(24, headingTop - viewport.scrollTop, 150, 20)
+          }
+          return getBounds.call(this)
+        })
+      onTestFinished(() => {
+        bounds.mockRestore()
+      })
+
+      await user.click(continueButton)
+      rerender(<PhoneRemotePage />)
+
+      const heading = screen.getByRole('heading', { name: title }).getBoundingClientRect()
+      expect(heading.top).toBeGreaterThanOrEqual(viewportBounds.top)
+      expect(heading.bottom).toBeLessThanOrEqual(viewportBounds.bottom)
+    }
+  )
 })

@@ -14,6 +14,25 @@ import { ResourceCardMenu } from '../ResourceCardMenu'
 import { ResourceCard } from '../ResourceCards'
 import { ResourceGrid } from '../ResourceGrid'
 
+function createExtensionsContext() {
+  return {
+    pluginsCatalog: [] as { id: string; installState: string; display: { displayName: string } }[],
+    pluginsCatalogStatus: 'ready' as 'ready' | 'loading' | 'error',
+    truePluginIds: new Set(['skill-system-mcv-plugin-deadbeef']),
+    localStandaloneSkillWrapperIds: new Set([
+      'qa-skill-1215',
+      'skill-mcv-origin-deadbeef',
+      'skill-system-mcv-origin-deadbeef'
+    ]),
+    standaloneSkillWrapperIds: new Set([
+      'cherryin-writer-1a2b3c4d',
+      'qa-skill-1215',
+      'skill-mcv-origin-deadbeef',
+      'skill-system-mcv-origin-deadbeef'
+    ])
+  }
+}
+
 const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobalEnabledMock, extensionsContextMock } =
   vi.hoisted(() => ({
     deleteGroupMock: vi.fn(),
@@ -21,22 +40,14 @@ const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobal
     updateAssistantMock: vi.fn(),
     updateSkillGlobalEnabledMock: vi.fn(),
     extensionsContextMock: {
-      value: {
-        truePluginIds: new Set(['skill-system-mcv-plugin-deadbeef']),
-        localStandaloneSkillWrapperIds: new Set([
-          'qa-skill-1215',
-          'skill-mcv-origin-deadbeef',
-          'skill-system-mcv-origin-deadbeef'
-        ]),
-        standaloneSkillWrapperIds: new Set([
-          'cherryin-writer-1a2b3c4d',
-          'qa-skill-1215',
-          'skill-mcv-origin-deadbeef',
-          'skill-system-mcv-origin-deadbeef'
-        ])
-      }
+      value: createExtensionsContext()
     }
   }))
+
+beforeEach(() => {
+  extensionsContextMock.value = createExtensionsContext()
+  updateSkillGlobalEnabledMock.mockReset()
+})
 
 vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
   useOptionalExtensionsContext: () => extensionsContextMock.value
@@ -365,7 +376,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 
       return <span onPointerDownCapture={() => setOpen(!open)}>{children}</span>
     },
-    Tooltip: ({ children }: { children?: ReactNode }) => <>{children}</>,
+    Tooltip: actual.Tooltip,
     Separator: () => <div />,
     ScrollArea: MockCherrystudioUI.ScrollArea,
     Skeleton: (props: ComponentProps<'div'>) => <div data-testid="skeleton" {...props} />,
@@ -869,6 +880,65 @@ describe('ResourceGrid card actions', () => {
 
     expect(updateSkillGlobalEnabledMock).toHaveBeenCalledWith(false)
     expect(onEdit).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['ready', 'Mcv Parent Switch · common.disabled. settings.skills.manageInPlugins'],
+    ['loading', 'common.loading'],
+    ['error', 'marketplace.catalog_load_failed']
+  ] as const)('protects the saved preference until the parent is enabled (catalog %s)', async (status, reason) => {
+    const user = userEvent.setup()
+    const skill = createSkillResource(null, false)
+    const parent = { id: 'mcv-parent-switch', display: { displayName: 'Mcv Parent Switch' } }
+    skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: parent.id }
+    const ctx = extensionsContextMock.value
+    ctx.pluginsCatalogStatus = status
+    if (status === 'ready') ctx.pluginsCatalog = [{ ...parent, installState: 'installed-disabled' }]
+    const props = getResourceCardProps()
+    const { rerender } = render(<ResourceCard resource={skill} variant="settings" {...props} />)
+    const toggle = screen.getByRole('switch', { name: '全局启用技能' })
+
+    await user.click(toggle)
+    toggle.focus()
+    await user.keyboard(' {Enter}')
+    expect(updateSkillGlobalEnabledMock).not.toHaveBeenCalled()
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(toggle).toHaveAccessibleDescription(reason)
+    await user.hover(toggle.parentElement!)
+    expect(await screen.findByRole('tooltip', { name: reason })).toBeVisible()
+
+    ctx.pluginsCatalogStatus = 'ready'
+    ctx.pluginsCatalog = [{ ...parent, installState: 'installed-enabled' }]
+    rerender(<ResourceCard resource={skill} variant="settings" {...props} />)
+    expect(toggle).toBeEnabled()
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await user.click(toggle)
+    expect(updateSkillGlobalEnabledMock).toHaveBeenCalledExactlyOnceWith(true)
+  })
+
+  it.each(['ready', 'loading', 'error'] as const)(
+    'keeps local skills editable when the catalog is %s',
+    async (status) => {
+      extensionsContextMock.value.pluginsCatalogStatus = status
+      extensionsContextMock.value.pluginsCatalog = [
+        { id: 'other', installState: 'installed-disabled', display: { displayName: 'Other' } }
+      ]
+      render(<ResourceCard resource={createSkillResource()} variant="settings" {...getResourceCardProps()} />)
+      await userEvent.setup().click(screen.getByRole('switch', { name: '全局启用技能' }))
+      expect(updateSkillGlobalEnabledMock).toHaveBeenCalledExactlyOnceWith(false)
+    }
+  )
+
+  it('allows disabling a skill from an enabled plugin', async () => {
+    const skill = createSkillResource()
+    skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: 'mcv-parent-switch' }
+    extensionsContextMock.value.pluginsCatalog = [
+      { id: 'mcv-parent-switch', installState: 'installed-enabled', display: { displayName: 'Mcv Parent Switch' } }
+    ]
+    render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
+    await userEvent.setup().click(screen.getByRole('switch', { name: '全局启用技能' }))
+    expect(updateSkillGlobalEnabledMock).toHaveBeenCalledExactlyOnceWith(false)
   })
 
   it('shows the Skill version tag only when a version is available', () => {

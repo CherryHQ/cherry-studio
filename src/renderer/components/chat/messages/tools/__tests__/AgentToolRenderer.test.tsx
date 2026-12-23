@@ -166,12 +166,14 @@ describe('AgentExecutionTimeline', () => {
     'message.tools.activity.handle': 'Handle',
     'message.tools.activity.handling': 'Handling',
     'message.tools.activity.installing': 'Installing',
+    'message.tools.activity.modify': 'Modify',
     'message.tools.activity.projectDependencies': 'project requirements',
     'message.tools.activity.searching': 'Finding',
     'message.tools.activity.taskId': 'Task {{id}}',
     'message.tools.activity.taskList': 'task list',
     'message.tools.activity.view': 'View',
     'message.tools.activity.viewing': 'Viewing',
+    'message.tools.activity.write': 'Write',
     'message.tools.error': 'Error',
     'message.tools.sections.command': 'Command',
     'message.tools.sections.output': 'Output',
@@ -236,7 +238,8 @@ describe('AgentExecutionTimeline', () => {
           return template.replace('{{count}}', String(options.count))
         }
         if (typeof options === 'object') {
-          const template = mockTranslations[key] ?? key
+          const template =
+            mockTranslations[key] ?? (typeof options.defaultValue === 'string' ? options.defaultValue : key)
           return Object.entries(options).reduce(
             (result, [name, value]) => result.replace(`{{${name}}}`, String(value)),
             template
@@ -417,6 +420,56 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('completed tool rendering', () => {
+    it.each([
+      ['Read', 'View'],
+      ['Edit', 'Modify'],
+      ['Write', 'Write']
+    ])('gives the completed %s path only the space left after its label', async (name, label) => {
+      const openArtifactFile = vi.fn()
+      mockMessageListActions.mockReturnValue({ openArtifactFile })
+      const path = `/workspace/${'long-directory-name/'.repeat(8)}settings.ts`
+      const toolResponse = createToolResponse({
+        tool: { name, type: 'provider' },
+        status: 'done',
+        arguments: { file_path: path, content: 'after', old_string: 'before', new_string: 'after' },
+        response: 'Done'
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      expect(screen.getByText(label)).toHaveClass('truncate')
+      const link = screen.getByRole('link', { name: path })
+      // A content-sized flex basis lets the path shrink the action label.
+      expect(link.parentElement).toHaveClass('basis-0', 'min-w-0', 'truncate')
+      await userEvent.setup().click(link)
+      expect(openArtifactFile).toHaveBeenCalledWith(path)
+    })
+
+    it.each(['Grep', 'Glob'])('keeps the %s directory link reachable beside a long pattern', async (name) => {
+      const openPath = vi.fn()
+      mockMessageListActions.mockReturnValue({ openPath })
+      const path = '/workspace/search-directory'
+      const pattern = `${'long-pattern'.repeat(30)}*`
+      const resultPath = `${path}/match.ts`
+      const toolResponse = createToolResponse({
+        tool: { name, type: 'provider' },
+        status: 'done',
+        arguments: { path, pattern },
+        response: name === 'Grep' ? `${resultPath}:1:match` : resultPath
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      const trigger = screen.getByRole('button', { name: (label) => label.includes(pattern) })
+      const link = screen.getByRole('link', { name: 'search-directory' })
+      // The pattern's natural width can consume the entire row if the trigger uses it as a flex basis.
+      expect(trigger).toHaveClass('flex-1', 'max-w-max')
+      expect(link.parentElement).toHaveClass('grow', 'basis-0')
+      await userEvent.setup().click(link)
+      expect(openPath).toHaveBeenCalledWith(path)
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    })
+
     it.each(['Read', 'Write', 'Edit', 'MultiEdit'])('shows the Windows filename in a completed %s card', (name) => {
       const toolResponse = createToolResponse({
         tool: { id: name, name, description: 'Access a file', type: 'provider' },
@@ -544,7 +597,7 @@ describe('AgentExecutionTimeline', () => {
       expect(mockGetToolResult).not.toHaveBeenCalled()
     })
 
-    it('shows Read error details without expansion', async () => {
+    it('keeps Read failure details behind the disclosure', async () => {
       const errorText = "ENOENT: no such file or directory, open '/nonexistent.ts'"
       const toolResponse = createToolResponse({
         tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
@@ -555,6 +608,8 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { expanded: false }))
       expect(await screen.findByRole('alert')).toHaveTextContent(errorText)
     })
 
@@ -1144,6 +1199,42 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('agent tool flow action', () => {
+    it('uses the assigned agent avatar and keeps a stable fallback for ambiguous roles', () => {
+      const original = mockUseQuery.getMockImplementation()
+      onTestFinished(() => {
+        if (original) mockUseQuery.mockImplementation(original)
+      })
+      MockUseDataApiUtils.mockQueryData('/agents', {
+        items: [
+          { id: 'reviewer', name: 'Review', avatarSrc: 'file:///review.webp' },
+          { id: 'other', name: 'Review', avatarSrc: 'file:///other.webp' },
+          { id: 'author', name: 'Author', configuration: { avatar: '✨' } }
+        ]
+      } as never)
+      mockMessageListActions.mockReturnValue({ openAgentToolFlow: vi.fn() })
+      const task = (args: Record<string, string>) => (
+        <AgentExecutionTimeline
+          view={createToolResponse({
+            tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
+            status: 'done',
+            arguments: { description: 'Review changes', ...args },
+            response: 'ok'
+          })}
+        />
+      )
+      const { container, rerender } = render(task({ agentId: 'reviewer', subagent_type: 'Review' }))
+      expect(container.querySelector('img')).toHaveAttribute('src', 'file:///review.webp')
+      rerender(task({ subagent_type: 'Author' }))
+      expect(container).toHaveTextContent('✨')
+      rerender(task({ subagent_type: 'Review' }))
+      expect(container.querySelector('img')).toBeNull()
+      const fallback = () => container.querySelector('[data-cherry-ip-outfit]')?.getAttribute('data-cherry-ip-outfit')
+      const outfit = fallback()
+      expect(outfit).toBeTruthy()
+      rerender(task({ description: 'Updated description' }))
+      expect(fallback()).toBe(outfit)
+    })
+
     it.each(['Task', 'Agent'])(
       'shows the requested model and routes a nested %s click through the renderer chain',
       async (toolName) => {
@@ -1389,7 +1480,7 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('Bash streaming', () => {
-    it('should render Bash dedicated renderer with partial command during streaming', async () => {
+    it('expands the available Bash input before streaming output arrives', async () => {
       const toolResponse = createToolResponse({
         tool: { id: 'Bash', name: 'Bash', description: 'Execute command', type: 'provider' },
         status: 'streaming',
@@ -1398,8 +1489,11 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('npm install')).toBeVisible()
-      expect(screen.queryByRole('button')).toBeNull()
+      const trigger = screen.getByRole('button', { name: /npm install/ })
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await userEvent.setup().click(trigger)
+      expect(within(screen.getByTestId('collapse-content-Bash')).getByText('npm install')).toBeVisible()
+      expect(trigger).not.toHaveTextContent('npm install')
     })
   })
 
