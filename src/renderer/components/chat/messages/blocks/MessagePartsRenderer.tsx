@@ -77,7 +77,7 @@ import {
   isReportArtifactsToolResponse,
   MessageReportArtifacts
 } from '../tools/agent/ReportArtifacts'
-import { hasSessionHeaderTarget, isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
+import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { McpAppResultCards } from '../tools/mcp/McpAppResultCards'
 import { projectToolCall } from '../tools/model/projectToolCall'
@@ -1518,9 +1518,7 @@ function ProcessHistory({
   if (!running && !entries.some((entry) => isPotentiallyVisibleEntry(entry, message.id))) return null
   if (!running && !collapseHistory) return render()
   const shortcuts = !running
-    ? toolItems
-        .map((item) => item.view)
-        .filter((view) => isCherrySessionToolResponse(view) && hasSessionHeaderTarget(view))
+    ? toolItems.map((item) => item.view).filter((view) => isCherrySessionToolResponse(view))
     : []
   // A separate result such as an output-limit notice must not reopen the preceding process.
   const error = entries.some((entry) => entry.part.type === 'data-error')
@@ -1853,15 +1851,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   )
   const changedPaths = useMemo(() => getLocalWrittenFilePaths(messageParts), [messageParts])
   const reportArtifactToolResponses = useStableItemArray(nextReportArtifactToolResponses)
-  const sessionToolResponses = useMemo(
-    () =>
-      isActiveTurnProcessing
-        ? []
-        : buildToolRenderItems(partEntries, message.id, true)
-            .map((item) => item.view)
-            .filter((view) => isCherrySessionToolResponse(view) && !hasSessionHeaderTarget(view)),
-    [isActiveTurnProcessing, message.id, partEntries]
-  )
   const explicitReadOnlyFilePreviews = useMemo(() => getReadOnlyFileTokenPreviews(messageParts), [messageParts])
   const handleReadOnlyFilePreviewActivate = useCallback(
     (preview: ReadOnlyComposerFileTokenPreview, token: ChatTokenView) => {
@@ -2140,11 +2129,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
       {buildToolRenderItems(background, message.id).map((item) => (
         <ToolBlockGroupRow key={item.id} item={item} />
       ))}
-      {unsettledTextPlayoutPartIds.size === 0 && sessionToolResponses.length > 0 && (
-        <AnimatedBlockWrapper key={`session-results-${message.id}`} enableAnimation={false} animation="fade">
-          <SessionResultCards toolCalls={sessionToolResponses} />
-        </AnimatedBlockWrapper>
-      )}
       {message.role === 'assistant' && message.status !== 'pending' && (
         <McpAppResultCards key={`mcp-apps-${message.id}`} messageId={message.id} parts={messageParts} />
       )}

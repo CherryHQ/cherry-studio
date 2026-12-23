@@ -31,6 +31,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import NarrowLayout from '../layout/NarrowLayout'
 import { PartsProvider, usePartsMap } from './blocks/MessagePartsContext'
+import { QueuedSessionDeliveriesDock } from './blocks/QueuedSessionDeliveriesDock'
 import { MessageListInitialLoading } from './layout/MessageListLoading'
 import { MessagesContainer } from './layout/shared'
 import MessageAnchorLine from './list/MessageAnchorLine'
@@ -82,6 +83,11 @@ const RAIL_GUTTER_FADE_PX = 120
 const AFTER_MESSAGES = { key: 'after-messages' } as const
 const EMPTY_LIVE_MESSAGE_IDS: readonly string[] = []
 const EMPTY_PARTS_BY_MESSAGE_ID: Record<string, CherryMessagePart[]> = {}
+
+/** Accepted deliveries are queued in main until the target Session is idle. */
+function isQueuedSessionDeliveryMessage(message: MessageListItem): boolean {
+  return message.role === 'user' && message.delivery?.status === 'accepted'
+}
 
 interface ActiveMessageOutline {
   messageId: string
@@ -248,10 +254,19 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     messageNavigation
   } = data
   const historicalProcessCache = useRef(new WeakMap<MessageListItem, MessageListItem>())
-  const messages = useMemo(
+  const hydratedMessages = useMemo(
     () => withHistoricalProcessGroups(data.messages, partsByMessageId, historicalProcessCache.current),
     [data.messages, partsByMessageId]
   )
+  const { messages, queuedDeliveries } = useMemo(() => {
+    const visible: MessageListItem[] = []
+    const queued: MessageListItem[] = []
+    for (const message of hydratedMessages) {
+      if (isQueuedSessionDeliveryMessage(message)) queued.push(message)
+      else visible.push(message)
+    }
+    return { messages: visible, queuedDeliveries: queued }
+  }, [hydratedMessages])
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
   const isMultiSelectMode = selection?.isMultiSelectMode ?? false
@@ -1020,6 +1035,18 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
           )}
         </div>
       </SelectionContextMenu>
+      {!isMultiSelectMode && queuedDeliveries.length > 0 && (
+        <NarrowLayout
+          narrowMode={messageListNarrowMode}
+          withSidePadding
+          className="shrink-0 pb-1"
+          style={{
+            paddingLeft: sidePaddingPx + railGutterPx,
+            paddingRight: sidePaddingPx + messageEndInsetPx + railGutterPx
+          }}>
+          <QueuedSessionDeliveriesDock deliveries={queuedDeliveries} partsByMessageId={partsByMessageId} />
+        </NarrowLayout>
+      )}
       {topicImageCaptureActions.length > 0 && (
         <div
           ref={topicImageCaptureRef}

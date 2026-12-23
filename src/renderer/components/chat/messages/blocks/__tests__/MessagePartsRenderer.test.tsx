@@ -3341,7 +3341,8 @@ describe('MessagePartsRenderer', () => {
       })
 
       const open = await screen.findByRole('link', { name: 'Open session: Untitled session' })
-      expectNodeBefore(screen.getByText('I found the earlier conversation.'), open)
+      expectNodeBefore(open, screen.getByText('I found the earlier conversation.'))
+      expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
       await user.click(open)
       expect(navigateToRoute).toHaveBeenCalledWith({ path: '/app/chat', query: { topicId: 'old-topic' } })
     })
