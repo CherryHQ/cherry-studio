@@ -234,6 +234,9 @@ jobs:
       - name: Lint checks
         id: lint-checks
         if: "!cancelled() && steps.dependencies.outcome == 'success' && needs.changes.outputs.lint == 'true'"
+        env:
+          # Leave room for Oxlint and its JS plugins while tsgolint checks the full workspace.
+          GOMEMLIMIT: 6GiB
         run: pnpm check --group lint
 
       - name: Check locale synchronization
