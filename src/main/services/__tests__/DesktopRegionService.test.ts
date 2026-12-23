@@ -6,7 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appStateTable } from '@data/db/schemas/appState'
 import { cherryAccountCredentialStore } from '@main/services/cherryCloud/CherryAccountCredentialStore'
 
-import { DesktopRegionService, inferDesktopEdition } from '../DesktopRegionService'
+import { DesktopRegionService, desktopRegionService, inferDesktopEdition } from '../DesktopRegionService'
+
+const registeredDownloadPage = vi.hoisted(() => ({ resolve: undefined as (() => string) | undefined }))
+vi.mock('@main/core/preboot/nativeErrorDialog', () => ({
+  setDownloadPageResolver: (resolve: () => string) => {
+    registeredDownloadPage.resolve = resolve
+  }
+}))
 
 const oldRegionKeys = ['app:region', 'desktop:region', 'desktop.region']
 
@@ -98,5 +105,15 @@ describe('DesktopRegionService', () => {
 
     expect(service.takeStartupCredentials()).toBe(updated)
     expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  // Native support dialogs in core/preboot cannot import this service; they rely on this registration.
+  it.each([
+    ['cn', 'https://cherryai.com.cn/download'],
+    ['global', 'https://cherryai.com/download']
+  ] as const)('registers the %s download page for native support dialogs', (edition, url) => {
+    vi.spyOn(desktopRegionService, 'getEdition').mockReturnValue(edition)
+
+    expect(registeredDownloadPage.resolve?.()).toBe(url)
   })
 })
