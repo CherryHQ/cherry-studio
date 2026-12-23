@@ -7,17 +7,11 @@
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages'
 
 import { loggerService } from '@logger'
-import {
-  gatewayAddressToUniqueModelId,
-  measureTurnBody,
-  type RoutingAttempt,
-  type ModelRouter,
-  modelRouterRegistry,
-  uniqueModelIdToGatewayAddress
-} from '@main/ai/routing'
+import { measureTurnBody, type ModelRouter, type RoutingAttempt, modelRouterRegistry } from '@main/ai/routing'
 
 import { readClaudeCodeReplay } from './claudeCodeReplay'
 import { type GatewayIncoming, type MessageConfig, readGatewayRequest } from './gatewayRequest'
+import { gatewayAddressForUniqueModelId } from './utils/models'
 
 const logger = loggerService.withContext('GatewayRoutedRouting')
 
@@ -109,7 +103,8 @@ export async function runRoutedAttempts<T>(
     throw toPlanError(Object.assign(failure, { status: failure.cause === undefined ? 400 : 503 }))
   }
 
-  const addresses = [route.uniqueModelId, ...route.fallbackModelIds].map(uniqueModelIdToGatewayAddress)
+  const attemptModelIds = [route.uniqueModelId, ...route.fallbackModelIds]
+  const addresses = attemptModelIds.map(gatewayAddressForUniqueModelId)
   for (const [index, address] of addresses.entries()) {
     const last = index === addresses.length - 1
     try {
@@ -119,8 +114,8 @@ export async function runRoutedAttempts<T>(
           canSwitch: (failure, modelAddress) =>
             !last && modelAddress === address && !config.signal?.aborted && route.shouldSwitchModel(failure),
           started: (modelAddress) => {
-            const modelId = gatewayAddressToUniqueModelId(modelAddress)
-            if (modelId) route.commit(modelId)
+            const matchedIndex = addresses.indexOf(modelAddress)
+            if (matchedIndex >= 0) route.commit(attemptModelIds[matchedIndex])
           }
         },
         { ...incoming, modelString: address }

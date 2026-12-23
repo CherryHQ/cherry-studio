@@ -10,13 +10,12 @@ import { getPiTraceContext } from '@main/ai/observability'
 import {
   answeredModelSnapshot,
   measureTurnBody,
-  modelRouterRegistry,
   type ModelRouter,
-  type RoutingAttempt,
-  uniqueModelIdToGatewayAddress
+  modelRouterRegistry,
+  type RoutingAttempt
 } from '@main/ai/routing'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
-import { resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
+import { gatewayAddressForUniqueModelId, resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
 import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
 import type { ModelSnapshot } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
@@ -106,6 +105,7 @@ export async function createPiGatewayModelBinding(
   const gateway = application.get('ApiGatewayService')
   const { nativeProviders, transportFailures } = bindingOptions ?? {}
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))
+  const boundModelUniqueId = model.id
   const modalities: ('text' | 'image')[] = ['text']
   if (
     model.capabilities.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION) ||
@@ -192,7 +192,7 @@ export async function createPiGatewayModelBinding(
             : true
           const pending = getPendingPiReplay(context, { targetRequiresPlainReasoning })
           // A pending tool continuation stays on the real model that started it.
-          const router = pending ? undefined : modelRouterRegistry.getByGatewayAddress(model.id)
+          const router = pending ? undefined : modelRouterRegistry.get(boundModelUniqueId)
           if (router) {
             await streamRoutedAttempts({
               router,
@@ -333,7 +333,7 @@ async function streamRoutedAttempts(args: {
   })
   const attempts = [route.uniqueModelId, ...route.fallbackModelIds]
   for (const [index, uniqueModelId] of attempts.entries()) {
-    const target = await resolveGatewayModelAddress(uniqueModelIdToGatewayAddress(uniqueModelId), true)
+    const target = await resolveGatewayModelAddress(gatewayAddressForUniqueModelId(uniqueModelId), true)
     const binding = await args.bindTo(target.provider, target.model)
     let switched = false
     const attempt: RoutingAttempt = {

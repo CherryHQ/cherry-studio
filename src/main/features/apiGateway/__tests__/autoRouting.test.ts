@@ -92,6 +92,7 @@ beforeEach(() => {
   modelRouterRegistry.clearForTest()
   modelRouterRegistry.register({
     modelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+    matchesAddress: (address: string) => address === `${CLOUD}:auto`,
     agentConversationId: (sessionId: string) => `agent-session:${sessionId}`,
     route: mocks.route
   })

@@ -53,6 +53,8 @@ export interface ModelTurnRoute {
 export interface ModelRouter {
   /** The virtual model this router answers for. */
   readonly modelId: UniqueModelId
+  /** Whether a gateway model address selects this router; the router owns its own address rules. */
+  matchesAddress?: (address: string) => boolean
   /** The stickiness key of an Agent session, kept apart from chat topic ids. */
   agentConversationId(agentSessionId: string): string
   /** Plans one turn from the current operator policy. */
