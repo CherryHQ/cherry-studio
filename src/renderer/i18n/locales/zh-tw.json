@@ -1229,6 +1229,7 @@
   "chat.message.read_aloud.label": "朗讀",
   "chat.message.reply": "回覆",
   "chat.message.system": "系統",
+  "chat.message.token_details.assigned_by": "由 {{model}}模型分配",
   "chat.message.token_details.cache_read": "快取讀取",
   "chat.message.token_details.cache_write": "快取寫入",
   "chat.message.token_details.cost": "成本",

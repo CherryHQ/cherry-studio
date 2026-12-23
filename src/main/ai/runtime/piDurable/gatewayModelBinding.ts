@@ -9,6 +9,7 @@ import { loggerService } from '@logger'
 import {
   type AutoAttempt,
   autoAgentConversationId,
+  autoAnsweredModelSnapshot,
   isCherryCloudAutoAddress,
   measureAutoTurnBody,
   routeCherryCloudAutoTurn
@@ -17,6 +18,7 @@ import { getPiTraceContext } from '@main/ai/observability'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import { resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
 import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
+import type { ModelSnapshot } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
@@ -71,7 +73,13 @@ export async function createPiGatewayModelBinding(
   input: BindingInput,
   provider: Provider,
   model: Model,
-  onUsage?: (usage: Usage, nativeSessionId: string | undefined, responseId?: string) => void,
+  /** `answeredModel` is the real model a Cherry Cloud Auto step answered on. */
+  onUsage?: (
+    usage: Usage,
+    nativeSessionId: string | undefined,
+    responseId?: string,
+    answeredModel?: ModelSnapshot
+  ) => void,
   sharedModels?: ModelRuntime,
   onRetry?: (event: RetryPartData, nativeSessionId: string) => void,
   bindingOptions?: BindingOptions
@@ -168,6 +176,7 @@ export async function createPiGatewayModelBinding(
     ],
     streamSimple: (model, context, options) => {
       const output = createAssistantMessageEventStream()
+      let answeredModel: ModelSnapshot | undefined
       void (async () => {
         let transportFailure: RecoverableModelTransportFailure | undefined
         try {
@@ -184,7 +193,14 @@ export async function createPiGatewayModelBinding(
           const pending = getPendingPiReplay(context, { targetRequiresPlainReasoning })
           // A pending tool continuation stays on the real model that started it.
           if (!pending && isCherryCloudAutoAddress(model.id)) {
-            await streamCherryCloudAuto({ input, context, options, output, bindTo })
+            await streamCherryCloudAuto({
+              input,
+              context,
+              options,
+              output,
+              bindTo,
+              onAnswered: (model) => (answeredModel = model)
+            })
             return
           }
           if (pending && pending.model !== model.id) {
@@ -273,7 +289,7 @@ export async function createPiGatewayModelBinding(
       void output
         .result()
         .then((message) => {
-          if (!options?.readOnlyFork) onUsage?.(message.usage, options?.sessionId, message.responseId)
+          if (!options?.readOnlyFork) onUsage?.(message.usage, options?.sessionId, message.responseId, answeredModel)
         })
         .catch((error) => {
           loggerService.withContext('PiGatewayModelBinding').error('Failed to observe native model response', { error })
@@ -301,6 +317,7 @@ async function streamCherryCloudAuto(args: {
   options: Parameters<PiStreamSimple>[2]
   output: ReturnType<PiStreamSimple>
   bindTo: (provider: Provider, model: Model) => Promise<PiGatewayModelBinding>
+  onAnswered: (model: ModelSnapshot) => void
 }): Promise<void> {
   const route = await routeCherryCloudAutoTurn({
     conversationId: autoAgentConversationId(args.input.sessionId),
@@ -321,7 +338,10 @@ async function streamCherryCloudAuto(args: {
         switched = index < attempts.length - 1 && route.shouldSwitchModel(failure)
         return switched
       },
-      started: () => route.commit(uniqueModelId)
+      started: () => {
+        route.commit(uniqueModelId)
+        args.onAnswered(autoAnsweredModelSnapshot(uniqueModelId))
+      }
     }
     const stream = autoAttemptScope.run(attempt, () =>
       binding.modelRuntime.streamSimple(binding.model, args.context, args.options)

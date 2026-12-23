@@ -1229,6 +1229,7 @@
   "chat.message.read_aloud.label": "소리 내어 읽기",
   "chat.message.reply": "답장",
   "chat.message.system": "시스템",
+  "chat.message.token_details.assigned_by": "{{model}}에서 할당",
   "chat.message.token_details.cache_read": "캐시 읽기",
   "chat.message.token_details.cache_write": "캐시 쓰기",
   "chat.message.token_details.cost": "비용",

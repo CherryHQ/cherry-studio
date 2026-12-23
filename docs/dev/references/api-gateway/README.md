@@ -500,7 +500,10 @@ stickiness key is the Agent session.
   on its model. When that attempt reports a failure
   before commitment that the policy moves on from, `openObjectMessage` rejects
   with `AutoAttemptSwitch`. Pi then drops that attempt's events and binds the
-  next model.
+  next model. A root step that answers reports its model with the step's usage
+  as `answeredModel` message metadata, so the reply's snapshot records the model
+  of the last step that answered. Claude Code steps do not report it, and their
+  replies keep the Auto name.
 
 After commitment, nothing moves to another model. External CLI runtimes and
 OpenClaw write a real model into their launch configuration and never send Auto.

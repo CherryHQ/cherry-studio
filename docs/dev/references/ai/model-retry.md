@@ -210,6 +210,12 @@ Three `createRetryableWrap` options carry the policy:
   once per step, so each later step starts on that fallback, with its own call
   options, instead of on the primary.
 
+The reply records that model. `withAutoAnsweredModel` adds an `answeredModel`
+`message-metadata` chunk once the turn's first content arrives, and saving
+writes it into the message snapshot, keeping the Auto model captured when the
+turn started as `assignedBy`. The row's `modelId` stays Auto, so regenerating
+the reply selects Auto again. When every attempt fails, the snapshot keeps Auto.
+
 ### Retry events → renderer
 
 `onRetryEvent` is wired by `AiService.streamText` to

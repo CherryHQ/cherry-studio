@@ -1229,6 +1229,7 @@
   "chat.message.read_aloud.label": "Lire à voix haute",
   "chat.message.reply": "Répondre",
   "chat.message.system": "Système",
+  "chat.message.token_details.assigned_by": "Attribué par {{model}}",
   "chat.message.token_details.cache_read": "Lecture du cache",
   "chat.message.token_details.cache_write": "Écriture dans le cache",
   "chat.message.token_details.cost": "Coût",

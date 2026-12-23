@@ -1253,6 +1253,7 @@
   "chat.message.read_aloud.label": "Odczytaj na głos",
   "chat.message.reply": "Odpowiedz",
   "chat.message.system": "System",
+  "chat.message.token_details.assigned_by": "Przydzielone przez: {{model}}",
   "chat.message.token_details.cache_read": "Odczyt z pamięci podręcznej (cache read)",
   "chat.message.token_details.cache_write": "Zapis do pamięci podręcznej (cache write)",
   "chat.message.token_details.cost": "Koszt",

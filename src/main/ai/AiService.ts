@@ -91,7 +91,8 @@ import {
   autoRetryPolicy,
   type AutoTurnRoute,
   measureAutoTurnMessages,
-  routeCherryCloudAutoTurn
+  routeCherryCloudAutoTurn,
+  withAutoAnsweredModel
 } from './cherryCloudAuto/autoTurn'
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
@@ -1190,7 +1191,8 @@ export class AiService extends BaseService {
     })
     agentRef.current = agent
 
-    return { kind: 'chunks', stream: agent.stream(effectiveMessages, signal) }
+    const stream = agent.stream(effectiveMessages, signal)
+    return { kind: 'chunks', stream: auto ? withAutoAnsweredModel(stream, auto) : stream }
   }
 
   private async withRuntimeActivity<T>(reason: string, operation: () => Promise<T>): Promise<T> {

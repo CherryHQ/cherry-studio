@@ -1101,7 +1101,7 @@ describe('Cherry Cloud Auto', () => {
     })
   })
 
-  async function autoReply(firstFailure: Error) {
+  async function autoReply(firstFailure: Error, onUsage?: Parameters<typeof createPiGatewayModelBinding>[3]) {
     gateway.respond = async (input, body) => {
       const attempt = input.autoAttempt as {
         canSwitch: (f: unknown, a: string) => boolean
@@ -1121,7 +1121,7 @@ describe('Cherry Cloud Auto', () => {
         })()
       }
     }
-    const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, cloud, cloudModel('auto'))
+    const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, cloud, cloudModel('auto'), onUsage)
     return binding.modelRuntime.completeSimple(
       binding.model,
       normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp: 1 }] })
@@ -1140,6 +1140,22 @@ describe('Cherry Cloud Auto', () => {
     // The answering model, not Auto, is what a later tool continuation replays against.
     expect(reply.model).toBe('cherryai-subscription:reserve')
     expect(commit).toHaveBeenCalledWith('cherryai-subscription::reserve')
+  })
+
+  it.each([
+    [
+      'reports the model that answered the step with its usage',
+      upstreamFailure,
+      { id: 'reserve', provider: 'cherryai-subscription' }
+    ],
+    ['reports no answered model when the step fails before content', new Error('AUTH_REQUIRED'), undefined]
+  ])('%s', async (_case, firstFailure, answered) => {
+    const onUsage = vi.fn()
+
+    await autoReply(firstFailure, onUsage)
+
+    await vi.waitFor(() => expect(onUsage).toHaveBeenCalledTimes(1))
+    expect(onUsage.mock.calls[0][3]).toEqual(answered && expect.objectContaining(answered))
   })
 
   it('registers each routed model once, however many steps run on it', async () => {
