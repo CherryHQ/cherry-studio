@@ -6,12 +6,14 @@ import { dialog } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ExperimentTransport } from '@cherrystudio/analytics-client'
-import { experimentBucket } from '@cherrystudio/analytics-client/node'
+import { experimentBucket, StagedExperiment } from '@cherrystudio/analytics-client/node'
 import { BaseService } from '@main/core/lifecycle'
+import { analyticsRequestSchemas } from '@shared/ipc/schemas/analytics'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
 import { AnalyticsService } from '../analytics/AnalyticsService'
-import { OnboardingLoginExperiment } from '../analytics/experiments/OnboardingLoginExperiment'
+import loginDefinition from '../analytics/experiments/onboardingLogin.experiment'
+import { experimentHost } from '../analytics/experiments/registry'
 import { desktopRegionService } from '../DesktopRegionService'
 
 const ctx = vi.hoisted(() => ({
@@ -86,7 +88,12 @@ const server = vi.fn(async (url: string, init: RequestInit) => {
   return Response.json({ success: true })
 })
 function createOnboardingLoginExperiment(transport?: () => ExperimentTransport | undefined) {
-  return new OnboardingLoginExperiment(transport)
+  return new StagedExperiment({
+    ...experimentHost,
+    ...loginDefinition.staged,
+    key: 'cherrystudio.onboarding-login',
+    transport
+  })
 }
 
 let dir: string
@@ -111,6 +118,35 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 describe('login experiment', () => {
+  it('keeps renderer events scoped to a known experiment and allowed provider', async () => {
+    const input = analyticsRequestSchemas['analytics.experiments.track'].input
+    const name = 'onboarding-login'
+    const event = { kind: 'click', route: 'cherryin' }
+    expect(input.safeParse({ name: 'other.onboarding-login', event }).success).toBe(false)
+    expect(input.safeParse({ name, event: { ...event, account: 'not-allowed' } }).success).toBe(false)
+    expect(analyticsRequestSchemas['analytics.observe'].input.safeParse(event).success).toBe(false)
+    BaseService.resetInstances()
+    const service = new AnalyticsService()
+    await service._doInit()
+    const { experiments } = service
+    try {
+      expect(await experiments.decide(name, 'prepare')).toBe('candidate')
+      ctx.consent = true
+      expect(await experiments.decide(name, 'accept')).toBe('cherryin')
+      server.mockClear()
+      await experiments.track('unknown', event)
+      await experiments.track(name, { kind: 'activated' })
+      await experiments.track(name, { kind: 'click', route: 'unregistered' })
+      await experiments.track(name, { kind: 'click' })
+      expect(server).not.toHaveBeenCalled()
+      await experiments.track(name, event)
+      await vi.waitFor(() => expect(server).toHaveBeenCalledTimes(1))
+      expect(JSON.parse(String(server.mock.calls[0][1].body)).events).toEqual([expect.objectContaining(event)])
+    } finally {
+      await service._doStop()
+    }
+  })
+
   it('counts a candidate once after consent without an installation or assignment ID', async () => {
     const client = createOnboardingLoginExperiment()
     await client.decide('prepare')
@@ -135,14 +171,14 @@ describe('login experiment', () => {
     ctx.collectionEnabled = collectionEnabled
     const service = new AnalyticsService()
     await service._doInit()
-    const login = service.onboardingLogin
-    expect(await login.decide('prepare')).toBe(collectionEnabled ? 'candidate' : 'outside')
-    expect(await login.decide('accept')).toBe('outside')
-    login.track('exposure', 'cherryin')
+    const login = service.experiments
+    expect(await login.decide('onboarding-login', 'prepare')).toBe(collectionEnabled ? 'candidate' : 'outside')
+    expect(await login.decide('onboarding-login', 'accept')).toBe('outside')
+    await login.track('onboarding-login', { kind: 'exposure', route: 'cherryin' })
     const bind = vi.fn()
-    await login.offerAttribution('cherryin', bind, 'test-account')
-    service.trackActivation()
-    service.trackForeground()
+    await login.bindAccount('cherryin', 'test-account', bind)
+    service.observe('activated')
+    service.observe('foreground')
     service.trackTokenUsage({ provider: 'test', model: 'test', input_tokens: 1, output_tokens: 2, source: 'agent' })
     await service.trackAppUpdate()
     await service._doStop()
@@ -618,7 +654,7 @@ it('recovers through one read-only request, delivers foreground during startup a
   })
   const service = new AnalyticsService()
   await service._doInit()
-  service.trackForeground()
+  service.observe('foreground')
   await vi.waitFor(() =>
     expect(server.mock.calls.some(([, init]) => String(init.body).includes('foreground'))).toBe(true)
   )

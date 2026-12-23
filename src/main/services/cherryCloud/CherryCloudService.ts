@@ -375,9 +375,9 @@ export class CherryCloudService extends BaseService {
 
   private bindAnalytics(session: ProductSession) {
     if (getAccountEdition(session.apiOrigin) === 'cn') {
-      bindAccount('cherryai', session.accountId, async (path, request) => {
+      bindAccount('cherryai', session.accountId, async (request) => {
         if (this.cloudState.session?.sessionId !== session.sessionId) throw new Error('Session changed')
-        return this.authenticatedFetch(path, request)
+        return this.authenticatedFetch('/api/v1/account/experiments/bind', request)
       })
     }
   }

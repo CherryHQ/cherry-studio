@@ -8,8 +8,8 @@ import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '
 import { getPackageEdition } from '@main/utils/appEdition'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
 
-import { assignmentId, experimentOrigin, experimentAttributes, experimentHints, hasAnalyticsConsent } from './config'
-import { OnboardingLoginExperiment } from './experiments/OnboardingLoginExperiment'
+import { analyticsOrigin, hasAnalyticsConsent } from './config'
+import { createExperiments } from './experiments/registry'
 
 const logger = loggerService.withContext('AnalyticsService')
 
@@ -25,25 +25,12 @@ class ConsentRevokedError extends Error {
 @ServicePhase(Phase.WhenReady)
 export class AnalyticsService extends BaseService implements Activatable {
   private client: AnalyticsClient | null = null
-  private experimentsReady = false
-  readonly onboardingLogin = new OnboardingLoginExperiment(() => this.experiments)
+  readonly experiments = createExperiments()
 
-  trackActivation() {
-    this.observe('activated')
+  observe(kind: 'activated' | 'foreground') {
+    void this.experiments.observe(kind).catch(() => logger.warn('Unable to record experiment event'))
   }
 
-  trackForeground() {
-    this.observe('foreground')
-  }
-
-  private observe(kind: 'activated' | 'foreground') {
-    this.onboardingLogin.track(kind)
-    void this.experiments?.observe(kind).catch(() => logger.warn('Unable to record experiment event'))
-  }
-
-  get experiments() {
-    return this.experimentsReady && this.desiredEnabled && this.isActivated ? this.client?.experiments : undefined
-  }
   private revokeController: AbortController | null = null
   private hasTrackedAppLaunch = false
   /** Latest desired running state — requires both data collection and current policy consent. */
@@ -72,10 +59,7 @@ export class AnalyticsService extends BaseService implements Activatable {
     const enabled = hasAnalyticsConsent()
     const revoke = this.desiredEnabled && !enabled
     this.desiredEnabled = enabled
-    if (revoke) {
-      this.onboardingLogin.revoke()
-      if (this.experimentsReady) void this.client?.experiments.revoke()
-    }
+    if (revoke) void this.experiments.revoke().catch(() => logger.warn('Experiment withdrawal failed'))
     this.reconciler.request()
   }
 
@@ -95,7 +79,7 @@ export class AnalyticsService extends BaseService implements Activatable {
 
   protected async onReady() {
     this.refreshDesiredEnabled()
-    this.onboardingLogin.prefetch()
+    this.experiments.prefetch()
     await this.reconciler.flush()
   }
 
@@ -124,7 +108,7 @@ export class AnalyticsService extends BaseService implements Activatable {
     }
 
     this.client = new AnalyticsClient({
-      baseUrl: experimentOrigin(),
+      baseUrl: analyticsOrigin(),
       clientId,
       channel: 'cherry-studio',
       fetch: revokedFetch,
@@ -136,25 +120,17 @@ export class AnalyticsService extends BaseService implements Activatable {
     })
 
     try {
-      this.client.experiments.init({
-        project: 'cherrystudio',
-        baseUrl: experimentOrigin(),
-        assignmentId,
-        staged: this.onboardingLogin,
+      this.experiments.connect(this.client.experiments, {
         resume:
           !!application.get('PreferenceService').installationId('public') &&
           !application.get('DbService').createdProfile,
         notice: 'usage-v1',
-        consented: () => !revokeController.signal.aborted && this.desiredEnabled && hasAnalyticsConsent(clientId),
-        attributes: experimentAttributes(),
-        hints: experimentHints
+        consented: () => !revokeController.signal.aborted && this.desiredEnabled && hasAnalyticsConsent(clientId)
       })
-      this.experimentsReady = true
     } catch {
       logger.warn('Experiment initialization failed, using default variants')
     }
 
-    this.onboardingLogin.recordAdmission()
     if (!this.hasTrackedAppLaunch) {
       this.client.trackAppLaunch({
         version: app.getVersion(),
@@ -167,7 +143,7 @@ export class AnalyticsService extends BaseService implements Activatable {
   }
 
   async onDeactivate(): Promise<void> {
-    this.experimentsReady = false
+    this.experiments.disconnect()
     if (this.client) {
       if (!this.desiredEnabled) {
         this.revokeController?.abort()

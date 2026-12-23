@@ -9,7 +9,7 @@ export function useForegroundAnalytics() {
       const day = new Date().toISOString().slice(0, 10)
       if (day === lastDay || document.hidden || !document.hasFocus()) return
       lastDay = day
-      void ipcApi.request('analytics.event', { kind: 'foreground' }).catch(() => {
+      void ipcApi.request('analytics.observe', { kind: 'foreground' }).catch(() => {
         lastDay = ''
       })
     }

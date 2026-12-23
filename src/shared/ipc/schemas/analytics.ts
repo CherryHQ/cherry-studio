@@ -2,18 +2,18 @@ import * as z from 'zod'
 
 import { defineRoute } from '../define'
 
-const loginDecision = z.enum(['candidate', 'outside', 'cherryai', 'cherryin'])
-export type LoginDecision = z.infer<typeof loginDecision>
-
+const name = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/)
 const action = z.enum(['prepare', 'accept', 'decline', 'check'])
-export type LoginAction = z.infer<typeof action>
-const event = z.discriminatedUnion('kind', [
-  z.object({ kind: z.enum(['exposure', 'click', 'authorized', 'ready']), route: z.enum(['cherryin', 'cherryai']) }),
-  z.strictObject({ kind: z.enum(['skip', 'other_provider', 'foreground']) })
-])
-export type AnalyticsEvent = z.infer<typeof event>
+export type ExperimentAction = z.infer<typeof action>
 
 export const analyticsRequestSchemas = {
-  'analytics.onboarding.decide': defineRoute({ input: action, output: loginDecision }),
-  'analytics.event': defineRoute({ input: event, output: z.void() })
+  'analytics.experiments.decide': defineRoute({
+    input: z.strictObject({ name, action: action.optional() }),
+    output: z.string().min(1).max(128)
+  }),
+  'analytics.experiments.track': defineRoute({
+    input: z.strictObject({ name, event: z.strictObject({ kind: name, route: name.optional() }) }),
+    output: z.void()
+  }),
+  'analytics.observe': defineRoute({ input: z.strictObject({ kind: z.literal('foreground') }), output: z.void() })
 }

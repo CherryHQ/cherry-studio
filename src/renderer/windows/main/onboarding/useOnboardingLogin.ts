@@ -5,13 +5,23 @@ import { useMultiplePreferences } from '@data/hooks/usePreference'
 import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import type { AnalyticsEvent, LoginAction, LoginDecision } from '@shared/ipc/schemas/analytics'
+import type { ExperimentAction } from '@shared/ipc/schemas/analytics'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
-const decide = (action: LoginAction) =>
-  ipcApi.request('analytics.onboarding.decide', action).catch(() => 'outside' as const)
-function report(event: AnalyticsEvent) {
-  void ipcApi.request('analytics.event', event).catch(() => undefined)
+const name = 'onboarding-login'
+type Provider = 'cherryin' | 'cherryai'
+type LoginDecision = 'candidate' | 'outside' | Provider
+type LoginEvent =
+  | { kind: 'exposure' | 'click' | 'authorized' | 'ready'; route: Provider }
+  | { kind: 'skip' | 'other_provider' }
+
+async function decide(action: ExperimentAction): Promise<LoginDecision> {
+  const result = await ipcApi.request('analytics.experiments.decide', { name, action }).catch(() => 'outside')
+  return result === 'candidate' || result === 'cherryin' || result === 'cherryai' ? result : 'outside'
+}
+
+function report(event: LoginEvent) {
+  void ipcApi.request('analytics.experiments.track', { name, event }).catch(() => undefined)
 }
 
 const options = { optimistic: false } as const
@@ -94,7 +104,7 @@ export function useOnboardingLogin(welcome: boolean) {
   )
 
   const loginProgress = useCallback(
-    (kind: 'authorized' | 'ready', route: 'cherryai' | 'cherryin') => {
+    (kind: 'authorized' | 'ready', route: Provider) => {
       if (provider) report({ kind, route })
     },
     [provider]

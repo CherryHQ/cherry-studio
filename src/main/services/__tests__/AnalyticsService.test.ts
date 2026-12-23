@@ -132,12 +132,14 @@ beforeEach(() => {
 describe('AnalyticsService data collection preference', () => {
   it('keeps ordinary analytics running if experiment initialization fails', async () => {
     mockInit.mockImplementationOnce(() => {
-      throw new Error('unavailable experiment storage')
+      throw new Error('unavailable experiment transport')
     })
     const service = new AnalyticsService()
     await service._doInit()
 
-    expect(service.experiments).toBeUndefined()
+    expect((await service.experiments.decide('unknown')).variant).toBe('outside')
+    service.observe('activated')
+    expect(mockObserve).not.toHaveBeenCalled()
     expect(mockTrackAppLaunch).toHaveBeenCalledOnce()
     await service.trackAppUpdate()
     service.trackTokenUsage({ provider: 'test', model: 'demo', input_tokens: 42, output_tokens: 7 })
@@ -201,10 +203,10 @@ describe('AnalyticsService data collection preference', () => {
     const service = new AnalyticsService()
     await service._doInit()
     await vi.waitFor(() => expect(service.isActivated).toBe(true))
-    service.trackActivation()
-    service.trackForeground()
+    service.observe('activated')
+    service.observe('foreground')
     changePreference('app.privacy.data_collection.enabled', false)
-    service.trackActivation()
+    service.observe('activated')
     expect(mockObserve.mock.calls).toEqual([['activated'], ['foreground']])
     await vi.waitFor(() => expect(mockDestroy).toHaveBeenCalledTimes(1))
     destroyResolvers.shift()?.()

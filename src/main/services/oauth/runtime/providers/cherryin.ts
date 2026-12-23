@@ -86,14 +86,14 @@ export const cherryInOAuthProvider = {
 
 function associate(apiHost: string, accessToken: string, identity: string, context?: CherryInOAuthContext) {
   if (apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
-    bindAccount('cherryin', identity, async (path, request) => {
+    bindAccount('cherryin', identity, async (request) => {
       const current = await application
         .get('OAuthRuntimeService')
         .getValidAccessToken(SystemProviderIds.cherryin, context)
       if (current?.accessToken !== accessToken) throw new Error('CherryIN session changed')
       const headers = new Headers(request.headers)
       headers.set('Authorization', 'Bearer ' + accessToken)
-      return net.fetch(apiHost + path, { ...request, headers })
+      return net.fetch(apiHost + '/api/v1/oauth/experiments/bind', { ...request, headers })
     })
   }
 }

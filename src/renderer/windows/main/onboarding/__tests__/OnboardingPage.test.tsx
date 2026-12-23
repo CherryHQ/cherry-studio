@@ -170,7 +170,7 @@ describe('OnboardingPage', () => {
     cloudMocks.appEdition = 'global'
     cloudMocks.statusListener = undefined
     cloudMocks.ipcRequest.mockImplementation(async (route: string) => {
-      if (route === 'analytics.onboarding.decide') return 'outside'
+      if (route === 'analytics.experiments.decide') return 'outside'
       if (route === 'system.shell.open_external_website') return
       if (route === 'cherry_cloud.status.get') return { phase: 'signed-out', accountId: null, displayName: null }
       if (route === 'cherry_cloud.login.start') return { phase: 'authorizing', accountId: null, displayName: null }
@@ -645,15 +645,16 @@ describe('OnboardingPage', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', collectionEnabled)
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.policy_version', '')
     const fallback = cloudMocks.ipcRequest.getMockImplementation()!
-    cloudMocks.ipcRequest.mockImplementation(async (channel: string, action?: unknown) => {
-      if (channel === 'analytics.onboarding.decide') {
+    cloudMocks.ipcRequest.mockImplementation(async (channel: string, request?: { name: string; action?: string }) => {
+      if (channel === 'analytics.experiments.decide' && request?.name === 'onboarding-login') {
+        const action = request.action
         if (action === 'prepare') {
           await ready
           return 'candidate'
         }
         return action === 'decline' ? 'outside' : confirmed
       }
-      if (channel === 'analytics.event') return
+      if (channel === 'analytics.experiments.track') return
       return fallback(channel)
     })
     render(
@@ -664,7 +665,9 @@ describe('OnboardingPage', () => {
   }
 
   const experimentEvents = () =>
-    cloudMocks.ipcRequest.mock.calls.filter(([channel]) => channel === 'analytics.event').map(([, event]) => event)
+    cloudMocks.ipcRequest.mock.calls
+      .filter(([channel, request]) => channel === 'analytics.experiments.track' && request.name === 'onboarding-login')
+      .map(([, request]) => request.event)
 
   it.each(['onboarding.skip', 'onboarding.welcome.other_provider'])(
     'allows %s before the preview and ignores late responses',
@@ -692,7 +695,10 @@ describe('OnboardingPage', () => {
         expect(screen.getByRole('button', { name: 'onboarding.welcome.login_cherryin' })).toBeEnabled()
       )
       expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(false)
-      expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.onboarding.decide', 'accept')
+      expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.experiments.decide', {
+        name: 'onboarding-login',
+        action: 'accept'
+      })
       expect(experimentEvents()).toEqual([])
     }
   )
@@ -714,9 +720,17 @@ describe('OnboardingPage', () => {
     previewLogin('cherryai', 'cherryai', undefined, false)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'onboarding.provider_setup.next' }))
-    await waitFor(() => expect(cloudMocks.ipcRequest).toHaveBeenCalledWith('analytics.onboarding.decide', 'decline'))
+    await waitFor(() =>
+      expect(cloudMocks.ipcRequest).toHaveBeenCalledWith('analytics.experiments.decide', {
+        name: 'onboarding-login',
+        action: 'decline'
+      })
+    )
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(false)
-    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.onboarding.decide', 'accept')
+    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.experiments.decide', {
+      name: 'onboarding-login',
+      action: 'accept'
+    })
     expect(experimentEvents()).toEqual([])
   })
 
@@ -727,7 +741,12 @@ describe('OnboardingPage', () => {
     fireEvent.click(login)
     expect(login).toHaveAttribute('aria-busy', 'true')
     expect(login).toBeDisabled()
-    await waitFor(() => expect(cloudMocks.ipcRequest).toHaveBeenCalledWith('analytics.onboarding.decide', 'accept'))
+    await waitFor(() =>
+      expect(cloudMocks.ipcRequest).toHaveBeenCalledWith('analytics.experiments.decide', {
+        name: 'onboarding-login',
+        action: 'accept'
+      })
+    )
     await act(async () => pending.resolve('outside'))
     expect(await screen.findByRole('button', { name: 'onboarding.welcome.login_cherryin' })).toBeEnabled()
     expect(oauthWithCherryInMock).not.toHaveBeenCalled()
@@ -741,7 +760,10 @@ describe('OnboardingPage', () => {
       const next = await screen.findByRole('button', { name: 'onboarding.provider_setup.next' })
       expect(screen.queryByRole('button', { name: /onboarding.welcome.login_/ })).toBeNull()
       expect(experimentEvents()).toEqual([])
-      expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.onboarding.decide', 'accept')
+      expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.experiments.decide', {
+        name: 'onboarding-login',
+        action: 'accept'
+      })
       await user.click(next)
       const button = await screen.findByRole('button', {
         name: route === 'cherryai' ? 'onboarding.welcome.login_cherry_cloud' : 'onboarding.welcome.login_cherryin'
@@ -759,7 +781,7 @@ describe('OnboardingPage', () => {
       )
       expect(
         cloudMocks.ipcRequest.mock.calls.filter(
-          ([key, action]) => key === 'analytics.onboarding.decide' && action === 'check'
+          ([key, request]) => key === 'analytics.experiments.decide' && request.action === 'check'
         )
       ).toHaveLength(1)
       expect(experimentEvents().slice(0, 2)).toEqual([
@@ -783,7 +805,10 @@ describe('OnboardingPage', () => {
       expect(MockUsePreferenceUtils.getPreferenceValue('app.onboarding.provider_setup.status')).toBe('skipped')
     )
     expect(experimentEvents()).toEqual([])
-    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.onboarding.decide', 'accept')
+    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.experiments.decide', {
+      name: 'onboarding-login',
+      action: 'accept'
+    })
   })
 
   it('records the first CherryIN authorization and model sync after enrollment', async () => {
@@ -825,8 +850,14 @@ describe('OnboardingPage', () => {
     await user.click(screen.getByRole('checkbox'))
     await user.click(screen.getByRole('button', { name: 'onboarding.welcome.login_cherryin' }))
     await waitFor(() => expect(oauthWithCherryInMock).toHaveBeenCalledTimes(1))
-    expect(cloudMocks.ipcRequest).toHaveBeenCalledWith('analytics.onboarding.decide', 'decline')
-    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.onboarding.decide', 'accept')
+    expect(cloudMocks.ipcRequest).toHaveBeenCalledWith('analytics.experiments.decide', {
+      name: 'onboarding-login',
+      action: 'decline'
+    })
+    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.experiments.decide', {
+      name: 'onboarding-login',
+      action: 'accept'
+    })
     expect(experimentEvents()).toEqual([])
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(false)
   })
@@ -841,7 +872,10 @@ describe('OnboardingPage', () => {
     await waitFor(() =>
       expect(MockUsePreferenceUtils.getPreferenceValue('app.onboarding.provider_setup.status')).toBe('skipped')
     )
-    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.onboarding.decide', 'accept')
+    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.experiments.decide', {
+      name: 'onboarding-login',
+      action: 'accept'
+    })
     expect(experimentEvents()).toEqual([])
   })
 
@@ -865,7 +899,10 @@ describe('OnboardingPage', () => {
     const login = await screen.findByRole('button', { name: 'onboarding.provider_setup.next' })
     await user.click(login)
     expect(toastErrorMock).toHaveBeenCalledWith('onboarding.privacy.update_failed')
-    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.onboarding.decide', 'accept')
+    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('analytics.experiments.decide', {
+      name: 'onboarding-login',
+      action: 'accept'
+    })
     expect(login).toBeEnabled()
   })
 
@@ -877,7 +914,9 @@ describe('OnboardingPage', () => {
     await user.click(await screen.findByRole('button', { name: 'onboarding.welcome.login_cherryin' }))
 
     await waitFor(() => expect(oauthWithCherryInMock).toHaveBeenCalledTimes(1))
-    expect(cloudMocks.ipcRequest.mock.calls).toEqual([['analytics.onboarding.decide', 'prepare']])
+    expect(cloudMocks.ipcRequest.mock.calls).toEqual([
+      ['analytics.experiments.decide', { name: 'onboarding-login', action: 'prepare' }]
+    ])
   })
 
   it('keeps CherryIN in the global edition without checking the experiment', async () => {
@@ -893,8 +932,8 @@ describe('OnboardingPage', () => {
   function renderAssignedCherryAI() {
     const fallback = cloudMocks.ipcRequest.getMockImplementation()!
     cloudMocks.ipcRequest.mockImplementation(async (channel: string, ...args: unknown[]) => {
-      if (channel === 'analytics.onboarding.decide') return 'cherryai'
-      if (channel === 'analytics.event') return
+      if (channel === 'analytics.experiments.decide') return 'cherryai'
+      if (channel === 'analytics.experiments.track') return
       return fallback(channel, ...args)
     })
     render(<OnboardingPage />)

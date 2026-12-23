@@ -3,10 +3,11 @@ import type { analyticsRequestSchemas } from '@shared/ipc/schemas/analytics'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
 export const analyticsHandlers: IpcHandlersFor<typeof analyticsRequestSchemas> = {
-  'analytics.onboarding.decide': async (action) => application.get('AnalyticsService').onboardingLogin.decide(action),
-  'analytics.event': async (event) => {
-    const analytics = application.get('AnalyticsService')
-    if (event.kind === 'foreground') analytics.trackForeground()
-    else analytics.onboardingLogin.track(event.kind, 'route' in event ? event.route : undefined)
-  }
+  'analytics.experiments.decide': async ({ name, action }) => {
+    const { experiments } = application.get('AnalyticsService')
+    return action ? experiments.decide(name, action) : (await experiments.decide(name)).variant
+  },
+  'analytics.experiments.track': ({ name, event }) =>
+    application.get('AnalyticsService').experiments.track(name, event),
+  'analytics.observe': async ({ kind }) => application.get('AnalyticsService').observe(kind)
 }

@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { requestExperiment } from '@cherrystudio/analytics-client'
 
-import { experimentOrigin } from '../analytics/config'
+import { analyticsOrigin } from '../analytics/config'
 
 vi.mock('electron', () => ({ app: { isPackaged: true } }))
 vi.mock('@application', async () => (await import('@test-mocks/main/application')).mockApplicationFactory({}))
@@ -16,8 +16,8 @@ it('reads only the selected public configuration and sends events without creden
   const key = 'cherrystudio.onboarding-login'
   const check = { check_only: true }
   const batch = { assignment_id: crypto.randomUUID(), withdraw: true }
-  await requestExperiment(experimentOrigin(), key, signal, 'decide', check)
-  await requestExperiment(experimentOrigin(), key, signal, 'events', batch)
+  await requestExperiment(analyticsOrigin(), key, signal, 'decide', check)
+  await requestExperiment(analyticsOrigin(), key, signal, 'events', batch)
   for (const [path, body] of [
     ['experiments/decide', check],
     ['experiments/events', batch]

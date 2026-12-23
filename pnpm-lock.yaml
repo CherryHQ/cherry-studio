@@ -4085,7 +4085,7 @@ packages:
         optional: true
 
   '@cherrystudio/analytics-client@file:vendor/cherrystudio-analytics-client-2.0.0.tgz':
-    resolution: {integrity: sha512-wxbgn5O2NEhkvF7sdaOV3ZbTguTRZB7XcyWuZgtb6z4d5t8xaYj2aBCnuP8WxaB5gJhR7c4B/VUr1TjEY6a2kA==, tarball: file:vendor/cherrystudio-analytics-client-2.0.0.tgz}
+    resolution: {integrity: sha512-akxlYJKW6HjR2x2xcH+SVyJAqdXMTU2Vx8trzF7/lGnKpZdOy3T1sj9E7+E1RIwsFzyxiRtdAquwyj1UuZLfTw==, tarball: file:vendor/cherrystudio-analytics-client-2.0.0.tgz}
     engines: {node: '>=16.0.0'}
     peerDependencies:
       typescript: '>=4.7.0'
