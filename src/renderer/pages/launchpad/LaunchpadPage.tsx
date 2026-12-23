@@ -252,7 +252,7 @@ export default function LaunchpadPage() {
   )
   const handleSortableDragStart = useCallback((event: { activeId: string | number }) => {
     draggedItemIdRef.current = String(event.activeId)
-    suppressClickUntilRef.current = Date.now() + 500
+    suppressClickUntilRef.current = Infinity
   }, [])
 
   // The pointer sensor fires a synthetic click on the dragged element after drop;
