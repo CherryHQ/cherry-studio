@@ -6,6 +6,7 @@ import {
   GitBranch,
   Globe,
   LoaderCircle,
+  MessageSquare,
   PanelBottom,
   PanelRight,
   Plus,
@@ -21,7 +22,7 @@ import { Button, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipSurface
 import { getArtifactPaneSelectionPath } from '@renderer/components/chat/panes/ArtifactPane'
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
 import { useArtifactPaneMenus } from '@renderer/components/chat/panes/useArtifactPaneMenus'
-import { type CommandContextMenuExtraItem, TooltipLabelWithShortcut } from '@renderer/components/command'
+import { type MenuAction, TooltipLabelWithShortcut } from '@renderer/components/command'
 import { type RightPaneTab, RightPaneTabs, buildTabCloseMenuItems } from '@renderer/components/RightPaneTabs'
 import { useTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { useSessionBrowserTabMenu } from '@renderer/components/useSessionBrowserTabMenu'
@@ -42,6 +43,7 @@ import {
 } from './agentWorkbenchTabLayout'
 
 export interface WorkbenchGroupPaneRenderProps {
+  readonly covered?: boolean
   readonly group: WorkbenchDockGroup
   readonly workspacePath?: string
   readonly attachPathToContext?: (path: string, kind: 'file' | 'directory', name?: string) => void
@@ -49,6 +51,10 @@ export interface WorkbenchGroupPaneRenderProps {
     tab: WorkbenchOpenTab,
     options: { readonly active: boolean; readonly group: WorkbenchDockGroup; readonly resizeSuspended: boolean }
   ) => ReactNode
+}
+
+function retainWhenHidden(tab: WorkbenchOpenTab): boolean {
+  return tab.kind === 'file-browser' || (tab.kind === 'plugin' && tab.whenHidden === 'keep')
 }
 
 function getTabIconAndStatus(
@@ -99,7 +105,7 @@ function getTabIconAndStatus(
     case 'terminal': {
       const resource = terminal.resources.find((item) => item.id === tab.id)
       const unconfirmed = resource?.cleanup === 'unconfirmed' || resource?.process?.kind === 'lost'
-      const agent = resource?.control?.kind === 'agent'
+      const agent = resource?.control?.kind === 'agent' && resource.process.kind === 'running'
       const closing = terminal.closingIds.includes(tab.id)
       return {
         title: tab.title,
@@ -164,6 +170,7 @@ function getTabIconAndStatus(
 
 export function AgentWorkbenchGroupPane({
   group,
+  covered,
   workspacePath,
   attachPathToContext,
   renderTabBody
@@ -172,6 +179,7 @@ export function AgentWorkbenchGroupPane({
     <AgentResourceHeaderProvider>
       <WorkbenchGroupPaneInner
         group={group}
+        covered={covered}
         workspacePath={workspacePath}
         attachPathToContext={attachPathToContext}
         renderTabBody={renderTabBody}
@@ -182,6 +190,7 @@ export function AgentWorkbenchGroupPane({
 
 function WorkbenchGroupPaneInner({
   group,
+  covered,
   workspacePath,
   attachPathToContext,
   renderTabBody
@@ -202,10 +211,12 @@ function WorkbenchGroupPaneInner({
   const [closingBatch, setClosingBatch] = useState(false)
 
   const { dockState, tabMap, feasibility, dockDrag } = workbench
-  const isGroupOpen = dockState.openByGroup[group]
+  const isGroupOpen = dockState.openByGroup[group] && !covered
   const showingLauncher = isGroupShowingLauncher(dockState, group)
   const isCoveredByOtherMax = dockState.maximizedGroup !== null && dockState.maximizedGroup !== group
-  const groupActive = isGroupOpen && !isCoveredByOtherMax
+  const maximized = dockState.maximizedGroup === group
+  const conversationSelected = maximized && Boolean(dockState.conversationSelected)
+  const groupActive = isGroupOpen && !isCoveredByOtherMax && !conversationSelected
 
   const groupKeys = dockState.orderByGroup[group]
   const activeKey = dockState.activeKeyByGroup[group]
@@ -271,7 +282,7 @@ function WorkbenchGroupPaneInner({
   useEffect(() => {
     if (!pendingKeyboardFocusRef.current) return
     pendingKeyboardFocusRef.current = false
-    if (!isGroupOpen || !activeKey || isNewTabKey(activeKey)) return
+    if (!isGroupOpen || !activeKey) return
     const targetId = `${prefix}-${activeKey}`
     const frame = requestAnimationFrame(() => {
       document.getElementById(targetId)?.focus()
@@ -289,11 +300,12 @@ function WorkbenchGroupPaneInner({
         ? t('agent.workbench.dock_unavailable_narrow')
         : undefined
 
-  const keptFileBrowserTabs = useMemo(
+  const retainedTabs = useMemo(
     () =>
-      groupKeys
-        .map((key) => tabMap.get(key))
-        .filter((tab): tab is Extract<WorkbenchOpenTab, { kind: 'file-browser' }> => tab?.kind === 'file-browser'),
+      groupKeys.flatMap((key) => {
+        const tab = tabMap.get(key)
+        return tab && retainWhenHidden(tab) ? [tab] : []
+      }),
     [groupKeys, tabMap]
   )
 
@@ -301,6 +313,7 @@ function WorkbenchGroupPaneInner({
     <div
       data-testid={group === 'bottom' ? 'agent-workbench-bottom-group' : 'agent-workbench-right-group'}
       data-workbench-group={group}
+      inert={isCoveredByOtherMax}
       onPointerDownCapture={() => workbench.focusGroup(group)}
       onFocusCapture={() => workbench.focusGroup(group)}
       className={cn(
@@ -316,10 +329,34 @@ function WorkbenchGroupPaneInner({
           data-workbench-group-header={group}>
           {groupTabs.length > 0 ? (
             <>
+              <div
+                inert={!maximized}
+                aria-hidden={!maximized}
+                className={cn(
+                  'shrink-0 overflow-clip [interpolate-size:allow-keywords] motion-safe:transition-[width,opacity,translate,margin,visibility] motion-safe:duration-200 motion-safe:ease-out',
+                  maximized
+                    ? 'w-auto motion-safe:duration-300 motion-safe:delay-75'
+                    : 'invisible -mr-1 w-0 -translate-y-1 opacity-0'
+                )}>
+                <div className="w-max border-r border-border pr-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={conversationSelected}
+                    className={cn(
+                      'h-7 gap-1.5 text-xs',
+                      conversationSelected ? 'bg-accent font-medium' : 'font-normal text-muted-foreground'
+                    )}
+                    onClick={workbench.selectConversation}>
+                    <MessageSquare className="size-3.5" aria-hidden />
+                    {t('agent.session.group.conversation')}
+                  </Button>
+                </div>
+              </div>
               <RightPaneTabs
                 dockGroup={group}
                 tabs={groupTabs}
-                activeKey={activeKey}
+                activeKey={conversationSelected ? null : activeKey}
                 label={t('agent.resources.tabs')}
                 dirtyLabel={t('agent.preview_pane.edit.unsaved')}
                 closeLabel={t('common.close')}
@@ -348,6 +385,7 @@ function WorkbenchGroupPaneInner({
                   if (isNewTabKey(tab.key)) return row
                   const showAnchoredHint =
                     group === 'right' &&
+                    tab.key === activeKey &&
                     workbench.activeHint === 'terminal-dock' &&
                     workbench.hintAnchorTabKey === tab.key
                   if (!showAnchoredHint) return row
@@ -390,7 +428,7 @@ function WorkbenchGroupPaneInner({
                     </Popover>
                   )
                 }}
-                getMenuItems={async (key): Promise<readonly CommandContextMenuExtraItem[]> => {
+                getMenuItems={async (key): Promise<readonly MenuAction[]> => {
                   if (isNewTabKey(key)) {
                     return buildTabCloseMenuItems({
                       keys: groupKeys,
@@ -408,29 +446,29 @@ function WorkbenchGroupPaneInner({
 
                   const openTab = tabMap.get(key)
                   if (!openTab) return []
-                  const terminalNewItem: CommandContextMenuExtraItem[] =
+                  const terminalNewItem: MenuAction[] =
                     openTab.kind === 'terminal' || openTab.kind === 'terminal-empty'
                       ? [
                           {
-                            type: 'item',
+                            type: 'command',
                             id: 'workbench.new-terminal',
                             label: t('terminal.new_terminal'),
                             icon: <TerminalSquare className="size-3.5" />,
                             shortcutCommand: 'agent.workbench.open_terminal',
                             enabled: !terminal.creating,
-                            onSelect: () => workbench.openNewTerminalInGroup(group, { manual: true })
+                            run: () => workbench.openNewTerminalInGroup(group, { manual: true })
                           }
                         ]
                       : []
-                  const extra: readonly CommandContextMenuExtraItem[] =
+                  const extra: readonly MenuAction[] =
                     openTab.kind === 'file'
                       ? await fileMenus.getTabMenuItems({ selection: openTab.file, active: key === activeKey })
                       : openTab.kind === 'browser'
                         ? [...getBrowserMenuItems(openTab.pageId)]
                         : []
                   const topItems = [...terminalNewItem, ...extra]
-                  const moveItem: CommandContextMenuExtraItem = {
-                    type: 'item',
+                  const moveItem: MenuAction = {
+                    type: 'command',
                     id: 'workbench.move-tab',
                     label:
                       oppositeGroup === 'bottom'
@@ -444,7 +482,7 @@ function WorkbenchGroupPaneInner({
                         <PanelRight className="size-3.5" />
                       ),
                     enabled: oppositeFeasible && !isMaximized,
-                    onSelect: () => workbench.moveTabToGroup(key, oppositeGroup)
+                    run: () => workbench.moveTabToGroup(key, oppositeGroup)
                   }
                   return [
                     ...topItems,
@@ -467,7 +505,10 @@ function WorkbenchGroupPaneInner({
                 }}
               />
 
-              <div ref={slot?.setElement} className="flex shrink-0 items-center gap-1" />
+              <div
+                ref={slot?.setElement}
+                className={cn('flex shrink-0 items-center gap-1', conversationSelected && 'hidden')}
+              />
 
               <Tooltip content={newTabTooltip} placement="bottom" delay={600} asChild>
                 <Button
@@ -485,17 +526,24 @@ function WorkbenchGroupPaneInner({
             <div className="min-w-0 flex-1" />
           )}
 
-          <WorkbenchHeaderTrailing group={group} activeTabKey={activeKey} canMaximize={activeCanMaximize} />
+          <WorkbenchHeaderTrailing
+            group={group}
+            activeTabKey={conversationSelected ? null : activeKey}
+            canMaximize={activeCanMaximize}
+          />
         </div>
       )}
 
       <TooltipSurface active={groupActive}>
         <div
+          inert={conversationSelected}
           className={cn(
-            'relative min-h-0 flex-1 overflow-hidden',
-            group === 'bottom' ? 'flex flex-col' : 'flex flex-col'
+            'relative flex min-h-0 flex-1 flex-col overflow-hidden',
+            maximized && '[--chat-composer-inset:0px]',
+            maximized && 'motion-safe:transition-[opacity,translate] motion-safe:duration-200 motion-safe:ease-out',
+            conversationSelected && 'invisible translate-x-1 opacity-0'
           )}>
-          {keptFileBrowserTabs.map((retainedTab) => {
+          {retainedTabs.map((retainedTab) => {
             const tabVisible = isGroupOpen && !showingLauncher && groupActive && retainedTab.key === activeKey
             return (
               <Activity key={retainedTab.key} mode={tabVisible ? 'visible' : 'hidden'}>
@@ -513,7 +561,7 @@ function WorkbenchGroupPaneInner({
               group={group}
               replaceTabKey={isNewTabKey(activeKey) ? activeKey : null}
             />
-          ) : activeTab && activeTab.kind !== 'file-browser' ? (
+          ) : activeTab && !retainWhenHidden(activeTab) ? (
             renderTabBody(activeTab, {
               active: groupActive,
               group,

@@ -33,14 +33,18 @@ const launch = (script: string): Extract<TerminalLaunch, { kind: 'pipe' }> => ({
 })
 const logger = { debug() {}, info() {}, warn() {}, error() {} }
 
-function createHost(outputDelayMs = 0, ghosttyDirectory = path.join(root, 'resources/terminal/ghostty')) {
+function createHost(
+  outputDelayMs = 0,
+  ghosttyDirectory = path.join(root, 'resources/terminal/ghostty'),
+  helperFile = path.join(root, 'resources/binaries', `${process.platform}-${process.arch}`, 'terminal-scope')
+) {
   const host = new TerminalHost(
     {
       host: {
         conversationId: terminalConversationId.parse(randomUUID()),
         generation: terminalGeneration.parse(randomUUID())
       },
-      helperFile: path.join(root, 'resources/binaries', `${process.platform}-${process.arch}`, 'terminal-scope'),
+      helperFile,
       ghosttyDirectory
     },
     logger
@@ -149,7 +153,8 @@ describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { 
         expect(() =>
           item.host.setSearch({ ...broken, queryRevision: 1, scope: { kind: 'terminal' }, needle: 'PRESSURE' })
         ).toThrow('unavailable')
-        await expect.poll(() => item.states.get(broken.id)?.cleanup).toBe('confirmed')
+        // The PTY can need the three-second force escalation before it confirms cleanup.
+        await expect.poll(() => item.states.get(broken.id)?.cleanup, { timeout: 5000 }).toBe('confirmed')
         expect(item.host.view(sibling).snapshot.rowData[0].text).toContain('HEALTHY')
         item.host.setSearch({ ...sibling, queryRevision: 1, scope: { kind: 'terminal' }, needle: 'HEALTHY' })
         await expect.poll(() => item.host.view(sibling).search?.count).toBe(1)
@@ -595,7 +600,7 @@ describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { 
     }
   })
 
-  it('retains an unconfirmed job-control scope and releases it only after all jobs exit', async () => {
+  it('upgrades pending root-exit cleanup when the Agent stops its task', async () => {
     const item = createHost()
     try {
       await item.run({ kind: 'bind', context })
@@ -604,28 +609,89 @@ describe.skipIf(process.platform === 'win32')('TerminalHost real executions', { 
         kind: 'start',
         id,
         context,
-        retention: { kind: 'turn', turnId: 'turn' },
-        launch: launch('set -m; sleep 7 & printf READY; wait')
+        retention: { kind: 'session' },
+        launch: launch('set -m; sleep 12 & exit 7')
       })
-      await expect
-        .poll(() => Buffer.from(item.host.read(item.host.init.host, id, 0, 1024).data).toString())
-        .toContain('READY')
-      const stopped = await item.run({
+      await expect.poll(() => item.states.get(id)?.cleanup).toBe('pending')
+      const result = await item.run({
         kind: 'stop',
         id,
-        actor: { kind: 'user' },
+        actor: { kind: 'agent', context },
         cancelRevision: 0,
         controlRevision: 0,
-        reason: 'user'
+        reason: 'task_stop'
       })
-      expect(stopped.kind === 'resource' && stopped.resource.cleanup).toBe('unconfirmed')
-      expect(item.host.release(item.host.init.host, id)).toBe(false)
-      await expect.poll(() => item.states.get(id)?.cleanup, { timeout: 4000 }).toBe('confirmed')
-      expect(item.host.release(item.host.init.host, id)).toBe(true)
+      expect(result).toMatchObject({
+        kind: 'resource',
+        resource: { cleanup: 'confirmed', process: { kind: 'exited', exitCode: 7 } }
+      })
     } finally {
       await item.dispose()
     }
   })
+
+  it.each([false, true])(
+    'only releases a stopped job-control scope after all jobs exit (deny identity: %s)',
+    async (denyIdentity) => {
+      const dir = await mkdtemp(path.join(tmpdir(), 'scope-identity-'))
+      try {
+        const helper = path.join(dir, 'terminal-scope')
+        if (denyIdentity) {
+          // Disable identity lookup while keeping real process groups, signals and session scans.
+          execFileSync('cc', ['-x', 'c', '-', '-o', helper], {
+            cwd: root,
+            input: `
+#ifdef __APPLE__
+#include <mach/mach.h>
+#define task_name_for_pid(...) KERN_FAILURE
+#else
+#define _GNU_SOURCE
+#include <sys/syscall.h>
+#undef SYS_pidfd_open
+#endif
+#include "native/terminal-scope/terminalScope.c"
+`
+          })
+        }
+        const item = createHost(0, undefined, denyIdentity ? helper : undefined)
+        try {
+          await item.run({ kind: 'bind', context })
+          const id = terminalResourceId.parse(randomUUID())
+          await item.run({
+            kind: 'start',
+            id,
+            context,
+            retention: { kind: 'turn', turnId: 'turn' },
+            launch: launch('set -m; sleep 7 & printf READY; wait')
+          })
+          await expect
+            .poll(() => Buffer.from(item.host.read(item.host.init.host, id, 0, 1024).data).toString())
+            .toContain('READY')
+          const stopped = await item.run({
+            kind: 'stop',
+            id,
+            actor: { kind: 'user' },
+            cancelRevision: 0,
+            controlRevision: 0,
+            reason: 'user'
+          })
+          if (!denyIdentity) {
+            expect(stopped).toMatchObject({ kind: 'resource', resource: { cleanup: 'confirmed' } })
+            expect(item.host.release(item.host.init.host, id)).toBe(true)
+            return
+          }
+          expect(stopped.kind === 'resource' && stopped.resource.cleanup).toBe('unconfirmed')
+          expect(item.host.release(item.host.init.host, id)).toBe(false)
+          await expect.poll(() => item.states.get(id)?.cleanup, { timeout: 4000 }).toBe('confirmed')
+          expect(item.host.release(item.host.init.host, id)).toBe(true)
+        } finally {
+          await item.dispose()
+        }
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    }
+  )
 
   it('preserves a user-owned pipe when its old runtime is released', async () => {
     const item = createHost()

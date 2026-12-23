@@ -101,22 +101,8 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
   detailsContent: ReactNode
 }) {
   const { t } = useTranslation()
-  const {
-    dockState,
-    isWorkbenchOpen,
-    pinnedTools,
-    hasCleanupWarning,
-    cleanupWarningLabel,
-    feasibility,
-    bottomToggleRef,
-    workbenchToggleRef,
-    toggleWorkbench,
-    openTool,
-    closeGroupAndRestoreFocus,
-    reorderPins,
-    togglePin,
-    setCustomizeOpen
-  } = useAgentWorkbench()
+  const { dockState, pinnedTools, openTool, closeGroupAndRestoreFocus, reorderPins, togglePin, setCustomizeOpen } =
+    useAgentWorkbench()
 
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [availablePinWidth, setAvailablePinWidth] = useState<number | null>(null)
@@ -175,25 +161,13 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
     [reorderPins]
   )
 
-  const toggleLabel =
-    !isWorkbenchOpen && hasCleanupWarning && cleanupWarningLabel
-      ? cleanupWarningLabel
-      : t('agent.workbench.toggle_label')
-  const bottomShortcut = useWorkbenchShortcutLabel('agent.workbench.toggle_bottom')
-  const bottomDisabled = !dockState.openByGroup.bottom && !feasibility.bottom.feasible
-  const bottomLabel = t('settings.shortcuts.workbench_toggle_bottom')
-
   return (
     <div
       ref={toolbarRef}
       role="toolbar"
       aria-label={t('agent.workbench.toolbar_label')}
       data-testid="agent-workbench-toolbar"
-      className={cn(
-        'mt-2 flex h-8.5 shrink-0 self-start items-center gap-0.5 rounded-xl [corner-shape:superellipse(1.35)] border border-border/60 bg-card/80 p-[3px] backdrop-blur-md transition-colors',
-        'hover:border-border-strong/60 hover:bg-card/95 has-[:focus-visible]:border-border-strong/60 has-[:focus-visible]:bg-card/95',
-        '[-webkit-app-region:no-drag]'
-      )}>
+      className="inline-flex h-7 shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
       {overflowPins.length > 0 && (
         <DropdownMenu>
           <Tooltip content={t('agent.workbench.more_pinned_tools')} placement="bottom" delay={600} asChild>
@@ -259,12 +233,40 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
         {detailsContent}
       </AgentSessionDetailsToggle>
 
+      <WorkbenchDockToggles />
+    </div>
+  )
+})
+
+export function WorkbenchDockToggles() {
+  const { t } = useTranslation()
+  const {
+    dockState,
+    rightWorkbenchOpen,
+    isWorkbenchOpen,
+    hasCleanupWarning,
+    cleanupWarningLabel,
+    feasibility,
+    bottomToggleRef,
+    workbenchToggleRef,
+    toggleWorkbench
+  } = useAgentWorkbench()
+  const toggleLabel =
+    !isWorkbenchOpen && hasCleanupWarning && cleanupWarningLabel
+      ? cleanupWarningLabel
+      : t('agent.workbench.toggle_label')
+  const bottomShortcut = useWorkbenchShortcutLabel('agent.workbench.toggle_bottom')
+  const bottomDisabled = !dockState.openByGroup.bottom && !feasibility.bottom.feasible
+  const bottomLabel = t('settings.shortcuts.workbench_toggle_bottom')
+
+  return (
+    <>
       {(['bottom', 'right'] as const).map((group) => {
         const bottom = group === 'bottom'
         const Icon = bottom ? PanelBottom : PanelRight
-        const open = dockState.openByGroup[group]
+        const open = bottom ? dockState.openByGroup.bottom : rightWorkbenchOpen
         const warning = !bottom && !isWorkbenchOpen && hasCleanupWarning
-        const label = bottom ? bottomLabel : toggleLabel
+        const label = bottom ? bottomLabel : open ? t('common.close_sidebar') : toggleLabel
         const tooltip =
           bottom && bottomDisabled ? (
             t('agent.workbench.dock_unavailable_short')
@@ -302,6 +304,6 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
           </Tooltip>
         )
       })}
-    </div>
+    </>
   )
-})
+}

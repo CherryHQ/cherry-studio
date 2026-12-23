@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   advanceCherryIpRig,
@@ -12,11 +12,13 @@ import {
   createCherryIpRig,
   DEFAULT_CHERRY_IP_COLOR,
   DEFAULT_CHERRY_IP_OUTFIT,
+  deriveCherryIpAvatar,
   isCherryIpAvatar,
   isCherryIpRigSettled,
   parseCherryIpAvatar,
   parseCherryIpAvatarColor,
   parseCherryIpAvatarSpec,
+  pickRandomCherryIpAvatar,
   resolveCherryIpPalette,
   setCherryIpRigGaze,
   setCherryIpRigOutfit,
@@ -43,6 +45,56 @@ describe('@cherrystudio/cherry-avatar (platform-independent)', () => {
     })
     expect(isCherryIpAvatar('cherry-ip:INVALID')).toBe(false)
     expect(isCherryIpAvatar('cherry-ip:')).toBe(false)
+  })
+
+  it('picks every outfit and color pairing at random except the default sprout/cherry', () => {
+    const pairings = CHERRY_IP_OUTFIT_IDS.length * CHERRY_IP_COLOR_IDS.length
+    const random = vi.spyOn(Math, 'random')
+    const picks = new Set<string>()
+    for (let step = 0; step < pairings - 1; step += 1) {
+      random.mockReturnValueOnce((step + 0.5) / (pairings - 1))
+      picks.add(pickRandomCherryIpAvatar())
+    }
+    for (const edge of [0, 0.999999]) {
+      random.mockReturnValueOnce(edge)
+      picks.add(pickRandomCherryIpAvatar())
+    }
+    random.mockRestore()
+
+    expect(picks.size).toBe(pairings - 1)
+    expect(picks).not.toContain(tagCherryIpAvatar(DEFAULT_CHERRY_IP_OUTFIT))
+    for (const tag of picks) {
+      const spec = parseCherryIpAvatarSpec(tag)
+      expect(spec && tagCherryIpAvatar(spec.outfit, spec.color)).toBe(tag)
+    }
+  })
+
+  it('derives a stable avatar per seed that spreads across outfits and colors', () => {
+    // Deterministic UUID-shaped seeds: a random batch plus a run created in quick succession.
+    let state = 42
+    const hex = (length: number) =>
+      Array.from({ length }, () => {
+        state = (Math.imul(state, 1103515245) + 12345) >>> 0
+        return (state >>> 16).toString(16).slice(-1)
+      }).join('')
+    const randomIds = Array.from({ length: 300 }, () => `${hex(8)}-${hex(4)}-4${hex(3)}-8${hex(3)}-${hex(12)}`)
+    const sequentialIds = Array.from(
+      { length: 100 },
+      (_, i) => `0194f0c2-7a3b-7000-8000-${i.toString(16).padStart(12, '0')}`
+    )
+
+    for (const ids of [randomIds, sequentialIds]) {
+      const avatars = ids.map(deriveCherryIpAvatar)
+      expect(ids.map(deriveCherryIpAvatar)).toEqual(avatars)
+
+      const specs = avatars.map((avatar) => parseCherryIpAvatarSpec(avatar)!)
+      expect(new Set(specs.map((spec) => spec.outfit)).size).toBe(CHERRY_IP_OUTFIT_IDS.length)
+      expect(new Set(specs.map((spec) => spec.color)).size).toBe(CHERRY_IP_COLOR_IDS.length)
+
+      const counts = new Map<string, number>()
+      for (const avatar of avatars) counts.set(avatar, (counts.get(avatar) ?? 0) + 1)
+      expect(Math.max(...counts.values())).toBeLessThanOrEqual(ids.length * 0.05)
+    }
   })
 
   it('adapts ink palette for dark mode', () => {

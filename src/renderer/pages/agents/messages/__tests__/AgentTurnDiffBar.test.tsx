@@ -28,6 +28,8 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
 }))
 
 vi.mock('@renderer/components/chat/messages/blocks/MessageDisclosure', () => ({
+  useMessageDisclosure: () => ({ isExpanded: true }),
+  useOptionalMessageDisclosure: () => ({ isExpanded: true }),
   MessageDisclosure: {
     Root: ({ children }: PropsWithChildren) => <div>{children}</div>,
     Header: ({ children }: PropsWithChildren) => <div>{children}</div>,
@@ -44,6 +46,7 @@ describe('AgentTurnDiffBar', () => {
   it('renders file count, stats, clickable file chips (+ overflow), and review button', () => {
     const onReview = vi.fn()
     const summary: AgentTurnDiffSummary = {
+      partial: false,
       turnId: 'turn-1',
       turnNumber: 1,
       label: '#1',
@@ -56,8 +59,7 @@ describe('AgentTurnDiffBar', () => {
       fileHunks: new Map(),
       totalAdditions: 10,
       totalDeletions: 3,
-      toolCallIds: ['tc-1'],
-      fingerprint: 'fp'
+      toolCallIds: ['tc-1']
     }
 
     render(<AgentTurnDiffBar summary={summary} onReview={onReview} />)
@@ -93,6 +95,8 @@ describe('AgentToolCallCard inline diff trigger', () => {
       />
     )
 
+    expect(screen.getByTestId('open-tool-diff-tc-edit')).toHaveTextContent('+1−1')
+    expect(screen.queryByTestId('collapse-content-Edit')).toBeNull()
     fireEvent.click(screen.getByTestId('open-tool-diff-tc-edit'))
     expect(openDiffReviewMock).toHaveBeenCalledWith({
       kind: 'tool-call',

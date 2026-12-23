@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@cherrystudio/ui'
 
 import { AgentSessionDetailsProvider, AgentSessionDetailsToggle } from '../AgentSessionDetails'
+import { OverviewSection } from '../OverviewSection'
 import { useAgentSessionDetails } from '../useAgentSessionDetails'
 
 vi.mock('@cherrystudio/ui', async (original) => original())
@@ -21,20 +22,25 @@ function BackToDetails() {
 
 function Fixture({
   session = 'a',
+  showProjectGuide,
   available = true,
   width = 1200
 }: {
   session?: string
+  showProjectGuide?: boolean
   available?: boolean
   width?: number
 }) {
   return (
     <TooltipProvider>
-      <AgentSessionDetailsProvider sessionId={session} available={available}>
+      <AgentSessionDetailsProvider sessionId={session} available={available} showProjectGuide={showProjectGuide}>
         <div style={{ width }}>
           <BackToDetails />
           <AgentSessionDetailsToggle>
             <button type="button">Content {session}</button>
+            <OverviewSection id="running" title="Running" autoExpand>
+              Task
+            </OverviewSection>
           </AgentSessionDetailsToggle>
           <input aria-label="Composer" />
         </div>
@@ -72,7 +78,7 @@ describe('session details presentation', () => {
     })
 
     try {
-      render(<Fixture />)
+      render(<Fixture showProjectGuide />)
       fireEvent.pointerMove(toggle(), { pointerType: 'mouse' })
       await act(() => vi.advanceTimersByTimeAsync(799))
       expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
@@ -86,6 +92,13 @@ describe('session details presentation', () => {
     }
   })
 
+  it('targets the overview button only while the project guide applies', () => {
+    const view = render(<Fixture showProjectGuide />)
+    expect(toggle()).toHaveAttribute('data-onboarding-target', 'agent-project-overview')
+    view.rerender(<Fixture />)
+    expect(toggle()).not.toHaveAttribute('data-onboarding-target')
+  })
+
   it('opens floating details when returning from the task panel', () => {
     render(<Fixture />)
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -93,8 +106,7 @@ describe('session details presentation', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Content a')
   })
 
-  // Catches remounting the composer during layout changes and stale session popup content.
-  it('keeps composer state while resizing and clears the popup on session or availability changes', () => {
+  it('keeps composer state across toggle and clears the popup on session or availability changes', () => {
     const view = render(<Fixture />)
     const input = screen.getByRole('textbox')
     fireEvent.change(input, { target: { value: 'Unsent message' } })
@@ -110,11 +122,11 @@ describe('session details presentation', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(toggle())
     expect(screen.getByRole('dialog')).toHaveTextContent('Content b')
+
     view.rerender(<Fixture session="b" available={false} />)
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  // Real Radix verifies Escape and focus restoration, which the global UI stand-in cannot prove.
   it('opens by keyboard and returns focus on Escape', async () => {
     const user = userEvent.setup()
     render(<Fixture />)
@@ -125,4 +137,17 @@ describe('session details presentation', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(toggle()).toHaveFocus()
   })
+})
+
+it('remembers a manual collapse across popup reopen only in the same session', async () => {
+  const user = userEvent.setup()
+  const view = render(<Fixture />)
+  await user.click(toggle())
+  await user.click(screen.getByRole('button', { name: 'Running' }))
+  await user.keyboard('{Escape}')
+  await user.click(toggle())
+  expect(screen.getByRole('button', { name: 'Running' })).toHaveAttribute('aria-expanded', 'false')
+  view.rerender(<Fixture session="b" />)
+  await user.click(toggle())
+  expect(screen.getByRole('button', { name: 'Running' })).toHaveAttribute('aria-expanded', 'true')
 })

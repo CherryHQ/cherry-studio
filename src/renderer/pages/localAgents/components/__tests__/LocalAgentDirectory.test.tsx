@@ -607,6 +607,32 @@ describe('local agent settings navigation', () => {
     }
   )
 
+  it('shows the exact manual upgrade command tooltip when upgradeHint is provided', async () => {
+    const user = userEvent.setup()
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect')
+        return [{ presetId: 'claude', path: '/opt/homebrew/bin/claude', version: '2.1.325' }] as never
+      if (route === 'ai.local_agents.version')
+        return {
+          current: '2.1.325',
+          latest: '2.1.355',
+          canUpgrade: false,
+          upgradeHint: 'brew upgrade --cask claude-code'
+        }
+      return { models: [] }
+    })
+    const { rerender } = render(<LocalAgentDirectory />)
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.version', { presetId: 'claude', latest: true })
+    )
+    await act(async () => {})
+    rerender(<LocalAgentDirectory />)
+    const upgradeButton = await screen.findByRole('button', { name: '更新到 v2.1.355' })
+    expect(upgradeButton).toBeDisabled()
+    await user.hover(upgradeButton.parentElement!)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('brew upgrade --cask claude-code')
+  })
+
   it('shows the incompatible Copilot installation and its available update without offering a second install', async () => {
     const path = '/usr/local/bin/copilot'
     const version = { current: '0.0.348', latest: '1.0.116', canUpgrade: false }
@@ -873,6 +899,24 @@ describe('local agent settings navigation', () => {
       'href',
       'https://developers.openai.com/codex/cli'
     )
+  })
+
+  it.each([
+    ['package_resolution', 'npm error code ETARGET', /包版本.*ETARGET/],
+    ['incompatible_runtime', 'npm error code EBADENGINE', /运行时.*EBADENGINE/]
+  ] as const)('shows %s alongside the installer detail', async (reason, detail, message) => {
+    const presetId = 'deepseek-harness'
+    navigation.search = { id: presetId }
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId, source: 'none' }] as never
+      if (route === 'ai.local_agents.install') return { ok: false, reason, detail }
+      return { models: [] }
+    })
+    const user = userEvent.setup()
+    render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '安装' }))
+    expect(await screen.findByText(/npm error code/)).toHaveTextContent(message)
+    expect(screen.queryByText(/网络及安装目录权限/)).not.toBeInTheDocument()
   })
 
   it.each(['retry', 'uninstall and reinstall'])(
@@ -1283,7 +1327,7 @@ describe('local agent settings navigation', () => {
     render(
       <LocalAgentDirectory
         getRowMenuItems={(id) =>
-          id === 'codex' ? [{ type: 'item', id: 'pin-codex', label: '固定 Codex', onSelect }] : []
+          id === 'codex' ? [{ type: 'command', id: 'pin-codex', label: '固定 Codex', run: onSelect }] : []
         }
       />
     )

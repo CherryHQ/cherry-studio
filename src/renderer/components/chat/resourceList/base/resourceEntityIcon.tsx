@@ -5,12 +5,11 @@ import type { ReactNode } from 'react'
 import { EmojiIcon } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
-import type { ActionDescriptor, ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ActionDescriptor, ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
-import { DEFAULT_ASSISTANT_EMOJI } from '@shared/data/presets/defaultAssistant'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 
 import { buildResolvedResourceEntityMenuAction } from './resourceEntityActions'
@@ -84,7 +83,7 @@ export function renderAssistantEntityIcon(
 export function renderAgentEntityIcon(
   iconType: AssistantIconType,
   agent:
-    | (Partial<Pick<AgentEntity, 'avatarSrc' | 'configuration' | 'localRuntime' | 'modelName'>> & {
+    | (Partial<Pick<AgentEntity, 'id' | 'avatarSrc' | 'configuration' | 'localRuntime' | 'modelName'>> & {
         model?: string | null
       })
     | undefined,
@@ -98,7 +97,7 @@ export function renderAgentEntityIcon(
   const modelAvatarModel = buildModelAvatarModel(agent?.model ?? fallbackModelId, agent?.modelName)
   if (iconType === 'model' && modelAvatarModel) return <ModelAvatar model={modelAvatarModel} size={size} />
 
-  const agentEmoji = getAgentAvatarFromConfiguration(agent?.configuration) || DEFAULT_ASSISTANT_EMOJI
+  const agentEmoji = getAgentAvatarFromConfiguration(agent?.configuration, undefined, agent?.id)
 
   return (
     <AssistantAvatarImage
@@ -130,7 +129,7 @@ export function buildResolvedIconTypeActions(
 
 export function buildResolvedIconTypeMenuAction(
   parentActionId: string,
-  label: ReactNode,
+  label: string,
   icon: ReactNode,
   order: number,
   currentIconType: AssistantIconType,

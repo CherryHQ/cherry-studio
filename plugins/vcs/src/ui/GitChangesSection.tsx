@@ -1,7 +1,7 @@
 import { FileDiff, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import { AccordionContent, AccordionItem, AccordionTrigger, Button, Checkbox, Textarea } from '@cherrystudio/ui'
 
@@ -37,7 +37,14 @@ function expandChangePaths(files: readonly VcsChangedFileDto[], blockedPaths?: R
  */
 export function GitChangesSection({ scope }: { readonly scope: AgentSessionScope }) {
   const { t } = usePluginTranslation()
-  const { notify } = useHostActions()
+  const windowApi = useWindow()
+  const notify = (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+    try {
+      windowApi?.notify(input)
+    } catch {
+      /* ignore when deactivating */
+    }
+  }
   const { openDiffReview } = useAgentSessionActions()
   const rpc = usePluginRpcClient<VcsRpcContract>()
   const workspacePath = scope.workspacePath

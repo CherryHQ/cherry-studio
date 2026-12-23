@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as MotionReact from 'motion/react'
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react'
@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
 import type { InputFilePreview } from '@renderer/types/inputFilePreview'
+import { openFileTarget } from '@renderer/utils/openFileTarget'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
@@ -584,24 +585,46 @@ vi.mock('../components/AgentSessionMessages', async () => {
     sessionId,
     openAgentToolFlow,
     openArtifactFile,
+    openDiffReview,
     previewInputFile,
+    openBrowserUrl,
     openDiagnosticReport
   }: {
     sessionId: string
     openAgentToolFlow?: (input: any) => void
     openArtifactFile?: (path: string) => void
+    openDiffReview?: () => void
     previewInputFile?: (input: InputFilePreview) => void
+    openBrowserUrl?: (url: string) => void
     openDiagnosticReport?: (description?: string) => void
   }) => {
     const [messageState, setMessageState] = React.useState('')
 
     return (
-      <div data-testid="agent-messages" data-session-id={sessionId}>
+      <div
+        data-testid="agent-messages"
+        data-session-id={sessionId}
+        data-has-open-artifact-file={String(Boolean(openArtifactFile))}
+        data-has-preview-input-file={String(Boolean(previewInputFile))}
+        data-has-open-flow={String(Boolean(openAgentToolFlow))}
+        data-has-open-diff-review={String(Boolean(openDiffReview))}
+        data-has-open-browser-url={String(Boolean(openBrowserUrl))}>
         <input
           aria-label="Message subtree state"
           value={messageState}
           onChange={(event) => setMessageState(event.target.value)}
         />
+        <button
+          type="button"
+          onClick={() =>
+            void openFileTarget('/tmp/workspace/README.md', {
+              openArtifactFile,
+              openPath: (targetPath) => ipcRequestMock('ai.agent.session.open_path', { sessionId, path: targetPath }),
+              isDirectory: async () => false
+            })
+          }>
+          open message file link
+        </button>
         {openDiagnosticReport ? (
           <>
             <button type="button" onClick={() => openDiagnosticReport('Inline draft from this message')}>
@@ -712,9 +735,7 @@ describe('AgentChat artifact pane', () => {
     openWorkbenchTool('files')
   }
   const closeRightPane = () => {
-    fireEvent.click(
-      within(screen.getByTestId('artifact-right-pane')).getByRole('button', { name: 'common.close_sidebar' })
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'common.close_sidebar', pressed: true }))
   }
 
   beforeEach(async () => {
@@ -1222,5 +1243,29 @@ describe('AgentChat artifact pane', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByTestId('agent-messages')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-composer')).not.toBeInTheDocument()
+  })
+
+  it('B5: omits right-pane preview actions when hideRightPane is true and falls back to openPath for file links', async () => {
+    const user = userEvent.setup()
+    ipcRequestMock.mockResolvedValue(undefined)
+
+    renderAgentChat({ hideRightPane: true })
+
+    expect(screen.queryByTestId('artifact-right-pane')).toBeNull()
+    const messages = screen.getByTestId('agent-messages')
+    expect(messages).toHaveAttribute('data-has-open-artifact-file', 'false')
+    expect(messages).toHaveAttribute('data-has-preview-input-file', 'false')
+    expect(messages).toHaveAttribute('data-has-open-flow', 'false')
+    expect(messages).toHaveAttribute('data-has-open-diff-review', 'false')
+    expect(messages).toHaveAttribute('data-has-open-browser-url', 'false')
+
+    await user.click(screen.getByRole('button', { name: 'open message file link' }))
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.session.open_path', {
+        sessionId: 'session-1',
+        path: '/tmp/workspace/README.md'
+      })
+    )
+    expect(screen.queryByTestId('artifact-right-pane')).toBeNull()
   })
 })

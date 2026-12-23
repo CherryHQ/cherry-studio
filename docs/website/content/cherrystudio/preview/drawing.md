@@ -89,7 +89,7 @@ Cherry Studio 的绘画功能依赖各家服务商提供的 **图像模型**。�
 Gemini 图像模型在配置了 Gemini 兼容的服务商后，会出现在绘画页的模型下拉里（如 **Nano Banana 2**），选中即可生成图片。
 {% endhint %}
 
-<figure><img src="../../assets/8cd27a9baca18c8381e124eb.png" alt=""><figcaption><p>绘画页：在底部模型下拉中选择 Gemini 图像模型（示例为 Nano Banana 2）</p></figcaption></figure>
+<figure><img src="../../assets/19c8faa90505dda834c8a7c4.webp" alt=""><figcaption><p>绘画页：在底部模型下拉中选择 Gemini 图像模型（示例为 Nano Banana 2）</p></figcaption></figure>
 
 ***
 

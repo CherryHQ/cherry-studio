@@ -1,12 +1,13 @@
-import { AlertCircle, CheckCircle2, Loader2, ShieldCheck, XCircle } from 'lucide-react'
+import { ShieldCheck } from 'lucide-react'
 import type { ComponentPropsWithoutRef, FC } from 'react'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
+import { Button, CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { McpComposerContext } from '@renderer/components/mcp/McpComposerContext'
 import { McpTaskRespondDialog } from '@renderer/components/mcp/McpTaskRespondDialog'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
@@ -29,11 +30,13 @@ import {
   MAX_ARG_VALUE_LENGTH,
   parsePartialToolInput
 } from '../model/textBudget'
+import { toolDisplayTitle } from '../model/toolCallView'
 import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSection } from '../shared/ArgsTable'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { ToolText } from '../shared/GenericTools'
-import { getEffectiveStatus, SkeletonSpan, ToolStatusIndicator, toolPhaseToStatus } from '../shared/GenericTools'
+import { ToolStatusIndicator, toolPhaseToStatus } from '../shared/GenericTools'
+import { ToolIdentity } from '../shared/ToolIdentity'
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
 import { truncateOutput } from '../shared/truncateOutput'
@@ -73,6 +76,8 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
   useDataChange('/mcp-tasks/:id', () => void refetch(), {
     routeParams: { id: initial.taskId }
   })
+  const host = use(McpComposerContext)
+  const topicId = useOptionalMessageListTopicId()
   const [reviewDetail, setReviewDetail] = useState<McpTaskDetail | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -84,7 +89,12 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
     setBusy(true)
     try {
       const fresh = await dataApiService.get(`/mcp-tasks/${initial.taskId}`)
-      if (fresh && fresh.status === 'input_required') setReviewDetail(fresh)
+      if (!fresh || fresh.status !== 'input_required' || fresh.id !== initial.taskId) return
+      if (host && fresh.topicId && fresh.questionDigest) {
+        if (fresh.topicId === topicId) host.requestTask(fresh)
+        return
+      }
+      setReviewDetail(fresh)
     } catch (error) {
       logger.warn('Failed to inspect detached MCP task', error as Error)
     } finally {
@@ -110,24 +120,12 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
   return (
     <>
       <div
-        className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-card px-2.5 py-1.5 text-xs"
+        className="mt-1.5 flex items-center justify-between gap-2 py-1 text-xs"
         data-testid={`detached-mcp-task-${initial.taskId}`}>
         <div className="flex min-w-0 items-center gap-2">
-          {status === 'working' ? (
-            <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary" />
-          ) : status === 'input_required' ? (
-            <AlertCircle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-          ) : status === 'completed' ? (
-            <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0 text-success" />
-          ) : (
-            <XCircle
-              aria-hidden="true"
-              className={`size-3.5 shrink-0 ${status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}
-            />
-          )}
-          <Badge variant={status === 'input_required' || status === 'failed' ? 'destructive' : 'secondary'}>
+          <span className={status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>
             {t(detachedTaskLabelKey(status))}
-          </Badge>
+          </span>
           {detailText && <span className="truncate text-muted-foreground">{detailText}</span>}
         </div>
         {active && (
@@ -151,7 +149,6 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
 const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   const rawOutput = getToolCallRawOutput(view)
   const deferredOutput = useToolOutputReference(rawOutput, view.identity.toolCallId)
-  const [expanded, setExpanded] = useState(false)
   const [copiedMap, setCopiedMap] = useState<Record<string, boolean>>({})
   const { t } = useTranslation()
   const { messageFont, fontSize } = useMessageRenderConfig()
@@ -178,16 +175,15 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   const isDone = execution.phase === 'done'
   const isError = isToolCallError(view)
   const isStreaming = execution.phase === 'streaming-input'
-  const willAwaitApproval = isWaitingApproval || (!autoApproved && execution.phase === 'running')
   const partialArguments = execution.phase === 'streaming-input' ? execution.partialInput : undefined
 
   useEffect(() => {
-    const unsubscribe = subscribeToolProgress?.(id, setProgress)
+    const unsubscribe = subscribeToolProgress?.(id, setProgress, currentTopicId)
     return () => {
       setProgress(0)
       unsubscribe?.()
     }
-  }, [id, subscribeToolProgress])
+  }, [currentTopicId, id, subscribeToolProgress])
 
   useIpcOn('mcp.tool.call_progress', (data) => {
     if (data.topicId && currentTopicId && data.topicId !== currentTopicId) return
@@ -199,15 +195,6 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   useEffect(() => {
     if (isDone || isError) setTaskStatusMessage(null)
   }, [isDone, isError])
-
-  // Auto-expand when streaming, auto-collapse when done
-  useEffect(() => {
-    if (isStreaming) {
-      setExpanded(true)
-    } else if (isDone || isError) {
-      setExpanded(false)
-    }
-  }, [isStreaming, isDone, isError])
 
   const detachedTaskRef = useMemo(
     () => (isDone || isError ? parseDetachedMcpTask(rawOutput) : null),
@@ -241,9 +228,6 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
     }
   }
 
-  const headerTitle = identity.mcp?.serverName
-    ? `${identity.mcp.serverName} : ${identity.mcp.toolName}`
-    : identity.displayName
   const deniedApproval =
     approval ??
     (execution.phase === 'denied'
@@ -255,9 +239,9 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
       <ToolRowFrame
         phase={execution.phase}
         variant="light"
-        chevron="none"
-        expanded={expanded}
-        onExpandedChange={setExpanded}
+        chevron="always"
+        disclosureKey={`mcp:${id}`}
+        defaultExpanded={isStreaming}
         approval={deniedApproval}
         contentTestId={`collapse-content-${id}`}
         className="message-tools-container border-none [--status-color-error:var(--muted-foreground)] [--status-color-invoking:var(--primary)] [--status-color-success:var(--primary)] [--status-color-warning:var(--warning)]"
@@ -265,19 +249,18 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
           <MessageTitleLabel>
             <TitleContent>
               <ToolName className="min-w-0 items-center gap-1">
-                <span className="truncate">{headerTitle}</span>
+                <ToolIdentity identity={identity} label={toolDisplayTitle(identity, t)} />
                 {!isDone && !isError && taskStatusMessage && (
                   <span className="truncate text-xs font-normal text-muted-foreground">· {taskStatusMessage}</span>
                 )}
               </ToolName>
               <TitleActions>
-                {progress > 0 ? (
+                {!isDone && !isError && progress > 0 ? (
                   <CircularProgress value={Number((progress * 100)?.toFixed(0))} size={13} strokeWidth={2} />
                 ) : (
-                  <ToolStatusIndicator
-                    status={getEffectiveStatus(toolPhaseToStatus(execution.phase) as 'pending', willAwaitApproval)}
-                    hasError={isError}
-                  />
+                  (!isDone || isError || deferredOutput) && (
+                    <ToolStatusIndicator status={toolPhaseToStatus(execution.phase)} hasError={isError} />
+                  )
                 )}
                 {autoApproved && (
                   <Tooltip content={t('message.tools.autoApproveEnabled')}>
@@ -297,7 +280,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
           copyText && (
             <Tooltip content={t('common.copy')} delay={500}>
               <ActionButton
-                className="message-action-button invisible opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
+                className="message-action-button opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
                 onClick={() => void copyContent(id)}
                 aria-label={t('common.copy')}>
                 {copiedMap[id] ? t('common.copied') : t('common.copy')}
@@ -606,16 +589,6 @@ const ExpandedToolResponseContent: FC<{
                 </ArgValue>
               </tr>
             ))}
-            {isStreaming && (
-              <tr>
-                <ArgKey>
-                  <SkeletonSpan width="60px" />
-                </ArgKey>
-                <ArgValue>
-                  <SkeletonSpan width="120px" />
-                </ArgValue>
-              </tr>
-            )}
           </tbody>
         </ArgsTable>
       </ArgsSection>

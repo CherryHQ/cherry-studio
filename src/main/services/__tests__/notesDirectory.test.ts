@@ -52,9 +52,27 @@ describe('validateNotesDirectory', () => {
     expect(validateNotesDirectory(path.join(root, 'CustomNotes'))).toBe(true)
   })
 
+  it('accepts sibling directories whose names share a prefix with application-managed paths', async () => {
+    const appDataSibling = path.join(root, 'AppDataBackup')
+    const filesSibling = path.join(root, 'FilesBackup')
+    await Promise.all([mkdir(appDataSibling), mkdir(filesSibling)])
+
+    expect(validateNotesDirectory(appDataSibling)).toBe(true)
+    expect(validateNotesDirectory(filesSibling)).toBe(true)
+  })
+
   it('rejects application data, FileManager data, and the default Notes directory', () => {
     expect(validateNotesDirectory(appDataPath)).toBe(false)
     expect(validateNotesDirectory(filesPath)).toBe(false)
     expect(validateNotesDirectory(notesPath)).toBe(false)
+  })
+
+  it('rejects directories nested under application-managed paths', async () => {
+    const nestedAppData = path.join(appDataPath, 'Nested')
+    const nestedFiles = path.join(filesPath, 'Nested')
+    await Promise.all([mkdir(nestedAppData), mkdir(nestedFiles)])
+
+    expect(validateNotesDirectory(nestedAppData)).toBe(false)
+    expect(validateNotesDirectory(nestedFiles)).toBe(false)
   })
 })

@@ -699,7 +699,7 @@ export class AcpConnection extends LocalConnection {
         config: this.config,
         headless: this.headless,
         signal: this.abort.signal,
-        isReadOnly: () => this.hostPermissionMode === 'plan'
+        permissionMode: () => this.hostPermissionMode
       })
     }
     const mcpServers = this.buildBrowserMcpServers(response.agentCapabilities?.mcpCapabilities?.http === true)
@@ -976,7 +976,13 @@ export class AcpConnection extends LocalConnection {
             approvalInput,
             signal,
             {
-              approval: { options: promptOptions },
+              approval: {
+                options: promptOptions,
+                ...(isPrimarySession &&
+                  this.harness?.denialFollowUp &&
+                  this.threadInput?.steer &&
+                  options.some((option) => option.kind === 'reject_once') && { denialDelivery: 'followUp' })
+              },
               canonicalTool
             }
           )
@@ -1740,6 +1746,7 @@ export class AcpConnection extends LocalConnection {
       tasks.push({
         id: subagent.sessionId,
         type: 'subagent',
+        ...(subagent.state.state === 'requires_action' && { requiresAction: true }),
         description: subagent.title ?? subagent.description ?? subagent.sessionId,
         ...(toolCallId && { toolCallId })
       })

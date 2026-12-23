@@ -24,7 +24,10 @@ import {
 import {
   CHERRY_CUSTOM_TOOL_TYPE,
   CHERRY_MCP_SERVER,
+  isKnownCherryMcpServer,
   isSubagentToolName,
+  LEGACY_CHERRY_MCP_SERVER,
+  matchesCherryServer,
   normalizeCherryMcpServerId,
   stripCherryBuiltinPrefixes
 } from '@shared/ai/tools/cherryToolIdentity'
@@ -72,7 +75,11 @@ export interface ResolvedToolRoute {
   placement: ToolPlacement
 }
 
-const DEDICATED_AGENT_SERVERS = new Set<string>([CHERRY_MCP_SERVER.CHERRY_TOOLS, CHERRY_MCP_SERVER.AGENT_MEMORY])
+const DEDICATED_AGENT_SERVERS = new Set<string>([
+  ...Object.values(CHERRY_MCP_SERVER),
+  LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS,
+  LEGACY_CHERRY_MCP_SERVER.AGENT_MEMORY
+])
 
 const CHERRY_SESSION_SHORT_NAMES = new Set<string>([
   AGENT_DELEGATE_TOOL_NAME,
@@ -107,10 +114,13 @@ function isCherrySessionWireTool(
   normalizedServer: string | undefined,
   mcpToolName: string | undefined
 ): boolean {
-  if (CHERRY_SESSION_SHORT_NAMES.has(wireName))
-    return normalizedServer === undefined || normalizedServer === CHERRY_MCP_SERVER.CHERRY_TOOLS
+  const isWorkspace =
+    normalizedServer === undefined ||
+    matchesCherryServer(normalizedServer, CHERRY_MCP_SERVER.WORKSPACE, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS])
+  if (CHERRY_SESSION_SHORT_NAMES.has(wireName)) return isWorkspace
   return (
-    normalizedServer === CHERRY_MCP_SERVER.CHERRY_TOOLS &&
+    normalizedServer !== undefined &&
+    matchesCherryServer(normalizedServer, CHERRY_MCP_SERVER.WORKSPACE, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS]) &&
     mcpToolName !== undefined &&
     CHERRY_SESSION_SHORT_NAMES.has(mcpToolName)
   )
@@ -169,7 +179,8 @@ function routeDedicatedOrBuiltinTool(
     wireName === PROVIDER_WEB_SEARCH_TOOL_NAME ||
     wireName === AgentToolsType.WebSearch ||
     wireName.startsWith('builtin_web_search') ||
-    (normalizedServer === CHERRY_MCP_SERVER.CHERRY_TOOLS && mcpToolName === WEB_SEARCH_TOOL_NAME)
+    (matchesCherryServer(normalizedServer, CHERRY_MCP_SERVER.WEB_SEARCH, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS]) &&
+      mcpToolName === WEB_SEARCH_TOOL_NAME)
   ) {
     return { kind: 'web-search', placement: 'timeline' }
   }
@@ -179,7 +190,7 @@ function routeDedicatedOrBuiltinTool(
   if (isAskUserQuestionToolName(wireName)) {
     return { kind: 'ask-user-question', placement: 'timeline' }
   }
-  if (wireName === 'builtin_memory') {
+  if (wireName === 'builtin_memory' || wireName === 'builtin_web_fetch') {
     return { kind: 'agent-tool', placement: 'timeline' }
   }
   if (wireName.startsWith('builtin_')) {
@@ -209,18 +220,21 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
   const mcpToolName = mcp?.toolName ?? parsed?.toolPart
   const normalizedServer = normalizeCherryMcpServerId(rawServer)
 
+  // Unrelated servers can expose the same names and output shape as a local action.
+  if (mcp && !canonical && !isKnownCherryMcpServer(normalizedServer ?? '')) {
+    return { kind: 'mcp-fallback', placement: 'timeline' }
+  }
+
   // 1. GenUI
   if (isGenUiToolName(mcp?.toolName ?? wireName, mcp?.serverId)) {
     return { kind: 'gen-ui', placement: 'timeline' }
   }
 
   // 2. Report artifacts (standalone surface, excluded from ToolBlockGroup)
-  const isCherryToolsServer =
-    !mcp ||
-    normalizedServer === CHERRY_MCP_SERVER.CHERRY_TOOLS ||
-    normalizeCherryMcpServerId(mcp.serverName) === CHERRY_MCP_SERVER.CHERRY_TOOLS
+  const isFilesServer =
+    !mcp || matchesCherryServer(normalizedServer, CHERRY_MCP_SERVER.FILES, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS])
   if (
-    isCherryToolsServer &&
+    isFilesServer &&
     (stripCherryBuiltinPrefixes(wireName) === REPORT_ARTIFACTS_TOOL_NAME ||
       wireName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`))
   ) {

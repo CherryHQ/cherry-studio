@@ -1,8 +1,10 @@
-import { EventEmitter } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { Readable } from 'node:stream'
 
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import type { CreateMessageRequestParamsBase } from '@modelcontextprotocol/client'
@@ -11,11 +13,22 @@ import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { generateImage, generateText, modelMessageSchema, NoImageGeneratedError, streamText } from 'ai'
-import { net } from 'electron'
+import {
+  APICallError,
+  generateImage,
+  generateText,
+  modelMessageSchema,
+  NoImageGeneratedError,
+  RetryError,
+  streamText
+} from 'ai'
+import { net, session } from 'electron'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { WebSocketServer } from 'ws'
 
+import { ImageResponseContractError } from '@main/ai/imageResponseContractError'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { t } from '@main/i18n'
 import type * as ImageDownloadModule from '@main/utils/downloadAsBase64'
@@ -73,6 +86,7 @@ const mockReadRetryPolicy = vi.fn<typeof readRetryPolicy>(() => ({
   backoffEnabled: true,
   fallbackModelIds: ['fallback::model']
 }))
+const mockReadImageMaxRetries = vi.fn(() => 2)
 const mockGetImageGenerationSupport = vi.fn()
 const mockResolveImageTransport = vi.fn()
 const mockListProviderRegistryModels = vi.fn()
@@ -273,13 +287,19 @@ vi.mock('../runtime/aiSdk/retry/buildApiKeyFallbackModels', () => ({
 
 vi.mock(import('../runtime/aiSdk/retry/retryPolicy'), async (importOriginal) => ({
   ...(await importOriginal()),
+  readImageMaxRetries: () => mockReadImageMaxRetries(),
   readRetryPolicy: () => mockReadRetryPolicy()
 }))
 
 const { listModels: listModelsFromProviderActual } =
   await vi.importActual<typeof ListModelsModule>('../provider/listModels')
-const { AiService, imageInputEntryParams, resolveGeneratedImageMediaType, resolveRequiredNativeFileSupport } =
-  await import('../AiService')
+const {
+  AiService,
+  imageInputEntryParams,
+  mergeProviderModelsWithRegistry,
+  resolveGeneratedImageMediaType,
+  resolveRequiredNativeFileSupport
+} = await import('../AiService')
 const { Agent } = await import('../runtime/aiSdk')
 const routing = await import('../messages/attachmentRouting')
 const extraction = await import('../messages/attachmentTextExtraction')
@@ -342,6 +362,95 @@ describe('AiService', () => {
     // tests override with mockRejectedValueOnce to exercise the failure path.
     mockRecordRequest.mockResolvedValue(undefined)
   })
+
+  it('checks Codex over sticky SSE before the deadline even when upgraded sockets stay silent', async () => {
+    const { customFetch } = await import('../utils/customFetch')
+    const { OAuthRuntimeService } = await import('@main/services/oauth/runtime/OAuthRuntimeService')
+    const oauth = new OAuthRuntimeService()
+    const token = vi.spyOn(oauth, 'getValidAccessToken').mockResolvedValue({ accessToken: 'test', accountId: 'acct' })
+    mockApplicationGet.mockImplementation(
+      (name: keyof typeof defaultServiceInstances) =>
+        ({
+          ...defaultServiceInstances,
+          OAuthRuntimeService: oauth,
+          ProxyService: { appliedProxyKey: 'direct' },
+          CacheService: { getPersist: () => ({ checkedAt: Date.now() }) }
+        })[name]
+    )
+    const received = vi.fn()
+    const server = createServer((req, res) => {
+      received(req.headers)
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      const item = { type: 'message', id: 'msg' }
+      for (const event of [
+        { type: 'response.output_item.added', output_index: 0, item },
+        { type: 'response.output_text.delta', item_id: item.id, delta: 'OK' },
+        { type: 'response.output_item.done', output_index: 0, item },
+        {
+          type: 'response.completed',
+          response: { id: 'r', status: 'completed', usage: { input_tokens: 1, output_tokens: 1 } }
+        }
+      ])
+        res.write('data: ' + JSON.stringify(event) + '\n\n')
+      res.end()
+    })
+    const ws = new WebSocketServer({ server })
+    const upgraded = vi.fn()
+    ws.on('connection', upgraded)
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const baseUrl = 'http://127.0.0.1:' + (server.address() as { port: number }).port
+    const id = 'openai-codex'
+    const endpoint = ENDPOINT_TYPE.OPENAI_RESPONSES
+    const model = makeModel({
+      id: 'openai-codex::gpt-6.3-astra',
+      providerId: id,
+      apiModelId: 'gpt-6.3-astra',
+      endpointTypes: [endpoint]
+    })
+    mockModelGetByKey.mockReturnValue(model)
+    mockProviderGetByProviderId.mockReturnValue(
+      makeProvider({
+        id,
+        presetProviderId: id,
+        authType: 'oauth',
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { baseUrl } },
+        settings: { ...makeProvider().settings, extraHeaders: { 'Session-Id': 'configured' } }
+      })
+    )
+    const previousProxy = session.defaultSession.resolveProxy
+    Object.assign(session.defaultSession, { resolveProxy: vi.fn().mockResolvedValue('DIRECT') })
+    vi.mocked(customFetch).mockImplementationOnce((input, init) => fetch(input, init))
+    mockCreateAgent.mockImplementationOnce(({ providerSettings, modelId }) => ({
+      stream: (options: Parameters<typeof streamText>[0]) =>
+        streamText({
+          ...options,
+          model: createOpenAI(providerSettings).responses(modelId),
+          maxRetries: 0,
+          onError: () => {}
+        })
+    }))
+    try {
+      const result = createService().checkModel({ uniqueModelId: model.id, requestOptions: { maxRetries: 0 } })
+      await expect(result).resolves.toEqual({ latency: expect.any(Number) })
+      expect((await result).latency).toBeLessThan(15000)
+      expect(upgraded).not.toHaveBeenCalled()
+      expect(ws.clients.size).toBe(0)
+      expect(received).toHaveBeenCalledTimes(1)
+      const headers = received.mock.calls[0][0]
+      expect(headers['session-id']).toBe('configured')
+      expect(headers['x-cherry-codex-topic']).toBeUndefined()
+      expect(headers['x-client-request-id']).toBe(headers['session-id'])
+    } finally {
+      session.defaultSession.resolveProxy = previousProxy
+      token.mockRestore()
+      vi.mocked(customFetch).mockReset()
+      for (const client of ws.clients) client.terminate()
+      ws.close()
+      server.close()
+    }
+  }, 20000)
 
   it.each([
     ['ordinary chat', undefined, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, [], true, 2],
@@ -579,7 +688,7 @@ describe('AiService', () => {
       vi.spyOn(trace, 'getTracer').mockReturnValue(tracerProvider.getTracer('test'))
       mockApplicationGet.mockImplementation((name: string) => {
         if (name === 'PreferenceService') return defaultServiceInstances.PreferenceService
-        if (name === 'FileManager') return {}
+        if (name === 'FileManager') return { createInternalEntry: vi.fn() }
         throw new Error(`Unexpected service: ${name}`)
       })
       mockProviderGetByProviderId.mockReturnValue(makeProvider())
@@ -588,7 +697,7 @@ describe('AiService', () => {
       const sdkRequest = async (_providerId: string, settings: { fetch: FetchFunction }) => {
         const response = await settings.fetch(`https://provider.test/${modality}`, { method: 'POST' })
         expect(response.status).toBe(204)
-        return { embeddings: [[1]], ranking: [{ originalIndex: 0, score: 1 }], images: [] }
+        return { embeddings: [[1]], ranking: [{ originalIndex: 0, score: 1 }], images: [{ base64: 'abc123' }] }
       }
       mockEmbedMany.mockImplementation(sdkRequest)
       mockRerank.mockImplementation(sdkRequest)
@@ -817,6 +926,122 @@ describe('AiService', () => {
     })
   })
 
+  describe('CherryIN imageCompression middleware wiring', () => {
+    afterEach(() => vi.restoreAllMocks())
+
+    async function runStreamAndInspectCompression(providerId: string, contextOwner?: 'caller') {
+      const service = createService()
+      // Keep the image large in pixels but below the shared outbound media compaction threshold.
+      const png = await sharp({ create: { width: 2880, height: 1800, channels: 4, background: 'white' } })
+        .png({ compressionLevel: 1 })
+        .toBuffer()
+      const originalDataUrl = `data:image/png;base64,${png.toString('base64')}`
+      const messages: NonNullable<AiStreamRequest['messages']> = [
+        {
+          id: 'u1',
+          role: 'user',
+          parts: [
+            { type: 'text', text: 'hi' },
+            { type: 'file', mediaType: 'image/png', filename: 'screen.png', url: originalDataUrl }
+          ]
+        }
+      ]
+      const { cherryInImageCompressionFeature } =
+        await import('../runtime/aiSdk/params/features/cherryInImageCompression')
+      const scope = {
+        provider: makeProvider({ id: providerId, presetProviderId: providerId }),
+        request: { contextOwner }
+      } as never
+      const plugins = cherryInImageCompressionFeature.applies?.(scope)
+        ? cherryInImageCompressionFeature.contributeModelAdapters!(scope)
+        : []
+
+      vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+        sdkConfig: { providerId, providerSettings: {}, modelId: 'gpt-4o' },
+        provider: makeProvider({ id: providerId }),
+        model: makeModel({
+          providerId,
+          apiModelId: 'gpt-4o',
+          capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        }),
+        plugins,
+        options: {},
+        hookParts: [],
+        nativeFileSupport: { image: true, pdf: false, audio: false, video: false },
+        fileAttachments: []
+      })
+      const prepareSpy = vi.spyOn(routing, 'prepareChatMessages')
+      const streamSpy = vi.spyOn(Agent.prototype, 'stream').mockReturnValue(new ReadableStream())
+
+      try {
+        await service.streamText({
+          conversation: { id: 'conversation-1', topicId: 'topic-1' },
+          trigger: 'submit-message',
+          messageId: 'placeholder',
+          messages,
+          contextOwner,
+          requestOptions: { signal: new AbortController().signal }
+        })
+
+        expect(prepareSpy.mock.calls[0]?.[1]).not.toHaveProperty('imageCompression')
+        const passedPart = streamSpy.mock.calls[0]?.[0]?.[0]?.parts?.[1] as { mediaType?: string; url?: string }
+        expect(passedPart.mediaType).toBe('image/png')
+        expect(passedPart.url).toBe(originalDataUrl)
+
+        const agent = streamSpy.mock.instances[0] as InstanceType<typeof Agent>
+        return { plugins: agent.params.plugins, png }
+      } finally {
+        prepareSpy.mockRestore()
+        streamSpy.mockRestore()
+      }
+    }
+
+    it('attaches cherryin-image-compression middleware for CherryIN only and preserves pre-dispatch prompt', async () => {
+      const chatRun = await runStreamAndInspectCompression('cherryin')
+      const chatPlugin = chatRun.plugins?.find((p) => p.name === 'cherryin-image-compression')
+      expect(chatPlugin).toBeDefined()
+
+      const chatCtx = { middlewares: [] as any[] }
+      await chatPlugin!.configureContext!(chatCtx as never)
+      const chatTransformed = await chatCtx.middlewares[0].transformParams({
+        params: {
+          prompt: [
+            {
+              role: 'user',
+              content: [{ type: 'file', mediaType: 'image/png', data: chatRun.png.toString('base64') }]
+            }
+          ]
+        }
+      })
+      const chatOut = chatTransformed.prompt[0].content[0]
+      expect(chatOut.mediaType).toBe('image/jpeg')
+      expect(await sharp(Buffer.from(chatOut.data, 'base64')).metadata()).toMatchObject({ width: 2000, height: 1250 })
+
+      const callerRun = await runStreamAndInspectCompression('cherryin', 'caller')
+      const callerPlugin = callerRun.plugins?.find((p) => p.name === 'cherryin-image-compression')
+      expect(callerPlugin).toBeDefined()
+      const callerCtx = { middlewares: [] as any[] }
+      await callerPlugin!.configureContext!(callerCtx as never)
+      const callerTransformed = await callerCtx.middlewares[0].transformParams({
+        params: {
+          prompt: [
+            {
+              role: 'user',
+              content: [{ type: 'file', mediaType: 'image/png', data: callerRun.png.toString('base64') }]
+            }
+          ]
+        }
+      })
+      const callerOut = callerTransformed.prompt[0].content[0]
+      expect(callerOut.mediaType).toBe('image/jpeg')
+      expect(await sharp(Buffer.from(callerOut.data, 'base64')).metadata()).toMatchObject({ width: 2880, height: 1800 })
+
+      const openAiRun = await runStreamAndInspectCompression('openai')
+      expect(openAiRun.plugins?.some((p) => p.name === 'cherryin-image-compression')).toBe(false)
+    })
+  })
+
   it('forwards the runtime message source without converting it into chunks', async () => {
     const service = createService()
     const source = {
@@ -1041,7 +1266,7 @@ describe('AiService', () => {
         size: '1024x1024',
         aspectRatio: '9:19.5',
         seed: 7,
-        maxRetries: 0,
+        maxRetries: 2,
         providerOptions: {
           'test-provider': {
             negative_prompt: 'blurry',
@@ -1083,8 +1308,8 @@ describe('AiService', () => {
 
   it.each([
     { providerId: 'google', hasUrl: true, message: 'The image was generated, but it could not be downloaded.' },
-    { providerId: 'google', hasUrl: false, message: 'No image generated.' },
-    { providerId: 'test-provider', hasUrl: true, message: 'No image generated.' }
+    { providerId: 'google', hasUrl: false, message: 'may still have been billed' },
+    { providerId: 'test-provider', hasUrl: true, message: 'may still have been billed' }
   ])(
     'reports the correct empty image outcome for $providerId (URL: $hasUrl)',
     async ({ providerId, hasUrl, message }) => {
@@ -1188,7 +1413,7 @@ describe('AiService', () => {
 
     function generate(
       item: { url: string; b64_json?: string },
-      options: { baseURL?: string; signal?: AbortSignal } = {}
+      options: { baseURL?: string; signal?: AbortSignal; responseBody?: unknown; maxRetries?: number } = {}
     ) {
       const endpoint = options.baseURL ?? baseURL
       const service = createService()
@@ -1203,16 +1428,29 @@ describe('AiService', () => {
         expect(url).toBe(`${endpoint}/images/generations`)
         expect(init?.method).toBe('POST')
         expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${apiKey}`)
-        return Response.json({ data: [item] })
+        return Response.json(options.responseBody ?? { data: [item] })
       })
       return service.generateImage({
         uniqueModelId: 'test-provider::test-model',
         cleanupPolicy: 'delete_when_unreferenced',
         prompt: 'draw a cat',
         paramValues: {},
-        requestOptions: { signal: options.signal }
+        requestOptions: { signal: options.signal, maxRetries: options.maxRetries }
       })
     }
+
+    it.each([
+      { responseBody: { data: [] }, statusCode: undefined },
+      { responseBody: { data: 'not-an-array' }, statusCode: 200 }
+    ])(
+      'does not retry an unusable successful response with retries enabled: $responseBody',
+      async ({ responseBody, statusCode }) => {
+        const pending = generate({ url: assetUrl }, { responseBody, maxRetries: 3 })
+        await expect(pending).rejects.toMatchObject({ name: 'ImageResponseContractError', statusCode })
+        expect(mockNetFetch).toHaveBeenCalledTimes(1)
+        expect(createInternalEntry).not.toHaveBeenCalled()
+      }
+    )
 
     const imageResponse = { status: 200, bytes: Buffer.from(base64, 'base64') }
 
@@ -1374,7 +1612,7 @@ describe('AiService', () => {
         modelId: 'test-model'
       }
     })
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
       name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
     )
@@ -1390,6 +1628,283 @@ describe('AiService', () => {
     expect(mockGenerateImage.mock.calls[0]?.[2]).toEqual(expect.objectContaining({ maxRetries: 3 }))
   })
 
+  it('reads direct image retries from the image.retry.max_attempts preference', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: {
+        providerId: 'test-provider',
+        providerSettings: {},
+        modelId: 'test-model'
+      }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+
+    const request = {
+      uniqueModelId: 'test-provider::test-model',
+      cleanupPolicy: 'delete_when_unreferenced',
+      prompt: 'draw a cat',
+      paramValues: {}
+    } as const
+
+    // 0 disables retries entirely (each retry may bill again).
+    mockReadImageMaxRetries.mockReturnValueOnce(0)
+    await service.generateImage({ ...request })
+    expect(mockGenerateImage.mock.calls[0]?.[2]).toEqual(expect.objectContaining({ maxRetries: 0 }))
+
+    mockReadImageMaxRetries.mockReturnValueOnce(5)
+    await service.generateImage({ ...request })
+    expect(mockGenerateImage.mock.calls[1]?.[2]).toEqual(expect.objectContaining({ maxRetries: 5 }))
+  })
+
+  function stubImageTransport(service: InstanceType<typeof AiService>) {
+    mockApplicationGet.mockImplementation(
+      (name: string) => defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+    )
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: {
+        providerId: 'test-provider',
+        providerSettings: {},
+        modelId: 'test-model'
+      }
+    })
+  }
+
+  it('reports a billing-aware contract failure when upstream succeeds but yields no usable image', async () => {
+    const service = createService()
+    stubImageTransport(service)
+    // Mirrors the executor wrap: the SDK's NoImageGeneratedError inside a generic error.
+    const sdkFailure = new Error('Failed to generate image: No image generated.', {
+      cause: new NoImageGeneratedError({ responses: [] })
+    })
+    mockGenerateImage.mockRejectedValueOnce(sdkFailure)
+
+    const rejection = await service
+      .generateImage({
+        uniqueModelId: 'test-provider::test-model',
+        cleanupPolicy: 'delete_when_unreferenced',
+        prompt: 'edit this image',
+        paramValues: {}
+      })
+      .catch((error: unknown) => error)
+
+    expect(rejection).toBeInstanceOf(Error)
+    expect((rejection as Error).message).toMatch(
+      /successful response but no usable image data.*test-provider.*test-model.*may still have been billed.*not retried automatically/s
+    )
+    expect(rejection).toBeInstanceOf(ImageResponseContractError)
+    expect((rejection as Error).cause).toBeUndefined()
+    expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+  })
+
+  it('classifies an unusable image response wrapped by the SDK retry error', async () => {
+    const service = createService()
+    stubImageTransport(service)
+    // RetryError keeps the attempts in `errors`/`lastError`, not in `cause`.
+    const sdkFailure = new RetryError({
+      message: 'Failed after 3 attempts.',
+      reason: 'maxRetriesExceeded',
+      errors: [new Error('timeout'), new NoImageGeneratedError({ responses: [] })]
+    })
+    mockGenerateImage.mockRejectedValueOnce(sdkFailure)
+
+    const rejection = await service
+      .generateImage({
+        uniqueModelId: 'test-provider::test-model',
+        cleanupPolicy: 'delete_when_unreferenced',
+        prompt: 'edit this image',
+        paramValues: {}
+      })
+      .catch((error: unknown) => error)
+
+    expect((rejection as Error).message).toMatch(
+      /successful response but no usable image data.*may still have been billed/s
+    )
+    expect(rejection).toBeInstanceOf(ImageResponseContractError)
+    expect((rejection as Error).cause).toBeUndefined()
+    expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a billing-aware contract failure when a successful response cannot be processed', async () => {
+    const service = createService()
+    stubImageTransport(service)
+    // Mirrors the executor wrap: the SDK's APICallError inside a generic error.
+    // The body must actually fail the image response schema (data must be an array).
+    const sdkFailure = new Error('Failed to generate image: Invalid JSON response', {
+      cause: new APICallError({
+        message: 'Invalid JSON response',
+        url: 'https://provider.example/v1/images/edits',
+        requestBodyValues: {},
+        statusCode: 200,
+        responseBody: '{"data":"not-an-array"}'
+      })
+    })
+    mockGenerateImage.mockRejectedValueOnce(sdkFailure)
+
+    const rejection = await service
+      .generateImage({
+        uniqueModelId: 'test-provider::test-model',
+        cleanupPolicy: 'delete_when_unreferenced',
+        prompt: 'edit this image',
+        paramValues: {}
+      })
+      .catch((error: unknown) => error)
+
+    expect(rejection).toBeInstanceOf(Error)
+    expect((rejection as Error).message).toMatch(
+      /could not be processed.*test-provider.*test-model.*HTTP 200.*may still have been billed.*not retried automatically/s
+    )
+    expect(rejection).toBeInstanceOf(ImageResponseContractError)
+    expect((rejection as Error).cause).toBeUndefined()
+    expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+    expect((rejection as { statusCode?: unknown }).statusCode).toBe(200)
+    const serialized = serializeError(rejection)
+    expect(serialized).toMatchObject({ name: 'ImageResponseContractError', statusCode: 200, cause: null })
+    expect(JSON.stringify(serialized)).not.toContain('provider.example')
+    expect(JSON.stringify(serialized)).not.toContain('not-an-array')
+  })
+
+  it('reports a contract failure when the HTTP-200 body fails JSON parsing', async () => {
+    const service = createService()
+    stubImageTransport(service)
+    const sdkFailure = new APICallError({
+      message: 'Invalid JSON response from MiniMax',
+      cause: new SyntaxError('Unexpected token < in JSON'),
+      url: 'https://provider.example/v1/image_generation',
+      requestBodyValues: {},
+      statusCode: 200,
+      responseBody: '<html>'
+    })
+    mockGenerateImage.mockRejectedValueOnce(sdkFailure)
+
+    const rejection = await service
+      .generateImage({
+        uniqueModelId: 'test-provider::test-model',
+        cleanupPolicy: 'delete_when_unreferenced',
+        prompt: 'draw a cat',
+        paramValues: {}
+      })
+      .catch((error: unknown) => error)
+
+    expect((rejection as Error).message).toMatch(/could not be processed.*HTTP 200/s)
+    expect(rejection).toBeInstanceOf(ImageResponseContractError)
+    expect((rejection as Error).cause).toBeUndefined()
+    expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves explicit provider rejections returned with HTTP 200', async () => {
+    const service = createService()
+    stubImageTransport(service)
+    const providerRejection = new APICallError({
+      message: 'insufficient balance',
+      url: 'https://provider.example/v1/image_generation',
+      requestBodyValues: {},
+      statusCode: 200,
+      responseBody: '{"base_resp":{"status_code":1008,"status_msg":"insufficient balance"}}'
+    })
+    mockGenerateImage.mockRejectedValueOnce(providerRejection)
+
+    await expect(
+      service.generateImage({
+        uniqueModelId: 'test-provider::test-model',
+        cleanupPolicy: 'delete_when_unreferenced',
+        prompt: 'draw a cat',
+        paramValues: {}
+      })
+    ).rejects.toBe(providerRejection)
+  })
+
+  it('passes retryable image failures through without the contract message', async () => {
+    const service = createService()
+    stubImageTransport(service)
+    const timeout = new APICallError({
+      message: 'gateway timeout',
+      url: 'https://provider.example/v1/images/edits',
+      requestBodyValues: {},
+      statusCode: 504
+    })
+    mockGenerateImage.mockRejectedValueOnce(timeout)
+
+    await expect(
+      service.generateImage({
+        uniqueModelId: 'test-provider::test-model',
+        cleanupPolicy: 'delete_when_unreferenced',
+        prompt: 'draw a cat',
+        paramValues: {}
+      })
+    ).rejects.toBe(timeout)
+  })
+
+  it.each([{ images: [] }, { images: [{ base64: '   ' }] }])(
+    'rejects a resolved direct response without usable images: $images',
+    async ({ images }) => {
+      const service = createService()
+      stubImageTransport(service)
+      mockGenerateImage.mockResolvedValueOnce({ images })
+      await expect(
+        service.generateImage({
+          uniqueModelId: 'test-provider::test-model',
+          cleanupPolicy: 'delete_when_unreferenced',
+          prompt: 'draw a cat',
+          paramValues: {}
+        })
+      ).rejects.toBeInstanceOf(ImageResponseContractError)
+      expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('keeps cancellation out of the billing-aware image result path', async () => {
+    const service = createService()
+    stubImageTransport(service)
+    const abort = new AbortController()
+    const cancellation = new DOMException('Cancelled', 'AbortError')
+    mockGenerateImage.mockImplementationOnce(async () => {
+      abort.abort(cancellation)
+      return { images: [] }
+    })
+    await expect(
+      service.generateImage({
+        uniqueModelId: 'test-provider::test-model',
+        cleanupPolicy: 'delete_when_unreferenced',
+        prompt: 'draw a cat',
+        paramValues: {},
+        requestOptions: { signal: abort.signal }
+      })
+    ).rejects.toBe(cancellation)
+    expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps usable images when other results are blank', async () => {
+    const service = createService()
+    stubImageTransport(service)
+    const entry = { id: 'usable-result' }
+    const persist = vi.fn().mockResolvedValue(entry)
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager'
+        ? { createInternalEntry: persist }
+        : defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+    )
+    mockGenerateImage.mockResolvedValueOnce({
+      images: [{ base64: '  ' }, { base64: 'abc123', mediaType: 'image/png' }]
+    })
+    await expect(
+      service.generateImage({
+        uniqueModelId: 'test-provider::test-model',
+        cleanupPolicy: 'delete_when_unreferenced',
+        prompt: 'draw a cat',
+        paramValues: {}
+      })
+    ).resolves.toEqual({ files: [entry] })
+    expect(persist).toHaveBeenCalledExactlyOnceWith({
+      source: 'base64',
+      data: 'data:image/png;base64,abc123',
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+  })
+
   it("omits the SDK size for the 'auto' sentinel AND when no size is given (no 1024x1024 default)", async () => {
     const service = createService()
     vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
@@ -1400,7 +1915,7 @@ describe('AiService', () => {
       }
     })
 
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
       name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
     )
@@ -1429,7 +1944,7 @@ describe('AiService', () => {
     vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: { providerId: 'newapi', providerOptionsKey: 'google', providerSettings: {}, modelId: 'nano-banana-2' }
     })
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
       name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
     )
@@ -1774,7 +2289,7 @@ describe('AiService', () => {
     it('preserves the transparent base image for a masked non-NB3 edit', async () => {
       const base = `data:image/png;base64,${(await transparentPng(32, 32)).toString('base64')}`
       const mask = `data:image/png;base64,${pngBase64}`
-      mockGenerateImage.mockResolvedValue({ images: [] })
+      mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
 
       await setupImageModel('gpt-image-1', 'openai').generate({ inputImages: [base], mask })
 
@@ -1861,7 +2376,7 @@ describe('AiService', () => {
       ['dmxapi', { imageResolution: '4K', size: '2K' }],
       ['newapi', { imageResolution: '2K', size: '4K' }]
     ] as const)('rejects masked edits on %s for %j before calling the provider', async (providerId, paramValues) => {
-      mockGenerateImage.mockResolvedValue({ images: [] })
+      mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
 
       await expect(
         setupImageModel('gemini-nano-banana-3', providerId, providerId === 'newapi' ? 'google' : providerId).generate({
@@ -1882,7 +2397,7 @@ describe('AiService', () => {
       ['gateway', { resolution: '4K' }],
       ['google-vertex', { imageResolution: '4K' }]
     ] as const)('passes masked edits on %s through for %j', async (providerId, paramValues) => {
-      mockGenerateImage.mockResolvedValue({ images: [] })
+      mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
 
       await setupImageModel('gemini-nano-banana-3', providerId).generate({ ...maskedEdit, paramValues })
 
@@ -1985,7 +2500,7 @@ describe('AiService', () => {
       vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
         sdkConfig: { providerId: 'aihubmix', providerSettings: {}, modelId }
       })
-      mockGenerateImage.mockResolvedValue({ images: [] })
+      mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
       const input = await createPngBase64(512, 512)
       const request: Parameters<typeof service.generateImage>[0] = {
         uniqueModelId: createUniqueModelId('aihubmix', modelId),
@@ -2156,7 +2671,7 @@ describe('AiService', () => {
     vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
       sdkConfig: { providerId: 'newapi', providerOptionsKey: 'newapi', providerSettings: {}, modelId: 'qwen-image' }
     })
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
       name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
     )
@@ -2191,7 +2706,7 @@ describe('AiService', () => {
       sdkConfig: { providerId: 'silicon', providerSettings: {}, modelId: 'Kwai-Kolors/Kolors' }
     })
 
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
       name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
     )
@@ -2235,7 +2750,7 @@ describe('AiService', () => {
         modelId: 'gpt-image-2-6-sunburst'
       }
     })
-    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
     mockApplicationGet.mockImplementation((name: string) =>
       name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
     )
@@ -2285,11 +2800,12 @@ describe('AiService', () => {
       })
       mockApplicationGet.mockImplementation((name: string) => {
         if (name === 'JobManager') return { enqueueTx }
+        if (name === 'FileManager') return { createInternalEntry: vi.fn() }
         if (name === 'DbService') return { withWriteTx: (fn: (tx: unknown) => unknown) => fn({}) }
         return defaultServiceInstances[name as keyof typeof defaultServiceInstances]
       })
       mockGetImageGenerationSupport.mockReturnValue(undefined)
-      mockGenerateImage.mockResolvedValue({ images: [] })
+      mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
       const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected HTTP request'))
       return { service, uniqueModelId, resolve, enqueueTx, fetch }
     }
@@ -3811,6 +4327,9 @@ describe('AiService tool approval', () => {
     await service.checkModel({ uniqueModelId: 'test-provider::test-image' })
 
     expect(imageSpy).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.any(String) }))
+    expect(imageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ requestOptions: expect.objectContaining({ maxRetries: 0 }) })
+    )
     expect(generateSpy).not.toHaveBeenCalled()
   })
 
@@ -4020,7 +4539,8 @@ describe('AiService tool approval', () => {
     ).rejects.toThrow('Rerank health check returned empty ranking')
   })
 
-  it('uses lightweight /api/show probe for Ollama providers', async () => {
+  it.each([false, true])('uses /api/show to check Ollama when provider isEnabled=%s', async (isEnabled) => {
+    mockProviderResolveApiKey.mockReturnValueOnce({ value: '', apiKeySelection: { attribution: 'unknown' } })
     const service = createService()
     const generateSpy = vi.spyOn(service, 'generateText')
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }))
@@ -4033,7 +4553,7 @@ describe('AiService tool approval', () => {
       authType: 'api-key',
       reportsActualCost: false,
       settings: {},
-      isEnabled: true,
+      isEnabled,
       endpointConfigs: {
         'ollama-chat': { baseUrl: 'http://localhost:11434' }
       },
@@ -4065,6 +4585,7 @@ describe('AiService tool approval', () => {
   })
 
   it('passes apiKeyOverride into the Ollama probe', async () => {
+    mockProviderResolveApiKey.mockReturnValueOnce({ value: 'sk-selected', apiKeySelection: { attribution: 'unknown' } })
     const service = createService()
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }))
 
@@ -4105,6 +4626,7 @@ describe('AiService tool approval', () => {
   })
 
   it('surfaces Ollama string error from /api/show', async () => {
+    mockProviderResolveApiKey.mockReturnValueOnce({ value: '', apiKeySelection: { attribution: 'unknown' } })
     const service = createService()
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: 'model "nope" not found' }), { status: 404 })
@@ -4614,6 +5136,32 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
   })
 })
 
+describe('mergeProviderModelsWithRegistry', () => {
+  it.each(['vendor/fast', ' FAST '])('supplements only missing models when the API excludes %s', (excluded) => {
+    const fast = makeModel({ apiModelId: 'vendor/fast' })
+    const turbo = makeModel({ apiModelId: 'vendor/turbo' })
+    const control = { apiModelId: 'control' }
+
+    expect(mergeProviderModelsWithRegistry([control], [fast, turbo], [excluded])).toEqual([control, turbo])
+  })
+
+  it.each(['vendor/fast', 'fast'])('keeps %s when a different publisher excludes other/fast', (apiModelId) => {
+    const model = makeModel({ apiModelId })
+    expect(mergeProviderModelsWithRegistry([], [model], ['other/fast'])).toEqual([model])
+  })
+
+  it('keeps a registry route alongside a live model with the same last segment', () => {
+    const live = { apiModelId: 'accounts/fireworks/models/kimi-k2p6-fast' }
+    const route = makeModel({ apiModelId: 'accounts/fireworks/routers/kimi-k2p6-fast' })
+    expect(mergeProviderModelsWithRegistry([live], [route])).toEqual([live, route])
+  })
+
+  it('ignores case and surrounding whitespace when excluding a full ID', () => {
+    const route = makeModel({ apiModelId: 'accounts/fireworks/routers/kimi-k2p6-fast' })
+    expect(mergeProviderModelsWithRegistry([], [route], [' Accounts/Fireworks/Routers/Kimi-K2P6-Fast '])).toEqual([])
+  })
+})
+
 describe('AiService.listModels', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -4666,6 +5214,93 @@ describe('AiService.listModels', () => {
 
     mockListModelsFromProvider.mockRejectedValue(new Error('Unauthorized'))
     await expect(service.listModels({ providerId: provider.id, throwOnError: true })).rejects.toThrow('Unauthorized')
+  })
+
+  it('keeps exclusions internal and forwards skipped files without supplementation', async () => {
+    mockProviderGetByProviderId.mockReturnValue({ id: 'custom', supplementModelsFromRegistry: false })
+    mockListModelsFromProvider.mockResolvedValueOnce({
+      models: [],
+      excludedModelIds: ['decision-only'],
+      skippedModels: ['invalid.json']
+    })
+
+    expect(await createService().listModels({ providerId: 'custom' })).toStrictEqual({
+      models: [],
+      skippedModels: ['invalid.json']
+    })
+  })
+
+  it('keeps the Fireworks Fast route unless its own ID is declared decision-only', async () => {
+    const service = createService()
+    const providerId = 'fireworks'
+    const base = 'accounts/fireworks/models/kimi-k2p6'
+    const fast = 'accounts/fireworks/routers/kimi-k2p6-fast'
+    const turbo = 'accounts/fireworks/routers/kimi-k2p6-turbo'
+    const other = 'accounts/another-publisher/models/kimi-k2p6-fast'
+    const control = { id: 'control-text-model', output: ['text'] }
+    mockProviderGetByProviderId.mockReturnValue(
+      makeProvider({
+        id: providerId,
+        supplementModelsFromRegistry: true,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://127.0.0.1:8080/v1' } }
+      })
+    )
+    mockListProviderRegistryModels.mockReturnValue([base, fast, turbo].map((apiModelId) => ({ apiModelId })))
+    const { customFetch } = await import('../utils/customFetch')
+    const sync = async (data: { id: string; output: string[] }[]) => {
+      mockListModelsFromProvider.mockImplementationOnce(listModelsFromProviderActual)
+      vi.mocked(customFetch).mockResolvedValueOnce(Response.json({ data }))
+      const { models } = await service.listModels({ providerId, throwOnError: true })
+      return models.map((model) => model.apiModelId)
+    }
+
+    expect(await sync([])).toEqual([base, fast, turbo])
+    expect(await sync([{ id: other, output: ['decision'] }, control])).toEqual([control.id, base, fast, turbo])
+    expect(await sync([{ id: fast, output: ['decision'] }, control])).toEqual([control.id, base, turbo])
+  })
+
+  it('does not restore decision-only Fireworks routers on repeated sync and accepts live text models again', async () => {
+    const service = createService()
+    const providerId = 'temporary-fireworks'
+    const fast = 'accounts/fireworks/routers/kimi-k2p6-fast'
+    const turbo = 'accounts/fireworks/routers/kimi-k2p6-turbo'
+    mockProviderGetByProviderId.mockReturnValue(
+      makeProvider({
+        id: providerId,
+        presetProviderId: 'fireworks',
+        supplementModelsFromRegistry: true,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://127.0.0.1:8080/v1' } }
+      })
+    )
+    mockListProviderRegistryModels.mockReturnValue([
+      { apiModelId: fast, name: 'Kimi K2.6 Fast' },
+      { apiModelId: turbo, name: 'Kimi K2.6 Turbo' }
+    ])
+    const { customFetch } = await import('../utils/customFetch')
+    const sync = async (output: string) => {
+      mockListModelsFromProvider.mockImplementationOnce(listModelsFromProviderActual)
+      vi.mocked(customFetch).mockResolvedValueOnce(
+        Response.json({
+          data: [
+            { id: fast, name: 'Live Fast', architecture: { output_modalities: [output] } },
+            { id: 'custom-decision-only', output: ['decisions'] },
+            { id: 'control-text-model', output: ['text'] }
+          ]
+        })
+      )
+      return service.listModels({ providerId, throwOnError: true })
+    }
+
+    const first = await sync('decision')
+    expect(first.models.map((model) => model.apiModelId)).toEqual(['control-text-model', turbo])
+    expect(Object.keys(first)).toEqual(['models'])
+    expect(await sync('decision')).toStrictEqual(first)
+
+    const text = await sync('text')
+    expect(text.models.map((model) => model.apiModelId)).toEqual([fast, 'control-text-model', turbo])
+    expect(text.models[0].name).toBe('Live Fast')
   })
 
   it('does not impose a service-level timeout on model listing', async () => {

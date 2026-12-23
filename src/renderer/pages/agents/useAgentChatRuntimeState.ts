@@ -116,6 +116,27 @@ export function buildAgentSubmitStreamRequest(topicId: string, input: AgentTurnI
   }
 }
 
+// AGY rejects prompts while permission is pending. Codex cancel ends in 'aborted', which doesn't drain the queue.
+function waitForApprovalTurnEnd(topicId: string, turnId: string | undefined): Promise<void> {
+  const key = `topic.stream.statuses.${topicId}` as const
+  return new Promise((resolve, reject) => {
+    const finish = (accepted: boolean) => {
+      unsubscribe()
+      clearTimeout(timer)
+      if (accepted) resolve()
+      else reject(new Error('Could not confirm that the approval turn ended'))
+    }
+    const check = () => {
+      const current = cacheService.getShared(key)
+      if (!current || current.turnId !== turnId || current.status === 'error') finish(false)
+      else if (current.status === 'aborted' || current.status === 'done') finish(true)
+    }
+    const timer = setTimeout(() => finish(false), 15000)
+    const unsubscribe = cacheService.subscribe(key, check)
+    check()
+  })
+}
+
 export async function dispatchAgentSessionTurnInBackground(
   sessionId: string,
   message?: { text: string },
@@ -242,6 +263,7 @@ interface UseAgentChatRuntimeStateParams {
   modelId?: UniqueModelId
   agentType?: AgentType
   agentName?: string
+  localPresetId?: string
   permissionRequestComponent?: ComponentType<PermissionRequestComposerProps>
   sessionMessagesEnabled: boolean
   sessionHistoryFetchOnMount?: boolean
@@ -253,6 +275,7 @@ export function useAgentChatRuntimeState({
   modelId,
   agentType,
   agentName,
+  localPresetId,
   permissionRequestComponent,
   sessionMessagesEnabled,
   sessionHistoryFetchOnMount,
@@ -518,6 +541,10 @@ export function useAgentChatRuntimeState({
         }))
       }
 
+      const approvalTurnId =
+        input.denialDelivery === 'followUp'
+          ? cacheService.getShared(`topic.stream.statuses.${streamTopicId}`)?.turnId
+          : undefined
       let result: AiToolApprovalRespondResponse
       try {
         result = await ipcApi.request('ai.tool.respond_approval', {
@@ -536,19 +563,21 @@ export function useAgentChatRuntimeState({
       if (!result.ok) {
         if (optimisticToolCallId) removeOptimisticAskUserQuestionInput(optimisticToolCallId)
         if (result.reason !== 'undelivered') throw new Error('Tool approval response was not accepted')
-        const answerText = isAskUserQuestionApprovalResponse(input)
+      }
+      const instruction = result.ok && !approved && input.denialDelivery ? reason?.trim() : undefined
+      const text =
+        !result.ok && isAskUserQuestionApprovalResponse(input)
           ? formatAskUserQuestionAnswerMessage(input.updatedInput)
-          : undefined
-        if (answerText) {
-          try {
-            if (!(await sendMessage({ text: answerText }))) throw new Error('Answer message was not accepted')
-          } catch (error) {
-            handOffAgentDraft(sessionId, { text: answerText, tokens: [], files: [], knowledgeBaseIds: [] })
-            throw error
-          }
+          : instruction
+      if (text) {
+        try {
+          if (instruction && input.denialDelivery === 'followUp')
+            await waitForApprovalTurnEnd(streamTopicId, approvalTurnId)
+          if (!(await sendMessage({ text }))) throw new Error('Answer message was not accepted')
+        } catch (error) {
+          handOffAgentDraft(sessionId, { text, tokens: [], files: [], knowledgeBaseIds: [] })
+          throw error
         }
-        await refresh()
-        return
       }
       await refresh()
     },
@@ -561,6 +590,7 @@ export function useAgentChatRuntimeState({
     streamingLayers,
     onRespond: respondToolApproval,
     agentName,
+    localPresetId,
     permissionRequestComponent
   })
 

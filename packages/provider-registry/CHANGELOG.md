@@ -1,5 +1,39 @@
 # @cherrystudio/provider-registry
 
+## 0.11.3
+
+### Patch Changes
+
+- [#23261](https://github.com/CherryHQ/cherry-studio/pull/23261) [`de00286`](https://github.com/CherryHQ/cherry-studio/commit/de00286b96fa88895cc2f52e1afc4b22d3cb1b87) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Add the Qwen Token Plan built-in provider preset with OpenAI-, Responses- and Anthropic-compatible endpoints.
+
+## 0.11.2
+
+### Patch Changes
+
+- [#29636](https://github.com/CherryHQ/cherry-studio/pull/29636) [`03f3d58`](https://github.com/CherryHQ/cherry-studio/commit/03f3d58ca5983d40950665b51f0b2b96e30ec41e) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Claude Opus 5.6 and Sonnet 5.6 to the model catalog with pricing, native tools and always-on adaptive thinking.
+
+## 0.11.1
+
+### Patch Changes
+
+- [#29581](https://github.com/CherryHQ/cherry-studio/pull/29581) [`07db14c`](https://github.com/CherryHQ/cherry-studio/commit/07db14c389598bbfd2c41a50078a75ca721eda97) Thanks [@ousugo](https://github.com/ousugo)! - Add Kimi Code K3.2 Flash model capabilities and reasoning levels.
+
+## 0.11.0
+
+### Minor Changes
+
+- [#26493](https://github.com/CherryHQ/cherry-studio/pull/26493) [`27390b3`](https://github.com/CherryHQ/cherry-studio/commit/27390b36e6ffbd38091521d9af5f13d6d470cd25) Thanks [@matrived](https://github.com/matrived)! - Add AMD Token Lab as a built-in OpenAI-compatible model provider (`https://api.tokenlab.amd.com/v1`), with its provider icon.
+
+### Patch Changes
+
+- [#25817](https://github.com/CherryHQ/cherry-studio/pull/25817) [`c4cba2a`](https://github.com/CherryHQ/cherry-studio/commit/c4cba2a037316abf08016bdf09fc18eedc05fcad) Thanks [@LWWZH](https://github.com/LWWZH)! - Declare the BigModel native web-search server tool for the zai provider so GLM models (including GLM-5.3 Flash) resolve provider-native search eligibility just like on zhipu.
+
+## 0.10.4
+
+### Patch Changes
+
+- [#28206](https://github.com/CherryHQ/cherry-studio/pull/28206) [`dd8f705`](https://github.com/CherryHQ/cherry-studio/commit/dd8f705c7ec7e785ad10e13a4d2c047acf69ac81) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Register eight NVIDIA and Snowflake embedding models (`nvidia/embed-qa-4`, `nvidia/nv-embedqa-mistral-7b-v2`, `snowflake/arctic-embed-l`, `nvidia/llama-3.2-nv-embedqa-1b-v1`, `nvidia/nemotron-3.5-embed-1b`, `nvidia/nemotron-3.5-embed-8b`, `nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1`, and `nvidia/nvclip`) in the model catalog with embedding capabilities, vector output, and multimodal image input for Nemotron 3.5 Embed, NeMo Retriever VLM Embed, and NVCLIP.
+
 ## 0.10.3
 
 ### Patch Changes

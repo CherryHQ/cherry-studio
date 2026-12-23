@@ -30,6 +30,7 @@ export interface RightPanelComponentProps<TScope> {
 }
 
 export interface RightPanelInstance {
+  whenHidden?: 'close' | 'keep'
   id: string
   /** Stable semantic identity for both the component and its presentation intent. */
   instanceKey: string
@@ -467,6 +468,17 @@ export function RightPanelProvider<TScope>({
   )
 }
 
+/** Keep the conversation in its normal layout even while another maximized tab covers it. */
+export function ConversationPanelPresentation({ active, children }: { active: boolean; children: ReactNode }) {
+  const maximized = useRightPanelPresentationMaximized()
+  const elevated = useRightPanelComposerElevated()
+  return (
+    <RightPanelPresentationMaximizedContext value={!active && maximized}>
+      <RightPanelComposerElevatedContext value={!active && elevated}>{children}</RightPanelComposerElevatedContext>
+    </RightPanelPresentationMaximizedContext>
+  )
+}
+
 /** Effective maximized presentation shared by shell layout and composer consumers. */
 export function useRightPanelPresentationMaximized(): boolean {
   return use(RightPanelPresentationMaximizedContext)
@@ -475,6 +487,10 @@ export function useRightPanelPresentationMaximized(): boolean {
 /** Whether the composer must paint above the pane — true from the click until the pane settles. */
 export function useRightPanelComposerElevated(): boolean {
   return use(RightPanelComposerElevatedContext)
+}
+
+export function useRightPanelEntries() {
+  return use(RightPanelRenderContext)?.entries ?? []
 }
 
 export function useRightPanelState(): RightPanelState {
@@ -520,7 +536,7 @@ export function RightPanelHeaderControls({
       <Tooltip content={maximizeLabel} delay={800}>
         <NavbarIcon
           tone="conversation"
-          className="shrink-0 [&_svg]:!size-3.5"
+          className="shrink-0 [&>svg]:!size-3.5"
           aria-label={maximizeLabel}
           aria-pressed={state.presentationMaximized}
           onClick={actions.toggleMaximized}>
@@ -587,12 +603,15 @@ function RightPanelEntry({
  * panel state and DOM while pausing its effects; unavailable or identity-replaced
  * instances are removed.
  */
-export function RightPanel({ hideHeader = false }: { hideHeader?: boolean }) {
+export function RightPanel({ hideHeader = false, panelIds }: { hideHeader?: boolean; panelIds?: readonly string[] }) {
   const context = use(RightPanelRenderContext)
   if (!context) throw new Error('RightPanel must be used within <RightPanelProvider>')
   const state = useRightPanelState()
   const mountedEntries = context.entries.filter(
-    (entry) => context.mountedInstances.get(entry.id) === entry.instanceKey && entry.readiness !== 'unavailable'
+    (entry) =>
+      (!panelIds || panelIds.includes(entry.id)) &&
+      context.mountedInstances.get(entry.id) === entry.instanceKey &&
+      entry.readiness !== 'unavailable'
   )
   const activeEntry = findEntry(context.entries, state.activePanelId)
 
@@ -604,6 +623,7 @@ export function RightPanel({ hideHeader = false }: { hideHeader?: boolean }) {
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {mountedEntries.map((entry) => {
           const active = state.isActive(entry.id)
+          if (!active && entry.whenHidden === 'close') return null
           return (
             <TooltipSurface key={`${entry.id}:${entry.instanceKey}`} active={active}>
               {/* Switching panels hides the previous one via Activity (display:none): a tooltip
@@ -715,7 +735,7 @@ export function RightPanelShortcut({
     <NavbarIcon
       {...buttonProps}
       tone="conversation"
-      className={cn('shrink-0 [&_svg]:!size-3.5', className)}
+      className={cn('shrink-0 [&>svg]:!size-3.5', className)}
       active={active}
       disabled={disabled}
       aria-label={label}

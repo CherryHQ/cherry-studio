@@ -146,7 +146,8 @@ export const defaultServiceInstances = {
     closeIdleSessions: vi.fn(async () => true),
     listClaimedResumeTokens: vi.fn(() => new Set<string>()),
     assertSessionEditable: vi.fn(),
-    closeSessionForArchive: vi.fn(async () => {})
+    closeSessionForArchive: vi.fn(async () => {}),
+    resolveOriginatingReplyId: vi.fn(() => undefined)
   },
   ComposerFollowupQueueService: { hasQueuedItemsForSession: vi.fn(() => false) },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },
@@ -164,6 +165,29 @@ export const defaultServiceInstances = {
     observeUsageCwd: vi.fn(),
     markUsageUnconfirmed: vi.fn()
   },
+  AgentTaskNotificationService: {
+    trackShellTask: vi.fn(),
+    onShellCompletionReady: vi.fn(() => ({ dispose: vi.fn() })),
+    publishShellReceipt: vi.fn(),
+    claimActiveShellCompletions: vi.fn(() => undefined),
+    peekNextShellWakeupOwner: vi.fn(() => undefined),
+    listPendingShellWakeupSessions: vi.fn(() => []),
+    nextShellWakeupRetryDelayMs: vi.fn(() => undefined),
+    listInFlightIdleShellClaims: vi.fn(() => []),
+    findIdleShellClaimBySubmission: vi.fn(() => undefined),
+    claimIdleShellWakeups: vi.fn(() => undefined),
+    confirmIdleShellClaimAdmitted: vi.fn(() => false),
+    markIdleShellClaimAmbiguous: vi.fn(() => false),
+    acknowledgeShellClaim: vi.fn(() => false),
+    releaseActiveShellClaim: vi.fn(() => false),
+    releaseIdleShellClaimUnadmitted: vi.fn(() => false),
+    failIdleShellClaim: vi.fn(() => ({ status: 'ignored' as const })),
+    cancelShellWakeups: vi.fn(() => 0),
+    invalidateShellWakeups: vi.fn(() => 0),
+    getShellWakeupState: vi.fn(() => undefined),
+    pendingShellCompletions: vi.fn(() => []),
+    acknowledgeShellCompletions: vi.fn()
+  },
   TerminalService: {
     prepareReopenConversation: vi.fn(async () => {}),
     reopenConversation: vi.fn(async () => {}),
@@ -175,9 +199,11 @@ export const defaultServiceInstances = {
     onResume: vi.fn(() => ({ dispose: vi.fn() }))
   },
   PluginRegistryService: {
+    onDidActivate: vi.fn(() => ({ dispose: vi.fn() })),
     registerProtectedDataPathsProvider: vi.fn(() => ({ dispose: vi.fn() })),
     getProtectedDataPaths: vi.fn(() => []),
-    getHooks: vi.fn(() => ({ runCollector: vi.fn(async () => []) }))
+    observe: vi.fn(async () => {}),
+    collect: vi.fn(async () => [])
   },
   RuntimeActivityService: { begin: vi.fn(() => ({ dispose: vi.fn() })), hasActiveTasks: vi.fn(() => false) }
 } as const

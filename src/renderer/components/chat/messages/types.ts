@@ -10,7 +10,7 @@ import type { Citation, MessageUiState } from '@renderer/types/message'
 import type { MessageExportTarget, MessageExportView } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
-import type { AgentSessionDelivery } from '@shared/ai/agentSessionDelivery'
+import type { AgentSessionDelivery, AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type {
@@ -36,7 +36,8 @@ import type { OutputFor } from '@shared/ipc/types'
 import type { FileUrlString } from '@shared/types/file'
 import type { McpTool } from '@shared/types/mcp'
 
-import type { ActionAvailabilityInput } from '../actions/actionTypes'
+import type { MenuCommandBinding } from '../actions/bindMenu'
+import type { ActionAvailabilityInput } from '../actions/menuPresentation'
 
 export type { MessageUiState } from '@renderer/types/message'
 
@@ -197,6 +198,7 @@ export interface MessageToolApprovalMatch {
 
 export interface MessageToolApprovalInput {
   match: MessageToolApprovalMatch
+  denialDelivery?: 'steer' | 'followUp'
   approved: boolean
   reason?: string
   updatedInput?: Record<string, unknown>
@@ -254,6 +256,8 @@ export interface MessageListItem {
   stats?: MessageStats
   delivery?: AgentSessionDelivery
   wakeupKind?: 'mcp-task' | 'mcp-events'
+  /** A forked copy of a task run's report, which has no delivery. */
+  scheduledRunReport?: AgentSessionScheduledRun
   waitingForModel?: boolean
   turnOrigin?: AutonomousTurnOrigin
   mentions?: Array<{
@@ -281,6 +285,8 @@ export interface AnchorMessage {
   role: MessageListItem['role']
   isActiveBranch?: boolean
   isContextBoundary?: boolean
+  /** Set on a task run's report, which previews as its marker instead of its text. */
+  reportRun?: AgentSessionScheduledRun
 }
 
 export interface MessageRenderConfig {
@@ -464,9 +470,13 @@ export interface MessageListActions {
   notifySuccess?: (message: string) => void
   notifyWarning?: (message: string) => void
   notifyError?: (message: string) => void
-  previewFile?: (target: MessageAttachmentTarget) => void | Promise<void>
+  previewFile?: (target: MessageAttachmentTarget, opener?: HTMLElement) => void | Promise<void>
   abortTool?: (toolId: string) => boolean | Promise<boolean>
-  subscribeToolProgress?: (toolId: string, onProgress: (progress: number) => void) => void | (() => void)
+  subscribeToolProgress?: (
+    toolId: string,
+    onProgress: (progress: number) => void,
+    topicId?: string
+  ) => void | (() => void)
   respondToolApproval?: (input: MessageToolApprovalInput) => void | Promise<void>
   diagnoseMessageError?: (
     input: MessageErrorDiagnosisInput
@@ -508,6 +518,7 @@ export interface MessageListActions {
   deleteMessage?: (messageId: string, options?: DeleteMessageOptions) => void | Promise<void>
   startMessageBranch?: (messageId: string) => void | Promise<void>
   forkSession?: {
+    menu?: (message: MessageListItem) => MenuCommandBinding | undefined
     label: string
     availability: (message: MessageListItem) => ActionAvailabilityInput
     run: (messageId: string) => void | Promise<void>

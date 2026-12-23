@@ -7,14 +7,17 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import {
   type CallContext,
-  PluginRpcRouterRegistry,
+  invokePluginRpc,
+  type AnyRouter,
   type ProviderToken,
   type ServerPluginContext
 } from '@cherrystudio/plugin-sdk/server'
 
 import { getBuiltinServerPlugins } from '../registerBuiltinPlugins'
+import { createServerPluginApi } from '../serverPluginApi'
 
 interface RecordedGhCall {
   readonly args: readonly string[]
@@ -179,11 +182,12 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
       Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
     )
     const providers = new Map<string, unknown[]>()
-    const routers = new PluginRpcRouterRegistry()
+    const routers = new Map<string, AnyRouter>()
     const noopDispose = { dispose: () => {}, [Symbol.dispose]: () => {} }
 
     const makeCtx = (pluginId: string): ServerPluginContext => ({
       pluginId,
+      api: createServerPluginApi({ pluginId, generation: 1, lifetime: new AbortController().signal }),
       version: '0.0.1',
       logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
       memoryCache: { get: () => undefined, set: () => {}, delete: () => {}, clear: () => {} },
@@ -211,7 +215,11 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
         has: async () => false,
         listKeys: async () => []
       },
-      paths: { cache: baseTmp, data: baseTmp, userAssets: baseTmp, home: baseTmp },
+      paths: {
+        cache: baseTmp,
+        data: baseTmp,
+        userAssets: path.join(baseTmp, pluginId === 'builtin.vcs' ? 'worktrees' : 'repos')
+      },
       system: {
         shellEnv: async () => envStrings,
         findExecutable: async (name) => {
@@ -222,7 +230,10 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
       },
       events: { emit: () => {} },
       hooks: { tap: () => noopDispose },
-      registerRpcRouter: (router) => routers.register(pluginId, 1, router),
+      registerRpcRouter: (router) => {
+        routers.set(pluginId, router)
+        return noopDispose
+      },
       registerProvider: <TProvider>(token: ProviderToken<TProvider>, instance: TProvider) => {
         const list = providers.get(token.id) ?? []
         list.push(instance)
@@ -245,7 +256,9 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
           generation: 1,
           signal: new AbortController().signal
         }
-        return routers.invoke(pluginId, methodPath, input, context)
+        const router = routers.get(pluginId)
+        if (!router) throw new Error(`Missing RPC router for ${pluginId}`)
+        return invokePluginRpc(router, methodPath, input, context)
       }
     }
   }
@@ -436,5 +449,178 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
     expect(createCall).toBeDefined()
     expect(getArgValue(createCall!.args, '-R')).toBe('github.com/CherryHQ/cherry-studio')
     expect(getArgValue(createCall!.args, '--head')).toBe('contributor:topic')
+  })
+
+  it('resolves built-in plugin userAssets through registered static path keys instead of cherry.home dynamic filenames', async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'gh-vcs-paths-'))
+    tempRoots.push(tmp)
+    const env = await makeGitEnv(tmp)
+    const getPathSpy = vi.spyOn(application, 'getPath')
+
+    await setupBuiltinPlugins(tmp, env)
+
+    expect(getPathSpy).toHaveBeenCalledWith('feature.plugins.user_assets.worktrees')
+    expect(getPathSpy).toHaveBeenCalledWith('feature.plugins.user_assets.repos')
+    expect(getPathSpy).not.toHaveBeenCalledWith('cherry.home', expect.anything())
+  })
+
+  it('clones into the managed repos root via builtin.vcs and surfaces local clone status in builtin.github repos.list', async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'gh-vcs-clone-'))
+    tempRoots.push(tmp)
+
+    const baseEnv = await makeGitEnv(tmp)
+    const bare = path.join(tmp, 'remote-demo.git')
+    const seed = path.join(tmp, 'seed-demo')
+    await mkdir(bare, { recursive: true })
+    await mkdir(seed, { recursive: true })
+
+    sh(bare, baseEnv, 'init', '--bare', '-b', 'main')
+    sh(seed, baseEnv, 'init', '-b', 'main')
+    await writeFile(path.join(seed, 'README.md'), '# demo\n')
+    sh(seed, baseEnv, 'add', 'README.md')
+    sh(seed, baseEnv, 'commit', '-m', 'init demo')
+    sh(seed, baseEnv, 'remote', 'add', 'origin', bare)
+    sh(seed, baseEnv, 'push', 'origin', 'main')
+
+    const cloneEnv: NodeJS.ProcessEnv = {
+      ...baseEnv,
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`,
+      GIT_CONFIG_VALUE_0: 'https://github.com/acme/demo.git'
+    }
+
+    const getPathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key) =>
+        path.join(
+          tmp,
+          key === 'feature.plugins.user_assets.repos'
+            ? 'repos'
+            : key === 'feature.plugins.user_assets.worktrees'
+              ? 'worktrees'
+              : key
+        )
+      )
+
+    try {
+      const { callRpc } = await setupBuiltinPlugins(tmp, cloneEnv)
+
+      const rootRes = (await callRpc('builtin.vcs', ['repo', 'getReposRoot'], undefined)) as {
+        ok: boolean
+        data: { reposRoot: string }
+      }
+      expect(rootRes.ok).toBe(true)
+      const { reposRoot } = rootRes.data
+
+      const cloneRes = await callRpc('builtin.vcs', ['repo', 'clone'], {
+        url: 'https://github.com/acme/demo.git'
+      })
+      const expectedClonePath = path.join(reposRoot, 'acme', 'demo')
+      expect(cloneRes).toEqual({
+        ok: true,
+        data: {
+          path: expectedClonePath,
+          reused: false,
+          defaultName: 'demo'
+        }
+      })
+      expect(sh(expectedClonePath, cloneEnv, 'rev-parse', '--is-inside-work-tree')).toBe('true')
+
+      mockGhState.handler = (args) => {
+        if (args[0] === 'api' && args.includes('graphql')) {
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: 'octocat',
+                  repositories: {
+                    nodes: [
+                      {
+                        name: 'demo',
+                        nameWithOwner: 'acme/demo',
+                        description: 'Demo repository',
+                        isPrivate: false,
+                        isArchived: false,
+                        pushedAt: '2026-12-10T00:00:00Z',
+                        url: 'https://github.com/acme/demo',
+                        owner: { login: 'acme' },
+                        defaultBranchRef: { name: 'main' }
+                      },
+                      {
+                        name: 'other',
+                        nameWithOwner: 'acme/other',
+                        description: 'Remote only',
+                        isPrivate: true,
+                        isArchived: false,
+                        pushedAt: '2026-12-09T00:00:00Z',
+                        url: 'https://github.com/acme/other',
+                        owner: { login: 'acme' },
+                        defaultBranchRef: { name: 'main' }
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        return { stdout: '' }
+      }
+
+      const listRes = await callRpc('builtin.github', ['repos', 'list'], { limit: 10, force: true })
+      expect(listRes).toEqual({
+        ok: true,
+        data: {
+          viewerLogin: 'octocat',
+          host: 'github.com',
+          reposRoot,
+          items: [
+            expect.objectContaining({
+              owner: 'acme',
+              repo: 'demo',
+              nameWithOwner: 'acme/demo',
+              localPath: expectedClonePath,
+              isCloned: true
+            }),
+            expect.objectContaining({
+              owner: 'acme',
+              repo: 'other',
+              nameWithOwner: 'acme/other',
+              localPath: path.join(reposRoot, 'acme', 'other'),
+              isCloned: false
+            })
+          ]
+        }
+      })
+
+      const vcsReusedClone = await callRpc('builtin.vcs', ['repo', 'clone'], {
+        url: 'https://github.com/acme/demo.git'
+      })
+      expect(vcsReusedClone).toEqual({
+        ok: true,
+        data: {
+          path: expectedClonePath,
+          reused: true,
+          defaultName: 'demo'
+        }
+      })
+
+      const cleanPlugins = await setupBuiltinPlugins(tmp, baseEnv)
+      const ghCallsBeforeClone = mockGhState.calls.length
+      const reusedClone = await cleanPlugins.callRpc('builtin.github', ['repos', 'clone'], {
+        owner: 'acme',
+        repo: 'demo'
+      })
+      expect(reusedClone).toEqual({
+        ok: true,
+        data: {
+          path: expectedClonePath,
+          reused: true
+        }
+      })
+      expect(mockGhState.calls).toHaveLength(ghCallsBeforeClone)
+    } finally {
+      getPathSpy.mockRestore()
+    }
   })
 })
