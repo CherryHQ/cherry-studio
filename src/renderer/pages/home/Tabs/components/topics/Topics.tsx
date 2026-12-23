@@ -825,7 +825,9 @@ export function Topics({
             toast.error(message)
           }
         } else if (summaryError) {
-          toast.error(`${t('message.error.fetchTopicName')}: ${summaryError}`)
+          const title = t('message.error.fetchTopicName')
+          if (typeof summaryError === 'string') toast.error(`${title}: ${summaryError}`)
+          else toast.errorFromException(summaryError, { title })
         }
       } finally {
         if (didPersistRename) {
@@ -1318,14 +1320,12 @@ export function Topics({
         if (!customGroup) return null
 
         return (
-          <Tooltip title={t('common.more')} delay={500}>
-            <CustomGroupHeaderMoreMenu
-              group={{ id: customGroup.id, name: customGroup.name }}
-              onDelete={handleDeleteTopicGroup}
-              onRename={setRenamingTopicGroup}
-              t={t}
-            />
-          </Tooltip>
+          <CustomGroupHeaderMoreMenu
+            group={{ id: customGroup.id, name: customGroup.name }}
+            onDelete={handleDeleteTopicGroup}
+            onRename={setRenamingTopicGroup}
+            t={t}
+          />
         )
       }
 
@@ -1341,31 +1341,29 @@ export function Topics({
       return (
         <>
           {assistantGroupId && (
-            <Tooltip title={t('common.more')} delay={500}>
-              <AssistantGroupMoreMenu
-                assistantId={assistantGroupId}
-                assistantIconType={assistantIconType}
-                deleteAssistantDisabled={deletingAssistantId !== null}
-                deleteTopicsDisabled={
-                  deletingAssistantGroupId !== null ||
-                  deletingAssistantId !== null ||
-                  !assistantIdsWithTopics.has(assistantGroupId)
-                }
-                disabled={isAssistantPinActionDisabled}
-                isGroupGrouping={isGroupGrouping}
-                onDeleteAssistant={handleDeleteAssistant}
-                onPermanentDeleteAssistant={handlePermanentDeleteAssistant}
-                permanentDeleteShortcut={permanentDeleteShortcut}
-                pinned={assistantPinnedIdSet.has(assistantGroupId)}
-                onDeleteAllTopics={handleDeleteAssistantTopics}
-                onEdit={openAssistantEditor}
-                onSetAssistantIconType={setAssistantIconType}
-                onToggleGrouping={() => setAssistantSortType(isGroupGrouping ? 'list' : 'tags')}
-                onTogglePin={handleToggleAssistantPin}
-                onToggleSidebar={handleToggleAssistantSidebar}
-                sidebarPinned={sidebarAssistantFavoriteIdSet.has(assistantGroupId)}
-              />
-            </Tooltip>
+            <AssistantGroupMoreMenu
+              assistantId={assistantGroupId}
+              assistantIconType={assistantIconType}
+              deleteAssistantDisabled={deletingAssistantId !== null}
+              deleteTopicsDisabled={
+                deletingAssistantGroupId !== null ||
+                deletingAssistantId !== null ||
+                !assistantIdsWithTopics.has(assistantGroupId)
+              }
+              disabled={isAssistantPinActionDisabled}
+              isGroupGrouping={isGroupGrouping}
+              onDeleteAssistant={handleDeleteAssistant}
+              onPermanentDeleteAssistant={handlePermanentDeleteAssistant}
+              permanentDeleteShortcut={permanentDeleteShortcut}
+              pinned={assistantPinnedIdSet.has(assistantGroupId)}
+              onDeleteAllTopics={handleDeleteAssistantTopics}
+              onEdit={openAssistantEditor}
+              onSetAssistantIconType={setAssistantIconType}
+              onToggleGrouping={() => setAssistantSortType(isGroupGrouping ? 'list' : 'tags')}
+              onTogglePin={handleToggleAssistantPin}
+              onToggleSidebar={handleToggleAssistantSidebar}
+              sidebarPinned={sidebarAssistantFavoriteIdSet.has(assistantGroupId)}
+            />
           )}
           <Tooltip title={t('chat.conversation.new')} delay={500}>
             <ResourceList.GroupHeaderActionButton

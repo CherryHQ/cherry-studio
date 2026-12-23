@@ -361,7 +361,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       onFocusCapture={markVoiceTargetCurrent}
       className={props.embedded ? undefined : `pt-2 ${belowControls ? 'mb-0.5' : 'mb-3'}`}>
       {props.topContent}
-      <div className="group/composer-editor relative flex min-w-0 flex-1">
+      <div className="relative flex min-w-0 flex-1">
         <ScrollArea
           type="auto"
           className="min-w-0 flex-1 [-webkit-app-region:no-drag]"
@@ -544,7 +544,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
           {/* The tray tucks under the input bar, so notices go above it rather than between. */}
           {aboveControls ? props.queueContent : null}
           {aboveControls ? (
-            <div className="relative z-0 mx-6 -mb-2.5 min-w-0 rounded-t-[14px] bg-muted/65 px-2.5 pt-1 pb-3.5 dark:bg-muted/35">
+            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
               {aboveControls}
             </div>
           ) : null}

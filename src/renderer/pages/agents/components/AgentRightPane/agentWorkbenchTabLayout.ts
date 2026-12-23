@@ -34,6 +34,8 @@ export interface WorkbenchDockState {
     readonly right: boolean
     readonly bottom: boolean
   }
+  /** Presentation only. Keep the selected resource for restoring the split layout. */
+  readonly conversationSelected?: boolean
   readonly maximizedGroup: WorkbenchDockGroup | null
   readonly lastFocusedGroup: WorkbenchDockGroup
   readonly preferredOpenGroups: {
@@ -337,6 +339,7 @@ export function activateWorkbenchTabInGroup(
 
   return {
     ...state,
+    conversationSelected: false,
     orderByGroup: { ...state.orderByGroup, [group]: nextList },
     activeKeyByGroup: { ...state.activeKeyByGroup, [group]: tabKey },
     openByGroup: nextOpen,
@@ -525,6 +528,7 @@ export function setWorkbenchGroupMaximized(
   if (maximized && !state.openByGroup[group]) return state
   return {
     ...state,
+    conversationSelected: false,
     maximizedGroup: maximized ? group : state.maximizedGroup === group ? null : state.maximizedGroup
   }
 }

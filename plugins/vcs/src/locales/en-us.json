@@ -96,7 +96,7 @@
   "workspace.source.git_clone.error.branch_not_found": "Remote branch \"{{branch}}\" was not found.",
   "workspace.source.git_clone.error.tag_not_branch": "\"{{branch}}\" is a Git tag, not a branch. Enter a remote branch name.",
   "workspace.source.git_clone.invalid_branch": "Enter a valid Git branch name.",
-  "workspace.source.git_clone.invalid_url": "Enter a valid Git remote URL (https://, ssh://, git://, or SCP-style host:owner/repo).",
+  "workspace.source.git_clone.invalid_url": "Enter a valid Git remote URL (https://, http://, ssh://, git://, or SCP-style host:owner/repo).",
   "workspace.source.git_clone.label": "Git",
   "workspace.source.git_clone.url_label": "Repository URL",
   "workspace.source.git_clone.url_placeholder": "https://github.com/owner/repo.git",

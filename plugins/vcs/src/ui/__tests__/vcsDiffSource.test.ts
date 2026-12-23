@@ -20,6 +20,7 @@ const baseScope: AgentSessionScope = {
 
 function makeSourceContext(overrides?: {
   workspacePath?: string | null
+  turns?: ReturnType<typeof vi.fn>
   status?: ReturnType<typeof vi.fn>
   summary?: ReturnType<typeof vi.fn>
   fileDiff?: ReturnType<typeof vi.fn>
@@ -28,6 +29,7 @@ function makeSourceContext(overrides?: {
 }): AgentDiffSourceContext {
   const rpc = {
     changes: {
+      turns: overrides?.turns ?? vi.fn().mockResolvedValue([]),
       status: overrides?.status ?? vi.fn(),
       summary: overrides?.summary ?? vi.fn(),
       fileDiff: overrides?.fileDiff ?? vi.fn()
@@ -88,6 +90,28 @@ describe('vcsDiffSource', () => {
       status: vi.fn().mockRejectedValue(new Error('unexpected failure'))
     })
     await expect(vcsDiffSource.listScopes(boomCtx)).rejects.toThrow('unexpected failure')
+  })
+
+  it('uses only completed changed Git tree pairs even when the working tree is clean', async () => {
+    const pair = { assistantMessageId: 't:2', beforeTreeOid: 'a'.repeat(40), afterTreeOid: 'b'.repeat(40) }
+    const turns = vi
+      .fn()
+      .mockResolvedValue([
+        { ...pair, turnNumber: 2, completeness: 'complete' },
+        { completeness: 'incomplete' },
+        { ...pair, completeness: 'complete', afterTreeOid: pair.beforeTreeOid }
+      ])
+    const summary = vi.fn().mockResolvedValue([])
+    const ctx = makeSourceContext({ status: vi.fn().mockResolvedValue(makeStatus()), turns, summary })
+    const scopes = await vcsDiffSource.listScopes(ctx)
+    expect(scopes).toMatchObject([{ group: 'history', kind: 'turn' }])
+    expect(turns).toHaveBeenCalledWith({ workspacePath: '/repo', sessionId: 'sess-1', limit: 30 }, expect.anything())
+    await vcsDiffSource.listFiles(ctx, scopes[0].id)
+    expect(summary).toHaveBeenCalledWith(
+      { workspacePath: '/repo', scope: { kind: 'turn', ...pair } },
+      expect.anything()
+    )
+    expect(turns).toHaveBeenCalledTimes(1)
   })
 
   it('returns clean empty array or dynamic working/staged/unstaged scopes matching repo state', async () => {

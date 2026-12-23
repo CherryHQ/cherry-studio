@@ -402,7 +402,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     ? String(
         t(entry.contribution.titleKey, {
           ns: pluginNs,
-          defaultValue: pluginId
+          defaultValue: catalogItem?.display?.displayName ?? pluginId
         })
       )
     : (catalogItem?.display?.displayName ?? pluginId)

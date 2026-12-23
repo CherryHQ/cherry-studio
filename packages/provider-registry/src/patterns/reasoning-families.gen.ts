@@ -61,7 +61,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
     wireDialect: 'adaptive-between-tools'
   },
   {
-    pattern: '^(?:(?:[\\w-]+\\.)?anthropic\\.)?claude-opus-5[.-]5(?:$|[\\[ @:-])',
+    pattern: '^(?:(?:[\\w-]+\\.)?anthropic\\.)?claude-(?:opus-5[.-][56]|sonnet-5[.-]6)(?:$|[\\[ @:-])',
     effort: ['low', 'medium', 'high', 'xhigh', 'max'],
     toggle: false,
     wireDialect: 'adaptive-always'

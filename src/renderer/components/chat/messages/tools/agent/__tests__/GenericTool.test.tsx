@@ -164,6 +164,22 @@ describe('GenericTool', () => {
     expect(screen.queryByText(':null')).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['EnterPlanMode', 'Enter Plan Mode', '进入计划模式'],
+    ['EnterWorktree', 'EnterWorktree', '进入工作树'],
+    ['ExitWorktree', 'ExitWorktree', '退出工作树']
+  ])('localizes the Claude Code %s header in zh-CN', (name, title, label) => {
+    const translations = zhCnLocale as Record<string, string>
+    mockTranslate.mockImplementation((key: string) => translations[key] ?? key)
+    try {
+      render(<Tool tool={{ kind: 'generic', name, title, category: 'plan', args: {} }} />)
+      expect(screen.getByText(label)).toBeInTheDocument()
+      expect(screen.queryByText(/^(Enter|Exit)/)).not.toBeInTheDocument()
+    } finally {
+      mockTranslate.mockImplementation((key: string) => key)
+    }
+  })
+
   it('renders updated terminal output blocks cleanly', async () => {
     const baseTool: GenericToolCall = {
       kind: 'generic',
@@ -184,10 +200,10 @@ describe('GenericTool', () => {
       />
     )
     expect(await screen.findByText(/checking\s+done/)).toBeInTheDocument()
-    expect(screen.getByText('message.tools.sections.exitCode: 0')).toBeInTheDocument()
+    expect(screen.queryByText('message.tools.sections.exitCode: 0')).not.toBeInTheDocument()
   })
 
-  it('prefers canonical terminal output and renders exitCode, signal, and truncated badges for shell tools', async () => {
+  it('prefers canonical terminal output and hides exitCode but renders signal, and truncated badges for shell tools', async () => {
     const CanonicalShell = ({ canonical, output }: { canonical: CanonicalToolCall; output?: unknown }) => {
       const presentation = resolveCanonicalToolPresentation(canonical, { output })
       return (
@@ -214,13 +230,13 @@ describe('GenericTool', () => {
     }
     rerender(<CanonicalShell canonical={completedCanonical} output={[{ type: 'terminal', terminalId: 't1' }]} />)
     await waitFor(() => expect(container).toHaveTextContent('done'))
-    expect(screen.getByText('message.tools.sections.exitCode: 1')).toBeInTheDocument()
+    expect(screen.queryByText('message.tools.sections.exitCode: 1')).not.toBeInTheDocument()
     expect(screen.getByText('message.tools.sections.signal: SIGTERM')).toBeInTheDocument()
     expect(screen.getByText('error.truncatedBadge')).toBeInTheDocument()
     expect(screen.queryByText(/terminalId/)).not.toBeInTheDocument()
   })
 
-  it('renders localized terminal exitCode, signal, and truncated badges in non-English locales', () => {
+  it('renders localized terminal signal, and truncated badges in non-English locales', () => {
     const translations = zhCnLocale as Record<string, string>
     mockTranslate.mockImplementation((key: string) => translations[key] ?? key)
     try {
@@ -246,7 +262,7 @@ describe('GenericTool', () => {
         />
       )
 
-      expect(screen.getByText('退出码: 1')).toBeInTheDocument()
+      expect(screen.queryByText('退出码: 1')).not.toBeInTheDocument()
       expect(screen.getByText('信号: SIGTERM')).toBeInTheDocument()
       expect(screen.getByText('已截断')).toBeInTheDocument()
     } finally {

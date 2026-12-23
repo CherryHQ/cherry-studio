@@ -139,7 +139,9 @@ it('opens a report at its message and a failed run at its retained process', asy
   )
 
   expect(screen.getByLabelText(i18next.t('scheduledTasks.recent.unread', { count: 2 }))).toHaveTextContent('2')
-  expect(await screen.findByText('Model request timed out')).toBeInTheDocument()
+  // The row names the cause in the interface language; the raw error waits in the process dialog.
+  expect(await screen.findByText(i18next.t('error.diagnosis.network'))).toBeInTheDocument()
+  expect(screen.queryByText('Model request timed out')).not.toBeInTheDocument()
   const user = userEvent.setup()
   const report = screen.getByRole('button', {
     name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`)
@@ -190,6 +192,7 @@ function task() {
     workspace: { type: 'system' },
     reuseSession: false,
     reuseSessionId: null,
+    reuseRevision: 0,
     timeoutMinutes: 5,
     channelIds: [],
     enabled: true,
@@ -211,6 +214,14 @@ function renderTaskTab() {
   )
   const { rerender } = renderPage(page())
   return {
+    hide() {
+      state.active = false
+      rerender(page())
+    },
+    show() {
+      state.active = true
+      rerender(page())
+    },
     switchAwayAndBack() {
       state.active = false
       rerender(page())
@@ -244,6 +255,14 @@ async function openBoundSession() {
   return { tab, open, user }
 }
 
+it('opens the bound conversation in place before the first run and returns to the empty history', async () => {
+  const { user } = await openBoundSession()
+  expectNoNewTab()
+  await user.click(screen.getByRole('button', { name: i18next.t('common.back') }))
+  expect(await screen.findByText(i18next.t('scheduledTasks.recent.empty'))).toBeVisible()
+  expectNoNewTab()
+})
+
 it('returns to the paused task immediately after saving New session and stays there across tab switches', async () => {
   const { tab, open } = await openBoundSession()
   const back = { name: i18next.t('common.back') }
@@ -272,6 +291,19 @@ it('returns to the paused task immediately after saving New session and stays th
   expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
 })
 
+it.each([false, true])(
+  'stays on details after hidden rebinding, observing intermediate data: %s',
+  async (observeUnbinding) => {
+    const { tab } = await openBoundSession()
+    tab.hide()
+    if (observeUnbinding) tab.updateTask({ reuseSession: false, reuseSessionId: null, reuseRevision: 1 })
+    tab.updateTask({ reuseSession: true, reuseSessionId: 'bound-session', reuseRevision: 2 })
+    tab.show()
+    expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: i18next.t('scheduledTasks.detail.openConversation') })).toBeVisible()
+  }
+)
+
 it.each([null, 'other-session'])('closes the old session when the binding changes to %s', async (reuseSessionId) => {
   const { tab } = await openBoundSession()
   tab.updateTask({ reuseSessionId })
@@ -286,7 +318,9 @@ it.each([null, 'other-session'])('closes the old session when the binding change
 it('updates the embedded title without losing the draft when the task is renamed', async () => {
   const { tab, user } = await openBoundSession()
   await user.type(screen.getByRole('textbox', { name: 'Follow-up draft' }), 'Keep me')
-  tab.updateTask({ name: 'Morning check' })
+  tab.hide()
+  tab.updateTask({ name: 'Morning check', updatedAt: '2026-12-22T12:00:00.000Z' })
+  tab.show()
   expect(screen.getByRole('heading', { name: 'Morning check' })).toBeVisible()
   expect(screen.getByRole('textbox', { name: 'Follow-up draft' })).toHaveValue('Keep me')
 })

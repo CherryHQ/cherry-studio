@@ -38,13 +38,16 @@ import {
 import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@main/ai/toolApproval/userDataSqliteGuard'
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
+import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
+import { buildRawMcpToolName, CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { imageExts } from '@shared/utils/file'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD } from './bashNoProgress'
 import { checkSkillRuntimeDependencies, SKILL_TOOL_NAME } from './skillDependencies'
 
 export const ASK_USER_QUESTION_TOOL_NAME = 'AskUserQuestion'
+const TO_MARKDOWN_MCP_TOOL_NAME = buildRawMcpToolName(CHERRY_MCP_SERVER.FILES, TO_MARKDOWN_TOOL_NAME)
 export const HEADLESS_INTERACTIVE_TOOL_DENIAL =
   'This channel or scheduled turn has no interactive responder, so proceed without asking the user and state your assumptions instead.'
 export const GLOBAL_INSTALL_PLAN_DENIAL =
@@ -103,6 +106,14 @@ const unsupportedImageRead = (ctx: ToolGuardContext): GuardHit | null => {
   if (ctx.supportsImages !== false) return null
   const requestedPath = ctx.input?.file_path
   if (typeof requestedPath !== 'string' || !imageExts.includes(path.extname(requestedPath).toLowerCase())) return null
+  return { evidence: requestedPath }
+}
+
+const unsupportedDocumentRead = (ctx: ToolGuardContext): GuardHit | null => {
+  if (ctx.supportsDocuments !== false) return null
+  const requestedPath = ctx.input?.file_path
+  if (typeof requestedPath !== 'string' || !requestedPath || path.extname(requestedPath).toLowerCase() !== '.pdf')
+    return null
   return { evidence: requestedPath }
 }
 
@@ -227,6 +238,16 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     effect: 'deny',
     reason: (hit) =>
       `The selected model does not support image input, so Read cannot open ${hit.evidence}. Use a vision-capable model or inspect the file through a text-only alternative.`
+  },
+  {
+    id: 'unsupported-document-read',
+    bypassBehavior: 'enforce',
+    match: { tool: 'Read', when: unsupportedDocumentRead },
+    effect: 'deny',
+    reason: (hit, ctx) =>
+      ctx.isDisabled(TO_MARKDOWN_MCP_TOOL_NAME)
+        ? `The selected connection does not support native PDF document input, so Read cannot open ${hit.evidence}. Inspect the file through a text-only alternative instead.`
+        : `The selected connection does not support native PDF document input, so Read cannot open ${hit.evidence}. Use ${TO_MARKDOWN_MCP_TOOL_NAME} to convert the PDF to Markdown, then Read the returned Markdown path.`
   },
   {
     // Global installs are default-blocking via approval; Full Access opts out;

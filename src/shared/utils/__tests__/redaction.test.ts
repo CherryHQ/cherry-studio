@@ -477,3 +477,26 @@ describe('maskSecretTokens', () => {
     expect(redactSecretTokens(`Authorization: Basic ${basicPadded}`, '[hidden]')).toBe('Authorization: [hidden]')
   })
 })
+
+describe.each([maskSecretTokens, redactSecretText])('%s serialized diagnostics', (redact) => {
+  it('keeps a plain endpoint and a separate email address intact', () => {
+    const line = '{"origin":"https://api.example.test","account":"alice@example.test","status":401}'
+    expect(redact(line)).toBe(line)
+  })
+
+  it.each(['p(ass)', "123'),x", 'p,account=foo', 'p"ass'])(
+    'masks a proxy password with punctuation (%s) only inside its field',
+    (password) => {
+      const line = JSON.stringify([
+        { proxy: 'http://alice:' + password + '@proxy.example:8080', account: 'a@example.test' }
+      ])
+      expect(redact(line)).toBe('[{"proxy":"http://<redacted>@proxy.example:8080","account":"a@example.test"}]')
+    }
+  )
+
+  it('keeps masking raw URLs in non-JSON diagnostics', () => {
+    expect(redact("{proxy='http://alice:123'),x@proxy.example:8080'}")).toBe(
+      "{proxy='http://<redacted>@proxy.example:8080'}"
+    )
+  })
+})

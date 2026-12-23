@@ -418,11 +418,6 @@
           "type": "shortcut"
         },
         {
-          "id": "sidebar-shortcut:core.app:scheduled_tasks",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "scheduled_tasks" } },
-          "type": "shortcut"
-        },
-        {
           "id": "sidebar-shortcut:core.app:translate",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "translate" } },
           "type": "shortcut"
@@ -433,18 +428,8 @@
           "type": "shortcut"
         },
         {
-          "id": "sidebar-shortcut:core.app:knowledge",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "knowledge" } },
-          "type": "shortcut"
-        },
-        {
           "id": "sidebar-shortcut:core.app:marketplace",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "marketplace" } },
-          "type": "shortcut"
-        },
-        {
-          "id": "sidebar-shortcut:core.app:phone_remote",
-          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "phone_remote" } },
           "type": "shortcut"
         }
       ],
