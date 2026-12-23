@@ -4,6 +4,10 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Button,
+  ColorPicker,
+  ColorPickerEyeDropper,
+  ColorPickerHue,
+  ColorPickerSelection,
   EmojiAvatar,
   Popover,
   PopoverContent,
@@ -74,7 +78,7 @@ const RANDOM_AVATAR_EMOJIS = [
   '🎲'
 ]
 
-/** Shown in the custom swatch and color input before a custom color is picked. */
+/** Where the custom color picker starts before a custom color is picked. */
 const CUSTOM_COLOR_SEED = '#f59e0b'
 const CUSTOM_COLOR_COMMIT_DELAY_MS = 400
 
@@ -180,6 +184,7 @@ export function AvatarPicker({
   const [draftColor, setDraftColor] = useState<CherryIpColor>()
   const resolvedColor = draftColor ?? committedColor
   const customColor = isCherryIpCustomColor(resolvedColor) ? resolvedColor : undefined
+  const [customColorOpen, setCustomColorOpen] = useState(false)
   const commitTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => setDraftColor(undefined), [committedColor])
   useEffect(() => () => clearTimeout(commitTimerRef.current), [])
@@ -229,14 +234,19 @@ export function AvatarPicker({
 
   const handleOpenChange = (next: boolean) => {
     if (next) setActiveTab(sourceTab)
-    else setDraftColor(undefined)
+    else {
+      setDraftColor(undefined)
+      setCustomColorOpen(false)
+    }
     onOpenChange(next)
   }
 
-  // The system picker reports every drag step; save once it settles, not on each step.
-  const handleCustomColorInput = (value: string) => {
-    const color = normalizeCherryIpCustomColor(value)
-    if (!color || !onPresetSelect) return
+  // The picker reports every drag step; save once it settles, not on each step.
+  const handleCustomColorChange = ([r, g, b]: [number, number, number, number]) => {
+    const color = normalizeCherryIpCustomColor(
+      `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, '0')).join('')}`
+    )
+    if (!color || !onPresetSelect || color === resolvedColor) return
     setDraftColor(color)
     clearTimeout(commitTimerRef.current)
     commitTimerRef.current = setTimeout(
@@ -465,28 +475,46 @@ export function AvatarPicker({
                       </Tooltip>
                     )
                   })}
-                  <Tooltip content={t('library.config.dialogs.create.avatar_custom_color')}>
-                    <label
-                      style={{
-                        background:
-                          customColor ??
-                          'conic-gradient(#f43f5e, #f59e0b, #10b981, #06b6d4, #3b6ef6, #8b5cf6, #ec4899, #f43f5e)'
-                      }}
-                      className={cn(
-                        'relative block size-6.5 shrink-0 cursor-pointer rounded-full transition-transform hover:scale-110 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
-                        customColor
-                          ? 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
-                          : UNSELECTED_COLOR_SWATCH_CLASS
-                      )}>
-                      <input
-                        type="color"
-                        aria-label={t('library.config.dialogs.create.avatar_custom_color')}
+                  <Popover open={customColorOpen} onOpenChange={setCustomColorOpen}>
+                    <Tooltip content={t('library.config.dialogs.create.avatar_custom_color')}>
+                      <PopoverTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label={t('library.config.dialogs.create.avatar_custom_color')}
+                          aria-pressed={Boolean(customColor)}
+                          style={{
+                            background:
+                              customColor ??
+                              'conic-gradient(#f43f5e, #f59e0b, #10b981, #06b6d4, #3b6ef6, #8b5cf6, #ec4899, #f43f5e)'
+                          }}
+                          className={cn(
+                            'size-6.5 cursor-pointer rounded-full transition-transform hover:scale-110',
+                            customColor
+                              ? 'ring-2 ring-foreground/65 ring-offset-2 ring-offset-background'
+                              : UNSELECTED_COLOR_SWATCH_CLASS
+                          )}
+                        />
+                      </PopoverTrigger>
+                    </Tooltip>
+                    <PopoverContent portalContainer={portalContainer} side="top" align="end" className="w-64 p-3">
+                      <ColorPicker
                         value={customColor ?? CUSTOM_COLOR_SEED}
-                        onChange={(event) => handleCustomColorInput(event.target.value)}
-                        className="absolute inset-0 size-full cursor-pointer opacity-0"
-                      />
-                    </label>
-                  </Tooltip>
+                        onChange={handleCustomColorChange}
+                        className="gap-3">
+                        <ColorPickerSelection
+                          aria-label={t('settings.theme.color_picker.selection')}
+                          className="h-40 w-full rounded-lg"
+                        />
+                        <div className="flex items-center gap-2">
+                          <ColorPickerEyeDropper
+                            aria-label={t('settings.theme.color_picker.eyedropper')}
+                            size="icon-sm"
+                          />
+                          <ColorPickerHue aria-label={t('settings.theme.color_picker.hue')} className="flex-1" />
+                        </div>
+                      </ColorPicker>
+                    </PopoverContent>
+                  </Popover>
                 </div>
               </TabsContent>
             ) : null}

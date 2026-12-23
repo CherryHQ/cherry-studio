@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ComponentProps, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -185,7 +185,8 @@ describe('AvatarPicker', () => {
     expect(panel).toHaveClass('w-full', 'min-w-0')
   })
 
-  it('saves a custom color once the system picker settles, with the last dragged value', async () => {
+  it('saves a custom color once the color picker settles, keeping the avatar popover open', async () => {
+    const user = userEvent.setup()
     const onPresetSelect = vi.fn()
     render(
       <AvatarPicker
@@ -201,12 +202,17 @@ describe('AvatarPicker', () => {
       />
     )
 
-    const input = screen.getByLabelText('Custom color')
-    fireEvent.change(input, { target: { value: '#3366ff' } })
-    fireEvent.change(input, { target: { value: '#FF8800' } })
+    await user.click(screen.getByRole('button', { name: 'Custom color' }))
+    const hue = screen.getByRole('slider', { name: 'settings.theme.color_picker.hue' })
+    hue.focus()
+    await user.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}')
     expect(onPresetSelect).not.toHaveBeenCalled()
-    expect(input).toHaveValue('#ff8800')
 
-    await waitFor(() => expect(onPresetSelect).toHaveBeenCalledExactlyOnceWith('whale', true, '#ff8800'))
+    await waitFor(() => expect(onPresetSelect).toHaveBeenCalledOnce())
+    const [outfit, keepOpen, color] = onPresetSelect.mock.calls[0]
+    expect([outfit, keepOpen]).toEqual(['whale', true])
+    expect(color).toMatch(/^#[0-9a-f]{6}$/)
+    expect(color).not.toBe('#f59e0b')
+    expect(screen.getByRole('tab', { name: 'Upload' })).toBeVisible()
   })
 })
