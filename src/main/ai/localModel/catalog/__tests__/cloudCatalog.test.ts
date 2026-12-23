@@ -187,6 +187,34 @@ describe('matchOfficialProfile', () => {
         {
           platform: 'win32',
           arch: 'x64',
+          cpu: 'AMD Ryzen AI 9 H 465 w/ Radeon 880M',
+          gpu: 'AMD Radeon(TM) Graphics',
+          ramBytes: 31 * GIB,
+          vramBytes: null
+        },
+        PROFILES
+      )?.profileId
+    ).toBe('amd-880m-32g')
+
+    expect(
+      matchOfficialProfile(
+        {
+          platform: 'win32',
+          arch: 'x64',
+          cpu: 'AMD Ryzen AI 9 H 465 w/ Radeon 880M',
+          gpu: 'NVIDIA GeForce RTX 5080',
+          ramBytes: 31 * GIB,
+          vramBytes: 16 * GIB
+        },
+        PROFILES
+      )?.profileId
+    ).toBe('nvidia-rtx5080-16g')
+
+    expect(
+      matchOfficialProfile(
+        {
+          platform: 'win32',
+          arch: 'x64',
           cpu: 'Intel Core Ultra 9',
           gpu: 'NVIDIA GeForce RTX 5080',
           ramBytes: 64 * GIB,

@@ -103,6 +103,9 @@ overrides:
   ai: "6.0.185"
   # Keep fetch-socks on the dual-dispatcher undici 7 line shared by Electron 45 (Node 24) and Node 26.
   "fetch-socks>undici": "7.30.5"
+  # stdout-update 4.1.1 compiles to dist/ while keeping exports pointing to ./lib/index.js,
+  # breaking node-llama-cpp ESM imports at runtime.
+  stdout-update: "4.0.1"
 
 patchedDependencies:
   # Preserve the parsed diagram background in the single-SVG TeaVM renderer (issue #25658).

@@ -480,6 +480,14 @@ function matchesPattern(value: string | null, pattern: string): boolean {
   }
 }
 
+const DISCRETE_GPU_RE = /\b(nvidia|geforce|rtx|gtx|quadro|tesla|arc|rx\s*\d)/i
+
+function matchesGpuPattern(host: CloudCatalogHostInfo, pattern: string): boolean {
+  if (matchesPattern(host.gpu, pattern)) return true
+  if (host.gpu && DISCRETE_GPU_RE.test(host.gpu)) return false
+  return matchesPattern(host.cpu, pattern)
+}
+
 function safeUserAgent(): string {
   try {
     return generateUserAgent()
@@ -500,7 +508,7 @@ export function matchOfficialProfile(
     if (match.platform !== undefined && match.platform !== host.platform) continue
     if (match.arch !== undefined && match.arch !== host.arch) continue
     if (match.cpuPattern !== undefined && !matchesPattern(host.cpu, match.cpuPattern)) continue
-    if (match.gpuPattern !== undefined && !matchesPattern(host.gpu, match.gpuPattern)) continue
+    if (match.gpuPattern !== undefined && !matchesGpuPattern(host, match.gpuPattern)) continue
     if (match.minRamGB !== undefined && ramGB < match.minRamGB) continue
     if (match.maxRamGB !== undefined && ramGB > match.maxRamGB) continue
     if (match.minVramGB !== undefined && (vramGB === null || vramGB < match.minVramGB)) continue

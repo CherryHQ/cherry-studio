@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -9,11 +10,40 @@ import type * as LlamaApi from 'node-llama-cpp'
 import { graphics } from 'systeminformation'
 
 import { application } from '@application'
+import { loggerService } from '@logger'
 import type { LocalModelHardwareVendor } from '@shared/data/presets/localModel'
 
 import type { ChatModelHost } from '../capabilities/llm/memoryFit'
 
+const logger = loggerService.withContext('llamaAcceleration')
+
 export type LlamaAcceleration = 'cuda' | 'vulkan'
+
+const VIRTUAL_DISPLAY_RE =
+  /\b(virtual|gameviewer|parsec|todesk|sunlogin|oray|iddsample|indirect display|microsoft basic|remote display|citrix|mirror driver)\b/i
+
+function isVirtualAdapter(controller: { vendor?: string; model?: string }): boolean {
+  return VIRTUAL_DISPLAY_RE.test(controller.model ?? '') || VIRTUAL_DISPLAY_RE.test(controller.vendor ?? '')
+}
+
+function isIntegratedAmdGpu(
+  controller: {
+    vendor?: string
+    model?: string
+    vramDynamic?: boolean
+    memoryTotal?: number | null
+    vram?: number | null
+  },
+  cpuModel = os.cpus()[0]?.model ?? ''
+): boolean {
+  if (gpuVendor(controller.vendor, controller.model) !== 'amd') return false
+  if (controller.vramDynamic === true) return true
+  if (/radeon(?:\(tm\))?\s+graphics\b|radeon\s+(?:[678]\d{2}m|80\d0s|vega\s*\d+)\b/i.test(controller.model ?? '')) {
+    return true
+  }
+  const reportedMiB = controller.memoryTotal ?? controller.vram ?? 0
+  return /\bw\/\s*radeon\b|\bwith\s+radeon\b/i.test(cpuModel) && reportedMiB <= 4096
+}
 
 let selected: LlamaAcceleration | undefined
 /** GPU backends this machine can load, and whether one failed and installation fell back to CPU. */
@@ -41,24 +71,42 @@ export function readGpu(backend: LlamaAcceleration | undefined): Promise<GpuInfo
       const named = controllers
         .filter((controller) => controller.model?.trim())
         .map((controller) => {
-          const totalMiB = !controller.vramDynamic ? (controller.memoryTotal ?? controller.vram ?? 0) : 0
+          const name = controller.model.trim()
+          const vendor = gpuVendor(controller.vendor, name)
+          const isShared = Boolean(controller.vramDynamic) || isIntegratedAmdGpu(controller)
+          const totalMiB = !isShared ? (controller.memoryTotal ?? controller.vram ?? 0) : 0
           const dedicatedVramBytes = Number.isFinite(totalMiB) && totalMiB > 0 ? totalMiB * 1024 ** 2 : undefined
           return {
-            name: controller.model.trim(),
-            vendor: gpuVendor(controller.vendor),
-            ...(dedicatedVramBytes !== undefined && { dedicatedVramBytes })
+            virtual: isVirtualAdapter(controller),
+            info: {
+              name,
+              vendor,
+              ...(dedicatedVramBytes !== undefined && { dedicatedVramBytes })
+            } satisfies GpuInfo
           }
         })
-      return named.find((info) => info.vendor && preferred.includes(info.vendor)) ?? named[0]
+      const picked =
+        named.find((entry) => !entry.virtual && entry.info.vendor && preferred.includes(entry.info.vendor)) ??
+        named.find((entry) => entry.info.vendor && preferred.includes(entry.info.vendor)) ??
+        named.find((entry) => !entry.virtual && entry.info.vendor !== undefined) ??
+        named.find((entry) => !entry.virtual) ??
+        named[0]
+      return picked?.info
     })
     .catch(() => undefined))
 }
 
-function gpuVendor(vendor = ''): LocalModelHardwareVendor | undefined {
+function gpuVendor(vendor = '', model = ''): LocalModelHardwareVendor | undefined {
   if (/nvidia/i.test(vendor)) return 'nvidia'
   if (/\bamd\b|advanced micro devices|\bati\b/i.test(vendor)) return 'amd'
   if (/intel/i.test(vendor)) return 'intel'
   if (/apple/i.test(vendor)) return 'apple'
+  if (model) {
+    if (/nvidia|geforce|rtx|gtx/i.test(model)) return 'nvidia'
+    if (/\bamd\b|radeon/i.test(model)) return 'amd'
+    if (/\bintel\b|iris|uhd\s+graphics|arc\b/i.test(model)) return 'intel'
+    if (/\bapple\b/i.test(model)) return 'apple'
+  }
   return undefined
 }
 
@@ -99,10 +147,10 @@ export async function readLlamaGpuMemory(backend: LlamaAcceleration | undefined)
   try {
     const { controllers } = await graphics()
     const vendor = backend === 'cuda' ? /nvidia/i : /nvidia|amd|advanced micro devices|ati technologies/i
-    const matching = controllers.filter((gpu) => vendor.test(gpu.vendor))
+    const matching = controllers.filter((gpu) => !isVirtualAdapter(gpu) && vendor.test(gpu.vendor))
     if (matching.length !== 1) return undefined
     const [gpu] = matching
-    if (gpu.vramDynamic) return { kind: 'shared' }
+    if (gpu.vramDynamic || isIntegratedAmdGpu(gpu)) return { kind: 'shared' }
     const totalMiB = gpu.memoryTotal ?? gpu.vram ?? 0
     const totalBytes = Number.isFinite(totalMiB) && totalMiB > 0 ? totalMiB * 1024 ** 2 : undefined
     const usedMiB = gpu.memoryUsed
@@ -159,8 +207,15 @@ export function detectLlamaAcceleration(): Promise<LlamaAcceleration | undefined
     .getGPUInfo('basic')
     .then(async (info): Promise<LlamaAcceleration | undefined> => {
       const devices = (info as { gpuDevice?: Array<{ vendorId: number }> }).gpuDevice ?? []
-      const nvidia = devices.some((gpu) => gpu.vendorId === 0x10de)
-      if (!nvidia && !devices.some((gpu) => gpu.vendorId === 0x1002)) return undefined
+      let nvidia = devices.some((gpu) => gpu.vendorId === 0x10de)
+      let amd = devices.some((gpu) => gpu.vendorId === 0x1002)
+      if (!nvidia && !amd) {
+        const { controllers } = await graphics().catch(() => ({ controllers: [] }))
+        const physical = controllers.filter((controller) => !isVirtualAdapter(controller))
+        nvidia = physical.some((controller) => gpuVendor(controller.vendor, controller.model) === 'nvidia')
+        amd = physical.some((controller) => gpuVendor(controller.vendor, controller.model) === 'amd')
+      }
+      if (!nvidia && !amd) return undefined
       const entry = createRequire(application.getPath('app.root') + '/').resolve('node-llama-cpp')
       const api: typeof LlamaApi = await import(pathToFileURL(entry).href)
       const supported = await api.getLlamaGpuTypes('supported')
@@ -169,6 +224,9 @@ export function detectLlamaAcceleration(): Promise<LlamaAcceleration | undefined
       usable = [...(cuda ? (['cuda'] as const) : []), ...(supported.includes('vulkan') ? (['vulkan'] as const) : [])]
       return usable[0]
     })
-    .catch(() => undefined)
+    .catch((error) => {
+      logger.warn('Failed to detect llama GPU acceleration, falling back to CPU', { error: String(error) })
+      return undefined
+    })
     .then((backend) => (selected = backend)))
 }

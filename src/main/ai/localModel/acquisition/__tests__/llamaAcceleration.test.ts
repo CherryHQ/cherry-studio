@@ -120,6 +120,29 @@ it('reports the vendor of the only adapter on a CPU-only machine', async () => {
   expect(await readGpu(undefined)).toEqual({ name: 'Intel UHD Graphics', vendor: 'intel' })
 })
 
+it('skips virtual display adapters and treats generic Windows AMD Radeon Graphics as shared memory', async () => {
+  const virtualAdapter = {
+    vendor: 'GameViewer',
+    model: 'GameViewer Virtual Display Adapter',
+    bus: '',
+    vram: 0,
+    vramDynamic: false
+  }
+  const amdIgpu = {
+    vendor: 'Advanced Micro Devices, Inc.',
+    model: 'AMD Radeon(TM) Graphics',
+    bus: 'PCIe',
+    vram: 512,
+    vramDynamic: false
+  }
+  const { readGpu } = await freshModule()
+  graphics.mockResolvedValueOnce({ controllers: [virtualAdapter, amdIgpu], displays: [] })
+  expect(await readGpu(undefined)).toEqual({ name: 'AMD Radeon(TM) Graphics', vendor: 'amd' })
+
+  graphics.mockResolvedValueOnce({ controllers: [virtualAdapter, amdIgpu], displays: [] })
+  expect(await readLlamaGpuMemory('vulkan')).toEqual({ kind: 'shared' })
+})
+
 it('reads macOS Metal recommendedMaxWorkingSetSize when positive and ignores invalid/non-darwin results', async () => {
   const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
   try {
