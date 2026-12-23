@@ -1,8 +1,8 @@
 diff --git a/dist/index.d.mts b/dist/index.d.mts
-index b6784e9a4c21c7e42b621ad86c9f9e6934d1743c..9c100955ce0347253537cbfd168c7226e34ee8e0 100644
+index 34f6a238ccfba532a77238437a4d3bd2c0e8b119..73731ea95aad31ab72712650568efd8d91829b28 100644
 --- a/dist/index.d.mts
 +++ b/dist/index.d.mts
-@@ -29,11 +29,11 @@ type AnthropicUsageIteration = {
+@@ -42,11 +42,11 @@ type AnthropicUsageIteration = {
      /**
       * Number of input tokens consumed in this iteration.
       */
@@ -17,10 +17,10 @@ index b6784e9a4c21c7e42b621ad86c9f9e6934d1743c..9c100955ce0347253537cbfd168c7226
       * Number of cache-creation input tokens consumed in this iteration.
       */
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index b6784e9a4c21c7e42b621ad86c9f9e6934d1743c..9c100955ce0347253537cbfd168c7226e34ee8e0 100644
+index 34f6a238ccfba532a77238437a4d3bd2c0e8b119..73731ea95aad31ab72712650568efd8d91829b28 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -29,11 +29,11 @@ type AnthropicUsageIteration = {
+@@ -42,11 +42,11 @@ type AnthropicUsageIteration = {
      /**
       * Number of input tokens consumed in this iteration.
       */
@@ -35,10 +35,21 @@ index b6784e9a4c21c7e42b621ad86c9f9e6934d1743c..9c100955ce0347253537cbfd168c7226
       * Number of cache-creation input tokens consumed in this iteration.
       */
 diff --git a/dist/index.js b/dist/index.js
-index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464bba29171 100644
+index 7f7e5f688c5fc9f04e0bec46d6f0b9cec58c523a..565007eb3ea47d386ceff1b8f39d25946c1d7f0a 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -126,7 +126,7 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
+@@ -106,8 +106,8 @@ var anthropicUsageIterationSchema = () => import_v42.z.object({
+     import_v42.z.literal("fallback_message")
+   ]),
+   model: import_v42.z.string().nullish(),
+-  input_tokens: import_v42.z.number(),
+-  output_tokens: import_v42.z.number(),
++  input_tokens: import_v42.z.number().nullish(),
++  output_tokens: import_v42.z.number().nullish(),
+   cache_creation_input_tokens: import_v42.z.number().nullish(),
+   cache_read_input_tokens: import_v42.z.number().nullish(),
+   // Keep the provider's value in raw usage without rejecting an otherwise
+@@ -156,7 +156,7 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
            import_v42.z.object({
              type: import_v42.z.literal("thinking"),
              thinking: import_v42.z.string(),
@@ -47,9 +58,9 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
            }),
            import_v42.z.object({
              type: import_v42.z.literal("redacted_thinking"),
-@@ -367,8 +367,8 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
-       stop_details: anthropicStopDetailsSchema.nullish(),
-       input_transformations: import_v42.z.array(anthropicInputTransformationSchema).nullish(),
+@@ -398,15 +398,15 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
+       input_transformations: import_v42.z.array(anthropicInputTransformationSchema()).nullish(),
+       safeguard_results: import_v42.z.array(anthropicSafeguardResultSchema()).nullish(),
        usage: import_v42.z.looseObject({
 -        input_tokens: import_v42.z.number(),
 -        output_tokens: import_v42.z.number(),
@@ -58,24 +69,15 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
          output_tokens_details: import_v42.z.object({
            thinking_tokens: import_v42.z.number().nullish()
          }).nullish(),
-@@ -383,13 +383,13 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
-               import_v42.z.literal("fallback_message")
-             ]),
-             model: import_v42.z.string().nullish(),
--            input_tokens: import_v42.z.number(),
--            output_tokens: import_v42.z.number(),
-+            input_tokens: import_v42.z.number().nullish(),
-+            output_tokens: import_v42.z.number().nullish(),
-             cache_creation_input_tokens: import_v42.z.number().nullish(),
-             cache_read_input_tokens: import_v42.z.number().nullish()
-           })
-         ).nullish()
+         cache_creation_input_tokens: import_v42.z.number().nullish(),
+         cache_read_input_tokens: import_v42.z.number().nullish(),
+         iterations: import_v42.z.array(anthropicUsageIterationSchema()).nullish()
 -      }),
 +      }).nullish().transform((usage) => ({ ...usage })),
        container: import_v42.z.object({
          expires_at: import_v42.z.string(),
          id: import_v42.z.string(),
-@@ -433,10 +433,10 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
+@@ -450,10 +450,10 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
            model: import_v42.z.string().nullish(),
            role: import_v42.z.string().nullish(),
            usage: import_v42.z.looseObject({
@@ -88,7 +90,7 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
            // Programmatic tool calling: content may be pre-populated for deferred tool calls
            content: import_v42.z.array(
              import_v42.z.discriminatedUnion("type", [
-@@ -792,7 +792,7 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
+@@ -811,14 +811,14 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
          }),
          usage: import_v42.z.looseObject({
            input_tokens: import_v42.z.number().nullish(),
@@ -97,24 +99,15 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
            output_tokens_details: import_v42.z.object({
              thinking_tokens: import_v42.z.number().nullish()
            }).nullish(),
-@@ -807,13 +807,13 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
-                 import_v42.z.literal("fallback_message")
-               ]),
-               model: import_v42.z.string().nullish(),
--              input_tokens: import_v42.z.number(),
--              output_tokens: import_v42.z.number(),
-+              input_tokens: import_v42.z.number().nullish(),
-+              output_tokens: import_v42.z.number().nullish(),
-               cache_creation_input_tokens: import_v42.z.number().nullish(),
-               cache_read_input_tokens: import_v42.z.number().nullish()
-             })
-           ).nullish()
+           cache_creation_input_tokens: import_v42.z.number().nullish(),
+           cache_read_input_tokens: import_v42.z.number().nullish(),
+           iterations: import_v42.z.array(anthropicUsageIterationSchema()).nullish()
 -        }),
 +        }).nullish().transform((usage) => ({ ...usage })),
-         input_transformations: import_v42.z.array(anthropicInputTransformationSchema).nullish(),
+         input_transformations: import_v42.z.array(anthropicInputTransformationSchema()).nullish(),
          context_management: import_v42.z.object({
            applied_edits: import_v42.z.array(
-@@ -2018,8 +2018,8 @@ function convertAnthropicMessagesUsage({
+@@ -2479,8 +2479,8 @@ function convertAnthropicMessagesUsage({
      if (executorIterations.length > 0) {
        const totals = executorIterations.reduce(
          (acc, iter) => ({
@@ -125,7 +118,7 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
          }),
          { input: 0, output: 0 }
        );
-@@ -2035,14 +2035,14 @@ function convertAnthropicMessagesUsage({
+@@ -2496,14 +2496,14 @@ function convertAnthropicMessagesUsage({
    }
    return {
      inputTokens: {
@@ -144,7 +137,7 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
        reasoning: reasoningTokens
      },
      raw: rawUsage != null ? rawUsage : usage
-@@ -3798,7 +3798,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4408,7 +4408,7 @@ var AnthropicMessagesLanguageModel = class {
        warnings.push({
          type: "compatibility",
          feature: "maxOutputTokens",
@@ -153,10 +146,10 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
        });
      }
      if (rejectsSamplingParameters) {
-@@ -3940,12 +3940,12 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4620,12 +4620,12 @@ var AnthropicMessagesLanguageModel = class {
      const thinkingDisplay = thinkingType === "adaptive" && thinking != null && "display" in thinking ? thinking.display : void 0;
-     const thinkingBlockBinding = thinking != null && "blockBinding" in thinking ? thinking.blockBinding : void 0;
-     const sendThinkingConfig = sendThinking || thinkingBlockBinding != null;
+     const prefixMismatchBehavior = (_i = thinking != null && "blockBinding" in thinking ? (_h = thinking.blockBinding) == null ? void 0 : _h.prefixMismatchBehavior : void 0) != null ? _i : defaultPrefixMismatchBehavior;
+     const sendThinkingConfig = sendThinking || prefixMismatchBehavior != null;
 -    const maxTokens = maxOutputTokens != null ? maxOutputTokens : maxOutputTokensForModel;
 +    const maxTokens = maxOutputTokens != null ? maxOutputTokens : isAnthropicModel ? maxOutputTokensForModel : void 0;
      const baseArgs = {
@@ -168,7 +161,7 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
        temperature,
        top_k: topK,
        top_p: topP,
-@@ -4121,7 +4121,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4809,7 +4809,9 @@ var AnthropicMessagesLanguageModel = class {
            details: "topP is not supported when thinking is enabled"
          });
        }
@@ -179,7 +172,7 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
-@@ -4362,7 +4364,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5095,7 +5097,7 @@ var AnthropicMessagesLanguageModel = class {
              text: part.thinking,
              providerMetadata: {
                anthropic: {
@@ -188,7 +181,7 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
                }
              }
            });
-@@ -4843,8 +4845,8 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5570,8 +5572,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
      const usage = {
@@ -199,7 +192,7 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -4910,7 +4912,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5665,7 +5667,7 @@ var AnthropicMessagesLanguageModel = class {
                    return;
                  }
                  case "thinking": {
@@ -208,7 +201,7 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
                    controller.enqueue({
                      type: "reasoning-start",
                      id: String(value.index)
-@@ -5367,7 +5369,14 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6122,7 +6124,14 @@ var AnthropicMessagesLanguageModel = class {
                    case "reasoning": {
                      controller.enqueue({
                        type: "reasoning-end",
@@ -224,7 +217,7 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
                      });
                      break;
                    }
-@@ -5466,6 +5475,10 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6235,6 +6244,10 @@ var AnthropicMessagesLanguageModel = class {
                  }
                  case "signature_delta": {
                    if (blockType === "thinking") {
@@ -235,7 +228,7 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
                      controller.enqueue({
                        type: "reasoning-delta",
                        id: String(value.index),
-@@ -5639,7 +5652,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6412,7 +6425,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -246,7 +239,7 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -5747,6 +5762,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6524,6 +6539,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -255,18 +248,31 @@ index 24d2059d44fc68ca9f15db281a1689f060bf22d3..43cd6638f97ae7d5ef5d190f24d49464
            message: error.message,
            url,
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89d063827a 100644
+index 78820d6136f32609a3252d3823a23049bb294c17..cfc0358f6990c7fbbdaa060295fc04514a1f4574 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -17,6 +17,7 @@ var VERSION = true ? "3.0.125" : "0.0.0-test";
- // src/anthropic-messages-language-model.ts
+@@ -18,7 +18,8 @@ var VERSION = true ? "3.0.150" : "0.0.0-test";
  import {
    APICallError,
-+  TypeValidationError,
-   InvalidResponseDataError
+   InvalidArgumentError,
+-  InvalidResponseDataError
++  InvalidResponseDataError,
++  TypeValidationError
  } from "@ai-sdk/provider";
  import {
-@@ -126,7 +127,7 @@ var anthropicMessagesResponseSchema = lazySchema2(
+   combineHeaders,
+@@ -107,8 +108,8 @@ var anthropicUsageIterationSchema = () => z2.object({
+     z2.literal("fallback_message")
+   ]),
+   model: z2.string().nullish(),
+-  input_tokens: z2.number(),
+-  output_tokens: z2.number(),
++  input_tokens: z2.number().nullish(),
++  output_tokens: z2.number().nullish(),
+   cache_creation_input_tokens: z2.number().nullish(),
+   cache_read_input_tokens: z2.number().nullish(),
+   // Keep the provider's value in raw usage without rejecting an otherwise
+@@ -157,7 +158,7 @@ var anthropicMessagesResponseSchema = lazySchema2(
            z2.object({
              type: z2.literal("thinking"),
              thinking: z2.string(),
@@ -275,9 +281,9 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
            }),
            z2.object({
              type: z2.literal("redacted_thinking"),
-@@ -367,8 +368,8 @@ var anthropicMessagesResponseSchema = lazySchema2(
-       stop_details: anthropicStopDetailsSchema.nullish(),
-       input_transformations: z2.array(anthropicInputTransformationSchema).nullish(),
+@@ -399,15 +400,15 @@ var anthropicMessagesResponseSchema = lazySchema2(
+       input_transformations: z2.array(anthropicInputTransformationSchema()).nullish(),
+       safeguard_results: z2.array(anthropicSafeguardResultSchema()).nullish(),
        usage: z2.looseObject({
 -        input_tokens: z2.number(),
 -        output_tokens: z2.number(),
@@ -286,24 +292,15 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
          output_tokens_details: z2.object({
            thinking_tokens: z2.number().nullish()
          }).nullish(),
-@@ -383,13 +384,13 @@ var anthropicMessagesResponseSchema = lazySchema2(
-               z2.literal("fallback_message")
-             ]),
-             model: z2.string().nullish(),
--            input_tokens: z2.number(),
--            output_tokens: z2.number(),
-+            input_tokens: z2.number().nullish(),
-+            output_tokens: z2.number().nullish(),
-             cache_creation_input_tokens: z2.number().nullish(),
-             cache_read_input_tokens: z2.number().nullish()
-           })
-         ).nullish()
+         cache_creation_input_tokens: z2.number().nullish(),
+         cache_read_input_tokens: z2.number().nullish(),
+         iterations: z2.array(anthropicUsageIterationSchema()).nullish()
 -      }),
 +      }).nullish().transform((usage) => ({ ...usage })),
        container: z2.object({
          expires_at: z2.string(),
          id: z2.string(),
-@@ -433,10 +434,10 @@ var anthropicMessagesChunkSchema = lazySchema2(
+@@ -451,10 +452,10 @@ var anthropicMessagesChunkSchema = lazySchema2(
            model: z2.string().nullish(),
            role: z2.string().nullish(),
            usage: z2.looseObject({
@@ -316,7 +313,7 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
            // Programmatic tool calling: content may be pre-populated for deferred tool calls
            content: z2.array(
              z2.discriminatedUnion("type", [
-@@ -792,7 +793,7 @@ var anthropicMessagesChunkSchema = lazySchema2(
+@@ -812,14 +813,14 @@ var anthropicMessagesChunkSchema = lazySchema2(
          }),
          usage: z2.looseObject({
            input_tokens: z2.number().nullish(),
@@ -325,24 +322,15 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
            output_tokens_details: z2.object({
              thinking_tokens: z2.number().nullish()
            }).nullish(),
-@@ -807,13 +808,13 @@ var anthropicMessagesChunkSchema = lazySchema2(
-                 z2.literal("fallback_message")
-               ]),
-               model: z2.string().nullish(),
--              input_tokens: z2.number(),
--              output_tokens: z2.number(),
-+              input_tokens: z2.number().nullish(),
-+              output_tokens: z2.number().nullish(),
-               cache_creation_input_tokens: z2.number().nullish(),
-               cache_read_input_tokens: z2.number().nullish()
-             })
-           ).nullish()
+           cache_creation_input_tokens: z2.number().nullish(),
+           cache_read_input_tokens: z2.number().nullish(),
+           iterations: z2.array(anthropicUsageIterationSchema()).nullish()
 -        }),
 +        }).nullish().transform((usage) => ({ ...usage })),
-         input_transformations: z2.array(anthropicInputTransformationSchema).nullish(),
+         input_transformations: z2.array(anthropicInputTransformationSchema()).nullish(),
          context_management: z2.object({
            applied_edits: z2.array(
-@@ -2048,8 +2049,8 @@ function convertAnthropicMessagesUsage({
+@@ -2513,8 +2514,8 @@ function convertAnthropicMessagesUsage({
      if (executorIterations.length > 0) {
        const totals = executorIterations.reduce(
          (acc, iter) => ({
@@ -353,7 +341,7 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
          }),
          { input: 0, output: 0 }
        );
-@@ -2065,14 +2066,14 @@ function convertAnthropicMessagesUsage({
+@@ -2530,14 +2531,14 @@ function convertAnthropicMessagesUsage({
    }
    return {
      inputTokens: {
@@ -372,7 +360,7 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
        reasoning: reasoningTokens
      },
      raw: rawUsage != null ? rawUsage : usage
-@@ -3854,7 +3855,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4469,7 +4470,7 @@ var AnthropicMessagesLanguageModel = class {
        warnings.push({
          type: "compatibility",
          feature: "maxOutputTokens",
@@ -381,10 +369,10 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
        });
      }
      if (rejectsSamplingParameters) {
-@@ -3996,12 +3997,12 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4681,12 +4682,12 @@ var AnthropicMessagesLanguageModel = class {
      const thinkingDisplay = thinkingType === "adaptive" && thinking != null && "display" in thinking ? thinking.display : void 0;
-     const thinkingBlockBinding = thinking != null && "blockBinding" in thinking ? thinking.blockBinding : void 0;
-     const sendThinkingConfig = sendThinking || thinkingBlockBinding != null;
+     const prefixMismatchBehavior = (_i = thinking != null && "blockBinding" in thinking ? (_h = thinking.blockBinding) == null ? void 0 : _h.prefixMismatchBehavior : void 0) != null ? _i : defaultPrefixMismatchBehavior;
+     const sendThinkingConfig = sendThinking || prefixMismatchBehavior != null;
 -    const maxTokens = maxOutputTokens != null ? maxOutputTokens : maxOutputTokensForModel;
 +    const maxTokens = maxOutputTokens != null ? maxOutputTokens : isAnthropicModel ? maxOutputTokensForModel : void 0;
      const baseArgs = {
@@ -396,7 +384,7 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
        temperature,
        top_k: topK,
        top_p: topP,
-@@ -4177,7 +4178,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4870,7 +4871,9 @@ var AnthropicMessagesLanguageModel = class {
            details: "topP is not supported when thinking is enabled"
          });
        }
@@ -407,7 +395,7 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
-@@ -4418,7 +4421,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5156,7 +5159,7 @@ var AnthropicMessagesLanguageModel = class {
              text: part.thinking,
              providerMetadata: {
                anthropic: {
@@ -416,7 +404,7 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
                }
              }
            });
-@@ -4899,8 +4902,8 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5631,8 +5634,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
      const usage = {
@@ -427,7 +415,7 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -4966,7 +4969,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5726,7 +5729,7 @@ var AnthropicMessagesLanguageModel = class {
                    return;
                  }
                  case "thinking": {
@@ -436,7 +424,7 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
                    controller.enqueue({
                      type: "reasoning-start",
                      id: String(value.index)
-@@ -5423,7 +5426,14 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6183,7 +6186,14 @@ var AnthropicMessagesLanguageModel = class {
                    case "reasoning": {
                      controller.enqueue({
                        type: "reasoning-end",
@@ -452,7 +440,7 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
                      });
                      break;
                    }
-@@ -5522,6 +5532,10 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6296,6 +6306,10 @@ var AnthropicMessagesLanguageModel = class {
                  }
                  case "signature_delta": {
                    if (blockType === "thinking") {
@@ -463,7 +451,7 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
                      controller.enqueue({
                        type: "reasoning-delta",
                        id: String(value.index),
-@@ -5695,7 +5709,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6473,7 +6487,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -474,7 +462,7 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -5803,6 +5819,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6585,6 +6601,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -483,10 +471,21 @@ index 8d684d2e9ccbea96cda37181dd8b97872da3568a..a31e963194e276281ecabf6ffb7d7a89
            message: error.message,
            url,
 diff --git a/dist/internal/index.js b/dist/internal/index.js
-index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c75b64e57 100644
+index 9b40594934f1bd7fd3cd0b624ac98ef6d39a9bd6..ec788e51ad53c168ce4d860079873b34731b9b3e 100644
 --- a/dist/internal/index.js
 +++ b/dist/internal/index.js
-@@ -120,7 +120,7 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
+@@ -102,8 +102,8 @@ var anthropicUsageIterationSchema = () => import_v42.z.object({
+     import_v42.z.literal("fallback_message")
+   ]),
+   model: import_v42.z.string().nullish(),
+-  input_tokens: import_v42.z.number(),
+-  output_tokens: import_v42.z.number(),
++  input_tokens: import_v42.z.number().nullish(),
++  output_tokens: import_v42.z.number().nullish(),
+   cache_creation_input_tokens: import_v42.z.number().nullish(),
+   cache_read_input_tokens: import_v42.z.number().nullish(),
+   // Keep the provider's value in raw usage without rejecting an otherwise
+@@ -152,7 +152,7 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
            import_v42.z.object({
              type: import_v42.z.literal("thinking"),
              thinking: import_v42.z.string(),
@@ -495,9 +494,9 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
            }),
            import_v42.z.object({
              type: import_v42.z.literal("redacted_thinking"),
-@@ -361,8 +361,8 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
-       stop_details: anthropicStopDetailsSchema.nullish(),
-       input_transformations: import_v42.z.array(anthropicInputTransformationSchema).nullish(),
+@@ -394,15 +394,15 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
+       input_transformations: import_v42.z.array(anthropicInputTransformationSchema()).nullish(),
+       safeguard_results: import_v42.z.array(anthropicSafeguardResultSchema()).nullish(),
        usage: import_v42.z.looseObject({
 -        input_tokens: import_v42.z.number(),
 -        output_tokens: import_v42.z.number(),
@@ -506,24 +505,15 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
          output_tokens_details: import_v42.z.object({
            thinking_tokens: import_v42.z.number().nullish()
          }).nullish(),
-@@ -377,13 +377,13 @@ var anthropicMessagesResponseSchema = (0, import_provider_utils2.lazySchema)(
-               import_v42.z.literal("fallback_message")
-             ]),
-             model: import_v42.z.string().nullish(),
--            input_tokens: import_v42.z.number(),
--            output_tokens: import_v42.z.number(),
-+            input_tokens: import_v42.z.number().nullish(),
-+            output_tokens: import_v42.z.number().nullish(),
-             cache_creation_input_tokens: import_v42.z.number().nullish(),
-             cache_read_input_tokens: import_v42.z.number().nullish()
-           })
-         ).nullish()
+         cache_creation_input_tokens: import_v42.z.number().nullish(),
+         cache_read_input_tokens: import_v42.z.number().nullish(),
+         iterations: import_v42.z.array(anthropicUsageIterationSchema()).nullish()
 -      }),
 +      }).nullish().transform((usage) => ({ ...usage })),
        container: import_v42.z.object({
          expires_at: import_v42.z.string(),
          id: import_v42.z.string(),
-@@ -427,10 +427,10 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
+@@ -446,10 +446,10 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
            model: import_v42.z.string().nullish(),
            role: import_v42.z.string().nullish(),
            usage: import_v42.z.looseObject({
@@ -536,7 +526,7 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
            // Programmatic tool calling: content may be pre-populated for deferred tool calls
            content: import_v42.z.array(
              import_v42.z.discriminatedUnion("type", [
-@@ -786,7 +786,7 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
+@@ -807,14 +807,14 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
          }),
          usage: import_v42.z.looseObject({
            input_tokens: import_v42.z.number().nullish(),
@@ -545,33 +535,33 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
            output_tokens_details: import_v42.z.object({
              thinking_tokens: import_v42.z.number().nullish()
            }).nullish(),
-@@ -801,13 +801,13 @@ var anthropicMessagesChunkSchema = (0, import_provider_utils2.lazySchema)(
-                 import_v42.z.literal("fallback_message")
-               ]),
-               model: import_v42.z.string().nullish(),
--              input_tokens: import_v42.z.number(),
--              output_tokens: import_v42.z.number(),
-+              input_tokens: import_v42.z.number().nullish(),
-+              output_tokens: import_v42.z.number().nullish(),
-               cache_creation_input_tokens: import_v42.z.number().nullish(),
-               cache_read_input_tokens: import_v42.z.number().nullish()
-             })
-           ).nullish()
+           cache_creation_input_tokens: import_v42.z.number().nullish(),
+           cache_read_input_tokens: import_v42.z.number().nullish(),
+           iterations: import_v42.z.array(anthropicUsageIterationSchema()).nullish()
 -        }),
 +        }).nullish().transform((usage) => ({ ...usage })),
-         input_transformations: import_v42.z.array(anthropicInputTransformationSchema).nullish(),
+         input_transformations: import_v42.z.array(anthropicInputTransformationSchema()).nullish(),
          context_management: import_v42.z.object({
            applied_edits: import_v42.z.array(
-@@ -1614,7 +1614,7 @@ async function prepareTools({
+@@ -1539,7 +1539,7 @@ function sanitizeSchema(schema, strictTool) {
+     if (strictTool && schema.additionalProperties !== false) {
+       strictTool.openObjects.push([schema, result]);
+     } else {
+-      result.additionalProperties = false;
++      result.additionalProperties = schema.additionalProperties === true ? true : false;
+     }
+   }
+   if ((isObject || strictTool) && schema.required != null) {
+@@ -2059,7 +2059,7 @@ async function prepareTools({
          anthropicTools2.push({
            name: tool.name,
            description: tool.description,
--          input_schema: tool.inputSchema,
-+          input_schema: sanitizeJsonSchema(tool.inputSchema),
+-          input_schema: strictSchemaEnforcement && supportsStrictTools && tool.strict ? prepareStrictToolSchema(tool, toolWarnings) : tool.inputSchema,
++          input_schema: strictSchemaEnforcement && supportsStrictTools && tool.strict ? prepareStrictToolSchema(tool, toolWarnings) : sanitizeJsonSchema(tool.inputSchema),
            cache_control: cacheControl,
            ...eagerInputStreaming ? { eager_input_streaming: true } : {},
            ...supportsStrictTools === true && tool.strict != null ? { strict: tool.strict } : {},
-@@ -2012,8 +2012,8 @@ function convertAnthropicMessagesUsage({
+@@ -2475,8 +2475,8 @@ function convertAnthropicMessagesUsage({
      if (executorIterations.length > 0) {
        const totals = executorIterations.reduce(
          (acc, iter) => ({
@@ -582,7 +572,7 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
          }),
          { input: 0, output: 0 }
        );
-@@ -2029,14 +2029,14 @@ function convertAnthropicMessagesUsage({
+@@ -2492,14 +2492,14 @@ function convertAnthropicMessagesUsage({
    }
    return {
      inputTokens: {
@@ -601,16 +591,7 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
        reasoning: reasoningTokens
      },
      raw: rawUsage != null ? rawUsage : usage
-@@ -3565,7 +3565,7 @@ function sanitizeSchema(schema) {
-         ])
-       );
-     }
--    result.additionalProperties = false;
-+    result.additionalProperties = schema.additionalProperties === true ? true : false;
-     if (schema.required != null) {
-       result.required = schema.required;
-     }
-@@ -3792,7 +3792,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4404,7 +4404,7 @@ var AnthropicMessagesLanguageModel = class {
        warnings.push({
          type: "compatibility",
          feature: "maxOutputTokens",
@@ -619,10 +600,10 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
        });
      }
      if (rejectsSamplingParameters) {
-@@ -3934,12 +3934,12 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4616,12 +4616,12 @@ var AnthropicMessagesLanguageModel = class {
      const thinkingDisplay = thinkingType === "adaptive" && thinking != null && "display" in thinking ? thinking.display : void 0;
-     const thinkingBlockBinding = thinking != null && "blockBinding" in thinking ? thinking.blockBinding : void 0;
-     const sendThinkingConfig = sendThinking || thinkingBlockBinding != null;
+     const prefixMismatchBehavior = (_i = thinking != null && "blockBinding" in thinking ? (_h = thinking.blockBinding) == null ? void 0 : _h.prefixMismatchBehavior : void 0) != null ? _i : defaultPrefixMismatchBehavior;
+     const sendThinkingConfig = sendThinking || prefixMismatchBehavior != null;
 -    const maxTokens = maxOutputTokens != null ? maxOutputTokens : maxOutputTokensForModel;
 +    const maxTokens = maxOutputTokens != null ? maxOutputTokens : isAnthropicModel ? maxOutputTokensForModel : void 0;
      const baseArgs = {
@@ -634,7 +615,7 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
        temperature,
        top_k: topK,
        top_p: topP,
-@@ -4115,7 +4115,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4805,7 +4805,9 @@ var AnthropicMessagesLanguageModel = class {
            details: "topP is not supported when thinking is enabled"
          });
        }
@@ -645,7 +626,7 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
-@@ -4356,7 +4358,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5091,7 +5093,7 @@ var AnthropicMessagesLanguageModel = class {
              text: part.thinking,
              providerMetadata: {
                anthropic: {
@@ -654,7 +635,7 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
                }
              }
            });
-@@ -4837,8 +4839,8 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5566,8 +5568,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
      const usage = {
@@ -665,7 +646,7 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -4904,7 +4906,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5661,7 +5663,7 @@ var AnthropicMessagesLanguageModel = class {
                    return;
                  }
                  case "thinking": {
@@ -674,7 +655,7 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
                    controller.enqueue({
                      type: "reasoning-start",
                      id: String(value.index)
-@@ -5361,7 +5363,14 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6118,7 +6120,14 @@ var AnthropicMessagesLanguageModel = class {
                    case "reasoning": {
                      controller.enqueue({
                        type: "reasoning-end",
@@ -690,7 +671,7 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
                      });
                      break;
                    }
-@@ -5460,6 +5469,10 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6231,6 +6240,10 @@ var AnthropicMessagesLanguageModel = class {
                  }
                  case "signature_delta": {
                    if (blockType === "thinking") {
@@ -701,7 +682,7 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
                      controller.enqueue({
                        type: "reasoning-delta",
                        id: String(value.index),
-@@ -5633,7 +5646,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6408,7 +6421,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -712,7 +693,7 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -5741,6 +5756,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6520,6 +6535,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -721,18 +702,31 @@ index 92c3415ef1a4524eac0e005f05a704749995845f..ee6bf398640e024c3a975303112b3f3c
            message: error.message,
            url,
 diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
-index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d50ab7e2c7 100644
+index c2f84304cfaa2037660432bd5d04055c773a7eb3..68a4309094fef802cf3ac0c7cc90517616c5e73d 100644
 --- a/dist/internal/index.mjs
 +++ b/dist/internal/index.mjs
-@@ -1,6 +1,7 @@
- // src/anthropic-messages-language-model.ts
+@@ -2,7 +2,8 @@
  import {
    APICallError,
-+  TypeValidationError,
-   InvalidResponseDataError
+   InvalidArgumentError,
+-  InvalidResponseDataError
++  InvalidResponseDataError,
++  TypeValidationError
  } from "@ai-sdk/provider";
  import {
-@@ -110,7 +111,7 @@ var anthropicMessagesResponseSchema = lazySchema2(
+   combineHeaders,
+@@ -91,8 +92,8 @@ var anthropicUsageIterationSchema = () => z2.object({
+     z2.literal("fallback_message")
+   ]),
+   model: z2.string().nullish(),
+-  input_tokens: z2.number(),
+-  output_tokens: z2.number(),
++  input_tokens: z2.number().nullish(),
++  output_tokens: z2.number().nullish(),
+   cache_creation_input_tokens: z2.number().nullish(),
+   cache_read_input_tokens: z2.number().nullish(),
+   // Keep the provider's value in raw usage without rejecting an otherwise
+@@ -141,7 +142,7 @@ var anthropicMessagesResponseSchema = lazySchema2(
            z2.object({
              type: z2.literal("thinking"),
              thinking: z2.string(),
@@ -741,9 +735,9 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
            }),
            z2.object({
              type: z2.literal("redacted_thinking"),
-@@ -351,8 +352,8 @@ var anthropicMessagesResponseSchema = lazySchema2(
-       stop_details: anthropicStopDetailsSchema.nullish(),
-       input_transformations: z2.array(anthropicInputTransformationSchema).nullish(),
+@@ -383,15 +384,15 @@ var anthropicMessagesResponseSchema = lazySchema2(
+       input_transformations: z2.array(anthropicInputTransformationSchema()).nullish(),
+       safeguard_results: z2.array(anthropicSafeguardResultSchema()).nullish(),
        usage: z2.looseObject({
 -        input_tokens: z2.number(),
 -        output_tokens: z2.number(),
@@ -752,24 +746,15 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
          output_tokens_details: z2.object({
            thinking_tokens: z2.number().nullish()
          }).nullish(),
-@@ -367,13 +368,13 @@ var anthropicMessagesResponseSchema = lazySchema2(
-               z2.literal("fallback_message")
-             ]),
-             model: z2.string().nullish(),
--            input_tokens: z2.number(),
--            output_tokens: z2.number(),
-+            input_tokens: z2.number().nullish(),
-+            output_tokens: z2.number().nullish(),
-             cache_creation_input_tokens: z2.number().nullish(),
-             cache_read_input_tokens: z2.number().nullish()
-           })
-         ).nullish()
+         cache_creation_input_tokens: z2.number().nullish(),
+         cache_read_input_tokens: z2.number().nullish(),
+         iterations: z2.array(anthropicUsageIterationSchema()).nullish()
 -      }),
 +      }).nullish().transform((usage) => ({ ...usage })),
        container: z2.object({
          expires_at: z2.string(),
          id: z2.string(),
-@@ -417,10 +418,10 @@ var anthropicMessagesChunkSchema = lazySchema2(
+@@ -435,10 +436,10 @@ var anthropicMessagesChunkSchema = lazySchema2(
            model: z2.string().nullish(),
            role: z2.string().nullish(),
            usage: z2.looseObject({
@@ -782,7 +767,7 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
            // Programmatic tool calling: content may be pre-populated for deferred tool calls
            content: z2.array(
              z2.discriminatedUnion("type", [
-@@ -776,7 +777,7 @@ var anthropicMessagesChunkSchema = lazySchema2(
+@@ -796,14 +797,14 @@ var anthropicMessagesChunkSchema = lazySchema2(
          }),
          usage: z2.looseObject({
            input_tokens: z2.number().nullish(),
@@ -791,33 +776,33 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
            output_tokens_details: z2.object({
              thinking_tokens: z2.number().nullish()
            }).nullish(),
-@@ -791,13 +792,13 @@ var anthropicMessagesChunkSchema = lazySchema2(
-                 z2.literal("fallback_message")
-               ]),
-               model: z2.string().nullish(),
--              input_tokens: z2.number(),
--              output_tokens: z2.number(),
-+              input_tokens: z2.number().nullish(),
-+              output_tokens: z2.number().nullish(),
-               cache_creation_input_tokens: z2.number().nullish(),
-               cache_read_input_tokens: z2.number().nullish()
-             })
-           ).nullish()
+           cache_creation_input_tokens: z2.number().nullish(),
+           cache_read_input_tokens: z2.number().nullish(),
+           iterations: z2.array(anthropicUsageIterationSchema()).nullish()
 -        }),
 +        }).nullish().transform((usage) => ({ ...usage })),
-         input_transformations: z2.array(anthropicInputTransformationSchema).nullish(),
+         input_transformations: z2.array(anthropicInputTransformationSchema()).nullish(),
          context_management: z2.object({
            applied_edits: z2.array(
-@@ -1634,7 +1635,7 @@ async function prepareTools({
+@@ -1533,7 +1534,7 @@ function sanitizeSchema(schema, strictTool) {
+     if (strictTool && schema.additionalProperties !== false) {
+       strictTool.openObjects.push([schema, result]);
+     } else {
+-      result.additionalProperties = false;
++      result.additionalProperties = schema.additionalProperties === true ? true : false;
+     }
+   }
+   if ((isObject || strictTool) && schema.required != null) {
+@@ -2081,7 +2082,7 @@ async function prepareTools({
          anthropicTools2.push({
            name: tool.name,
            description: tool.description,
--          input_schema: tool.inputSchema,
-+          input_schema: sanitizeJsonSchema(tool.inputSchema),
+-          input_schema: strictSchemaEnforcement && supportsStrictTools && tool.strict ? prepareStrictToolSchema(tool, toolWarnings) : tool.inputSchema,
++          input_schema: strictSchemaEnforcement && supportsStrictTools && tool.strict ? prepareStrictToolSchema(tool, toolWarnings) : sanitizeJsonSchema(tool.inputSchema),
            cache_control: cacheControl,
            ...eagerInputStreaming ? { eager_input_streaming: true } : {},
            ...supportsStrictTools === true && tool.strict != null ? { strict: tool.strict } : {},
-@@ -2032,8 +2033,8 @@ function convertAnthropicMessagesUsage({
+@@ -2497,8 +2498,8 @@ function convertAnthropicMessagesUsage({
      if (executorIterations.length > 0) {
        const totals = executorIterations.reduce(
          (acc, iter) => ({
@@ -828,7 +813,7 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
          }),
          { input: 0, output: 0 }
        );
-@@ -2049,14 +2050,14 @@ function convertAnthropicMessagesUsage({
+@@ -2514,14 +2515,14 @@ function convertAnthropicMessagesUsage({
    }
    return {
      inputTokens: {
@@ -847,16 +832,7 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
        reasoning: reasoningTokens
      },
      raw: rawUsage != null ? rawUsage : usage
-@@ -3611,7 +3612,7 @@ function sanitizeSchema(schema) {
-         ])
-       );
-     }
--    result.additionalProperties = false;
-+    result.additionalProperties = schema.additionalProperties === true ? true : false;
-     if (schema.required != null) {
-       result.required = schema.required;
-     }
-@@ -3838,7 +3839,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4453,7 +4454,7 @@ var AnthropicMessagesLanguageModel = class {
        warnings.push({
          type: "compatibility",
          feature: "maxOutputTokens",
@@ -865,10 +841,10 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
        });
      }
      if (rejectsSamplingParameters) {
-@@ -3980,12 +3981,12 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4665,12 +4666,12 @@ var AnthropicMessagesLanguageModel = class {
      const thinkingDisplay = thinkingType === "adaptive" && thinking != null && "display" in thinking ? thinking.display : void 0;
-     const thinkingBlockBinding = thinking != null && "blockBinding" in thinking ? thinking.blockBinding : void 0;
-     const sendThinkingConfig = sendThinking || thinkingBlockBinding != null;
+     const prefixMismatchBehavior = (_i = thinking != null && "blockBinding" in thinking ? (_h = thinking.blockBinding) == null ? void 0 : _h.prefixMismatchBehavior : void 0) != null ? _i : defaultPrefixMismatchBehavior;
+     const sendThinkingConfig = sendThinking || prefixMismatchBehavior != null;
 -    const maxTokens = maxOutputTokens != null ? maxOutputTokens : maxOutputTokensForModel;
 +    const maxTokens = maxOutputTokens != null ? maxOutputTokens : isAnthropicModel ? maxOutputTokensForModel : void 0;
      const baseArgs = {
@@ -880,7 +856,7 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
        temperature,
        top_k: topK,
        top_p: topP,
-@@ -4161,7 +4162,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -4854,7 +4855,9 @@ var AnthropicMessagesLanguageModel = class {
            details: "topP is not supported when thinking is enabled"
          });
        }
@@ -891,7 +867,7 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
      } else {
        if (isAnthropicModel && topP != null && temperature != null) {
          warnings.push({
-@@ -4402,7 +4405,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5140,7 +5143,7 @@ var AnthropicMessagesLanguageModel = class {
              text: part.thinking,
              providerMetadata: {
                anthropic: {
@@ -900,7 +876,7 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
                }
              }
            });
-@@ -4883,8 +4886,8 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5615,8 +5618,8 @@ var AnthropicMessagesLanguageModel = class {
        raw: void 0
      };
      const usage = {
@@ -911,7 +887,7 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
        cache_creation_input_tokens: 0,
        cache_read_input_tokens: 0,
        iterations: null
-@@ -4950,7 +4953,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -5710,7 +5713,7 @@ var AnthropicMessagesLanguageModel = class {
                    return;
                  }
                  case "thinking": {
@@ -920,7 +896,7 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
                    controller.enqueue({
                      type: "reasoning-start",
                      id: String(value.index)
-@@ -5407,7 +5410,14 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6167,7 +6170,14 @@ var AnthropicMessagesLanguageModel = class {
                    case "reasoning": {
                      controller.enqueue({
                        type: "reasoning-end",
@@ -936,7 +912,7 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
                      });
                      break;
                    }
-@@ -5506,6 +5516,10 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6280,6 +6290,10 @@ var AnthropicMessagesLanguageModel = class {
                  }
                  case "signature_delta": {
                    if (blockType === "thinking") {
@@ -947,7 +923,7 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
                      controller.enqueue({
                        type: "reasoning-delta",
                        id: String(value.index),
-@@ -5679,7 +5693,9 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6457,7 +6471,9 @@ var AnthropicMessagesLanguageModel = class {
                if (value.usage.input_tokens != null && usage.input_tokens !== value.usage.input_tokens) {
                  usage.input_tokens = value.usage.input_tokens;
                }
@@ -958,7 +934,7 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
                if (value.usage.output_tokens_details != null) {
                  usage.output_tokens_details = value.usage.output_tokens_details;
                }
-@@ -5787,6 +5803,7 @@ var AnthropicMessagesLanguageModel = class {
+@@ -6569,6 +6585,7 @@ var AnthropicMessagesLanguageModel = class {
        }
        if (((_b = result.value) == null ? void 0 : _b.type) === "error") {
          const error = result.value.error;
@@ -966,110 +942,11 @@ index 265798feff047e7b243c673128d1b173b9043033..77c2fd334d2c2cb24c0d80c83e84c2d5
          throw new APICallError({
            message: error.message,
            url,
-diff --git a/src/anthropic-message-metadata.ts b/src/anthropic-message-metadata.ts
-index f2fdd8bda9cdd858da13724f30904bf18b93085b..3718a7f94fafffa4fd0c99ea4a6b5347e18ce52b 100644
---- a/src/anthropic-message-metadata.ts
-+++ b/src/anthropic-message-metadata.ts
-@@ -28,12 +28,12 @@ export type AnthropicUsageIteration = {
-   /**
-    * Number of input tokens consumed in this iteration.
-    */
--  inputTokens: number;
-+  inputTokens?: number | null;
- 
-   /**
-    * Number of output tokens generated in this iteration.
-    */
--  outputTokens: number;
-+  outputTokens?: number | null;
- 
-   /**
-    * Number of cache-creation input tokens consumed in this iteration.
-diff --git a/src/anthropic-messages-api.ts b/src/anthropic-messages-api.ts
-index 403bea7b95b0a635b8677cf1ff73712caf44c76c..52fb23963c3e71dc2f2aa33583a064ffbdffb8a0 100644
---- a/src/anthropic-messages-api.ts
-+++ b/src/anthropic-messages-api.ts
-@@ -964,8 +964,8 @@ export const anthropicMessagesResponseSchema = lazySchema(() =>
-         .array(anthropicInputTransformationSchema)
-         .nullish(),
-       usage: z.looseObject({
--        input_tokens: z.number(),
--        output_tokens: z.number(),
-+        input_tokens: z.number().nullish(),
-+        output_tokens: z.number().nullish(),
-         output_tokens_details: z
-           .object({
-             thinking_tokens: z.number().nullish(),
-@@ -983,14 +983,14 @@ export const anthropicMessagesResponseSchema = lazySchema(() =>
-                 z.literal('fallback_message'),
-               ]),
-               model: z.string().nullish(),
--              input_tokens: z.number(),
--              output_tokens: z.number(),
-+              input_tokens: z.number().nullish(),
-+              output_tokens: z.number().nullish(),
-               cache_creation_input_tokens: z.number().nullish(),
-               cache_read_input_tokens: z.number().nullish(),
-             }),
-           )
-           .nullish(),
--      }),
-+      }).nullish().transform((usage) => ({ ...usage })),
-       container: z
-         .object({
-           expires_at: z.string(),
-@@ -1043,10 +1043,10 @@ export const anthropicMessagesChunkSchema = lazySchema(() =>
-           model: z.string().nullish(),
-           role: z.string().nullish(),
-           usage: z.looseObject({
--            input_tokens: z.number(),
-+            input_tokens: z.number().nullish(),
-             cache_creation_input_tokens: z.number().nullish(),
-             cache_read_input_tokens: z.number().nullish(),
--          }),
-+          }).nullish().transform((usage) => ({ ...usage })),
-           // Programmatic tool calling: content may be pre-populated for deferred tool calls
-           content: z
-             .array(
-@@ -1418,7 +1418,7 @@ export const anthropicMessagesChunkSchema = lazySchema(() =>
-         }),
-         usage: z.looseObject({
-           input_tokens: z.number().nullish(),
--          output_tokens: z.number(),
-+          output_tokens: z.number().nullish(),
-           output_tokens_details: z
-             .object({
-               thinking_tokens: z.number().nullish(),
-@@ -1436,14 +1436,14 @@ export const anthropicMessagesChunkSchema = lazySchema(() =>
-                   z.literal('fallback_message'),
-                 ]),
-                 model: z.string().nullish(),
--                input_tokens: z.number(),
--                output_tokens: z.number(),
-+                input_tokens: z.number().nullish(),
-+                output_tokens: z.number().nullish(),
-                 cache_creation_input_tokens: z.number().nullish(),
-                 cache_read_input_tokens: z.number().nullish(),
-               }),
-             )
-             .nullish(),
--        }),
-+        }).nullish().transform((usage) => ({ ...usage })),
-         input_transformations: z
-           .array(anthropicInputTransformationSchema)
-           .nullish(),
 diff --git a/src/anthropic-messages-language-model.ts b/src/anthropic-messages-language-model.ts
-index fd5d6c86e177baaaf9b7905b74ec0d306566e18f..1587050605e27c97112e79172af3b9586ef8381d 100644
+index 74c5bda4aadb839fd3ae3f56b80f1628f34faa96..22b8f9e3b66555c9a111cd725c5b151016af8001 100644
 --- a/src/anthropic-messages-language-model.ts
 +++ b/src/anthropic-messages-language-model.ts
-@@ -1,5 +1,6 @@
- import {
-   APICallError,
-+  TypeValidationError,
-   InvalidResponseDataError,
-   type JSONObject,
-   type LanguageModelV3,
-@@ -1136,7 +1137,7 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+@@ -1466,7 +1466,7 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
              text: part.thinking,
              providerMetadata: {
                anthropic: {
@@ -1078,18 +955,7 @@ index fd5d6c86e177baaaf9b7905b74ec0d306566e18f..1587050605e27c97112e79172af3b958
                } satisfies AnthropicReasoningMetadata,
              },
            });
-@@ -1686,8 +1687,8 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
-       raw: undefined,
-     };
-     const usage: AnthropicMessagesUsage = {
--      input_tokens: 0,
--      output_tokens: 0,
-+      input_tokens: undefined,
-+      output_tokens: undefined,
-       cache_creation_input_tokens: 0,
-       cache_read_input_tokens: 0,
-       iterations: null,
-@@ -1719,7 +1720,7 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+@@ -2038,7 +2038,7 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
            };
          }
        | { type: 'text'; citations: Citation[] }
@@ -1098,7 +964,7 @@ index fd5d6c86e177baaaf9b7905b74ec0d306566e18f..1587050605e27c97112e79172af3b958
      > = {};
      const mcpToolCalls: Record<string, LanguageModelV3ToolCall> = {};
      const serverToolCalls: Record<string, string> = {}; // tool_use_id -> provider tool name
-@@ -1821,7 +1822,10 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+@@ -2181,7 +2181,10 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
                  }
  
                  case 'thinking': {
@@ -1110,7 +976,7 @@ index fd5d6c86e177baaaf9b7905b74ec0d306566e18f..1587050605e27c97112e79172af3b958
                    controller.enqueue({
                      type: 'reasoning-start',
                      id: String(value.index),
-@@ -2373,6 +2377,13 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+@@ -2733,6 +2736,13 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
                      controller.enqueue({
                        type: 'reasoning-end',
                        id: String(value.index),
@@ -1124,7 +990,7 @@ index fd5d6c86e177baaaf9b7905b74ec0d306566e18f..1587050605e27c97112e79172af3b958
                      });
                      break;
                    }
-@@ -2515,6 +2526,13 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
+@@ -2885,6 +2895,13 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
                  case 'signature_delta': {
                    // signature are only supported on thinking blocks:
                    if (blockType === 'thinking') {
@@ -1138,91 +1004,3 @@ index fd5d6c86e177baaaf9b7905b74ec0d306566e18f..1587050605e27c97112e79172af3b958
                      controller.enqueue({
                        type: 'reasoning-delta',
                        id: String(value.index),
-@@ -2749,7 +2767,9 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
-               ) {
-                 usage.input_tokens = value.usage.input_tokens;
-               }
--              usage.output_tokens = value.usage.output_tokens;
-+              if (value.usage.output_tokens != null) {
-+                usage.output_tokens = value.usage.output_tokens;
-+              }
-               if (value.usage.output_tokens_details != null) {
-                 usage.output_tokens_details = value.usage.output_tokens_details;
-               }
-@@ -2901,6 +2921,7 @@ export class AnthropicMessagesLanguageModel implements LanguageModelV3 {
-       // We handle the case where the first chunk is an error here and transform
-       // it into an APICallError.
-       if (result.value?.type === 'error') {
-+        if (TypeValidationError.isInstance(result.value.error)) throw result.value.error;
-         const error = result.value.error as { message: string; type: string };
- 
-         throw new APICallError({
-diff --git a/src/convert-anthropic-messages-usage.ts b/src/convert-anthropic-messages-usage.ts
-index 2fc3cb2beebb0a562edd3ec597b9a4796c2933b6..6bc4a5da22063932e7ad36cbe8ca66cb0d4cc400 100644
---- a/src/convert-anthropic-messages-usage.ts
-+++ b/src/convert-anthropic-messages-usage.ts
-@@ -19,15 +19,15 @@ import type { JSONObject, LanguageModelV3Usage } from '@ai-sdk/provider';
- export type AnthropicUsageIteration = {
-   type: 'compaction' | 'message' | 'advisor_message' | 'fallback_message';
-   model?: string | null;
--  input_tokens: number;
--  output_tokens: number;
-+  input_tokens?: number | null;
-+  output_tokens?: number | null;
-   cache_creation_input_tokens?: number | null;
-   cache_read_input_tokens?: number | null;
- };
- 
- export type AnthropicMessagesUsage = {
--  input_tokens: number;
--  output_tokens: number;
-+  input_tokens?: number | null;
-+  output_tokens?: number | null;
-   output_tokens_details?: {
-     thinking_tokens?: number | null;
-   } | null;
-@@ -66,8 +66,8 @@ export function convertAnthropicMessagesUsage({
-   // answer comes from the fallback model, so the executor `message` iteration
-   // is the blocked primary attempt (zero output). The top-level totals already
-   // reflect the fallback answer, so they are used directly.
--  let inputTokens: number;
--  let outputTokens: number;
-+  let inputTokens: number | null | undefined;
-+  let outputTokens: number | null | undefined;
- 
-   const servedByFallback = usage.iterations?.some(
-     iter => iter.type === 'fallback_message',
-@@ -79,10 +79,10 @@ export function convertAnthropicMessagesUsage({
-     );
- 
-     if (executorIterations.length > 0) {
--      const totals = executorIterations.reduce(
-+      const totals = executorIterations.reduce<{ input: number | undefined; output: number | undefined }>(
-         (acc, iter) => ({
--          input: acc.input + iter.input_tokens,
--          output: acc.output + iter.output_tokens,
-+          input: acc.input == null || iter.input_tokens == null ? undefined : acc.input + iter.input_tokens,
-+          output: acc.output == null || iter.output_tokens == null ? undefined : acc.output + iter.output_tokens,
-         }),
-         { input: 0, output: 0 },
-       );
-@@ -99,15 +99,15 @@ export function convertAnthropicMessagesUsage({
- 
-   return {
-     inputTokens: {
--      total: inputTokens + cacheCreationTokens + cacheReadTokens,
--      noCache: inputTokens,
-+      total: inputTokens == null ? undefined : inputTokens + cacheCreationTokens + cacheReadTokens,
-+      noCache: inputTokens ?? undefined,
-       cacheRead: cacheReadTokens,
-       cacheWrite: cacheCreationTokens,
-     },
-     outputTokens: {
--      total: outputTokens,
-+      total: outputTokens ?? undefined,
-       text:
--        reasoningTokens == null ? undefined : outputTokens - reasoningTokens,
-+        reasoningTokens == null || outputTokens == null ? undefined : outputTokens - reasoningTokens,
-       reasoning: reasoningTokens,
-     },
-     raw: rawUsage ?? usage,

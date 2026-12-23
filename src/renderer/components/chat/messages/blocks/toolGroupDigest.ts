@@ -37,12 +37,6 @@ export interface ToolGroupDigest {
   lastCompletedItem?: ToolRenderItem
 }
 
-export type ToolDisplayFold =
-  | { kind: 'single'; key: string; item: ToolRenderItem }
-  | { kind: 'explore'; key: string; digest: ToolGroupDigest; items: ToolRenderItem[] }
-
-export type DigestTranslateFn = (key: string, options?: Record<string, unknown>) => string
-
 const EMPTY_PATHS: readonly string[] = Object.freeze([])
 
 export const EMPTY_TOOL_GROUP_DIGEST: ToolGroupDigest = Object.freeze({
@@ -339,50 +333,6 @@ export function digestCompletedTools(items: readonly ToolRenderItem[]): ToolGrou
     }
   }
   return { ...digest, errorCount: failures.length }
-}
-
-export function formatExploreFoldTitle(digest: ToolGroupDigest, t: DigestTranslateFn): string {
-  if (digest.webCount) return t('message.tools.digest.webLookups', { count: digest.webCount })
-  if (digest.readAnonCount) return t('message.tools.groupHeader', { count: digest.total })
-  const readCount = digest.readPaths.length
-  const searchCount = digest.searchCount
-  if (readCount > 0 && searchCount > 0) {
-    return `${t('message.tools.digest.exploredFiles', { count: readCount })}${t('message.tools.digest.separator')}${t('message.tools.digest.searches', { count: searchCount })}`
-  }
-  if (readCount > 0) {
-    return t('message.tools.digest.readFiles', { count: readCount })
-  }
-  if (searchCount > 0) {
-    return t('message.tools.digest.searches', { count: searchCount })
-  }
-  return t('message.tools.groupHeader', { count: digest.total })
-}
-
-export function explorationKind(item: ToolRenderItem) {
-  const { phase } = item.view.execution
-  if ((phase !== 'done' && phase !== 'running') || isToolCallError(item.view)) return
-  const { bucket } = classifyToolActivity(item.view)
-  if (bucket === 'web') return 'web'
-  if (bucket === 'read' || bucket === 'search') return 'local'
-  return undefined
-}
-
-export function foldToolItems(items: readonly ToolRenderItem[]): ToolDisplayFold[] {
-  const folds: ToolDisplayFold[] = []
-  for (let i = 0; i < items.length;) {
-    const item = items[i]
-    const kind = explorationKind(item)
-    let end = i + 1
-    while (kind && end < items.length && explorationKind(items[end]) === kind) end++
-    if (!kind) {
-      folds.push({ kind: 'single', key: item.id, item })
-    } else {
-      const group = items.slice(i, end)
-      folds.push({ kind: 'explore', key: item.id, items: group, digest: digestToolItems(group) })
-    }
-    i = end
-  }
-  return folds
 }
 
 export function isStreamingThinkingPart(part: CherryMessagePart | undefined): boolean {
