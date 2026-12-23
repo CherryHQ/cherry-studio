@@ -200,7 +200,7 @@ function TaskRunRow({
           <span className="tabular-nums">{clock(run.startedAt)}</span>
           {showTask && <span className="min-w-0 truncate font-medium">{run.taskName}</span>}
           {showTask && agentLabel && <span className="min-w-0 truncate text-muted-foreground">{agentLabel}</span>}
-          <span className={TONE_CLASS[status.tone]}>{status.label}</span>
+          <span className={showTask ? 'sr-only' : TONE_CLASS[status.tone]}>{status.label}</span>
           {status.elapsed && <span className="text-foreground-tertiary">{status.elapsed}</span>}
           {run.durationMs !== null && !running && (
             <span className="text-foreground-tertiary">{formatDuration(run.durationMs, t)}</span>
