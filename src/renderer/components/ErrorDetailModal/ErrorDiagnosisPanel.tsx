@@ -142,7 +142,11 @@ export function ErrorDiagnosisPanel({ doctorController, subject, incident }: Err
               className="-mr-1.5 text-muted-foreground dark:text-muted-foreground"
               aria-label={t('settings.doctor.actions.run_network')}
               disabled={isDoctorPending || doctorController.isInteracting}
-              onClick={() => void doctorController.run(subject.kind === 'global' ? 'quick' : 'contextual')}>
+              onClick={() =>
+                void (subject.kind === 'global'
+                  ? doctorController.run('quick')
+                  : doctorController.run('contextual', { rerun: true }))
+              }>
               <RotateCcw className="size-4" />
             </Button>
           </Tooltip>
@@ -176,7 +180,7 @@ export function ErrorDiagnosisPanel({ doctorController, subject, incident }: Err
             <div className="space-y-3 px-4 pb-4">
               <DoctorCheckNotices
                 controller={doctorController}
-                onRetry={() => doctorController.run('contextual')}
+                onRetry={() => doctorController.run('contextual', { rerun: true })}
                 retryLabel="rerun"
               />
             </div>
