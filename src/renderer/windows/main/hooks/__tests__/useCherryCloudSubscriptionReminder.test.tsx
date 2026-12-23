@@ -1,3 +1,4 @@
+import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
@@ -206,7 +207,7 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await act(async () => Promise.resolve())
     expect(toast.success).not.toHaveBeenCalled()
   })
-  it('leaves defaults alone when the account was already paid at sign-in', async () => {
+  it('does not adopt for a paid session that was already signed in when the window opened', async () => {
     defaultModelId = 'cherryai-subscription::auto'
     plans = paid('Plus')
     renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
@@ -274,15 +275,45 @@ describe('useCherryCloudSubscriptionReminder sign-in default model', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('does not adopt for a session that was already signed in when the window opened', async () => {
+  it('silently adopts once when a paid account signs in', async () => {
     defaultModelId = AUTO
-    status = signedIn('account-1')
-    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
-    await waitFor(() =>
-      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
-    )
+    plans = paid('Plus')
+    await mountSignedOut()
+
+    await signIn()
+
+    await waitFor(() => expect(adoptCalls()).toEqual([['cherry_cloud.default_model.adopt', { modelId: AUTO }]]))
     await returnFromBrowser()
     await act(async () => Promise.resolve())
+    expect(adoptCalls()).toHaveLength(1)
+    expect(toast.info).not.toHaveBeenCalled()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('keeps a default the user changed while the sign-in waited for fresh models', async () => {
+    mockPreferenceState.set('chat.default_model_id', 'cherryai::qwen')
+    await mountSignedOut()
+    await signIn()
+    mockPreferenceState.set('chat.default_model_id', 'cherryai-subscription::glm-flash')
+    defaultModelId = AUTO
+    await returnFromBrowser()
+    await act(async () => Promise.resolve())
+
+    expect(request.mock.calls.filter(([route]) => route === 'cherry_cloud.account.refresh').length).toBeGreaterThan(1)
+    expect(adoptCalls()).toHaveLength(0)
+  })
+
+  it('does not adopt when the user signs out before the first fresh models arrive', async () => {
+    await mountSignedOut()
+    await signIn()
+    status = { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'out', revision: 0 }
+    emit(withoutModels(receipt('initial', false)))
+    // A late fresh receipt for the abandoned sign-in scope.
+    defaultModelId = AUTO
+    status = { ...signedIn('account-1'), scopeId: 'login-1' }
+    emit(receipt('notification'))
+    await act(async () => Promise.resolve())
+
     expect(adoptCalls()).toHaveLength(0)
   })
 

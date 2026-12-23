@@ -127,8 +127,9 @@ it for chat and translation; by contract it is free for every signed-in user.
 After a browser sign-in, the main window waits for the first fresh model facts
 of the new account and, if they report a default, silently moves the chat,
 quick assistant and translate defaults that are still on a Cherry-provided
-model to it and fills unset chat and translate defaults. Plan activation does
-not switch defaults. Main checks and writes those defaults in one synchronous
+model to it and fills unset chat and translate defaults. If the user changed
+any of those defaults while the facts were pending, that sign-in adopts nothing.
+Plan activation does not switch defaults. Main checks and writes those defaults in one synchronous
 step, so a choice the user saves meanwhile is never overwritten. See the
 [sign-in note](../../../../.agents/notes/implemented/feature/2026-12-22-cloud-default-model-on-sign-in.md),
 which supersedes the plan activation adoption in the

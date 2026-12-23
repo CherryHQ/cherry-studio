@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
@@ -9,6 +10,11 @@ import { appEditionService } from '@renderer/services/AppEditionService'
 import { toast } from '@renderer/services/toast'
 
 const logger = loggerService.withContext('CherryCloudSubscriptionReminder')
+
+const readDefaultModels = () =>
+  (['chat.default_model_id', 'feature.translate.model_id', 'feature.quick_assistant.model_id'] as const).map((key) =>
+    preferenceService.getCachedValue(key)
+  )
 
 /** One quiet baseline per account scope; only fresh subsequent plan transitions are announced. */
 export function useCherryCloudSubscriptionReminder(): void {
@@ -20,7 +26,7 @@ export function useCherryCloudSubscriptionReminder(): void {
   const currentScope = useRef<string | null>(null)
   // Only a browser sign-in passes through `authorizing`; a session restored at startup may follow `signed-out`.
   const sawAuthorizing = useRef(false)
-  const signInScope = useRef<string | null>(null)
+  const signIn = useRef<{ scopeId: string; defaults: ReturnType<typeof readDefaultModels> } | null>(null)
   useEffect(() => {
     currentScope.current = scopeId
     return () => {
@@ -61,18 +67,21 @@ export function useCherryCloudSubscriptionReminder(): void {
     const status = receipt.status
     if (status.phase !== 'signed-in') {
       sawAuthorizing.current = status.phase === 'authorizing'
-      signInScope.current = null
+      signIn.current = null
       return
     }
     if (sawAuthorizing.current) {
       sawAuthorizing.current = false
-      signInScope.current = status.scopeId
+      signIn.current = { scopeId: status.scopeId, defaults: readDefaultModels() }
     }
-    if (signInScope.current !== status.scopeId) return
+    const pending = signIn.current
+    if (pending?.scopeId !== status.scopeId) return
     if (receipt.models.freshness !== 'fresh') return
-    signInScope.current = null
+    signIn.current = null
     const defaultModelId = receipt.models.value.defaultModelId
     if (!defaultModelId) return
+    // A default changed while the facts were pending is the user's choice, even on another Cherry-provided model.
+    if (readDefaultModels().some((value, index) => value !== pending.defaults[index])) return
     void ipcApi
       .request('cherry_cloud.default_model.adopt', { modelId: defaultModelId })
       .catch((error: unknown) =>
