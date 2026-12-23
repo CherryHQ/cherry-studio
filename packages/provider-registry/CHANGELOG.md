@@ -1,5 +1,17 @@
 # @cherrystudio/provider-registry
 
+## 0.11.3
+
+### Patch Changes
+
+- [#23261](https://github.com/CherryHQ/cherry-studio/pull/23261) [`de00286`](https://github.com/CherryHQ/cherry-studio/commit/de00286b96fa88895cc2f52e1afc4b22d3cb1b87) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Add the Qwen Token Plan built-in provider preset with OpenAI-, Responses- and Anthropic-compatible endpoints.
+
+## 0.11.2
+
+### Patch Changes
+
+- [#29636](https://github.com/CherryHQ/cherry-studio/pull/29636) [`03f3d58`](https://github.com/CherryHQ/cherry-studio/commit/03f3d58ca5983d40950665b51f0b2b96e30ec41e) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Claude Opus 5.6 and Sonnet 5.6 to the model catalog with pricing, native tools and always-on adaptive thinking.
+
 ## 0.11.1
 
 ### Patch Changes

@@ -275,16 +275,12 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
   it('renders canonical serverPlugins from plugin.list, exposes Configure for metadata-only plugins, persists toggles via Main, and syncs remote state', async () => {
     const registry = new UiPluginRegistry()
     const bridge = attachPluginI18nBridge(registry, i18n)
+    const locale = Promise.withResolvers<Record<string, string>>()
     registry.registerPlugin(
       defineUiPlugin({
         id: 'fixture.remote',
         i18n: {
-          resources: {
-            'en-us': {
-              'plugin.title': 'Fixture Remote',
-              'plugin.desc': 'Metadata-only description'
-            }
-          }
+          loaders: { 'en-us': () => locale.promise }
         },
         settings: { titleKey: 'plugin.title', descriptionKey: 'plugin.desc' },
         setup() {}
@@ -316,7 +312,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
             runtimeState: 'active',
             generation: 1,
             source: 'builtin',
-            display: { displayName: 'Fixture Remote' },
+            display: { displayName: 'Catalog name' },
             skills: [],
             mcpServers: []
           },
@@ -350,6 +346,8 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     try {
       renderWithSWR(<PluginsSettings registry={registry} />)
 
+      expect(await screen.findByText('Catalog name')).toBeInTheDocument()
+      locale.resolve({ 'plugin.title': 'Fixture Remote', 'plugin.desc': 'Metadata-only description' })
       expect(await screen.findByText('Fixture Remote')).toBeInTheDocument()
       expect(screen.getByText('Metadata-only description')).toBeInTheDocument()
       expect(screen.getByText('fixture.server-only')).toBeInTheDocument()

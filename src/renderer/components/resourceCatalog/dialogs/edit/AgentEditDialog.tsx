@@ -23,7 +23,7 @@ import { useInstalledSkills, useReconcileSkillsOnOpen } from '@renderer/hooks/us
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { AgentDetail } from '@renderer/types/resourceCatalog'
-import { getPermissionModeCards } from '@renderer/utils/agent'
+import { getAgentAvatarFromConfiguration, getPermissionModeCards } from '@renderer/utils/agent'
 import {
   type AgentFormState,
   type AgentLanguageMode,
@@ -694,7 +694,11 @@ function AgentEditDialogContent({
               open ? (
                 <AgentAvatarPicker
                   agentId={resource.id}
-                  emoji={values.avatar}
+                  emoji={getAgentAvatarFromConfiguration(
+                    { ...resource.configuration, avatar: values.avatar },
+                    undefined,
+                    resource.id
+                  )}
                   avatarSrc={avatarSrc}
                   onChanged={(next) => {
                     setAvatarSrc(next.avatarSrc)

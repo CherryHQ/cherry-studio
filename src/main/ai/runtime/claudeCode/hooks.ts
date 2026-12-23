@@ -66,6 +66,7 @@ export interface ClaudeCodeHookContext {
   /** Loaded plugin directories by manifest name; indexed once per session. */
   pluginDirectories: ReadonlyMap<string, string>
   supportsImages: boolean
+  supportsDocuments?: boolean
   /** Whether this connection's Bash runs in a verified sandbox; fixed for the connection's lifetime. */
   sandboxed: boolean
 }
@@ -107,6 +108,7 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
         skillRoots: ctx.skillRoots,
         signal: options?.signal,
         supportsImages: ctx.supportsImages,
+        supportsDocuments: ctx.supportsDocuments,
         interaction,
         fromSubagent: input.agent_id !== undefined,
         sandboxed: ctx.sandboxed,

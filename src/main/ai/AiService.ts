@@ -237,7 +237,7 @@ function createCallerRetryWrap(
     ...policy,
     fallbacks: [],
     onRetryEvent,
-    repairResponsesDeveloperRole: repairRejectedRequest && request.replayProviderState
+    labelClaudeCodeRuntimeContext: Boolean(request.replayProviderState)
   })
 }
 
@@ -2131,7 +2131,7 @@ export class AiService extends BaseService {
         const textRequest = {
           ...probeRequest,
           // A health check has no topic; each probe is its own conversation.
-          conversation: { id: `check:${randomUUID()}` },
+          conversation: { id: `check:${randomUUID()}`, singleShot: true },
           system: 'test',
           prompt: 'hi',
           reasoningEffort: useServerReasoningDefault ? undefined : ('none' as const)
