@@ -14,6 +14,8 @@ import { isPluginToolEnabled, workspacePlugin } from '@main/services/plugins/bui
 import { buildRawMcpToolName, CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { UniqueModelId } from '@shared/data/types/model'
 
+import { registerAgentAvatarTool } from './agentAvatar'
+
 const HOST_WORKSPACE_TOOL_SET = new Set<string>(WORKSPACE_HOST_TOOL_NAMES)
 
 export interface WorkspaceServerOptions extends AutonomyToolsContext {
@@ -53,6 +55,7 @@ export function createWorkspaceServer(options: WorkspaceServerOptions): McpServe
   )
   registerAgentCollaboration(server, options)
   registerAgentManagement(server, options, tasksExtension)
+  registerAgentAvatarTool(server, options, inScope('update_agent'))
   if (hostSet.size) {
     registerWorkspaceHostTools(
       server,

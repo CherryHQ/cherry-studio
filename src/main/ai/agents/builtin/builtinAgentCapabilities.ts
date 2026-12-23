@@ -19,6 +19,7 @@ import {
   WORKSPACE_HOST_TOOL_NAMES
 } from '@main/ai/toolApproval/assistantToolNames'
 import type { SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
+import { AGENT_AVATAR_TOOL_NAME } from '@main/services/plugins/builtin/workspace/plugin'
 import {
   appPlugin,
   builtinToolAccess,
@@ -189,6 +190,7 @@ export function resolveAgentMcpToolExposure(
           return hostAppTools.some((tool) => tool === name)
         case CHERRY_MCP_SERVER.WORKSPACE:
           if (WORKSPACE_HOST_TOOL_SET.has(name)) return hostWorkspaceTools.some((tool) => tool === name)
+          if (name === AGENT_AVATAR_TOOL_NAME) return selfConfigEnabled || hostWorkspaceTools.includes('update_agent')
           if (name === CONFIG_UPDATE_TOOL_NAME) return selfConfigEnabled
           if (name === AGENT_CREATE_TOOL_NAME || name === ASSISTANT_CREATE_TOOL_NAME) return resourceCreateEnabled
           return access !== undefined

@@ -37,6 +37,18 @@ describe('resolveAgentCapabilities', () => {
   })
 })
 
+describe('avatar tool exposure', () => {
+  it.each(['claude-code', 'pi-durable'] as const)('respects self and host capabilities on %s', (type) => {
+    const offers = (role?: string) =>
+      resolveAgentMcpToolExposure(agentOf(type, role), { channelLinked: false }).allowsTool('workspace', 'agent_avatar')
+    expect(offers()).toBe(true)
+    expect(offers(BUILTIN_AGENT_ROLE.ASSISTANT)).toBe(true)
+    expect(offers(BUILTIN_AGENT_ROLE.SUPPORT)).toBe(false)
+    mockBuiltinPlugins(['builtin.workspace'])
+    expect(offers()).toBe(false)
+  })
+})
+
 describe('render_ui exposure', () => {
   const offers = (agent: never, options: { channelLinked: boolean; genUiEnabled?: boolean }) =>
     resolveAgentMcpToolExposure(agent, options).allowsTool('gen-ui', 'render_ui')

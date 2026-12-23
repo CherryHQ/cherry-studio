@@ -28,7 +28,7 @@ import { buildDurablePrompt } from './durablePrompt'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
-import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
+import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
 import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
 import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
@@ -114,7 +114,8 @@ export async function prepareDurableDesktop(
       prompt.mcpGuidance,
       builtin,
       undefined,
-      prompt.mcpGuidanceByServer
+      prompt.mcpGuidanceByServer,
+      (serverName, name) => isPiToolDisabled(disabled, buildPiMcpToolName(serverName, name), { serverName, name })
     ),
     {
       interactionContext: {

@@ -14,6 +14,7 @@ export function buildAgentConfigInstructions(
   const createAssistant = referenceTool(server, 'create_assistant') ?? referenceTool(server, ASSISTANT_CREATE_TOOL_NAME)
   const updateAgent = referenceTool(server, 'update_agent')
   const listAgents = referenceTool(server, 'agent_list')
+  const avatar = referenceTool(server, 'agent_avatar')
   const updateSelf = referenceTool(server, CONFIG_UPDATE_TOOL_NAME)
 
   // Codemode hides signatures. Without field names, models have guessed permission_mode and reply_language.
@@ -27,6 +28,13 @@ export function buildAgentConfigInstructions(
     updateAgent &&
       listAgents &&
       `To edit a user-created Agent, find its ID with ${listAgents} and call ${call(updateAgent, 'update')}.`,
+    avatar &&
+      `For an image avatar, call ${avatar} with action 'generate' and a prompt, or 'restore' to undo the last replacement.`,
+    avatar && updateSelf && 'Omit target_agent_id for your own avatar.',
+    avatar &&
+      updateAgent &&
+      listAgents &&
+      `For another Agent, use its exact target_agent_id from ${listAgents}. Clarify ambiguous names first.`,
     updateSelf && `To change your own settings, call ${call(updateSelf, 'self_update')}.`,
     (updateSelf || (updateAgent && listAgents)) && 'Send only the requested changes.'
   ].filter(Boolean)

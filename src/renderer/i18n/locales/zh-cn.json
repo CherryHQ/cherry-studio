@@ -731,6 +731,7 @@
   "agent.tools.builtin.Workflow.label": "工作流",
   "agent.tools.builtin.Write.description": "创建或覆盖文件",
   "agent.tools.builtin.Write.label": "写入文件",
+  "agent.tools.builtin.agent_avatar.label": "更换智能体头像",
   "agent.tools.builtin.agent_create.label": "创建智能体",
   "agent.tools.builtin.agent_delegate.label": "委派给智能体",
   "agent.tools.builtin.agent_list.label": "列出智能体",

@@ -731,6 +731,7 @@
   "agent.tools.builtin.Workflow.label": "ワークフロー",
   "agent.tools.builtin.Write.description": "ファイルを作成または上書きします",
   "agent.tools.builtin.Write.label": "書け",
+  "agent.tools.builtin.agent_avatar.label": "エージェントのアバターを変更",
   "agent.tools.builtin.agent_create.label": "エージェントを作成",
   "agent.tools.builtin.agent_delegate.label": "エージェントに委任",
   "agent.tools.builtin.agent_list.label": "エージェントの一覧",

@@ -79,6 +79,24 @@ describe('applyMigrations over a populated database', () => {
     rmSync(tempDir, { recursive: true, force: true })
   })
 
+  it('preserves uploaded avatars and starts with no restore points on upgrade', () => {
+    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0066_agent_avatar_backup'))
+    sqlite.exec(`
+      INSERT INTO agent (id, type, name, instructions, order_key, created_at, updated_at)
+      VALUES ('a', 'claude-code', 'Agent', '', 'a0', 1, 1);
+      INSERT INTO file_entry (id, origin, name, ext, size, cleanup_policy, created_at, updated_at)
+      VALUES ('f', 'internal', 'avatar', 'webp', 1, 'delete_when_unreferenced', 1, 1);
+      INSERT INTO agent_avatar_file_ref (id, source_id, file_entry_id, created_at, updated_at)
+      VALUES ('r', 'a', 'f', 1, 1);
+    `)
+    applyMigrations(db, resolveMigrationsPath())
+    expect(sqlite.prepare('SELECT source_id, file_entry_id FROM agent_avatar_file_ref').all()).toEqual([
+      { source_id: 'a', file_entry_id: 'f' }
+    ])
+    expect(sqlite.prepare('SELECT * FROM agent_avatar_backup').all()).toEqual([])
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+  })
+
   it('adds mirror_enabled when upgrading a populated pre-export database', () => {
     applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0030_skill_mirror_export'))
     sqlite

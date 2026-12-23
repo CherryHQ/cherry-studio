@@ -462,6 +462,13 @@
       "when": 1797854273681,
       "tag": "0065_plugin_ownership",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1798026433183,
+      "tag": "0066_agent_avatar_backup",
+      "breakpoints": true
     }
   ],
   "version": "7"

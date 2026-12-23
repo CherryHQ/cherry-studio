@@ -22,6 +22,8 @@ describe('Agent configuration instructions', () => {
     expect(prompt).toContain('<workspace/agent_create>')
     expect(prompt).toContain('<workspace/assistant_create>')
     expect(prompt).toContain('<workspace/config_update>')
+    expect(prompt).toContain('<workspace/agent_avatar>')
+    expect(prompt).not.toContain('For another Agent')
   })
 
   // With the settings named only in prose, Kimi K2.6 guessed reply_language, permission_mode and system_prompt.
@@ -54,6 +56,7 @@ describe('Agent configuration instructions', () => {
 
   // Catches guidance naming a tool the Agent disabled, which the runtime refuses when the model calls it.
   it.each([
+    ['agent_avatar', 'workspace/agent_avatar', ['<workspace/config_update>']],
     ['config_update', 'workspace/config_update', ['<workspace/agent_create>', '<workspace/assistant_create>']],
     ['agent_create', 'workspace/agent_create', ['<workspace/assistant_create>', '<workspace/config_update>']]
   ])('leaves out a disabled %s and keeps the tools still available', (_tool, disabled, kept) => {
@@ -67,7 +70,14 @@ describe('Agent configuration instructions', () => {
     expect(
       configInstructions(
         { type: 'pi-durable', configuration: {} },
-        { blocked: ['workspace/agent_create', 'workspace/assistant_create', 'workspace/config_update'] }
+        {
+          blocked: [
+            'workspace/agent_avatar',
+            'workspace/agent_create',
+            'workspace/assistant_create',
+            'workspace/config_update'
+          ]
+        }
       )
     ).toBeUndefined()
   })

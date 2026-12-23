@@ -1302,6 +1302,22 @@ describe('edit dialogs', () => {
     )
   })
 
+  it('does not save a display fallback when renaming an Agent with an uploaded avatar', async () => {
+    const user = userEvent.setup()
+    render(
+      <AgentEditDialog
+        open
+        resource={{ ...AGENT, configuration: {}, avatarSrc: 'file:///avatar.webp' }}
+        onOpenChange={vi.fn()}
+      />
+    )
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.type(name, 'Renamed Agent')
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { name: 'Renamed Agent' } }))
+    expect(updateAgentMock).toHaveBeenCalledTimes(1)
+  })
+
   it('preserves saved tier models when the primary model is switched back before saving', async () => {
     const user = userEvent.setup()
     render(

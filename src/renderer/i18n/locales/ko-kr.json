@@ -731,6 +731,7 @@
   "agent.tools.builtin.Workflow.label": "워크플로",
   "agent.tools.builtin.Write.description": "파일을 만들거나 덮어씁니다",
   "agent.tools.builtin.Write.label": "쓰기",
+  "agent.tools.builtin.agent_avatar.label": "에이전트 아바타 변경",
   "agent.tools.builtin.agent_create.label": "에이전트 만들기",
   "agent.tools.builtin.agent_delegate.label": "에이전트에 위임",
   "agent.tools.builtin.agent_list.label": "에이전트 목록 보기",

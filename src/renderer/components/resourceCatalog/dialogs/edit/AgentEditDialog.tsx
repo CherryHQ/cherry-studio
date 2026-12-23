@@ -113,7 +113,8 @@ function agentSubPages(resource: AgentDetail): Set<EditSubPage> {
 function defaultValuesForAgent(resource: AgentDetail): AgentEditFormValues {
   const form = buildInitialAgentFormState(resource)
   return {
-    avatar: form.avatar || '🤖',
+    // The picker resolves the display fallback. Persisting it on close would invalidate avatar undo.
+    avatar: form.avatar,
     name: form.name,
     description: form.description,
     modelId: form.model || null,

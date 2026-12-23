@@ -21,6 +21,7 @@ import type { GuidanceContext } from '../guidance'
 import { buildAgentConfigInstructions } from './agentConfigInstructions'
 import { memoryInstructions } from './memoryInstructions'
 
+export const AGENT_AVATAR_TOOL_NAME = 'agent_avatar'
 export const AGENT_LIST_TOOL_NAME = 'agent_list'
 export const MEMORY_TOOL_NAME = 'memory'
 export { memoryInstructions }
@@ -29,6 +30,7 @@ export const workspaceMcp = {
   key: 'mcp',
   name: CHERRY_MCP_SERVER.WORKSPACE,
   interactiveOnlyTools: [
+    AGENT_AVATAR_TOOL_NAME,
     SESSION_LIST_TOOL_NAME,
     SESSION_SEARCH_TOOL_NAME,
     SESSION_READ_TOOL_NAME,
@@ -41,6 +43,7 @@ export const workspaceMcp = {
     'update_agent'
   ],
   promptTools: [
+    AGENT_AVATAR_TOOL_NAME,
     SESSION_CREATE_TOOL_NAME,
     AGENT_DELEGATE_TOOL_NAME,
     SESSION_SEND_TOOL_NAME,
@@ -55,6 +58,7 @@ export const workspaceMcp = {
   tools: [
     SESSION_LIST_TOOL_NAME,
     AGENT_LIST_TOOL_NAME,
+    AGENT_AVATAR_TOOL_NAME,
     SESSION_SEARCH_TOOL_NAME,
     SESSION_READ_TOOL_NAME,
     SESSION_RENAME_TOOL_NAME,
@@ -99,6 +103,7 @@ export const workspacePlugin = {
   skills: ['cherry-agent-management', 'cherry-agent-collaboration'],
   skillTools: {
     'cherry-agent-management': [
+      AGENT_AVATAR_TOOL_NAME,
       CONFIG_TOOL_NAME,
       CONFIG_UPDATE_TOOL_NAME,
       AGENT_CREATE_TOOL_NAME,
