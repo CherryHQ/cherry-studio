@@ -5,6 +5,7 @@ import { hasSessionHeaderTarget, isCherrySessionToolResponse } from '../tools/ag
 import type { ToolCallView } from '../tools/model/toolCallView'
 import type { ToolRenderItem } from '../tools/toolResponse'
 import { joinRuns, type Runs } from './livePartRanges'
+import { isSubstantiveAnswerPart } from './messagePartLayouts'
 import type { PlaceholderStatus } from './PlaceholderBlock'
 import { digestToolItem, mergeToolGroupDigest, type ToolGroupDigest } from './toolGroupDigest'
 
@@ -25,6 +26,8 @@ export type HistorySection =
       runs: Runs<HistoryRun>
       hasUnsettledPart: boolean
       hasReasoning: boolean
+      hasTools: boolean
+      hasError: boolean
       shortcuts?: Range<ToolCallView>
       digest?: ToolGroupDigest
       lastThinkingEntry?: AddressedEntry
@@ -35,6 +38,7 @@ export interface PartLayout {
   history?: Runs<HistorySection>
   tailHistory?: Runs<HistorySection>
   tail?: Range<AddressedEntry>
+  hasSubstantiveTail?: boolean
   lastProcess?: string
   openTail?: string
   lastBody?: string
@@ -77,6 +81,8 @@ const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
       ...left,
       runs: joinRuns(left.runs, right.runs, joinHistory)!,
       hasReasoning: left.hasReasoning || right.hasReasoning,
+      hasTools: left.hasTools || right.hasTools,
+      hasError: left.hasError || right.hasError,
       shortcuts: concat(left.shortcuts, right.shortcuts),
       hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart,
       digest: mergeOptionalDigest(left.digest, right.digest),
@@ -100,6 +106,9 @@ export function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout 
     history: sealed ? joinSections(joinSections(left.history, left.tailHistory), right.history) : left.history,
     tailHistory: sealed ? right.tailHistory : joinSections(left.tailHistory, right.tailHistory),
     tail: sealed ? right.tail : concat(left.tail, right.tail),
+    hasSubstantiveTail: sealed
+      ? right.hasSubstantiveTail
+      : Boolean(left.hasSubstantiveTail || right.hasSubstantiveTail),
     lastProcess: right.lastProcess ?? left.lastProcess,
     openTail: right.lastBody !== undefined ? right.openTail : left.openTail,
     lastBody: right.lastBody ?? left.lastBody,
@@ -141,6 +150,8 @@ export function layoutPart(
             ? single(key, tool.view)
             : undefined,
         hasReasoning: part.type === 'reasoning',
+        hasTools: Boolean(tool),
+        hasError: part.type === 'data-error',
         digest,
         lastThinkingEntry: part.type === 'reasoning' ? entry : undefined
       }
@@ -148,6 +159,7 @@ export function layoutPart(
     history: process ? { first: section } : undefined,
     tailHistory: process ? undefined : { first: section },
     tail: process || kind === 'barrier' ? undefined : entries,
+    hasSubstantiveTail: !(process || kind === 'barrier') && isSubstantiveAnswerPart(part),
     lastProcess: process ? key : undefined,
     lastBody: key,
     openTail: part.type === 'data-code' || (part.type === 'text' && part.state === 'streaming') ? key : undefined
