@@ -13,6 +13,7 @@ import {
 } from '@shared/ai/claudecode/toolRules'
 import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import { isBrowserMcpServer } from '@shared/utils/mcp'
 
 const logger = loggerService.withContext('ClaudeCodeAgentTools')
 
@@ -42,9 +43,9 @@ function mountedServers(ids: readonly string[]): MountedServer[] {
   const mounted: MountedServer[] = []
   for (const id of ids) {
     const server = mcpServerService.findByIdOrName(id)
-    // Registration mounts a server once even if referenced by both id and name; mirror that
-    // here or the second entry would collapse the identity to null.
-    if (!server?.isActive || mountedServerIds.has(server.id)) continue
+    // Mirror registration: mount a server once even if referenced by id and name, and skip
+    // the legacy browser bridge unclaimed so it cannot take `cherry-browser` from a namesake.
+    if (!server?.isActive || mountedServerIds.has(server.id) || isBrowserMcpServer(server)) continue
     mountedServerIds.add(server.id)
     mounted.push({ ref: id, server, claimedName: claimMountedName(server.name || id, server.id) })
   }
@@ -158,12 +159,17 @@ export async function createClaudeAgentToolPolicySnapshot(
     }
   }
 
+  // Servers mounted at snapshot time, discovered or not: a cold-catalog survivor must
+  // still bind after a rebuild re-registers it under a removed namesake's bare name.
+  const initiallyMounted = new Set(mountedServers(agent.mcps ?? []).map(({ server }) => server.id))
   rebuild(agent)
   const mounted = identities
   const boundTool = (runtimeName: string) => {
     const tool = identities.get(runtimeName)
     const original = mounted.get(runtimeName)
-    if (tool && original?.serverId === tool.serverId && original.name === tool.name) return tool
+    // Bind a currently mounted tool whose server was mounted at snapshot time under its
+    // current claimed name; a later arrival cannot inherit a removed mount's approvals.
+    if (tool && initiallyMounted.has(tool.serverId)) return tool
     // Removing an earlier same-name mount mid-turn re-claims the survivor under the bare
     // name; its running registration still asks under the hash-suffixed name. Bind by
     // server id + tool name so the refresh does not invalidate the live identity.
@@ -213,7 +219,9 @@ export async function createClaudeAgentToolPolicySnapshot(
             bound.serverKey
           )) ||
         isAgentMcpToolDisabled(runtimeName, disallowed, identity?.serverKey) ||
-        (identity != null && isLegacyDisabled(identity, disallowed)) ||
+        // Legacy exclusions follow the bound server, not the mount this snapshot first
+        // mapped the name to, or a removed mount's exclusion would gate its survivor.
+        (bound != null && isLegacyDisabled(bound, disallowed)) ||
         (legacyIdentity != null && isLegacyDisabled(legacyIdentity, disallowed)) ||
         disallowed.has(runtimeName) ||
         disallowed.has(normalizeClaudeBuiltinName(runtimeName))
