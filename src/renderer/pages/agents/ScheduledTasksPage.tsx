@@ -210,13 +210,15 @@ export default function ScheduledTasksPage() {
           variant="ghost"
           aria-pressed={mode === 'recent'}
           className={cn(
-            'mb-1 h-9 w-full justify-start gap-2 rounded-lg px-2.5 text-[13px] font-normal shadow-none',
+            'h-8 w-full justify-start gap-1.5 rounded-lg pr-2.5 pl-0 text-[13px] leading-5 font-normal shadow-none',
             mode === 'recent'
               ? 'bg-resource-list-row-selected font-medium text-resource-list-row-selected-foreground hover:bg-resource-list-row-selected'
-              : 'hover:bg-resource-list-row-hover'
+              : 'text-foreground hover:bg-resource-list-row-hover'
           )}
           onClick={showRecent}>
-          <History aria-hidden className="size-4 text-muted-foreground" />
+          <ResourceList.ItemLeadingSlot>
+            <History aria-hidden />
+          </ResourceList.ItemLeadingSlot>
           <span className="flex-1 text-left">{t('scheduledTasks.recent.title')}</span>
           {unreadTotal > 0 && (
             <span
