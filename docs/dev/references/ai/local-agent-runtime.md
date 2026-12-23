@@ -122,7 +122,7 @@ while retaining CLI installations and per-Agent skill choices.
   The Code CLI service uses the same installation discovery. Runtime packages
   declare the native command rules, and Main provides the installed components,
   resolved environment, and platform operations.
-- Desktop Codex and OpenCode ACP chats can share a live process for the same agent,
+- Desktop Codex and verified ACP chats can share a live process for the same agent,
   installation, working directory, arguments and environment. Gateway bindings,
   executable overrides and unattended launches keep their own process.
   Codex supplies each browser lease through the thread's HTTP MCP headers and URL.
@@ -130,8 +130,11 @@ while retaining CLI installations and per-Agent skill choices.
   the thread is unloaded. Otherwise the desktop starts a separate server to prevent
   reuse of a previous browser credential.
   OpenCode 2.4.5 shares a same-name MCP registration across chats in a directory,
-  so browser-enabled OpenCode chats still require isolation. Other ACP agents and
-  Claude stay isolated.
+  so browser-enabled OpenCode chats still require isolation. Goose, Kimi, MiniMax
+  and Qwen accept separate HTTP MCP servers per session. Antigravity also uses a
+  unique server name per browser lease to avoid automatic aliases. The ACP CLI
+  preset declares this capability in `processSharing`. Unmarked presets, Claude
+  Code and native Pi RPC stay isolated.
   Native session IDs route events and approvals. Closing the last chat shuts down
   the transport. A disconnected process is never reused.
 - Cursor SDK objects and Pi Durable

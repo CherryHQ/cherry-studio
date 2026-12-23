@@ -179,7 +179,7 @@ describe('local protocol processes', () => {
     }
   )
 
-  async function sharedFixture(protocol: 'acp' | 'codex') {
+  async function sharedFixture(protocol: 'acp' | 'codex', presetId = protocol === 'acp' ? 'opencode' : 'codex') {
     const acp = await import('../acp/acpLaunch')
     const { acpPreset } = await import('../acp/acpPresets')
     const prepare = acp.prepareAcpChatLaunch
@@ -198,7 +198,7 @@ describe('local protocol processes', () => {
       const { config, target } = localLaunch({
         ...base,
         browserControl,
-        presetId: protocol === 'acp' ? 'opencode' : 'codex',
+        presetId,
         executableOverride: undefined,
         args: [...base.args, ...(protocol === 'codex' ? ['app-server'] : [])],
         env: { ...base.env, SCOPE: env }
@@ -242,41 +242,46 @@ describe('local protocol processes', () => {
     expect(await starts()).toBe(3)
   })
 
-  it('routes concurrent OpenCode approvals, replies and cancellation by native session', async () => {
-    const { open } = await sharedFixture('acp')
-    const a = open('a')
-    const b = open('b')
-    await a.connection.start(cwd)
-    await b.connection.start(cwd)
-    const first = a.connection.send(input)
-    const second = b.connection.send(input)
-    const [left, right] = await Promise.all([waitForApproval(a.events), waitForApproval(b.events)])
-    expect(left.request.approvalId).not.toBe(right.request.approvalId)
-    toolApprovalRegistry.dispatch(left.request.approvalId, { approved: false })
-    await first
-    await a.connection.close()
-    toolApprovalRegistry.dispatch(right.request.approvalId, {
-      approved: true,
-      updatedInput: { localPermissionOption: 'once' }
-    })
-    await second
-    const text = (events: AgentRuntimeEvent[]) =>
-      observedParts(events)
-        .flatMap((part) => (part.type === 'append' && part.kind === 'text' ? [part.text] : []))
-        .join('')
-    expect(text(b.events)).toMatch(/^chat-2-selected$/)
-    expect(text(a.events)).toMatch(/^chat-1-/)
+  const sessionMcpPresets = ['goose', 'minimax', 'kimi', 'qwen', 'antigravity-acp']
+  it.each(['opencode', ...sessionMcpPresets])(
+    'routes concurrent %s approvals, replies and cancellation by native session',
+    async (presetId) => {
+      const { open, starts } = await sharedFixture('acp', presetId)
+      const a = open('a')
+      const b = open('b')
+      await a.connection.start(cwd)
+      await b.connection.start(cwd)
+      expect(await starts()).toBe(1)
+      const first = a.connection.send(input)
+      const second = b.connection.send(input)
+      const [left, right] = await Promise.all([waitForApproval(a.events), waitForApproval(b.events)])
+      expect(left.request.approvalId).not.toBe(right.request.approvalId)
+      toolApprovalRegistry.dispatch(left.request.approvalId, { approved: false })
+      await first
+      await a.connection.close()
+      toolApprovalRegistry.dispatch(right.request.approvalId, {
+        approved: true,
+        updatedInput: { localPermissionOption: 'once' }
+      })
+      await second
+      const text = (events: AgentRuntimeEvent[]) =>
+        observedParts(events)
+          .flatMap((part) => (part.type === 'append' && part.kind === 'text' ? [part.text] : []))
+          .join('')
+      expect(text(b.events)).toMatch(/^chat-2-selected$/)
+      expect(text(a.events)).toMatch(/^chat-1-/)
 
-    const c = open('c')
-    await c.connection.start(cwd)
-    const sending = c.connection.send(input)
-    await waitForApproval(c.events)
-    await c.connection.close()
-    await sending
-    expect(
-      (await readWire()).filter((frame) => frame.method === 'session/cancel').map((frame) => frame.params.sessionId)
-    ).toEqual(['chat-3'])
-  })
+      const c = open('c')
+      await c.connection.start(cwd)
+      const sending = c.connection.send(input)
+      await waitForApproval(c.events)
+      await c.connection.close()
+      await sending
+      expect(
+        (await readWire()).filter((frame) => frame.method === 'session/cancel').map((frame) => frame.params.sessionId)
+      ).toEqual(['chat-3'])
+    }
+  )
 
   it.each(['acp', 'codex'] as const)(
     'replaces a disconnected %s process before old leases are released',
@@ -291,8 +296,9 @@ describe('local protocol processes', () => {
     }
   )
 
-  it.each(['acp', 'codex'] as const)('isolates %s sessions with browser credentials', async (protocol) => {
-    const { open, starts } = await sharedFixture(protocol)
+  it.each(['opencode', 'zcode', 'codex', ...sessionMcpPresets])('isolates %s browser credentials', async (presetId) => {
+    const protocol = presetId === 'codex' ? 'codex' : 'acp'
+    const { open, starts } = await sharedFixture(protocol, presetId)
     const dispose = vi.fn(async () => {})
     const bridge = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) =>
       name === 'LocalAgentMcpBridgeService'
@@ -309,7 +315,28 @@ describe('local protocol processes', () => {
       const x = open('x')
       const y = open('y')
       await Promise.all([x.connection.start(cwd), y.connection.start(cwd)])
-      expect(await starts()).toBe(protocol === 'codex' ? 1 : 2)
+      expect(await starts()).toBe(['opencode', 'zcode'].includes(presetId) ? 2 : 1)
+      if (sessionMcpPresets.includes(presetId)) {
+        await open('disabled', 'same', 'disabled').connection.start(cwd)
+        expect(await starts()).toBe(1)
+        const servers = (await readWire())
+          .filter((frame) => frame.method === 'session/new')
+          .map((frame) => frame.params.mcpServers)
+        expect(servers.slice(0, 2)).toEqual(
+          expect.arrayContaining(
+            ['x', 'y'].map((id) => [
+              {
+                type: 'http',
+                name: presetId === 'antigravity-acp' ? expect.stringMatching(/^automation_/) : 'automation',
+                url: 'http://127.0.0.1:45555/' + id,
+                headers: [{ name: 'Authorization', value: 'Bearer ' + id }]
+              }
+            ])
+          )
+        )
+        expect(servers[2]).toEqual([])
+        if (presetId === 'antigravity-acp') expect(servers[0][0].name).not.toBe(servers[1][0].name)
+      }
       if (protocol === 'codex') {
         await open('disabled', 'same', 'disabled').connection.start(cwd)
         const threads = (await readWire()).filter((frame) => frame.method === 'thread/start')
