@@ -65,7 +65,7 @@ vi.mock('@main/utils/binaryEnv', () => ({
   getBinaryExecutionEnv: () => ({})
 }))
 
-const { listDirectory, listDirectoryEntries } = await import('../search')
+const { listDirectory, listDirectoryEntries, listDirectoryWithMeta } = await import('../search')
 
 beforeEach(async () => {
   // Default the spies to real-process / real-fs passthrough so the happy-path
@@ -597,5 +597,105 @@ describe('listDirectory (error paths)', () => {
         includeDirectories: true
       })
     ).rejects.toBe(eaccesErr)
+  })
+
+  it('clamps maxDepth=0 to a bounded --max-depth instead of scanning unbounded depth', async () => {
+    mockExistsSync.mockReturnValue(true)
+    mockSpawn.mockImplementationOnce(() => createMockRipgrepChild(0, { stdout: 'a.ts\n' }))
+
+    await listDirectory(tmp, {
+      recursive: true,
+      maxDepth: 0,
+      includeFiles: true,
+      includeDirectories: false
+    })
+
+    const spawnArgs = mockSpawn.mock.calls[0]?.[1] as string[]
+    const depthFlagIndex = spawnArgs.indexOf('--max-depth')
+    expect(depthFlagIndex).toBeGreaterThan(-1)
+    expect(Number(spawnArgs[depthFlagIndex + 1])).toBeGreaterThan(0)
+  })
+
+  it('terminates ripgrep when the scan cap is exceeded and returns complete lines with truncated=true', async () => {
+    mockExistsSync.mockReturnValue(true)
+    const kill = vi.fn()
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill
+    })
+    mockSpawn.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        child.stdout.emit('data', Buffer.from('first.ts\nsecond.ts\n'))
+        child.stdout.emit('data', Buffer.from('third.ts\nfourth.ts\n'))
+        child.emit('close', null, 'SIGTERM')
+      })
+      return child
+    })
+
+    const result = await listDirectoryWithMeta(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      maxEntries: 2
+    })
+
+    expect(kill).toHaveBeenCalledWith('SIGTERM')
+    expect(result.truncated).toBe(true)
+    expect(result.paths.map((p) => path.basename(p))).toEqual(['first.ts', 'second.ts'])
+  })
+
+  it('reports truncated=true when ripgrep exits with partial traversal errors (exitCode >= 2)', async () => {
+    mockExistsSync.mockReturnValue(true)
+    mockSpawn.mockImplementationOnce(() =>
+      createMockRipgrepChild(2, { stdout: 'readable.md\n', stderr: 'rg: locked: permission denied\n' })
+    )
+
+    const result = await listDirectoryWithMeta(tmp, {
+      includeFiles: true,
+      includeDirectories: false
+    })
+
+    expect(result.truncated).toBe(true)
+    expect(result.paths.map((p) => path.basename(p))).toEqual(['readable.md'])
+  })
+
+  it('reports truncated=true when directory walk hits maxDirs budget', async () => {
+    await mkdir(path.join(tmp, 'd1', 'nested1'), { recursive: true })
+    await mkdir(path.join(tmp, 'd2', 'nested2'), { recursive: true })
+    await mkdir(path.join(tmp, 'd3', 'nested3'), { recursive: true })
+
+    const result = await listDirectoryWithMeta(tmp, {
+      includeFiles: false,
+      includeDirectories: true,
+      maxDirs: 2
+    })
+
+    expect(result.truncated).toBe(true)
+  })
+
+  it('reports truncated=true when combined directories and files exceed maxEntries', async () => {
+    await mkdir(path.join(tmp, 'dir-a'))
+    await mkdir(path.join(tmp, 'dir-b'))
+    mockExistsSync.mockReturnValue(true)
+    mockSpawn.mockImplementationOnce(() => createMockRipgrepChild(0, { stdout: 'file-a.ts\n' }))
+
+    const result = await listDirectoryWithMeta(tmp, {
+      includeFiles: true,
+      includeDirectories: true,
+      maxEntries: 2
+    })
+
+    expect(result.truncated).toBe(true)
+    expect(result.paths).toHaveLength(2)
+  })
+
+  it('loads root gitignore predicate against /.gitignore without stripping root to empty string', async () => {
+    const { loadGitignorePredicate } = await import('../gitignore')
+    const predicate = await loadGitignorePredicate('/')
+    expect(predicate).not.toBeNull()
+    expect(predicate?.('/node_modules', true)).toBe(true)
+    expect(predicate?.('/node_modules/pkg/index.js')).toBe(true)
+    expect(predicate?.('/Users/alice/project/index.ts')).toBe(false)
   })
 })

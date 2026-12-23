@@ -36,8 +36,15 @@ vi.mock('../AgentChatMain', () => ({
   default: () => null
 }))
 
+const composerSlotSpy = vi.hoisted(() => ({
+  lastWorkspaceWarning: undefined as string | undefined
+}))
+
 vi.mock('../AgentComposerSlot', () => ({
-  default: ({ aboveControls }: { aboveControls?: ReactNode }) => <>{aboveControls}</>
+  default: ({ aboveControls, workspaceWarning }: { aboveControls?: ReactNode; workspaceWarning?: string }) => {
+    composerSlotSpy.lastWorkspaceWarning = workspaceWarning
+    return <>{aboveControls}</>
+  }
 }))
 
 vi.mock('../components/AgentRightPane', () => ({
@@ -280,5 +287,37 @@ describe('AgentChat top-bar controls', () => {
     const topBar = within(screen.getByRole('banner'))
     expect(topBar.queryByText('My workspace (pr/42)')).not.toBeInTheDocument()
     expect(within(screen.getByRole('main')).getByRole('button', { name: 'My workspace (pr/42)' })).toBeEnabled()
+  })
+
+  it('shows a broad-root advisory warning without passing a blocking warning to the composer', () => {
+    composerSlotSpy.lastWorkspaceWarning = 'stale'
+    const rootWorkspace = { ...workspace, id: 'workspace-root', name: 'Root', path: '/' }
+    const rootBootstrap: AgentConversationBootstrap = {
+      ...bootstrap,
+      session: {
+        ...bootstrap.session!,
+        workspaceId: rootWorkspace.id,
+        workspace: rootWorkspace
+      }
+    }
+    mockUseQuery.mockImplementation((path, options) => {
+      const result = defaultQuery(path, options)
+      return path === '/agent-workspaces' ? { ...result, data: [rootWorkspace] } : result
+    })
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AgentChat
+          conversationBootstrap={rootBootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          showResourceListControls={false}
+        />
+      </SWRConfig>
+    )
+
+    expect(composerSlotSpy.lastWorkspaceWarning).toBeUndefined()
+    const workspaceButton = within(screen.getByRole('main')).getByRole('button', { name: /broad directory/i })
+    expect(workspaceButton).toHaveTextContent(rootWorkspace.name)
+    expect(workspaceButton.querySelector('.lucide-triangle-alert')).not.toBeNull()
   })
 })

@@ -22,7 +22,6 @@
  */
 
 import { readFile } from 'node:fs/promises'
-import path from 'node:path'
 
 import ignore, { type Ignore } from 'ignore'
 
@@ -77,7 +76,7 @@ export function defaultRipgrepGlobArgs(): string[] {
 
 export interface GitignorePredicate {
   /** True if the absolute path should be excluded from scan/watch. */
-  (absPath: string): boolean
+  (absPath: string, isDir?: boolean): boolean
   readonly rules: readonly string[]
 }
 
@@ -99,10 +98,16 @@ export interface GitignorePredicate {
  * loop rather than block startup with a sync read.
  */
 export async function loadGitignorePredicate(rootPath: string): Promise<GitignorePredicate | null> {
-  const normalizedRoot = rootPath.replace(/\\/g, '/').replace(/\/+$/, '')
+  const normalizedInput = rootPath.replace(/\\/g, '/')
+  const normalizedRoot =
+    normalizedInput === '/' || /^[A-Za-z]:\/$/.test(normalizedInput)
+      ? normalizedInput
+      : normalizedInput.replace(/\/+$/, '')
+  const prefix = normalizedRoot.endsWith('/') ? normalizedRoot : `${normalizedRoot}/`
+  const gitignorePath = `${prefix}.gitignore`
   let raw: string | null = null
   try {
-    raw = await readFile(path.join(normalizedRoot, '.gitignore'), 'utf8')
+    raw = await readFile(gitignorePath, 'utf8')
   } catch (err) {
     // ENOENT = no `.gitignore` at all, which is expected and benign.
     // EACCES / EIO / other = the file exists but we couldn't read it;
@@ -124,13 +129,13 @@ export async function loadGitignorePredicate(rootPath: string): Promise<Gitignor
     return null
   }
 
-  const predicate = (absPath: string) => {
+  const predicate = (absPath: string, isDir = false) => {
     const normalized = absPath.replace(/\\/g, '/')
     if (normalized === normalizedRoot) return false
-    if (!normalized.startsWith(`${normalizedRoot}/`)) return false
-    const rel = normalized.slice(normalizedRoot.length + 1)
+    if (!normalized.startsWith(prefix)) return false
+    const rel = normalized.slice(prefix.length)
     if (!rel) return false
-    return ig.ignores(rel)
+    return ig.ignores(isDir && !rel.endsWith('/') ? `${rel}/` : rel)
   }
   return Object.assign(predicate, { rules })
 }

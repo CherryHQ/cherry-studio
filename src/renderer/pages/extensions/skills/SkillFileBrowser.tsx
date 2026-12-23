@@ -137,7 +137,11 @@ export const SkillFileBrowser = function SkillFileBrowser({
     [access, reconcileSkill]
   )
 
-  const { root, version, isLoading, error } = useDirectoryTree(rootPath, undefined, handleTreeMutation)
+  const { root, version, isLoading, error } = useDirectoryTree(
+    rootPath,
+    { maxDepth: 8, maxEntries: 2_000 },
+    handleTreeMutation
+  )
   const tree = useMemo(() => {
     version
     return root ? projectTree(root) : []

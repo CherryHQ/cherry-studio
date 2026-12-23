@@ -9,7 +9,15 @@ export interface UseDirectoryTreeResult extends DirectoryTreeState {
   getNode(absPath: string): TreeNode | null
 }
 
-const EMPTY: DirectoryTreeState = { root: null, treeId: null, isLoading: false, error: null, version: 0 }
+const EMPTY: DirectoryTreeState = {
+  root: null,
+  treeId: null,
+  isLoading: false,
+  error: null,
+  version: 0,
+  coverage: null,
+  truncated: false
+}
 const emptySnapshot = () => EMPTY
 const emptySubscribe = () => () => undefined
 const emptyNode = () => null

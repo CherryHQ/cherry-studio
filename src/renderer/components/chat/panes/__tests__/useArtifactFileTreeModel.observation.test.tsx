@@ -96,3 +96,36 @@ it('refreshes expanded children and an active search without changing the expans
   expect(result.current.nodeById.has('src/old.txt')).toBe(false)
   expect(result.current.effectiveExpandedIds.has('src')).toBe(true)
 })
+
+it('keeps filesystem root file search non-recursive at depth 1', async () => {
+  const listSpy = vi.fn(async () => [])
+  vi.stubGlobal('api', {
+    ...originalApi,
+    file: {
+      ...originalApi?.file,
+      listDirectoryEntries: listSpy
+    }
+  })
+  renderHook(() =>
+    useArtifactFileTreeModel({
+      workspacePath: '/',
+      treeOpen: true,
+      expandedIds: new Set(),
+      searchKeyword: 'usr',
+      enableFileSearch: true,
+      selectedFile: null,
+      onExpandedIdsChange: () => {}
+    })
+  )
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(250)
+  })
+  expect(listSpy).toHaveBeenCalledWith(
+    '/',
+    expect.objectContaining({
+      recursive: false,
+      maxDepth: 1,
+      searchPattern: 'usr'
+    })
+  )
+})

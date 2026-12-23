@@ -61,6 +61,7 @@ import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/t
 import type { Citation } from '@renderer/types/message'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { fileHandleFromPart } from '@renderer/utils/file/fileHandle'
+import { getInlineFilePathHomePath } from '@renderer/utils/filePath'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import { cn } from '@renderer/utils/style'
 import { pageContextText, withPageContext } from '@shared/ai/agentPageContext'
@@ -71,6 +72,7 @@ import { getLocalRuntimeCapabilities, isAcpLocalAgentProtocol } from '@shared/ai
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
+import { isBroadWorkspaceRootPath } from '@shared/utils/file'
 
 import AgentChatMain from './AgentChatMain'
 import AgentComposerSlot from './AgentComposerSlot'
@@ -298,6 +300,11 @@ const AgentChat = ({
   const workspacePath =
     sessionSnapshot && visibleWorkspace?.type === 'user' ? getSessionWorkingDirectory(sessionSnapshot) : undefined
   const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
+  const workspaceAdvisoryWarning =
+    workspacePath && isBroadWorkspaceRootPath(workspacePath, getInlineFilePathHomePath())
+      ? t('agent.session.workspace_status.broad_root', { path: workspacePath })
+      : undefined
+  const workspaceDisplayWarning = workspaceWarning ?? workspaceAdvisoryWarning
   const citationPanelCitations =
     citationPanelState && citationPanelState.sessionId === currentSessionId ? citationPanelState.citations : null
 
@@ -685,9 +692,9 @@ const AgentChat = ({
                 modelFilter={agentModelFilter}
                 onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
               />
-              {!canChangeWorkspace && workspaceWarning && (
-                <Tooltip content={workspaceWarning} asChild>
-                  <span role="status" aria-label={workspaceWarning} tabIndex={0} className="text-warning">
+              {!canChangeWorkspace && workspaceDisplayWarning && (
+                <Tooltip content={workspaceDisplayWarning} asChild>
+                  <span role="status" aria-label={workspaceDisplayWarning} tabIndex={0} className="text-warning">
                     <TriangleAlert className="size-4" />
                   </span>
                 </Tooltip>
@@ -722,6 +729,7 @@ const AgentChat = ({
         localPresetId={localPresetId}
         activeModel={activeModel}
         workspaceWarning={workspaceWarning}
+        workspaceDisplayWarning={workspaceDisplayWarning}
         isEmptyConversation={isEmptyConversation}
         isMultiSelectMode={isMultiSelectMode}
         sessionMessagesEnabled={sessionMessagesEnabled}
@@ -845,6 +853,7 @@ interface AgentChatSessionCenterProps {
   localPresetId?: string
   activeModel?: Model
   workspaceWarning?: string
+  workspaceDisplayWarning?: string
   isEmptyConversation: boolean
   isMultiSelectMode: boolean
   sessionMessagesEnabled: boolean
@@ -878,6 +887,7 @@ const AgentChatSessionCenter = ({
   localPresetId,
   activeModel,
   workspaceWarning,
+  workspaceDisplayWarning,
   isEmptyConversation,
   isMultiSelectMode,
   sessionMessagesEnabled,
@@ -1058,7 +1068,7 @@ const AgentChatSessionCenter = ({
                     }
                     workspaceId={session.workspace?.type === 'system' ? null : session.workspaceId}
                     workspaceChanging={workspaceChanging || environmentBusy}
-                    workspaceWarning={workspaceWarning}
+                    workspaceWarning={workspaceDisplayWarning}
                     selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
                     side="top"
                     compact

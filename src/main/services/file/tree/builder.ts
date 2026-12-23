@@ -1,13 +1,25 @@
-/** Directory membership projection maintained from a leased filesystem observation. */
+/** Directory membership projection maintained from a bounded initial scan and gated filesystem observation. */
 
-import { stat as nodeStat } from 'node:fs/promises'
+import {
+  lstat as nodeLstat,
+  readdir as nodeReaddir,
+  realpath as nodeRealpath,
+  stat as nodeStat
+} from 'node:fs/promises'
 import path from 'node:path'
 
 import { loggerService } from '@logger'
 import { type Disposable, Emitter } from '@main/core/lifecycle'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import {
+  DIRECTORY_TREE_DEFAULT_MAX_DEPTH,
+  DIRECTORY_TREE_DEFAULT_MAX_ENTRIES,
+  DIRECTORY_TREE_HARD_MAX_DEPTH,
+  DIRECTORY_TREE_HARD_MAX_ENTRIES,
+  DIRECTORY_TREE_WATCH_MAX_DIRS,
+  type DirectoryTreeCoverage,
   type DirectoryTreeOptions,
+  isFilesystemRootPath,
   type SerializedTreeNode,
   TreeDir,
   TreeDirRoot,
@@ -21,9 +33,14 @@ import type { FileObservationService } from '../observation/FileObservationServi
 import type { ObservationEvent, ObservationLease } from '../observation/WatchScope'
 import type { CreateDirectoryWatcherOptions } from '../watcher'
 import { type GitignorePredicate, loadGitignorePredicate } from './gitignore'
-import { listDirectory as searchListDirectory } from './search'
+import { listDirectoryWithMeta as searchListDirectoryWithMeta, mapWithConcurrency } from './search'
 
 const logger = loggerService.withContext('file/tree/builder')
+
+const STAT_CONCURRENCY = 8
+const WATCHER_READY_TIMEOUT_MS = 5_000
+// On macOS, chokidar's `ready` fires slightly before FSEvents finishes kernel arming.
+const DARWIN_WATCHER_SETTLE_MS = 200
 
 interface ResolvedTreeOptions {
   readonly extensions: ReadonlySet<string> | null // null = allow all
@@ -31,17 +48,25 @@ interface ResolvedTreeOptions {
   readonly includeHidden: boolean
   readonly withStats: boolean
   readonly maxDepth: number
+  readonly maxEntries: number
+  readonly watch: boolean
   readonly watchMissingRoot: boolean
 }
 
 function resolveOptions(options: DirectoryTreeOptions | undefined): ResolvedTreeOptions {
   const exts = options?.extensions?.map((e) => (e.startsWith('.') ? e.toLowerCase() : `.${e.toLowerCase()}`)) ?? []
+  const rawDepth = options?.maxDepth ?? DIRECTORY_TREE_DEFAULT_MAX_DEPTH
+  const maxDepth = Math.min(Math.max(1, rawDepth), DIRECTORY_TREE_HARD_MAX_DEPTH)
+  const rawEntries = options?.maxEntries ?? DIRECTORY_TREE_DEFAULT_MAX_ENTRIES
+  const maxEntries = Math.min(Math.max(1, rawEntries), DIRECTORY_TREE_HARD_MAX_ENTRIES)
   return {
     extensions: exts.length > 0 ? new Set(exts) : null,
     respectGitignore: options?.respectGitignore ?? true,
     includeHidden: options?.includeHidden ?? false,
     withStats: options?.withStats ?? false,
-    maxDepth: options?.maxDepth ?? Number.MAX_SAFE_INTEGER,
+    maxDepth,
+    maxEntries,
+    watch: options?.watch ?? true,
     watchMissingRoot: options?.watchMissingRoot ?? false
   }
 }
@@ -78,6 +103,16 @@ async function statQuiet(absPath: string): Promise<TreeNodeStats | undefined> {
   }
 }
 
+async function statEntryKind(absPath: string): Promise<{ isDir: boolean; stats: TreeNodeStats } | null> {
+  try {
+    const s = await nodeStat(absPath)
+    if (!s.isDirectory() && !s.isFile()) return null
+    return { isDir: s.isDirectory(), stats: statsToFields(s) }
+  } catch {
+    return null
+  }
+}
+
 async function findNearestExistingDirectory(absPath: string): Promise<string> {
   let candidate = normalizePath(path.posix.dirname(absPath))
   while (true) {
@@ -96,9 +131,17 @@ async function findNearestExistingDirectory(absPath: string): Promise<string> {
   }
 }
 
+interface ScannedEntry {
+  readonly path: string
+  readonly isDir: boolean
+  readonly stats: TreeNodeStats | undefined
+}
+
 export interface DirectoryTreeBuilder extends Disposable {
   readonly root: TreeDirRoot
   readonly isDisposed: boolean
+  readonly truncated: boolean
+  readonly coverage: DirectoryTreeCoverage
   readonly onMutation: (listener: (e: TreeMutationEvent) => void) => Disposable
   /** O(1) lookup of any node by its absolute path. */
   getNode(absPath: string): TreeNode | null
@@ -107,30 +150,19 @@ export interface DirectoryTreeBuilder extends Disposable {
   /**
    * Apply a rename explicitly (caller already performed the FS rename).
    * A successful visible rename moves the same node to `newPath` and
-   * emits exactly one `renamed`. The follow-up chokidar `unlink(oldPath)`
-   * and `add(newPath)` leave membership unchanged, though `withStats` can
-   * refresh the destination's stats. Later observations on either path
-   * are processed normally, including an add when `oldPath` is recreated.
-   *
-   * Returns `false` when the node at `oldPath` is missing — typically a race
-   * where chokidar's `unlink` fired before the explicit rename arrived. In
-   * that case the renderer already saw `removed` + `added`; identity is lost
-   * but state stays consistent.
+   * emits exactly one `renamed`.
    */
   rename(oldPath: string, newPath: string): boolean
   /**
    * Synchronous dispose — fires the watcher's `close()` as a dangling
    * promise. Suitable for grace-timer fires and other paths where the
-   * caller doesn't need to wait for OS-level FD release. The watcher's
-   * `close()` rejection is logged but otherwise swallowed.
+   * caller doesn't need to wait for OS-level FD release.
    */
   dispose(): void
   /**
    * Async dispose — same teardown sequence as `dispose()` but awaits
    * `watcher.disposeAsync()` so the caller can be sure FDs are released before
-   * proceeding. Use this from `onStop()` and other shutdown paths that
-   * may race with process exit; sync `dispose()`'s dangling promise can
-   * lose its error log if the process exits first.
+   * proceeding.
    */
   disposeAsync(): Promise<void>
 }
@@ -140,20 +172,19 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
   private readonly map = new Map<string, TreeNode>()
   private readonly emitter = new Emitter<TreeMutationEvent>()
   public readonly onMutation = this.emitter.event
+  private readonly abortController = new AbortController()
   private watcher: ObservationLease | null = null
   private watcherClosePromise: Promise<void> | null = null
   private readonly options: ResolvedTreeOptions
   private readonly rootPath: string
   private watcherRootPath: string
-  // Loaded once during `init()`; what the user's `.gitignore` (plus the
-  // always-on `.git` exclusion) says to skip. `null` when the caller
-  // opted out via `respectGitignore: false` or the file isn't readable.
-  // Defaults to a permissive predicate (matches nothing) so any code path
-  // that consults it before `init()` resolves is safe.
   private ignorePredicate: GitignorePredicate | null = null
   private disposed = false
   private initialEvents: ObservationEvent[] | null = []
   private rootMissingAtInit = false
+  private dirCount = 0
+  private _truncated = false
+  private _coverage: DirectoryTreeCoverage = 'static'
   private readonly pendingAdds = new Map<string, symbol>()
 
   constructor(
@@ -168,7 +199,15 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     this.map.set(this.rootPath, this.root)
   }
 
-  private shouldIgnorePath(absPath: string): boolean {
+  get truncated(): boolean {
+    return this._truncated
+  }
+
+  get coverage(): DirectoryTreeCoverage {
+    return this._coverage
+  }
+
+  private shouldIgnorePath(absPath: string, isDir = false): boolean {
     const normalized = normalizePath(absPath)
     const relativePath = path.posix.relative(this.rootPath, normalized)
     const isDescendant = relativePath !== '..' && !relativePath.startsWith('../')
@@ -179,13 +218,49 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     ) {
       return true
     }
-    return this.ignorePredicate?.(normalized) ?? false
+    return this.ignorePredicate?.(normalized, isDir) ?? false
+  }
+
+  private get rootChildPrefix(): string {
+    return this.rootPath.endsWith('/') ? this.rootPath : `${this.rootPath}/`
+  }
+
+  private mapWatcherPathToLogical(rawPath: string): string {
+    const normalized = normalizePath(rawPath)
+    if (this.watcherRootPath === this.rootPath || this.rootMissingAtInit) return normalized
+    if (normalized === this.watcherRootPath) return this.rootPath
+    const watchPrefix = this.watcherRootPath.endsWith('/') ? this.watcherRootPath : `${this.watcherRootPath}/`
+    if (normalized.startsWith(watchPrefix)) {
+      return `${this.rootChildPrefix}${normalized.slice(watchPrefix.length)}`
+    }
+    return normalized
+  }
+
+  private async resolveWatcherRoot(): Promise<void> {
+    try {
+      const info = await nodeLstat(this.rootPath)
+      if (info.isSymbolicLink()) {
+        // Chokidar with followSymlinks: false watches a symlink root's parent instead of
+        // its target directory; watch the resolved root and map events back logically.
+        this.watcherRootPath = normalizePath(await nodeRealpath(this.rootPath))
+      }
+    } catch {
+      // Missing/unreadable root is handled by watchMissingRoot or initial scan.
+    }
+  }
+
+  private isDescendantPath(absPath: string): boolean {
+    return absPath !== this.rootPath && absPath.startsWith(this.rootChildPrefix)
+  }
+
+  private withinDepthBudget(absPath: string): boolean {
+    const relative = path.posix.relative(this.rootPath, absPath)
+    if (!relative || relative === '..' || relative.startsWith('../')) return false
+    const depth = relative.split('/').filter(Boolean).length
+    return depth <= this.options.maxDepth
   }
 
   async init(): Promise<void> {
-    // Load `.gitignore` off the event loop before the scan starts — slow
-    // FS reads (network shares, fuse) must not block other main-process
-    // work during construction.
     if (this.options.respectGitignore) {
       this.ignorePredicate = await loadGitignorePredicate(this.rootPath)
     }
@@ -198,13 +273,234 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
         this.watcherRootPath = await findNearestExistingDirectory(this.rootPath)
       }
     }
-    await this.attachWatcher()
+
+    if (this.rootMissingAtInit) {
+      if (this.options.watch) {
+        const watched = await this.attachWatcherWithTimeout()
+        this._coverage = watched ? 'live' : 'degraded'
+      } else {
+        this._coverage = 'static'
+      }
+      await this.flushInitialEvents()
+      if (this.disposed) throw new Error('Directory observation interrupted during initial scan')
+      return
+    }
+
+    await this.resolveWatcherRoot()
+
+    // Stage 1: Run a lightweight bounded scan first so oversized trees never acquire recursive watchers.
     await this.runInitialScan()
+    if (this.disposed) throw new Error('Directory observation interrupted during initial scan')
+
+    // Stage 2: Gate watcher attachment on explicit watch opt-in, filesystem root safety, and directory budget.
+    if (!this.options.watch || isFilesystemRootPath(this.rootPath) || isFilesystemRootPath(this.watcherRootPath)) {
+      this._coverage = 'static'
+      this.initialEvents = null
+      return
+    }
+    if (this._truncated || (this.options.maxDepth > 1 && this.dirCount > DIRECTORY_TREE_WATCH_MAX_DIRS)) {
+      this._coverage = 'degraded'
+      this.initialEvents = null
+      logger.warn('Skipped directory watcher because initial scan exceeded watch budget', {
+        rootPath: this.rootPath,
+        truncated: this._truncated,
+        dirCount: this.dirCount,
+        watchMaxDirs: DIRECTORY_TREE_WATCH_MAX_DIRS
+      })
+      return
+    }
+
+    const watched = await this.attachWatcherWithTimeout()
+    if (this.disposed) throw new Error('Directory observation interrupted during watcher setup')
+    if (!watched) {
+      this._coverage = 'degraded'
+      this.initialEvents = null
+      return
+    }
+
+    // Wait briefly on macOS so FSEvents finishes arming before reconciling the scan-to-watch window.
+    if (process.platform === 'darwin' && !this.disposed) {
+      await new Promise((resolve) => {
+        const settleTimer = setTimeout(resolve, DARWIN_WATCHER_SETTLE_MS)
+        settleTimer.unref?.()
+      })
+    }
+    if (this.disposed) throw new Error('Directory observation interrupted during watcher setup')
+
+    // Reconcile both shallow and bounded recursive trees once the watcher is live so mutations
+    // landing in the scan-to-watch window are never silently lost.
+    const stillWithinBudget = await this.reconcileAfterWatchReady()
+    if (this.disposed) throw new Error('Directory observation interrupted during initial scan')
+    if (!stillWithinBudget) {
+      await this.releaseWatcher()
+      this._coverage = 'degraded'
+      this.initialEvents = null
+      return
+    }
+
+    this._coverage = 'live'
+    await this.flushInitialEvents()
+    if (this.disposed) throw new Error('Directory observation interrupted during initial scan')
+  }
+
+  private async flushInitialEvents(): Promise<void> {
     if (this.initialEvents) {
       for (const event of this.initialEvents) await this.handleWatcherEvent(event)
     }
     this.initialEvents = null
-    if (this.disposed) throw new Error('Directory observation interrupted during initial scan')
+  }
+
+  private async scanShallowEntries(): Promise<{ entries: ScannedEntry[]; truncated: boolean }> {
+    const dirents = await nodeReaddir(this.rootPath, { withFileTypes: true })
+    const candidates: Array<{ path: string; kind: 'file' | 'directory' | 'symlink' }> = []
+    let truncated = false
+
+    for (const dirent of dirents) {
+      if (this.disposed) return { entries: [], truncated: false }
+      if (!this.options.includeHidden && dirent.name.startsWith('.')) continue
+      // Preserve UNC prefixes (`//server/share/...`) and root `/` without path.posix.join collapsing `//`.
+      const fullPath = `${this.rootChildPrefix}${dirent.name}`
+
+      let kind: 'file' | 'directory' | 'symlink' | null = null
+      if (dirent.isDirectory()) {
+        if (this.shouldIgnorePath(fullPath, true)) continue
+        kind = 'directory'
+      } else if (dirent.isFile()) {
+        if (this.shouldIgnorePath(fullPath, false)) continue
+        if (!passesExtensionFilter(fullPath, this.options)) continue
+        kind = 'file'
+      } else if (dirent.isSymbolicLink()) {
+        if (this.shouldIgnorePath(fullPath, false)) continue
+        kind = 'symlink'
+      }
+      if (!kind) continue
+
+      if (candidates.length >= this.options.maxEntries) {
+        truncated = true
+        break
+      }
+      candidates.push({ path: fullPath, kind })
+    }
+
+    const resolved = await mapWithConcurrency(candidates, STAT_CONCURRENCY, async (candidate) => {
+      if (candidate.kind === 'symlink') {
+        const info = await statEntryKind(candidate.path)
+        if (!info) return null
+        if (info.isDir && this.shouldIgnorePath(candidate.path, true)) return null
+        if (!info.isDir && !passesExtensionFilter(candidate.path, this.options)) return null
+        return {
+          path: candidate.path,
+          isDir: info.isDir,
+          stats: this.options.withStats ? info.stats : undefined
+        } satisfies ScannedEntry
+      }
+      const stats = this.options.withStats ? await statQuiet(candidate.path) : undefined
+      return {
+        path: candidate.path,
+        isDir: candidate.kind === 'directory',
+        stats
+      } satisfies ScannedEntry
+    })
+
+    return {
+      entries: resolved.filter((item): item is ScannedEntry => item !== null),
+      truncated
+    }
+  }
+
+  private async scanRecursiveEntries(): Promise<{ entries: ScannedEntry[]; truncated: boolean }> {
+    const scanResult = await searchListDirectoryWithMeta(this.rootPath, {
+      recursive: true,
+      maxDepth: this.options.maxDepth,
+      includeHidden: this.options.includeHidden,
+      respectGitignore: this.options.respectGitignore,
+      includeFiles: true,
+      includeDirectories: true,
+      maxEntries: this.options.maxEntries,
+      signal: this.abortController.signal
+    })
+
+    const normalizedPaths = scanResult.paths.map(normalizePath).filter((p) => p !== this.rootPath)
+    normalizedPaths.sort((a, b) => {
+      const da = a.split('/').length
+      const db = b.split('/').length
+      if (da !== db) return da - db
+      return a.localeCompare(b)
+    })
+
+    const classified = await mapWithConcurrency(normalizedPaths, STAT_CONCURRENCY, async (p) => {
+      if (this.disposed) return null
+      try {
+        const s = await nodeStat(p)
+        const isDir = s.isDirectory()
+        if (this.shouldIgnorePath(p, isDir)) return null
+        if (!isDir && !passesExtensionFilter(p, this.options)) return null
+        return {
+          path: p,
+          isDir,
+          stats: this.options.withStats ? statsToFields(s) : undefined
+        } satisfies ScannedEntry
+      } catch {
+        return null
+      }
+    })
+
+    return {
+      entries: classified.filter((item): item is ScannedEntry => item !== null),
+      truncated: scanResult.truncated
+    }
+  }
+
+  private async reconcileAfterWatchReady(): Promise<boolean> {
+    let result: { entries: ScannedEntry[]; truncated: boolean }
+    try {
+      result = this.options.maxDepth === 1 ? await this.scanShallowEntries() : await this.scanRecursiveEntries()
+    } catch {
+      return !this.disposed
+    }
+    if (this.disposed) return false
+
+    let nextDirCount = 0
+    const livePaths = new Set<string>()
+    for (const item of result.entries) {
+      livePaths.add(item.path)
+      if (item.isDir) nextDirCount += 1
+      if (!this.map.has(item.path)) {
+        this.insertNode(item.path, item.isDir ? 'directory' : 'file', item.stats, /* emit */ false)
+      }
+    }
+
+    if (result.truncated) {
+      this._truncated = true
+    } else {
+      const stalePaths: string[] = []
+      for (const existingPath of this.map.keys()) {
+        if (existingPath !== this.rootPath && !livePaths.has(existingPath)) {
+          stalePaths.push(existingPath)
+        }
+      }
+      // Remove deeper paths first so removing a parent doesn't race with stale children.
+      stalePaths.sort((a, b) => b.length - a.length)
+      for (const stalePath of stalePaths) {
+        this.removeNode(stalePath, /* emit */ false)
+      }
+    }
+
+    this.dirCount = nextDirCount
+    this.root.walk((node) => {
+      if (node.isTreeDir()) node.sortChildren()
+    })
+
+    if (this._truncated || (this.options.maxDepth > 1 && this.dirCount > DIRECTORY_TREE_WATCH_MAX_DIRS)) {
+      logger.warn('Degrading directory watcher after post-ready reconciliation exceeded watch budget', {
+        rootPath: this.rootPath,
+        truncated: this._truncated,
+        dirCount: this.dirCount,
+        watchMaxDirs: DIRECTORY_TREE_WATCH_MAX_DIRS
+      })
+      return false
+    }
+    return true
   }
 
   private async runInitialScan(): Promise<void> {
@@ -217,89 +513,52 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
       }
     }
 
-    // Let scan failures propagate. Swallowing them resolves file.tree.create
-    // with an empty tree — indistinguishable from "the directory is genuinely
-    // empty" to the renderer, which produces a silent regression (the user
-    // sees zero notes when ripgrep is missing or the root is unreadable).
-    let paths: string[]
+    let result: { entries: ScannedEntry[]; truncated: boolean }
     try {
-      paths = await searchListDirectory(this.rootPath, {
-        recursive: true,
-        maxDepth: this.options.maxDepth,
-        includeHidden: this.options.includeHidden,
-        respectGitignore: this.options.respectGitignore,
-        includeFiles: true,
-        includeDirectories: true,
-        maxEntries: Number.MAX_SAFE_INTEGER
-      })
+      result = this.options.maxDepth === 1 ? await this.scanShallowEntries() : await this.scanRecursiveEntries()
     } catch (error) {
       if (this.options.watchMissingRoot && (error as NodeJS.ErrnoException).code === 'ENOENT') return
       throw error
     }
 
-    // Sort by depth ascending so parents always exist before children are
-    // attached. Within a depth, sort alphabetically for stable display.
-    // The gitignore predicate applies pre-stat — `search.listDirectory`
-    // already prunes the obvious junk via ripgrep, but the predicate
-    // catches anything the user listed in their own `.gitignore` plus
-    // the always-on `.git` exclusion.
-    const normalized = paths
-      .map(normalizePath)
-      .filter((p) => p !== this.rootPath)
-      .filter((p) => !this.shouldIgnorePath(p))
-    normalized.sort((a, b) => {
-      const da = a.split('/').length
-      const db = b.split('/').length
-      if (da !== db) return da - db
-      return a.localeCompare(b)
-    })
-
-    // Stat in parallel — gives us kind classification + optional stats.
-    const classified = await Promise.all(
-      normalized.map(async (p) => {
-        try {
-          const s = await nodeStat(p)
-          return { path: p, isDir: s.isDirectory(), stats: statsToFields(s) }
-        } catch {
-          return null
-        }
-      })
-    )
-
-    for (const item of classified) {
-      if (!item) continue
+    this._truncated = result.truncated
+    for (const item of result.entries) {
       if (this.disposed) return
-      if (!item.isDir && !passesExtensionFilter(item.path, this.options)) continue
+      if (item.isDir) this.dirCount += 1
       this.insertNode(item.path, item.isDir ? 'directory' : 'file', item.stats, /* emit */ false)
     }
 
-    // After scan, sort children for stable display order (folders-first).
     this.root.walk((node) => {
       if (node.isTreeDir()) node.sortChildren()
     })
   }
 
-  private attachWatcher(): Promise<void> {
-    const rootDepthOffset = path.posix.relative(this.watcherRootPath, this.rootPath).split('/').filter(Boolean).length
-    const watcherMaxDepth =
-      this.options.maxDepth === Number.MAX_SAFE_INTEGER
-        ? undefined
-        : Math.max(0, this.options.maxDepth + rootDepthOffset)
+  private async attachWatcherWithTimeout(): Promise<boolean> {
+    const filterRoot = this.rootMissingAtInit ? this.rootPath : this.watcherRootPath
+    const rootDepthOffset = this.rootMissingAtInit
+      ? path.posix.relative(this.watcherRootPath, this.rootPath).split('/').filter(Boolean).length
+      : 0
+    // On macOS/Windows, chokidar 6 only enables its single-handle native recursive backend when
+    // `depth` is undefined; keep `depth: 0` for shallow trees (1 handle) and let bounded subtree
+    // watchers use the native recursive backend on macOS/Windows while enforcing `maxDepth` in JS.
+    const useNativeRecursive =
+      (process.platform === 'darwin' || process.platform === 'win32') &&
+      (this.options.maxDepth > 1 || this.rootMissingAtInit)
+    const watcherMaxDepth = useNativeRecursive ? undefined : Math.max(0, this.options.maxDepth - 1 + rootDepthOffset)
 
     const watchOptions = {
       recursive: true,
       maxDepth: watcherMaxDepth,
+      followSymlinks: false,
       stabilityThresholdMs: 200,
-      // A missing root can appear with children before chokidar attaches to
-      // the new directory. Emit that first scan so the builder cannot miss
-      // files created in the same burst as the root.
       emitInitial: this.rootMissingAtInit,
       filter: {
         kind: 'tree',
-        root: this.rootPath,
+        root: filterRoot,
         includeHidden: this.options.includeHidden,
         gitignoreRules: this.ignorePredicate?.rules,
-        missingRoot: this.rootMissingAtInit
+        missingRoot: this.rootMissingAtInit,
+        maxDepth: this.options.maxDepth
       }
     } satisfies CreateDirectoryWatcherOptions
     const key = JSON.stringify([
@@ -309,7 +568,9 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
       {
         ...this.options,
         extensions: undefined,
-        withStats: undefined
+        withStats: undefined,
+        maxEntries: undefined,
+        watch: undefined
       }
     ])
     const watcher = this.observations.acquire(key, this.watcherRootPath as AbsoluteFilePath, watchOptions, (ev) => {
@@ -320,7 +581,42 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
       }
     })
     this.watcher = watcher
-    return watcher.ready
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), WATCHER_READY_TIMEOUT_MS)
+      timer.unref?.()
+    })
+
+    try {
+      const outcome = await Promise.race([watcher.ready.then(() => 'ready' as const), timeout])
+      if (outcome === 'timeout') {
+        logger.warn('Directory watcher timed out waiting for ready; degrading to static snapshot', {
+          rootPath: this.rootPath,
+          timeoutMs: WATCHER_READY_TIMEOUT_MS
+        })
+        await this.releaseWatcher()
+        return false
+      }
+      return true
+    } catch (error) {
+      logger.warn('Directory watcher failed during startup; degrading to static snapshot', {
+        rootPath: this.rootPath,
+        error
+      })
+      await this.releaseWatcher()
+      return false
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  private async releaseWatcher(): Promise<void> {
+    const watcher = this.watcher
+    this.watcher = null
+    if (!watcher) return
+    this.watcherClosePromise = watcher.disposeAsync().catch((err) => logger.error('Watcher close failed', err as Error))
+    await this.watcherClosePromise
   }
 
   private async handleWatcherEvent(ev: ObservationEvent): Promise<void> {
@@ -332,12 +628,11 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
       return
     }
 
-    const evPath = normalizePath(ev.path)
-    if (evPath !== this.rootPath && !evPath.startsWith(`${this.rootPath}/`)) return
-    // Belt-and-suspenders: chokidar's ignore predicate runs before
-    // recursion, but in case of races (a `node_modules` event arrives
-    // before chokidar processes the ignore for it), drop it here too.
-    if (this.shouldIgnorePath(evPath)) return
+    const evPath = this.mapWatcherPathToLogical(ev.path)
+    const isDirEvent = ev.kind === 'addDir' || ev.kind === 'unlinkDir'
+    if (evPath !== this.rootPath && !this.isDescendantPath(evPath)) return
+    if (evPath !== this.rootPath && !this.withinDepthBudget(evPath)) return
+    if (this.shouldIgnorePath(evPath, isDirEvent)) return
 
     if (ev.kind === 'add' || ev.kind === 'addDir') {
       const isDir = ev.kind === 'addDir'
@@ -382,11 +677,6 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     }
   }
 
-  /**
-   * Attach a node at `absPath`. Walks up to ensure every intermediate parent
-   * exists (creating it implicitly when the watcher delivers a deep file
-   * before its enclosing directory event).
-   */
   private insertNode(
     absPath: string,
     kind: 'file' | 'directory',
@@ -394,7 +684,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     emit: boolean
   ): TreeNode | null {
     if (absPath === this.rootPath) return this.root
-    if (!absPath.startsWith(`${this.rootPath}/`)) return null
+    if (!this.isDescendantPath(absPath)) return null
 
     const existing = this.map.get(absPath)
     if (existing) {
@@ -409,7 +699,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     }
 
     const parentPath = normalizePath(path.posix.dirname(absPath))
-    const parent = this.ensureDirectory(parentPath)
+    const parent = this.ensureDirectory(parentPath, emit)
     if (!parent) return null
 
     const basename = path.posix.basename(absPath)
@@ -434,36 +724,31 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     return node
   }
 
-  /**
-   * Resolve / create a `TreeDir` chain up to `absPath`. Used both during
-   * initial scan and during deep-add watcher events.
-   */
-  private ensureDirectory(absPath: string): TreeDir | null {
+  private ensureDirectory(absPath: string, emit: boolean): TreeDir | null {
     const existing = this.map.get(absPath)
     if (existing && existing.isTreeDir()) return existing
     if (existing && !existing.isTreeDir()) {
-      // A node already exists at this path but is the wrong kind — this can
-      // happen on Windows when an "add" arrives before the prior "unlink".
-      // Replace it.
       this.removeNode(absPath, /* emit */ false)
     }
     if (absPath === this.rootPath) return this.root
-    if (!absPath.startsWith(`${this.rootPath}/`)) return null
+    if (!this.isDescendantPath(absPath)) return null
 
     const parentPath = normalizePath(path.posix.dirname(absPath))
-    const parent = this.ensureDirectory(parentPath)
+    const parent = this.ensureDirectory(parentPath, emit)
     if (!parent) return null
 
     const dir = new TreeDir({ path: absPath })
     parent.attachChild(dir)
     this.map.set(absPath, dir)
-    this.emitter.fire({
-      type: 'added',
-      path: absPath,
-      kind: 'directory',
-      basename: path.posix.basename(absPath),
-      parentPath
-    })
+    if (emit) {
+      this.emitter.fire({
+        type: 'added',
+        path: absPath,
+        kind: 'directory',
+        basename: path.posix.basename(absPath),
+        parentPath
+      })
+    }
     return dir
   }
 
@@ -471,7 +756,6 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     const node = this.map.get(absPath)
     if (!node) return
 
-    // Recursively prune descendants from the map for directory removals.
     if (node.isTreeDir()) {
       const toDrop: string[] = []
       node.walk((n) => {
@@ -496,17 +780,15 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     const newNorm = normalizePath(newPath)
     if (oldNorm === newNorm) return false
     const node = this.map.get(oldNorm)
-    // If unlink won the race, let the pending add recreate the target node.
     if (!node) return false
 
     this.invalidatePendingAdds(oldNorm)
     this.pendingAdds.delete(newNorm)
-    if (this.shouldIgnorePath(newNorm)) {
+    if (this.shouldIgnorePath(newNorm, node.isTreeDir())) {
       this.removeNode(oldNorm, /* emit */ true)
       return true
     }
 
-    // Capture descendant paths before mutation so we can re-key the map.
     const oldPaths: string[] = [node.path]
     if (node.isTreeDir()) {
       node.walk((n) => {
@@ -514,12 +796,8 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
       })
     }
 
-    // Mutate via the setter — adjustChildrenPaths cascades to descendants
-    // and the parent's _children map gets repointed to the new basename.
     node.path = newNorm
 
-    // Re-key the lookup map: drop every old descendant path, re-insert with
-    // the cascaded new paths.
     for (const p of oldPaths) this.map.delete(p)
     this.map.set(node.path, node)
     if (node.isTreeDir()) {
@@ -548,6 +826,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.abortController.abort()
     this.pendingAdds.clear()
     const watcher = this.watcher
     this.watcher = null
@@ -566,11 +845,8 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
       return
     }
     this.disposed = true
+    this.abortController.abort()
     this.pendingAdds.clear()
-    // Capture the watcher before nulling so we can await its close. The
-    // close() promise may take real time on slow / unmounted FS — that's
-    // exactly the case sync `dispose()` punts on by leaving a dangling
-    // promise. onStop / disposeAll callers prefer to wait.
     const watcher = this.watcher
     this.watcher = null
     this.emitter.dispose()
@@ -585,8 +861,8 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
 }
 
 /**
- * Public factory. Awaits the initial scan so callers can synchronously read
- * `builder.root` / `builder.snapshot()` after the promise resolves.
+ * Public factory. Runs a bounded initial scan first, then conditionally
+ * attaches a watcher only when the discovered tree fits within watch budgets.
  */
 export async function createDirectoryTree(
   rootPath: string,

@@ -28,6 +28,10 @@ export function setInlineFilePathHomePath(homePath: string | undefined): void {
   inlineFilePathHomePath = homePath?.trim().replace(/[\\/]+$/g, '') ?? ''
 }
 
+export function getInlineFilePathHomePath(): string {
+  return inlineFilePathHomePath
+}
+
 export function expandHomeRelativePath(value: string): string {
   if (!value.startsWith('~/') && !value.startsWith('~\\')) return value
   if (!inlineFilePathHomePath) return value

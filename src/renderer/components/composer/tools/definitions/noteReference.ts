@@ -7,7 +7,8 @@ import type { DirectoryTreeOptions } from '@shared/utils/file'
 export const NOTES_TREE_OPTIONS: DirectoryTreeOptions = {
   extensions: ['.md'],
   respectGitignore: false,
-  includeHidden: false
+  includeHidden: false,
+  maxDepth: 12
 }
 
 export function noteToComposerAttachment(note: Pick<NotesTreeNode, 'externalPath' | 'name'>): ComposerAttachment {

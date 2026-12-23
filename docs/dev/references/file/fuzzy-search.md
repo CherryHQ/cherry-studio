@@ -23,8 +23,9 @@ are not `fileRequestSchemas` IpcApi routes.
 The value of `searchPattern` selects one of two modes:
 
 - **List mode** (`searchPattern: '.'`, the default) enumerates the requested
-  files and directories. Results are not capped unless the caller supplies
-  `maxEntries`.
+  files and directories. Results are bounded by the hard entry ceiling
+  (`25,000` entries, `DIRECTORY_TREE_HARD_MAX_ENTRIES`) unless the caller
+  supplies a smaller `maxEntries`.
 - **Fuzzy search mode** (any other non-empty pattern) matches and scores files
   and directories together. Callers that render a bounded surface should
   always supply `maxEntries`.
@@ -67,11 +68,11 @@ The public `DirectoryListOptions` contract is defined in
 ```typescript
 interface DirectoryListOptions {
   recursive?: boolean // default: true
-  maxDepth?: number // default: 10; 0 means unlimited
+  maxDepth?: number // default: 10; clamped to [1, 16] (<= 0 falls back to 10)
   includeHidden?: boolean // default: false
   includeFiles?: boolean // default: true
   includeDirectories?: boolean // default: true
-  maxEntries?: number // default: unlimited
+  maxEntries?: number // default: 25,000 (hard ceiling: 25,000)
   searchPattern?: string // default: '.'
 }
 ```
@@ -94,8 +95,9 @@ const entries = await window.api.file.listDirectoryEntries(rootPath, {
 
 Use `listDirectoryEntries()` when the caller needs to distinguish files from
 directories without additional IPC calls. Use `listDirectory()` when paths
-alone are sufficient. `listDirectoryEntries()` stats the returned paths in
-parallel and drops an entry if it disappears between listing and stat.
+alone are sufficient. `listDirectoryEntries()` stats the returned paths with
+bounded concurrency and drops an entry if it disappears between listing and
+stat.
 
 ## Exclusions and Errors
 
@@ -107,7 +109,10 @@ still lists its own eligible entries. File results are resolved to absolute path
 after scanning from that root. Ripgrep applies the shared default exclusion
 globs before JavaScript fuzzy matching.
 
-Ripgrep exit codes `0` and `1` are normal. For exit codes `2` and above, usable
-stdout is kept as partial results and the traversal error is logged; the search
-throws when no usable stdout is available. Missing binaries and signal
-termination are also surfaced as errors.
+Ripgrep exit codes `0` and `1` are normal. Scans enforce bounded stdout/line
+limits, a traversal timeout, and a directory-walk budget; when a limit is hit,
+partial results collected so far are preserved and the child process is
+terminated. For exit codes `2` and above, usable stdout is kept as partial
+results and the traversal error is logged; the search throws when no usable
+stdout is available. Missing binaries and unexpected signal termination are
+also surfaced as errors.

@@ -43,6 +43,7 @@ import {
   type WorkspaceCreationTaskService
 } from '@renderer/services/WorkspaceCreationTaskService'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { getInlineFilePathHomePath } from '@renderer/utils/filePath'
 import {
   type AgentWorkspaceEntity,
   isValidWorkspaceFolderName,
@@ -51,6 +52,7 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { isAgentWorkspaceAlreadyExistsError, isAgentWorkspaceGitUnavailableError } from '@shared/ipc/errors/ai'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { isBroadWorkspaceRootPath } from '@shared/utils/file'
 
 const HOST_LOCAL_SOURCE_KEY = 'host:local'
 const HOST_EMPTY_SOURCE_KEY = 'host:empty'
@@ -387,6 +389,13 @@ export function WorkspaceCreateDialog({
       ? joinChildPath(emptyParentDir, trimmedNameInput)
       : null
 
+  const localFolderBroadWarning =
+    activeSourceKey === HOST_LOCAL_SOURCE_KEY &&
+    localFolderPath &&
+    isBroadWorkspaceRootPath(localFolderPath, getInlineFilePathHomePath())
+      ? t('agent.workspace.create.warning.broad_root', { path: localFolderPath })
+      : null
+
   const canSubmit =
     activeSourceKey === HOST_LOCAL_SOURCE_KEY
       ? Boolean(localFolderPath)
@@ -712,6 +721,14 @@ export function WorkspaceCreateDialog({
                   {t('code.select_folder')}
                 </Button>
               </div>
+              {localFolderBroadWarning ? (
+                <div
+                  role="status"
+                  className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-subtle px-3 py-2 text-warning-subtle-foreground text-xs">
+                  <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 break-words">{localFolderBroadWarning}</span>
+                </div>
+              ) : null}
             </TabsContent>
 
             <TabsContent value={HOST_EMPTY_SOURCE_KEY} className="m-0 flex flex-col gap-3">

@@ -22,7 +22,9 @@ const NoteImportContent = ({ selectedNotes, onToggle, onSelectionChange }: NoteI
   const { notesPath } = useNotesSettings()
   const { root, version, isLoading, error } = useDirectoryTree(notesPath || undefined, {
     extensions: ['.md'],
-    respectGitignore: false
+    respectGitignore: false,
+    maxDepth: 12,
+    watch: false
   })
 
   const noteFiles = useMemo(() => {

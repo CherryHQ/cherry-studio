@@ -63,7 +63,7 @@ describe.skipIf(tryTestRipgrepPath() === null)('directory tree pending watcher s
       watcher.onEvent((event) => rawEvents.push(event))
       return watcher
     })
-    builder = await createDirectoryTree(root, { withStats: true, respectGitignore: false })
+    builder = await createDirectoryTree(root, { withStats: true, respectGitignore: false, maxDepth: 4 })
     builder.onMutation((event) => events.push(event))
   })
 
