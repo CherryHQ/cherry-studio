@@ -197,7 +197,6 @@ function TaskRunRow({
     : run.sessionId
       ? { label: t('scheduledTasks.run.viewProcess'), run: () => onViewProcess(run) }
       : null
-  const duration = !running && run.durationMs != null ? formatDuration(run.durationMs, t) : null
   const resultFirst =
     !showTask &&
     !!detail?.trim() &&
@@ -277,7 +276,7 @@ function TaskRunRow({
     </>
   )
 
-  const tooltip = [duration && `${status.label} · ${duration}`, truncated && detail].filter(Boolean).join('\n')
+  const tooltip = truncated ? detail : null
   const rowClass =
     'relative flex items-start gap-2 rounded-lg px-2.5 py-3.5 focus-visible:bg-resource-list-row-hover @lg:gap-4'
   const row = open ? (
