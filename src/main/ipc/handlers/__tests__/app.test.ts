@@ -51,7 +51,8 @@ vi.mock('@main/services/mainWindowNavigation', () => ({
   setMainSurfaceReceiver: (...args: unknown[]) => setMainSurfaceReceiverMock(...args)
 }))
 vi.mock('@main/core/preboot/nativeErrorDialog', () => ({
-  showSupportedMessageBox: (...args: unknown[]) => showSupportedMessageBoxMock(...args)
+  showSupportedMessageBox: (...args: unknown[]) => showSupportedMessageBoxMock(...args),
+  setDownloadPageResolver: () => undefined
 }))
 vi.mock('electron', () => ({
   app: { getLocale: () => 'en-US', getVersion: () => '1.0.0', isPackaged: true },
