@@ -796,7 +796,10 @@ describe('ErrorDetailContent diagnostics', () => {
     expect(within(result).getByText('Model conversation')).toBeVisible()
     mocks.request.mockClear()
     await user.click(within(result).getByRole('button', { name: 'Full check' }))
-    expect(mocks.request).toHaveBeenCalledWith('diagnostics.doctor.run_contextual', { subject: chatSubject })
+    expect(mocks.request).toHaveBeenCalledWith('diagnostics.doctor.run_contextual', {
+      subject: chatSubject,
+      rerun: true
+    })
     expect(mocks.request.mock.calls.filter(([route]) => route === 'diagnostics.doctor.run_contextual')).toHaveLength(1)
   })
 
