@@ -44,6 +44,8 @@ interface Props {
   onDidFailLoad?: (event: DidFailLoadEvent) => void
   onPageTitleUpdated?: (event: PageTitleUpdatedEvent) => void
   onPageFaviconUpdated?: (event: PageFaviconUpdatedEvent) => void
+  /** The guest page closed itself with `window.close()`; its native contents are gone. */
+  onClose?: () => void
 }
 
 /**
@@ -74,7 +76,8 @@ export function WebviewHost({
   onDidNavigate,
   onDidFailLoad,
   onPageTitleUpdated,
-  onPageFaviconUpdated
+  onPageFaviconUpdated,
+  onClose
 }: Props) {
   const [enableSpellCheck] = usePreference('app.spell_check.enabled')
   const [webview, setWebview] = useState<WebviewTag | null>(null)
@@ -147,6 +150,7 @@ export function WebviewHost({
   const handleFailLoad = useEffectEvent((event: DidFailLoadEvent) => onDidFailLoad?.(event))
   const handleTitleUpdated = useEffectEvent((event: PageTitleUpdatedEvent) => onPageTitleUpdated?.(event))
   const handleFaviconUpdated = useEffectEvent((event: PageFaviconUpdatedEvent) => onPageFaviconUpdated?.(event))
+  const handleClose = useEffectEvent(() => onClose?.())
   const handleFocus = useEffectEvent(() => onFocusChange?.(true))
   const handleBlur = useEffectEvent(() => onFocusChange?.(false))
 
@@ -181,6 +185,7 @@ export function WebviewHost({
     webview.addEventListener('did-fail-load', handleFailLoad)
     webview.addEventListener('page-title-updated', handleTitleUpdated)
     webview.addEventListener('page-favicon-updated', handleFaviconUpdated)
+    webview.addEventListener('close', handleClose)
 
     try {
       // Activity can resume an already-loaded guest without another dom-ready event.
@@ -205,6 +210,7 @@ export function WebviewHost({
       webview.removeEventListener('did-fail-load', handleFailLoad)
       webview.removeEventListener('page-title-updated', handleTitleUpdated)
       webview.removeEventListener('page-favicon-updated', handleFaviconUpdated)
+      webview.removeEventListener('close', handleClose)
       if (readyWebviewRef.current === webview) readyWebviewRef.current = null
     }
   }, [webview])

@@ -13,7 +13,6 @@ import { COMPOSER_CLIPBOARD_FRAGMENT_MIME } from '@renderer/utils/message/compos
 
 import { menuEntries, type MenuCommandBinding } from '../../../actions/bindMenu'
 
-const tooltipOpenValues = vi.hoisted(() => [] as Array<boolean | undefined>)
 const readMessageAloud = vi.hoisted(() => vi.fn())
 
 vi.mock('@cherrystudio/ui', async () => {
@@ -25,35 +24,7 @@ vi.mock('@cherrystudio/ui', async () => {
     ),
     ConfirmDialog: ({ open, title }: { open?: boolean; title?: ReactNode }) =>
       open ? <div role="dialog">{title}</div> : null,
-    Tooltip: ({
-      children,
-      content,
-      isOpen,
-      onOpenChange
-    }: {
-      children?: ReactNode
-      content?: ReactNode
-      delay?: number
-      isOpen?: boolean
-      onOpenChange?: (open: boolean) => void
-    }) => {
-      tooltipOpenValues.push(isOpen)
-      return (
-        <div data-testid="mock-tooltip" data-content={typeof content === 'string' ? content : undefined}>
-          {children}
-          {onOpenChange && (
-            <button
-              type="button"
-              data-testid="mock-tooltip-trigger"
-              onClick={(e) => {
-                e.stopPropagation()
-                onOpenChange(true)
-              }}
-            />
-          )}
-        </div>
-      )
-    }
+    Tooltip: ({ children }: { children?: ReactNode }) => children
   }
 })
 
@@ -163,7 +134,7 @@ import {
   resolveMessageMenuBarTranslationItems
 } from '../messageMenuBarActions'
 import {
-  renderDeleteToolbarAction,
+  renderDefaultToolbarAction,
   renderModelPickerToolbarAction,
   renderMoreMenuToolbarAction,
   renderTranslateToolbarAction
@@ -325,7 +296,7 @@ describe('messageMenuBarActions', () => {
     })
 
     render(
-      renderDeleteToolbarAction({
+      renderDefaultToolbarAction({
         action: deleteAction!,
         actionContext: context,
         executeAction: vi.fn(),
@@ -521,9 +492,7 @@ describe('messageMenuBarActions', () => {
     expect(onCardClick).not.toHaveBeenCalled()
   })
 
-  it('keeps the more menu tooltip controlled while opening the menu with one click', () => {
-    tooltipOpenValues.length = 0
-
+  it('opens the more menu and executes its command', () => {
     const context = createActionContext()
     const action = resolveMessageMenuBarToolbarActions(context).find((item) => item.id === 'more-menu')
     const executeAction = vi.fn()
@@ -552,14 +521,10 @@ describe('messageMenuBarActions', () => {
       })
     )
 
-    // Simulate opening the tooltip
-    fireEvent.click(screen.getByTestId('mock-tooltip-trigger'))
-
     // Click to open the more menu
     fireEvent.click(screen.getByRole('button', { name: 'chat.message.more' }))
 
     expect(screen.getByRole('menu')).toBeInTheDocument()
-    // The tooltip must be immediately hidden when the menu opens
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
 
@@ -571,9 +536,7 @@ describe('messageMenuBarActions', () => {
     )
   })
 
-  it('keeps the translate tooltip controlled while opening the language menu with one click', () => {
-    tooltipOpenValues.length = 0
-
+  it('opens the translation menu and selects a language', () => {
     const context = createActionContext({
       actions: {
         translateMessage: vi.fn()
@@ -597,14 +560,10 @@ describe('messageMenuBarActions', () => {
       })
     )
 
-    // Simulate opening the tooltip
-    fireEvent.click(screen.getByTestId('mock-tooltip-trigger'))
-
     // Click to open the translate menu by its accessible name
     fireEvent.click(screen.getByRole('button', { name: 'chat.translate' }))
 
     expect(screen.getByRole('menu')).toBeInTheDocument()
-    // The tooltip must be immediately hidden when the menu opens
 
     fireEvent.click(screen.getByRole('button', { name: 'French' }))
 
