@@ -41,8 +41,11 @@ function hasCertificateTable(header: Buffer, peOffset: number): boolean {
   const optionalHeaderOffset = peOffset + 0x18
   const magic = header.readUInt16LE(optionalHeaderOffset)
   const dataDirectoryOffset =
-    optionalHeaderOffset +
-    (magic === IMAGE_NT_OPTIONAL_HDR64_MAGIC ? 0x70 : magic === IMAGE_NT_OPTIONAL_HDR32_MAGIC ? 0x60 : -1)
+    magic === IMAGE_NT_OPTIONAL_HDR64_MAGIC
+      ? optionalHeaderOffset + 0x70
+      : magic === IMAGE_NT_OPTIONAL_HDR32_MAGIC
+        ? optionalHeaderOffset + 0x60
+        : -1
   if (dataDirectoryOffset < 0) {
     return false
   }
