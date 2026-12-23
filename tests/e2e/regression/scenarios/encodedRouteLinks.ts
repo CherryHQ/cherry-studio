@@ -222,7 +222,10 @@ export async function encodedRouteLinks(app: RegressionApp, page: Page, testInfo
       const settings = page.locator('[data-ui~="settings.view"]:visible')
       await expect(settings).toHaveCount(1)
       await expect(settings.getByRole('heading', { name: 'General', exact: true })).toBeVisible()
-      await expect(tabOf(chatTabId)).not.toHaveAttribute('data-active', 'true')
+      // Settings is a focused tab: the bar shows only that tab (as Back) and drops the conversation tab from
+      // the strip instead of leaving it inactive there.
+      await expect(strip.locator('[data-ui~="app.focused-tab-button"]')).toBeVisible()
+      await expect(tabOf(chatTabId)).toHaveCount(0)
       await trackOpenedTabs()
     }
     const returnToChat = async () => {

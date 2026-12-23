@@ -25,7 +25,10 @@ const LITERAL = {
 const TASK_HINT = "The task and its run history will be deleted. Restoring the conversation won't bring them back."
 const TASKS_HINT = "The tasks and their run history will be deleted. Restoring the conversation won't bring them back."
 
-/** Matches the description of either bound-task wording, singular or plural. */
+/**
+ * Matches the description paragraph of either bound-task wording, singular or plural. The anchor holds for the
+ * paragraph only: a dialog's text starts with its title, so filtering the dialog by this regex never matches.
+ */
 const BOUND_DESCRIPTION = /^This conversation is bound to scheduled tasks? /
 
 const descriptionOf = (dialog: Locator) => dialog.locator('p').filter({ hasText: BOUND_DESCRIPTION })
@@ -197,18 +200,21 @@ export async function boundTaskNameDialogs(app: RegressionApp, page: Page, testI
       await expect(row(name)).toHaveCount(1)
       await expect(row(name)).toBeVisible()
     }
-    /** "Delete Permanently" carries its shortcut as assistive text, so its name is a prefix match. */
-    const openDialog = async (name: string, action: RegExp, text: RegExp) => {
+    /**
+     * "Delete Permanently" carries its shortcut as assistive text, so its name is a prefix match. A dialog is named
+     * by its title (aria-labelledby), so the exact title selects it whatever its description says.
+     */
+    const openDialog = async (name: string, action: RegExp, title: string) => {
       await row(name).click({ button: 'right' })
       await page.getByRole('menuitem', { name: action }).click()
-      const dialog = page.getByRole('dialog').filter({ hasText: text })
+      const dialog = page.getByRole('dialog', { name: title, exact: true })
       await expect(dialog).toBeVisible()
       return dialog
     }
 
     // Step 2: archiving the conversation bound to two tasks asks first.
     await revealRow(multi.name)
-    const dialog = await openDialog(multi.name, /^Archive$/, BOUND_DESCRIPTION)
+    const dialog = await openDialog(multi.name, /^Archive$/, `Archive ${multi.name}?`)
 
     // Step 3: the title and the description show every name verbatim, each name bold and joined by "and".
     await expectArchiveTitle(dialog, multi.name)
@@ -230,8 +236,9 @@ export async function boundTaskNameDialogs(app: RegressionApp, page: Page, testI
     expect(await statusOf(`/agent-tasks/${secondTask.id}`)).toBe(200)
 
     // The permanent delete dialog shares the task option; its title is a plain string too. Cancel keeps everything.
-    const deleteDialog = await openDialog(multi.name, /^Delete Permanently/, /will be permanently deleted/)
-    await expect(deleteDialog.getByRole('heading')).toHaveText(`Permanently delete "${multi.name}"?`)
+    const deleteTitle = `Permanently delete "${multi.name}"?`
+    const deleteDialog = await openDialog(multi.name, /^Delete Permanently/, deleteTitle)
+    await expect(deleteDialog.getByRole('heading')).toHaveText(deleteTitle)
     const deleteCheckbox = await expectBoundTaskOption(deleteDialog, boundToMulti)
     await deleteCheckbox.check()
     await expect(deleteDialog.getByText(TASKS_HINT, { exact: true })).toBeVisible()
@@ -241,7 +248,7 @@ export async function boundTaskNameDialogs(app: RegressionApp, page: Page, testI
 
     // One bound task reads in the singular; Archive with the option deletes that task with the conversation.
     await revealRow(single.name)
-    const singleDialog = await openDialog(single.name, /^Archive$/, BOUND_DESCRIPTION)
+    const singleDialog = await openDialog(single.name, /^Archive$/, `Archive ${single.name}?`)
     await expectArchiveTitle(singleDialog, single.name)
     const singleCheckbox = await expectBoundTaskOption(singleDialog, [single.task])
     await singleCheckbox.check()
