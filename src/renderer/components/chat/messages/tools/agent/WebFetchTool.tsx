@@ -1,6 +1,12 @@
 import { Globe } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
+import { useToolResult } from '@renderer/hooks/useToolResult'
+import { ipcApi } from '@renderer/ipc'
+import { normalizeToolOutputResponse } from '@renderer/utils/message/toolOutput'
+import type { DeferredToolResultRef } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { AgentToolsType, type ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
@@ -23,7 +29,7 @@ function pageResult(requestUrl: string, result: unknown) {
     record?.content ??
     (typeof result === 'string' ? result : textBlocks.length ? textBlocks : '')
   const code = typeof record?.code === 'number' ? record.code : undefined
-  return { requestUrl, source, title, code, text: toOutputText(body).slice(0, 2000) }
+  return { requestUrl, source, title, code, text: toOutputText(body) }
 }
 
 function PageLink({ page }: { page: ReturnType<typeof pageResult> }) {
@@ -46,7 +52,6 @@ function PageExtract({ page }: { page: ReturnType<typeof pageResult> }) {
   return (
     <p className="m-0 whitespace-pre-wrap break-words text-[13px] text-muted-foreground">
       {page.text || t('local_agents.tool_result_unknown')}
-      {page.text.length === 2000 && '…'}
     </p>
   )
 }
@@ -102,5 +107,67 @@ function FetchLabel({ count, empty, output }: { output: unknown; count: number; 
       {count > 1 && count}
       {empty && <span className="text-muted-foreground text-xs">{t('message.tools.noData')}</span>}
     </span>
+  )
+}
+
+export function DeferredWebFetchDetails({ input, resultRef }: { input?: unknown; resultRef: DeferredToolResultRef }) {
+  const { t } = useTranslation()
+  const { output, isLoading, state, generation } = useToolResult(resultRef, 'preview')
+  if (isLoading || state.status === 'pending') return <span role="status">{t('common.loading')}</span>
+  if (state.status !== 'ready' || state.purpose !== 'preview') {
+    return <span role="status">{t('message.tools.noData')}</span>
+  }
+  return (
+    <WebFetchDetails
+      key={JSON.stringify([resultRef, generation])}
+      input={input}
+      resultRef={resultRef}
+      preview={output}
+      truncated={state.truncated}
+    />
+  )
+}
+
+function WebFetchDetails({
+  input,
+  resultRef,
+  preview,
+  truncated
+}: {
+  input: unknown
+  resultRef: DeferredToolResultRef
+  preview: unknown
+  truncated: boolean
+}) {
+  const { t } = useTranslation()
+  const [full, setFull] = useState<{ status: 'loading' | 'ready' | 'error'; output?: unknown }>()
+  const expand = async () => {
+    setFull({ status: 'loading' })
+    try {
+      const result = await ipcApi.request('ai.tool.get_result', { ...resultRef, purpose: 'full' })
+      if (result.status !== 'ready' || result.purpose !== 'full') throw new Error(result.status)
+      setFull({ status: 'ready', output: result.output })
+    } catch {
+      setFull({ status: 'error' })
+    }
+  }
+  const presentation = WebFetchTool({
+    input,
+    output: normalizeToolOutputResponse(full?.status === 'ready' ? full.output : preview)
+  })
+  return (
+    <div className="space-y-2">
+      {presentation.renderBody?.() ?? <span role="status">{t('message.tools.noData')}</span>}
+      {truncated && full?.status !== 'ready' && (
+        <div className="flex items-center gap-2">
+          <span role="status">{t('error.truncatedBadge')}</span>
+          <Button size="sm" variant="ghost" disabled={full?.status === 'loading'} onClick={() => void expand()}>
+            {t('common.expand')}
+          </Button>
+          {full?.status === 'loading' && <span role="status">{t('common.loading')}</span>}
+          {full?.status === 'error' && <span role="status">{t('message.tools.noData')}</span>}
+        </div>
+      )}
+    </div>
   )
 }

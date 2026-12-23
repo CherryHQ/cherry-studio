@@ -13,7 +13,7 @@ import {
   CHERRY_CUSTOM_TOOL_TYPE,
   isFileMutationToolName
 } from '@shared/ai/tools/cherryToolIdentity'
-import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import { type DeferredToolOutput, isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { BackgroundLabel, BackgroundShellContext } from '../../blocks/BackgroundShellContext'
@@ -45,6 +45,7 @@ import {
   resolveCanonicalToolPresentation
 } from './toolRendererRegistry'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
+import { DeferredWebFetchDetails } from './WebFetchTool'
 
 function RecordedEditBody({ output, filePath }: { output: unknown; filePath: string }) {
   const { t } = useTranslation()
@@ -143,6 +144,7 @@ type AgentToolCallCardProps = {
   toolName?: string
   input?: ToolInput | Record<string, unknown>
   output?: ToolOutput
+  outputReference?: DeferredToolOutput
   canonicalTool?: CanonicalToolCall
   isStreaming?: boolean
   status?: ToolStatus
@@ -160,6 +162,7 @@ export function AgentToolCallCard({
   toolName,
   input,
   output: rawOutput,
+  outputReference,
   canonicalTool,
   isStreaming = false,
   status,
@@ -178,7 +181,7 @@ export function AgentToolCallCard({
     toolName ?? '',
     input
   )
-  const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
+  const deferredOutput = useToolOutputReference(outputReference ?? rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
   const actions = useOptionalMessageListActions()
   const { t } = useTranslation()
@@ -311,6 +314,8 @@ export function AgentToolCallCard({
     renderBody = () => <RecordedEditBody filePath={changes[0].filePath} output={rawOutput} />
   } else if (presentation.key === AgentToolsType.Write && changes.length) {
     renderBody = () => <AgentFileDiffView filePath={changes[0].filePath} hunks={changes[0].hunks} />
+  } else if (deferredOutput && presentation.key === AgentToolsType.WebFetch) {
+    renderBody = () => <DeferredWebFetchDetails input={input} resultRef={deferredOutput.$deferredToolResult} />
   } else if (deferredOutput && !isFile) {
     renderBody = () => <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
   }
