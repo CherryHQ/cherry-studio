@@ -30,7 +30,7 @@ export function hasPeAuthenticodeSignatureInBuffer(buffer: Buffer): boolean {
   }
 
   const peOffset = buffer.readUInt32LE(0x3c)
-  if (peOffset + 0x18 > buffer.length) {
+  if (peOffset + 0x1a > buffer.length) {
     return false
   }
 

@@ -28,4 +28,13 @@ describe('hasPeAuthenticodeSignatureInBuffer', () => {
   it('returns false for non-PE input', () => {
     expect(hasPeAuthenticodeSignatureInBuffer(Buffer.from('not a pe file'))).toBe(false)
   })
+
+  it('returns false when the optional header is truncated', () => {
+    const buffer = Buffer.alloc(0x40)
+    buffer.writeUInt16LE(0x5a4d, 0)
+    buffer.writeUInt32LE(0x28, 0x3c)
+    buffer.writeUInt32LE(0x00004550, 0x28)
+
+    expect(hasPeAuthenticodeSignatureInBuffer(buffer)).toBe(false)
+  })
 })
