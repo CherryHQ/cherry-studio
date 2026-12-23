@@ -371,8 +371,9 @@ export class TreeDir extends TreeNode {
     const normalized = target.replace(/\\/g, '/')
     if (normalized === this._path) return this
     let rel: string
-    if (normalized.startsWith(`${this._path}/`)) {
-      rel = normalized.slice(this._path.length + 1)
+    const prefix = this._path === '/' ? '/' : `${this._path}/`
+    if (normalized.startsWith(prefix)) {
+      rel = normalized.slice(prefix.length)
     } else if (normalized.startsWith('/')) {
       return null
     } else {

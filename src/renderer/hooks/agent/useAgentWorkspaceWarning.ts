@@ -3,8 +3,9 @@ import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
+import { getInlineFilePathHomePath } from '@renderer/utils/filePath'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import { createFilePathHandle, isUnsafeWorkspaceRootPath } from '@shared/utils/file'
+import { createFilePathHandle, isBroadWorkspaceRootPath } from '@shared/utils/file'
 
 const logger = loggerService.withContext('useAgentWorkspaceWarning')
 
@@ -18,10 +19,6 @@ export function useAgentWorkspaceWarning(workspacePath: string | undefined, enab
       setWarning(undefined)
       return
     }
-    if (isUnsafeWorkspaceRootPath(workspacePath)) {
-      setWarning(t('agent.session.workspace_status.unsafe_root', { path: workspacePath }))
-      return
-    }
 
     let cancelled = false
     void (async () => {
@@ -31,10 +28,14 @@ export function useAgentWorkspaceWarning(workspacePath: string | undefined, enab
           createFilePathHandle(AbsoluteFilePathSchema.parse(workspacePath))
         )
         if (cancelled) return
+        if (meta?.kind !== 'directory') {
+          setWarning(t('agent.session.workspace_status.inaccessible', { path: workspacePath }))
+          return
+        }
         setWarning(
-          meta?.kind === 'directory'
-            ? undefined
-            : t('agent.session.workspace_status.inaccessible', { path: workspacePath })
+          isBroadWorkspaceRootPath(workspacePath, getInlineFilePathHomePath())
+            ? t('agent.session.workspace_status.broad_root', { path: workspacePath })
+            : undefined
         )
       } catch (error) {
         logger.warn('Failed to check agent workspace path status', error as Error)

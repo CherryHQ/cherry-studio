@@ -97,20 +97,35 @@ it('refreshes expanded children and an active search without changing the expans
   expect(result.current.effectiveExpandedIds.has('src')).toBe(true)
 })
 
-it('blocks unsafe filesystem root workspace paths without creating a directory tree or watcher', async () => {
-  const beforeCalls = disk.nextId
-  const { result } = renderHook(() =>
+it('keeps filesystem root file search non-recursive at depth 1', async () => {
+  const listSpy = vi.fn(async () => [])
+  vi.stubGlobal('api', {
+    ...originalApi,
+    file: {
+      ...originalApi?.file,
+      listDirectoryEntries: listSpy
+    }
+  })
+  renderHook(() =>
     useArtifactFileTreeModel({
       workspacePath: '/',
       treeOpen: true,
       expandedIds: new Set(),
-      searchKeyword: '',
+      searchKeyword: 'usr',
       enableFileSearch: true,
       selectedFile: null,
       onExpandedIdsChange: () => {}
     })
   )
-  expect(result.current.errorKind).toBe('invalid_path')
-  expect(result.current.filteredTree).toEqual([])
-  expect(disk.nextId).toBe(beforeCalls)
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(250)
+  })
+  expect(listSpy).toHaveBeenCalledWith(
+    '/',
+    expect.objectContaining({
+      recursive: false,
+      maxDepth: 1,
+      searchPattern: 'usr'
+    })
+  )
 })

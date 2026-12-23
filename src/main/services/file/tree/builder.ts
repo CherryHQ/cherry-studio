@@ -14,7 +14,7 @@ import {
   DIRECTORY_TREE_WATCH_MAX_DIRS,
   type DirectoryTreeCoverage,
   type DirectoryTreeOptions,
-  isUnsafeWorkspaceRootPath,
+  isFilesystemRootPath,
   type SerializedTreeNode,
   TreeDir,
   TreeDirRoot,
@@ -216,6 +216,14 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     return this.ignorePredicate?.(normalized) ?? false
   }
 
+  private get rootChildPrefix(): string {
+    return this.rootPath === '/' ? '/' : `${this.rootPath}/`
+  }
+
+  private isDescendantPath(absPath: string): boolean {
+    return absPath !== this.rootPath && absPath.startsWith(this.rootChildPrefix)
+  }
+
   private withinDepthBudget(absPath: string): boolean {
     const relative = path.posix.relative(this.rootPath, absPath)
     if (!relative || relative === '..' || relative.startsWith('../')) return false
@@ -224,9 +232,6 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
   }
 
   async init(): Promise<void> {
-    if (isUnsafeWorkspaceRootPath(this.rootPath)) {
-      throw new Error(`Refused to build directory tree for unsafe root path: ${this.rootPath}`)
-    }
     if (this.options.respectGitignore) {
       this.ignorePredicate = await loadGitignorePredicate(this.rootPath)
     }
@@ -256,8 +261,8 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     await this.runInitialScan()
     if (this.disposed) throw new Error('Directory observation interrupted during initial scan')
 
-    // Stage 2: Gate watcher attachment on explicit watch opt-in and discovered directory budget.
-    if (!this.options.watch) {
+    // Stage 2: Gate watcher attachment on explicit watch opt-in, filesystem root safety, and directory budget.
+    if (!this.options.watch || isFilesystemRootPath(this.rootPath)) {
       this._coverage = 'static'
       this.initialEvents = null
       return
@@ -560,7 +565,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     }
 
     const evPath = normalizePath(ev.path)
-    if (evPath !== this.rootPath && !evPath.startsWith(`${this.rootPath}/`)) return
+    if (evPath !== this.rootPath && !this.isDescendantPath(evPath)) return
     if (evPath !== this.rootPath && !this.withinDepthBudget(evPath)) return
     if (this.shouldIgnorePath(evPath)) return
 
@@ -614,7 +619,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     emit: boolean
   ): TreeNode | null {
     if (absPath === this.rootPath) return this.root
-    if (!absPath.startsWith(`${this.rootPath}/`)) return null
+    if (!this.isDescendantPath(absPath)) return null
 
     const existing = this.map.get(absPath)
     if (existing) {
@@ -661,7 +666,7 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
       this.removeNode(absPath, /* emit */ false)
     }
     if (absPath === this.rootPath) return this.root
-    if (!absPath.startsWith(`${this.rootPath}/`)) return null
+    if (!this.isDescendantPath(absPath)) return null
 
     const parentPath = normalizePath(path.posix.dirname(absPath))
     const parent = this.ensureDirectory(parentPath)

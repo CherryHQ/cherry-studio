@@ -8,7 +8,7 @@ import { joinPath } from '@renderer/utils/path'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import {
   type DirectoryTreeOptions,
-  isUnsafeWorkspaceRootPath,
+  isFilesystemRootPath,
   type TreeDir,
   type TreeDirRoot,
   type TreeNode
@@ -236,9 +236,10 @@ function useArtifactFileSearch(workspacePath: string | undefined, searchKeyword:
     if (!workspacePath || !trimmedSearch) return
     const generation = Symbol()
     searchGenerationRef.current = generation
+    const isFsRoot = isFilesystemRootPath(workspacePath)
     const entries = await window.api.file.listDirectoryEntries(AbsoluteFilePathSchema.parse(workspacePath), {
-      recursive: true,
-      maxDepth: ARTIFACT_FILE_SEARCH_MAX_DEPTH,
+      recursive: !isFsRoot,
+      maxDepth: isFsRoot ? 1 : ARTIFACT_FILE_SEARCH_MAX_DEPTH,
       includeHidden: false,
       includeFiles: true,
       includeDirectories: false,
@@ -409,9 +410,8 @@ export function useArtifactFileTreeModel({
   onExpandedIdsChange
 }: UseArtifactFileTreeModelParams): ArtifactFileTreeModel {
   const workspacePathResult = workspacePath ? AbsoluteFilePathSchema.safeParse(workspacePath) : null
-  const unsafeWorkspacePath = Boolean(workspacePath && isUnsafeWorkspaceRootPath(workspacePath))
-  const validWorkspacePath = workspacePathResult?.success && !unsafeWorkspacePath ? workspacePathResult.data : undefined
-  const invalidWorkspacePath = Boolean(workspacePath && (!workspacePathResult?.success || unsafeWorkspacePath))
+  const validWorkspacePath = workspacePathResult?.success ? workspacePathResult.data : undefined
+  const invalidWorkspacePath = Boolean(workspacePath && !workspacePathResult?.success)
 
   useEffect(() => {
     if (invalidWorkspacePath) {

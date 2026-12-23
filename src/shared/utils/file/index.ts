@@ -49,7 +49,8 @@ export {
 } from './tree'
 export { fileUrlToPath, isDangerExt, normalizeExt, toFileUrl, toSafeFileUrl, tryFileUrlToPath } from './url'
 export {
-  getUnsafeWorkspaceRootReason,
-  isUnsafeWorkspaceRootPath,
-  type UnsafeWorkspaceRootReason
+  type BroadWorkspaceRootReason,
+  getBroadWorkspaceRootReason,
+  isBroadWorkspaceRootPath,
+  isFilesystemRootPath
 } from './workspacePath'

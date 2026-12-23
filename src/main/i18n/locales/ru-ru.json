@@ -78,7 +78,6 @@
   "agent.session.workspace_status.not_directory": "Путь к рабочей области не является каталогом: {{path}}",
   "agent.session.workspace_status.outside_root": "Путь к системной рабочей области находится вне управляемого корня рабочих областей: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Перенос системной рабочей области требует восстановления: {{path}}",
-  "agent.session.workspace_status.unsafe_root": "Путь к рабочей области не может быть корнем файловой системы или системным каталогом: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Неподдерживаемый тип рабочей области: {{type}}",
   "agent.task.converted_heartbeat_name": "Пульс {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown не поддерживается в Windows ARM64, поскольку встроенный конвертер документов не имеет нативной сборки для этой платформы. Переустановка зависимостей не устранит это ограничение.",

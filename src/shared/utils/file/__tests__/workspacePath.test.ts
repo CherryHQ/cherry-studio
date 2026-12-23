@@ -1,50 +1,41 @@
 import { describe, expect, it } from 'vitest'
 
-import { getUnsafeWorkspaceRootReason, isUnsafeWorkspaceRootPath } from '../workspacePath'
+import { getBroadWorkspaceRootReason, isBroadWorkspaceRootPath, isFilesystemRootPath } from '../workspacePath'
 
-describe('workspacePath safety guard', () => {
+describe('workspacePath broad-root classification', () => {
   it.each(['/', '///', '/tmp/..', '/Users/..', 'C:\\', 'C:/', 'C:\\foo\\..', '\\\\server\\share'])(
-    'flags filesystem root %s as filesystem_root',
+    'identifies filesystem root %s',
     (candidate) => {
-      expect(getUnsafeWorkspaceRootReason(candidate)).toBe('filesystem_root')
-      expect(isUnsafeWorkspaceRootPath(candidate)).toBe(true)
+      expect(isFilesystemRootPath(candidate)).toBe(true)
+      expect(getBroadWorkspaceRootReason(candidate)).toBe('filesystem_root')
+      expect(isBroadWorkspaceRootPath(candidate)).toBe(true)
     }
   )
 
   it.each([
-    '/System',
-    '/System/',
-    '/Library',
-    '/Applications',
-    '/Volumes',
-    '/private',
-    '/usr',
-    '/etc',
-    '/var',
-    '/dev',
-    '/proc',
-    '/sys',
-    '/Users',
-    'C:\\Windows',
-    'C:/Program Files',
-    'C:\\Program Files (x86)',
-    'C:\\ProgramData',
-    'C:\\Users'
-  ])('flags top-level OS directory %s as system_directory', (candidate) => {
-    expect(getUnsafeWorkspaceRootReason(candidate)).toBe('system_directory')
-    expect(isUnsafeWorkspaceRootPath(candidate)).toBe(true)
+    ['/Users/alice', '/Users/alice'],
+    ['/Users/alice/', '/Users/alice'],
+    ['/Users/alice/docs/..', '/Users/alice'],
+    ['C:\\Users\\Alice', 'C:\\Users\\alice\\'],
+    ['C:/Users/Alice', 'C:\\Users\\alice']
+  ])('identifies home directory %s (home=%s) as home_directory', (candidate, homeDir) => {
+    expect(isFilesystemRootPath(candidate)).toBe(false)
+    expect(getBroadWorkspaceRootReason(candidate, homeDir)).toBe('home_directory')
+    expect(isBroadWorkspaceRootPath(candidate, homeDir)).toBe(true)
   })
 
   it.each([
     '/tmp/project',
     '/var/folders/ab/cd/T/workspace',
     '/Users/alice/projects/cherry-studio',
+    '/etc',
     'C:\\Users\\alice\\projects\\cherry-studio',
     '\\\\server\\share\\project',
     'relative/path',
     ''
-  ])('allows legitimate workspace or non-root path %s', (candidate) => {
-    expect(getUnsafeWorkspaceRootReason(candidate)).toBeNull()
-    expect(isUnsafeWorkspaceRootPath(candidate)).toBe(false)
+  ])('treats specific directory %s as non-broad', (candidate) => {
+    expect(isFilesystemRootPath(candidate)).toBe(false)
+    expect(getBroadWorkspaceRootReason(candidate, '/Users/alice')).toBeNull()
+    expect(isBroadWorkspaceRootPath(candidate, '/Users/alice')).toBe(false)
   })
 })

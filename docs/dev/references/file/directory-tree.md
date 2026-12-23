@@ -84,17 +84,16 @@ by their owning consumers.
 `createDirectoryTree(rootPath, options, observations)` is asynchronous and follows a **scan-first,
 watch-gate** lifecycle:
 
-1. Reject unsafe filesystem roots and top-level OS system directories (`isUnsafeWorkspaceRootPath`)
-   before scanning or allocating watcher handles.
-2. Run a bounded initial scan first:
+1. Run a bounded initial scan first:
    - When `maxDepth === 1` (the default shallow mode), enumerate direct entries with
      `fs.promises.readdir(..., { withFileTypes: true })` without spawning ripgrep.
    - When `maxDepth > 1`, run bounded ripgrep/directory enumeration with hard depth, entry,
      timeout, and stat-concurrency ceilings.
-3. Attach a native watcher only when `watch !== false`, the initial scan was not truncated, and the
-   discovered directory count is within `DIRECTORY_TREE_WATCH_MAX_DIRS` (500). If watcher readiness
-   fails or times out, the builder closes the watcher and degrades `coverage` to `'degraded'` while
-   keeping the initial snapshot usable.
+2. Attach a native watcher only when `watch !== false`, the root is not a filesystem root
+   (`isFilesystemRootPath`), the initial scan was not truncated, and the discovered directory count
+   is within `DIRECTORY_TREE_WATCH_MAX_DIRS` (500). Filesystem roots degrade automatically to static
+   snapshots (`coverage: 'static'`). If watcher readiness fails or times out, the builder closes the
+   watcher and degrades `coverage` to `'degraded'` while keeping the initial snapshot usable.
 
 ### 3.1 Options
 

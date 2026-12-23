@@ -78,7 +78,6 @@
   "agent.session.workspace_status.not_directory": "La ruta del espacio de trabajo no es una carpeta: {{path}}",
   "agent.session.workspace_status.outside_root": "La ruta del espacio de trabajo del sistema está fuera de la raíz de espacios de trabajo gestionada: {{path}}",
   "agent.session.workspace_status.relocation_pending": "La reubicación del espacio de trabajo del sistema requiere recuperación: {{path}}",
-  "agent.session.workspace_status.unsafe_root": "La ruta del espacio de trabajo no puede ser la raíz del sistema de archivos ni un directorio del sistema: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Tipo de espacio de trabajo no compatible: {{type}}",
   "agent.task.converted_heartbeat_name": "Latido de {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown no es compatible con Windows ARM64 porque el conversor de documentos incluido no tiene una versión nativa para esta plataforma. Reinstalar las dependencias no resolverá esta limitación.",

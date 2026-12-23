@@ -577,13 +577,17 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
     }
   })
 
-  it('refuses unsafe filesystem root paths without spawning a scan or watcher', async () => {
+  it('serves filesystem root `/` as a shallow static snapshot without attaching a watcher', async () => {
     const watcherSpy = vi.spyOn(watcherModule, 'createDirectoryWatcher')
+    const builder = await createDirectoryTree('/')
     try {
-      await expect(createDirectoryTree('/')).rejects.toThrow(/unsafe root path/i)
+      expect(builder.root.path).toBe('/')
+      expect(builder.coverage).toBe('static')
+      expect(Object.keys(builder.root.children).length).toBeGreaterThan(0)
       expect(watcherSpy).not.toHaveBeenCalled()
     } finally {
       watcherSpy.mockRestore()
+      await builder.disposeAsync()
     }
   })
 
