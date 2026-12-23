@@ -151,4 +151,23 @@ describe('RichEditor toolbar keyboard interaction', () => {
     await waitFor(() => expect(enabled[2]).toHaveAttribute('tabindex', '0'))
     expect(enabled[0]).toHaveAttribute('tabindex', '-1')
   })
+
+  it('keeps editor focus on a pointer click and re-enters the toolbar on the clicked button', async () => {
+    const user = userEvent.setup()
+    await renderEditor()
+    const enabled = enabledToolbarButtons()
+    await tabIntoToolbar(user)
+
+    const editor = document.querySelector<HTMLElement>('.ProseMirror')
+    expect(editor).not.toBeNull()
+    act(() => editor!.focus())
+    expect(editor).toHaveFocus()
+
+    await user.click(enabled[2])
+    // mousedown is prevented, so the click must not steal focus from the editor
+    expect(editor).toHaveFocus()
+
+    await user.tab({ shift: true })
+    await waitFor(() => expect(enabled[2]).toHaveFocus())
+  })
 })
