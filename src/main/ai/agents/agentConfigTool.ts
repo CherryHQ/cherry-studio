@@ -54,7 +54,12 @@ import type { AssistantReplyLanguage } from '@shared/data/types/assistant'
 import { type Model, parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { type CherryIpColorId, type CherryIpOutfitId, parseCherryIpAvatarSpec } from '@shared/utils/cherryIpAvatar'
+import {
+  type CherryIpColorId,
+  type CherryIpOutfitId,
+  parseCherryIpAvatarSpec,
+  pickRandomCherryIpAvatar
+} from '@shared/utils/cherryIpAvatar'
 import { toAvatarEmoji } from '@shared/utils/emoji'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
@@ -198,7 +203,7 @@ function applySettingsInput(
   if (input.emoji !== undefined) {
     const emoji = toAvatarEmoji(input.emoji)
     if (!emoji && !creating) throw new Error(`'emoji' must be a single emoji (got "${input.emoji}").`)
-    patch.avatar = emoji ?? DEFAULT_AGENT_CREATE_AVATAR
+    patch.avatar = emoji ?? pickRandomCherryIpAvatar()
   }
   if (input.model !== undefined) patch.model = resolveModel(input.model, agentType)
   if (input.permissionMode !== undefined) patch.permissionMode = resolvePermissionMode(input.permissionMode, agentType)
@@ -577,7 +582,7 @@ function planAgentCreate(input: z.infer<typeof CreateAgentToolInputSchema>, fall
     ...form,
     model,
     permissionMode: form.permissionMode || caps.createDefaults.permissionMode,
-    avatar: form.avatar || DEFAULT_AGENT_CREATE_AVATAR
+    avatar: form.avatar || pickRandomCherryIpAvatar()
   }
   return { blank, created, model }
 }

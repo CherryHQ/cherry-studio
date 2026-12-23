@@ -364,15 +364,13 @@ export function LocalAgentDirectory({
             />
             <InputGroupAddon align="inline-end" className="gap-0 pr-1">
               {query && (
-                <Tooltip content={t('common.clear')}>
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t('common.clear')}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => setQuery('')}>
-                    <X className="lucide-custom size-3 text-muted-foreground" />
-                  </InputGroupButton>
-                </Tooltip>
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label={t('common.clear')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setQuery('')}>
+                  <X className="lucide-custom size-3 text-muted-foreground" />
+                </InputGroupButton>
               )}
               <Tooltip content={t('local_agents.detect')}>
                 <InputGroupButton

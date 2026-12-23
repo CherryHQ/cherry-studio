@@ -59,8 +59,7 @@ describe('AgentTurnDiffBar', () => {
       fileHunks: new Map(),
       totalAdditions: 10,
       totalDeletions: 3,
-      toolCallIds: ['tc-1'],
-      fingerprint: 'fp'
+      toolCallIds: ['tc-1']
     }
 
     render(<AgentTurnDiffBar summary={summary} onReview={onReview} />)

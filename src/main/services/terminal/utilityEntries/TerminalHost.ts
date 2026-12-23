@@ -1224,7 +1224,8 @@ export class TerminalHost {
     if (resource.state.process.kind === 'running' || resource.state.process.kind === 'starting')
       resource.state.process = { kind: 'closing' }
     this.changed(resource)
-    const cleanup = await resource.backend.close()
+    const stopJobs = reason === 'user' || reason === 'task_stop' || reason === 'terminal_close'
+    const cleanup = await resource.backend.close(stopJobs)
     resource.state.cleanup = cleanup
     this.changed(resource)
   }
