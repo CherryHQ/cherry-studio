@@ -3,7 +3,7 @@
  * that answered for the conversation's next turn.
  */
 import type { LanguageModelV3 } from '@ai-sdk/provider'
-import { wrapLanguageModel } from 'ai'
+import { type UIMessageChunk, wrapLanguageModel } from 'ai'
 
 import { application } from '@application'
 import { boundAnthropicDefaultMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
@@ -12,6 +12,7 @@ import type { CreateRetryableWrapOptions, RetryPolicy } from '@main/ai/runtime/a
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
 import { modelService } from '@main/data/services/ModelService'
 import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import type { ModelSnapshot } from '@shared/data/types/message'
 import { createUniqueModelId, ENDPOINT_TYPE, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { CherryCloudAutoProfile } from '@shared/ipc/schemas/cherryCloud'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
@@ -21,9 +22,6 @@ import { stripClaudeContextMarker } from '@shared/utils/model'
 import { autoChoiceStore } from './choiceStore'
 import { createAutoFirstContentGate, shouldAutoFallBack } from './fallback'
 import { type AutoModelSpec, type AutoReasoning, buildAutoTurnPlan, nextAutoChoice } from './turnPlan'
-
-/** The virtual model a user selects for Auto; it never reaches the Cloud API. */
-export const CHERRY_CLOUD_AUTO_MODEL_ID = createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, 'auto')
 
 const AUTO_GATEWAY_ADDRESS = formatGatewayModelId(CHERRY_CLOUD_PROVIDER_ID, 'auto')
 
@@ -285,4 +283,38 @@ export function autoRetryOptions(
       return answered && answered !== primaryUniqueModelId ? answered : undefined
     }
   }
+}
+
+/** The snapshot of the real model an Auto turn answered on, named from the catalog. */
+export function autoAnsweredModelSnapshot(uniqueModelId: UniqueModelId): ModelSnapshot {
+  const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+  let name = modelId
+  try {
+    name = modelService.getByKey(providerId, modelId).name || modelId
+  } catch {
+    // A model that left the catalog keeps its id as its name.
+  }
+  return { id: modelId, name, provider: providerId }
+}
+
+/** Reports the model an Auto turn answered on in the reply's metadata, once its first content arrives. */
+export function withAutoAnsweredModel(
+  stream: ReadableStream<UIMessageChunk>,
+  route: Pick<AutoTurnRoute, 'answeredModelId'>
+): ReadableStream<UIMessageChunk> {
+  let reported = false
+  return stream.pipeThrough(
+    new TransformStream<UIMessageChunk, UIMessageChunk>({
+      transform(chunk, controller) {
+        controller.enqueue(chunk)
+        const answered = reported ? null : route.answeredModelId()
+        if (!answered) return
+        reported = true
+        controller.enqueue({
+          type: 'message-metadata',
+          messageMetadata: { answeredModel: autoAnsweredModelSnapshot(answered) }
+        })
+      }
+    })
+  )
 }

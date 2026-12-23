@@ -26,15 +26,10 @@ vi.mock('@application', async () =>
 )
 vi.mock('@main/data/services/ModelService', () => ({ modelService: { getByKey: mocks.getByKey } }))
 
-const {
-  autoRetryOptions,
-  autoRetryPolicy,
-  CHERRY_CLOUD_AUTO_MODEL_ID,
-  measureAutoTurnBody,
-  measureAutoTurnMessages,
-  routeCherryCloudAutoTurn
-} = await import('../autoTurn')
+const { autoRetryOptions, autoRetryPolicy, measureAutoTurnBody, measureAutoTurnMessages, routeCherryCloudAutoTurn } =
+  await import('../autoTurn')
 const { ModelUnavailableError } = await import('@main/ai/provider/cherryCloud')
+const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('@shared/data/presets/cherryai')
 
 const id = (modelId: string) => `cherryai-subscription::${modelId}` as const
 

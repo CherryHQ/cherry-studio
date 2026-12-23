@@ -3,6 +3,8 @@ import { createUniqueModelId } from '@shared/data/types/model'
 export const CHERRYAI_PROVIDER_ID = 'cherryai' as const
 export const CHERRYAI_PROVIDER_NAME = 'CherryAI' as const
 export const CHERRY_CLOUD_PROVIDER_ID = 'cherryai-subscription' as const
+/** The virtual model a user selects for Cherry Cloud Auto; main routes each turn to a real model. */
+export const CHERRY_CLOUD_AUTO_MODEL_ID = createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, 'auto')
 export const CHERRYAI_DEFAULT_MODEL_ID = 'qwen' as const
 export const CHERRYAI_DEFAULT_MODEL_NAME = 'Qwen' as const
 export const CHERRYAI_DEFAULT_MODEL_GROUP = 'Qwen' as const
