@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
 import { type Span, SpanStatusCode } from '@opentelemetry/api'
@@ -362,6 +363,8 @@ export interface AgentSessionRuntimeSnapshot {
 export interface AgentSessionInteractionState {
   autoApproveHeadlessTools?: boolean
   readonlyEventTurn?: boolean
+  /** Current user-turn attachments that read-only tools may access. */
+  attachmentPaths?: readonly string[]
   currentTurn: 'none' | 'interactive' | 'headless'
   userResponse: 'unavailable' | 'stream' | 'message'
 }
@@ -5707,11 +5710,15 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = this.liveTurn(entry)
     const execution = entry.runtimeState.execution
     const currentTurn = turn ? (turn.headless === true ? 'headless' : 'interactive') : 'none'
+    const attachmentPaths = extractAttachmentPaths(turn?.userMessage)
+    const attachments = attachmentPaths.length > 0 ? { attachmentPaths } : {}
     if (execution.kind === 'run-handoff') {
       const replyTurn = execution.reply.turn
+      const replyAttachments = extractAttachmentPaths(replyTurn.userMessage)
       return {
         currentTurn,
         userResponse: replyTurn.headless ? 'unavailable' : 'stream',
+        ...(replyAttachments.length > 0 ? { attachmentPaths: replyAttachments } : {}),
         ...(replyTurn.headless === true && replyTurn.autoApproveHeadlessTools === true
           ? { autoApproveHeadlessTools: true }
           : {}),
@@ -5721,6 +5728,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const unattended: AgentSessionInteractionState = {
       currentTurn,
       userResponse: 'unavailable',
+      ...attachments,
       ...(currentTurn === 'headless' && turn?.autoApproveHeadlessTools === true
         ? { autoApproveHeadlessTools: true }
         : {}),
@@ -5733,15 +5741,15 @@ export class AgentSessionRuntimeService extends BaseService {
       }
       // A background wake is deliberately an independent interaction. It must not attach approval
       // UI to a prior turn's stream merely because the receive-only projection is still opening.
-      if (execution.kind === 'autonomous-turn') return { currentTurn, userResponse: 'message' }
+      if (execution.kind === 'autonomous-turn') return { currentTurn, userResponse: 'message', ...attachments }
       const hasStream =
         hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
-      return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }
+      return { currentTurn, userResponse: hasStream ? 'stream' : 'message', ...attachments }
     }
     if (currentTurn !== 'interactive') return unattended
     const hasStream =
       hasAgentSessionRuntimeOpenStream(entry.runtimeState, turn) && turn !== undefined && this.isTurnLive(entry, turn)
-    return { currentTurn, userResponse: hasStream ? 'stream' : 'message' }
+    return { currentTurn, userResponse: hasStream ? 'stream' : 'message', ...attachments }
   }
 
   private startRuntimeRootSpan(
@@ -6459,6 +6467,14 @@ function extractMessageText(message: AgentSessionMessageEntity): string {
       .map((part) => part.text)
       .join('\n') ?? ''
   )
+}
+
+function extractAttachmentPaths(message: AgentSessionMessageEntity | undefined): string[] {
+  const paths: string[] = []
+  for (const part of message?.data?.parts ?? []) {
+    if (part.type === 'file' && part.url.startsWith('file://')) paths.push(fileURLToPath(part.url))
+  }
+  return paths
 }
 
 function runInputOutcome(inputs: readonly NativeInputState[]): NativeInputState | undefined {

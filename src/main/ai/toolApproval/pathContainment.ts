@@ -19,6 +19,8 @@ export interface PathContainmentOptions {
   readonly basePath: string
   readonly requiredRoots: readonly string[]
   readonly optionalRoots?: readonly string[]
+  /** Exact files matched only as themselves after resolving symlinks; never as directory roots. */
+  readonly allowedFiles?: readonly string[]
   readonly allowMissingTarget: boolean
   readonly allowMissingRoots?: boolean
 }
@@ -62,7 +64,22 @@ export async function isPathWithinAllowedRoots(options: PathContainmentOptions):
     ...canonicalRequired.filter((root): root is string => root !== undefined),
     ...canonicalOptional.filter((root): root is string => root !== undefined)
   ]
-  return roots.some((root) => isSameOrInside(canonicalTarget, root))
+  if (roots.some((root) => isSameOrInside(canonicalTarget, root))) return true
+
+  const allowedFiles = await Promise.all((options.allowedFiles ?? []).map(canonicalAllowedFile))
+  return allowedFiles.some(
+    (file) => file !== undefined && isSameOrInside(canonicalTarget, file) && isSameOrInside(file, canonicalTarget)
+  )
+}
+
+async function canonicalAllowedFile(candidate: string): Promise<string | undefined> {
+  const canonical = await canonicalizePathForContainment(path.resolve(candidate), { allowMissing: false })
+  if (!canonical) return undefined
+  try {
+    return (await fs.promises.stat(canonical)).isFile() ? canonical : undefined
+  } catch {
+    return undefined
+  }
 }
 
 function canonicalPathForContainmentSync(candidatePath: string): string | undefined {
