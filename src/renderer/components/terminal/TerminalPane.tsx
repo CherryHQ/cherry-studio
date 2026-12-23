@@ -18,6 +18,7 @@ import { terminalTextSuffix } from './terminalText'
 export function TerminalPane({
   active,
   resourceId,
+  agentAvatar,
   resizeSuspended,
   renderHeader,
   renderHeaderMenu,
@@ -26,6 +27,7 @@ export function TerminalPane({
   sessionId: string
   active: boolean
   resourceId?: string | null
+  agentAvatar?: string
   resizeSuspended?: boolean
   onNewTerminal?: () => void
   renderHeader?: (controls: ReactNode) => ReactNode
@@ -78,6 +80,7 @@ export function TerminalPane({
               resource={resource}
               presentation={terminal.presentation(resource)}
               active={active}
+              agentAvatar={agentAvatar}
               resizeSuspended={resizeSuspended ?? (panel.layoutAnimationPending || panel.paneResizing)}
               onResource={terminal.update}
               takeControlOnAttach={terminal.claimId === resource.id}
