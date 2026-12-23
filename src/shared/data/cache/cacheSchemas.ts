@@ -206,7 +206,10 @@ export type UseCacheSchema = {
 
   // Agent management
   'agent.session.waiting_id_map': Record<string, boolean>
-  'local_agent.versions': Record<string, { path: string; current?: string; latest?: string; canUpgrade: boolean }>
+  'local_agent.versions': Record<
+    string,
+    { path: string; current?: string; latest?: string; canUpgrade: boolean; upgradeHint?: string }
+  >
   'code_cli.versions': Record<string, { snapshot?: BinaryToolSnapshot; latest?: string }>
   'agent.prompt_suggestion.${sessionId}': { turnKey: string; text: string } | null
   // Per-session composer draft. Renderer memory only; app restart discards it.

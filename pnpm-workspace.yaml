@@ -185,6 +185,9 @@ patchedDependencies:
   # Drop task validators after terminal reads, pushed completion or abandoned waits.
   # Remove when the SDK handles those paths without releaseTaskOutputCheck.
   "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch
+  # Tolerate unknown Responses output items/chunks and non-standard error frames (#20940).
+  # Remove when upstream @ai-sdk/xai loosens its Responses schemas or Cherry moves to #21945.
+  "@ai-sdk/xai@3.0.126": patches/@ai-sdk__xai@3.0.126.patch
 
 allowBuilds:
   "@google/genai": false
@@ -245,13 +248,13 @@ minimumReleaseAgeExclude:
   - "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.355"
   - "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.355"
   - "@anthropic-ai/claude-agent-sdk@0.3.355"
-  - "@cherrystudio/computer-use-darwin-arm64@0.4.1"
-  - "@cherrystudio/computer-use-darwin-x64@0.4.1"
-  - "@cherrystudio/computer-use-win32-arm64@0.4.1"
-  - "@cherrystudio/computer-use@0.4.1"
-  - "@cherrystudio/computer-use-linux-arm64@0.4.1"
-  - "@cherrystudio/computer-use-linux-x64@0.4.1"
-  - "@cherrystudio/computer-use-win32-x64@0.4.1"
+  - "@cherrystudio/computer-use-darwin-arm64@0.4.2"
+  - "@cherrystudio/computer-use-darwin-x64@0.4.2"
+  - "@cherrystudio/computer-use-win32-arm64@0.4.2"
+  - "@cherrystudio/computer-use@0.4.2"
+  - "@cherrystudio/computer-use-linux-arm64@0.4.2"
+  - "@cherrystudio/computer-use-linux-x64@0.4.2"
+  - "@cherrystudio/computer-use-win32-x64@0.4.2"
   - "mediabunny@1.58.0"
   - electron@45.8.2
   - "@pierre/diffs@1.6.1"

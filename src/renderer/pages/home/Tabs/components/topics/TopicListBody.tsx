@@ -4,7 +4,7 @@ import type { RefObject } from 'react'
 import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Kbd, Tooltip } from '@cherrystudio/ui'
+import { Kbd } from '@cherrystudio/ui'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
@@ -429,18 +429,16 @@ const TopicRow = memo(function TopicRow({
       )}
       <ResourceList.ItemActions pinned={topic.pinned && showPinAction}>
         {showPinAction && (
-          <Tooltip title={topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')} delay={500}>
-            <ResourceList.ItemAction
-              aria-label={topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')}
-              aria-pressed={topic.pinned}
-              className={cn(topic.pinned && 'text-foreground')}
-              onClick={(event) => {
-                event.stopPropagation()
-                void onPinTopic(topic)
-              }}>
-              <PinIcon size={14} className={cn('size-3.5!', topic.pinned && 'fill-current')} />
-            </ResourceList.ItemAction>
-          </Tooltip>
+          <ResourceList.ItemAction
+            aria-label={topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')}
+            aria-pressed={topic.pinned}
+            className={cn(topic.pinned && 'text-foreground')}
+            onClick={(event) => {
+              event.stopPropagation()
+              void onPinTopic(topic)
+            }}>
+            <PinIcon size={14} className={cn('size-3.5!', topic.pinned && 'fill-current')} />
+          </ResourceList.ItemAction>
         )}
       </ResourceList.ItemActions>
     </ResourceList.Item>

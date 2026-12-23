@@ -1723,6 +1723,7 @@
   "code.tool_parameters": "Cài đặt tham số",
   "code.update_manually": "Hãy cập nhật bằng phương thức cài đặt ban đầu.",
   "code.update_to": "Cập nhật lên {{version}}",
+  "code.update_with_command": "Cập nhật bằng lệnh: {{command}}",
   "code.upgrade_success": "Nâng cấp thành công",
   "code.upgrade_to": "Nâng cấp lên {{version}}",
   "code.upgrading_to": "Đang nâng cấp lên {{version}}…",
