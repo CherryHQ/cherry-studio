@@ -14,7 +14,7 @@ import MessageImageBlock from '../../blocks/MessageImageBlock'
 import ChatMarkdown from '../../markdown/ChatMarkdown'
 import Link from '../../markdown/Link'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
-import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
+import { AgentToolsType, type ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { ToolText, useIsStreaming } from '../shared/GenericTools'
@@ -35,6 +35,13 @@ type GenericToolProps = {
 }
 
 const RAW_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
+
+// Claude Code projects these tools as generic calls whose titles are fixed English names.
+const GENERIC_TOOL_LABEL_KEYS = new Map<string, string>([
+  ['EnterPlanMode', 'message.tools.labels.enterPlanMode'],
+  [AgentToolsType.EnterWorktree, 'message.tools.labels.enterWorktree'],
+  [AgentToolsType.ExitWorktree, 'message.tools.labels.exitWorktree']
+])
 
 function extractCommand(args: unknown): { key: string; command: string } | undefined {
   if (!isPlainRecord(args)) return undefined
@@ -376,8 +383,10 @@ function GenericToolHeader({
   const parsed = parseFunctionCallToolName(tool.name)
   const name =
     parsed && isKnownCherryMcpServer(parsed.serverPart) ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
-  const title =
-    name && (tool.title === name || tool.title === tool.name)
+  const labelKey = tool.name ? GENERIC_TOOL_LABEL_KEYS.get(tool.name) : undefined
+  const title = labelKey
+    ? t(labelKey)
+    : name && (tool.title === name || tool.title === tool.name)
       ? t(builtinToolLabelKey(name), { defaultValue: labelText })
       : labelText
   const Icon = genericCategoryIcon(tool.category)

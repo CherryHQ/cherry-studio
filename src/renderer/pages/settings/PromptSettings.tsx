@@ -109,7 +109,9 @@ export function PromptSettings() {
         label: agent.name,
         group: t('common.agent_other'),
         target: { type: 'agent' as const, id: agent.id },
-        icon: <AvatarGlyph emoji={getAgentAvatarFromConfiguration(agent.configuration)} size={24} />
+        icon: (
+          <AvatarGlyph emoji={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)} size={24} />
+        )
       }))
     ],
     [agentData, assistantData, t]

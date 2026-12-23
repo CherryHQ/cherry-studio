@@ -54,6 +54,32 @@ describe('SessionSendTool', () => {
     expect(screen.getByText('Accepted')).toBeInTheDocument()
   })
 
+  it('uses the localized untitled label for a successful send to an untitled session', () => {
+    const sessionId = 'fa7ce610-ec14-41e0-bdb6-a90dc8f1d131'
+    render(
+      <Harness
+        input={{ target_session_id: sessionId }}
+        output={{
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                ok: true,
+                delivery: {
+                  status: 'accepted',
+                  receiver: { agentId: 'qa-receiver-agent', sessionId },
+                  receiverSnapshot: { agentName: 'QA receiver', sessionName: '' }
+                }
+              })
+            }
+          ]
+        }}
+      />
+    )
+
+    expect(screen.getByText(/^QA receiver \//)).toHaveTextContent(/^QA receiver \/ Untitled session$/)
+  })
+
   it.each([
     ['failed', 'agent.session_delivery.execution_failed'],
     ['interrupted', 'agent.session_delivery.execution_interrupted']
