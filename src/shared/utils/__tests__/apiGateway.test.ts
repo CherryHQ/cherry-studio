@@ -162,6 +162,9 @@ describe('gateway provider slugs (#27432)', () => {
     // the same owner suffix emitted by `getGatewayProviderSlug`.
     expect(findGatewayProviderIdByReadableSegmentOwner('work~fae1d7524c88412092424968c74847b2', ids)).toBe(ownerId)
     expect(findGatewayProviderIdByReadableSegmentOwner('studio~fae1d7524c88412092424968c74847b2', ids)).toBe(ownerId)
+    // A collision-suffixed variant carries the allocation counter after the
+    // owner suffix; stripping it still identifies the owner.
+    expect(findGatewayProviderIdByReadableSegmentOwner('work~fae1d7524c88412092424968c74847b2-2', ids)).toBe(ownerId)
     // No separator, a short/non-UUID suffix, or an unknown owner never resolve.
     expect(findGatewayProviderIdByReadableSegmentOwner('openai', ids)).toBeUndefined()
     expect(findGatewayProviderIdByReadableSegmentOwner('claimant~deadbeef', ids)).toBeUndefined()
@@ -183,25 +186,69 @@ describe('gateway provider slugs (#27432)', () => {
     expect(getGatewayLegacyProviderSegment(claimantId, map)).toBe(claimantId)
   })
 
-  // Fault evidence: renaming the owner frees its old slug in the allocation,
-  // so without the pattern reservation a restored claimant whose raw id
-  // equals the stale segment would claim it unsuffixed, and addresses saved
-  // before the rename would route to the claimant instead of the owner.
-  it('keeps a stale readable segment reserved for its owner after the owner is renamed', () => {
+  // Fault evidence: with a restored claimant present before the rename, the
+  // catalog advertises the claimant at its raw segment and the owner at the
+  // suffixed variant. Reserving the owner's former segment for the owner
+  // after the rename (suffixed claimant) swapped both saved addresses: the
+  // claimant's segment resolved to the owner by suffix and the owner's
+  // suffixed segment resolved to the claimant by allocation. Raw seniority
+  // is unconditional instead — the claimant keeps its exact segment in
+  // every snapshot — and the owner's previously advertised suffixed variant
+  // resolves to it through the counter-stripped owner-suffix fallback.
+  it('keeps both saved addresses with their owners when the owner is renamed', () => {
     const ownerId = 'fae1d752-4c88-4120-9242-4968c74847b2'
-    const staleSegment = 'work~fae1d7524c88412092424968c74847b2'
-    const map = buildGatewayProviderSlugMap([
-      { id: ownerId, name: 'Studio' },
-      { id: staleSegment, name: 'Claimant' },
+    const claimantSegment = 'work~fae1d7524c88412092424968c74847b2'
+    const before = buildGatewayProviderSlugMap([
+      { id: ownerId, name: 'Work' },
+      { id: claimantSegment, name: 'Claimant' },
       { id: 'openai' }
     ])
-    expect(map.get(ownerId)).toBe('studio~fae1d7524c88412092424968c74847b2')
-    expect(map.get(staleSegment)).toBe(`${staleSegment}-2`)
-    // The stale segment still identifies its owner by full-id suffix, and
-    // neither provider's legacy segment is the ambiguous raw segment.
-    expect(findGatewayProviderIdByReadableSegmentOwner(staleSegment, map.keys())).toBe(ownerId)
-    expect(getGatewayLegacyProviderSegment(ownerId, map)).toBe(ownerId)
-    expect(getGatewayLegacyProviderSegment(staleSegment, map)).toBe(`${staleSegment}-2`)
+    const savedOwnerSegment = before.get(ownerId)
+    const savedClaimantSegment = before.get(claimantSegment)
+    expect(savedClaimantSegment).toBe(claimantSegment)
+    expect(savedOwnerSegment).toBe(`${claimantSegment}-2`)
+
+    const after = buildGatewayProviderSlugMap([
+      { id: ownerId, name: 'Studio' },
+      { id: claimantSegment, name: 'Claimant' },
+      { id: 'openai' }
+    ])
+    expect(after.get(ownerId)).toBe('studio~fae1d7524c88412092424968c74847b2')
+    // The claimant's saved segment is still allocated to the claimant, so
+    // allocation-first resolution keeps it there; the owner's saved suffixed
+    // variant is allocated to nobody after the rename and its owner suffix
+    // (after stripping the allocation counter) still identifies the owner.
+    expect(after.get(claimantSegment)).toBe(claimantSegment)
+    expect([...after].find(([, slug]) => slug === savedOwnerSegment)).toBeUndefined()
+    expect(findGatewayProviderIdByReadableSegmentOwner(savedOwnerSegment as string, after.keys())).toBe(ownerId)
+    expect(getGatewayLegacyProviderSegment(ownerId, after)).toBe(ownerId)
+    expect(getGatewayLegacyProviderSegment(claimantSegment, after)).toBe(claimantSegment)
+  })
+
+  // Same rename replay with the suffixed variant also claimed as a raw id:
+  // the owner is advertised at `-3`, and after the rename `-2` stays with
+  // its raw claimant (allocation first) while `-3` resolves to the owner
+  // through the counter-stripped suffix fallback.
+  it('keeps a chain of restored claimants stable across an owner rename', () => {
+    const ownerId = 'fae1d752-4c88-4120-9242-4968c74847b2'
+    const base = 'work~fae1d7524c88412092424968c74847b2'
+    const providersFor = (ownerName: string) => [
+      { id: ownerId, name: ownerName },
+      { id: base, name: 'Claimant' },
+      { id: `${base}-2`, name: 'Claimant Two' }
+    ]
+    const before = buildGatewayProviderSlugMap(providersFor('Work'))
+    expect(before.get(ownerId)).toBe(`${base}-3`)
+    expect(before.get(base)).toBe(base)
+    expect(before.get(`${base}-2`)).toBe(`${base}-2`)
+
+    const after = buildGatewayProviderSlugMap(providersFor('Studio'))
+    expect(after.get(ownerId)).toBe('studio~fae1d7524c88412092424968c74847b2')
+    expect(after.get(base)).toBe(base)
+    expect(after.get(`${base}-2`)).toBe(`${base}-2`)
+    expect(findGatewayProviderIdByReadableSegmentOwner(`${base}-3`, after.keys())).toBe(ownerId)
+    expect(getGatewayLegacyProviderSegment(`${base}-2`, after)).toBe(`${base}-2`)
+    expect(getGatewayLegacyProviderSegment(base, after)).toBe(base)
   })
 
   // Provider ids are case-sensitive distinct records, so allocation and

@@ -268,9 +268,11 @@ to the same owner: the segment's full-id suffix identifies the owner when the
 prefix is in slugified form and the suffix matches the owner's id in its exact
 case. Allocation is case-sensitive and raw ids are senior to generated slugs —
 a generated slug that would collide with a restored raw id is suffixed instead
-of stealing that address — while a stale segment stays reserved by pattern, so
-a restored raw id equal to that stale segment stays suffixed rather than
-claiming it. The legacy
+of stealing that address. Raw seniority is unconditional: a restored raw id
+keeps its exact segment in every snapshot, including after the suffix owner's
+rename, so its address never changes owner on rename; the owner's previously
+advertised suffixed variant instead resolves to it through the owner-suffix
+fallback after stripping the allocation counter. The legacy
 opaque `providerId:apiModelId` address likewise remains
 routable as an alias and stays stable for persistence, so existing clients keep
 working; long-lived internal DeepSeek Harness sessions address models in this

@@ -93,18 +93,23 @@ export function getGatewayProviderSlug(provider: {
 /**
  * Deterministic `providerId → slug` map for a provider list. Sorted by id so
  * every process allocates the same way. Allocation is case-sensitive and no
- * allocated slug ever equals another provider's raw id — except a UUID
- * provider's *stale* segment, handled below. Raw ids are senior: they were
- * routable before readable slugs existed, so a generated slug that would
- * collide with one is suffixed instead of stealing the raw address. That
- * collision can only involve a raw id containing `~` in a restored
- * pre-validation database (creation rejects `~`). The one reservation kept
- * is the stale segment: a restored raw id that is exactly a renamed UUID
- * provider's former readable segment (slugified prefix + that owner's exact
- * suffix) stays suffixed, so addresses saved before the rename keep routing
- * to their owner via the suffix fallback. Suffix candidates likewise skip
- * every raw id, so an allocated slug can never be a later-sorting provider's
- * exact raw address either.
+ * allocated slug ever equals another provider's raw id. Raw ids are senior:
+ * they were routable before readable slugs existed, so a generated slug that
+ * would collide with one is suffixed instead of stealing the raw address.
+ * That collision can only involve a raw id containing `~` in a restored
+ * pre-validation database (creation rejects `~`). Raw seniority is
+ * unconditional — a raw id keeps its exact segment in every snapshot,
+ * including after the suffix owner's rename — so neither its legacy address
+ * nor its catalog address can change owners on rename. (Reserving a renamed
+ * owner's former segment for that owner, by contrast, suffixed the raw-id
+ * claimant onto the owner's own previously advertised suffixed variant and
+ * swapped the two saved addresses.) The renamed owner's previously
+ * advertised suffixed variant is allocated to nobody in the new snapshot;
+ * resolvers recover it through the owner-suffix fallback after stripping
+ * the allocation counter (see
+ * {@link findGatewayProviderIdByReadableSegmentOwner}). Suffix candidates
+ * likewise skip every raw id, so an allocated slug can never be a
+ * later-sorting provider's exact raw address either.
  */
 export function buildGatewayProviderSlugMap(
   providers: Array<{ id: string; name?: string | null; presetProviderId?: string | null }>
@@ -123,23 +128,11 @@ export function buildGatewayProviderSlugMap(
     return slug
   }
   const map = new Map<string, string>()
-  const providerIds = sorted.map((provider) => provider.id)
   for (const provider of sorted) {
     if (isUuidLikeProviderId(provider.id)) map.set(provider.id, claim(getGatewayProviderSlug(provider), provider.id))
   }
   for (const provider of sorted) {
     if (!isUuidLikeProviderId(provider.id)) {
-      // Reserve a stale readable segment for its (renamed) owner: the raw id
-      // matches that owner's slugified-prefix + exact-suffix pattern, but is
-      // not the owner's current slug (that case is raw-senior, handled by the
-      // UUID pass above suffixing the owner instead). See the map docstring.
-      const patternOwnerId = findGatewayProviderIdByReadableSegmentOwner(provider.id, providerIds)
-      const isStalePattern =
-        patternOwnerId !== undefined &&
-        getGatewayProviderSlug(
-          sorted.find((candidate) => candidate.id === patternOwnerId) ?? { id: patternOwnerId }
-        ) !== provider.id
-      if (isStalePattern) used.add(provider.id)
       map.set(provider.id, claim(provider.id, provider.id))
     }
   }
@@ -161,9 +154,13 @@ export function buildGatewayProviderSlugMap(
  * sibling. Callers combine this with the slug-map allocation: an allocated
  * slug owner always wins first; this suffix owner applies only when no
  * provider currently allocates the segment (a stale pre-rename spelling).
- * Returns `undefined` rather than guessing when the segment does not carry
- * a plausible slugified prefix plus a full dashless-UUID suffix matching
- * exactly one stored id spelling.
+ * A segment allocated under a collision counter (`<base>-2`) carries the
+ * counter after the owner suffix; stripping it recovers the owner of the
+ * suffixed variant a provider advertised before a rename freed it — while a
+ * provider whose raw id is that suffixed variant still wins through its
+ * allocation, which callers check first. Returns `undefined` rather than
+ * guessing when the segment does not carry a plausible slugified prefix
+ * plus a full dashless-UUID suffix matching exactly one stored id spelling.
  */
 export function findGatewayProviderIdByReadableSegmentOwner(
   segment: string,
@@ -173,7 +170,9 @@ export function findGatewayProviderIdByReadableSegmentOwner(
   if (sepIdx <= 0) return undefined
   const prefix = segment.slice(0, sepIdx)
   if (prefix !== slugifyGatewayProviderSegment(prefix).slice(0, 31).replace(/-+$/g, '')) return undefined
-  const ownerSuffix = segment.slice(sepIdx + 1)
+  const rawSuffix = segment.slice(sepIdx + 1)
+  const suffixed = rawSuffix.match(/^([0-9a-fA-F]{32})-\d+$/)
+  const ownerSuffix = suffixed ? suffixed[1] : rawSuffix
   if (!/^[0-9a-fA-F]{32}$/.test(ownerSuffix)) return undefined
   for (const providerId of providerIds) {
     if (isUuidLikeProviderId(providerId) && providerId.replace(/-/g, '') === ownerSuffix) {
@@ -190,8 +189,9 @@ export function findGatewayProviderIdByReadableSegmentOwner(
  * raw segment would resolve to another provider — because another
  * provider's allocated slug equals it, or because its full-id owner suffix
  * names a different provider (a restored pre-validation raw id colliding
- * with a readable slug, including a stale segment freed by its owner's
- * rename) — the provider's own allocated slug is used instead. Long-lived
+ * with a readable slug) — the provider's own allocated slug is used
+ * instead, which for such a raw id is its exact segment under unconditional
+ * raw seniority. Long-lived
  * internal consumers (DeepSeek Harness sessions) address models through
  * this segment so a provider rename can never strand a running session on
  * an address nobody advertises anymore.

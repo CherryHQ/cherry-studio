@@ -649,14 +649,16 @@ describe('api gateway model listing', () => {
       ).resolves.toMatchObject({ providerId: uuidProviderId, uniqueModelId: uuidModel.id })
     })
 
-    // Fault evidence: with the owner renamed (`mlx-serve` → `Studio`) and a
-    // restored pre-validation claimant whose raw id equals the stale readable
-    // segment, the pre-fix allocation let the claimant claim the freed
-    // segment unsuffixed and map-first resolution routed the saved
-    // pre-rename address to the claimant instead of its owner.
-    it('keeps a pre-rename readable address with its owner when a restored claimant holds the stale segment', async () => {
-      const staleSegment = 'mlx-serve~fae1d7524c88412092424968c74847b2'
-      const claimantId = staleSegment
+    // Fault evidence: with a restored claimant present before the rename,
+    // the catalog advertises the claimant at its raw segment and the owner
+    // at the suffixed variant. Reserving the owner's former segment for the
+    // owner after the rename swapped both saved addresses on rename: the
+    // claimant's segment resolved to the owner by suffix and the owner's
+    // suffixed segment resolved to the claimant by allocation. Renaming the
+    // owner must keep each saved address with its pre-rename owner.
+    it('keeps both catalog addresses with their owners when a UUID provider with a restored claimant is renamed', async () => {
+      const claimantSegment = 'mlx-serve~fae1d7524c88412092424968c74847b2'
+      const claimantId = claimantSegment
       const claimantModel = {
         id: `${claimantId}::Qwen3-32B`,
         providerId: claimantId,
@@ -666,7 +668,7 @@ describe('api gateway model listing', () => {
         capabilities: []
       }
       const providers = [
-        { id: uuidProviderId, name: 'Studio', isEnabled: true },
+        { id: uuidProviderId, name: 'mlx-serve', isEnabled: true },
         { id: 'openai', name: 'OpenAI', isEnabled: true },
         { id: claimantId, name: 'Claimant', isEnabled: true }
       ]
@@ -688,24 +690,31 @@ describe('api gateway model listing', () => {
         throw new Error(`Unknown provider ${providerId}`)
       })
 
-      const catalog = await getGatewayModelCatalog()
-      expect(catalog.find(({ model }) => model.providerId === uuidProviderId)?.apiModel.id).toBe(
-        'studio~fae1d7524c88412092424968c74847b2:Qwen3-32B'
-      )
-      const claimantEntry = catalog.find(({ model }) => model.providerId === claimantId)
-      expect(claimantEntry?.apiModel.id).toBe(`${staleSegment}-2:Qwen3-32B`)
-      expect(claimantEntry?.legacyId).toBe(`${staleSegment}-2:Qwen3-32B`)
+      const beforeCatalog = await getGatewayModelCatalog()
+      const savedOwnerAddress = beforeCatalog.find(({ model }) => model.providerId === uuidProviderId)?.apiModel.id
+      const savedClaimantAddress = beforeCatalog.find(({ model }) => model.providerId === claimantId)?.apiModel.id
+      expect(savedClaimantAddress).toBe(`${claimantSegment}:Qwen3-32B`)
+      expect(savedOwnerAddress).toBe(`${claimantSegment}-2:Qwen3-32B`)
 
-      // The saved pre-rename address still routes to its owner, and the
-      // claimant remains reachable under its suffixed address.
-      await expect(resolveGatewayModelAddress(`${staleSegment}:Qwen3-32B`)).resolves.toMatchObject({
+      providers[0] = { ...providers[0], name: 'Studio' }
+
+      // Neither saved address changes owner on rename.
+      await expect(resolveGatewayModelAddress(savedOwnerAddress as string)).resolves.toMatchObject({
         providerId: uuidProviderId,
         uniqueModelId: uuidModel.id
       })
-      await expect(resolveGatewayModelAddress(`${staleSegment}-2:Qwen3-32B`)).resolves.toMatchObject({
+      await expect(resolveGatewayModelAddress(savedClaimantAddress as string)).resolves.toMatchObject({
         providerId: claimantId,
         uniqueModelId: claimantModel.id
       })
+
+      const afterCatalog = await getGatewayModelCatalog()
+      expect(afterCatalog.find(({ model }) => model.providerId === uuidProviderId)?.apiModel.id).toBe(
+        'studio~fae1d7524c88412092424968c74847b2:Qwen3-32B'
+      )
+      const claimantEntry = afterCatalog.find(({ model }) => model.providerId === claimantId)
+      expect(claimantEntry?.apiModel.id).toBe(`${claimantSegment}:Qwen3-32B`)
+      expect(claimantEntry?.legacyId).toBe(`${claimantSegment}:Qwen3-32B`)
     })
 
     // Fault evidence: a restored raw id whose suffix matches a UUID owner

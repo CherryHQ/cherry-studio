@@ -162,9 +162,11 @@ function legacyModelAddress(model: Model, apiModelId: string): string | undefine
  * id), so a restored raw-id claimant that legitimately holds its segment in
  * the map keeps routing to itself. Only when no provider allocates the
  * segment does the owner-suffix fallback apply — a spelling saved before
- * its owner was renamed, whose name prefix is now stale (see
- * `findGatewayProviderIdByReadableSegmentOwner`, which refuses prefixes
- * slug generation could never emit and matches suffixes case-exactly).
+ * its owner was renamed, whose name prefix is now stale, including a
+ * collision-suffixed variant (`<base>-2`) the owner advertised before the
+ * rename freed it (see `findGatewayProviderIdByReadableSegmentOwner`, which
+ * refuses prefixes slug generation could never emit and matches suffixes
+ * case-exactly).
  */
 function resolveProviderBySlug(providerSegment: string): Provider | undefined {
   let slugMap: Map<string, string>
