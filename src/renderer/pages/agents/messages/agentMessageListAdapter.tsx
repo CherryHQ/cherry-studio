@@ -598,9 +598,9 @@ export function useAgentMessageListProviderValue({
   const agentRenderConfig = useMemo(
     () => ({
       ...renderConfig,
-      keepIntermediateAssistantText: true,
+      keepLiveIntermediateAssistantText: true,
       expandToolSteps: false,
-      expandLiveToolSteps: false
+      expandLiveToolSteps: true
     }),
     [renderConfig]
   )

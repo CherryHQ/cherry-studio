@@ -251,4 +251,93 @@ describe('MessageProcessGroup', () => {
     render(view('completed'))
     expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'false')
   })
+
+  it('keeps the active live header working after a local tool failure instead of hijacking to a failure count', () => {
+    const message = {
+      id: 'message-1',
+      role: 'assistant',
+      topicId: 'topic-1',
+      createdAt: '2026-01-01T00:00:00Z',
+      status: 'pending'
+    } as MessageListItem
+    const failedRead = {
+      id: 'read-fail',
+      view: {
+        id: 'read-fail',
+        identity: { toolCallId: 'read-fail', wireName: 'Read', displayName: 'Read', toolType: 'builtin' },
+        input: { file_path: 'missing.ts' },
+        execution: { phase: 'error', errorText: 'ENOENT' },
+        turnEnded: false
+      }
+    } as const
+
+    render(
+      <MessageProcessGroup phase="active" message={message} toolItems={[failedRead]} defaultExpanded={false}>
+        {() => <div>Failed row detail</div>}
+      </MessageProcessGroup>
+    )
+
+    const header = screen.getByTestId('process-header')
+    expect(header).toHaveAttribute('data-live-progress', 'true')
+    expect(header).toHaveTextContent('Processing')
+    expect(header).not.toHaveTextContent('message.tools.digest.failedCount')
+    expect(screen.queryByTestId('process-retry-reason')).toBeNull()
+  })
+
+  it('unifies active model retry into the header with a visible reason strip and clears it on settle', () => {
+    const message = {
+      id: 'message-1',
+      role: 'assistant',
+      topicId: 'topic-1',
+      createdAt: '2026-01-01T00:00:00Z',
+      status: 'pending'
+    } as MessageListItem
+
+    const { rerender } = render(
+      <MessageProcessGroup
+        phase="active"
+        message={message}
+        toolItems={[]}
+        retry={{ state: 'retrying', modelId: 'gpt-5', attempt: 2, reason: 'http 429: rate limit exceeded' }}
+        defaultExpanded={false}>
+        {() => <div>Steps</div>}
+      </MessageProcessGroup>
+    )
+
+    const header = screen.getByTestId('process-header')
+    expect(header).toHaveAttribute('data-live-progress', 'true')
+    expect(header).toHaveTextContent('message.retry.status')
+    expect(header.querySelector('.animation-shimmer')).not.toBeNull()
+    expect(screen.getByTestId('process-retry-reason')).toHaveTextContent('http 429: rate limit exceeded')
+
+    rerender(
+      <MessageProcessGroup phase="active" message={message} toolItems={[]} defaultExpanded={false}>
+        {() => <div>Steps</div>}
+      </MessageProcessGroup>
+    )
+
+    expect(screen.getByTestId('process-header')).toHaveTextContent('Processing')
+    expect(screen.queryByTestId('process-retry-reason')).toBeNull()
+  })
+
+  it('allows active tool row spinners inside the process group while suppressing pulse classes', () => {
+    const message = {
+      id: 'message-1',
+      role: 'assistant',
+      topicId: 'topic-1',
+      createdAt: '2026-01-01T00:00:00Z',
+      status: 'pending'
+    } as MessageListItem
+
+    render(
+      <MessageProcessGroup phase="active" message={message} toolItems={[]} defaultExpanded>
+        {() => <span data-testid="active-spinner" className="motion-safe:animate-spin" />}
+      </MessageProcessGroup>
+    )
+
+    const content = screen.getByTestId('live-tool-group-content')
+    expect(content.className).not.toContain('[&_.animate-spin]:animate-none')
+    expect(content.className).toContain('[&_.animate-pulse]:animate-none')
+    expect(screen.getByTestId('active-spinner')).toBeInTheDocument()
+  })
 })

@@ -305,6 +305,8 @@ export interface MessageRenderConfig {
   expandToolSteps: boolean
   /** Open running (live) nested tool groups by default; Agent keeps them visible while the turn runs. */
   expandLiveToolSteps: boolean
+  /** Keep intermediate assistant text outside process groups while a turn is actively running. */
+  keepLiveIntermediateAssistantText?: boolean
   keepIntermediateAssistantText: boolean
   mathEnableSingleDollar: boolean
   showMessageOutline: boolean
