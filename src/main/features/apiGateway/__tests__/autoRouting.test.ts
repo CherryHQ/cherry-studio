@@ -112,6 +112,7 @@ describe('Cherry Cloud Auto on the Claude Code HTTP gateway', () => {
   beforeEach(() => {
     MockApplicationUtils.setService('ApiGatewayService', {
       isInternalRequest: () => true,
+      getCredentialScope: () => undefined,
       getAgentSessionId: () => 'session-1',
       resolveAgentSessionUsage: () => undefined
     })
