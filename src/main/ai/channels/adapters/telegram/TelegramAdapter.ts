@@ -15,6 +15,7 @@ import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } fr
 import { formatChannelError, splitMessage } from '../../utils'
 
 const TELEGRAM_MAX_LENGTH = 4096
+const TELEGRAM_MAX_DRAFT_ID = 0x7fff_ffff
 const TELEGRAM_LONG_POLL_TIMEOUT_SECONDS = 30
 const TELEGRAM_GET_UPDATES_TIMEOUT_MS = 45_000
 type GrammyAbortSignal = NonNullable<Parameters<ApiCallFn>[2]>
@@ -27,6 +28,14 @@ type GrammyAbortSignal = NonNullable<Parameters<ApiCallFn>[2]>
  * is always within budget.
  */
 const TELEGRAM_MARKDOWN_CHUNK_BUDGET = 3200
+
+function truncateDraftText(text: string): string {
+  if (text.length <= TELEGRAM_MAX_LENGTH) return text
+  let end = TELEGRAM_MAX_LENGTH - 1
+  const lastCode = text.charCodeAt(end - 1)
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) end -= 1
+  return `${text.slice(0, end)}…`
+}
 
 const withGetUpdatesTimeout: Transformer = async (prev, method, payload, signal) => {
   if (method !== 'getUpdates') return prev(method, payload, signal)
@@ -92,6 +101,8 @@ class TelegramAdapter extends ChannelAdapter {
   private pollingPromise: Promise<void> | null = null
   private readonly botToken: string
   private readonly allowedChatIds: string[]
+  private readonly activeDraftIds = new Map<string, number>()
+  private nextDraftId = 1
 
   // Long-polling reconnect with backoff. grammY rethrows fatal polling errors (401/409) out of
   // `bot.start()`; without this a recoverable 409/Conflict left the bot permanently down.
@@ -382,6 +393,7 @@ class TelegramAdapter extends ChannelAdapter {
     this.pollingBot = null
     this.clearReconnectTimer()
     this.clearStabilityTimer()
+    this.activeDraftIds.clear()
     if (this.bot) {
       await this.bot.stop()
       this.bot = null
@@ -487,11 +499,34 @@ class TelegramAdapter extends ChannelAdapter {
     this.log.info('Sent file', { chatId, filename: file.filename, size: file.size })
   }
 
+  private getOrCreateDraftId(chatId: string): number {
+    const existing = this.activeDraftIds.get(chatId)
+    if (existing !== undefined) return existing
+    const draftId = this.nextDraftId
+    this.nextDraftId = draftId >= TELEGRAM_MAX_DRAFT_ID ? 1 : draftId + 1
+    this.activeDraftIds.set(chatId, draftId)
+    return draftId
+  }
+
   override async onTextUpdate(chatId: string, fullText: string): Promise<void> {
     if (!this.bot) return
-    // Telegram's sendMessageDraft edits the message in-place. The bot library
-    // handles its own throttle internally.
-    await this.bot.api.sendMessageDraft(Number(chatId), 0, fullText)
+    // Telegram's sendMessageDraft only supports private chats (positive integer chat_id),
+    // requires a non-zero draft_id reused across updates of the same stream, and caps text at 4096 chars.
+    const numericChatId = Number(chatId)
+    if (!Number.isSafeInteger(numericChatId) || numericChatId <= 0) return
+    if (fullText.trim().length === 0) return
+    const draftId = this.getOrCreateDraftId(chatId)
+    await this.bot.api.sendMessageDraft(numericChatId, draftId, truncateDraftText(fullText))
+  }
+
+  override async onStreamComplete(chatId: string): Promise<boolean> {
+    this.activeDraftIds.delete(chatId)
+    return false
+  }
+
+  override async onStreamError(chatId: string): Promise<boolean> {
+    this.activeDraftIds.delete(chatId)
+    return false
   }
 
   async sendTypingIndicator(chatId: string): Promise<void> {
