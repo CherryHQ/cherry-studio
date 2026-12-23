@@ -432,7 +432,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             ...(scenario.startsWith('opencode-compaction') ? { _meta: { steering: { supported: true } } } : {}),
             agentCapabilities: {
               loadSession: scenario !== 'no-resume' && scenario !== 'resume-only',
-              ...(scenario === 'acp-http-mcp' || scenario === 'shared' ? { mcpCapabilities: { http: true } } : {}),
+              ...(scenario === 'acp-http-mcp' || (scenario === 'shared' && process.env.FIXTURE_MCP === 'http')
+                ? { mcpCapabilities: { http: true } }
+                : {}),
               ...(scenario === 'auth-logout' ? { auth: { logout: {} } } : {}),
               ...(scenario.startsWith('resume') || scenario.startsWith('close') || scenario.startsWith('session-caps-')
                 ? {

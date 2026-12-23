@@ -1419,7 +1419,7 @@ export class AcpConnection extends LocalConnection {
 
   private buildBrowserMcpServers(supportsHttp: boolean, uniqueName: boolean): AcpMcpServer[] {
     if (!this.browserLease) return []
-    // AGY aliases duplicate server names within a process.
+    // AGY aliases duplicate names and Vibe can lose access to the first server.
     const name = uniqueName
       ? `${LOCAL_AGENT_AUTOMATION_SERVER_NAME}_${randomUUID().replaceAll('-', '')}`
       : LOCAL_AGENT_AUTOMATION_SERVER_NAME

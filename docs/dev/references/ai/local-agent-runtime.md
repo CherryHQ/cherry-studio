@@ -130,9 +130,10 @@ while retaining CLI installations and per-Agent skill choices.
   the thread is unloaded. Otherwise the desktop starts a separate server to prevent
   reuse of a previous browser credential.
   OpenCode 2.4.5 shares a same-name MCP registration across chats in a directory,
-  so browser-enabled OpenCode chats still require isolation. Goose, Kimi, MiniMax
-  and Qwen accept separate HTTP MCP servers per session. Antigravity also uses a
-  unique server name per browser lease to avoid automatic aliases. The ACP CLI
+  so browser-enabled OpenCode chats still require isolation. Copilot, Goose, Kimi,
+  MiniMax and Qwen accept separate HTTP MCP servers per session. Each browser
+  lease gets a unique server name in Antigravity and Mistral Vibe. This prevents
+  automatic aliases in Antigravity and failed calls in Vibe. The ACP CLI
   preset declares this capability in `processSharing`. Unmarked presets, Claude
   Code and native Pi RPC stay isolated.
   Native session IDs route events and approvals. Closing the last chat shuts down

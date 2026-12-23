@@ -201,7 +201,7 @@ describe('local protocol processes', () => {
         presetId,
         executableOverride: undefined,
         args: [...base.args, ...(protocol === 'codex' ? ['app-server'] : [])],
-        env: { ...base.env, SCOPE: env }
+        env: { ...base.env, SCOPE: env, FIXTURE_MCP: presetId === 'mistral-vibe' ? 'stdio' : 'http' }
       })
       const connection =
         protocol === 'acp'
@@ -242,7 +242,8 @@ describe('local protocol processes', () => {
     expect(await starts()).toBe(3)
   })
 
-  const sessionMcpPresets = ['goose', 'minimax', 'kimi', 'qwen', 'antigravity-acp']
+  const uniqueMcpPresets = ['antigravity-acp', 'mistral-vibe']
+  const sessionMcpPresets = ['goose', 'minimax', 'kimi', 'qwen', 'copilot', ...uniqueMcpPresets]
   it.each(['opencode', ...sessionMcpPresets])(
     'routes concurrent %s approvals, replies and cancellation by native session',
     async (presetId) => {
@@ -322,20 +323,26 @@ describe('local protocol processes', () => {
         const servers = (await readWire())
           .filter((frame) => frame.method === 'session/new')
           .map((frame) => frame.params.mcpServers)
-        expect(servers.slice(0, 2)).toEqual(
-          expect.arrayContaining(
-            ['x', 'y'].map((id) => [
-              {
-                type: 'http',
-                name: presetId === 'antigravity-acp' ? expect.stringMatching(/^automation_/) : 'automation',
-                url: 'http://127.0.0.1:45555/' + id,
-                headers: [{ name: 'Authorization', value: 'Bearer ' + id }]
-              }
-            ])
-          )
-        )
+        const unique = uniqueMcpPresets.includes(presetId)
+        const name = unique ? expect.stringMatching(/^automation_/) : 'automation'
+        const expected = ['x', 'y'].map((id) => {
+          const url = 'http://127.0.0.1:45555/' + id
+          if (presetId === 'mistral-vibe') {
+            return [
+              expect.objectContaining({
+                name,
+                env: expect.arrayContaining([
+                  { name: 'CHERRY_MCP_URL', value: url },
+                  { name: 'CHERRY_MCP_TOKEN', value: id }
+                ])
+              })
+            ]
+          }
+          return [{ type: 'http', name, url, headers: [{ name: 'Authorization', value: 'Bearer ' + id }] }]
+        })
+        expect(servers.slice(0, 2)).toEqual(expect.arrayContaining(expected))
         expect(servers[2]).toEqual([])
-        if (presetId === 'antigravity-acp') expect(servers[0][0].name).not.toBe(servers[1][0].name)
+        if (unique) expect(servers[0][0].name).not.toBe(servers[1][0].name)
       }
       if (protocol === 'codex') {
         await open('disabled', 'same', 'disabled').connection.start(cwd)
