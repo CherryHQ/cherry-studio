@@ -57,14 +57,26 @@ describe('AgentFileDiffView lazy boundary', () => {
     )
 
     const child = screen.getByText('Tool output')
-    await waitFor(() => {
-      expect(diffModules.coreEvaluated).toHaveBeenCalledTimes(1)
-    })
+    // StyledDiffView imports `@pierre/diffs/react` before `@pierre/diffs`
+    // (the latter via diffParser), and both mock factories await the same
+    // loading gate — so the core mock cannot fire until the gate resolves.
+    // Wait on whichever mock the import reaches first (with a generous
+    // timeout for full-suite CI load); the gate still proves the renderer
+    // has not rendered before resolve().
+    await waitFor(
+      () => {
+        expect(
+          diffModules.coreEvaluated.mock.calls.length + diffModules.reactEvaluated.mock.calls.length
+        ).toBeGreaterThan(0)
+      },
+      { timeout: 10_000 }
+    )
     expect(screen.queryByText('Rendered diff')).not.toBeInTheDocument()
 
     diffModules.resolve()
 
-    expect(await screen.findByText('Rendered diff')).toBeInTheDocument()
+    expect(await screen.findByText('Rendered diff', undefined, { timeout: 10_000 })).toBeInTheDocument()
+    expect(diffModules.coreEvaluated).toHaveBeenCalledTimes(1)
     expect(diffModules.reactEvaluated).toHaveBeenCalledTimes(1)
     expect(screen.getByText('Tool output')).toBe(child)
   })

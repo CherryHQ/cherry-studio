@@ -47,11 +47,12 @@ import { resolveOutputReservation } from '../../contextBuild/resolveOutputReserv
 import { resolveRequestContextSettings } from '../../contextBuild/resolveRequestContextSettings'
 import { toModelMessages } from '../../messages/messageRules'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
+// oxlint-disable-next-line barrel/closed -- Leaf budget helpers only; the aiSdk barrel would pull Agent/buildAgentParams into this provider.
 import {
   createTaskTokenBudgetAssert,
   resolveTaskBudgetPriorUsedTokens,
   resolveTaskTokenBudget
-} from '../../runtime/aiSdk'
+} from '../../runtime/aiSdk/params/taskTokenBudget'
 import { wrapSteerReminder } from '../../steerReminder'
 import { resolveModelTokenDialect, type TokenDialect } from '../../tokens/dialect'
 import type { AiStreamRequest } from '../../types'
