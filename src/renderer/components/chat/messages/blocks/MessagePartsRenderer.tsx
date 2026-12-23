@@ -1522,6 +1522,19 @@ function ProcessHistory({
     : []
   // A separate result such as an output-limit notice must not reopen the preceding process.
   const error = entries.some((entry) => entry.part.type === 'data-error')
+  const latestEntry =
+    running && !retry
+      ? entries.findLast(
+          (entry) => isPotentiallyVisibleEntry(entry, message.id) && !isReportArtifactEntry(entry, message.id)
+        )
+      : undefined
+  const livePreview = latestEntry
+    ? renderNestedHistory([latestEntry], message, {
+        ...options,
+        settleStreamingReasoning: !live,
+        settleActiveTools: !running
+      })
+    : null
   return (
     <MessageProcessGroup
       groupId={groupId}
@@ -1529,7 +1542,7 @@ function ProcessHistory({
       syncReasoning={!running && reasoningOnly ? !thoughtAutoCollapse : undefined}
       waitingForInput={latest && running && options.waitingForInput}
       phase={running ? 'active' : 'completed'}
-      collapsedContent={shortcuts.length ? <SessionResultCards toolCalls={shortcuts} /> : null}
+      collapsedContent={running ? livePreview : shortcuts.length ? <SessionResultCards toolCalls={shortcuts} /> : null}
       digest={digest}
       outcome={error ? 'error' : 'success'}
       showElapsed={latest && !message.isBeforeLatestRunInput}
@@ -2235,7 +2248,13 @@ const AddressedProcessSection = React.memo(function AddressedProcessSection({
       syncReasoning={completed && reasoningOnly ? !options.thoughtAutoCollapse : undefined}
       waitingForInput={!completed && last && options.waitingForInput}
       collapsedContent={
-        completed && section.shortcuts ? <SessionResultCards toolCalls={collect(section.shortcuts)} /> : null
+        completed ? (
+          section.shortcuts ? (
+            <SessionResultCards toolCalls={collect(section.shortcuts)} />
+          ) : null
+        ) : !retry && section.lastRun ? (
+          renderHistory(section.lastRun)
+        ) : null
       }
       outcome={section.hasError ? 'error' : 'success'}
       defaultExpanded={
@@ -2477,7 +2496,15 @@ function useAddressedMessageParts(
         const role = classifyMessagePart(part, { keepIntermediateAssistantText })
         const isSubagentMsg = role === 'subagent-message'
         const kind = getPartHistoryKind(part, report)
-        const result = layoutPart(entry, kind, !report && role === 'inline', tool, isSubagentMsg)
+        const visible = !blank && !report && visiblePart(part, partId)
+        const result = layoutPart(
+          entry,
+          kind,
+          !report && role === 'inline',
+          tool,
+          isSubagentMsg,
+          visible && kind !== 'barrier'
+        )
         if (isAskUserQuestionPart(part) && isWaitingQuestion(tool)) result.waitingForInput = true
         if (
           source ||
@@ -2495,7 +2522,7 @@ function useAddressedMessageParts(
                 ? 'generating'
                 : undefined
         if (blank) result.pending = single(partId, partId)
-        else result.visible = !report && visiblePart(part, partId)
+        else result.visible = visible
         const ellipsis = isEllipsisOnlyTextPart(part)
         if (ellipsis || blank)
           return {

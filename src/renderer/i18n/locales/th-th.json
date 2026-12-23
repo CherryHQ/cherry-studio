@@ -6372,6 +6372,8 @@
   "settings.menuGroups.other": "อื่น ๆ",
   "settings.menuGroups.personal": "การตั้งค่าส่วนตัว",
   "settings.menuGroups.quickAccess": "เข้าถึงด่วน",
+  "settings.messages.expand_live_process.hint": "แสดงทุกขั้นตอนในกลุ่มการประมวลผลที่กำลังทำงานอยู่แทนที่จะแสดงเฉพาะขั้นตอนล่าสุด",
+  "settings.messages.expand_live_process.label": "ขยายขั้นตอนขณะกำลังประมวลผล",
   "settings.messages.grid_popover_trigger.click": "คลิกเพื่อแสดง",
   "settings.messages.grid_popover_trigger.hover": "ชี้เพื่อแสดง",
   "settings.messages.grid_popover_trigger.label": "ทริกเกอร์รายละเอียดกริด",

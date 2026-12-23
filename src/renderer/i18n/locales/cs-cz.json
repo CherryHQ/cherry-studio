@@ -6377,6 +6377,8 @@
   "settings.menuGroups.other": "Ostatní",
   "settings.menuGroups.personal": "Předvolby",
   "settings.menuGroups.quickAccess": "Rychlý přístup",
+  "settings.messages.expand_live_process.hint": "Zobrazit během běhu všechny kroky aktivní skupiny zpracování místo pouze posledního kroku.",
+  "settings.messages.expand_live_process.label": "Rozbalit kroky během zpracování",
   "settings.messages.grid_popover_trigger.click": "Kliknutím zobrazit",
   "settings.messages.grid_popover_trigger.hover": "Zobrazit najetím myši",
   "settings.messages.grid_popover_trigger.label": "Spouštěč podrobností mřížky",

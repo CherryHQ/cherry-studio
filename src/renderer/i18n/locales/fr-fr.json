@@ -6372,6 +6372,8 @@
   "settings.menuGroups.other": "Autres",
   "settings.menuGroups.personal": "Préférences",
   "settings.menuGroups.quickAccess": "Accès rapide",
+  "settings.messages.expand_live_process.hint": "Afficher toutes les étapes du groupe de processus actif pendant l’exécution au lieu de la seule dernière étape.",
+  "settings.messages.expand_live_process.label": "Développer les étapes pendant le traitement",
   "settings.messages.grid_popover_trigger.click": "Afficher au clic",
   "settings.messages.grid_popover_trigger.hover": "Afficher au survol",
   "settings.messages.grid_popover_trigger.label": "Déclencheur de popover de la grille",

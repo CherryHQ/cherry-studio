@@ -30,6 +30,7 @@ export type HistorySection =
       shortcuts?: Range<ToolCallView>
       digest?: ToolGroupDigest
       lastThinkingEntry?: AddressedEntry
+      lastRun?: HistoryRun
     }
   | { key: string; kind: 'inline'; entry: AddressedEntry }
 
@@ -84,7 +85,8 @@ const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
       shortcuts: concat(left.shortcuts, right.shortcuts),
       hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart,
       digest: mergeOptionalDigest(left.digest, right.digest),
-      lastThinkingEntry: right.lastThinkingEntry
+      lastThinkingEntry: right.lastThinkingEntry,
+      lastRun: right.lastRun ?? left.lastRun
     }
   })
 
@@ -120,7 +122,8 @@ export function layoutPart(
   kind: HistoryRun['kind'],
   keepInline: boolean,
   tool?: ToolRenderItem,
-  sealAsProcess = false
+  sealAsProcess = false,
+  previewable = kind !== 'barrier'
 ): PartLayout {
   const { key, part } = entry
   const entries = single(key, entry)
@@ -148,7 +151,8 @@ export function layoutPart(
         hasTools: Boolean(tool),
         hasError: part.type === 'data-error',
         digest,
-        lastThinkingEntry: part.type === 'reasoning' ? entry : undefined
+        lastThinkingEntry: part.type === 'reasoning' ? entry : undefined,
+        lastRun: previewable ? run : undefined
       }
   return {
     history: process ? { first: section } : undefined,

@@ -588,8 +588,7 @@ export function useAgentMessageListProviderValue({
     () => ({
       ...renderConfig,
       keepLiveIntermediateAssistantText: true,
-      expandToolSteps: false,
-      expandLiveToolSteps: true
+      expandToolSteps: false
     }),
     [renderConfig]
   )

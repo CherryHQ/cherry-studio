@@ -6372,6 +6372,8 @@
   "settings.menuGroups.other": "Outros",
   "settings.menuGroups.personal": "Preferências",
   "settings.menuGroups.quickAccess": "Acesso Rápido",
+  "settings.messages.expand_live_process.hint": "Mostrar todos os passos do grupo de processo ativo durante a execução em vez de apenas o passo mais recente.",
+  "settings.messages.expand_live_process.label": "Expandir passos durante o processamento",
   "settings.messages.grid_popover_trigger.click": "Clique para mostrar",
   "settings.messages.grid_popover_trigger.hover": "Passe o rato para mostrar",
   "settings.messages.grid_popover_trigger.label": "Disparador de detalhes da grade",

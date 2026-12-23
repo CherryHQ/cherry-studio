@@ -21,7 +21,15 @@ afterEach(() => invalidateCachedMessageUiStates([id, 'previous']))
 
 function tree(
   parts: CherryMessagePart[],
-  { background = false, beforeSteer = false, earlier = false, offscreen = false, live = true } = {}
+  {
+    background = false,
+    beforeSteer = false,
+    earlier = false,
+    offscreen = false,
+    live = true,
+    expandLiveToolSteps = true,
+    thoughtAutoCollapse = defaultMessageRenderConfig.thoughtAutoCollapse
+  } = {}
 ) {
   const message = {
     id,
@@ -49,7 +57,12 @@ function tree(
       overscan: 0,
       loadOlderDelayMs: 0,
       loadingResetDelayMs: 0,
-      renderConfig: { ...defaultMessageRenderConfig, expandLiveToolSteps: true, keepIntermediateAssistantText: true },
+      renderConfig: {
+        ...defaultMessageRenderConfig,
+        expandLiveToolSteps,
+        thoughtAutoCollapse,
+        keepIntermediateAssistantText: true
+      },
       getMessageActivityState: (row) => ({
         isProcessing: row.status === 'pending',
         isStreamTarget: row.status === 'pending',
@@ -278,4 +291,60 @@ it('keeps an addressed session shortcut after a steer until its group opens', as
   } finally {
     stop()
   }
+})
+
+it('shows only the latest single-line row when live groups start collapsed and auto-locks open on detail click', async () => {
+  const runningShell = {
+    ...shell,
+    output: 'first line\nsecond line\nstreaming tail'
+  } as CherryMessagePart
+  const followUpRead = { ...read, toolCallId: 'read-2', input: { file_path: 'next.ts' } } as CherryMessagePart
+  const { rerender } = render(tree([read, runningShell], { expandLiveToolSteps: false, live: true }))
+
+  const header = screen.getByTestId('live-tool-group-header')
+  expect(header).toHaveAttribute('aria-expanded', 'false')
+  expect(header).not.toHaveTextContent(i18n.t('message.tools.labels.bash'))
+
+  const latestRow = screen.getByTestId('live-process-latest-row')
+  expect(within(latestRow).getByText('pnpm test')).toBeVisible()
+  expect(within(latestRow).queryByText('test.ts')).toBeNull()
+  expect(within(latestRow).queryByText(/streaming tail/)).toBeNull()
+
+  fireEvent.click(within(latestRow).getByRole('button'))
+  expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.queryByTestId('live-process-latest-row')).toBeNull()
+  expect(await screen.findByText('test.ts', { selector: 'span' })).toBeVisible()
+  expect(screen.getByTestId('collapse-content-Bash')).toBeVisible()
+
+  rerender(tree([read, runningShell, followUpRead], { expandLiveToolSteps: false, live: true }))
+  expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+  expect(await screen.findByText('next.ts', { selector: 'span' })).toBeVisible()
+
+  rerender(
+    tree([read, { ...runningShell, preliminary: false } as CherryMessagePart, followUpRead], {
+      expandLiveToolSteps: false,
+      live: false
+    })
+  )
+  expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByTestId('collapse-content-Bash')).toBeVisible()
+})
+
+it('keeps a latest ThinkingBlock single-line in collapsed live preview and locks open on click even when thoughtAutoCollapse is false', async () => {
+  const reasoning = {
+    type: 'reasoning',
+    text: 'Inspecting the failing test output in detail.',
+    state: 'streaming'
+  } as CherryMessagePart
+  render(tree([read, reasoning], { expandLiveToolSteps: false, thoughtAutoCollapse: false, live: true }))
+
+  expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
+  const latestRow = screen.getByTestId('live-process-latest-row')
+  const thoughtTrigger = within(latestRow).getByRole('button')
+  expect(thoughtTrigger).toHaveAttribute('aria-expanded', 'false')
+
+  fireEvent.click(thoughtTrigger)
+  expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.queryByTestId('live-process-latest-row')).toBeNull()
+  expect(await screen.findByText('test.ts', { selector: 'span' })).toBeVisible()
 })

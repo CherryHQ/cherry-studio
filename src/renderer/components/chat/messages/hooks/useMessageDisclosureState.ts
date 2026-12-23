@@ -17,6 +17,7 @@ import {
 import { useMessagePartsScopeId } from '../blocks/MessagePartsContext'
 
 export const DisclosureScopeContext = createContext('')
+export const CompactLivePreviewContext = createContext(false)
 
 // A tool may move between exploration folds or out of history altogether.
 // The path pins ancestors, but the last component identifies the choice.

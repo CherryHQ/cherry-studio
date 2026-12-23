@@ -6372,6 +6372,8 @@
   "settings.menuGroups.other": "その他",
   "settings.menuGroups.personal": "環境設定",
   "settings.menuGroups.quickAccess": "クイックアクセス",
+  "settings.messages.expand_live_process.hint": "実行中の処理グループで最新の手順だけでなく、すべての手順を表示します。",
+  "settings.messages.expand_live_process.label": "処理中に手順を展開",
   "settings.messages.grid_popover_trigger.click": "クリックで表示",
   "settings.messages.grid_popover_trigger.hover": "ホバーで表示",
   "settings.messages.grid_popover_trigger.label": "グリッド詳細トリガー",

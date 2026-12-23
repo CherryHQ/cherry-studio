@@ -89,6 +89,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const [keepIntermediateAssistantText, setKeepIntermediateAssistantText] = usePreference(
     'chat.message.keep_intermediate_text'
   )
+  const [expandLiveProcess, setExpandLiveProcess] = usePreference('chat.message.expand_live_process')
   const [userMessageDefaultExpanded, setUserMessageDefaultExpanded] = usePreference(
     'chat.message.user_content.default_expanded'
   )
@@ -400,6 +401,15 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
               onCheckedChange={setKeepIntermediateAssistantText}
               label={t('settings.messages.keep_intermediate_text.label')}
               hint={t('settings.messages.keep_intermediate_text.hint')}
+            />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow id="setting-appearance-expand-live-process" className="scroll-mt-6">
+            <SettingSwitch
+              checked={expandLiveProcess}
+              onCheckedChange={setExpandLiveProcess}
+              label={t('settings.messages.expand_live_process.label')}
+              hint={t('settings.messages.expand_live_process.hint')}
             />
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />

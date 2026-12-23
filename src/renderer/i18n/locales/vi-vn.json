@@ -6372,6 +6372,8 @@
   "settings.menuGroups.other": "Khác",
   "settings.menuGroups.personal": "Tùy chọn",
   "settings.menuGroups.quickAccess": "Truy cập nhanh",
+  "settings.messages.expand_live_process.hint": "Hiển thị tất cả các bước trong nhóm xử lý đang chạy thay vì chỉ bước mới nhất.",
+  "settings.messages.expand_live_process.label": "Mở rộng các bước khi đang xử lý",
   "settings.messages.grid_popover_trigger.click": "Nhấp để hiển thị",
   "settings.messages.grid_popover_trigger.hover": "Di chuột để hiển thị",
   "settings.messages.grid_popover_trigger.label": "Kích hoạt chi tiết lưới",

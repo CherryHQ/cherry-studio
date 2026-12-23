@@ -6372,6 +6372,8 @@
   "settings.menuGroups.other": "Diğer",
   "settings.menuGroups.personal": "Tercihler",
   "settings.menuGroups.quickAccess": "Hızlı Erişim",
+  "settings.messages.expand_live_process.hint": "Çalışırken yalnızca en son adım yerine etkin işlem grubundaki tüm adımları göster.",
+  "settings.messages.expand_live_process.label": "İşlenirken adımları genişlet",
   "settings.messages.grid_popover_trigger.click": "Görüntülemek için tıklayın",
   "settings.messages.grid_popover_trigger.hover": "Görüntülemek için üzerine gelin",
   "settings.messages.grid_popover_trigger.label": "Izgara ayrıntısı tetikleyicisi",

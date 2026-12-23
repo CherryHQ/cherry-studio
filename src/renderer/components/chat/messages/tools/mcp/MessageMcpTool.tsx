@@ -16,6 +16,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
 import type { McpTaskDetail, McpTaskStatus } from '@shared/types/mcpTasks'
 
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import {
   useMessageRenderConfig,
   useOptionalMessageListActions,
@@ -228,6 +229,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
     }
   }
 
+  const compactPreview = use(CompactLivePreviewContext)
   const deniedApproval =
     approval ??
     (execution.phase === 'denied'
@@ -241,7 +243,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
         variant="light"
         chevron="always"
         disclosureKey={`mcp:${id}`}
-        defaultExpanded={isStreaming}
+        defaultExpanded={!compactPreview && isStreaming}
         approval={deniedApproval}
         contentTestId={`collapse-content-${id}`}
         className="message-tools-container border-none [--status-color-error:var(--muted-foreground)] [--status-color-invoking:var(--primary)] [--status-color-success:var(--primary)] [--status-color-warning:var(--warning)]"

@@ -602,8 +602,9 @@ describe('MessagePartsRenderer', () => {
           input: undefined
         }
         const { rerender } = renderParts([reasoning], message, {}, config)
+        expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
         expect(screen.getByTestId('process-header')).toHaveTextContent('stream.thinking')
-        expect(screen.queryByText('Checking options')).toBeNull()
+        expect(screen.getByTestId('live-process-latest-row')).toHaveTextContent('Checking options')
         expect(screen.queryByRole('status')).toBeNull()
 
         const settledReasoning = { ...reasoning, state: 'done' } satisfies CherryMessagePart
@@ -918,7 +919,12 @@ describe('MessagePartsRenderer', () => {
             part: { type: 'dynamic-tool', state: 'input-available', toolCallId: 'next', toolName: 'Write', input: {} }
           }
         ])
-        expect(screen.getByTestId('live-tool-group-header')).toHaveTextContent('message.tools.labels.edit')
+        expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.getByTestId('live-tool-group-header')).not.toHaveTextContent('message.tools.labels.edit')
+        expect(within(screen.getByTestId('live-process-latest-row')).getByTestId('mock-message-tools')).toHaveAttribute(
+          'data-tool-name',
+          'Write'
+        )
         expect(oldReads).toBe(0)
         expect(
           store
@@ -929,7 +935,11 @@ describe('MessagePartsRenderer', () => {
         before.unmount()
         const late = mount()
         expect(screen.getAllByTestId('mock-markdown').map((node) => node.textContent)).toEqual(['A1', 'A2', 'B1'])
-        expect(screen.getByTestId('live-tool-group-header')).toHaveTextContent('message.tools.labels.edit')
+        expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
+        expect(within(screen.getByTestId('live-process-latest-row')).getByTestId('mock-message-tools')).toHaveAttribute(
+          'data-tool-name',
+          'Write'
+        )
         late.unmount()
         stop()
       }
@@ -2804,11 +2814,16 @@ describe('MessagePartsRenderer', () => {
       ] as unknown as CherryMessagePart[]
       renderParts(initialParts, pendingMessage)
 
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
       expect(screen.getByTestId('process-header')).toHaveTextContent('Processing · 1 second')
-      expect(screen.queryByTestId('mock-tool-group-content')).toBeNull()
+      expect(within(screen.getByTestId('live-process-latest-row')).getByTestId('mock-message-tools')).toHaveAttribute(
+        'data-tool-name',
+        'read'
+      )
       expect(screen.getByText('answer in progress')).toBeInTheDocument()
 
       expandClosedProcesses()
+      expect(screen.queryByTestId('live-process-latest-row')).toBeNull()
       expect(screen.getByTestId('mock-tool-group-content')).toHaveAttribute('data-count', '1')
     })
 
@@ -2859,10 +2874,15 @@ describe('MessagePartsRenderer', () => {
         msg({ status: 'pending' })
       )
 
-      expect(screen.getByTestId('live-tool-group-header')).toBeInTheDocument()
-      expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      expect(within(screen.getByTestId('live-process-latest-row')).getByTestId('mock-message-tools')).toHaveAttribute(
+        'data-tool-name',
+        'webSearch'
+      )
 
       expandClosedProcesses()
+      expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Finding current sources')
       expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-tool-name', 'webSearch')
     })
 
@@ -3456,10 +3476,14 @@ describe('MessagePartsRenderer', () => {
         { ...defaultMessageRenderConfig, expandToolSteps: false, expandLiveToolSteps: false }
       )
 
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'false')
       expect(screen.getByTestId('process-header')).toBeInTheDocument()
-      expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+      const previewTools = within(screen.getByTestId('live-process-latest-row')).getAllByTestId('mock-message-tools')
+      expect(previewTools).toHaveLength(1)
+      expect(previewTools[0]).toHaveAttribute('data-tool-name', 'edit')
 
       expandClosedProcesses()
+      expect(screen.queryByTestId('live-process-latest-row')).toBeNull()
       expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
     })
 

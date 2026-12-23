@@ -6372,6 +6372,8 @@
   "settings.menuGroups.other": "Λοιπά",
   "settings.menuGroups.personal": "Προτιμήσεις",
   "settings.menuGroups.quickAccess": "Γρήγορη Πρόσβαση",
+  "settings.messages.expand_live_process.hint": "Εμφάνιση όλων των βημάτων στην ενεργή ομάδα επεξεργασίας κατά την εκτέλεση αντί μόνο του πιο πρόσφατου βήματος.",
+  "settings.messages.expand_live_process.label": "Ανάπτυξη βημάτων κατά την επεξεργασία",
   "settings.messages.grid_popover_trigger.click": "Εμφάνιση κλικ",
   "settings.messages.grid_popover_trigger.hover": "Εμφάνιση επιστροφής",
   "settings.messages.grid_popover_trigger.label": "Καταγραφή στοιχείων στο grid",
