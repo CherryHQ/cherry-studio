@@ -101,12 +101,9 @@ export function StreamWait({ label }: { label?: string }) {
       ref={ref}
       role="status"
       data-testid="message-status-placeholder"
-      className="flex min-h-7 w-fit items-center gap-1.5 py-0.5 text-[13px] leading-5 select-none">
+      className="flex min-h-7 w-fit items-center gap-1.5 py-0.5 text-[13px] leading-5 font-normal text-muted-foreground select-none">
       <canvas aria-hidden="true" width={60} height={60} style={{ width: '1.5em', height: '1.5em' }} />
-      <span
-        data-testid="message-status-text"
-        className="animation-shimmer motion-reduce:animate-none! motion-reduce:text-foreground!"
-        style={{ animationDuration: '1.6s' }}>
+      <span data-testid="message-status-text" className="animation-shimmer animation-shimmer-status">
         {label ?? t('stream.thinking')}
       </span>
     </div>

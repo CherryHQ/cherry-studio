@@ -10,6 +10,7 @@ import type { DynamicToolUIPart, FinishReason } from 'ai'
 import { shell } from 'electron'
 
 import {
+  leaseResource,
   runtimeId,
   type OperationResult,
   type RuntimeCommand,
@@ -18,8 +19,10 @@ import {
 import {
   extractAcpAskUserQuestion,
   isAskUserQuestionAcpToolName,
+  previousAcpDiff,
   projectAcpToolCall,
   resolveAcpSubagentSessionId,
+  resolveAcpToolName,
   type AcpToolCallState
 } from '@cherrystudio/agent-runtime-acp/tools'
 import {
@@ -34,7 +37,7 @@ import {
   type AcpInputDraft,
   type AcpTurnUsage,
   type AcpBackgroundTask,
-  type AcpDesktopEvents,
+  type AcpSessionEvents,
   type AcpClientCallbacks,
   type AcpMcpServer,
   type AcpPromptCapabilities,
@@ -48,7 +51,12 @@ import {
   selectedPermissionMode,
   type AgentPermissionMode
 } from '@cherrystudio/agent-runtime/cli'
-import type { SpawnStdio, StdioProcess } from '@cherrystudio/agent-runtime/stdio'
+import {
+  spawnLocalAgentStdio,
+  stopLocalAgentProcess,
+  type SpawnStdio,
+  type StdioProcess
+} from '@cherrystudio/agent-runtime/stdio'
 import {
   formatShellCommandArgv,
   isAllowApprovalDecision,
@@ -58,6 +66,7 @@ import {
 } from '@cherrystudio/agent-runtime/tools'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
 import { crossPlatformSpawn } from '@main/utils/processRunner'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
@@ -95,10 +104,10 @@ import {
   LOCAL_AGENT_AUTOMATION_SERVER_NAME
 } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import { desktopRuntimePool } from '../desktopRuntimePool'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
-import { spawnLocalAgentStdio, stopLocalAgentProcess } from '../stdioProcess'
 import type {
   AgentRuntimeInput,
   AgentRuntimeReconcileResult,
@@ -132,6 +141,7 @@ import {
 import { acpPreset, bindAcpHarness, type AcpChatGateway, type RequestDecision } from './acpPresets'
 import { AcpProcess } from './AcpProcess'
 import { acpProtocolInfo } from './acpSessionInfo'
+import { sharedCallbacks } from './sharedCallbacks'
 import { buildStdioHttpMcpShimConfig } from './stdioHttpMcpShim'
 
 function requireAcpControl(result: OperationResult<void>): void {
@@ -212,6 +222,8 @@ function mergeAcpTool(previous: AcpToolCallState | undefined, patch: Record<stri
     }
     next[key] = value
   }
+  if (Array.isArray(patch.content) && previous?.content?.some((item) => item.type === 'diff'))
+    next.previousDiff = previousAcpDiff(previous.content)
   return next as unknown as AcpToolCallState
 }
 
@@ -301,6 +313,11 @@ type Terminal = {
   exited: Promise<{ exitCode?: number; signal?: string }>
 }
 
+const acquireSharedAcp = desktopRuntimePool<{
+  client: ReturnType<typeof connectAcpStdio>
+  router: ReturnType<typeof sharedCallbacks>
+}>()
+
 export class AcpConnection extends LocalConnection {
   private gatewayLease?: AcpChatGateway
   private authorizedGatewayModel?: string
@@ -309,7 +326,7 @@ export class AcpConnection extends LocalConnection {
   private promptCapabilities: AcpPromptCapabilities = {}
   private commandReply?: { opened: boolean }
   private messageId?: string
-  private session?: AcpThreadHandle<true>
+  private session?: AcpThreadHandle
   private shutdownRuntime?: () => Promise<void>
   private readonly terminals = new Map<string, Terminal>()
   private harness?: ReturnType<typeof bindAcpHarness>
@@ -329,7 +346,33 @@ export class AcpConnection extends LocalConnection {
     this.toolInputs.delete(target.toolCallId)
     this.interactiveToolIds.add(target.toolCallId)
     const input = { ...toolInput, responseMode: 'native-request' }
-    const answer = await this.approve(target.toolCallId, tool, input, requestSignal)
+    let canonicalTool: CanonicalToolCall | undefined
+    if (tool === 'AskUserQuestion') {
+      const askUser = extractAcpAskUserQuestion({ name: tool, title: tool, rawInput: toolInput })
+      if (askUser) {
+        canonicalTool = {
+          kind: 'ask_user_question',
+          rawName: tool,
+          responseMode: 'native-request',
+          questions: askUser.questions,
+          ...(askUser.answers && { answers: askUser.answers })
+        }
+      }
+    } else if (tool === 'ExitPlanMode') {
+      const planText = typeof toolInput.plan === 'string' ? toolInput.plan : undefined
+      canonicalTool = {
+        kind: 'exit_plan_mode',
+        rawName: tool,
+        ...(planText !== undefined && { plan: planText })
+      }
+    }
+    const answer = await this.approve(
+      target.toolCallId,
+      tool,
+      input,
+      requestSignal,
+      canonicalTool ? { canonicalTool } : undefined
+    )
     if (turn.aborted || this.abort.signal.aborted) return settle({ approved: false }).reply
     if (requestSignal.aborted) {
       this.result(target.toolCallId, acpHostError.cancelled().message, true)
@@ -623,40 +666,121 @@ export class AcpConnection extends LocalConnection {
         })
       })
     const events = publishSkillCatalog ? { ...this.liveEvents, commands: publishSkillCatalog } : this.liveEvents
-    const client = await this.process.open(
-      this.config,
-      launch,
-      cwd,
-      this.abort.signal,
-      (stdin, stdout, clientInfo) =>
-        connectAcpStdio(stdin, stdout, {
-          clientInfo,
-          backendId: runtimeId<'backend'>(this.agentId),
-          closeAndJoin: () => this.process.close(),
-          report: (error) => logger.warn('ACP runtime operation failed', { error }),
-          denyMutation: this.headless
-            ? (id) => {
-                this.requireSession(id)
-                return acpHostError.invalidRequest(this.denyUnattendedRequest().reason)
-              }
-            : undefined,
-          ...(this.headless ? {} : { authCapabilities: { terminal: true } }),
-          callbacks: this.hostCallbacks(cwd, launch.env),
-          events,
-          harness: this.harness
-        }),
-      (error) => {
-        this.finish(error)
+    const sharing = this.preset?.processSharing
+    const resumeMode = this.preset?.capabilities?.resumeSemantics?.mcpServersMode
+    const canShare =
+      sharing !== undefined &&
+      !this.headless &&
+      !gateway &&
+      !this.config.executableOverride &&
+      !this.config.sourceModelId &&
+      !preset?.acquireGateway &&
+      !this.launchBypass
+    const resumeNeedsFreshProcess = Boolean(resume) && sharing !== 'without-mcp' && resumeMode !== 'replace'
+    const acquireBrowser = () =>
+      acquireLocalAgentBrowserLease({
+        sessionId: this.sessionId,
+        agentId: this.agentId,
+        config: this.config,
+        headless: this.headless,
+        signal: this.abort.signal,
+        permissionMode: () => this.hostPermissionMode
+      })
+    if (canShare) this.browserLease = await acquireBrowser()
+    const shared = canShare && !resumeNeedsFreshProcess && (!this.browserLease || sharing !== 'without-mcp')
+    let client: ReturnType<typeof connectAcpStdio>
+    if (shared) {
+      const { agentId, config, harness } = this
+      const capabilities = this.preset?.capabilities
+      const lease = await acquireSharedAcp({ agentId, presetId: config.presetId, cwd, launch }, async (retire) => {
+        const process = new AcpProcess()
+        const router = sharedCallbacks()
+        const client = await process.open(
+          config,
+          launch,
+          cwd,
+          new AbortController().signal,
+          (stdin, stdout, clientInfo) =>
+            connectAcpStdio(stdin, stdout, {
+              clientInfo,
+              backendId: runtimeId<'backend'>(agentId),
+              capabilities,
+              closeAndJoin: () => process.close(),
+              report: (error) => logger.warn('ACP runtime operation failed', { error }),
+              authCapabilities: { terminal: true },
+              callbacks: router.callbacks,
+              events: 'per-session',
+              harness
+            })
+        )
+        if (client.signal.aborted) retire()
+        else client.signal.addEventListener('abort', retire, { once: true })
+        return { resource: { client, router }, close: () => client.shutdown() }
+      })
+      client = lease.resource.client
+      const unregister = lease.resource.router.register(this.hostCallbacks(cwd, launch.env), (id) =>
+        this.isOwnedSession(id)
+      )
+      const exited = () => {
+        this.finish(new Error('ACP disconnected'))
         this.dispose()
+        unregister()
+        void lease.release().catch((error) => logger.warn('ACP shutdown failed', { error }))
       }
-    )
-    this.shutdownRuntime = client.shutdown
-    const agent = await client.initialize()
+      this.shutdownRuntime = async () => {
+        client.signal.removeEventListener('abort', exited)
+        unregister()
+        try {
+          await this.session?.release()
+        } finally {
+          await lease.release()
+        }
+      }
+      client.signal.addEventListener('abort', exited, { once: true })
+      if (this.abort.signal.aborted || client.signal.aborted) {
+        await this.shutdownRuntime()
+        this.abort.signal.throwIfAborted()
+        client.signal.throwIfAborted()
+      }
+    } else {
+      client = await this.process.open(
+        this.config,
+        launch,
+        cwd,
+        this.abort.signal,
+        (stdin, stdout, clientInfo) =>
+          connectAcpStdio(stdin, stdout, {
+            clientInfo,
+            backendId: runtimeId<'backend'>(this.agentId),
+            capabilities: this.preset?.capabilities,
+            closeAndJoin: () => this.process.close(),
+            report: (error) => logger.warn('ACP runtime operation failed', { error }),
+            denyMutation: this.headless
+              ? (id) => {
+                  this.requireSession(id)
+                  return acpHostError.invalidRequest(this.denyUnattendedRequest().reason)
+                }
+              : undefined,
+            ...(this.headless ? {} : { authCapabilities: { terminal: true } }),
+            callbacks: this.hostCallbacks(cwd, launch.env),
+            events,
+            harness: this.harness
+          }),
+        (error) => {
+          this.finish(error)
+          this.dispose()
+        }
+      )
+      this.shutdownRuntime = leaseResource('isolated', {
+        ownership: 'owned',
+        resource: client,
+        close: () => client.shutdown()
+      }).release
+    }
+    const agent = await client.initialize(shared ? events : undefined)
+    this.abort.signal.throwIfAborted()
     const { response } = agent
-    this.localSessionInfo.subscriptionUsage =
-      acpPreset(this.config.presetId)?.subscriptionUsage !== 'unsupported' && advertisesAcpSubscriptionUsage(response)
-        ? true
-        : undefined
+    this.localSessionInfo.subscriptionUsage = advertisesAcpSubscriptionUsage(response) ? true : undefined
     this.localSessionInfo.protocolInfo = acpProtocolInfo(response)
     logger.info('ACP handshake completed', {
       agentId: this.agentId,
@@ -667,17 +791,11 @@ export class AcpConnection extends LocalConnection {
     this.promptCapabilities = response.agentCapabilities?.promptCapabilities ?? {}
     this.localSessionInfo.images = this.promptCapabilities.image === true
     this.localSessionInfo.audio = this.promptCapabilities.audio === true
-    if (acpPreset(this.config.presetId)?.sessionMcp !== 'unsupported') {
-      this.browserLease = await acquireLocalAgentBrowserLease({
-        sessionId: this.sessionId,
-        agentId: this.agentId,
-        config: this.config,
-        headless: this.headless,
-        signal: this.abort.signal,
-        isReadOnly: () => this.hostPermissionMode === 'plan'
-      })
-    }
-    const mcpServers = this.buildBrowserMcpServers(response.agentCapabilities?.mcpCapabilities?.http === true)
+    if (!canShare && preset?.sessionMcp !== 'unsupported') this.browserLease = await acquireBrowser()
+    const mcpServers = this.buildBrowserMcpServers(
+      response.agentCapabilities?.mcpCapabilities?.http === true,
+      shared && sharing === 'unique-session-mcp'
+    )
     const additionalDirectories = options?.additionalDirectories?.length
       ? [...options.additionalDirectories]
       : undefined
@@ -688,8 +806,13 @@ export class AcpConnection extends LocalConnection {
       ...(additionalDirectories && { additionalDirectories }),
       ...(systemPrompt && { systemPrompt })
     }
-    const configure = async (session: AcpThreadHandle<true>) => {
-      const selection = acpModelSelection(this.config, launch)
+    const configure = async (session: AcpThreadHandle) => {
+      this.abort.signal.throwIfAborted()
+      const boundGateway = !!this.config.sourceModelId || !!this.gatewayLease
+      const selection = acpModelSelection(this.config, launch, {
+        required: boundGateway || !!this.target.sessionModelOverride,
+        unsupported: session.acp.model.status === 'unsupported'
+      })
       if (
         this.authorizedGatewayModel &&
         selection.model &&
@@ -697,7 +820,6 @@ export class AcpConnection extends LocalConnection {
       ) {
         selection.model = this.authorizedGatewayModel
       }
-      const boundGateway = !!this.config.sourceModelId || !!this.gatewayLease
       if (!selection.model) return
       const available = session.acp.model.models.map(({ id }) => id)
       const model = boundGateway
@@ -731,6 +853,7 @@ export class AcpConnection extends LocalConnection {
         throw error
       })
     } else await agent.create(sessionConfig, configure)
+    this.abort.signal.throwIfAborted()
     if (!receivedCommands && declaration?.source === 'cli' && declaration.invocation === 'skill-tool')
       publishSkillCatalog?.([])
     if (this.launchBypass && selectedPermissionMode(this.localSessionInfo.mode) === 'plan') {
@@ -856,7 +979,14 @@ export class AcpConnection extends LocalConnection {
             responseMode: 'native-request' as const
           }
           this.interactiveToolIds.add(approvalId)
-          const answer = await this.approve(approvalId, 'AskUserQuestion', questionInput, signal)
+          const answer = await this.approve(approvalId, 'AskUserQuestion', questionInput, signal, {
+            canonicalTool: {
+              kind: 'ask_user_question',
+              rawName: 'AskUserQuestion',
+              responseMode: 'native-request',
+              questions: questionInput.questions
+            }
+          })
           if (this.abort.signal.aborted || signal.aborted) return { outcome: { outcome: 'cancelled' } }
           const choice = answer.approved ? selectedQuestionAnswer(answer.updatedInput) : undefined
           const optionId = choice ? question.optionIdFor(choice) : undefined
@@ -941,7 +1071,13 @@ export class AcpConnection extends LocalConnection {
             approvalInput,
             signal,
             {
-              approval: { options: promptOptions },
+              approval: {
+                options: promptOptions,
+                ...(isPrimarySession &&
+                  this.harness?.denialFollowUp &&
+                  this.threadInput?.steer &&
+                  options.some((option) => option.kind === 'reject_once') && { denialDelivery: 'followUp' })
+              },
               canonicalTool
             }
           )
@@ -1286,13 +1422,17 @@ export class AcpConnection extends LocalConnection {
     }
   }
 
-  private buildBrowserMcpServers(supportsHttp: boolean): AcpMcpServer[] {
+  private buildBrowserMcpServers(supportsHttp: boolean, uniqueName: boolean): AcpMcpServer[] {
     if (!this.browserLease) return []
+    // AGY aliases duplicate names and Vibe can lose access to the first server.
+    const name = uniqueName
+      ? `${LOCAL_AGENT_AUTOMATION_SERVER_NAME}_${randomUUID().replaceAll('-', '')}`
+      : LOCAL_AGENT_AUTOMATION_SERVER_NAME
     if (supportsHttp) {
       return [
         {
           type: 'http',
-          name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
+          name,
           url: this.browserLease.url,
           headers: [{ name: 'Authorization', value: `Bearer ${this.browserLease.token}` }]
         }
@@ -1300,7 +1440,7 @@ export class AcpConnection extends LocalConnection {
     }
     return [
       {
-        name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
+        name,
         ...buildStdioHttpMcpShimConfig(this.browserLease.url, this.browserLease.token)
       }
     ]
@@ -1705,6 +1845,7 @@ export class AcpConnection extends LocalConnection {
       tasks.push({
         id: subagent.sessionId,
         type: 'subagent',
+        ...(subagent.state.state === 'requires_action' && { requiresAction: true }),
         description: subagent.title ?? subagent.description ?? subagent.sessionId,
         ...(toolCallId && { toolCallId })
       })
@@ -2174,7 +2315,7 @@ export class AcpConnection extends LocalConnection {
     if (!terminal) throw new Error('Unknown session terminal')
     return terminal
   }
-  private readonly liveEvents: AcpDesktopEvents = {
+  private readonly liveEvents: AcpSessionEvents = {
     opened: (session, configuration) => {
       this.session = session
       this.clearSubagentState()
@@ -2235,7 +2376,7 @@ export class AcpConnection extends LocalConnection {
         if (snapshot.success) this.events.push({ type: 'session-cost', snapshot: snapshot.data })
       }
       if (used < 0) return
-      const model = this.localSessionInfo.activeModel?.id ?? this.config.nativeModel ?? ''
+      const model = this.localSessionInfo.activeModel?.id ?? ''
       const contextWindow =
         size > 0
           ? size
@@ -2490,7 +2631,16 @@ export class AcpConnection extends LocalConnection {
   }
 
   private projectTool(tool: AcpToolCallState, output?: unknown): CanonicalToolCall {
-    const projected = this.harness?.projectToolCall?.(tool, output) ?? projectAcpToolCall(tool, output)
+    const wireName = resolveAcpToolName(tool)
+    const specialized =
+      this.harness?.projectToolCall?.(tool, output) ??
+      (wireName ? projectBuiltinToolCall(wireName, tool.rawInput, output) : undefined)
+    const rawProjected = projectAcpToolCall(tool, output, specialized)
+    const projected: CanonicalToolCall = {
+      ...rawProjected,
+      ...(rawProjected.status === undefined && tool.status && { status: tool.status }),
+      ...(rawProjected.turnEnded === undefined && tool.turnEnded !== undefined && { turnEnded: tool.turnEnded })
+    }
     const linkedSessionId = resolveAcpSubagentSessionId(tool, output)
     if (!linkedSessionId) return projected
     if (projected.kind === 'subagent') {

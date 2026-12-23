@@ -1,8 +1,15 @@
+import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createElement } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ToastViewport } from '@cherrystudio/ui'
 import enUS from '@renderer/i18n/locales/en-us.json'
+import esES from '@renderer/i18n/locales/es-es.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import i18n from '@renderer/i18n/resolver'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 vi.mock('@renderer/services/toast', (importOriginal) => importOriginal())
 vi.mock('@cherrystudio/ui', async () => import('@cherrystudio/ui/components/primitives/toast'))
@@ -17,13 +24,13 @@ import { toast } from '../toast'
 beforeAll(async () => {
   await i18n.init({
     lng: 'en',
-    resources: { en: { translation: enUS }, zh: { translation: zhCN } },
+    resources: { en: { translation: enUS }, es: { translation: esES }, zh: { translation: zhCN } },
     keySeparator: false
   })
 })
 
 afterEach(async () => {
-  toast.closeAll()
+  act(() => toast.closeAll())
   await i18n.changeLanguage('en')
 })
 
@@ -69,6 +76,19 @@ required service tier.`
   })
 })
 
+it('warns only for tagged output limits and keeps the runtime message in details', () => {
+  const message = 'Incomplete response returned, reason: max_output_tokens'
+  const tagged = toast.errorFromException({ name: 'Error', message, i18nKey: 'output_token_limit_reached' })
+  const ordinary = toast.errorFromException({ name: 'Error', message })
+  const { toasts } = toast.getToastQueue()
+  expect(toasts.find((item) => item.key === tagged)).toMatchObject({
+    type: 'warning',
+    title: enUS['error.output_token_limit_reached'],
+    details: message
+  })
+  expect(toasts.find((item) => item.key === ordinary)).toMatchObject({ type: 'error', title: message })
+})
+
 it('keeps Cloud rate limits retryable even when their text mentions quota', async () => {
   const retry = vi.fn().mockResolvedValue(false)
   const key = toast.errorFromException(
@@ -80,6 +100,26 @@ it('keeps Cloud rate limits retryable even when their text mentions quota', asyn
   expect(shown.action?.label).toBe(enUS['toast.error.retry'])
   await shown.action!.onClick()
   expect(retry).toHaveBeenCalledOnce()
+})
+
+// Observed in 2.2.10: "对话命名失败: Cherry Cloud model is unavailable" mixed languages in one toast.
+describe('operation-titled error toasts', () => {
+  const providerFailure = (message: string) =>
+    new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, { name: 'ModelUnavailableError', message, stack: null })
+
+  it.each([
+    ['Cherry Cloud model is unavailable', 'error.diagnosis.model'],
+    ['Cherry Cloud model availability could not be refreshed', 'error.diagnosis.unknown']
+  ] as const)('shows "%s" as the operation and a localized cause, raw text only in details', async (message, cause) => {
+    await i18n.changeLanguage('zh')
+    const title = zhCN['message.error.fetchTopicName']
+    const key = toast.errorFromException(providerFailure(message), { title })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.title).toBe(title)
+    expect(shown.description).toBe(zhCN[cause])
+    expect(shown.details).toBe(message)
+  })
 })
 
 describe('DSH runtime startup toasts', () => {
@@ -119,22 +159,31 @@ describe('provider sign-in toasts', () => {
 
   beforeEach(() => vi.mocked(openSettingsTab).mockClear())
 
-  it.each(['cherryai', 'cherryai-subscription'])('sends a %s sign-in refusal to Account settings', async (id) => {
-    const key = toast.errorFromException(signInRefusal(id), { provider: { id, name: 'CherryAI' } })
+  it.each(['cherryai', 'cherryai-subscription'])(
+    'offers Account settings without repeating the %s sign-in prompt',
+    async (id) => {
+      const user = userEvent.setup()
+      toast.errorFromException(signInRefusal(id), { provider: { id, name: 'CherryAI' }, modelName: 'Qwen' })
+      const detailsLabel = enUS['error.diagnosis.view_details']
+      render(createElement(ToastViewport, { labels: { details: detailsLabel } }))
 
-    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
-    expect(shown.title).toBe(enUS['chat.input.quota_notice.sign_in_required'])
-    expect(shown.action?.label).toBe(enUS['toast.error.account'])
-    await shown.action!.onClick()
-    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
-  })
+      const shown = within(screen.getByRole('alert'))
+      expect(shown.queryByText(detailsLabel)).not.toBeInTheDocument()
+      expect(shown.getByText(enUS['chat.input.quota_notice.sign_in_required'])).toBeVisible()
+      await user.click(shown.getByRole('button', { name: 'Open Account settings' }))
+      expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
+    }
+  )
 
-  it('localizes the Account settings action in Simplified Chinese', async () => {
-    await i18n.changeLanguage('zh')
+  it.each([
+    ['es', esES['settings.profile.title']],
+    ['zh', zhCN['settings.profile.title']]
+  ])('names the profile destination in the %s sign-in action', async (language, title) => {
+    await i18n.changeLanguage(language)
     const key = toast.errorFromException(signInRefusal('cherryai'), { provider: { id: 'cherryai', name: 'CherryAI' } })
 
     const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
-    expect(shown.action?.label).toBe(zhCN['toast.error.account'])
+    expect(shown.action?.label).toContain(title)
     await shown.action!.onClick()
     expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
   })

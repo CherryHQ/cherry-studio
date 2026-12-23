@@ -35,6 +35,10 @@ export const ToolApprovalOptionSchema = z.object({
 export type ToolApprovalOption = z.infer<typeof ToolApprovalOptionSchema>
 
 export const ToolApprovalPromptSchema = z.object({
+  /** The adapter delivers a free-text reason with a temporary denial. */
+  acceptsDenialReason: z.boolean().optional(),
+  /** The composer sends feedback as a separate instruction after a temporary denial. */
+  denialDelivery: z.enum(['steer', 'followUp']).optional(),
   options: z.array(ToolApprovalOptionSchema)
 })
 export type ToolApprovalPrompt = z.infer<typeof ToolApprovalPromptSchema>
@@ -64,7 +68,9 @@ export type ToolLocation = z.infer<typeof ToolLocationSchema>
 
 export const ToolDiffHunkSchema = z.object({
   oldString: z.string().optional(),
-  newString: z.string()
+  newString: z.string(),
+  oldStartLine: z.number().int().positive().optional(),
+  newStartLine: z.number().int().positive().optional()
 })
 export type ToolDiffHunk = z.infer<typeof ToolDiffHunkSchema>
 
@@ -83,8 +89,11 @@ export const ToolContentBlockSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('diff'),
     path: z.string(),
+    changeKind: z.enum(['added', 'deleted', 'unknown']).optional(),
     oldText: z.string().nullish(),
-    newText: z.string()
+    newText: z.string(),
+    oldStartLine: z.number().int().positive().optional(),
+    newStartLine: z.number().int().positive().optional()
   }),
   z.object({
     type: z.literal('terminal'),
@@ -111,9 +120,18 @@ const commonToolFields = {
 // Tier 1: Core semantic tool calls (cross-harness aligned)
 // ---------------------------------------------------------------------------
 
+const editStatsSchema = z.object({
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  /** The recorded hunks live in the tool output instead of call metadata. */
+  inOutput: z.literal(true).optional()
+})
+
 export const ToolEditEntrySchema = z.object({
   oldString: z.string(),
   newString: z.string(),
+  oldStartLine: z.number().int().positive().optional(),
+  newStartLine: z.number().int().positive().optional(),
   replaceAll: z.boolean().optional()
 })
 export type ToolEditEntry = z.infer<typeof ToolEditEntrySchema>
@@ -154,21 +172,31 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('write'),
+    /** Omitted if the driver cannot distinguish creation from overwrite. */
+    created: z.boolean().optional(),
+    /** Recorded overwrite, when the driver provides a patch or both versions. */
+    hunks: z.array(ToolDiffHunkSchema).optional(),
     filePath: z.string().optional(),
     content: z.string().optional(),
     ...commonToolFields
   }),
   z.object({
     kind: z.literal('edit'),
+    partial: z.boolean().optional(),
+    editStats: editStatsSchema.optional(),
     filePath: z.string().optional(),
     oldString: z.string().optional(),
     newString: z.string().optional(),
+    oldStartLine: z.number().int().positive().optional(),
+    newStartLine: z.number().int().positive().optional(),
     replaceAll: z.boolean().optional(),
     hunks: z.array(ToolDiffHunkSchema).optional(),
     ...commonToolFields
   }),
   z.object({
     kind: z.literal('multi_edit'),
+    partial: z.boolean().optional(),
+    editStats: editStatsSchema.optional(),
     filePath: z.string().optional(),
     edits: z.array(ToolEditEntrySchema),
     ...commonToolFields
@@ -440,7 +468,7 @@ export function stripCanonicalToolOutput<T extends CanonicalToolCall>(canonical:
 
 const UNSAFE_SHELL_TOKEN_RE = /[\s"'\\$`|&;<>()!*?[\]{}~#]/
 
-function quoteShellToken(token: string): string {
+export function quoteShellToken(token: string): string {
   if (token.length === 0) return "''"
   if (!UNSAFE_SHELL_TOKEN_RE.test(token)) return token
   return `'${token.replaceAll("'", "'\\''")}'`

@@ -87,6 +87,46 @@ it.each([
   expect(await screen.findByText(longDescription.en || longDescription.zh!)).toBeVisible()
 })
 
+it('expands a collection description independently from the selected install paths', async () => {
+  const user = userEvent.setup()
+  const onInstall = vi.fn()
+  const item = {
+    ...skill,
+    isCollection: true,
+    membersKnown: true,
+    members: [
+      { name: 'One', path: 'a', description: 'First tool' },
+      { name: 'Two', path: 'b' }
+    ],
+    longDescription: skill.description
+  }
+  vi.mocked(ipcApi.request).mockResolvedValue(item)
+  render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <MarketplaceSkillDialog
+        skill={item}
+        open
+        onOpenChange={() => {}}
+        onReturnFocus={() => {}}
+        installedCount={0}
+        installing={false}
+        installedLoading={false}
+        failures={[]}
+        onInstall={onInstall}
+      />
+    </SWRConfig>
+  )
+  await user.click(await screen.findByRole('button', { name: 'One' }))
+  expect(screen.getByText('First tool')).toBeVisible()
+  expect(screen.getByRole('button', { name: /Install now/ })).toBeDisabled()
+  await user.type(screen.getByRole('searchbox'), 'One')
+  await user.click(screen.getByRole('button', { name: 'Select All' }))
+  await user.clear(screen.getByRole('searchbox'))
+  expect(screen.getByRole('checkbox', { name: 'Two' })).not.toBeChecked()
+  await user.click(screen.getByRole('button', { name: /Install now/ }))
+  expect(onInstall).toHaveBeenCalledWith(expect.objectContaining({ id: item.id }), ['a'])
+})
+
 it('can uninstall local members while the refreshed remote ZIP manifest is unknown', async () => {
   const user = userEvent.setup()
   const subscribed: MarketplaceSkill = {
@@ -319,7 +359,7 @@ function RealMarketplaceSkillsHarness({ sourceId = 'sub' }: { sourceId?: string;
   return <MarketplaceSkills market={market} query="" active />
 }
 
-it('confirms and removes all plugins sharing a repository URL through real useMarketplace state', async () => {
+it.each([false, true])('uninstalls shared packages with cleanup failure=%s', async (failCleanup) => {
   const user = userEvent.setup()
   const sharedUrl = 'https://github.com/acme/shared-suite'
   const entry: MarketplaceSkill = {
@@ -385,18 +425,25 @@ it('confirms and removes all plugins sharing a repository URL through real useMa
     } satisfies InstalledSkill
   ])
   extensionsContextState.pluginsCatalog = [pluginAlpha, pluginBeta]
+  let firstRemoval = true
   vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+    if (route === 'plugin.uninstall' && failCleanup && firstRemoval) {
+      firstRemoval = false
+      throw Object.assign(new Error('cleanup denied'), { code: 'PLUGIN_CLEANUP_PENDING' })
+    }
     if (route === 'skill.subscription.list' || route === 'skill.subscription.refresh') {
       return { items: [entry], skipped: 0 }
     }
     return undefined
   })
 
-  render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-      <RealMarketplaceSkillsHarness />
+  const swrCache = new Map()
+  const renderUi = (tick: number) => (
+    <SWRConfig value={{ provider: () => swrCache, dedupingInterval: 0 }}>
+      <RealMarketplaceSkillsHarness tick={tick} />
     </SWRConfig>
   )
+  const view = render(renderUi(0))
 
   const uninstallBtn = await screen.findByRole('button', { name: 'Uninstall: Shared Suite' })
   await user.click(uninstallBtn)
@@ -415,6 +462,18 @@ it('confirms and removes all plugins sharing a repository URL through real useMa
       ['plugin.uninstall', { pluginId: 'plugin-beta' }]
     ])
   })
+  if (failCleanup) {
+    // The catalog can already contain a replacement with the same ID and URL.
+    extensionsContextState.pluginsCatalog = [{ ...pluginAlpha, installedAt: 200 }]
+    view.rerender(renderUi(1))
+    await user.click(await within(dialog).findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'plugin.uninstall')).toEqual([
+      ['plugin.uninstall', { pluginId: 'plugin-alpha' }],
+      ['plugin.uninstall', { pluginId: 'plugin-beta' }],
+      ['plugin.uninstall', { pluginId: 'plugin-alpha', cleanupOnly: true }]
+    ])
+  }
   expect(ipcApi.request).not.toHaveBeenCalledWith('skill.uninstall', expect.anything())
 })
 
@@ -618,4 +677,33 @@ it('prevents concurrent plugin previews from replacing an active review dialog',
 
   await user.click(within(reviewDialog).getByRole('button', { name: 'Cancel' }))
   await waitFor(() => expect(screen.queryByTestId('plugin-install-review-dialog')).not.toBeInTheDocument())
+})
+
+it('groups curated packages by category and repository without changing the selected package id', async () => {
+  const user = userEvent.setup()
+  const first = { ...skill, githubRepoUrl: 'https://github.com/Team/Tools' }
+  const second = {
+    ...first,
+    id: 'editing',
+    name: { en: 'Editing', zh: null },
+    githubRepoUrl: 'https://github.com/team/tools.git'
+  }
+  const other = { ...first, id: 'code', name: { en: 'Coding', zh: null }, domain: 'Development' }
+  const mutateSkill = vi.fn()
+  const market = {
+    catalog: { data: [first, second, other], isLoading: false },
+    installed: { loading: false, error: null },
+    installedCount: () => 0,
+    installedMembers: () => [],
+    mutating: new Set(),
+    failures: {},
+    skipped: 0,
+    mutateSkill
+  } as unknown as ReturnType<typeof useMarketplace>
+  render(<MarketplaceSkills market={market} query="" active />)
+  expect(screen.getByText('Coding')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Install: Editing' })).toBeNull()
+  await user.click(screen.getByText('Team/Tools'))
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Install: Editing' }))
+  expect(mutateSkill).toHaveBeenCalledWith(second, 'install')
 })

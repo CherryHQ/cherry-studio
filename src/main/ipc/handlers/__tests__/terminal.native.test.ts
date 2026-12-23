@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
@@ -353,5 +354,43 @@ describe.skipIf(process.platform === 'win32')('terminal IPC with native scopes',
     }
     expect(output).toBe('中文🙂END')
     expect(cursor).toBe(Buffer.byteLength(output))
+  })
+  it('starts user terminals in the bound workspace environment directory rather than the parent workspace', async () => {
+    const parentPath = path.join(root, 'parent-repo')
+    const envPath = path.join(root, 'worktree-env')
+    mkdirSync(parentPath, { recursive: true })
+    mkdirSync(envPath, { recursive: true })
+
+    const parentWorkspace = agentWorkspaceService.findOrCreateByPath(parentPath)
+    const environment = dbh.db.transaction((tx) =>
+      agentWorkspaceEnvironmentService.createTx(tx, {
+        workspaceId: parentWorkspace.id,
+        path: envPath,
+        name: 'worktree-env',
+        pluginId: 'plugin.vcs',
+        provisionerId: 'worktree',
+        provisionerStateJson: '{}'
+      })
+    )
+    const envSession = agentSessionService.create({
+      agentId: 'terminal-agent',
+      name: 'Worktree Session',
+      workspace: { type: 'user', workspaceId: parentWorkspace.id }
+    })
+    agentSessionService.setEnvironment(envSession.id, environment.id)
+
+    const receipt = await terminalHandlers['terminal.create'](
+      { sessionId: envSession.id, shell: 'bash', operationId: crypto.randomUUID() },
+      owner
+    )
+    expect(receipt.kind).toBe('resource')
+    await vi.waitFor(
+      () => expect(service.list(terminalConversationId.parse(envSession.id))[0]?.shellFacts?.kind).toBe('prompt'),
+      { timeout: 5000 }
+    )
+    expect(service.list(terminalConversationId.parse(envSession.id))[0]?.shellFacts).toMatchObject({
+      kind: 'prompt',
+      cwd: envPath
+    })
   })
 })

@@ -814,6 +814,7 @@ class ProviderRegistryService {
         {
           models,
           providers: paths.providers,
+          localModels: application.getPath('feature.provider_registry.data', 'local-models.json'),
           providerModels: application.getPath('feature.provider_registry.data', 'provider-models.json')
         },
         'bundled'
@@ -828,12 +829,14 @@ class ProviderRegistryService {
     if (!paths || Date.now() < this.retryOverrideAt) return bundled
 
     const override = (this.overrideLoader ??= this.createLoader(paths, 'override'))
-    // Load both files before exposing either one to model lookups.
+    // Activate the complete snapshot together.
     override.loadModels()
     override.loadProviderModels()
+    if (paths.localModels) override.loadLocalModels()
     if (
       this.registryFallbacks.has(paths.models) ||
       this.registryFallbacks.has(paths.providerModels) ||
+      (paths.localModels && this.registryFallbacks.has(paths.localModels)) ||
       (this.retryOverrideAt !== 0 && resolveRegistryPaths().models !== paths.models)
     ) {
       override.invalidate()
@@ -869,6 +872,8 @@ class ProviderRegistryService {
   getCatalogVersion(file: RegistryFileName): string | null {
     try {
       switch (file) {
+        case 'local-models.json':
+          return this.getLocalModels()?.version ?? null
         case 'models.json':
           return this.getModelLoader().getModelsVersion()
         case 'providers.json':
@@ -879,6 +884,10 @@ class ProviderRegistryService {
     } catch {
       return null
     }
+  }
+
+  getLocalModels() {
+    return this.getModelLoader().loadLocalModels()
   }
 
   private findRegistryProvider(providerId: string): ProtoProviderConfig | undefined {
@@ -1026,7 +1035,8 @@ class ProviderRegistryService {
     return result
   }
 
-  private getEffectiveProviderContext(providerId: string): ReasoningProviderContext {
+  /** Resolve effective provider context once so batch callers can reuse it across `resolveModel` calls. */
+  getEffectiveProviderContext(providerId: string): ReasoningProviderContext {
     const registryProvider = this.findRegistryProvider(providerId)
     try {
       const provider = getDataService('ProviderService').getByProviderId(providerId)

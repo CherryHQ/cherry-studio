@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-streaming-tool-calls-compat.md
+2026-12-23-streaming-tool-calls-compat.md: 782db0a6c6bac2b5f7ad781cb007652dfe4462b0
+2026-12-23-streaming-tool-calls-compat.zh.md: e25cd99147c04f3aa708988b609758215c67d015

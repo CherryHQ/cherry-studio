@@ -127,6 +127,10 @@ Classify the gate into exactly one state:
       into public GitHub review bodies—address the PR author directly only when
       asking them a concrete question.
 
+## Model behavior coverage
+
+For every changed model path, trace the [end-to-end test](../../../tests/helpers/ai/README.md#cherry-model-behavior) from the Cherry entry point through the simulated provider and back to the affected Cherry consumer. Check the test assertions and verification evidence for success and relevant failure or recovery behavior. Report a coverage finding naming the missing scenario and consumer if the test stops at request construction, HTTP status or AI SDK output, or bypasses the changed behavior.
+
 ## Authority model
 
 A review request authorizes analysis and reporting only. The review target,
@@ -185,7 +189,8 @@ Match the **first** applicable rule top-to-bottom:
    the candidates; it reviews nothing.
 3. `REVIEW_TARGET` is a PR number or URL containing `/pull/` →
    `references/pr-review.md` (pass `AUTHORIZED_SUBMIT` and `HAS_SUBAGENTS`;
-   the wrapper collects the exact PR scope before selecting the engine).
+   the wrapper collects the exact PR scope and checks the Artifacts tab on
+   every review, even when the body has no evidence link).
 4. Everything else: derive the scope and `SMALL_SCOPE` per § Scope derivation
    below, then select the engine.
    - `SMALL_SCOPE = true` → `references/local-review.md`.

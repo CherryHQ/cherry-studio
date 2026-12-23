@@ -67,7 +67,7 @@ A single `.ts` file is the default; promote a topic to a subdirectory only when 
 The charters imply a direction; dependencies flow toward the business-agnostic foundation:
 
 - **Foundation** — `core/` and `utils/` carry no business knowledge; nothing business sits below them.
-- **Data layer** — `data/` is the storage layer above the foundation. It must not import `ai/`. The `import-boundaries` lint zone enforces this outside tests; §7 tracks the one remaining exception.
+- **Data layer** — `data/` is the storage layer above the foundation. It must not import `ai/`, `services/`, or `features/`. The `import-boundaries` lint zone enforces this outside tests; §7 tracks the one remaining `data/` → `ai/` exception.
 - **Business** — `ai/`, `features/`, and `services/` are the business tier; they depend **down** on `data/`, `core/`, and `utils/`.
 - **`ai/` is foundational within the business tier**: `features/` and `services/` may depend on it; it must not import a feature.
 - **Feature domains are mutually isolated**: a `features/<domain>/` must not import a **sibling** feature — share through `services/`, `ai/`, `data/`, or `@shared`.
@@ -76,7 +76,7 @@ The charters imply a direction; dependencies flow toward the business-agnostic f
 
 Two dependencies cut across **every** directory and are **not** layering edges — they are ambient infrastructure access: `@logger` (logging) and `@application` (the DI container / service locator). A raw import scan shows almost everything "depending on `core`" only because of these two; the rules above concern direct module imports between domains.
 
-Apart from the `data/` → `ai/` zone in the data-layer rule above (exception tracked in §7), the **internal** direction edges above have no automated enforcement yet (unlike the `import/no-restricted-paths` zones proposed for the renderer in [Renderer Architecture §5](./renderer.md)); direction is held by convention and review. The **external** main↔renderer boundary (no renderer imports) *is* enforced — see the rule above.
+Apart from the `data/` → `ai/`, `services/`, and `features/` zones in the data-layer rule above (the one `data/` → `ai/` exception is tracked in §7), the **internal** direction edges above have no automated enforcement yet (unlike the `import/no-restricted-paths` zones proposed for the renderer in [Renderer Architecture §5](./renderer.md)); direction is held by convention and review. The **external** main↔renderer boundary (no renderer imports) *is* enforced — see the rule above.
 
 ## 4. Closed Top-Level Governance
 
