@@ -17,7 +17,12 @@ import type {
 import { isSerializedAiSdkApiCallError, isSerializedAiSdkRetryError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
 import { CliConfigError } from '@shared/cliConfig'
-import { aiErrorDetail, aiStreamAdmissionReason, isAgentSessionArchiveBusyError } from '@shared/ipc/errors/ai'
+import {
+  agentSessionEditFailure,
+  aiErrorDetail,
+  aiStreamAdmissionReason,
+  isAgentSessionArchiveBusyError
+} from '@shared/ipc/errors/ai'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 import { safeSerialize } from '@shared/utils/serialize'
 
@@ -66,8 +71,45 @@ export function formatErrorMessageWithPrefix(
   return `${displayPrefix}: ${msg}`
 }
 
+export function getAgentSessionEditErrorMessage(
+  error: unknown,
+  translate: (key: string) => string = t
+): string | undefined {
+  const failure = agentSessionEditFailure(error)
+  if (!failure) return undefined
+  switch (failure.reason) {
+    case 'busy':
+      switch (failure.detail) {
+        case 'closing':
+          return translate('agent.session.error.closing')
+        case 'edit_in_progress':
+          return translate('agent.session.error.edit_in_progress')
+        case 'workspace_change':
+          return translate('agent.session.error.workspace_change')
+        default:
+          return translate('agent.session.error.busy')
+      }
+    case 'close_failed':
+      return translate('agent.session.error.close_failed')
+    case 'attachment_unavailable':
+      return translate('agent.edit_resend.error.attachment_unavailable')
+    case 'checkpoint_unsupported':
+      return translate('agent.edit_resend.error.checkpoint_unsupported')
+    case 'history_changed':
+      return translate('agent.edit_resend.error.history_changed')
+    case 'input_unsupported':
+      return translate('agent.edit_resend.error.input_unsupported')
+    case 'invalid_target':
+      return translate('agent.edit_resend.error.invalid_target')
+    case 'runtime_unsupported':
+      return translate('agent.edit_resend.error.runtime_unsupported')
+  }
+}
+
 function getActionableAiErrorMessage(error: unknown): string | undefined {
   if (isAgentSessionArchiveBusyError(error)) return t('recycle_bin.move.blocked_generation')
+  const sessionEditMessage = getAgentSessionEditErrorMessage(error)
+  if (sessionEditMessage) return sessionEditMessage
   switch (aiStreamAdmissionReason(error)) {
     case 'SINGLE_MODEL_REQUIRED':
       return t('message.error.stream_admission.single_model_required')

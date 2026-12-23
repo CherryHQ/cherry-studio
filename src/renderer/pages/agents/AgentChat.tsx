@@ -69,6 +69,7 @@ import { getLocalRuntimeCapabilities, isAcpLocalAgentProtocol } from '@shared/ai
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
+import { agentSessionEditFailure } from '@shared/ipc/errors/ai'
 
 import AgentChatMain from './AgentChatMain'
 import AgentComposerSlot from './AgentComposerSlot'
@@ -985,14 +986,38 @@ const AgentChatSessionCenter = ({
   useEffect(() => {
     if (!canActivateRuntime || !agentId || !workspacePath) return
     let active = true
-    const activate = usesSessionLease
-      ? ipcApi.request('ai.local_agents.set_session_interactive', { sessionId, active: true })
-      : ipcApi.request('ai.agent.session.commands', { sessionId, refresh: true })
-    void activate.catch((error) => {
-      if (active) logger.warn('Failed to prepare active agent session', { sessionId, error })
-    })
+    const prepareToastKey = `agent-session-prepare:${sessionId}`
+    const activate = () =>
+      usesSessionLease
+        ? ipcApi.request('ai.local_agents.set_session_interactive', { sessionId, active: true })
+        : ipcApi.request('ai.agent.session.commands', { sessionId, refresh: true })
+    const retryPrepare = async () => {
+      try {
+        await activate()
+        return false
+      } catch (error) {
+        if (active) logger.warn('Failed to prepare active agent session', { sessionId, error })
+        throw error
+      }
+    }
+    void activate()
+      .then(() => {
+        if (active) toast.closeToast(prepareToastKey)
+      })
+      .catch((error) => {
+        if (!active) return
+        logger.warn('Failed to prepare active agent session', { sessionId, error })
+        if (agentSessionEditFailure(error)) {
+          toast.errorFromException(error, {
+            key: prepareToastKey,
+            actions: { retry: retryPrepare },
+            isCurrent: () => active
+          })
+        }
+      })
     return () => {
       active = false
+      toast.closeToast(prepareToastKey)
       if (usesSessionLease) {
         void ipcApi.request('ai.local_agents.set_session_interactive', { sessionId, active: false }).catch((error) => {
           logger.warn('Failed to leave active local agent session', { sessionId, error })

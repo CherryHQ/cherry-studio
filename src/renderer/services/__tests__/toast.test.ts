@@ -197,3 +197,60 @@ describe('provider sign-in toasts', () => {
     expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
   })
 })
+
+describe('agent session edit failure toasts (#29758)', () => {
+  it.each([
+    { detail: undefined, expected: enUS['agent.session.error.busy'] },
+    { detail: 'active_turn', expected: enUS['agent.session.error.busy'] },
+    { detail: 'closing', expected: enUS['agent.session.error.closing'] },
+    { detail: 'edit_in_progress', expected: enUS['agent.session.error.edit_in_progress'] },
+    { detail: 'workspace_change', expected: enUS['agent.session.error.workspace_change'] }
+  ] as const)(
+    'maps busy ($detail) to localized actionable warning copy instead of bare busy',
+    ({ detail, expected }) => {
+      const key = toast.errorFromException(
+        new IpcError(
+          aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED,
+          'busy',
+          detail ? { reason: 'busy', detail } : { reason: 'busy' }
+        )
+      )
+      const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+      expect(shown.type).toBe('warning')
+      expect(shown.title).toBe(expected)
+      expect(shown.title).not.toBe('busy')
+      expect(shown.details).toContain(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED)
+      expect(shown.details).toContain('reason: busy')
+      if (detail) expect(shown.details).toContain(`detail: ${detail}`)
+    }
+  )
+
+  it('maps close_failed to localized actionable error copy with optional retry action', async () => {
+    const retry = vi.fn().mockResolvedValue(false)
+    const key = toast.errorFromException(
+      new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, 'close_failed', { reason: 'close_failed' }),
+      { actions: { retry } }
+    )
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.type).toBe('error')
+    expect(shown.title).toBe(enUS['agent.session.error.close_failed'])
+    expect(shown.title).not.toBe('close_failed')
+    expect(shown.action?.label).toBe(enUS['toast.error.retry'])
+    await shown.action!.onClick()
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    'attachment_unavailable',
+    'checkpoint_unsupported',
+    'history_changed',
+    'input_unsupported',
+    'invalid_target',
+    'runtime_unsupported'
+  ] as const)('maps %s to its localized edit error copy', (reason) => {
+    const key = toast.errorFromException(new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, reason, { reason }))
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.type).toBe('warning')
+    expect(shown.title).toBe(enUS[`agent.edit_resend.error.${reason}`])
+  })
+})

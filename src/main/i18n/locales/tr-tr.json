@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "Oturum meşgulken temizlenemez.",
   "common.agent_command_busy_approval": "Bir araç onay beklerken bu komut çalıştırılamaz.",
   "common.agent_command_busy_background": "Arka plan görevleri çalışırken bu komut çalıştırılamaz.",
+  "common.agent_command_busy_close_failed": "Önceki oturum çalışma zamanı güvenli şekilde kapatılmadı. Bu konuşmayı yeniden açın; sorun devam ederse uygulamayı yeniden başlatın.",
+  "common.agent_command_busy_closing": "Oturum kapanırken bu komut çalıştırılamaz. Biraz bekleyin veya bu konuşmayı yeniden açıp tekrar deneyin.",
   "common.agent_command_busy_command": "Başka bir komut çalışırken bu komut çalıştırılamaz.",
   "common.agent_command_busy_followups": "Takip mesajları kuyruktayken bu komut çalıştırılamaz.",
   "common.agent_command_busy_foreground": "Bir konuşma turu sürerken bu komut çalıştırılamaz.",

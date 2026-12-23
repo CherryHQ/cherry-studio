@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "Não é possível limpar enquanto a sessão está ocupada.",
   "common.agent_command_busy_approval": "Não é possível executar este comando enquanto uma ferramenta aguarda aprovação.",
   "common.agent_command_busy_background": "Não é possível executar este comando enquanto estiverem a decorrer tarefas em segundo plano.",
+  "common.agent_command_busy_close_failed": "O runtime anterior da sessão não foi encerrado em segurança. Volte a abrir esta conversa ou reinicie a aplicação se o problema persistir.",
+  "common.agent_command_busy_closing": "Não é possível executar este comando enquanto a sessão está a ser encerrada. Aguarde um momento ou volte a abrir esta conversa e tente novamente.",
   "common.agent_command_busy_command": "Não é possível executar este comando enquanto estiver a ser executado outro comando.",
   "common.agent_command_busy_followups": "Não é possível executar este comando enquanto houver mensagens de seguimento em fila de espera.",
   "common.agent_command_busy_foreground": "Não é possível executar este comando enquanto estiver a decorrer um turno de conversa.",

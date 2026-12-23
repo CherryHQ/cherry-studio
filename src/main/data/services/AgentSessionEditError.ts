@@ -1,7 +1,10 @@
-import type { AgentSessionEditFailureReason } from '@shared/ai/agentSessionEdit'
+import type { AgentSessionBusyDetail, AgentSessionEditFailureReason } from '@shared/ai/agentSessionEdit'
 
 export class AgentSessionEditError extends Error {
-  constructor(readonly reason: AgentSessionEditFailureReason) {
+  constructor(
+    readonly reason: AgentSessionEditFailureReason,
+    readonly detail?: AgentSessionBusyDetail
+  ) {
     super(reason)
     this.name = 'AgentSessionEditError'
   }

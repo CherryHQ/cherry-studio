@@ -1761,7 +1761,7 @@ export class AgentSessionMessageService {
     const user = rows.find((row) => row.id === messageId)
     if (!user || user.role !== 'user' || user.delivery || source.session.type !== 'conversation')
       throw new AgentSessionEditError('invalid_target')
-    if (this.hasUnsettledWorkTx(tx, sessionId)) throw new AgentSessionEditError('busy')
+    if (this.hasUnsettledWorkTx(tx, sessionId)) throw new AgentSessionEditError('busy', 'active_turn')
     return {
       ...source,
       rows,

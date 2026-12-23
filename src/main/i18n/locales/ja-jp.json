@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "セッションが処理中のためクリアできません。",
   "common.agent_command_busy_approval": "ツールの承認待ちの間は、このコマンドを実行できません。",
   "common.agent_command_busy_background": "バックグラウンドタスクの実行中は、このコマンドを実行できません。",
+  "common.agent_command_busy_close_failed": "以前のセッションランタイムを安全に終了できませんでした。この会話を開き直すか、問題が続く場合はアプリを再起動してください。",
+  "common.agent_command_busy_closing": "セッションの終了処理中は、このコマンドを実行できません。しばらく待つか、この会話を開き直してからもう一度お試しください。",
   "common.agent_command_busy_command": "別のコマンドの実行中は、このコマンドを実行できません。",
   "common.agent_command_busy_followups": "後続のメッセージがキューにある間は、このコマンドを実行できません。",
   "common.agent_command_busy_foreground": "ターンの進行中は、このコマンドを実行できません。",

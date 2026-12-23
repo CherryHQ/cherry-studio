@@ -1570,4 +1570,30 @@ describe('useAgentChatRuntimeState', () => {
       currentIndex: 0
     })
   })
+
+  it.each([
+    { detail: 'closing', key: 'agent.session.error.closing' },
+    { detail: 'workspace_change', key: 'agent.session.error.workspace_change' },
+    { detail: 'active_turn', key: 'agent.edit_resend.error.busy' }
+  ] as const)('reports edit busy detail $detail with actionable localized copy (#29758)', async ({ detail, key }) => {
+    const i18n = createInstance()
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
+    mocks.translate.mockImplementation(i18n.t)
+    mocks.toastError.mockImplementation(getToastUtilities().error)
+    mocks.editTarget.mockRejectedValue(
+      new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, 'busy', { reason: 'busy', detail })
+    )
+
+    render(<ToastViewport />)
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    await act(() => result.current.startEditing('user-1'))
+
+    const alert = screen.getByRole('alert')
+    expect(within(alert).getByText(en[key])).toBeVisible()
+    expect(within(alert).queryByText('busy')).not.toBeInTheDocument()
+    const details = within(alert).getByText((_, element) => element?.tagName === 'PRE')
+    expect(details).toHaveTextContent(`detail: ${detail}`)
+  })
 })

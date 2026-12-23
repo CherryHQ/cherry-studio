@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "Nu se poate șterge cât timp sesiunea este ocupată.",
   "common.agent_command_busy_approval": "Comanda nu poate fi executată cât timp un instrument așteaptă aprobarea.",
   "common.agent_command_busy_background": "Comanda nu poate fi executată cât timp rulează sarcini în fundal.",
+  "common.agent_command_busy_close_failed": "Mediul de execuție anterior al sesiunii nu s-a închis în siguranță. Redeschide această conversație sau repornește aplicația dacă problema persistă.",
+  "common.agent_command_busy_closing": "Această comandă nu poate fi rulată în timp ce sesiunea se închide. Așteaptă puțin sau redeschide această conversație, apoi încearcă din nou.",
   "common.agent_command_busy_command": "Comanda nu poate fi executată cât timp se execută o altă comandă.",
   "common.agent_command_busy_followups": "Comanda nu poate fi executată cât timp există mesaje ulterioare în coada de așteptare.",
   "common.agent_command_busy_foreground": "Comanda nu poate fi executată cât timp este în desfășurare o rundă de conversație.",

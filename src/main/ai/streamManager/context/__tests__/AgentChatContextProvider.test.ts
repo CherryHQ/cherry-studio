@@ -218,6 +218,50 @@ describe('AgentChatContextProvider', () => {
     }
   )
 
+  it('waits for closingSessions on ordinary sends while keeping edit-agent-message strict (#29758)', async () => {
+    const waitForClosingSession = vi.fn().mockResolvedValue(undefined)
+    const callOrder: string[] = []
+    mocks.applicationGet.mockImplementation((name: string) => {
+      if (name === 'WindowManager') return { broadcast: mocks.broadcast }
+      if (name === 'AgentSessionRuntimeService') {
+        return {
+          prepareBranch: async () => {},
+          isSlashCommandPending: () => false,
+          beginTurn: mocks.runtimeBeginTurn,
+          enqueueUserMessage: mocks.runtimeEnqueueUserMessage,
+          isSessionBusy: mocks.runtimeIsSessionBusy,
+          waitForClosingSession: async (sessionId: string) => {
+            callOrder.push('wait')
+            await waitForClosingSession(sessionId)
+          },
+          assertSessionWritable: (sessionId: string) => {
+            callOrder.push('assert')
+            mocks.runtimeAssertWritable(sessionId)
+          },
+          assertSessionEditable: mocks.runtimeAssertSessionEditable,
+          editSession: mocks.runtimeEditSession
+        }
+      }
+      if (name === 'DbService') return { getDb: () => ({}), withWriteTx: (fn) => fn({}) }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+
+    await provider.prepareDispatch(makeSubscriber(), openReq())
+    expect(waitForClosingSession).toHaveBeenCalledExactlyOnceWith('session-1')
+    expect(callOrder).toEqual(['wait', 'assert'])
+
+    waitForClosingSession.mockClear()
+    callOrder.length = 0
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        openReq({ trigger: 'edit-agent-message', editTarget: { messageId: 'm1', version: 'v1' } }),
+        { hasLiveStream: true }
+      )
+    ).rejects.toMatchObject({ reason: 'busy', detail: 'active_turn' })
+    expect(waitForClosingSession).not.toHaveBeenCalled()
+  })
+
   it('snapshots the agent avatar identity instead of its URL', async () => {
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',

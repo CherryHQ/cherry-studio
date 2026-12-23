@@ -1571,7 +1571,7 @@ describe('AgentSessionRuntimeService', () => {
           } else {
             const key = {
               approval: 'common.agent_command_busy_approval',
-              closing: 'agent.session.run_status.busy',
+              closing: 'common.agent_command_busy_closing',
               stopping: 'common.agent_command_busy_foreground'
             }[change]
             await expect(command).resolves.toMatchObject({
@@ -1611,11 +1611,7 @@ describe('AgentSessionRuntimeService', () => {
           await expect(command).resolves.toEqual({ accepted: false })
           expect(connection.executeCommand).not.toHaveBeenCalled()
           expect(entry.slashCommandRequestId).toBeUndefined()
-          if (text === '/goal') {
-            expect(mocks.captureHead).toHaveBeenCalledTimes(2)
-          } else {
-            expect(mocks.captureHead).toHaveBeenCalledTimes(3)
-          }
+          expect(mocks.captureHead).toHaveBeenCalledTimes(3)
         } finally {
           delete entry.closing
         }
@@ -5723,7 +5719,7 @@ describe('AgentSessionRuntimeService', () => {
     expect(() => service.assertSessionEditable('session-1')).toThrow('close_failed')
     expect(() => service.forkSession('session-1', 'assistant-1')).toThrow('close_failed')
     expect(service.isSessionBusy('session-1')).toBe(true)
-    expect(() => service.beginTurn(baseTurnInput)).toThrow('busy')
+    expect(() => service.beginTurn(baseTurnInput)).toThrow('close_failed')
   })
 
   it('releases local workspace protection when a disconnected directory prevents launch', async () => {
@@ -9491,6 +9487,237 @@ describe('AgentSessionRuntimeService', () => {
     )
     expect(mocks.broadcastTopicError).not.toHaveBeenCalled()
     expect(service.isSessionBusy('session-1')).toBe(false)
+  })
+
+  describe('closing wait and close_failed reporting (#29758)', () => {
+    const clear = { name: 'clear', description: 'Clear context', argumentHint: '', builtin: true } as const
+
+    function registerLiveCatalogConnect(commands = [clear]) {
+      const connection = {
+        ...createAsyncQueue<AgentRuntimeEvent>(),
+        send: vi.fn(),
+        reconcile: vi.fn().mockResolvedValue('current'),
+        executeCommand: vi.fn().mockResolvedValue(undefined),
+        getSupportedCommands: vi.fn().mockResolvedValue(commands)
+      }
+      const connect = vi.fn().mockResolvedValue(connection)
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        commands: () => ({ liveCatalog: 'query' }),
+        connect,
+        validateSession: vi.fn()
+      })
+      return { connection, connect }
+    }
+
+    function registerClosingBarrier(service: InstanceType<typeof AgentSessionRuntimeService>, sessionId = 'session-1') {
+      const deferred = createDeferred<void>()
+      ;(service as any).closingSessions.set(sessionId, { promise: deferred.promise })
+      return deferred
+    }
+
+    it('refreshSessionCommands waits for closingSessions to finish and then succeeds', async () => {
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'claude-code', model: baseTurnInput.modelId })
+      const { connection, connect } = registerLiveCatalogConnect()
+      const service = new AgentSessionRuntimeService()
+      const closing = registerClosingBarrier(service)
+      const entry = { sessionId: 'session-1', closing: true, runtimeState: undefined }
+      ;(service as any).entries.set('session-1', entry)
+
+      const refreshing = service.refreshSessionCommands('session-1')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(connect).not.toHaveBeenCalled()
+
+      ;(service as any).entries.delete('session-1')
+      ;(service as any).closingSessions.delete('session-1')
+      closing.resolve()
+
+      await expect(refreshing).resolves.toEqual([clear])
+      expect(connection.getSupportedCommands).toHaveBeenCalledOnce()
+    })
+
+    it('runSlashCommand waits for closingSessions to finish and then executes', async () => {
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'claude-code', model: baseTurnInput.modelId })
+      const { connection, connect } = registerLiveCatalogConnect()
+      const service = new AgentSessionRuntimeService()
+      const closing = registerClosingBarrier(service)
+      const entry = { sessionId: 'session-1', closing: true, runtimeState: undefined }
+      ;(service as any).entries.set('session-1', entry)
+
+      const command = service.runSlashCommand('session-1', '/clear')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(connect).not.toHaveBeenCalled()
+
+      ;(service as any).entries.delete('session-1')
+      ;(service as any).closingSessions.delete('session-1')
+      closing.resolve()
+
+      await expect(command).resolves.toMatchObject({ accepted: true, commandName: 'clear' })
+      expect(connection.executeCommand).toHaveBeenCalledOnce()
+    })
+
+    it('times out closingSessions wait and throws close_failed for refreshSessionCommands, runSlashCommand, and setLocalSessionInteractive', async () => {
+      dbh.db
+        .insert(agentTable)
+        .values({ id: 'agent-1', type: 'local', name: 'DeepSeek', instructions: '', orderKey: 'a0' })
+        .run()
+      dbh.db
+        .insert(agentWorkspaceTable)
+        .values({ id: 'ws-timeout', name: 'Workspace', path: '/workspace', type: 'user', orderKey: 'a0' })
+        .run()
+      dbh.db
+        .insert(agentSessionTable)
+        .values({
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspaceId: 'ws-timeout',
+          name: 'Conversation',
+          orderKey: 'a0'
+        })
+        .run()
+      vi.useFakeTimers()
+      try {
+        mocks.getSessionById.mockReturnValue({
+          id: 'session-1',
+          agentId: 'agent-1',
+          workspace: { path: '/workspace' }
+        })
+        mocks.getAgent.mockReturnValue({
+          id: 'agent-1',
+          type: 'local',
+          model: baseTurnInput.modelId,
+          localRuntime: {
+            providerId: 'provider-fixture',
+            presetId: 'deepseek-harness',
+            enabled: true,
+            args: [],
+            env: {}
+          }
+        })
+        runtimeDriverRegistry.register({
+          type: 'local',
+          commands: () => ({ liveCatalog: 'query' }),
+          connect: vi.fn(),
+          validateSession: vi.fn()
+        })
+        const service = new AgentSessionRuntimeService()
+        const closing = registerClosingBarrier(service)
+
+        const refreshPromise = service.refreshSessionCommands('session-1')
+        const slashPromise = service.runSlashCommand('session-1', '/clear')
+        const interactivePromise = service.setLocalSessionInteractive('window-1', 'session-1', true)
+
+        const checks = Promise.all([
+          expect(refreshPromise).rejects.toMatchObject({ name: 'AgentSessionEditError', reason: 'close_failed' }),
+          expect(slashPromise).rejects.toMatchObject({ name: 'AgentSessionEditError', reason: 'close_failed' }),
+          expect(interactivePromise).rejects.toMatchObject({ name: 'AgentSessionEditError', reason: 'close_failed' })
+        ])
+
+        await vi.advanceTimersByTimeAsync(10_000)
+        await checks
+        closing.resolve()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('throws close_failed instead of busy from assertSessionWritable and beginTurn when closing is stuck after failedClosures', () => {
+      const service = new AgentSessionRuntimeService()
+      ;(service as any).entries.set('session-1', { sessionId: 'session-1', closing: true, runtimeState: undefined })
+      ;(service as any).failedClosures.set('session-1', new Set())
+      expect(() => service.assertSessionWritable('session-1')).toThrow('close_failed')
+      expect(() => service.beginTurn(baseTurnInput)).toThrow('close_failed')
+    })
+
+    it('attaches busy detail for workspace_change, edit_in_progress, closing, and active_turn writes', async () => {
+      const service = new AgentSessionRuntimeService()
+      ;(service as any).workspaceChanges.add('session-1')
+      expect(() => service.assertSessionWritable('session-1')).toThrowError(
+        expect.objectContaining({ reason: 'busy', detail: 'workspace_change' })
+      )
+      ;(service as any).workspaceChanges.delete('session-1')
+
+      ;(service as any).forks.edits.set('session-1', {
+        operationId: 'edit-1',
+        controller: new AbortController(),
+        promise: Promise.resolve()
+      })
+      expect(() => service.assertSessionWritable('session-1')).toThrowError(
+        expect.objectContaining({ reason: 'busy', detail: 'edit_in_progress' })
+      )
+      ;(service as any).forks.edits.clear()
+
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      expect(() => service.beginTurn(baseTurnInput)).toThrowError(
+        expect.objectContaining({ reason: 'busy', detail: 'active_turn' })
+      )
+      entry.closing = true
+      expect(() => service.assertSessionWritable('session-1')).toThrowError(
+        expect.objectContaining({ reason: 'busy', detail: 'closing' })
+      )
+      delete entry.closing
+      await service.closeSession('session-1')
+    })
+
+    it('rejects refreshSessionCommands and runSlashCommand with close_failed immediately when closing is stuck after failedClosures', async () => {
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'claude-code', model: baseTurnInput.modelId })
+      registerLiveCatalogConnect()
+      const service = new AgentSessionRuntimeService()
+      ;(service as any).entries.set('session-1', { sessionId: 'session-1', closing: true, runtimeState: undefined })
+      ;(service as any).failedClosures.set('session-1', new Set())
+      await expect(service.refreshSessionCommands('session-1')).rejects.toMatchObject({ reason: 'close_failed' })
+      await expect(service.runSlashCommand('session-1', '/clear')).rejects.toMatchObject({ reason: 'close_failed' })
+    })
+
+    it('returns an actionable closing notice for non-idle slash commands when closing begins during lookup', async () => {
+      const goal = { name: 'goal', description: 'Set a goal', argumentHint: '<goal>', builtin: true }
+      mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-1', workspace: { path: '/workspace' } })
+      mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'claude-code', model: baseTurnInput.modelId })
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn({ ...baseTurnInput, agentType: 'claude-code' })
+      const entry = getEntry(service)
+      const lookupStarted = createDeferred<void>()
+      const catalog = createDeferred<RuntimeCatalogCommand[]>()
+      const connection = {
+        close: vi.fn(),
+        events: [],
+        reconcile: vi.fn().mockResolvedValue('current'),
+        executeCommand: vi.fn().mockResolvedValue(undefined),
+        getSupportedCommands: vi.fn().mockImplementationOnce(() => {
+          lookupStarted.resolve()
+          return catalog.promise
+        })
+      }
+      entry.connection = connection
+      entry.connectionGeneration = 'test-generation'
+      service.markTurnTerminal('session-1', 'success')
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        commands: () => ({ liveCatalog: 'query' }),
+        connect: vi.fn(),
+        validateSession: vi.fn()
+      })
+
+      const command = service.runSlashCommand('session-1', '/goal')
+      await lookupStarted.promise
+      entry.closing = true
+      catalog.resolve([goal])
+      try {
+        await expect(command).resolves.toMatchObject({
+          accepted: false,
+          commandName: 'goal',
+          generation: 'test-generation',
+          notice: { severity: 'error', title: t('common.agent_command_busy_closing') }
+        })
+      } finally {
+        delete entry.closing
+        await service.closeSession('session-1')
+      }
+    })
   })
 })
 

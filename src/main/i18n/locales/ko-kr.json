@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "세션이 사용 중이어서 지울 수 없습니다.",
   "common.agent_command_busy_approval": "도구 승인을 기다리는 동안에는 이 명령을 실행할 수 없습니다.",
   "common.agent_command_busy_background": "백그라운드 작업이 실행 중인 동안에는 이 명령을 실행할 수 없습니다.",
+  "common.agent_command_busy_close_failed": "이전 세션 런타임이 안전하게 종료되지 않았습니다. 이 대화를 다시 열거나 문제가 지속되면 앱을 다시 시작하세요.",
+  "common.agent_command_busy_closing": "세션이 닫히는 동안에는 이 명령을 실행할 수 없습니다. 잠시 기다리거나 이 대화를 다시 연 후 시도하세요.",
   "common.agent_command_busy_command": "다른 명령이 실행 중인 동안에는 이 명령을 실행할 수 없습니다.",
   "common.agent_command_busy_followups": "후속 메시지가 대기열에 있는 동안에는 이 명령을 실행할 수 없습니다.",
   "common.agent_command_busy_foreground": "대화 턴이 진행 중인 동안에는 이 명령을 실행할 수 없습니다.",

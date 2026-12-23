@@ -24,3 +24,15 @@ export const agentSessionEditFailureReasons = [
 ] as const
 
 export type AgentSessionEditFailureReason = (typeof agentSessionEditFailureReasons)[number]
+
+export function isAgentSessionEditFailureReason(value: unknown): value is AgentSessionEditFailureReason {
+  return typeof value === 'string' && (agentSessionEditFailureReasons as readonly string[]).includes(value)
+}
+
+export const agentSessionBusyDetails = ['closing', 'edit_in_progress', 'workspace_change', 'active_turn'] as const
+
+export type AgentSessionBusyDetail = (typeof agentSessionBusyDetails)[number]
+
+export function isAgentSessionBusyDetail(value: unknown): value is AgentSessionBusyDetail {
+  return typeof value === 'string' && (agentSessionBusyDetails as readonly string[]).includes(value)
+}

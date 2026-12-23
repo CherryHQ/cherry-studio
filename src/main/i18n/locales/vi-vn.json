@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "Không thể xóa khi phiên đang bận.",
   "common.agent_command_busy_approval": "Không thể chạy lệnh này khi có công cụ đang chờ phê duyệt.",
   "common.agent_command_busy_background": "Không thể chạy lệnh này khi có tác vụ đang chạy trong nền.",
+  "common.agent_command_busy_close_failed": "Phiên chạy trước đó chưa được đóng an toàn. Hãy mở lại cuộc trò chuyện này hoặc khởi động lại ứng dụng nếu sự cố vẫn tiếp diễn.",
+  "common.agent_command_busy_closing": "Không thể chạy lệnh này khi phiên đang đóng. Hãy đợi một chút hoặc mở lại cuộc trò chuyện này rồi thử lại.",
   "common.agent_command_busy_command": "Không thể chạy lệnh này khi một lệnh khác đang chạy.",
   "common.agent_command_busy_followups": "Không thể chạy lệnh này khi có tin nhắn tiếp theo trong hàng đợi.",
   "common.agent_command_busy_foreground": "Không thể chạy lệnh này khi một lượt hội thoại đang diễn ra.",

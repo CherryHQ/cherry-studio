@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "Impossibile cancellare mentre la sessione è occupata.",
   "common.agent_command_busy_approval": "Impossibile eseguire questo comando mentre uno strumento è in attesa di approvazione.",
   "common.agent_command_busy_background": "Impossibile eseguire questo comando mentre sono in corso attività in background.",
+  "common.agent_command_busy_close_failed": "Il runtime precedente della sessione non si è chiuso in modo sicuro. Riapri questa conversazione oppure riavvia l’app se il problema persiste.",
+  "common.agent_command_busy_closing": "Impossibile eseguire questo comando mentre la sessione si sta chiudendo. Attendi un momento oppure riapri questa conversazione e riprova.",
   "common.agent_command_busy_command": "Impossibile eseguire questo comando mentre è in corso un altro comando.",
   "common.agent_command_busy_followups": "Impossibile eseguire questo comando mentre ci sono messaggi successivi in coda.",
   "common.agent_command_busy_foreground": "Impossibile eseguire questo comando mentre è in corso un turno di conversazione.",

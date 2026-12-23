@@ -1,7 +1,7 @@
 import { getToastUtilities, type ToastLabels } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
 import { getCherryCloudErrorPresentation } from '@renderer/utils/cherryCloudErrorPresentation'
-import { isAbortError, providerErrorText } from '@renderer/utils/error'
+import { getAgentSessionEditErrorMessage, isAbortError, providerErrorText } from '@renderer/utils/error'
 import { classifyError, type ErrorCategory } from '@renderer/utils/errorClassifier'
 import {
   type ErrorToastAction,
@@ -10,6 +10,7 @@ import {
   serializeToastError
 } from '@renderer/utils/errorToast'
 import type { Provider } from '@shared/data/types/provider'
+import { agentSessionEditFailure, aiErrorCodes } from '@shared/ipc/errors/ai'
 
 import { openRoute, openSettingsTab } from './mainWindowNavigation'
 import { openExternalWebsite } from './website'
@@ -49,6 +50,7 @@ export interface ErrorToastContext {
 }
 
 function errorFromException(error: unknown, context: ErrorToastContext = {}): string {
+  const editFailure = agentSessionEditFailure(error)
   const serialized = serializeToastError(error)
   const classification = classifyError(serialized, context.provider?.id)
   const category = context.category ?? classification.category
@@ -56,9 +58,25 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const cloudPresentation = getCherryCloudErrorPresentation(serialized, provider?.id, category)
   const planQuota = cloudPresentation.quota
   const outputLimit = serialized.i18nKey === 'output_token_limit_reached'
-  const presentation: ErrorToastPresentation =
-    planQuota || outputLimit ? { type: 'warning' } : errorToastPresentations[category]
-  const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
+  const presentation: ErrorToastPresentation = editFailure
+    ? {
+        type: editFailure.reason === 'close_failed' ? 'error' : 'warning',
+        ...(context.actions?.retry ? { action: 'retry' } : {})
+      }
+    : planQuota || outputLimit
+      ? { type: 'warning' }
+      : errorToastPresentations[category]
+  const details = editFailure
+    ? [
+        `code: ${aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED}`,
+        `reason: ${editFailure.reason}`,
+        editFailure.detail ? `detail: ${editFailure.detail}` : undefined
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : planQuota
+      ? cloudPresentation.text
+      : providerErrorText(serialized)
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
   const configure = provider
@@ -82,14 +100,16 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       ? `error.diagnosis.${context.category}`
       : classification.i18nKey
   // Without a caller title, an unrecognized error's own text is the most useful heading.
-  const rawHeading = category === 'unknown' && !outputLimit && context.title === undefined
-  const summary = outputLimit
-    ? i18n.t('error.output_token_limit_reached')
-    : planQuota
-      ? i18n.t('models.detail.quota_insufficient_for_request')
-      : rawHeading
-        ? details || i18n.t('error.unknown')
-        : i18n.t(diagnosisKey)
+  const rawHeading = !editFailure && category === 'unknown' && !outputLimit && context.title === undefined
+  const summary = editFailure
+    ? getAgentSessionEditErrorMessage(error, i18n.t)!
+    : outputLimit
+      ? i18n.t('error.output_token_limit_reached')
+      : planQuota
+        ? i18n.t('models.detail.quota_insufficient_for_request')
+        : rawHeading
+          ? details || i18n.t('error.unknown')
+          : i18n.t(diagnosisKey)
   const repeatsSignInPrompt = diagnosisKey === 'chat.input.quota_notice.sign_in_required' && details === summary
   const run = actionKind ? actions[actionKind] : undefined
   let running = false

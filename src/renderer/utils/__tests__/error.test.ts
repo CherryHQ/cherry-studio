@@ -84,6 +84,44 @@ describe('error', () => {
     )
   })
 
+  it('maps Agent Session edit failures to localized guidance instead of bare reason codes (#29758)', () => {
+    const busyError = new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, 'busy', { reason: 'busy' })
+    expect(getErrorMessage(busyError)).toBe('agent.session.error.busy')
+    expect(formatErrorMessageWithPrefix(busyError, 'Failed to switch workspace')).toBe('agent.session.error.busy')
+
+    expect(
+      getErrorMessage(
+        new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, 'busy', { reason: 'busy', detail: 'closing' })
+      )
+    ).toBe('agent.session.error.closing')
+    expect(
+      getErrorMessage(
+        new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, 'busy', {
+          reason: 'busy',
+          detail: 'edit_in_progress'
+        })
+      )
+    ).toBe('agent.session.error.edit_in_progress')
+    expect(
+      getErrorMessage(
+        new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, 'busy', {
+          reason: 'busy',
+          detail: 'workspace_change'
+        })
+      )
+    ).toBe('agent.session.error.workspace_change')
+
+    const closeFailed = new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, 'close_failed', {
+      reason: 'close_failed'
+    })
+    expect(getErrorMessage(closeFailed)).toBe('agent.session.error.close_failed')
+
+    const historyChanged = new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, 'history_changed', {
+      reason: 'history_changed'
+    })
+    expect(getErrorMessage(historyChanged)).toBe('agent.edit_resend.error.history_changed')
+  })
+
   describe('formatZodError', () => {
     // Regression: a root-level issue carries an empty `path`, so the field-path separator used
     // to become the first character of the MCP install/import warning (": Invalid input: ...").

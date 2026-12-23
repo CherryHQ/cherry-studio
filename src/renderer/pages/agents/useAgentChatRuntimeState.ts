@@ -51,18 +51,14 @@ import {
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionEditDraft, AgentSessionEditTarget } from '@shared/ai/agentSessionEdit'
-import {
-  AGENT_SESSION_CLOSING_CACHE_KEY,
-  agentSessionEditFailureReasons,
-  type AgentSessionEditFailureReason
-} from '@shared/ai/agentSessionEdit'
+import { AGENT_SESSION_CLOSING_CACHE_KEY, type AgentSessionEditFailureReason } from '@shared/ai/agentSessionEdit'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurnOrigin'
 import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import type { AgentType } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
-import { aiErrorCodes, agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
+import { agentSessionEditFailure, agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { agentSessionForkReasonLabel } from './messages/agentSessionFork'
@@ -305,24 +301,28 @@ export function useAgentChatRuntimeState({
   const reportEditError = useCallback(
     (error: unknown, messageId: string) => {
       const forkReason = agentSessionForkFailureReason(error)
+      const editFailure = agentSessionEditFailure(error)
       const reason =
-        error instanceof IpcError && error.data && typeof error.data === 'object' && 'reason' in error.data
+        editFailure?.reason ??
+        (error instanceof IpcError && error.data && typeof error.data === 'object' && 'reason' in error.data
           ? error.data.reason
-          : undefined
-      const editReason =
-        error instanceof IpcError && error.code === aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED
-          ? agentSessionEditFailureReasons.find((candidate) => candidate === reason)
-          : undefined
+          : undefined)
       const originalError = formatErrorMessage(error)
-      const description = editReason
-        ? t(editFailureKeys[editReason])
-        : forkReason
-          ? agentSessionForkReasonLabel(t, forkReason)
-          : originalError
+      const description =
+        editFailure?.reason === 'busy' && editFailure.detail === 'closing'
+          ? t('agent.session.error.closing')
+          : editFailure?.reason === 'busy' && editFailure.detail === 'workspace_change'
+            ? t('agent.session.error.workspace_change')
+            : editFailure
+              ? t(editFailureKeys[editFailure.reason])
+              : forkReason
+                ? agentSessionForkReasonLabel(t, forkReason)
+                : originalError
       const details = [
         description,
         error instanceof IpcError ? `code: ${error.code}` : undefined,
         reason !== undefined ? `reason: ${String(reason)}` : undefined,
+        editFailure?.detail ? `detail: ${editFailure.detail}` : undefined,
         originalError,
         `sessionId: ${sessionId}`,
         `messageId: ${messageId}`

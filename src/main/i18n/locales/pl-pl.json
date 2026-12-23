@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "Nie można wyczyścić, gdy sesja jest zajęta.",
   "common.agent_command_busy_approval": "Nie można wykonać tego polecenia, gdy narzędzie oczekuje na zatwierdzenie.",
   "common.agent_command_busy_background": "Nie można wykonać tego polecenia, gdy w tle działają zadania.",
+  "common.agent_command_busy_close_failed": "Poprzednie środowisko uruchomieniowe sesji nie zostało bezpiecznie zamknięte. Otwórz tę rozmowę ponownie lub uruchom aplikację ponownie, jeśli problem nadal występuje.",
+  "common.agent_command_busy_closing": "Nie można uruchomić tego polecenia, gdy sesja jest zamykana. Poczekaj chwilę lub otwórz tę rozmowę ponownie, a następnie spróbuj jeszcze raz.",
   "common.agent_command_busy_command": "Nie można wykonać tego polecenia, gdy wykonywane jest inne polecenie.",
   "common.agent_command_busy_followups": "Nie można wykonać tego polecenia, gdy w kolejce znajdują się kolejne wiadomości.",
   "common.agent_command_busy_foreground": "Nie można wykonać tego polecenia, gdy trwa tura rozmowy.",

@@ -133,7 +133,7 @@ export class AgentSessionForkOperations {
     closeSource: () => Promise<void>,
     persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
   ): Promise<T> {
-    if (this.edits.has(sessionId)) return Promise.reject(new AgentSessionEditError('busy'))
+    if (this.edits.has(sessionId)) return Promise.reject(new AgentSessionEditError('busy', 'edit_in_progress'))
     const operationId = randomUUID()
     const controller = new AbortController()
     const promise = Promise.resolve()

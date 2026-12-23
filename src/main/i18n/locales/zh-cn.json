@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "当前会话正忙，无法清空。",
   "common.agent_command_busy_approval": "有工具调用待审批时，无法执行此命令。",
   "common.agent_command_busy_background": "有后台任务运行时，无法执行此命令。",
+  "common.agent_command_busy_close_failed": "旧会话运行时尚未安全关闭，请重新打开此对话；若问题持续，请重启应用。",
+  "common.agent_command_busy_closing": "会话正在关闭中，暂时无法执行此命令。请稍候或重新打开此对话后再试。",
   "common.agent_command_busy_command": "有其他命令执行时，无法执行此命令。",
   "common.agent_command_busy_followups": "有后续消息排队时，无法执行此命令。",
   "common.agent_command_busy_foreground": "当前对话轮次进行中，无法执行此命令。",

@@ -108,6 +108,7 @@ import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart, CherryUIMessage, FileUIPart } from '@shared/data/types/message'
 import type { Model, ServiceTierSelection } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
+import { agentSessionEditFailure } from '@shared/ipc/errors/ai'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, FILE_TYPE } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
@@ -828,10 +829,17 @@ const AgentComposerInner = ({
   const [text, setTextState] = useState(() => initialDraft.text)
   const [draftTokens, setDraftTokens] = useState<ComposerSerializedToken[]>(() => initialDraft.tokens)
   const requestCommands = useCallback(() => {
-    if (sessionId)
-      void ipcApi
-        .request('ai.agent.session.commands', { sessionId, refresh: true })
-        .catch((error) => logger.warn('Could not load session commands', { error }))
+    if (!sessionId) return
+    const key = `agent-session-commands:${sessionId}`
+    void ipcApi
+      .request('ai.agent.session.commands', { sessionId, refresh: true })
+      .then(() => {
+        toast.closeToast(key)
+      })
+      .catch((error) => {
+        logger.warn('Could not load session commands', { error })
+        if (agentSessionEditFailure(error)) toast.errorFromException(error, { key })
+      })
   }, [sessionId])
   const usesCherryPermissionMode = (capabilities?.permissionModes.length ?? 0) > 0
   const supportsPlan = capabilities?.permissionModes.some((mode) => mode === 'plan') ?? false

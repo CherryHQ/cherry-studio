@@ -67,7 +67,10 @@ async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
     return await op()
   } catch (error) {
     if (error instanceof AgentSessionEditError) {
-      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, error.reason, { reason: error.reason })
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, error.reason, {
+        reason: error.reason,
+        ...(error.detail ? { detail: error.detail } : {})
+      })
     }
     if (error instanceof AiStreamAdmissionError) {
       throw new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, error.reason, { reason: error.reason })
@@ -326,8 +329,11 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.local_agents.session_info': async ({ sessionId }) =>
     application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId),
   'ai.local_agents.set_session_interactive': async ({ sessionId, active }, { senderId }) => {
-    if (senderId)
-      await application.get('AgentSessionRuntimeService').setLocalSessionInteractive(senderId, sessionId, active)
+    if (senderId) {
+      await exposeAiStreamAdmission(() =>
+        application.get('AgentSessionRuntimeService').setLocalSessionInteractive(senderId, sessionId, active)
+      )
+    }
   },
   'ai.local_agents.detect': detectLocalAgents,
   'ai.local_agents.web_start': ({ agentId, ...config }) =>
@@ -450,7 +456,11 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.agent.skill_session.create': async ({ skillId }) => ({ sessionId: createBuiltinSkillSession(skillId).id }),
   'ai.agent.session.commands': async ({ sessionId, refresh }) => {
-    if (refresh) await application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
+    if (refresh) {
+      await exposeAiStreamAdmission(() =>
+        application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
+      )
+    }
   },
   'ai.agent.session.delete': async ({ sessionIds, permanent }) => {
     // Project the public shape: workspace cleanup details travel with the main-process
@@ -553,13 +563,17 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
 
   // ── Agent session runtime queries & commands. ──
   'ai.agent.session.compact': ({ sessionId, generation, instructions }) =>
-    application.get('AgentSessionRuntimeService').compactSession(sessionId, generation, instructions),
+    exposeAiStreamAdmission(() =>
+      application.get('AgentSessionRuntimeService').compactSession(sessionId, generation, instructions)
+    ),
   'ai.agent.session.refresh_goal': ({ sessionId }) =>
-    application.get('AgentSessionRuntimeService').refreshSessionGoal(sessionId),
+    exposeAiStreamAdmission(() => application.get('AgentSessionRuntimeService').refreshSessionGoal(sessionId)),
   'ai.agent.session.run_slash_command': ({ sessionId, text, generation, commandName, contextId }, { senderId }) =>
-    application
-      .get('AgentSessionRuntimeService')
-      .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName, contextId),
+    exposeAiStreamAdmission(() =>
+      application
+        .get('AgentSessionRuntimeService')
+        .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName, contextId)
+    ),
   'ai.agent.session.refresh_context_usage': async ({ sessionId }) => {
     application.get('AgentSessionRuntimeService').refreshContextUsageOnDemand(sessionId)
   },

@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "Impossible d'effacer pendant que la session est occupée.",
   "common.agent_command_busy_approval": "Impossible d’exécuter cette commande tant qu’un outil attend une approbation.",
   "common.agent_command_busy_background": "Impossible d’exécuter cette commande tant que des tâches s’exécutent en arrière-plan.",
+  "common.agent_command_busy_close_failed": "L’ancien environnement d’exécution de la session ne s’est pas fermé correctement. Rouvrez cette conversation ou redémarrez l’application si le problème persiste.",
+  "common.agent_command_busy_closing": "Impossible d’exécuter cette commande pendant la fermeture de la session. Patientez un instant ou rouvrez cette conversation, puis réessayez.",
   "common.agent_command_busy_command": "Impossible d’exécuter cette commande tant qu’une autre commande est en cours.",
   "common.agent_command_busy_followups": "Impossible d’exécuter cette commande tant que des messages de suivi sont en file d’attente.",
   "common.agent_command_busy_foreground": "Impossible d’exécuter cette commande tant qu’un tour de conversation est en cours.",

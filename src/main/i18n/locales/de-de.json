@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "Löschen nicht möglich, solange die Sitzung beschäftigt ist.",
   "common.agent_command_busy_approval": "Dieser Befehl kann nicht ausgeführt werden, solange die Genehmigung eines Werkzeugs aussteht.",
   "common.agent_command_busy_background": "Dieser Befehl kann nicht ausgeführt werden, solange Hintergrundaufgaben laufen.",
+  "common.agent_command_busy_close_failed": "Die vorherige Sitzungslaufzeit wurde nicht sicher geschlossen. Öffnen Sie diese Unterhaltung erneut oder starten Sie die App neu, falls das Problem weiterhin besteht.",
+  "common.agent_command_busy_closing": "Dieser Befehl kann nicht ausgeführt werden, während die Sitzung geschlossen wird. Warten Sie einen Moment oder öffnen Sie diese Unterhaltung erneut und versuchen Sie es dann noch einmal.",
   "common.agent_command_busy_command": "Dieser Befehl kann nicht ausgeführt werden, solange ein anderer Befehl läuft.",
   "common.agent_command_busy_followups": "Dieser Befehl kann nicht ausgeführt werden, solange Folgenachrichten in der Warteschlange stehen.",
   "common.agent_command_busy_foreground": "Dieser Befehl kann nicht ausgeführt werden, solange ein Gesprächszug läuft.",

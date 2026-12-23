@@ -1,3 +1,9 @@
+import {
+  type AgentSessionBusyDetail,
+  type AgentSessionEditFailureReason,
+  isAgentSessionBusyDetail,
+  isAgentSessionEditFailureReason
+} from '@shared/ai/agentSessionEdit'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { type AiStreamAdmissionReason, isAiStreamAdmissionReason } from '@shared/ai/transport'
 import type { SerializedError } from '@shared/types/error'
@@ -59,6 +65,16 @@ export const aiErrorCodes = {
    */
   AI_AGENT_TASK_TRIGGER_INVALID: 'AI_AGENT_TASK_TRIGGER_INVALID'
 } as const
+
+export function agentSessionEditFailure(
+  e: unknown
+): { reason: AgentSessionEditFailureReason; detail?: AgentSessionBusyDetail } | undefined {
+  if (!(e instanceof IpcError) || e.code !== aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED) return undefined
+  if (!e.data || typeof e.data !== 'object' || !('reason' in e.data)) return undefined
+  if (!isAgentSessionEditFailureReason(e.data.reason)) return undefined
+  const detail = 'detail' in e.data && isAgentSessionBusyDetail(e.data.detail) ? e.data.detail : undefined
+  return detail ? { reason: e.data.reason, detail } : { reason: e.data.reason }
+}
 
 export function agentSessionForkFailureReason(e: unknown) {
   if (!(e instanceof IpcError) || e.code !== aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED) return undefined

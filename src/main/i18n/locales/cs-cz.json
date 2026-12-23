@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "Nelze vymazat, dokud je relace zaneprázdněna.",
   "common.agent_command_busy_approval": "Příkaz nelze spustit, dokud nástroj čeká na schválení.",
   "common.agent_command_busy_background": "Příkaz nelze spustit, dokud běží úlohy na pozadí.",
+  "common.agent_command_busy_close_failed": "Předchozí běhové prostředí relace se neuzavřelo bezpečně. Znovu tuto konverzaci otevřete, nebo pokud problém přetrvává, restartujte aplikaci.",
+  "common.agent_command_busy_closing": "Tento příkaz nelze spustit, dokud se relace uzavírá. Chvíli počkejte nebo tuto konverzaci znovu otevřete a zkuste to znovu.",
   "common.agent_command_busy_command": "Příkaz nelze spustit, dokud probíhá jiný příkaz.",
   "common.agent_command_busy_followups": "Příkaz nelze spustit, dokud jsou ve frontě navazující zprávy.",
   "common.agent_command_busy_foreground": "Příkaz nelze spustit, dokud probíhá aktuální kolo konverzace.",

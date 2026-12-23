@@ -64,6 +64,7 @@ import {
 import { AGENT_SESSION_COST_CACHE_KEY, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import {
   AGENT_SESSION_CLOSING_CACHE_KEY,
+  type AgentSessionBusyDetail,
   type AgentSessionEditDraft,
   type AgentSessionEditTarget
 } from '@shared/ai/agentSessionEdit'
@@ -228,6 +229,8 @@ const logger = loggerService.withContext('AgentSessionRuntimeService')
 const MAX_SAME_TARGET_CONNECT_ATTEMPTS = 3
 const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
 const CONTEXT_USAGE_REFRESH_THROTTLE_MS = 3_000
+/** Caller wait limit for an in-flight session close before reporting close_failed. */
+export const SESSION_CLOSE_WAIT_TIMEOUT_MS = 10_000
 /** Stream abort reasons that mean the user stopped the work, as opposed to teardown. */
 const USER_STOP_REASONS: ReadonlySet<unknown> = new Set(['user-requested', 'remote-cancel'])
 type NativeInputState = Extract<AgentRuntimeEvent, { type: 'input-state' }>['input']
@@ -584,13 +587,65 @@ export class AgentSessionRuntimeService extends BaseService {
   private readonly autoSettledBeforePresentation = new Set<string>()
 
   assertSessionWritable(sessionId: string): void {
-    if (this.workspaceChanges.has(sessionId) || this.forks.edits.has(sessionId) || this.entries.get(sessionId)?.closing)
-      throw new AgentSessionEditError('busy')
+    if (this.workspaceChanges.has(sessionId)) throw new AgentSessionEditError('busy', 'workspace_change')
+    if (this.forks.edits.has(sessionId)) throw new AgentSessionEditError('busy', 'edit_in_progress')
+    if (this.entries.get(sessionId)?.closing) {
+      throw this.failedClosures.has(sessionId)
+        ? new AgentSessionEditError('close_failed')
+        : new AgentSessionEditError('busy', 'closing')
+    }
+  }
+
+  private busyDetailFromStateReason(reason: Exclude<AgentSessionBusyReason, 'close_failed'>): AgentSessionBusyDetail {
+    switch (reason) {
+      case 'closing':
+        return 'closing'
+      case 'edit_in_progress':
+        return 'edit_in_progress'
+      case 'workspace_change':
+        return 'workspace_change'
+      default:
+        return 'active_turn'
+    }
   }
 
   assertSessionEditable(sessionId: string, ownEdit = false): void {
     const state = this.evaluateSessionBusyState(sessionId, { scope: 'idle', ownEdit })
-    if (state.busy) throw new AgentSessionEditError(state.reason === 'close_failed' ? 'close_failed' : 'busy')
+    if (!state.busy) return
+    if (state.reason === 'close_failed') throw new AgentSessionEditError('close_failed')
+    throw new AgentSessionEditError('busy', this.busyDetailFromStateReason(state.reason))
+  }
+
+  async waitForClosingSession(sessionId: string, timeoutMs = SESSION_CLOSE_WAIT_TIMEOUT_MS): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    while (true) {
+      if (this.entries.get(sessionId)?.closing && this.failedClosures.has(sessionId)) {
+        throw new AgentSessionEditError('close_failed')
+      }
+      if (this.workspaceChanges.has(sessionId) || this.forks.edits.has(sessionId)) return
+      const closing = this.closingSessions.get(sessionId)
+      if (!closing) return
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) throw new AgentSessionEditError('close_failed')
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let timedOut = false
+      try {
+        await Promise.race([
+          closing.promise.catch(() => undefined),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(() => {
+              timedOut = true
+              resolve()
+            }, remaining)
+          })
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+      if (timedOut && this.closingSessions.get(sessionId) === closing) {
+        throw new AgentSessionEditError('close_failed')
+      }
+    }
   }
 
   async getEditTarget(sessionId: string, messageId: string): Promise<AgentSessionEditDraft> {
@@ -607,7 +662,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
   async changeWorkspace<T>(sessionId: string, commit: () => Promise<T>): Promise<T> {
     this.assertSessionWritable(sessionId)
-    if (this.isSessionBusy(sessionId)) throw new AgentSessionEditError('busy')
+    if (this.isSessionBusy(sessionId)) throw new AgentSessionEditError('busy', 'active_turn')
     this.workspaceChanges.add(sessionId)
     try {
       return await commit()
@@ -1377,7 +1432,7 @@ export class AgentSessionRuntimeService extends BaseService {
     // oxlint-disable-next-line no-restricted-globals -- Capture per-turn model/settings metadata before asynchronous native dispatch.
     const messageSnapshot = input.messageSnapshot ? structuredClone(input.messageSnapshot) : undefined
     const existing = this.selectRecoveredRoot(input.sessionId, input.assistantMessageId)
-    if (existing && this.runtimeStatus(existing) === 'active') throw new AgentSessionEditError('busy')
+    if (existing && this.runtimeStatus(existing) === 'active') throw new AgentSessionEditError('busy', 'active_turn')
     if (existing && (existing.agentId !== input.agentId || existing.agentType !== input.agentType)) {
       existing.lastResumeToken = undefined
       existing.usageCapture = undefined
@@ -1766,8 +1821,20 @@ export class AgentSessionRuntimeService extends BaseService {
       )
     }
     if (capabilities?.liveCatalog) {
-      await this.prepareBranch(sessionId, head)
-      if (agentSessionMessageService.captureHead(sessionId) !== head) return []
+      await this.waitForClosingSession(sessionId)
+      if (this.isShuttingDown || this.isWriteQuiesced) return []
+      let latestSession: ReturnType<typeof agentSessionService.getById>
+      let activeHead: string
+      try {
+        latestSession = agentSessionService.getById(sessionId)
+        if (!latestSession.workspace?.path || latestSession.deletedAt) return []
+        activeHead = agentSessionMessageService.captureHead(sessionId)
+      } catch (error) {
+        if (isDataApiResourceNotFoundError(error, 'Session')) return []
+        throw error
+      }
+      await this.prepareBranch(sessionId, activeHead)
+      if (agentSessionMessageService.captureHead(sessionId) !== activeHead) return []
       const previousEntry = this.entries.get(sessionId)
       const previousConnection = previousEntry && this.currentConnection(previousEntry)
       const connection = await this.ensureSessionConnection(sessionId)
@@ -1778,7 +1845,7 @@ export class AgentSessionRuntimeService extends BaseService {
         if (
           this.currentConnection(entry) !== connection ||
           entry.closing ||
-          agentSessionMessageService.captureHead(sessionId) !== head
+          agentSessionMessageService.captureHead(sessionId) !== activeHead
         )
           return []
         if (commands) return this.publishSupportedCommands(entry, commands) ?? []
@@ -1808,7 +1875,7 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     const entry = this.entries.get(sessionId)
     if (entry) this.clearIdleTimer(entry)
-    await this.closingSessions.get(sessionId)?.promise
+    await this.waitForClosingSession(sessionId)
     if (this.interactiveLocalSessions.get(windowId) === sessionId) await this.refreshSessionCommands(sessionId)
   }
 
@@ -3005,7 +3072,7 @@ export class AgentSessionRuntimeService extends BaseService {
       .branchContext?.row
     const owner = context && this.secondaryRoots.get(context.id)
     if (!owner) return selected
-    if (owner.closing) throw new AgentSessionEditError('busy')
+    if (owner.closing) throw new AgentSessionEditError('busy', 'closing')
     if (selected) {
       this.assertSessionEditable(sessionId)
       void this.closeSession(sessionId)
@@ -3359,7 +3426,7 @@ export class AgentSessionRuntimeService extends BaseService {
     else this.workspaceUsage.set(connection, usageId)
     const owner = connection.contextId && this.entryForContext(entry.sessionId, connection.contextId)
     if (owner && owner !== entry && this.currentConnection(owner) === connection) {
-      if (this.isCurrentEntry(entry)) throw new AgentSessionEditError('busy')
+      if (this.isCurrentEntry(entry)) throw new AgentSessionEditError('busy', 'active_turn')
       return false
     }
     const stale = () =>
@@ -3959,6 +4026,7 @@ export class AgentSessionRuntimeService extends BaseService {
     generation?: string
     notice?: LocalAgentNotice
   }> {
+    await this.waitForClosingSession(sessionId)
     this.assertSessionWritable(sessionId)
     const invocation = parseAgentSlashCommand(text)
     if (!invocation) return { accepted: false }
@@ -4030,9 +4098,6 @@ export class AgentSessionRuntimeService extends BaseService {
       !(command.argsAsMessage && invocation.args) &&
       !!connection.executeCommand
 
-    if ((entry.closing || entry.stopping) && !isIdleRequired) {
-      return { accepted: false, ...(compact && entry.stopping && { notice: this.compactionRejectionNotice('busy') }) }
-    }
     let currentHead: string
     try {
       currentHead = agentSessionMessageService.captureHead(sessionId)
@@ -4047,6 +4112,16 @@ export class AgentSessionRuntimeService extends BaseService {
     }
 
     if (entry.closing || entry.stopping) {
+      if (!isIdleRequired) {
+        return {
+          accepted: false,
+          ...discovered,
+          notice:
+            compact && entry.stopping
+              ? this.compactionRejectionNotice('busy')
+              : { severity: 'error', title: this.formatSessionBusyNotice(entry.closing ? 'closing' : 'stopping') }
+        }
+      }
       return this.rejectIdleRequiredIfBusy(sessionId, discovered) ?? { accepted: false }
     }
     if (entry.slashCommandRequestId) {
@@ -4205,6 +4280,10 @@ export class AgentSessionRuntimeService extends BaseService {
         return t('common.agent_command_busy_followups')
       case 'slash_command_pending':
         return t('common.agent_command_busy_command')
+      case 'closing':
+        return t('common.agent_command_busy_closing')
+      case 'close_failed':
+        return t('common.agent_command_busy_close_failed')
       default:
         return t('agent.session.run_status.busy')
     }

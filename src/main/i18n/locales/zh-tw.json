@@ -194,6 +194,8 @@
   "common.agent_clear_busy": "工作階段忙碌中，無法清空。",
   "common.agent_command_busy_approval": "有工具呼叫待核准時，無法執行此指令。",
   "common.agent_command_busy_background": "有背景工作執行時，無法執行此指令。",
+  "common.agent_command_busy_close_failed": "舊工作階段執行環境尚未安全關閉，請重新開啟此對話；若問題持續，請重新啟動應用程式。",
+  "common.agent_command_busy_closing": "工作階段正在關閉中，暫時無法執行此指令。請稍候或重新開啟此對話後再試。",
   "common.agent_command_busy_command": "有其他指令執行時，無法執行此指令。",
   "common.agent_command_busy_followups": "有後續訊息排隊時，無法執行此指令。",
   "common.agent_command_busy_foreground": "目前的對話輪次仍在進行，無法執行此指令。",

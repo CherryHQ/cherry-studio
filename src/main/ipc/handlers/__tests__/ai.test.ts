@@ -2,6 +2,7 @@ import { APICallError, RetryError } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
+import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
@@ -99,7 +100,15 @@ const toolPart = (toolCallId: string, output: unknown) => ({
 const fileManager = { read: vi.fn(), readChunk: vi.fn() }
 
 const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
-const agentSessionRuntimeService = { listSessionCommands: vi.fn(), forkSession: vi.fn() }
+const agentSessionRuntimeService = {
+  listSessionCommands: vi.fn(),
+  forkSession: vi.fn(),
+  refreshSessionCommands: vi.fn(),
+  runSlashCommand: vi.fn(),
+  compactSession: vi.fn(),
+  refreshSessionGoal: vi.fn(),
+  setLocalSessionInteractive: vi.fn()
+}
 const agentLifecycleService = {
   archiveSessions: vi.fn(),
   deleteActiveSessionsPermanently: vi.fn(),
@@ -1140,6 +1149,57 @@ describe('aiHandlers — agent task commands', () => {
     const error = await aiHandlers['ai.agent.task.run']({ agentId: 'agent-1', taskId: 'gone' }, ctx).catch((e) => e)
     expect(error).toBeInstanceOf(IpcError)
     expect(error.code).toBe(aiErrorCodes.AI_AGENT_TASK_NOT_FOUND)
+  })
+})
+
+describe('aiHandlers — agent session edit error wrapping (#29758)', () => {
+  it.each([
+    {
+      route: 'ai.agent.session.commands',
+      mock: () => agentSessionRuntimeService.refreshSessionCommands,
+      input: { sessionId: 'session-1', refresh: true }
+    },
+    {
+      route: 'ai.agent.session.run_slash_command',
+      mock: () => agentSessionRuntimeService.runSlashCommand,
+      input: { sessionId: 'session-1', text: '/clear' }
+    },
+    {
+      route: 'ai.agent.session.compact',
+      mock: () => agentSessionRuntimeService.compactSession,
+      input: { sessionId: 'session-1', generation: 'gen-1' }
+    },
+    {
+      route: 'ai.agent.session.refresh_goal',
+      mock: () => agentSessionRuntimeService.refreshSessionGoal,
+      input: { sessionId: 'session-1' }
+    },
+    {
+      route: 'ai.local_agents.set_session_interactive',
+      mock: () => agentSessionRuntimeService.setLocalSessionInteractive,
+      input: { sessionId: 'session-1', active: true }
+    }
+  ] as const)(
+    '$route wraps AgentSessionEditError into AI_AGENT_SESSION_EDIT_FAILED',
+    async ({ route, mock, input }) => {
+      mock().mockRejectedValueOnce(new AgentSessionEditError('close_failed'))
+      await expect(aiHandlers[route](input as never, { senderId: 'w1' })).rejects.toMatchObject({
+        code: aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED,
+        message: 'close_failed',
+        data: { reason: 'close_failed' }
+      })
+    }
+  )
+
+  it('forwards optional busy detail in AI_AGENT_SESSION_EDIT_FAILED data while keeping message as reason', async () => {
+    agentSessionRuntimeService.runSlashCommand.mockRejectedValueOnce(new AgentSessionEditError('busy', 'closing'))
+    await expect(
+      aiHandlers['ai.agent.session.run_slash_command']({ sessionId: 'session-1', text: '/clear' }, { senderId: 'w1' })
+    ).rejects.toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED,
+      message: 'busy',
+      data: { reason: 'busy', detail: 'closing' }
+    })
   })
 })
 
