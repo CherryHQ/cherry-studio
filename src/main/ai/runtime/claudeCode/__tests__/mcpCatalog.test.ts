@@ -64,6 +64,19 @@ describe('buildMcpToolMetadata', () => {
     expect(metadata?.['mcp__Renamed catalog__search']).toMatchObject({ serverId: 'mcp-b' })
   })
 
+  // Catches the skipped legacy browser mount claiming `cherry-browser` in metadata, so a
+  // server registering under that name is labeled under a hash suffix the SDK never uses.
+  it('does not let the legacy browser mount claim the cherry-browser label', async () => {
+    mocks.servers.set('legacy-browser', { id: 'legacy-browser', name: '@cherry/browser', type: 'inMemory' })
+    mocks.servers.set('mcp-b', { id: 'mcp-b', name: 'cherry-browser' })
+
+    const metadata = await buildMcpToolMetadata(agentWith(['legacy-browser', 'mcp-b']))
+
+    expect(metadata?.['mcp__cherry-browser__search']).toMatchObject({ serverId: 'mcp-b' })
+    expect(metadata?.['mcp__cherryBrowser__search']).toMatchObject({ serverId: 'mcp-b' })
+    expect(metadata?.['mcp__legacy-browser__search']).toMatchObject({ serverId: 'legacy-browser' })
+  })
+
   it('keeps the display-name alias when the name is unique among the agent servers', async () => {
     mocks.servers.set('mcp-a', { id: 'mcp-a', name: 'docs' })
     mocks.servers.set('mcp-c', { id: 'mcp-c', name: 'wiki' })
