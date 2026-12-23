@@ -237,8 +237,8 @@ test('a conversation linked to a scheduled task leaves Work until its filter is 
 
     // The embedded conversation is live: a follow-up reply arrives without leaving the page.
     const send = composer.getByRole('button', { name: 'Send', exact: true })
-    await expect(send).toBeEnabled()
     await editor.fill(followUp)
+    await expect(send).toBeEnabled()
     await send.click()
     await answer(server, followUp, followUpReply)
     await expect(
