@@ -640,6 +640,12 @@ function mount(
   return render(<App {...options} />)
 }
 
+it('renders the prefixed material icon for a workbench file tab', async () => {
+  mount()
+  const fileTab = await screen.findByRole('tab', { name: 'README.md' })
+  expect(fileTab.querySelector('[data-icon]')).toHaveAttribute('data-icon', 'material-icon-theme:readme')
+})
+
 it('distinguishes a read-only attachment from an editable file at the same physical path', async () => {
   const user = userEvent.setup()
   mount({ attachment: true })
