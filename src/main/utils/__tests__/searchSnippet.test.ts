@@ -63,6 +63,26 @@ describe('searchSnippet', () => {
     }
   )
 
+  it('drops Markdown escapes so the snippet matches the rendered preview', () => {
+    const text = 'If score \\< 100 and threshold \\> 10, continue.'
+
+    expect(buildSearchSnippet(text, ['threshold'], 'substring')).toBe('If score < 100 and threshold > 10, continue.')
+    expect(stripMarkdownFormatting(text)).toBe(text)
+  })
+
+  it('keeps Markdown escapes when the query includes the backslash', () => {
+    const text = 'If score \\< 100 and threshold \\> 10, continue.'
+
+    expect(buildSearchSnippet(text, ['\\<'], 'substring')).toBe(text)
+  })
+
+  it.each([
+    ['C:\\Users\\docs\\report', 'docs'],
+    ['a\\b and c\\d', 'and']
+  ])('keeps backslashes that are not Markdown escapes: %s', (text, term) => {
+    expect(buildSearchSnippet(text, [term], 'substring')).toBe(text)
+  })
+
   it('fragments long lines around search matches', () => {
     const line = `${'a'.repeat(90)}needle${'b'.repeat(90)}target${'c'.repeat(90)}`
 
