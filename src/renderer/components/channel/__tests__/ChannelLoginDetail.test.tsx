@@ -110,6 +110,25 @@ describe('channel login error details', () => {
     expect(JSON.stringify(again)).not.toContain('old feishu connection')
   })
 
+  it.each([
+    { Form: FeishuForm, event: 'channel.feishu.qr_login', type: 'feishu' },
+    { Form: WeChatForm, event: 'channel.wechat.qr_login', type: 'wechat' }
+  ])('tells two $type QR failures apart by the adapter reason code', async ({ Form, event, type }) => {
+    render(<Form channel={channel(`${type}-3`, type)} onConfigChange={vi.fn()} />)
+    const codes: unknown[] = []
+    for (const reason of ['ACCESS_DENIED', 'NETWORK_ERROR']) {
+      emit(event, { channelId: `${type}-3`, url: '', status: 'error', reason })
+      fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
+      await waitFor(() => expect(detailMocks.open).toHaveBeenCalledTimes(codes.length + 1))
+      const opened = detailMocks.open.mock.calls.at(-1)?.[0]
+      expect(opened.localizedErrorMessage).toBe('agent.channels.error')
+      expect(opened.context).toMatchObject({ operation: `channel.${type}.login`, recordId: `${type}-3` })
+      codes.push(opened.context.code)
+    }
+    expect(screen.getByText('agent.channels.error')).toBeInTheDocument()
+    expect(codes).toEqual(['ACCESS_DENIED', 'NETWORK_ERROR'])
+  })
+
   it('does not invent a cause when the QR event has none and skips expired status', async () => {
     render(<FeishuForm channel={channel('feishu-2', 'feishu')} onConfigChange={vi.fn()} />)
     emit('channel.feishu.qr_login', { channelId: 'feishu-2', status: 'error' })

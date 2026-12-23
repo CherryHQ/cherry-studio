@@ -15,6 +15,9 @@ import * as z from 'zod'
 
 import { loggerService } from '@logger'
 import { MAX_FILE_SIZE_BYTES, readResponseBytes } from '@main/utils/downloadAsBase64'
+import type { ChannelQrFailureReason } from '@shared/ipc/schemas/channel'
+
+import { ChannelQrLoginError, qrFailureReason } from '../../utils'
 
 const logger = loggerService.withContext('WeChatProtocol')
 
@@ -414,6 +417,11 @@ class ApiError extends Error {
   }
 }
 
+/** QR-login reason for the adapter; iLink API rejections count as service errors. */
+export function qrLoginFailureReason(error: unknown): ChannelQrFailureReason {
+  return error instanceof ApiError ? 'SERVICE_ERROR' : qrFailureReason(error)
+}
+
 function buildBaseInfo(): BaseInfo {
   return { channel_version: CHANNEL_VERSION }
 }
@@ -708,7 +716,10 @@ async function loginFlow(options: LoginOptions): Promise<Credentials> {
 
       if (status.status === 'confirmed') {
         if (!status.bot_token || !status.ilink_bot_id || !status.ilink_user_id) {
-          throw new Error('QR login confirmed, but the API did not return bot credentials')
+          throw new ChannelQrLoginError(
+            'QR login confirmed, but the API did not return bot credentials',
+            'MISSING_CREDENTIALS'
+          )
         }
 
         const credentials: Credentials = {

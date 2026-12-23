@@ -7,7 +7,7 @@ import { loggerService } from '@logger'
 import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { toastAppError } from '@renderer/services/AppErrorDetailService'
-import { importService } from '@renderer/services/import'
+import { type ImportFailureStage, importService } from '@renderer/services/import'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 
@@ -66,13 +66,13 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, source }) => {
   const [importing, setImporting] = useState(false)
   const [importProgress, setImportProgress] = useState(0)
   // The dialog traps focus, so a failure it survives keeps its Details inside it rather than in a toast.
-  const [failureCause, setFailureCause] = useState<unknown>(null)
+  const [failure, setFailure] = useState<{ cause: unknown; stage?: ImportFailureStage } | null>(null)
   const { t } = useTranslation()
   const config = IMPORT_CONFIG[source]
   const translations = config.translations
 
   const onOk = async () => {
-    setFailureCause(null)
+    setFailure(null)
     setSelecting(true)
     try {
       // Select conversation JSON file
@@ -105,7 +105,7 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, source }) => {
         )
         resolve({})
       } else {
-        setFailureCause(result.error?.trim() || result)
+        setFailure({ cause: result.error?.trim() || result, stage: result.failedStage })
       }
     } catch (error) {
       logger.error(`${config.loggerName} import failed:`, error as Error)
@@ -120,6 +120,9 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, source }) => {
       setImportProgress(0)
     }
   }
+
+  // A valid export that failed to save must not send the user to re-check the file format.
+  const failureTitle = t(failure?.stage === 'persist' ? 'import.error.save_failed' : translations.unknownError)
 
   const onCancel = () => {
     resolve({})
@@ -169,14 +172,14 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, source }) => {
               showIcon
             />
           )}
-          {failureCause ? (
+          {failure ? (
             <ErrorNotice
               variant="inline"
-              title={t(translations.unknownError)}
+              title={failureTitle}
               detail={
                 <ErrorDetailAction
-                  error={failureCause}
-                  message={t(translations.unknownError)}
+                  error={failure.cause}
+                  message={failureTitle}
                   source="settings.import"
                   operation={`import.${source}`}
                 />

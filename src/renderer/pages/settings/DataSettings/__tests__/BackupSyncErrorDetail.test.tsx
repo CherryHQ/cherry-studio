@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n from '@renderer/i18n/resolver'
 import type { AppErrorDetailRequest } from '@renderer/services/AppErrorDetailService'
-import { setBackupSyncState } from '@renderer/services/BackupService'
+import { remoteSyncFailure, setBackupSyncState } from '@renderer/services/BackupService'
 
 const detailMocks = vi.hoisted(() => ({ open: vi.fn() }))
 
@@ -119,6 +119,45 @@ describe('backup sync error details', () => {
     rerender(<WebDavSettings />)
     expect((await openRequest()).context.id).toBe(first.context.id)
   })
+
+  // Two different upload faults must stay distinguishable in Details, not collapse to one localized line.
+  it('opens WebDAV Details with the stored technical cause instead of the localized summary', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('data.backup.webdav.host', 'https://dav.example')
+    MockUsePreferenceUtils.setPreferenceValue('data.backup.webdav.sync_interval', 5)
+    const fault = Object.assign(new Error('Request failed with status code 507'), { statusCode: 507 })
+    setBackupSyncState('webdav', remoteSyncFailure('upload_failed', 'Backup failed', fault))
+    render(<WebDavSettings />)
+
+    expect(screen.getByText(i18n.t('settings.data.webdav.syncError'))).toBeInTheDocument()
+    const { context } = await openRequest()
+    expect(context).toMatchObject({
+      message: 'Request failed with status code 507',
+      statusCode: 507,
+      code: 'BACKUP_UPLOAD_FAILED',
+      source: 'settings.data.webdav'
+    })
+  })
+
+  it.each([
+    ['webdav', 'data.backup.webdav.host', 'https://dav.example', WebDavSettings],
+    ['nutstore', 'data.backup.nutstore.token', 'token', NutstoreSettings]
+  ] as const)(
+    'tells the user the %s backup itself succeeded when only old-backup cleanup failed',
+    async (type, key, value, Page) => {
+      MockUsePreferenceUtils.setPreferenceValue(key, value)
+      MockUsePreferenceUtils.setPreferenceValue(`data.backup.${type}.sync_interval`, 5)
+      MockUsePreferenceUtils.setPreferenceValue('data.backup.nutstore.auto_sync', true)
+      const summary = i18n.t('message.backup.cleanup_failed')
+      setBackupSyncState(type, remoteSyncFailure('cleanup_failed', summary))
+      render(<Page />)
+
+      expect(await screen.findByText(summary)).toBeInTheDocument()
+      expect(screen.queryByText(i18n.t('settings.data.webdav.syncError'))).not.toBeInTheDocument()
+      const request = await openRequest()
+      expect(request.localizedErrorMessage).toBe(summary)
+      expect(request.context.code).toBe('BACKUP_CLEANUP_FAILED')
+    }
+  )
 
   it('uses the WebDAV caption for Nutstore and isolates its cause', async () => {
     MockUsePreferenceUtils.setPreferenceValue('data.backup.nutstore.token', 'token')

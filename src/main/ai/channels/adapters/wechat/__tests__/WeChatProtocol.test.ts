@@ -16,7 +16,7 @@ vi.mock('electron', () => ({
   net: { fetch: netFetchMock }
 }))
 
-import { WeixinBot } from '../WeChatProtocol'
+import { qrLoginFailureReason, WeixinBot } from '../WeChatProtocol'
 
 const BASE_URL = 'https://ilink.example.com'
 let tokenDir: string
@@ -179,6 +179,28 @@ describe('WeixinBot media protocol', () => {
       { filename: 'video-42.mp4', mediaType: 'video/mp4' },
       { filename: 'voice-42.mp3', mediaType: 'audio/mpeg' }
     ])
+  })
+})
+
+describe('QR login failure reasons', () => {
+  it.each([
+    { label: 'an iLink rejection', status: new Response('{}', { status: 500 }), reason: 'SERVICE_ERROR' },
+    {
+      label: 'a confirmation without credentials',
+      status: jsonResponse({ status: 'confirmed' }),
+      reason: 'MISSING_CREDENTIALS'
+    },
+    { label: 'an unexpected status shape', status: jsonResponse({ status: 'unknown' }), reason: 'INVALID_RESPONSE' }
+  ])('classifies $label as $reason', async ({ status, reason }) => {
+    netFetchMock
+      .mockResolvedValueOnce(jsonResponse({ qrcode: 'qr-secret', qrcode_img_content: 'https://qr.example/qr-secret' }))
+      .mockResolvedValueOnce(status)
+
+    const error = await new WeixinBot({ tokenPath: path.join(tokenDir, 'no-creds.json') })
+      .login()
+      .catch((e: unknown) => e)
+
+    expect(qrLoginFailureReason(error)).toBe(reason)
   })
 })
 

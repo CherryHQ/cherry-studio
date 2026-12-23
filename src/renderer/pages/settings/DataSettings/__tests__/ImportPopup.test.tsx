@@ -167,6 +167,50 @@ describe('ImportPopup', () => {
     mocks.openFile.mockResolvedValue({ content: '[]' })
     mocks.importConversations.mockResolvedValue({
       error: 'database unavailable',
+      failedStage: 'persist',
+      messagesCount: 0,
+      success: false,
+      topicsCount: 0
+    })
+
+    render(<PopupHost />)
+    act(() => {
+      void ImportPopup.show({ source: 'chatgpt' })
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'import.chatgpt.button' }))
+
+    const dialog = screen.getByRole('dialog')
+    // A valid export that failed to save must not tell the user to check the file format.
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('import.error.save_failed')
+    expect(within(dialog).queryByText('import.chatgpt.error.unknown')).not.toBeInTheDocument()
+    const details = within(dialog).getByRole('button', { name: 'common.detail' })
+    for (let step = 0; step < 10 && document.activeElement !== details; step++) {
+      await user.tab()
+      expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    }
+    expect(details).toHaveFocus()
+    await user.keyboard('{Enter}')
+
+    await waitFor(() =>
+      expect(mocks.openDetail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({ message: 'database unavailable', operation: 'import.chatgpt' }),
+          localizedErrorMessage: 'import.error.save_failed'
+        })
+      )
+    )
+    // The service only returned text, so no renderer-side stack may be fabricated for it.
+    expect(mocks.openDetail.mock.calls[0][0].context).not.toHaveProperty('stack')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('keeps the check-file-format guidance for an export that failed to parse', async () => {
+    const user = userEvent.setup()
+    mocks.openFile.mockResolvedValue({ content: '[]' })
+    mocks.importConversations.mockResolvedValue({
+      error: 'Invalid ChatGPT format',
+      failedStage: 'parse',
       messagesCount: 0,
       success: false,
       topicsCount: 0
@@ -181,25 +225,8 @@ describe('ImportPopup', () => {
 
     const dialog = screen.getByRole('dialog')
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('import.chatgpt.error.unknown')
-    const details = within(dialog).getByRole('button', { name: 'common.detail' })
-    for (let step = 0; step < 10 && document.activeElement !== details; step++) {
-      await user.tab()
-      expect(dialog).toContainElement(document.activeElement as HTMLElement)
-    }
-    expect(details).toHaveFocus()
-    await user.keyboard('{Enter}')
-
-    await waitFor(() =>
-      expect(mocks.openDetail).toHaveBeenCalledWith(
-        expect.objectContaining({
-          context: expect.objectContaining({ message: 'database unavailable', operation: 'import.chatgpt' }),
-          localizedErrorMessage: 'import.chatgpt.error.unknown'
-        })
-      )
-    )
-    // The service only returned text, so no renderer-side stack may be fabricated for it.
-    expect(mocks.openDetail.mock.calls[0][0].context).not.toHaveProperty('stack')
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    // The raw parser message belongs in Details, never in the visible title.
+    expect(within(dialog).queryByText('Invalid ChatGPT format')).not.toBeInTheDocument()
   })
 
   it('keeps a thrown file-open error and still closes the dialog', async () => {

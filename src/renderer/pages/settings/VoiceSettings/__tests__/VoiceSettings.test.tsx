@@ -1732,7 +1732,7 @@ describe('VoiceSettings', () => {
       expect.objectContaining({
         context: expect.objectContaining({
           message: 'model catalog unavailable',
-          operation: 'voice.load',
+          operation: 'voice.load.catalog',
           source: 'voice'
         }),
         error: expect.objectContaining({ message: 'model catalog unavailable' }),
@@ -1757,12 +1757,39 @@ describe('VoiceSettings', () => {
 
     expect(await screen.findByText(i18n.t('settings.voice.status.operation_failed'))).toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: i18n.t('common.retry') })).toBeEnabled())
-    const detail = await openedVoiceDetail(screen.getByRole('button', { name: i18n.t('common.detail') }))
+    // The language-default voice resolves through the same failing resolver, so it keeps its own entry.
+    const detail = await openedVoiceDetail(screen.getByRole('button', { name: i18n.t('settings.voice.load.speech') }))
     expect(detail?.context.message).toBe('model_load_failed')
-    expect(detail?.context.operation).toBe('voice.load')
+    expect(detail?.context.operation).toBe('voice.load.speech')
     expect(detail?.localizedErrorMessage).toBe(i18n.t('settings.voice.status.operation_failed'))
     expect(screen.getByRole('button', { name: i18n.t('common.retry') })).toBeEnabled()
     expect(screen.getByRole('button', { name: /preview voice/i })).toBeDisabled()
+  })
+
+  it('keeps each simultaneous load failure reachable through its own details', async () => {
+    MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'feature.voice.speech.model_id': APPLE_TTS_MODEL_ID,
+      'feature.voice.speech.voice_id': 'voice.exact',
+      'feature.voice.speech.language': 'en-US'
+    })
+    voice.resolveTranscription.mockRejectedValue(new Error('recognition unavailable'))
+    voice.resolveSpeech.mockRejectedValue(new Error('speech unavailable'))
+    render(<VoiceSettings />)
+
+    const alert = await screen.findByRole('alert')
+    const recognition = await within(alert).findByRole('button', { name: i18n.t('settings.voice.load.recognition') })
+    const speech = await within(alert).findByRole('button', { name: i18n.t('settings.voice.load.speech') })
+    expect(within(alert).queryByRole('button', { name: i18n.t('common.detail') })).not.toBeInTheDocument()
+
+    const recognitionDetail = await openedVoiceDetail(recognition)
+    expect(recognitionDetail?.context).toEqual(
+      expect.objectContaining({ message: 'recognition unavailable', operation: 'voice.load.recognition' })
+    )
+    const speechDetail = await openedVoiceDetail(speech)
+    expect(speechDetail?.context).toEqual(
+      expect.objectContaining({ message: 'speech unavailable', operation: 'voice.load.speech' })
+    )
+    expect(speechDetail?.context.id).not.toBe(recognitionDetail?.context.id)
   })
 
   it('opens microphone details for a device-list failure and a permission denial', async () => {
@@ -1888,7 +1915,7 @@ describe('VoiceSettings', () => {
     expect(screen.getByRole('combobox', { name: 'Speech voice' })).toHaveTextContent('Exact Voice')
     fireEvent.click(await screen.findByRole('button', { name: i18n.t('common.detail') }))
     await waitFor(() => expect(open.mock.calls.at(-1)?.[0]?.context.message).toBe('automatic voice unavailable'))
-    expect(open.mock.calls.at(-1)?.[0]?.context.operation).toBe('voice.load')
+    expect(open.mock.calls.at(-1)?.[0]?.context.operation).toBe('voice.load.default_voice')
     await user.click(screen.getByRole('combobox', { name: 'Speech voice' }))
     expect(
       await screen.findByRole('option', {
@@ -1946,7 +1973,7 @@ describe('VoiceSettings', () => {
     await waitFor(() => expect(voiceSelect).toHaveTextContent('Exact Voice'))
     fireEvent.click(await screen.findByRole('button', { name: i18n.t('common.detail') }))
     await waitFor(() => expect(open.mock.calls.at(-1)?.[0]?.context.message).toBe('model_load_failed'))
-    expect(open.mock.calls.at(-1)?.[0]?.context.operation).toBe('voice.load')
+    expect(open.mock.calls.at(-1)?.[0]?.context.operation).toBe('voice.load.default_voice')
     await user.click(voiceSelect)
     expect(
       await screen.findByRole('option', {

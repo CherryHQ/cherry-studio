@@ -1,6 +1,6 @@
 import { application } from '@application'
 import type { FileAttachment, ImageAttachment } from '@main/utils/downloadAsBase64'
-import type { ChannelQrStatus } from '@shared/ipc/schemas/channel'
+import type { ChannelQrFailureReason, ChannelQrStatus } from '@shared/ipc/schemas/channel'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import {
@@ -11,7 +11,7 @@ import {
 } from '../../ChannelAdapter'
 import { isSlashCommand } from '../../constants'
 import { FILE_EXTENSION_MIME_MAP, splitMessage } from '../../utils'
-import { type IncomingMessage, WeixinBot } from './WeChatProtocol'
+import { type IncomingMessage, qrLoginFailureReason, WeixinBot } from './WeChatProtocol'
 
 const WECHAT_MAX_LENGTH = 2000
 
@@ -69,7 +69,8 @@ class WeChatAdapter extends ChannelAdapter {
       const isExpired =
         error instanceof Error &&
         error.message === 'QR login failed after 3 expired QR codes. Use config tool to reconnect.'
-      this.emitQrLogin('', isExpired ? 'expired' : 'error')
+      if (isExpired) this.emitQrLogin('', 'expired')
+      else this.emitQrLogin('', 'error', undefined, qrLoginFailureReason(error))
       throw error
     }
     if (signal.aborted || this.pendingBot !== bot) {
@@ -161,10 +162,10 @@ class WeChatAdapter extends ChannelAdapter {
     return this.bot
   }
 
-  private emitQrLogin(url: string, status: ChannelQrStatus, userId?: string): void {
+  private emitQrLogin(url: string, status: ChannelQrStatus, userId?: string, reason?: ChannelQrFailureReason): void {
     this.emit('qrLogin', {
       type: 'wechat',
-      data: { channelId: this.channelId, url, status, userId }
+      data: { channelId: this.channelId, url, status, userId, ...(reason ? { reason } : {}) }
     } satisfies ChannelQrLoginEvent)
   }
 
