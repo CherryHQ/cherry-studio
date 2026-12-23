@@ -1,6 +1,8 @@
 import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 
+import { useHasEmptySyncedCatalog } from '@renderer/hooks/useProviderEmptyCatalog'
+
 import { useProviderMeta } from '../hooks/providerSetting/useProviderMeta'
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
 import { EditModelDrawer } from './ModelDrawer'
@@ -29,6 +31,7 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
     disabled
   })
   const providerMeta = useProviderMeta(providerId)
+  const hasEmptySyncedCatalog = useHasEmptySyncedCatalog(providerId, providerMeta.provider)
   const showContinueApiSetup =
     providerMeta.isApiKeyFieldVisible &&
     providerMeta.provider?.authOptional !== true &&
@@ -84,6 +87,7 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
           provider={providerMeta.provider}
           isLoading={modelList.sections.isLoading}
           hasNoModels={modelList.sections.hasNoModels}
+          hasEmptySyncedCatalog={hasEmptySyncedCatalog}
           hasVisibleModels={modelList.sections.hasVisibleModels}
           enabledSections={modelList.sections.enabledSections}
           disabled={modelList.sections.disabled}

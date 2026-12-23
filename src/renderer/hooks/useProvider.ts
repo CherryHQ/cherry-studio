@@ -16,6 +16,8 @@ import type {
 import type { ConcreteApiPaths } from '@shared/data/api/types'
 import type { ApiKeyEntry, AuthConfig, Provider } from '@shared/data/types/provider'
 
+import { clearEmptyProviderCatalog } from './useProviderEmptyCatalog'
+
 const EMPTY_PROVIDERS: Provider[] = []
 const logger = loggerService.withContext('useProviders')
 
@@ -163,7 +165,9 @@ export function useProviderMutations(providerId: string) {
 
   const deleteProvider = useCallback(async () => {
     try {
-      return await deleteTrigger({ params: { providerId } })
+      const result = await deleteTrigger({ params: { providerId } })
+      clearEmptyProviderCatalog(providerId)
+      return result
     } catch (error) {
       logger.error('Failed to delete provider', { providerId, error })
       throw error
@@ -176,6 +180,7 @@ export function useProviderMutations(providerId: string) {
     async (authConfig: AuthConfig) => {
       try {
         await patchTrigger({ params: { providerId }, body: { authConfig } })
+        clearEmptyProviderCatalog(providerId)
       } catch (error) {
         logger.error('Failed to update auth config', { providerId, error })
         throw error
@@ -188,6 +193,7 @@ export function useProviderMutations(providerId: string) {
     async (key: string, label?: string) => {
       try {
         await addApiKeyTrigger({ params: { providerId }, body: { key, label } })
+        clearEmptyProviderCatalog(providerId)
       } catch (error) {
         logger.error('Failed to add API key', { providerId, errorType: getErrorType(error) })
         throw error
@@ -200,6 +206,7 @@ export function useProviderMutations(providerId: string) {
     async (keyId: string) => {
       try {
         await deleteApiKeyTrigger({ params: { providerId, keyId } })
+        clearEmptyProviderCatalog(providerId)
       } catch (error) {
         logger.error('Failed to delete API key', { providerId, keyId, error })
         throw error
@@ -212,6 +219,7 @@ export function useProviderMutations(providerId: string) {
     async (apiKeys: ApiKeyEntry[]) => {
       try {
         await replaceApiKeysTrigger({ params: { providerId }, body: { keys: apiKeys } })
+        clearEmptyProviderCatalog(providerId)
       } catch (error) {
         logger.error('Failed to update API keys', { providerId, errorType: getErrorType(error) })
         throw error
@@ -224,6 +232,7 @@ export function useProviderMutations(providerId: string) {
     async (keyId: string, updates: UpdateApiKeyDto) => {
       try {
         await updateApiKeyTrigger({ params: { providerId, keyId }, body: updates })
+        clearEmptyProviderCatalog(providerId)
       } catch (error) {
         logger.error('Failed to update API key', { providerId, keyId, errorType: getErrorType(error) })
         throw error
@@ -324,7 +333,9 @@ export function useProviderActions() {
   const deleteProviderById = useCallback(
     async (providerId: string) => {
       try {
-        return await deleteTrigger({ params: { providerId } })
+        const result = await deleteTrigger({ params: { providerId } })
+        clearEmptyProviderCatalog(providerId)
+        return result
       } catch (error) {
         logger.error('Failed to delete provider', { providerId, error })
         throw error

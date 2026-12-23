@@ -33,6 +33,7 @@ interface ModelListSectionsProps {
   provider?: Provider
   isLoading: boolean
   hasNoModels: boolean
+  hasEmptySyncedCatalog?: boolean
   hasVisibleModels: boolean
   enabledSections: ModelListGroupSection[]
   disabled: boolean
@@ -71,6 +72,7 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
   provider,
   isLoading,
   hasNoModels,
+  hasEmptySyncedCatalog = false,
   hasVisibleModels,
   enabledSections,
   disabled,
@@ -149,6 +151,17 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
   }
 
   if (hasNoModels) {
+    if (hasEmptySyncedCatalog) {
+      return (
+        <EmptyState
+          compact
+          title={t('settings.models.empty_catalog')}
+          description={t('settings.models.empty_catalog_hint')}
+          className="min-h-40"
+        />
+      )
+    }
+
     return (
       <EmptyState
         compact
