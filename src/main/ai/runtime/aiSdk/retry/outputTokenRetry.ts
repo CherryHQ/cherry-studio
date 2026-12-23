@@ -20,6 +20,21 @@ const CEILING_PATTERNS = [
 const EXCLUSIVE_RANGE = /^value of \d+ but the supported range is from \d+ \(inclusive\) to (\d+) \(exclusive\)/i
 const TOO_LARGE = /^(?:is too large\b|exceeds? the model's context limit\b)/i
 
+export function matchesOutputBudget(
+  maxTokens: unknown,
+  wireBudget: number,
+  budget: number,
+  thinkingBudget: number
+): boolean {
+  // Anthropic adds the thinking budget before clipping the total to the model ceiling.
+  const sdkClippedAnthropicThinking =
+    maxTokens === wireBudget &&
+    thinkingBudget > 0 &&
+    wireBudget > thinkingBudget &&
+    wireBudget < budget + thinkingBudget
+  return wireBudget === budget + thinkingBudget || sdkClippedAnthropicThinking
+}
+
 function parseJson(value: string): unknown {
   try {
     return JSON.parse(value)
@@ -82,13 +97,15 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
       budget === undefined ||
       !Number.isSafeInteger(budget) ||
       typeof wireBudget !== 'number' ||
-      wireBudget !== budget + thinkingBudget
+      !matchesOutputBudget(body.max_tokens, wireBudget, budget, thinkingBudget)
     )
       return
 
     const errorBody = (error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH)
     const providerCeiling =
-      body.max_tokens === budget ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, errorBody) : undefined
+      thinkingBudget === 0 && body.max_tokens === budget
+        ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, errorBody)
+        : undefined
     const next = providerCeiling ?? lowerBudget(errorBody, wireBudget, error.message)
     if (next === undefined || next <= thinkingBudget) return
     return {

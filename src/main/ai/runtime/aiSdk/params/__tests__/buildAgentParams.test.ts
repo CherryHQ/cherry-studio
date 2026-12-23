@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { createAmazonBedrock } from '@ai-sdk/amazon-bedrock'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createAzure } from '@ai-sdk/azure'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
@@ -38,6 +39,7 @@ import {
 import { makeAssistant, makeModel, makeProvider } from '../../../../__tests__/fixtures'
 import type * as ProviderConfigModule from '../../../../provider/config'
 import { createDashScopeProvider } from '../../../../provider/custom/dashscope/dashscopeProvider'
+import { createNewApi } from '../../../../provider/custom/newapiProvider'
 
 const CONVERSATION = { id: 'conversation-1', topicId: 'topic-1' }
 import { createAutomationReplToolEntries } from '../../../../tools/adapters/aiSdk/builtin/AutomationReplTools'
@@ -51,6 +53,7 @@ import type { AiChatRequest, CallOverrides } from '../../../../types/requests'
 import type { AgentOptions } from '../../loop/types'
 import { buildFallbackModels } from '../../retry/buildFallbackModels'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
+import { createCustomParamsFetch } from '../customParamsFetch'
 
 const {
   preferenceGetMock,
@@ -1573,6 +1576,557 @@ describe('buildAgentParams custom thinking endpoint wiring', () => {
   })
 })
 
+describe('Bedrock thinking final request body', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  // Catch the Converse SDK adding thinking on top of the user's total allowance.
+  it.each([
+    { configuredCap: 10000, expectedBudget: 9999 },
+    { configuredCap: undefined, expectedBudget: 51404 },
+    { configuredCap: 10000, expectedBudget: 9999, runtimeProviderId: 'bedrock', adapterFamily: 'anthropic' },
+    { configuredCap: 10000, expectedBudget: 9999, runtimeProviderId: 'anthropic', adapterFamily: 'bedrock' },
+    { configuredCap: 10000, expectedBudget: 9999, runtimeProviderId: 'future-converse', adapterFamily: 'anthropic' },
+    { configuredCap: 10000, expectedBudget: 2048, budgetOverride: 2048 }
+  ])('reserves high reasoning within the cap: %j', async (scenario) => {
+    const {
+      configuredCap,
+      expectedBudget,
+      runtimeProviderId = 'bedrock',
+      adapterFamily = 'bedrock',
+      budgetOverride
+    } = scenario
+    const bodies: Record<string, unknown>[] = []
+    const urls: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      urls.push(String(input))
+      bodies.push(JSON.parse(String(init?.body)))
+      throw new Error('Bedrock request captured')
+    })
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: runtimeProviderId, providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const modelId = 'global.anthropic.claude-sonnet-4-5-20250929-v1:0'
+    const result = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        callOverrides: {
+          providerOptions: {
+            ...(runtimeProviderId !== 'bedrock' && {
+              bedrock: { reasoningConfig: { type: 'enabled', budgetTokens: expectedBudget } }
+            }),
+            ...(budgetOverride !== undefined && {
+              bedrock: {
+                thinking: { type: 'enabled', budgetTokens: budgetOverride },
+                reasoningConfig: { type: 'enabled', budgetTokens: budgetOverride }
+              }
+            })
+          }
+        }
+      },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'aws-bedrock',
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily } }
+      }),
+      model: makeModel({
+        id: 'aws-bedrock::claude-sonnet-4-5',
+        presetModelId: 'claude-sonnet-4-5',
+        apiModelId: modelId,
+        providerId: 'aws-bedrock',
+        maxOutputTokens: 64000,
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: { controls: [{ kind: 'budget', min: 1024, max: 64000 }], selectableEfforts: ['low', 'high'] }
+      }),
+      assistant: makeAssistant({
+        settings: {
+          enableMaxTokens: configuredCap !== undefined,
+          maxTokens: configuredCap,
+          reasoning_effort: 'high'
+        }
+      })
+    })
+    const settings = { region: 'us-east-1', apiKey: 'test-bedrock-key' }
+    const call = {
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+      maxOutputTokens: result.options.maxOutputTokens,
+      providerOptions: result.options.providerOptions
+    } satisfies LanguageModelV3CallOptions
+    // No fetch option: prove the pinned SDK reaches globalThis.fetch itself.
+    await expect(createAmazonBedrock(settings).languageModel(modelId).doStream(call)).rejects.toThrow(
+      'Bedrock request captured'
+    )
+    await expect(
+      createAmazonBedrock({ ...settings, fetch: result.sdkConfig.providerSettings.fetch })
+        .languageModel(modelId)
+        .doStream(call)
+    ).rejects.toThrow('Bedrock request captured')
+    expect(urls).toEqual([
+      `https://bedrock-runtime.us-east-1.amazonaws.com/model/${encodeURIComponent(modelId)}/converse-stream`,
+      `https://bedrock-runtime.us-east-1.amazonaws.com/model/${encodeURIComponent(modelId)}/converse-stream`
+    ])
+    const expected = {
+      inferenceConfig: { maxTokens: configuredCap ?? 64000 },
+      additionalModelRequestFields: { thinking: { type: 'enabled', budget_tokens: expectedBudget } }
+    }
+    expect(bodies).toHaveLength(2)
+    for (const body of bodies) expect(body).toMatchObject(expected)
+    expect(bodies[1]).toEqual(bodies[0])
+    expect(result.options.providerOptions?.bedrock?.reasoningConfig).toEqual({
+      type: 'enabled',
+      budgetTokens: expectedBudget
+    })
+  })
+})
+
+describe('Anthropic thinking final request body', () => {
+  // A topic ID adds a fresh HTTP trace wrapper on every build, masking fetch identity.
+  const untracedConversation = { id: CONVERSATION.id }
+
+  type Scenario = {
+    max?: number
+    modelCap?: number
+    budget?: number
+    modelId?: string
+    canonical?: { type: string; budgetTokens?: number }
+    dynamic?: { type: string; budgetTokens?: number }
+    rawMax?: number
+    source?: 'custom' | 'assistant' | 'call' | 'none'
+    defaultReasoning?: boolean
+  }
+
+  async function buildRequest(scenario: Scenario, innerFetch: typeof globalThis.fetch, contextOwner?: 'caller') {
+    const sdkProviderId = scenario.dynamic ? 'newapi' : 'anthropic'
+    resolveProviderAiSdkConfigMock.mockImplementation(async () => ({
+      config: { providerId: sdkProviderId, providerSettings: { fetch: innerFetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    }))
+    const modelId = scenario.modelId ?? 'claude-opus-4-6'
+    const thinking = scenario.canonical ?? {
+      type: 'enabled',
+      ...(scenario.budget !== undefined && { budgetTokens: scenario.budget })
+    }
+    const customParameters = [
+      ...(!scenario.defaultReasoning && scenario.source === 'custom'
+        ? [{ name: 'thinking', type: 'json' as const, value: JSON.stringify(thinking) }]
+        : []),
+      ...(scenario.source === 'custom' && scenario.max !== undefined
+        ? [{ name: 'maxOutputTokens', type: 'number' as const, value: scenario.max }]
+        : []),
+      ...(scenario.rawMax !== undefined
+        ? [{ name: 'max_tokens', type: 'number' as const, value: scenario.rawMax }]
+        : [])
+    ]
+    const result = await buildAgentParams({
+      request: {
+        conversation: untracedConversation,
+        contextOwner,
+        callOverrides: {
+          ...(scenario.source !== 'custom' && scenario.source !== 'assistant' && { maxOutputTokens: scenario.max }),
+          ...(!scenario.defaultReasoning &&
+            scenario.source !== 'none' &&
+            scenario.source !== 'custom' && {
+              providerOptions: {
+                anthropic: { thinking },
+                ...(scenario.dynamic && { newapi: { thinking: scenario.dynamic } })
+              }
+            })
+        }
+      },
+      signal: undefined,
+      provider: makeProvider({
+        id: 'custom',
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: sdkProviderId } }
+      }),
+      model: makeModel({
+        id: `custom::${modelId}`,
+        apiModelId: modelId,
+        providerId: 'custom',
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+        maxOutputTokens: scenario.modelCap,
+        customParameters,
+        ...(scenario.defaultReasoning && {
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          reasoning: { controls: [{ kind: 'budget', min: 1024, max: 8192 }], selectableEfforts: ['low', 'high'] }
+        })
+      }),
+      assistant: makeAssistant({
+        settings: {
+          enableMaxTokens: scenario.source === 'assistant' && scenario.max !== undefined,
+          ...(scenario.source === 'assistant' && scenario.max !== undefined && { maxTokens: scenario.max }),
+          ...(scenario.defaultReasoning && { reasoning_effort: 'high' })
+        }
+      })
+    })
+    const settings = {
+      apiKey: 'sk-test',
+      baseURL: 'https://thinking.test/v1',
+      fetch: result.sdkConfig.providerSettings.fetch
+    }
+    const sdkModel = scenario.dynamic
+      ? createNewApi({ ...settings, endpointType: 'anthropic' }).languageModel(modelId)
+      : createAnthropic(settings).languageModel(modelId)
+    const call = {
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+      maxOutputTokens: result.options.maxOutputTokens,
+      providerOptions: result.options.providerOptions
+    } satisfies LanguageModelV3CallOptions
+    return { result, sdkModel, call, modelId }
+  }
+
+  it.each([
+    [400, 'max_tokens must be at most 32000'],
+    [400, 'max_tokens is too large'],
+    [402, 'You requested up to 64000 tokens, but can only afford 32000.']
+  ] as const)('recovers a clipped Sonnet allowance after HTTP %i %s', async (status, message) => {
+    const bodies: unknown[] = []
+    const modelId = 'claude-sonnet-4-5'
+    const { sdkModel, call } = await buildRequest({ modelId, max: 64000, budget: 4000 }, async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      if (bodies.length === 1) {
+        return Response.json({ type: 'error', error: { type: 'invalid_request_error', message } }, { status })
+      }
+      return Response.json({
+        id: 'msg_test',
+        type: 'message',
+        role: 'assistant',
+        model: modelId,
+        content: [{ type: 'text', text: 'ok' }],
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 }
+      })
+    })
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: { enabled: false, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] },
+      requestRepairRetries: 3
+    })!
+    const result = await Promise.resolve(wrap(sdkModel).doGenerate(call)).catch((error: unknown) => error)
+    const thinking = { type: 'enabled', budget_tokens: 4000 }
+    expect.soft(bodies).toMatchObject([
+      { max_tokens: 64000, thinking },
+      { max_tokens: 32000, thinking }
+    ])
+    expect(result).toMatchObject({ content: [{ type: 'text', text: 'ok' }] })
+  })
+
+  it('caps a raw max_tokens override even for adaptive thinking', async () => {
+    let body: unknown
+    const { result } = await buildRequest(
+      { max: 4096, canonical: { type: 'adaptive' }, rawMax: 8192 },
+      async (_input, init) => {
+        body = JSON.parse(String(init?.body))
+        return new Response()
+      }
+    )
+    // Raw parameters only fill fields omitted by the serializer.
+    await result.sdkConfig.providerSettings.fetch!('https://thinking.test/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({ thinking: { type: 'adaptive' } })
+    })
+    expect(body).toMatchObject({ max_tokens: 4096, thinking: { type: 'adaptive' } })
+  })
+
+  it.each(['adaptive', 'disabled', undefined])('keeps the original fetch for thinking mode %s', async (type) => {
+    const { result, innerFetch, body } = await capture(
+      type ? { max: 4096, canonical: { type } } : { max: 4096, source: 'none' }
+    )
+    expect(body.thinking).toEqual(type ? { type } : undefined)
+    expect(result.sdkConfig.providerSettings.fetch).toBe(innerFetch)
+  })
+
+  async function capture(scenario: Scenario, contextOwner?: 'caller') {
+    let rawBody: string | undefined
+    let body: Record<string, unknown> | undefined
+    const innerFetch: typeof globalThis.fetch = async (_input, init) => {
+      rawBody = String(init?.body)
+      body = JSON.parse(rawBody)
+      throw new Error('thinking request captured')
+    }
+    const { result, sdkModel, call, modelId } = await buildRequest(scenario, innerFetch, contextOwner)
+    await expect(sdkModel.doStream(call)).rejects.toThrow('thinking request captured')
+    expect(body).toBeDefined()
+    if (contextOwner !== 'caller' && typeof body?.max_tokens === 'number') {
+      const cap = scenario.max ?? scenario.modelCap
+      if (cap !== undefined) expect(body.max_tokens).toBeLessThanOrEqual(cap)
+      const thinking = body.thinking as { budget_tokens?: number } | undefined
+      if (typeof thinking?.budget_tokens === 'number') {
+        expect(body.max_tokens).toBeGreaterThan(thinking.budget_tokens)
+      }
+    }
+    return { body: body!, rawBody, result, innerFetch, call, modelId }
+  }
+
+  // These outcomes catch SDK budget addition, model ceilings and late raw-body merging.
+  it.each([
+    { max: 8000, budget: 4000, expectedMax: 8000, expectedBudget: 4000 },
+    { max: 4096, budget: 8191, expectedMax: 4096, expectedBudget: 4095 },
+    { max: 4096, budget: 128000, expectedMax: 4096, expectedBudget: 4095 },
+    { modelCap: 128000, budget: 128000, expectedMax: 128000, expectedBudget: 127999 },
+    { max: 1025, budget: 1024, expectedMax: 1025, expectedBudget: 1024 },
+    { max: 512, budget: 2048, expectedMax: 512, expectedBudget: undefined },
+    { max: 1024, budget: 2048, expectedMax: 1024, expectedBudget: undefined },
+    { max: 4096, expectedMax: 4096, expectedBudget: 1024 },
+    { max: 1024, expectedMax: 1024, expectedBudget: undefined },
+    { max: 128000, budget: 100000, modelId: 'claude-sonnet-4-5', expectedMax: 64000, expectedBudget: 63999 },
+    { budget: 128000, expectedMax: 128000, expectedBudget: 127999 },
+    { budget: 2048, modelId: 'minimax-m2.5', expectedMax: undefined, expectedBudget: 2048 },
+    { budget: 2048, modelId: 'minimax-m2.5', rawMax: 1024, expectedMax: 1024, expectedBudget: undefined }
+  ])('sends total=$expectedMax budget=$expectedBudget for %j', async ({ expectedMax, expectedBudget, ...scenario }) => {
+    for (const source of ['call', 'custom', 'assistant'] as const) {
+      const { body } = await capture({ ...scenario, source })
+      if (expectedMax === undefined) expect(body).not.toHaveProperty('max_tokens')
+      else expect(body.max_tokens).toBe(expectedMax)
+      if (expectedBudget === undefined) expect(body).not.toHaveProperty('thinking')
+      else expect(body.thinking).toEqual({ type: 'enabled', budget_tokens: expectedBudget })
+    }
+  })
+
+  it.each([
+    { modelId: 'claude-sonnet-5-5', max: 1025, expectedMax: 1025 },
+    { modelId: 'claude-sonnet-5-5', max: 4096, expectedMax: 4096 },
+    { modelId: 'claude-sonnet-5-5', max: 128000, expectedMax: 128000 },
+    { modelId: 'claude-sonnet-5-5', max: 256000, expectedMax: 128000 },
+    { modelId: 'claude-opus-5-5', max: 4096, expectedMax: 4096 },
+    { modelId: 'claude-sonnet-5-5', max: 4096, budget: 4000, expectedMax: 4096 },
+    { modelId: 'claude-fable-5-1', max: 1025, expectedMax: 1025 },
+    { modelId: 'claude-fable-5-1', max: 4096, expectedMax: 4096 }
+  ])('preserves the allowance within the SDK ceiling when thinking has no wire budget: %j', async (scenario) => {
+    for (const source of ['call', 'custom', 'assistant'] as const) {
+      const { body, result } = await capture({ ...scenario, source })
+      expect(body.max_tokens).toBe(scenario.expectedMax)
+      expect(body.thinking).toEqual({ type: 'adaptive' })
+      expect(result.options.providerOptions?.anthropic?.thinking).toEqual({
+        type: 'enabled',
+        budgetTokens: scenario.budget ?? 1024
+      })
+    }
+  })
+
+  it.each([
+    { max: 8000, budget: 4000, expectedMax: 8000, expectedBudget: 4000 },
+    { max: 4096, budget: 8191, expectedMax: 4096, expectedBudget: 4095 },
+    { max: 4096, budget: 128000, expectedMax: 4096, expectedBudget: 4095 },
+    { max: 4096, expectedMax: 4096, expectedBudget: 1024 },
+    { max: 1024, expectedMax: 1024, expectedBudget: undefined },
+    { max: 128000, budget: 100000, expectedMax: 64000, expectedBudget: 63999 }
+  ])('keeps budget-model totals and thinking within the requested and SDK limits: %j', async (scenario) => {
+    const { body } = await capture({ ...scenario, modelId: 'claude-sonnet-4-5', source: 'custom' })
+    expect(body.max_tokens).toBe(scenario.expectedMax)
+    expect(body.thinking).toEqual(
+      scenario.expectedBudget === undefined ? undefined : { type: 'enabled', budget_tokens: scenario.expectedBudget }
+    )
+  })
+
+  it('preserves the allowance and implicit budget for effort-dialect models that retain enabled thinking', async () => {
+    const { body } = await capture({ max: 4096, modelId: 'claude-sonnet-4-6', source: 'custom' })
+    expect(body.max_tokens).toBe(4096)
+    expect(body.thinking).toEqual({ type: 'enabled', budget_tokens: 1024 })
+  })
+
+  it.each(['claude-sonnet-5.5', 'claude-sonnet-latest'])(
+    'caps the serialized body when the SDK retains enabled thinking for %s',
+    async (modelId) => {
+      const { body } = await capture({ max: 4096, modelId, source: 'custom' })
+      expect(body.max_tokens).toBe(4096)
+      expect(body.thinking).toEqual({ type: 'enabled', budget_tokens: 1024 })
+    }
+  )
+
+  it.each([
+    { budget: undefined, remainder: 4096 },
+    { budget: 4000, remainder: 96 },
+    { budget: undefined, remainder: 4096, source: 'custom' as const },
+    { budget: 4000, remainder: 96, source: 'custom' as const }
+  ])('preserves every caller-owned adaptive body field with %j', async ({ budget, remainder, source }) => {
+    const { body, rawBody, call, modelId } = await capture(
+      { max: 4096, budget, modelId: 'claude-sonnet-5-5', source },
+      'caller'
+    )
+    expect(body.max_tokens).toBe(remainder)
+    expect(body.thinking).toEqual({ type: 'adaptive' })
+    let baseline: string | undefined
+    const baselineFetch: typeof globalThis.fetch = async (_input, init) => {
+      baseline = String(init?.body)
+      throw new Error('baseline captured')
+    }
+    await expect(
+      createAnthropic({
+        apiKey: 'sk-test',
+        fetch:
+          source === 'custom'
+            ? createCustomParamsFetch(baselineFetch, {
+                thinking: { type: 'enabled', ...(budget !== undefined && { budgetTokens: budget }) }
+              })
+            : baselineFetch
+      })
+        .languageModel(modelId)
+        .doStream({ ...call, maxOutputTokens: remainder })
+    ).rejects.toThrow('baseline captured')
+    expect(JSON.stringify(body)).toBe(baseline)
+    expect(rawBody).toBe(baseline)
+  })
+
+  it.each([
+    {
+      canonical: { type: 'adaptive' },
+      dynamic: { type: 'enabled', budgetTokens: 8191 },
+      expected: { type: 'enabled', budget_tokens: 4095 }
+    },
+    {
+      canonical: { type: 'enabled', budgetTokens: 8191 },
+      dynamic: { type: 'adaptive' },
+      expected: { type: 'adaptive' }
+    },
+    {
+      canonical: { type: 'enabled', budgetTokens: 8191 },
+      dynamic: { type: 'disabled' },
+      expected: { type: 'disabled' }
+    },
+    {
+      canonical: { type: 'enabled', budgetTokens: 8191 },
+      dynamic: { type: 'enabled', budgetTokens: 2048 },
+      expected: { type: 'enabled', budget_tokens: 2048 }
+    }
+  ])('uses the SDK dynamic namespace: %j', async ({ canonical, dynamic, expected }) => {
+    const { body, result } = await capture({ max: 4096, canonical, dynamic })
+    expect(body.max_tokens).toBe(4096)
+    expect(body.thinking).toEqual(expected)
+    if (canonical.type === 'enabled')
+      expect(result.options.providerOptions?.anthropic?.thinking).toEqual({ type: 'enabled', budgetTokens: 4095 })
+    if (dynamic.type === 'enabled')
+      expect(result.options.providerOptions?.newapi?.thinking).toEqual({
+        type: 'enabled',
+        budgetTokens: expected?.budget_tokens
+      })
+  })
+
+  it('keeps the exact Opus 4.6 default on adaptive without a budget', async () => {
+    const { body } = await capture({ max: 4096, defaultReasoning: true })
+    expect(body.max_tokens).toBe(4096)
+    expect(body.thinking).toMatchObject({ type: 'adaptive' })
+    expect(body.thinking).not.toHaveProperty('budget_tokens')
+  })
+
+  it('preserves every caller-owned body field for a dangerous budget', async () => {
+    const { body, result, innerFetch, call, modelId } = await capture({ max: 4096, budget: 128000 }, 'caller')
+    expect(result.sdkConfig.providerSettings.fetch).toBe(innerFetch)
+    expect(body).toMatchObject({ max_tokens: 128000, thinking: { type: 'enabled', budget_tokens: 128000 } })
+    let baseline: unknown
+    const baselineFetch: typeof globalThis.fetch = async (_input, init) => {
+      baseline = JSON.parse(String(init?.body))
+      throw new Error('baseline captured')
+    }
+    await expect(
+      createAnthropic({ apiKey: 'sk-test', fetch: baselineFetch })
+        .languageModel(modelId)
+        .doStream({
+          ...call,
+          maxOutputTokens: 1,
+          providerOptions: { anthropic: { thinking: { type: 'enabled', budgetTokens: 128000 } } }
+        })
+    ).rejects.toThrow('baseline captured')
+    expect(body).toEqual(baseline)
+  })
+
+  it('leaves non-Anthropic request bodies outside the correction', async () => {
+    let body: Record<string, unknown> | undefined
+    const innerFetch: typeof globalThis.fetch = async (_input, init) => {
+      body = JSON.parse(String(init?.body))
+      throw new Error('non-Anthropic captured')
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'openai-compatible', providerSettings: { fetch: innerFetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const thinking = { type: 'enabled', budget_tokens: 8191 }
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION, callOverrides: { maxOutputTokens: 4096 } },
+      signal: undefined,
+      provider: makeProvider({ id: 'custom', defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }),
+      model: makeModel({
+        customParameters: [{ name: 'thinking', type: 'json', value: JSON.stringify(thinking) }]
+      }),
+      assistant: makeAssistant()
+    })
+    await expect(
+      createOpenAICompatible({
+        name: 'custom',
+        baseURL: 'https://thinking.test/v1',
+        fetch: result.sdkConfig.providerSettings.fetch
+      })
+        .languageModel('model')
+        .doStream({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+          maxOutputTokens: result.options.maxOutputTokens,
+          providerOptions: result.options.providerOptions
+        })
+    ).rejects.toThrow('non-Anthropic captured')
+    expect(body).toMatchObject({ max_tokens: 4096, thinking })
+  })
+
+  it.each([
+    { type: 'enabled', budgetTokens: '2048' },
+    { type: 'invalid', budgetTokens: 2048 }
+  ])('retains the SDK rejection for invalid explicit thinking %j', async (thinking) => {
+    let body: unknown
+    const innerFetch: typeof globalThis.fetch = async (_input, init) => {
+      body = init?.body
+      throw new Error('invalid thinking reached fetch')
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'anthropic', providerSettings: { fetch: innerFetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const result = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        callOverrides: { maxOutputTokens: 512, providerOptions: { anthropic: { thinking } } }
+      },
+      signal: undefined,
+      provider: makeProvider({ id: 'custom', defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES }),
+      model: makeModel({ id: 'custom::claude-opus-4-6', apiModelId: 'claude-opus-4-6' })
+    })
+    await expect(
+      createAnthropic({ apiKey: 'sk-test', fetch: result.sdkConfig.providerSettings.fetch })
+        .languageModel('claude-opus-4-6')
+        .doStream({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+          maxOutputTokens: result.options.maxOutputTokens,
+          providerOptions: result.options.providerOptions
+        })
+    ).rejects.toMatchObject({ name: 'AI_InvalidArgumentError', argument: 'providerOptions' })
+    expect(body).toBeUndefined()
+  })
+
+  it('reuses Anthropic fetch wrappers for equal custom parameters and caps', async () => {
+    const first = await capture({ max: 4096, budget: 8191, source: 'custom' })
+    resolveProviderAiSdkConfigMock.mockImplementation(async () => ({
+      config: { providerId: 'anthropic', providerSettings: { fetch: first.innerFetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    }))
+    const build = (max: number) =>
+      buildAgentParams({
+        request: { conversation: untracedConversation, callOverrides: { maxOutputTokens: max } },
+        signal: undefined,
+        provider: makeProvider({ id: 'custom', defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES }),
+        model: makeModel({
+          id: 'custom::claude-opus-4-6',
+          apiModelId: 'claude-opus-4-6',
+          customParameters: [
+            { name: 'thinking', type: 'json', value: JSON.stringify({ type: 'enabled', budgetTokens: 8191 }) }
+          ]
+        }),
+        assistant: makeAssistant()
+      })
+    expect((await build(4096)).sdkConfig.providerSettings.fetch).toBe(first.result.sdkConfig.providerSettings.fetch)
+    expect((await build(8000)).sdkConfig.providerSettings.fetch).not.toBe(first.result.sdkConfig.providerSettings.fetch)
+  })
+})
+
 describe('buildAgentParams standard model parameters', () => {
   async function deepSeekRequestBody(
     apiModelId: string,
@@ -2476,9 +3030,18 @@ describe('buildAgentParams standard model parameters', () => {
     })
   })
 
-  it('subtracts the effective API Gateway thinking override from the caller total-token cap', async () => {
+  it('caps the serialized total after the effective thinking override', async () => {
     const { provider, model } = makeSetup(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
 
+    let body: Record<string, unknown> | undefined
+    const fetch: typeof globalThis.fetch = async (_input, init) => {
+      body = JSON.parse(String(init?.body))
+      throw new Error('thinking request captured')
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'anthropic', providerSettings: { fetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    })
     const result = await buildAgentParams({
       request: {
         conversation: CONVERSATION,
@@ -2497,7 +3060,16 @@ describe('buildAgentParams standard model parameters', () => {
     expect(result.options.providerOptions).toMatchObject({
       anthropic: { thinking: { type: 'enabled', budgetTokens: 4000 } }
     })
-    expect(result.options.maxOutputTokens).toBe(6000)
+    await expect(
+      createAnthropic({ apiKey: 'sk-test', fetch: result.sdkConfig.providerSettings.fetch })
+        .languageModel('claude-sonnet-4-5')
+        .doStream({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+          maxOutputTokens: result.options.maxOutputTokens,
+          providerOptions: result.options.providerOptions
+        })
+    ).rejects.toThrow('thinking request captured')
+    expect(body).toMatchObject({ max_tokens: 10_000, thinking: { type: 'enabled', budget_tokens: 4000 } })
   })
 
   it('does not apply a model catalog limit to a non-Anthropic endpoint', async () => {
@@ -2518,9 +3090,14 @@ describe('buildAgentParams standard model parameters', () => {
   it.each([
     { providerId: 'anthropic', apiModelId: 'claude-sonnet-4-5' },
     { providerId: 'opencode', apiModelId: 'qwen3.5-plus' }
-  ])('subtracts the additive thinking budget once for $apiModelId', async ({ providerId, apiModelId }) => {
+  ])('caps the serialized total including thinking for $apiModelId', async ({ providerId, apiModelId }) => {
+    let body: Record<string, unknown> | undefined
+    const fetch: typeof globalThis.fetch = async (_input, init) => {
+      body = JSON.parse(String(init?.body))
+      throw new Error('thinking request captured')
+    }
     resolveProviderAiSdkConfigMock.mockResolvedValue({
-      config: { providerId: 'anthropic', providerSettings: {} },
+      config: { providerId: 'anthropic', providerSettings: { fetch } },
       credentialReceipt: { attribution: 'unknown' }
     })
     const provider = makeProvider({
@@ -2560,7 +3137,19 @@ describe('buildAgentParams standard model parameters', () => {
     const thinking = result.options.providerOptions?.anthropic?.thinking as { budgetTokens: number }
 
     expect(thinking.budgetTokens).toBeGreaterThan(0)
-    expect(result.options.maxOutputTokens).toBe(10_000 - thinking.budgetTokens)
+    await expect(
+      createAnthropic({ apiKey: 'sk-test', fetch: result.sdkConfig.providerSettings.fetch })
+        .languageModel(apiModelId)
+        .doStream({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+          maxOutputTokens: result.options.maxOutputTokens,
+          providerOptions: result.options.providerOptions
+        })
+    ).rejects.toThrow('thinking request captured')
+    expect(body).toMatchObject({
+      max_tokens: 10_000,
+      thinking: { type: 'enabled', budget_tokens: thinking.budgetTokens }
+    })
   })
 
   it('does not subtract an adaptive thinking mode without a budget', async () => {
