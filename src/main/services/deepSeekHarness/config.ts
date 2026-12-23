@@ -617,10 +617,10 @@ export async function writeDeepSeekHarnessConfig(
     for (const [name, file] of Object.entries(files)) {
       const target = await resolveWriteTarget(file)
       // The file may not exist yet, but the lock directories do.
-      const resolved = path.join(await fs.realpath(path.dirname(target)), path.basename(target))
-      const previous = targets.get(resolved)
+      const resolvedTarget = path.join(await fs.realpath(path.dirname(target)), path.basename(target))
+      const previous = targets.get(resolvedTarget)
       if (previous) throw new Error(`DeepSeek Harness ${previous} and ${name} configs target the same file`)
-      targets.set(resolved, name)
+      targets.set(resolvedTarget, name)
     }
 
     const credentials = await readSnapshot(credentialsPath)
