@@ -1,12 +1,26 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
+import { createInstance } from 'i18next'
 import { createElement, type PropsWithChildren } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import enUs from '@renderer/i18n/locales/en-us.json'
 import { toast } from '@renderer/services/toast'
+import { cherryCloudErrorCodes } from '@shared/ipc/errors/cherryCloud'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { CherryCloudAccountReceipt, CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
 
 import { useCherryAccountSession } from '../useCherryAccountSession'
+
+const i18n = createInstance()
+await i18n.init({
+  resources: { en: { translation: enUs } },
+  lng: 'en',
+  keySeparator: false,
+  interpolation: { escapeValue: false }
+})
+
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: i18n.t }) }))
 
 const request = vi.mocked(window.api.ipcApi.request)
 let current: CherryCloudAccountReceipt
@@ -122,5 +136,56 @@ describe('useCherryAccountSession receipt projection', () => {
       await login
     })
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'login',
+      new IpcError(cherryCloudErrorCodes.LOGIN_SERVICE_UNAVAILABLE, 'PRIVATE_MESSAGE', {
+        reason: 'network',
+        phase: 'authorization'
+      }),
+      {
+        title: 'Cherry Cloud sign-in failed',
+        description: 'During authorization request: A network error prevented sign-in.'
+      }
+    ],
+    [
+      'login',
+      new IpcError(cherryCloudErrorCodes.UPGRADE_REQUIRED, 'PRIVATE_MESSAGE', { reason: 'upgrade_required' }),
+      { title: 'Cherry Cloud sign-in failed', description: 'Update Cherry Studio to sign in.' }
+    ],
+    [
+      'login',
+      new Error('Cherry Cloud login request failed (400)'),
+      { title: 'Cherry Cloud sign-in failed', description: 'An unexpected error occurred.' }
+    ],
+    [
+      'cancelLogin',
+      new Error('cancel failed'),
+      { title: 'Could not cancel Cherry Cloud sign-in', description: 'An unexpected error occurred.' }
+    ],
+    [
+      'login',
+      new IpcError(cherryCloudErrorCodes.SIGN_IN_FAILED, 'PRIVATE_MESSAGE', {
+        reason: 'network',
+        phase: 'authorization'
+      }),
+      {
+        title: 'Cherry Cloud sign-in failed',
+        description: 'During authorization request: A network error prevented sign-in.'
+      }
+    ],
+    ['revokeSession', new Error('revoke failed'), enUs['settings.provider.cherry_cloud.logout_failed']]
+  ] as const)('translates %s failures', async (action, error, message) => {
+    const { result } = renderHook(() => useCherryAccountSession(), { wrapper: wrapper() })
+    await waitFor(() => expect(result.current.loadState).toBe('ready'))
+    request.mockRejectedValueOnce(error)
+
+    await act(() => result.current[action]())
+
+    expect(toast.error).toHaveBeenCalledWith(message)
+    expect(result.current.isStartingLogin).toBe(false)
+    expect(result.current.status).toEqual(current.status)
   })
 })
