@@ -77,6 +77,19 @@ const publishOptions = {
 }
 
 describe('publishRegistryCatalog', () => {
+  it('binds local releases to the current manifest without changing frozen catalogs', async () => {
+    const { sourceDirectory, destinationDirectory } = makeDirectories()
+    writeCatalog(sourceDirectory, OVERRIDE_WITH_UNKNOWN_EFFORT)
+    const local = stampAndSerialize({ models: [], officialProfiles: [] })
+    fs.writeFileSync(path.join(sourceDirectory, 'local-models.json'), local)
+    await publishRegistryCatalog({ ...publishOptions, sourceDirectory, destinationDirectory })
+    const current = path.join(destinationDirectory, 'v2')
+    expect(JSON.parse(fs.readFileSync(path.join(current, 'manifest.json'), 'utf8')).files['local-models.json']).toBe(
+      JSON.parse(local).version
+    )
+    expect(fs.readFileSync(path.join(current, 'local-models.json'), 'utf8')).toBe(local)
+    expect(fs.existsSync(path.join(destinationDirectory, 'v1/local-models.json'))).toBe(false)
+  })
   it('keeps existing catalog streams available when the current schema advances', async () => {
     const { destinationDirectory } = makeDirectories()
     const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
