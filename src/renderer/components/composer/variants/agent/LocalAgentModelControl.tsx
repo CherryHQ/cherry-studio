@@ -254,15 +254,7 @@ function ModelControlButton({
         )}>
         {label}
       </span>
-      <ChevronDown
-        size={14}
-        aria-hidden
-        className={cn(
-          'text-muted-foreground',
-          compact && 'group-data-[composer-model-icon-only]/composer:hidden',
-          iconOnly && 'hidden'
-        )}
-      />
+      {!compact && !iconOnly && <ChevronDown size={14} aria-hidden className="text-muted-foreground" />}
     </Button>
   )
 }

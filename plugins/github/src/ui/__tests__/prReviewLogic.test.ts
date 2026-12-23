@@ -100,7 +100,7 @@ describe('merge blockers and admin bypass', () => {
     ...openPr,
     allowedMergeMethods: ['squash'],
     viewerIsAdmin: true
-  }
+  } satisfies Parameters<typeof resolveMergeBlock>[0]
 
   it('classifies branch-protection requirements as bypassable only for admins', () => {
     expect(resolveMergeBlock({ ...detail, mergeStateStatus: 'BLOCKED' })).toEqual({
