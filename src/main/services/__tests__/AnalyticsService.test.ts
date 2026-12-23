@@ -43,10 +43,11 @@ const {
     ): Pick<
       AnalyticsClient,
       'track' | 'trackAppLaunch' | 'trackTokenUsage' | 'trackAppUpdate' | 'destroy' | 'getQueueSize'
-    > & { experiments: Pick<AnalyticsClient['experiments'], 'init' | 'observe'> } {
+    > & { experiments: Pick<AnalyticsClient['experiments'], 'init' | 'observe' | 'revoke'> } {
       clientOptions.fetch = options?.fetch
       return {
         experiments: {
+          revoke: vi.fn(),
           init,
           observe: async (kind) => {
             track(kind)
@@ -86,6 +87,7 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
     PreferenceService: {
+      installationId: () => undefined,
       subscribeChange: vi.fn((key: string, cb: (value: never) => void) => {
         captured.prefHandlers[key] = cb
         return () => {}

@@ -1,15 +1,14 @@
 import { app } from 'electron'
 
 import { application } from '@application'
-import { AnalyticsClient, consentRecovery, type TokenUsageData } from '@cherrystudio/analytics-client'
+import { AnalyticsClient, type TokenUsageData } from '@cherrystudio/analytics-client'
 import { loggerService } from '@logger'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
 import { type Activatable, BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getPackageEdition } from '@main/utils/appEdition'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
 
-import { getCommunityConfigs } from '../communityConfig'
-import { createExperimentOptions, hasAnalyticsConsent } from './config'
+import { assignmentId, experimentOrigin, experimentAttributes, experimentHints, hasAnalyticsConsent } from './config'
 import { OnboardingLoginExperiment } from './experiments/OnboardingLoginExperiment'
 
 const logger = loggerService.withContext('AnalyticsService')
@@ -22,29 +21,12 @@ class ConsentRevokedError extends Error {
   }
 }
 
-function linkSignals(first: AbortSignal, second?: AbortSignal | null): AbortSignal {
-  if (!second) return first
-  const anySignals = (AbortSignal as typeof AbortSignal & { any?: (s: AbortSignal[]) => AbortSignal }).any
-  if (typeof anySignals === 'function') return anySignals.call(AbortSignal, [first, second])
-  const controller = new AbortController()
-  const abort = () => controller.abort()
-  if (first.aborted || second.aborted) abort()
-  else {
-    first.addEventListener('abort', abort, { once: true })
-    second.addEventListener('abort', abort, { once: true })
-  }
-  return controller.signal
-}
-
 @Injectable('AnalyticsService')
 @ServicePhase(Phase.WhenReady)
 export class AnalyticsService extends BaseService implements Activatable {
   private client: AnalyticsClient | null = null
   private experimentsReady = false
-  private readonly experimentOptions = createExperimentOptions()
-  readonly onboardingLogin = new OnboardingLoginExperiment(this.experimentOptions.storage, () => this.experiments)
-
-  private readonly recovery = consentRecovery(this.experimentOptions, this.onboardingLogin)
+  readonly onboardingLogin = new OnboardingLoginExperiment(() => this.experiments)
 
   trackActivation() {
     this.observe('activated')
@@ -87,14 +69,17 @@ export class AnalyticsService extends BaseService implements Activatable {
   })
 
   private refreshDesiredEnabled(): void {
-    const preferenceService = application.get('PreferenceService')
-    this.desiredEnabled = hasAnalyticsConsent()
-    void this.recovery.sync(this.desiredEnabled ? preferenceService.get('app.user.id') : null)
+    const enabled = hasAnalyticsConsent()
+    const revoke = this.desiredEnabled && !enabled
+    this.desiredEnabled = enabled
+    if (revoke) {
+      this.onboardingLogin.revoke()
+      if (this.experimentsReady) void this.client?.experiments.revoke()
+    }
     this.reconciler.request()
   }
 
   protected async onInit() {
-    this.registerDisposable(this.recovery.stop)
     // The reconciler is the sole driver of activate/deactivate (latest-wins): a re-enable that lands
     // while the async onDeactivate (`await client.destroy()`) is in flight must not be dropped by the
     // shared `_activating` guard. The reconciler holds no OS resources and is a construct-once field
@@ -112,15 +97,6 @@ export class AnalyticsService extends BaseService implements Activatable {
     this.refreshDesiredEnabled()
     this.onboardingLogin.prefetch()
     await this.reconciler.flush()
-    if (this.canSend) {
-      void Promise.resolve()
-        .then(async () => {
-          if (!this.onboardingLogin.pendingBinding('cherryin')) return
-          const { resumeCherryInBinding } = await import('../oauth/runtime/providers/cherryin')
-          await resumeCherryInBinding()
-        })
-        .catch(() => logger.warn('Pending CherryIN association unavailable'))
-    }
   }
 
   // Preferences may have changed before the lifecycle reconciler has stopped the SDK.
@@ -139,7 +115,7 @@ export class AnalyticsService extends BaseService implements Activatable {
       try {
         return await globalThis.fetch(input, {
           ...init,
-          signal: linkSignals(revokeController.signal, init?.signal)
+          signal: init?.signal ? AbortSignal.any([revokeController.signal, init.signal]) : revokeController.signal
         } as RequestInit)
       } catch (error) {
         if (revokeController.signal.aborted) throw new ConsentRevokedError()
@@ -148,7 +124,7 @@ export class AnalyticsService extends BaseService implements Activatable {
     }
 
     this.client = new AnalyticsClient({
-      baseUrl: this.experimentOptions.baseUrl,
+      baseUrl: experimentOrigin(),
       clientId,
       channel: 'cherry-studio',
       fetch: revokedFetch,
@@ -161,14 +137,17 @@ export class AnalyticsService extends BaseService implements Activatable {
 
     try {
       this.client.experiments.init({
-        ...this.experimentOptions,
+        project: 'cherrystudio',
+        baseUrl: experimentOrigin(),
+        assignmentId,
+        staged: this.onboardingLogin,
+        resume:
+          !!application.get('PreferenceService').installationId('public') &&
+          !application.get('DbService').createdProfile,
         notice: 'usage-v1',
-        consented: () =>
-          this.canSend &&
-          !revokeController.signal.aborted &&
-          application.get('PreferenceService').get('app.user.id') === clientId,
-        attributes: { platform: process.platform, version: app.getVersion() },
-        hints: async () => (await getCommunityConfigs()).experiments
+        consented: () => !revokeController.signal.aborted && this.desiredEnabled && hasAnalyticsConsent(clientId),
+        attributes: experimentAttributes(),
+        hints: experimentHints
       })
       this.experimentsReady = true
     } catch {

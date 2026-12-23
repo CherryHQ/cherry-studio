@@ -42,23 +42,12 @@ async function fetchCherryInApiKeys(accessToken: string, apiHost: string) {
     throw new OAuthServiceError(`Failed to fetch API keys: ${response.status}`)
   }
 
-  const payload = await response.json()
-  const keysArray = ApiKeysResponseSchema.parse(payload)
-  // Token row IDs are local retry guards only. A rotated or missing ID disables cross-login retries.
-  const rows: unknown[] = Array.isArray(payload) ? payload : payload.data
-  const ids = rows.flatMap((row) =>
-    row &&
-    typeof row === 'object' &&
-    'id' in row &&
-    typeof row.id === 'number' &&
-    Number.isSafeInteger(row.id) &&
-    row.id > 0
-      ? [row.id]
-      : []
-  )
+  const rows = ApiKeysResponseSchema.parse(await response.json())
+  // Token row IDs are local retry guards only. Never use the API key as an identity.
+  const ids = rows.flatMap(({ id }) => (id ? [id] : []))
   const identity = apiHost + '/' + (ids.length ? Math.min(...ids) : randomUUID())
-  const apiKeys = keysArray
-    .map((key) => key.trim())
+  const apiKeys = rows
+    .map(({ key }) => key.trim())
     .filter(Boolean)
     .join(',')
   return { apiKeys, identity }
@@ -107,14 +96,4 @@ function associate(apiHost: string, accessToken: string, identity: string, conte
       return net.fetch(apiHost + path, { ...request, headers })
     })
   }
-}
-
-export async function resumeCherryInBinding() {
-  const apiHost = CHERRYIN_CONFIG.ALLOWED_HOSTS[0]
-  const credentials = await application
-    .get('OAuthRuntimeService')
-    .getValidAccessToken(SystemProviderIds.cherryin, { apiHost })
-  if (!credentials || !application.get('AnalyticsService').onboardingLogin.pendingBinding('cherryin')) return
-  const { identity } = await fetchCherryInApiKeys(credentials.accessToken, apiHost)
-  associate(apiHost, credentials.accessToken, identity, { apiHost })
 }

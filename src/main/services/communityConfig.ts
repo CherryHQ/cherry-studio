@@ -12,8 +12,7 @@ export function getCommunityConfigs() {
 }
 
 async function loadConfigs() {
-  const port = import.meta.env.CHERRY_ANALYTICS_LAB_ENABLED === 'true' ? 39843 : 3378
-  const origin = app.isPackaged ? 'https://api.cherry-ai.com' : `http://127.0.0.1:${port}`
+  const origin = app.isPackaged ? 'https://api.cherry-ai.com' : 'http://127.0.0.1:3378'
   const response = await fetch(`${origin}/api/configs?product=community`, {
     credentials: 'omit',
     redirect: 'error',

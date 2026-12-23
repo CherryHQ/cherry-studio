@@ -373,22 +373,12 @@ export class CherryCloudService extends BaseService {
     if (this.cloudState.session) void this.syncEntitledModels().catch(() => undefined)
   }
 
-  protected onReady(): void {
-    const session = this.cloudState.session
-    if (session) this.bindAnalytics(session, true)
-  }
-
-  private bindAnalytics(session: ProductSession, resume = false) {
+  private bindAnalytics(session: ProductSession) {
     if (getAccountEdition(session.apiOrigin) === 'cn') {
-      bindAccount(
-        'cherryai',
-        session.accountId,
-        async (path, request) => {
-          if (this.cloudState.session?.sessionId !== session.sessionId) throw new Error('Session changed')
-          return this.authenticatedFetch(path, request)
-        },
-        resume
-      )
+      bindAccount('cherryai', session.accountId, async (path, request) => {
+        if (this.cloudState.session?.sessionId !== session.sessionId) throw new Error('Session changed')
+        return this.authenticatedFetch(path, request)
+      })
     }
   }
 

@@ -5,150 +5,117 @@ import { useMultiplePreferences } from '@data/hooks/usePreference'
 import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import type { LoginDecision, LoginEvent } from '@shared/ipc/schemas/analytics'
+import type { AnalyticsEvent, LoginAction, LoginDecision } from '@shared/ipc/schemas/analytics'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
-function isEnrolled(decision: LoginDecision | 'loading'): decision is 'cherryin' | 'cherryai' {
-  return decision === 'cherryin' || decision === 'cherryai'
+const decide = (action: LoginAction) =>
+  ipcApi.request('analytics.onboarding.decide', action).catch(() => 'outside' as const)
+function report(event: AnalyticsEvent) {
+  void ipcApi.request('analytics.event', event).catch(() => undefined)
 }
 
-function reportLogin(kind: LoginEvent['kind'], route?: 'cherryin' | 'cherryai') {
-  void ipcApi.request('analytics.onboarding.event', { kind, route }).catch(() => undefined)
-}
-
-const PESSIMISTIC_PREFERENCE_OPTIONS = { optimistic: false } as const
-const ONBOARDING_PREFERENCE_KEYS = {
+const options = { optimistic: false } as const
+const keys = {
   providerSetupStatus: 'app.onboarding.provider_setup.status',
   dataCollectionEnabled: 'app.privacy.data_collection.enabled',
   policyVersion: 'app.privacy.policy_version'
 } as const
 
-export function useOnboardingLogin(welcome: boolean, enableCherryAccountLogin?: boolean) {
+export function useOnboardingLogin(welcome: boolean) {
   const { t } = useTranslation()
-  const [{ policyVersion }, updateOnboardingPreferences] = useMultiplePreferences(
-    ONBOARDING_PREFERENCE_KEYS,
-    PESSIMISTIC_PREFERENCE_OPTIONS
-  )
+  const [{ policyVersion, dataCollectionEnabled }, updateOnboardingPreferences] = useMultiplePreferences(keys, options)
   const [isUpdatingPrivacy, setIsUpdatingPrivacy] = useState(false)
   const [privacyAccepted, setPrivacyAccepted] = useState(true)
-  const isCnEdition = useAppEdition() === 'cn'
-  const checkExperiment = isCnEdition && enableCherryAccountLogin === undefined
-  const [decision, setDecision] = useState<LoginDecision | 'loading'>(checkExperiment ? 'loading' : 'outside')
+  const cn = useAppEdition() === 'cn'
+  const [decision, setDecision] = useState<LoginDecision | 'loading'>(cn ? 'loading' : 'outside')
   const candidate = decision === 'candidate'
-  const enrolled = isEnrolled(decision)
-  const waitingForCandidate = decision === 'loading' && privacyAccepted
-  const shouldUseCherryAccountLogin =
-    isCnEdition && (enableCherryAccountLogin ?? (privacyAccepted && decision === 'cherryai'))
+  const provider =
+    cn && dataCollectionEnabled && privacyAccepted && (decision === 'cherryai' || decision === 'cherryin')
+      ? decision
+      : null
+
   useEffect(() => {
-    if (!checkExperiment) {
-      setDecision('outside')
-      return
-    }
+    if (!cn) return setDecision('outside')
     let active = true
     setDecision('loading')
-    void ipcApi
-      .request('analytics.onboarding.decide', 'prepare')
-      .catch(() => 'outside' as const)
-      .then((result) => {
-        if (active) setDecision((current) => (current === 'loading' ? result : current))
-      })
+    void decide('prepare').then((result) => {
+      if (active) setDecision((current) => (current === 'loading' ? result : current))
+    })
     return () => {
       active = false
     }
-  }, [checkExperiment])
+  }, [cn])
+
   const lastExposure = useRef<LoginDecision | null>(null)
   useLayoutEffect(() => {
-    if (!welcome || !privacyAccepted || !isEnrolled(decision) || lastExposure.current === decision) return
-    lastExposure.current = decision
-    reportLogin('exposure', decision)
-  }, [welcome, privacyAccepted, decision])
+    if (!welcome || !provider || lastExposure.current === provider) return
+    lastExposure.current = provider
+    report({ kind: 'exposure', route: provider })
+  }, [welcome, provider])
 
-  const persistPrivacyChoice = useCallback(
-    async (background?: 'skip' | 'other_provider'): Promise<LoginDecision | null> => {
-      // Acting before a candidate was shown fixes this page to the default route.
-      const shown = decision === 'loading' ? 'outside' : decision
-      if (decision === 'loading') setDecision('outside')
-      if (!candidate && privacyAccepted && policyVersion === LATEST_PRIVACY_POLICY_VERSION) return shown
+  const saveChoice = useCallback(
+    async (accepted: boolean) => {
       setIsUpdatingPrivacy(true)
       try {
         await updateOnboardingPreferences(
-          privacyAccepted
-            ? { policyVersion: LATEST_PRIVACY_POLICY_VERSION, ...(candidate && { dataCollectionEnabled: true }) }
+          accepted
+            ? { policyVersion: LATEST_PRIVACY_POLICY_VERSION }
             : { dataCollectionEnabled: false, policyVersion: '' }
         )
-        if (!candidate) return privacyAccepted ? shown : 'outside'
-        const confirmed = await ipcApi
-          .request('analytics.onboarding.decide', privacyAccepted && !background ? 'accept' : 'decline')
-          .catch(() => 'outside' as const)
-        setDecision(confirmed)
-        return confirmed
+        return true
       } catch {
         toast.error(t('onboarding.privacy.update_failed'))
-        return null
+        return false
       } finally {
         setIsUpdatingPrivacy(false)
       }
     },
-    [decision, policyVersion, candidate, privacyAccepted, t, updateOnboardingPreferences]
+    [t, updateOnboardingPreferences]
   )
 
-  const updatePrivacyAcceptance = useCallback(
-    async (accepted: boolean) => {
-      setPrivacyAccepted(accepted)
-      if (accepted) {
-        return
-      }
-
-      setIsUpdatingPrivacy(true)
-      try {
-        await updateOnboardingPreferences({ dataCollectionEnabled: false, policyVersion: '' })
-        if (enrolled) setDecision('outside')
-      } catch {
-        setPrivacyAccepted(true)
-        toast.error(t('onboarding.privacy.update_failed'))
-      } finally {
-        setIsUpdatingPrivacy(false)
-      }
-    },
-    [enrolled, t, updateOnboardingPreferences]
-  )
+  async function updatePrivacyAcceptance(accepted: boolean) {
+    setPrivacyAccepted(accepted)
+    if (accepted) return
+    if (!(await saveChoice(false))) setPrivacyAccepted(true)
+    else if (provider) setDecision('outside')
+  }
 
   const continueOnboarding = useCallback(
     async (action?: 'skip' | 'other_provider') => {
-      const confirmed = await persistPrivacyChoice(action)
-      if (action && confirmed && isEnrolled(confirmed)) reportLogin(action)
-      return !!confirmed
+      // A late hint cannot change the route after the user has already acted.
+      if (decision === 'loading') setDecision('outside')
+      if (privacyAccepted && policyVersion !== LATEST_PRIVACY_POLICY_VERSION && !(await saveChoice(true))) return false
+      if (candidate)
+        setDecision(await decide(privacyAccepted && dataCollectionEnabled && !action ? 'accept' : 'decline'))
+      else if (action && provider) report({ kind: action })
+      return true
     },
-    [persistPrivacyChoice]
+    [decision, privacyAccepted, dataCollectionEnabled, candidate, policyVersion, saveChoice, provider]
   )
 
   const loginProgress = useCallback(
-    (stage: 'authorized' | 'ready', provider: 'cherryai' | 'cherryin') => {
-      if (enrolled) reportLogin(stage, provider)
+    (kind: 'authorized' | 'ready', route: 'cherryai' | 'cherryin') => {
+      if (provider) report({ kind, route })
     },
-    [enrolled]
+    [provider]
   )
 
   async function prepareLogin() {
-    const confirmed = await persistPrivacyChoice()
-    if (!confirmed || (candidate && privacyAccepted)) return
-    if (isEnrolled(confirmed)) reportLogin('click', shouldUseCherryAccountLogin ? 'cherryai' : 'cherryin')
-    // A stale hint or rollback must not launch a different provider than the one clicked.
-    if (shouldUseCherryAccountLogin && checkExperiment) {
-      if (confirmed !== 'cherryai') return
-      const latest = await ipcApi.request('analytics.onboarding.decide', 'check').catch(() => 'outside' as const)
-      if (latest !== 'cherryai') {
-        setDecision(latest)
-        return
-      }
-    }
-    return true
+    if (!(await continueOnboarding()) || (candidate && privacyAccepted)) return false
+    if (!provider) return true
+    report({ kind: 'click', route: provider })
+    const latest = await decide('check')
+    if (latest === provider) return true
+    // Never launch a different provider than the one clicked.
+    setDecision(latest)
+    return false
   }
+
   return {
     candidate,
     loginProgress,
-    waitingForCandidate,
-    shouldUseCherryAccountLogin,
+    waitingForCandidate: decision === 'loading' && privacyAccepted,
+    shouldUseCherryAccountLogin: provider === 'cherryai',
     privacyAccepted,
     isUpdatingPrivacy,
     updatePrivacyAcceptance,

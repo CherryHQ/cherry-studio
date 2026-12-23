@@ -7,14 +7,13 @@ export type LoginDecision = z.infer<typeof loginDecision>
 
 const action = z.enum(['prepare', 'accept', 'decline', 'check'])
 export type LoginAction = z.infer<typeof action>
-const event = z.object({
-  kind: z.enum(['exposure', 'click', 'authorized', 'ready', 'skip', 'other_provider']),
-  route: z.enum(['cherryin', 'cherryai']).optional()
-})
-export type LoginEvent = z.infer<typeof event>
+const event = z.discriminatedUnion('kind', [
+  z.object({ kind: z.enum(['exposure', 'click', 'authorized', 'ready']), route: z.enum(['cherryin', 'cherryai']) }),
+  z.strictObject({ kind: z.enum(['skip', 'other_provider', 'foreground']) })
+])
+export type AnalyticsEvent = z.infer<typeof event>
 
 export const analyticsRequestSchemas = {
   'analytics.onboarding.decide': defineRoute({ input: action, output: loginDecision }),
-  'analytics.onboarding.event': defineRoute({ input: event, output: z.void() }),
-  'analytics.event': defineRoute({ input: z.literal('foreground'), output: z.void() })
+  'analytics.event': defineRoute({ input: event, output: z.void() })
 }

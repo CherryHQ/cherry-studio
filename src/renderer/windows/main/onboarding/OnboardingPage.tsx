@@ -50,10 +50,6 @@ import { useOnboardingLogin } from './useOnboardingLogin'
 
 type OnboardingStep = 'welcome' | 'provider' | 'select-model'
 type OnboardingCompletionStatus = Exclude<OnboardingProviderSetupStatus, 'pending'>
-interface OnboardingPageProps {
-  enableCherryAccountLogin?: boolean
-}
-
 const CHERRYIN_OAUTH_SERVER = 'https://open.cherryin.ai'
 const CHERRYIN_LOGIN_LOADING_TIMEOUT_MS = 10_000
 const isOnboardingModel = (model: Model) => !isManagedCherryProviderId(model.providerId) && !isNonChatModel(model)
@@ -67,7 +63,7 @@ function OnboardingProviderSettings() {
   return <RouterProvider router={router} />
 }
 
-export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingPageProps) {
+export default function OnboardingPage() {
   const { t } = useTranslation()
   const [language, setLanguage] = usePreference('app.language')
   const { addApiKey, updateProvider } = useProvider('cherryin')
@@ -87,7 +83,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
     continueOnboarding,
     updateOnboardingPreferences,
     prepareLogin
-  } = useOnboardingLogin(step === 'welcome', enableCherryAccountLogin)
+  } = useOnboardingLogin(step === 'welcome')
   const [startingLogin, setStartingLogin] = useState(false)
   const [isLoggingIn, setIsLoggingIn] = useState(false)
   const [showCherryInKeySetup, setShowCherryInKeySetup] = useState(false)
@@ -219,7 +215,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
   }
 
   useEffect(() => {
-    if (candidate || !shouldUseCherryAccountLogin || cloudStatus?.phase !== 'signed-in') {
+    if (!shouldUseCherryAccountLogin || cloudStatus?.phase !== 'signed-in') {
       hasRoutedCloudLoginRef.current = false
       setShowNoCloudModelsDialog(false)
       return
@@ -254,8 +250,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
     loginProgress,
     completeWithCloudAgentModel,
     isProviderSetupLoading,
-    shouldUseCherryAccountLogin,
-    candidate
+    shouldUseCherryAccountLogin
   ])
 
   const openOtherProvider = async () => {
@@ -349,7 +344,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
   const primaryLoginLabel = advancing
     ? t('onboarding.provider_setup.next')
     : shouldUseCherryAccountLogin
-      ? !candidate && cloudStatus?.phase === 'signed-in'
+      ? cloudStatus?.phase === 'signed-in'
         ? t('settings.provider.cherry_cloud.logged_in')
         : isCloudAuthorizing
           ? t('settings.provider.cherry_cloud.signing_in')
@@ -416,9 +411,7 @@ export default function OnboardingPage({ enableCherryAccountLogin }: OnboardingP
                         className="h-11 w-full rounded-xl"
                         aria-busy={isPrimaryLoginPending}
                         loading={isPrimaryLoginPending}
-                        disabled={
-                          busy || (shouldUseCherryAccountLogin && !candidate && cloudStatus?.phase === 'signed-in')
-                        }
+                        disabled={busy || (shouldUseCherryAccountLogin && cloudStatus?.phase === 'signed-in')}
                         onClick={() => void startLogin()}>
                         {!advancing && !isPrimaryLoginPending && <LogIn size={16} />}
                         {primaryLoginLabel}

@@ -6,11 +6,9 @@ vi.mock('electron', () => ({ app: { isPackaged: true } }))
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
 })
 
 it('shares only in-flight reads and always uses the public Ops origin in packaged builds', async () => {
-  vi.stubEnv('CHERRY_ANALYTICS_LAB_ENABLED', 'true')
   const request = vi
     .fn()
     .mockResolvedValueOnce(Response.json({ configs: { theme: 'auto' } }))

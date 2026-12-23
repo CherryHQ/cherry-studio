@@ -28,6 +28,7 @@ import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
 import { WindowFatalFallback } from '@renderer/components/WindowFatalFallback'
 import { useMainWindowNavigation } from '@renderer/hooks/tab'
 import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreferenceSync'
+import { useForegroundAnalytics } from '@renderer/hooks/useForegroundAnalytics'
 import { useIsPrivacyUpdateRequired } from '@renderer/hooks/useIsPrivacyUpdateRequired'
 import { useStorageMonitorNotification } from '@renderer/hooks/useStorageMonitorNotification'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
@@ -49,26 +50,7 @@ const logger = loggerService.withContext('MainApp')
 const OnboardingPage = lazy(() => import('./onboarding/OnboardingPage'))
 
 function MainContentReady(): null {
-  useEffect(() => {
-    let lastDay = ''
-    const active = () => {
-      const day = new Date().toISOString().slice(0, 10)
-      if (day === lastDay || document.hidden || !document.hasFocus()) return
-      lastDay = day
-      void ipcApi.request('analytics.event', 'foreground').catch(() => {
-        lastDay = ''
-      })
-    }
-    window.addEventListener('focus', active)
-    window.addEventListener('pointerdown', active)
-    window.addEventListener('keydown', active)
-    active()
-    return () => {
-      window.removeEventListener('focus', active)
-      window.removeEventListener('pointerdown', active)
-      window.removeEventListener('keydown', active)
-    }
-  }, [])
+  useForegroundAnalytics()
   useLayoutEffect(() => {
     const logo = document.getElementById('spinner')
     if (logo) {

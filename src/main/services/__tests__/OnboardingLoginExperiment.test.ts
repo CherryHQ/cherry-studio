@@ -1,18 +1,16 @@
-import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { dialog } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { application } from '@application'
 import type { ExperimentTransport } from '@cherrystudio/analytics-client'
 import { experimentBucket } from '@cherrystudio/analytics-client/node'
 import { BaseService } from '@main/core/lifecycle'
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
 import { AnalyticsService } from '../analytics/AnalyticsService'
-import { createExperimentOptions } from '../analytics/config'
 import { OnboardingLoginExperiment } from '../analytics/experiments/OnboardingLoginExperiment'
 import { desktopRegionService } from '../DesktopRegionService'
 
@@ -28,6 +26,7 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const mocked = mockApplicationFactory({
     PreferenceService: {
+      installationId: () => '119f4522-5c84-4a6b-999a-fb0f2a7f2431',
       subscribeChange: () => () => {},
       get: (k: string) =>
         ({
@@ -87,10 +86,7 @@ const server = vi.fn(async (url: string, init: RequestInit) => {
   return Response.json({ success: true })
 })
 function createOnboardingLoginExperiment(transport?: () => ExperimentTransport | undefined) {
-  return new OnboardingLoginExperiment(createExperimentOptions().storage, transport)
-}
-function readLogin() {
-  return JSON.parse(readFileSync(ctx.file, 'utf8')).sessions['cherrystudio.onboarding-login']
+  return new OnboardingLoginExperiment(transport)
 }
 
 let dir: string
@@ -112,7 +108,6 @@ afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
   rmSync(dir, { recursive: true, force: true })
 })
 describe('login experiment', () => {
@@ -141,7 +136,7 @@ describe('login experiment', () => {
     const service = new AnalyticsService()
     await service._doInit()
     const login = service.onboardingLogin
-    expect(await login.decide('prepare')).toBe('candidate')
+    expect(await login.decide('prepare')).toBe(collectionEnabled ? 'candidate' : 'outside')
     expect(await login.decide('accept')).toBe('outside')
     login.track('exposure', 'cherryin')
     const bind = vi.fn()
@@ -153,6 +148,10 @@ describe('login experiment', () => {
     await service._doStop()
 
     expect(bind).not.toHaveBeenCalled()
+    if (!collectionEnabled) {
+      expect(server).not.toHaveBeenCalled()
+      return
+    }
     expect(server).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:3378/api/configs?product=community', {
       credentials: 'omit',
       redirect: 'error',
@@ -161,43 +160,6 @@ describe('login experiment', () => {
     })
   })
 
-  it('retries only erasure for a corrupt pending record with a valid assignment ID', async () => {
-    const id = crypto.randomUUID()
-    const key = 'cherrystudio.onboarding-login'
-    const pending = { status: 'pending', body: { revision: 'broken', assignment_id: id } }
-    writeFileSync(ctx.file, JSON.stringify({ version: 1, sessions: { [key]: pending }, experiments: {} }))
-    server.mockRejectedValueOnce(new Error('offline'))
-    createOnboardingLoginExperiment().syncConsent(false)
-    await vi.waitFor(() => expect(readLogin()).toEqual({ status: 'withdraw', id }))
-    createOnboardingLoginExperiment().syncConsent(false)
-    await vi.waitFor(() => expect(readLogin().status).toBe('outside'))
-    expect(server).toHaveBeenCalledTimes(2)
-    for (const [url, init] of server.mock.calls) {
-      expect(url).toBe('http://127.0.0.1:39843/api/experiments/events?experiment_id=' + key)
-      expect(JSON.parse(String(init.body))).toEqual({ assignment_id: id, withdraw: true })
-    }
-  })
-
-  it('preserves a concurrent study during enrollment and withdrawal in one profile file', async () => {
-    const { storage } = createExperimentOptions()
-    const login = new OnboardingLoginExperiment(storage)
-    await login.decide('prepare')
-    ctx.consent = true
-    const decision = login.decide('accept')
-    const key = 'experiments.v1/' + ctx.client + '/cherrystudio.layout'
-    const value = JSON.stringify({ id: crypto.randomUUID(), revision: 1 })
-    storage.setItem(key, value)
-    await decision
-    expect(readLogin().status).toBe('assigned')
-    expect(createExperimentOptions().storage.getItem(key)).toBe(value)
-    login.syncConsent(false)
-    await vi.waitFor(() => expect(readLogin().status).toBe('outside'))
-    const restarted = createExperimentOptions().storage
-    expect(restarted.getItem(key)).toBe(value)
-    restarted.removeItem(key)
-    expect(readLogin().status).toBe('outside')
-    expect(application.getPath).toHaveBeenCalledWith('app.userdata', 'analytics.json')
-  })
   it('uses the canonical experiment key from the shared Ops catalog', async () => {
     remote.enrollment_bps = 10000
     server.mockResolvedValueOnce(
@@ -281,7 +243,7 @@ describe('login experiment', () => {
       )
     ).toHaveLength(2)
   })
-  it('retries an unconfirmed binding on the same account only, including after restart', async () => {
+  it('retries an unconfirmed binding on the same account only within the process', async () => {
     ctx.attribution = true
     const client = createOnboardingLoginExperiment()
     await client.decide('prepare')
@@ -290,7 +252,7 @@ describe('login experiment', () => {
     const failed = vi.fn(async () => new Response(null, { status: 503 }))
     await client.offerAttribution('cherryin', failed, 'same-account')
     expect(failed).toHaveBeenCalledTimes(3)
-    const restored = createOnboardingLoginExperiment()
+    const restored = client
     const send = vi.fn(async () => new Response())
     await restored.offerAttribution('cherryin', send, 'other-account')
     expect(send).not.toHaveBeenCalled()
@@ -298,7 +260,6 @@ describe('login experiment', () => {
     await restored.offerAttribution('cherryin', send, 'same-account')
     expect(send).toHaveBeenCalledTimes(1)
     expect(server.mock.calls[3][1].body).toEqual(server.mock.calls[2][1].body)
-    expect(JSON.stringify(readLogin())).not.toContain('same-account')
   })
   it('recovers a transient binding failure in the same authorized session', async () => {
     ctx.attribution = true
@@ -359,24 +320,6 @@ describe('login experiment', () => {
       expect(send).toHaveBeenCalledTimes(1)
     }
   )
-  it('preserves prior provider decisions after restart and skips attribution after opt-out', async () => {
-    ctx.attribution = true
-    const client = createOnboardingLoginExperiment()
-    await client.decide('prepare')
-    ctx.consent = true
-    await client.decide('accept')
-    const saved = JSON.parse(readFileSync(ctx.file, 'utf8'))
-    // Earlier versions marked a provider as seen even when the user declined.
-    saved.sessions['cherrystudio.onboarding-login'].seen.push('attribution/cherryin')
-    writeFileSync(ctx.file, JSON.stringify(saved))
-    const restarted = createOnboardingLoginExperiment()
-    const send = vi.fn(async () => new Response())
-    await restarted.offerAttribution('cherryin', send, 'same-account')
-    ctx.consent = false
-    await restarted.offerAttribution('cherryai', send, 'same-account')
-    expect(send).not.toHaveBeenCalled()
-    expect(server).toHaveBeenCalledTimes(2)
-  })
   it('does not request a ticket when the server disables attribution', async () => {
     const client = createOnboardingLoginExperiment()
     await client.decide('prepare')
@@ -413,46 +356,13 @@ describe('login experiment', () => {
     server.mockRejectedValueOnce(new Error('lost response'))
     expect(await experiment.decide('accept')).toBe('cherryai')
   })
-  it('withdraws instead of retrying a queued event when consent was revoked during an upgrade', async () => {
-    const client = createOnboardingLoginExperiment()
-    await client.decide('prepare')
-    ctx.consent = true
-    await client.decide('accept')
-    server.mockRejectedValueOnce(new Error('offline'))
-    client.track('activated')
-    ctx.consent = false
-    const upgraded = createOnboardingLoginExperiment()
-    expect(server).toHaveBeenCalledTimes(3)
-    upgraded.syncConsent(false)
-    expect(server).toHaveBeenCalledTimes(4)
-    expect(server.mock.calls[3][0]).toBe(
-      'http://127.0.0.1:39843/api/experiments/events?experiment_id=cherrystudio.onboarding-login'
-    )
-    expect(JSON.parse(String(server.mock.calls[3][1].body))).toEqual({
-      assignment_id: JSON.parse(String(server.mock.calls[1][1].body)).experiments[0].assignment_id,
-      withdraw: true
-    })
-  })
-  it('persists cancellation after losing both enrollment responses and retries on restart', async () => {
-    const client = createOnboardingLoginExperiment()
-    await client.decide('prepare')
-    ctx.consent = true
-    for (let i = 0; i < 3; i++) server.mockRejectedValueOnce(new Error('offline'))
-    expect(await client.decide('accept')).toBe('outside')
-    createOnboardingLoginExperiment().syncConsent(true)
-    expect(server).toHaveBeenCalledTimes(5)
-    expect(server.mock.calls[3][1].body).toBe(server.mock.calls[4][1].body)
-    expect(JSON.parse(String(server.mock.calls[4][1].body))).toEqual({
-      assignment_id: JSON.parse(String(server.mock.calls[1][1].body)).experiments[0].assignment_id,
-      withdraw: true
-    })
-  })
   it('matches the shared Go hash vector and never resamples outside installs', async () => {
     expect(experimentBucket(remote.experiment, 'admission', ctx.client)).toBe(5602)
     expect(experimentBucket(remote.experiment, 'arm', ctx.client)).toBe(3988)
     remote.enrollment_bps = 2000
     expect(await createOnboardingLoginExperiment().decide('prepare')).toBe('outside')
     remote.enrollment_bps = 7000
+    ctx.fresh = false
     expect(await createOnboardingLoginExperiment().decide('prepare')).toBe('outside')
     expect(server).toHaveBeenCalledTimes(1)
   })
@@ -492,15 +402,15 @@ describe('login experiment', () => {
   it('does not bypass Ops when it is unavailable or resample after recovery', async () => {
     server.mockRejectedValueOnce(new Error('offline'))
     expect(await createOnboardingLoginExperiment().decide('prepare')).toBe('outside')
+    ctx.fresh = false
     expect(await createOnboardingLoginExperiment().decide('prepare')).toBe('outside')
     expect(server).toHaveBeenCalledTimes(1)
   })
 
-  it('uses the simulator only in lab mode and sends the admission revision to Analytics', async () => {
-    vi.stubEnv('CHERRY_ANALYTICS_LAB_ENABLED', 'true')
+  it('sends the admission revision from Ops to Analytics', async () => {
     const client = createOnboardingLoginExperiment()
     expect(await client.decide('prepare')).toBe('candidate')
-    expect(server.mock.calls[0][0]).toBe('http://127.0.0.1:39843/api/configs?product=community')
+    expect(server.mock.calls[0][0]).toBe('http://127.0.0.1:3378/api/configs?product=community')
     ctx.consent = true
     expect(await client.decide('accept')).toBe('cherryin')
     expect(server.mock.calls[1][0]).toBe('http://127.0.0.1:39843/api/experiments/decide')
@@ -539,12 +449,10 @@ describe('login experiment', () => {
     expect(batch).not.toHaveProperty('client_id')
     await vi.advanceTimersByTimeAsync(100)
     expect(server.mock.calls).toHaveLength(3)
-    expect(readLogin().events).toEqual(batch.events)
-    createOnboardingLoginExperiment().syncConsent(true)
+    client.syncConsent(true)
     await vi.advanceTimersByTimeAsync(0)
     expect(server.mock.calls).toHaveLength(4)
     expect(server.mock.calls[3][1].body).toEqual(server.mock.calls[2][1].body)
-    await vi.waitFor(() => expect(readLogin().events).toEqual([]))
   })
 
   it('sends a standalone exposure through the SDK and cancels its retries on withdrawal', async () => {
@@ -567,7 +475,32 @@ describe('login experiment', () => {
     expect(JSON.parse(String(server.mock.calls.at(-1)?.[1].body))).toEqual({ assignment_id: id, withdraw: true })
   })
 
-  it('persists a B assignment, follows pause and rollback, stops after revocation', async () => {
+  it.each(['cherryin', 'cherryai'] as const)(
+    'reuses only fresh decisions and checks rollback equally for %s',
+    async (provider) => {
+      vi.useFakeTimers()
+      remote.enrollment_bps = 10000
+      while (experimentBucket(remote.experiment, 'arm', ctx.client) < 5000 !== (provider === 'cherryin'))
+        ctx.client = crypto.randomUUID()
+      const login = createOnboardingLoginExperiment()
+      await login.decide('prepare')
+      ctx.consent = true
+      expect(await login.decide('accept')).toBe(provider)
+      const checks = () => server.mock.calls.filter(([, init]) => String(init.body).includes('check_only')).length
+      expect(await login.decide('check')).toBe(provider)
+      expect(checks()).toBe(0)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(await login.decide('check')).toBe(provider)
+      expect(await login.decide('check')).toBe(provider)
+      expect(checks()).toBe(1)
+      remote.state = 'rollback'
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(await login.decide('check')).toBe('cherryin')
+      expect(checks()).toBe(2)
+    }
+  )
+
+  it('restores a B assignment from the server, follows pause and rollback, stops after revocation', async () => {
     remote.enrollment_bps = 10000
     while (experimentBucket(remote.experiment, 'arm', ctx.client) < 5000) ctx.client = crypto.randomUUID()
     const first = createOnboardingLoginExperiment()
@@ -579,7 +512,14 @@ describe('login experiment', () => {
     ctx.consent = true
     expect(await first.decide('accept')).toBe('cherryai')
     remote.state = 'paused'
+    expect(readdirSync(dir)).toEqual([])
+    ctx.fresh = false
     const restored = createOnboardingLoginExperiment()
+    restored.restore(ctx.client, JSON.parse(String(server.mock.calls[1][1].body)).experiments[0].assignment_id, {
+      experiment: remote.experiment,
+      arm: 'B',
+      assigned_at: new Date().toISOString()
+    })
     expect(await restored.decide('prepare')).toBe('cherryai')
     remote.state = 'rollback'
     expect(await restored.decide('check')).toBe('cherryin')
@@ -599,7 +539,7 @@ describe('login experiment', () => {
     restored.track('activated')
     expect(server).toHaveBeenCalledTimes(n)
   })
-  it('uses CherryIN in AA, retries a failed event after restart and deduplicates activation', async () => {
+  it('uses CherryIN in AA, retries a failed event on foreground and deduplicates activation', async () => {
     remote.experiment = 'login-aa-v1'
     remote.enrollment_bps = 10000
     while (experimentBucket(remote.experiment, 'arm', ctx.client) < 5000) ctx.client = crypto.randomUUID()
@@ -609,7 +549,8 @@ describe('login experiment', () => {
     expect(await first.decide('accept')).toBe('cherryin')
     server.mockRejectedValueOnce(new Error('offline'))
     first.track('activated')
-    const second = createOnboardingLoginExperiment()
+    await new Promise((resolve) => setImmediate(resolve))
+    const second = first
     second.syncConsent(true)
     await vi.waitFor(() => expect(server).toHaveBeenCalledTimes(4))
     expect(server.mock.calls[3][1].body).toBe(server.mock.calls[2][1].body)
@@ -624,38 +565,9 @@ it.each([400, 409])('does not retry or cancel definite rejection %i', async (sta
   ctx.consent = true
   server.mockResolvedValueOnce(new Response(null, { status }))
   expect(await c.decide('accept')).toBe('outside')
+  ctx.fresh = false
   expect(await createOnboardingLoginExperiment().decide('prepare')).toBe('outside')
   expect(server).toHaveBeenCalledTimes(2)
-  expect(readLogin()).toEqual({ status: 'outside' })
-})
-
-it('recovers the exact durable ID after a crash during POST and can withdraw it', async () => {
-  const c = createOnboardingLoginExperiment()
-  await c.decide('prepare')
-  ctx.consent = true
-  server.mockImplementationOnce(() => new Promise<Response>(() => {}))
-  void c.decide('accept')
-  const original = JSON.parse(String(server.mock.calls[1][1].body))
-  expect(readLogin()).toMatchObject({
-    status: 'pending',
-    body: { assignment_id: original.experiments[0].assignment_id }
-  })
-  ctx.fresh = false
-  const restored = createOnboardingLoginExperiment()
-  expect(await restored.decide('prepare')).toBe('cherryin')
-  expect(JSON.parse(String(server.mock.calls[2][1].body))).toEqual({
-    ...original,
-    experiments: [{ ...original.experiments[0], recover_only: true }]
-  })
-  restored.syncConsent(false)
-  await vi.waitFor(() =>
-    expect(
-      server.mock.calls.some(
-        ([, init]) =>
-          JSON.stringify({ assignment_id: original.experiments[0].assignment_id, withdraw: true }) === init.body
-      )
-    ).toBe(true)
-  )
 })
 
 it('does not resurrect an in-flight enrollment on withdrawal', async () => {
@@ -671,24 +583,6 @@ it('does not resurrect an in-flight enrollment on withdrawal', async () => {
     assignment_id: original.experiments[0].assignment_id,
     withdraw: true
   })
-  expect(readLogin().status).toBe('outside')
-})
-
-it.each([32, 187])('minimizes local state at day %i', async (days) => {
-  const c = createOnboardingLoginExperiment()
-  await c.decide('prepare')
-  ctx.consent = true
-  await c.decide('accept')
-  const id = JSON.parse(String(server.mock.calls[1][1].body)).experiments[0].assignment_id
-  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + days * 86400000)
-  const restored = createOnboardingLoginExperiment()
-  restored.syncConsent(true)
-  const saved = readLogin()
-  if (days < 186) {
-    expect(saved).toEqual({ status: 'expired', id, until: expect.any(Number) })
-    restored.syncConsent(false)
-    expect(JSON.parse(String(server.mock.calls[2][1].body))).toEqual({ assignment_id: id, withdraw: true })
-  } else expect(saved).toEqual({ status: 'outside' })
 })
 
 it('bounds the combined enrollment and recovery wait and cancels an uncertain assignment', async () => {
@@ -703,4 +597,41 @@ it('bounds the combined enrollment and recovery wait and cancels an uncertain as
   expect(done).toHaveBeenCalledWith('outside')
   const id = JSON.parse(String(server.mock.calls[1][1].body)).experiments[0].assignment_id
   expect(JSON.parse(String(server.mock.calls.at(-1)?.[1].body))).toEqual({ assignment_id: id, withdraw: true })
+})
+
+it('recovers through one read-only request, delivers foreground during startup and creates no experiment files', async () => {
+  BaseService.resetInstances()
+  ctx.fresh = false
+  ctx.consent = true
+  const key = 'cherrystudio.onboarding-login'
+  server.mockImplementation(async (url, init) => {
+    if (url.includes('/api/configs'))
+      return Response.json({ configs: { experiments: { [key]: { ...remote, dedicated: true, observing: true } } } })
+    const data = JSON.parse(String(init.body))
+    if (data.resume)
+      return Response.json({
+        observations: {
+          [key]: { arm: 'A', experiment: remote.experiment, assigned_at: new Date(Date.now() - 60000).toISOString() }
+        }
+      })
+    return Response.json({ success: true })
+  })
+  const service = new AnalyticsService()
+  await service._doInit()
+  service.trackForeground()
+  await vi.waitFor(() =>
+    expect(server.mock.calls.some(([, init]) => String(init.body).includes('foreground'))).toBe(true)
+  )
+  const bodies = server.mock.calls
+    .filter(([u]) => u.includes('/experiments/decide'))
+    .map(([, init]) => JSON.parse(String(init.body)))
+  expect(bodies).toEqual([
+    {
+      client_id: ctx.client,
+      consented: true,
+      resume: [{ key, assignment_id: '119f4522-5c84-4a6b-999a-fb0f2a7f2431', usage_notice: 'login-usage-20261218' }]
+    }
+  ])
+  await service._doStop()
+  expect(readdirSync(dir)).toEqual([])
 })
