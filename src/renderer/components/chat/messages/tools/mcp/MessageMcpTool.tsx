@@ -156,7 +156,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   const [progress, setProgress] = useState<number>(0)
   const [taskStatusMessage, setTaskStatusMessage] = useState<string | null>(null)
   const { setTimeoutTimer } = useTimer()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const copyText = actions?.copyText
   const notifyError = actions?.notifyError
   const subscribeToolProgress = actions?.subscribeToolProgress

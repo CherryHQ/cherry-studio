@@ -180,7 +180,7 @@ export function AgentToolCallCard({
   )
   const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const { t } = useTranslation()
   const displayStatus = status === 'invoking' && canonicalTool?.status === 'pending' ? 'pending' : status
   const openToolFlow =

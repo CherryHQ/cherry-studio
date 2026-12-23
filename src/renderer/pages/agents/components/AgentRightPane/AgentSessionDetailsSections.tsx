@@ -30,7 +30,7 @@ import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useAgentOverviewSlots } from '@renderer/components/plugins/AgentOverviewSlots'
 import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
 import { SettingDivider } from '@renderer/components/SettingsPrimitives'
-import { technical, StreamText } from '@renderer/components/StreamText'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { ipcApi } from '@renderer/ipc'
@@ -177,7 +177,7 @@ function RunTaskList({
                 <StreamText
                   live={task.status === 'in_progress' && !!task.activeText}
                   source={primaryLabel}
-                  settings={technical}
+                  settings={sourceCode}
                 />
               </div>
               {!subagent && summary && (

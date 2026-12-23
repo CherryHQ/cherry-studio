@@ -1754,7 +1754,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
 }: MessagePartsRendererContentProps) {
   const { expandLiveToolSteps, subagentListTitle, thoughtAutoCollapse, userMessageDefaultExpanded } =
     useMessageRenderConfig()
-  const { openAgentToolFlow, openDiffReview, openFile, previewFile, previewInputFile } = useMessageListActions()
+  const { openAgentToolFlow, openDiffReview, openFile, previewFile, previewInputFile } = useMessageListActions('tool')
   const hasHostDiffReview = Boolean(openDiffReview)
   const turnDiffStore = useOptionalMessageTurnDiffStore()
   const hasTurnDiff = Boolean(hasHostDiffReview && turnDiffStore?.hasTurnDiff(message.id))
@@ -2428,7 +2428,7 @@ function useAddressedMessageParts(
   keepIntermediateAssistantText: boolean,
   hoistAttachments?: boolean
 ) {
-  const { openAgentToolFlow, openFile, previewInputFile, previewFile } = useMessageListActions()
+  const { openAgentToolFlow, openFile, previewInputFile, previewFile } = useMessageListActions('tool')
   const hoistFiles = !!(openFile || previewInputFile || previewFile)
   const shells = React.use(BackgroundShellContext)
   const hasTaskList = !!openAgentToolFlow

@@ -238,6 +238,7 @@ vi.mock('../list/ScrollOwnershipContext', async () => {
 
 vi.mock('../MessageListProvider', () => ({
   useMessageListActions: () => mocks.messageListActions(),
+  useMessageItemActions: () => mocks.messageListActions(),
   useMessageRenderConfig: () => {
     const settings = mocks.settings()
 

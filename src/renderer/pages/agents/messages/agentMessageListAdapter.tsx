@@ -77,6 +77,53 @@ const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
 const workBuddyReminder =
   /^(?:\s*(?:<system-reminder data-role="user-context">\s*<craft_mode>[^<]*<\/craft_mode>|<system-reminder data-role="additional-data">\s*<current_time>[^<]*<\/current_time>)\s*<\/system-reminder>)+\s*$/
 
+type HistoryActions = Readonly<Record<string, AgentSessionHistoryActions | undefined>>
+
+class AgentMessagePermissions {
+  constructor(private readonly topicId: string) {}
+
+  private history?: HistoryActions
+  private busy = false
+  private listeners = new Map<string, Set<() => void>>()
+
+  get(id: string) {
+    return this.history?.[id]
+  }
+
+  getSnapshot = (message: MessageListItem) => {
+    if (message.topicId !== this.topicId) return undefined
+    if (message.role === 'user') return !message.delivery && !this.busy && this.get(message.id)?.edit === null
+    if (message.role !== 'assistant' || message.isRunBoundary === false || message.status !== 'success')
+      return undefined
+    return this.get(message.sourceMessageId ?? message.id)?.fork
+  }
+
+  subscribe = (message: MessageListItem, listener: () => void) => {
+    const id = message.role === 'user' ? message.id : (message.sourceMessageId ?? message.id)
+    const listeners = this.listeners.get(id) ?? new Set<() => void>()
+    listeners.add(listener)
+    this.listeners.set(id, listeners)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) this.listeners.delete(id)
+    }
+  }
+
+  update(history: HistoryActions | undefined, busy: boolean) {
+    const previous = this.history
+    const wasBusy = this.busy
+    this.history = history
+    this.busy = busy
+    for (const [id, listeners] of this.listeners) {
+      const before = previous?.[id]
+      const after = history?.[id]
+      if (before?.fork === after?.fork && (!wasBusy && before?.edit === null) === (!busy && after?.edit === null))
+        continue
+      for (const listener of listeners) listener()
+    }
+  }
+}
+
 const canDeleteMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
 
 const legacySetupHeaders = new Map([
@@ -156,7 +203,7 @@ interface AgentMessageListParams {
   forkSource?: ForkSource
   topic: Topic
   messages: CherryUIMessage[]
-  historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
+  historyActions?: HistoryActions
   partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
   assistantProfile?: MessageUserProfile
@@ -717,19 +764,20 @@ export function useAgentMessageListProviderValue({
     [topic.id]
   )
 
-  const actions = useMemo<MessageListActions>(
+  const messagePermissions = useMemo(() => new AgentMessagePermissions(topic.id), [topic.id])
+  useLayoutEffect(() => {
+    messagePermissions.update(historyActions, !!editBusy)
+  }, [messagePermissions, historyActions, editBusy])
+
+  const historyCommands = useMemo<MessageListActions>(
     () => ({
       setActiveBranch: normalInteractionsEnabled ? setActiveBranch : undefined,
       resendUnsentMessage: normalInteractionsEnabled ? (message) => restoreUnsentMessage(message, true) : undefined,
       editUnsentMessage: normalInteractionsEnabled ? (message) => restoreUnsentMessage(message, false) : undefined,
       editLabel: t('agent.edit_resend.label'),
+      messagePermissions,
       canEditMessage: (message) =>
-        normalInteractionsEnabled &&
-        !!startEditing &&
-        !editBusy &&
-        historyActions?.[message.id]?.edit === null &&
-        message.role === 'user' &&
-        !message.delivery,
+        normalInteractionsEnabled && !!startEditing && messagePermissions.getSnapshot(message) === true,
       startEditing: startEditing
         ? (message) => {
             void startEditing(message.id)
@@ -742,15 +790,35 @@ export function useAgentMessageListProviderValue({
             menu: (message) => {
               if (!forkSource || forkSource.id !== sessionId) return undefined
               const sourceId = message.sourceMessageId ?? message.id
-              const state = agentSessionForkAvailability(t, message, historyActions?.[sourceId])
+              const state = agentSessionForkAvailability(t, message, messagePermissions.get(sourceId))
               if (!state || typeof state !== 'object' || !state.visible) return undefined
               return forkTargets(sourceId, state.enabled, typeof state.reason === 'string' ? state.reason : undefined)
             },
             availability: (message) =>
-              agentSessionForkAvailability(t, message, historyActions?.[message.sourceMessageId ?? message.id]),
+              agentSessionForkAvailability(t, message, messagePermissions.get(message.sourceMessageId ?? message.id)),
             run: (id) => forkSession(sourceIdsRef.current.get(id) ?? id)
           }
-        : undefined,
+        : undefined
+    }),
+    [
+      normalInteractionsEnabled,
+      setActiveBranch,
+      restoreUnsentMessage,
+      t,
+      messagePermissions,
+      startEditing,
+      navigateToForkSource,
+      openForkSourceSession,
+      forkSource,
+      sessionId,
+      forkTargets,
+      forkSession
+    ]
+  )
+
+  const actions = useMemo<MessageListActions>(
+    () => ({
+      ...historyCommands,
       loadOlder,
       bindRuntime,
       deleteMessage,
@@ -796,17 +864,7 @@ export function useAgentMessageListProviderValue({
       updateRenderConfig
     }),
     [
-      forkSession,
-      forkSource,
-      forkTargets,
-      sessionId,
-      setActiveBranch,
-      startEditing,
-      editBusy,
-      historyActions,
-      navigateToForkSource,
-      openForkSourceSession,
-      t,
+      historyCommands,
       abortTool,
       bindRuntime,
       bindMessageGroupRuntime,
@@ -838,7 +896,6 @@ export function useAgentMessageListProviderValue({
       openPath,
       respondToolApproval,
       resolvePath,
-      restoreUnsentMessage,
       selectionController.actions,
       updateRenderConfig
     ]

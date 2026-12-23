@@ -524,6 +524,10 @@ export interface MessageListActions {
   deleteSelectedMessages?: (messageIds?: readonly string[]) => void | Promise<void>
   updateMessageUiState?: (messageId: string, updates: MessageUiState) => void
   updateRenderConfig?: (updates: MessageRenderConfigUpdate) => void
+  messagePermissions?: {
+    subscribe: (message: MessageListItem, listener: () => void) => () => void
+    getSnapshot: (message: MessageListItem) => boolean | string | null | undefined
+  }
   canEditMessage?: (message: MessageListItem) => boolean
   editLabel?: string
   editMessage?: (messageId: string, parts: CherryMessagePart[]) => void | Promise<void>
