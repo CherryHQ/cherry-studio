@@ -38,7 +38,7 @@ import {
   ResourceEditDialogHost,
   type ResourceEditDialogTarget
 } from '@renderer/components/resourceCatalog/dialogs/edit'
-import { WorkspaceEditDialog } from '@renderer/components/resourceCatalog/dialogs/workspace'
+import { WorkspaceCreateDialog, WorkspaceEditDialog } from '@renderer/components/resourceCatalog/dialogs/workspace'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { boundConversationArchivePopup } from '@renderer/components/ScheduledTask/BoundConversationDelete'
 import { dataApiService } from '@renderer/data/DataApiService'
@@ -283,6 +283,7 @@ const Sessions = ({
   const [optimisticSessionGroupOrderIds, setOptimisticSessionGroupOrderIds] = useState<string[] | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
   const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
+  const [createWorkspaceDialogOpen, setCreateWorkspaceDialogOpen] = useState(false)
   const [pendingGroupSessionId, setPendingGroupSessionId] = useState<string | null>(null)
   const [renamingSessionGroup, setRenamingSessionGroup] = useState<CustomGroupMenuTarget | null>(null)
   const { queueTarget: queueImageCaptureTarget, targets: imageCaptureTargets } =
@@ -1832,6 +1833,20 @@ const Sessions = ({
 
   const getSectionHeaderAction = useCallback(
     (section: ResourceListSection) => {
+      if (section.id === SESSION_WORKDIR_SECTION_ID) {
+        return (
+          <ResourceList.GroupHeaderActionButton
+            type="button"
+            aria-label={t('agent.workspace.create.title')}
+            onClick={(event) => {
+              event.stopPropagation()
+              setCreateWorkspaceDialogOpen(true)
+            }}>
+            <Plus />
+          </ResourceList.GroupHeaderActionButton>
+        )
+      }
+
       if (section.id !== SESSION_NO_PROJECT_SECTION_ID) return null
 
       const createSessionSeed = createSessionSeedIndex.byGroupId.get(SESSION_NO_PROJECT_GROUP_ID) ?? null
@@ -2237,6 +2252,13 @@ const Sessions = ({
         onSubmit={handleRenameSessionFromDialog}
         onOpenChange={(open) => {
           if (!open) setRenamingSessionId(null)
+        }}
+      />
+      <WorkspaceCreateDialog
+        open={createWorkspaceDialogOpen}
+        onOpenChange={setCreateWorkspaceDialogOpen}
+        onCreated={async () => {
+          await refetchWorkspaces()
         }}
       />
       <WorkspaceEditDialog
