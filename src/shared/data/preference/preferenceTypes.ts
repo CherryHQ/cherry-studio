@@ -163,17 +163,20 @@ export type TopicDisplayMode = 'time' | 'assistant'
 
 export type TopicTabPosition = 'left' | 'right'
 
-export type AgentSessionFilter =
-  | 'ordinary'
-  | 'scheduled'
-  | 'channel'
-  | 'imported'
-  | 'active'
-  | 'needs-you'
-  | 'idle'
-  | 'done'
-  | 'system'
-  | 'user'
+export const AGENT_SESSION_FILTERS = [
+  'ordinary',
+  'scheduled',
+  'channel',
+  'imported',
+  'active',
+  'needs-you',
+  'idle',
+  'done',
+  'system',
+  'user'
+] as const
+
+export type AgentSessionFilter = (typeof AGENT_SESSION_FILTERS)[number]
 export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir' | 'status'
 
 export type BrowserStartPageMode = 'blank' | 'last' | 'custom'

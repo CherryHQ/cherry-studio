@@ -2,14 +2,9 @@ import type { Key } from 'react'
 
 import i18n from '@renderer/i18n/resolver'
 import { formatFileSize } from '@renderer/utils/file'
-import {
-  BACKUP_ACTIVE_WRITERS_ERROR_CODE,
-  BACKUP_BACKGROUND_TASKS_ERROR_CODE,
-  BACKUP_DISK_FULL_ERROR_CODE,
-  BACKUP_NEWER_VERSION_ERROR_CODE,
-  BACKUP_OPERATION_BUSY_ERROR_CODE,
-  BACKUP_WEBDAV_TOO_LARGE_ERROR_CODE
-} from '@shared/types/backup'
+import { backupErrorCodes } from '@shared/ipc/errors/backup'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { BACKUP_NEWER_VERSION_ERROR_CODE, BACKUP_WEBDAV_TOO_LARGE_ERROR_CODE } from '@shared/types/backup'
 
 export function retainListedBackupKeys(keys: Key[], files: ReadonlyArray<{ fileName: string }>): Key[] {
   const listed = new Set(files.map((file) => file.fileName))
@@ -49,27 +44,35 @@ type BackupMessageKey =
   | 'backup.error.disk_full'
   | 'backup.error.newer_version'
   | 'backup.error.operation_busy'
+  | 'backup.error.configuration_invalid'
+  | 'backup.error.configuration_incompatible'
+  | 'backup.error.configuration_conflict'
+  | 'backup.error.webdav_too_large'
   | 'backup.error.webdav_tls_certificate'
 
-function resolveBackupErrorKey(error: unknown): string | null {
-  if (!(error instanceof Error)) {
-    return null
+const backupMessages = new Map<string, BackupMessageKey>([
+  [backupErrorCodes.CONFIGURATION_INVALID, 'backup.error.configuration_invalid'],
+  [backupErrorCodes.CONFIGURATION_INCOMPATIBLE, 'backup.error.configuration_incompatible'],
+  [backupErrorCodes.CONFIGURATION_CONFLICT, 'backup.error.configuration_conflict'],
+  [backupErrorCodes.OPERATION_BUSY, 'backup.error.operation_busy'],
+  [backupErrorCodes.BACKGROUND_TASKS, 'backup.error.background_tasks'],
+  [backupErrorCodes.ACTIVE_WRITERS, 'backup.error.active_data_writers'],
+  [backupErrorCodes.DISK_FULL, 'backup.error.disk_full']
+])
+
+function resolveBackupErrorKey(error: unknown): BackupMessageKey | null {
+  if (!(error instanceof Error)) return null
+  if (error instanceof IpcError) {
+    const key = backupMessages.get(error.code)
+    if (key) return key
   }
-  if (error.message.includes(BACKUP_WEBDAV_TOO_LARGE_ERROR_CODE)) {
-    return 'backup.error.webdav_too_large'
+  // Legacy invoke channels only preserve the message.
+  for (const [code, key] of backupMessages) {
+    if (error.message.includes(code)) return key
   }
-  if (error.message.includes(BACKUP_NEWER_VERSION_ERROR_CODE)) {
-    return 'backup.error.newer_version'
-  }
-  if (error.message.includes(BACKUP_OPERATION_BUSY_ERROR_CODE) || error.name === 'BackupOperationBusyError') {
-    return 'backup.error.operation_busy'
-  }
-  if (error.message.includes(BACKUP_BACKGROUND_TASKS_ERROR_CODE)) {
-    return 'backup.error.background_tasks'
-  }
-  if (error.message.includes(BACKUP_ACTIVE_WRITERS_ERROR_CODE)) {
-    return 'backup.error.active_data_writers'
-  }
+  if (error.message.includes(BACKUP_WEBDAV_TOO_LARGE_ERROR_CODE)) return 'backup.error.webdav_too_large'
+  if (error.message.includes(BACKUP_NEWER_VERSION_ERROR_CODE)) return 'backup.error.newer_version'
+  if (error.name === 'BackupOperationBusyError') return 'backup.error.operation_busy'
   return null
 }
 
@@ -84,15 +87,17 @@ export function getLocalizedBackupErrorMessage(
       ? error.code
       : undefined
 
-  // Disk-full carries a parameterized payload, so it renders outside the key union.
-  const diskFullDetails = errorMessage.match(new RegExp(`${BACKUP_DISK_FULL_ERROR_CODE}:(\\d+)`))
-  if (diskFullDetails) {
-    return i18n.t('backup.error.disk_full_with_available', {
-      available: formatFileSize(Number(diskFullDetails[1]))
-    })
-  }
-
   const resolvedKey = resolveBackupErrorKey(error)
+  if (resolvedKey === 'backup.error.disk_full') {
+    const data = error instanceof IpcError && error.code === backupErrorCodes.DISK_FULL ? error.data : undefined
+    const available =
+      data && typeof data === 'object' && 'availableBytes' in data && typeof data.availableBytes === 'number'
+        ? data.availableBytes
+        : Number(errorMessage.match(new RegExp(`${backupErrorCodes.DISK_FULL}:(\\d+)`))?.[1])
+    if (Number.isFinite(available) && available >= 0) {
+      return i18n.t('backup.error.disk_full_with_available', { available: formatFileSize(available) })
+    }
+  }
   if (resolvedKey) {
     return i18n.t(resolvedKey)
   }
