@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config'
 
 import electronViteConfig from './electron.vite.config'
 import { electronPool } from './tests/electronPool'
+import linuxSharpTests from './tests/electronPool/linuxSharpTests.json'
 
 // The repository intentionally remains CommonJS while Vite bundles its TypeScript
 // config files. Native config loading cannot parse that combination yet.
@@ -41,7 +42,9 @@ export default defineConfig({
         test: {
           name: 'main',
           environment: 'node',
-          setupFiles: ['tests/main.setup.ts'],
+          setupFiles: ['tests/main.setup.ts', 'tests/electronPool/skipLinuxSharp.ts'],
+          // Whole files whose tests all decode images; see skipLinuxSharp.ts.
+          exclude: process.platform === 'linux' ? linuxSharpTests.files : [],
           include: [
             'src/main/**/*.{test,spec}.{ts,tsx}',
             'src/main/**/__tests__/**/*.{test,spec}.{ts,tsx}',

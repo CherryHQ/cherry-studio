@@ -28,6 +28,9 @@ downloaded on the first run.
   whose tests stand in for the mobile client's native crypto.
 - `process.execPath` in a worker points at the system Node. Child processes that a test starts through it
   are not on Electron's Node. Electron itself would open as an app when `ELECTRON_RUN_AS_NODE` is missing.
+- On Linux, `tests/electronPool/linuxSharpTests.json` lists tests that are skipped because `sharp` crashes
+  there under Electron ([#20485](https://github.com/CherryHQ/cherry-studio/issues/20485)). CI
+  runs the main tests only on Linux, so these run only on macOS or Windows development machines. A new Linux test that decodes an image fails with `SIGSEGV`; add it to the list.
 - Package-level `vitest.config.ts` files, used by `pnpm --filter <package> test`, do not use this pool.
 
 ## Do not write behavior-pinning tests
