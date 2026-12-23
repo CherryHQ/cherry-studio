@@ -4097,6 +4097,7 @@
   "notes.file_removed_draft": "Ghi chú này đã được xóa khỏi ổ đĩa. Bản nháp chưa lưu của bạn vẫn còn trong trình soạn thảo.",
   "notes.load_failed": "Không thể tải ghi chú",
   "notes.load_failed_description": "Không thể đọc tệp. Chức năng chỉnh sửa đã bị vô hiệu hóa để bảo vệ nội dung ghi chú.",
+  "notes.max_depth_exceeded": "Không thể tạo hoặc di chuyển mục sâu quá {{maxDepth}} cấp thư mục.",
   "notes.metadata_sync_failed": "Tệp đã được cập nhật, nhưng lưu ý đồng bộ trạng thái không thành công. Vui lòng thử lại thao tác.",
   "notes.metadata_update_failed": "Không thể cập nhật trạng thái ghi chú",
   "notes.move_failed": "Không thể di chuyển ghi chú",

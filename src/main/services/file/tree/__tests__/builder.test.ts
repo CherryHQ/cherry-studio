@@ -1,5 +1,5 @@
 import { mkdirSync, renameSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -615,6 +615,60 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
       expect(builder.truncated).toBe(true)
       expect(builder.coverage).toBe('degraded')
       expect(Object.keys(builder.root.children)).toHaveLength(2)
+      expect(watcherSpy).not.toHaveBeenCalled()
+    } finally {
+      watcherSpy.mockRestore()
+      await builder.disposeAsync()
+    }
+  })
+
+  it('excludes default directory-only ignores (node_modules, dist) on shallow scans without a user .gitignore', async () => {
+    await mkdir(path.join(tmp, 'node_modules', 'pkg'), { recursive: true })
+    await mkdir(path.join(tmp, 'dist'), { recursive: true })
+    await mkdir(path.join(tmp, 'src'), { recursive: true })
+    await writeFile(path.join(tmp, 'readme.md'), 'hello')
+
+    const builder = await createDirectoryTree(tmp)
+    try {
+      expect(builder.root.hasChild('node_modules')).toBe(false)
+      expect(builder.root.hasChild('dist')).toBe(false)
+      expect(builder.root.hasChild('src')).toBe(true)
+      expect(builder.root.hasChild('readme.md')).toBe(true)
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
+
+  it('observes child changes inside a symlinked workspace root and maps paths back to the logical root', async () => {
+    const targetDir = path.join(tmp, 'real-workspace')
+    const linkDir = path.join(tmp, 'link-workspace')
+    await mkdir(targetDir)
+    await writeFile(path.join(targetDir, 'existing.md'), 'existing')
+    await symlink(targetDir, linkDir, 'dir')
+
+    const builder = await createDirectoryTree(linkDir, { respectGitignore: false, maxDepth: 1 })
+    try {
+      expect(builder.coverage).toBe('live')
+      expect(builder.root.hasChild('existing.md')).toBe(true)
+
+      const added = waitForEvent(builder, (e) => e.type === 'added' && e.basename === 'fresh.md')
+      await writeFile(path.join(targetDir, 'fresh.md'), 'fresh')
+      const event = await added
+      const expectedLogicalPath = path.join(linkDir, 'fresh.md').replace(/\\/g, '/')
+      expect(event).toMatchObject({ type: 'added', path: expectedLogicalPath, basename: 'fresh.md' })
+      expect(builder.getNode(expectedLogicalPath)).not.toBeNull()
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
+
+  it('degrades a symlink pointing to `/` to static coverage without attaching a watcher', async () => {
+    const rootLink = path.join(tmp, 'slash-link')
+    await symlink('/', rootLink, 'dir')
+    const watcherSpy = vi.spyOn(watcherModule, 'createDirectoryWatcher')
+    const builder = await createDirectoryTree(rootLink)
+    try {
+      expect(builder.coverage).toBe('static')
       expect(watcherSpy).not.toHaveBeenCalled()
     } finally {
       watcherSpy.mockRestore()

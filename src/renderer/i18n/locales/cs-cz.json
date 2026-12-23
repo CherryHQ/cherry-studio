@@ -4102,6 +4102,7 @@
   "notes.file_removed_draft": "Tato poznámka byla z disku odstraněna. Neuložený koncept je stále dostupný v editoru.",
   "notes.load_failed": "Načtení poznámky se nezdařilo",
   "notes.load_failed_description": "Soubor nelze přečíst. Úpravy jsou zakázány, aby byl chráněn obsah poznámky.",
+  "notes.max_depth_exceeded": "Nelze vytvářet ani přesouvat položky hlouběji než {{maxDepth}} úrovní složek.",
   "notes.metadata_sync_failed": "Soubor byl aktualizován, ale synchronizace stavu poznámky selhala. Zkuste operaci znovu.",
   "notes.metadata_update_failed": "Aktualizace stavu poznámky se nezdařila",
   "notes.move_failed": "Přesun poznámky se nezdařil",

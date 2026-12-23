@@ -4159,6 +4159,7 @@
   "notes.file_removed_draft": "Ta notatka została usunięta z dysku. Twój niezapisany szkic jest nadal dostępny w edytorze.",
   "notes.load_failed": "Nie udało się załadować notatki",
   "notes.load_failed_description": "Nie udało się odczytać pliku. Edycja została wyłączona, aby chronić zawartość notatki.",
+  "notes.max_depth_exceeded": "Nie można tworzyć ani przenosić elementów głębiej niż {{maxDepth}} poziomów folderów.",
   "notes.metadata_sync_failed": "Zaktualizowano plik, ale synchronizacja stanu notatki nie powiodła się. Ponów operację.",
   "notes.metadata_update_failed": "Nie udało się zaktualizować stanu notatki",
   "notes.move_failed": "Nie udało się przenieść notatki",

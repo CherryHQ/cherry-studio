@@ -22,7 +22,6 @@
  */
 
 import { readFile } from 'node:fs/promises'
-import path from 'node:path'
 
 import ignore, { type Ignore } from 'ignore'
 
@@ -77,7 +76,7 @@ export function defaultRipgrepGlobArgs(): string[] {
 
 export interface GitignorePredicate {
   /** True if the absolute path should be excluded from scan/watch. */
-  (absPath: string): boolean
+  (absPath: string, isDir?: boolean): boolean
   readonly rules: readonly string[]
 }
 
@@ -100,8 +99,12 @@ export interface GitignorePredicate {
  */
 export async function loadGitignorePredicate(rootPath: string): Promise<GitignorePredicate | null> {
   const normalizedInput = rootPath.replace(/\\/g, '/')
-  const normalizedRoot = normalizedInput === '/' ? '/' : normalizedInput.replace(/\/+$/, '')
-  const gitignorePath = normalizedRoot === '/' ? '/.gitignore' : path.join(normalizedRoot, '.gitignore')
+  const normalizedRoot =
+    normalizedInput === '/' || /^[A-Za-z]:\/$/.test(normalizedInput)
+      ? normalizedInput
+      : normalizedInput.replace(/\/+$/, '')
+  const prefix = normalizedRoot.endsWith('/') ? normalizedRoot : `${normalizedRoot}/`
+  const gitignorePath = `${prefix}.gitignore`
   let raw: string | null = null
   try {
     raw = await readFile(gitignorePath, 'utf8')
@@ -126,14 +129,13 @@ export async function loadGitignorePredicate(rootPath: string): Promise<Gitignor
     return null
   }
 
-  const predicate = (absPath: string) => {
+  const predicate = (absPath: string, isDir = false) => {
     const normalized = absPath.replace(/\\/g, '/')
     if (normalized === normalizedRoot) return false
-    const prefix = normalizedRoot === '/' ? '/' : `${normalizedRoot}/`
     if (!normalized.startsWith(prefix)) return false
     const rel = normalized.slice(prefix.length)
     if (!rel) return false
-    return ig.ignores(rel)
+    return ig.ignores(isDir && !rel.endsWith('/') ? `${rel}/` : rel)
   }
   return Object.assign(predicate, { rules })
 }

@@ -4097,6 +4097,7 @@
   "notes.file_removed_draft": "Esta nota foi removida do disco. Seu rascunho não guardado ainda está disponível no editor.",
   "notes.load_failed": "Falha ao carregar a nota",
   "notes.load_failed_description": "O ficheiro não pôde ser lido. A edição está desabilitada para proteger o conteúdo da nota.",
+  "notes.max_depth_exceeded": "Não é possível criar ou mover itens para além de {{maxDepth}} níveis de pastas.",
   "notes.metadata_sync_failed": "Ficheiro atualizado, mas observe que a sincronização de estado falhou. Por favor, tente novamente a operação.",
   "notes.metadata_update_failed": "Falha ao atualizar o estado da nota",
   "notes.move_failed": "Falha ao mover a nota",

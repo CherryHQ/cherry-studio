@@ -9,10 +9,10 @@ import type { WatcherEvent, WatcherListener } from '../../watcher'
 import type * as searchModule from '../search'
 import { createObservedDirectoryTree as createDirectoryTree } from './treeTestUtils'
 
-const scan = vi.hoisted(() => vi.fn<() => Promise<string[]>>())
+const scan = vi.hoisted(() => vi.fn<() => Promise<{ paths: string[]; truncated: boolean }>>())
 vi.mock('../search', async (importOriginal) => {
   const actual = await importOriginal<typeof searchModule>()
-  return { ...actual, listDirectory: scan }
+  return { ...actual, listDirectoryWithMeta: scan }
 })
 
 function deferred<T>() {
@@ -42,7 +42,7 @@ describe('createDirectoryTree scan-first initialization and watch gate', () => {
     root = await mkdtemp(path.join(tmpdir(), 'cherry-tree-init-'))
     pauseClose = false
     watchers.length = 0
-    scan.mockReset().mockResolvedValue([])
+    scan.mockReset().mockResolvedValue({ paths: [], truncated: false })
     const createWatcher = watcherModule.createDirectoryWatcher
     vi.spyOn(watcherModule, 'createDirectoryWatcher').mockImplementation((...args) => {
       const watcher = createWatcher(...args)
@@ -102,7 +102,7 @@ describe('createDirectoryTree scan-first initialization and watch gate', () => {
   it('degrades to static snapshot and closes the watcher when watcher startup fails after scan', async () => {
     const notePath = path.join(root, 'note.md')
     await writeFile(notePath, 'hello')
-    scan.mockResolvedValueOnce([notePath])
+    scan.mockResolvedValueOnce({ paths: [notePath], truncated: false })
     pauseClose = true
 
     const failure = new Error('EMFILE: watcher startup failed')
@@ -118,6 +118,43 @@ describe('createDirectoryTree scan-first initialization and watch gate', () => {
       expect(builder.root.hasChild('note.md')).toBe(true)
       expect(watchers[0].closed).toBe(true)
       expect(watchers[0].listeners.size).toBe(0)
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
+
+  it('degrades without attaching a watcher when recursive scan reports truncated=true', async () => {
+    const notePath = path.join(root, 'partial.md')
+    await writeFile(notePath, 'partial')
+    scan.mockResolvedValueOnce({ paths: [notePath], truncated: true })
+
+    const builder = await createDirectoryTree(root, { respectGitignore: false, maxDepth: 2 })
+    try {
+      expect(builder.truncated).toBe(true)
+      expect(builder.coverage).toBe('degraded')
+      expect(builder.root.hasChild('partial.md')).toBe(true)
+      expect(watchers).toHaveLength(0)
+    } finally {
+      await builder.disposeAsync()
+    }
+  })
+
+  it('reconciles recursive trees after watcher readiness so files created in the scan-to-watch window are not missed', async () => {
+    const initialPath = path.join(root, 'initial.md')
+    const racedPath = path.join(root, 'raced.md')
+    await writeFile(initialPath, 'initial')
+
+    scan.mockResolvedValueOnce({ paths: [initialPath], truncated: false }).mockImplementationOnce(async () => {
+      await writeFile(racedPath, 'raced')
+      return { paths: [initialPath, racedPath], truncated: false }
+    })
+
+    const builder = await createDirectoryTree(root, { respectGitignore: false, maxDepth: 2 })
+    try {
+      expect(builder.coverage).toBe('live')
+      expect(builder.root.hasChild('initial.md')).toBe(true)
+      expect(builder.root.hasChild('raced.md')).toBe(true)
+      expect(scan).toHaveBeenCalledTimes(2)
     } finally {
       await builder.disposeAsync()
     }

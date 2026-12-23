@@ -165,7 +165,7 @@ export type TreeRootPath = AbsoluteFilePath | string
 
 function joinTreePath(parent: string, basename: string): string {
   if (!parent) return basename
-  if (parent === '/') return `/${basename}`
+  if (parent.endsWith('/')) return `${parent}${basename}`
   return `${parent}/${basename}`
 }
 
@@ -371,7 +371,7 @@ export class TreeDir extends TreeNode {
     const normalized = target.replace(/\\/g, '/')
     if (normalized === this._path) return this
     let rel: string
-    const prefix = this._path === '/' ? '/' : `${this._path}/`
+    const prefix = this._path.endsWith('/') ? this._path : `${this._path}/`
     if (normalized.startsWith(prefix)) {
       rel = normalized.slice(prefix.length)
     } else if (normalized.startsWith('/')) {

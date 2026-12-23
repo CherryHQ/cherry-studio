@@ -54,6 +54,8 @@ import NotesSidebar from './NotesSidebar'
 const logger = loggerService.withContext('NotesPage')
 const SAVE_FAILURE_TOAST_INTERVAL_MS = 5000
 
+const NOTES_TREE_MAX_DEPTH = 12
+
 const NOTES_TREE_OPTIONS: DirectoryTreeOptions = {
   // Notes ships only `.md` files. Stats fuel `sortType: sort_updated_*` /
   // `sort_created_*`. We deliberately ignore `.gitignore` — the notes root
@@ -62,7 +64,22 @@ const NOTES_TREE_OPTIONS: DirectoryTreeOptions = {
   respectGitignore: false,
   includeHidden: false,
   withStats: true,
-  maxDepth: 12
+  maxDepth: NOTES_TREE_MAX_DEPTH
+}
+
+function getRelativeDepth(rootPath: string, targetPath: string): number {
+  const normalizedRoot = normalizePathValue(rootPath)
+  const normalizedTarget = normalizePathValue(targetPath)
+  const cleanRoot = normalizedRoot === '/' ? '/' : normalizedRoot.replace(/\/+$/, '')
+  if (normalizedTarget === cleanRoot) return 0
+  const prefix = cleanRoot === '/' ? '/' : `${cleanRoot}/`
+  if (!normalizedTarget.startsWith(prefix)) return 0
+  return normalizedTarget.slice(prefix.length).split('/').filter(Boolean).length
+}
+
+function getSubtreeHeight(node: NotesTreeNode): number {
+  if (node.type !== 'folder' || !node.children?.length) return 0
+  return 1 + Math.max(...node.children.map(getSubtreeHeight))
 }
 
 type NoteMetadataSnapshot = Pick<Note, 'path' | 'isStarred' | 'isExpanded'>
@@ -134,8 +151,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     root: treeRoot,
     version: treeVersion,
     treeId,
+    coverage: treeCoverage,
     isLoading: isTreeLoading,
-    error: treeError
+    error: treeError,
+    refresh: refreshDirectoryTree
   } = useDirectoryTree(notesPath || undefined, NOTES_TREE_OPTIONS)
 
   // Surface tree-create failures (missing ripgrep, EACCES on the notes
@@ -206,15 +225,14 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
     return textContent.replace(/<[^>]*>/g, '').length
   }, [fileSession.draft])
 
-  // `useDirectoryTree` owns the FS scan + watcher pipeline now. We keep a
-  // hook-stable identity for `refreshTree` so all the rollback paths /
-  // optimistic-update recovery branches below can hold it in their
-  // dependency arrays unchanged — the actual tree refresh happens
-  // automatically via the projection effect every time the watcher
-  // observes a mutation.
+  // When the directory tree has live watcher coverage, mutations propagate
+  // automatically. When coverage degrades (e.g. >500 folders or static root),
+  // explicitly refresh the snapshot after writes so created/renamed/moved notes
+  // become visible immediately.
   const refreshTree = useCallback(async (): Promise<void> => {
-    /* no-op — see comment above */
-  }, [])
+    if (treeCoverage === 'live' || !refreshDirectoryTree) return
+    await refreshDirectoryTree()
+  }, [refreshDirectoryTree, treeCoverage])
 
   const handleMarkdownChange = useCallback(
     (newMarkdown: string) => {
@@ -517,12 +535,21 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
             throw new Error(`Selected folder is no longer available: ${folderId}`)
           }
           targetPath = selectedNode.externalPath
-          await addDirInDirectory(name, targetPath)
         } else {
           if (!notesPath) {
             throw new Error('No folder path selected')
           }
           targetPath = notesPath
+        }
+
+        if (notesPath && getRelativeDepth(notesPath, targetPath) + 1 > NOTES_TREE_MAX_DEPTH) {
+          toast.warning(t('notes.max_depth_exceeded', { maxDepth: NOTES_TREE_MAX_DEPTH }))
+          return
+        }
+
+        if (folderId) {
+          await addDirInDirectory(name, targetPath)
+        } else {
           await addDir(name, targetPath)
         }
 
@@ -539,11 +566,8 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
   const createNote = useCallback(
     async (name: string, targetFolderId?: string) => {
       try {
-        isCreatingNoteRef.current = true
-
         const folderId = targetFolderId || selectedFolderId
         let targetPath: string
-        let notePath: string
 
         if (folderId) {
           const selectedNode = findNode(notesTree, folderId)
@@ -551,22 +575,30 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
             throw new Error(`Selected folder is no longer available: ${folderId}`)
           }
           targetPath = selectedNode.externalPath
-          ;({ path: notePath } = await addNoteInDirectory(name, '', targetPath))
         } else {
           if (!notesPath) {
             throw new Error('No folder path selected')
           }
           targetPath = notesPath
-          ;({ path: notePath } = await addNote(name, '', targetPath))
         }
+
+        if (notesPath && getRelativeDepth(notesPath, targetPath) + 1 > NOTES_TREE_MAX_DEPTH) {
+          toast.warning(t('notes.max_depth_exceeded', { maxDepth: NOTES_TREE_MAX_DEPTH }))
+          return
+        }
+
+        isCreatingNoteRef.current = true
+        const { path: notePath } = folderId
+          ? await addNoteInDirectory(name, '', targetPath)
+          : await addNote(name, '', targetPath)
 
         setFolderExpandedByPath(targetPath, true)
         setActiveFilePath(AbsoluteFilePathSchema.parse(notePath))
         setSelectedFolderId(null)
 
         await refreshTree()
-        // Success: flag stays true until the watcher reports the new node
-        // and the [activeNode] effect above clears it.
+        // Success: flag stays true until the watcher or degraded refresh reports
+        // the new node and the [activeNode] effect above clears it.
       } catch (error) {
         // Write failed → file will never appear → clear the flag now so
         // shouldClearPath isn't permanently suppressed.
@@ -898,6 +930,11 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           throw new Error('No folder path selected')
         }
 
+        if (notesPath && getRelativeDepth(notesPath, targetFolderPath) + 1 > NOTES_TREE_MAX_DEPTH) {
+          toast.warning(t('notes.max_depth_exceeded', { maxDepth: NOTES_TREE_MAX_DEPTH }))
+          return
+        }
+
         // Validate uploadNotes function is available
         if (typeof uploadNotes !== 'function') {
           logger.error('uploadNotes function is not available', { uploadNotes })
@@ -917,7 +954,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         toast.error(t('notes.upload_failed'))
       }
     },
-    [getTargetFolderPath, performUploadFiles, t]
+    [getTargetFolderPath, notesPath, performUploadFiles, t]
   )
 
   // 处理节点移动
@@ -960,6 +997,12 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           if (position !== 'inside') {
             setNotesTree((prev) => reorderTreeNodes(prev, sourceNodeId, targetNodeId, position))
           }
+          return
+        }
+
+        const deepestMovedDepth = getRelativeDepth(rootPath, normalizedTargetParent) + 1 + getSubtreeHeight(sourceNode)
+        if (deepestMovedDepth > NOTES_TREE_MAX_DEPTH) {
+          toast.warning(t('notes.max_depth_exceeded', { maxDepth: NOTES_TREE_MAX_DEPTH }))
           return
         }
 

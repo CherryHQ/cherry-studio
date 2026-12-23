@@ -38,8 +38,10 @@ The primitive is separate from FileManager because its identity and lifecycle di
 
 `FileObservationService` acquires native watchers through its private `WatchScope` helper. One
 service-owned Node Worker runs the native watcher operations, including synchronous closure. The
-builder receives the service explicitly from the manager, acquires a compatible scope, and awaits
-readiness before scanning. It releases the lease when disposed and never creates a native watcher.
+builder receives the service explicitly from the manager, runs a bounded initial scan first, and
+only acquires a compatible observation scope when the scan stays within watch budgets. After the
+watcher becomes ready, the builder reconciles the tree against the scan-to-watch window and flushes
+buffered watcher events. It releases the lease when disposed and never creates a native watcher.
 
 Chokidar reports a filesystem rename as `unlink` plus `add`. The generic watcher does not provide
 rename detection. Identity-preserving `renamed` mutations only come from the explicit
@@ -89,11 +91,17 @@ watch-gate** lifecycle:
      `fs.promises.readdir(..., { withFileTypes: true })` without spawning ripgrep.
    - When `maxDepth > 1`, run bounded ripgrep/directory enumeration with hard depth, entry,
      timeout, and stat-concurrency ceilings.
-2. Attach a native watcher only when `watch !== false`, the root is not a filesystem root
-   (`isFilesystemRootPath`), the initial scan was not truncated, and the discovered directory count
-   is within `DIRECTORY_TREE_WATCH_MAX_DIRS` (500). Filesystem roots degrade automatically to static
-   snapshots (`coverage: 'static'`). If watcher readiness fails or times out, the builder closes the
-   watcher and degrades `coverage` to `'degraded'` while keeping the initial snapshot usable.
+2. Attach a native watcher only when `watch !== false`, the root (and its resolved symlink target,
+   when the selected root itself is a symlink) is not a filesystem root (`isFilesystemRootPath`),
+   the initial scan was not truncated, and—for subtree trees (`maxDepth > 1`)—the discovered
+   directory count is within `DIRECTORY_TREE_WATCH_MAX_DIRS` (500). Shallow trees (`maxDepth === 1`)
+   use single-directory `depth: 0` watching and are not gated by `DIRECTORY_TREE_WATCH_MAX_DIRS`.
+   Filesystem roots degrade automatically to static snapshots (`coverage: 'static'`). If watcher
+   readiness fails or times out, the builder closes the watcher and degrades `coverage` to
+   `'degraded'` while keeping the initial snapshot usable.
+3. Once the watcher is ready, run a bounded post-ready reconciliation scan while buffering live
+   watcher events, then flush the buffered events so mutations landing in the scan-to-watch window
+   are reflected before `createDirectoryTree` resolves.
 
 ### 3.1 Options
 

@@ -15,8 +15,10 @@ function resolveSegments(segments: readonly string[]): string[] {
   return stack
 }
 
+const FORWARD_SLASH_UNC_PATTERN = /^\/\/([^/]+)\/([^/]+)(?:\/(.*))?$/
+
 function isWindowsSyntaxPath(value: string): boolean {
-  return /^[A-Za-z]:/.test(value) || /^\\\\[^\\/]+[\\/][^\\/]+/.test(value)
+  return /^[A-Za-z]:/.test(value) || /^\\\\[^\\/]+[\\/][^\\/]+/.test(value) || FORWARD_SLASH_UNC_PATTERN.test(value)
 }
 
 function canonicalComparablePath(rawPath: string): { kind: 'windows' | 'posix'; key: string; depth: number } | null {
@@ -24,7 +26,10 @@ function canonicalComparablePath(rawPath: string): { kind: 'windows' | 'posix'; 
   if (!trimmed) return null
 
   if (isWindowsSyntaxPath(trimmed)) {
-    const parsed = parseWindowsPath(trimmed)
+    const normalizedForWindowsParse = FORWARD_SLASH_UNC_PATTERN.test(trimmed)
+      ? trimmed.replace(/^\/\//, '\\\\')
+      : trimmed
+    const parsed = parseWindowsPath(normalizedForWindowsParse)
     if (!parsed.isAbsolute) return null
     const segments = resolveSegments(parsed.segments)
     const root = parsed.root.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()

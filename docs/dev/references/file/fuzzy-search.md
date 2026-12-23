@@ -23,8 +23,9 @@ are not `fileRequestSchemas` IpcApi routes.
 The value of `searchPattern` selects one of two modes:
 
 - **List mode** (`searchPattern: '.'`, the default) enumerates the requested
-  files and directories. Results are not capped unless the caller supplies
-  `maxEntries`.
+  files and directories. Results are bounded by the hard entry ceiling
+  (`25,000` entries, `DIRECTORY_TREE_HARD_MAX_ENTRIES`) unless the caller
+  supplies a smaller `maxEntries`.
 - **Fuzzy search mode** (any other non-empty pattern) matches and scores files
   and directories together. Callers that render a bounded surface should
   always supply `maxEntries`.
@@ -71,7 +72,7 @@ interface DirectoryListOptions {
   includeHidden?: boolean // default: false
   includeFiles?: boolean // default: true
   includeDirectories?: boolean // default: true
-  maxEntries?: number // default: unlimited
+  maxEntries?: number // default: 25,000 (hard ceiling: 25,000)
   searchPattern?: string // default: '.'
 }
 ```

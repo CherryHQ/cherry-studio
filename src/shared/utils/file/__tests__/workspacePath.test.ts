@@ -3,14 +3,23 @@ import { describe, expect, it } from 'vitest'
 import { getBroadWorkspaceRootReason, isBroadWorkspaceRootPath, isFilesystemRootPath } from '../workspacePath'
 
 describe('workspacePath broad-root classification', () => {
-  it.each(['/', '///', '/tmp/..', '/Users/..', 'C:\\', 'C:/', 'C:\\foo\\..', '\\\\server\\share'])(
-    'identifies filesystem root %s',
-    (candidate) => {
-      expect(isFilesystemRootPath(candidate)).toBe(true)
-      expect(getBroadWorkspaceRootReason(candidate)).toBe('filesystem_root')
-      expect(isBroadWorkspaceRootPath(candidate)).toBe(true)
-    }
-  )
+  it.each([
+    '/',
+    '///',
+    '/tmp/..',
+    '/Users/..',
+    'C:\\',
+    'C:/',
+    'C:\\foo\\..',
+    '\\\\server\\share',
+    '//server/share',
+    '//server/share/',
+    '//server/share/project/..'
+  ])('identifies filesystem root %s', (candidate) => {
+    expect(isFilesystemRootPath(candidate)).toBe(true)
+    expect(getBroadWorkspaceRootReason(candidate)).toBe('filesystem_root')
+    expect(isBroadWorkspaceRootPath(candidate)).toBe(true)
+  })
 
   it.each([
     ['/Users/alice', '/Users/alice'],
@@ -31,6 +40,7 @@ describe('workspacePath broad-root classification', () => {
     '/etc',
     'C:\\Users\\alice\\projects\\cherry-studio',
     '\\\\server\\share\\project',
+    '//server/share/project',
     'relative/path',
     ''
   ])('treats specific directory %s as non-broad', (candidate) => {

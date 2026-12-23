@@ -4097,6 +4097,7 @@
   "notes.file_removed_draft": "Questa nota è stata rimossa dal disco. La bozza non salvata è ancora disponibile nell'editor.",
   "notes.load_failed": "Impossibile caricare la nota",
   "notes.load_failed_description": "Impossibile leggere il file. La modifica è disabilitata per proteggere il contenuto della nota.",
+  "notes.max_depth_exceeded": "Impossibile creare o spostare elementi oltre {{maxDepth}} livelli di cartelle.",
   "notes.metadata_sync_failed": "File aggiornato, ma la sincronizzazione dello stato della nota non è riuscita. Riprova l'operazione.",
   "notes.metadata_update_failed": "Impossibile aggiornare lo stato della nota",
   "notes.move_failed": "Impossibile spostare la nota",

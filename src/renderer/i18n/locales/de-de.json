@@ -4097,6 +4097,7 @@
   "notes.file_removed_draft": "Diese Notiz wurde vom Datenträger entfernt. Ihr ungespeicherter Entwurf ist weiterhin im Editor verfügbar.",
   "notes.load_failed": "Fehler beim Laden der Notiz",
   "notes.load_failed_description": "Die Datei konnte nicht gelesen werden. Die Bearbeitung ist deaktiviert, um den Inhalt der Notiz zu schützen.",
+  "notes.max_depth_exceeded": "Elemente können nicht tiefer als {{maxDepth}} Ordnerebenen erstellt oder verschoben werden.",
   "notes.metadata_sync_failed": "Datei aktualisiert, aber beachte: Status-Synchronisierung fehlgeschlagen. Bitte versuche die Operation erneut.",
   "notes.metadata_update_failed": "Fehler beim Aktualisieren des Notizstatus",
   "notes.move_failed": "Fehler beim Verschieben der Notiz",

@@ -4102,6 +4102,7 @@
   "notes.file_removed_draft": "Această notă a fost eliminată de pe disc. Schița ta nesalvată este încă disponibilă în editor.",
   "notes.load_failed": "Nu s-a reușit încărcarea notei",
   "notes.load_failed_description": "Fișierul nu a putut fi citit. Editarea este dezactivată pentru a proteja conținutul notei.",
+  "notes.max_depth_exceeded": "Nu se pot crea sau muta elemente mai adânc de {{maxDepth}} niveluri de foldere.",
   "notes.metadata_sync_failed": "Fișierul a fost actualizat, dar sincronizarea stării notiței a eșuat. Încearcă din nou.",
   "notes.metadata_update_failed": "Nu s-a reușit actualizarea stării notei",
   "notes.move_failed": "Nu s-a reușit mutarea notei",

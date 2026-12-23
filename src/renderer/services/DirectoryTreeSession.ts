@@ -5,6 +5,7 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import {
   type CreateTreeIpcResult,
+  type DirectoryTreeCoverage,
   type DirectoryTreeOptions,
   rootFromSerialized,
   TreeDir,
@@ -31,6 +32,8 @@ export interface DirectoryTreeState {
    * rather than subscribing on this id, see the parameter's docs.
    */
   readonly treeId: string | null
+  readonly coverage: DirectoryTreeCoverage | null
+  readonly truncated: boolean
 }
 
 interface MirrorState {
@@ -107,7 +110,15 @@ const IDLE_RELEASE_MS = 10_000
 /** A directory mirror whose native subscription can outlive its React subscribers briefly. */
 export class DirectoryTreeSession {
   private mirror: MirrorState | null = null
-  private state: DirectoryTreeState = { root: null, isLoading: false, error: null, version: 0, treeId: null }
+  private state: DirectoryTreeState = {
+    root: null,
+    isLoading: false,
+    error: null,
+    version: 0,
+    treeId: null,
+    coverage: null,
+    truncated: false
+  }
   private readonly listeners = new Set<() => void>()
   private readonly refreshWaiters = new Set<() => void>()
   private release?: () => void
@@ -165,7 +176,7 @@ export class DirectoryTreeSession {
     this.idleTimer = undefined
     this.release?.()
     this.release = undefined
-    this.update({ root: null, treeId: null, isLoading: false })
+    this.update({ root: null, treeId: null, isLoading: false, coverage: null, truncated: false })
   }
 
   private update(patch: Partial<DirectoryTreeState>): void {
@@ -275,7 +286,14 @@ export class DirectoryTreeSession {
 
           if (activated) {
             this.recoveryAttempts = 0
-            this.update({ root: snapshotRoot, treeId: result.treeId, isLoading: false, error: null })
+            this.update({
+              root: snapshotRoot,
+              treeId: result.treeId,
+              isLoading: false,
+              error: null,
+              coverage: result.coverage ?? null,
+              truncated: result.truncated ?? false
+            })
             return
           }
 

@@ -4097,6 +4097,7 @@
   "notes.file_removed_draft": "Cette note a été supprimée du disque. Votre brouillon non enregistré est toujours disponible dans l'éditeur.",
   "notes.load_failed": "Échec du chargement de la note",
   "notes.load_failed_description": "Le fichier n’a pas pu être lu. L’édition est désactivée pour protéger le contenu de la note.",
+  "notes.max_depth_exceeded": "Impossible de créer ou de déplacer des éléments au-delà de {{maxDepth}} niveaux de dossiers.",
   "notes.metadata_sync_failed": "Fichier mis à jour, mais notez que la synchronisation d'état a échoué. Veuillez réessayer l'opération.",
   "notes.metadata_update_failed": "Échec de la mise à jour de l'état de la note",
   "notes.move_failed": "Échec du déplacement de la note",

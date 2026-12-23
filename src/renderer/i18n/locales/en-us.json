@@ -4097,6 +4097,7 @@
   "notes.file_removed_draft": "This note was removed from disk. Your unsaved draft is still available in the editor.",
   "notes.load_failed": "Failed to load note",
   "notes.load_failed_description": "The file could not be read. Editing is disabled to protect the note content.",
+  "notes.max_depth_exceeded": "Cannot create or move items deeper than {{maxDepth}} folder levels.",
   "notes.metadata_sync_failed": "File updated, but note state sync failed. Please retry the operation.",
   "notes.metadata_update_failed": "Failed to update note state",
   "notes.move_failed": "Failed to move note",

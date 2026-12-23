@@ -4097,6 +4097,7 @@
   "notes.file_removed_draft": "このノートはディスクから削除されました。保存されていない下書きはエディター内でまだ利用可能です。",
   "notes.load_failed": "ノートの読み込みに失敗しました",
   "notes.load_failed_description": "ファイルを読み取ることができませんでした。ノートの内容を保護するため、編集は無効になっています。",
+  "notes.max_depth_exceeded": "{{maxDepth}} 階層より深いフォルダーには項目を作成または移動できません。",
   "notes.metadata_sync_failed": "ファイルは更新されましたが、状態の同期に失敗しました。操作を再試行してください。",
   "notes.metadata_update_failed": "ノートの状態を更新できませんでした",
   "notes.move_failed": "ノートの移動に失敗しました",

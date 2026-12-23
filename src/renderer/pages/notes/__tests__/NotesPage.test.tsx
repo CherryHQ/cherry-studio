@@ -81,6 +81,8 @@ const mocks = vi.hoisted(() => {
     treeRoot: {},
     treeVersion: 0,
     treeIsLoading: false,
+    treeCoverage: String('live'),
+    refreshDirectoryTree: vi.fn().mockResolvedValue(undefined),
     projectedNodes: [noteNode] as NotesTreeNode[],
     updateNotesPath: vi.fn(),
     updateSettings: vi.fn(),
@@ -261,7 +263,10 @@ vi.mock('@renderer/hooks/useDirectoryTree', () => ({
     error: null,
     version: mocks.treeVersion,
     treeId: 'notes-tree',
-    getNode: mocks.getNode
+    coverage: mocks.treeCoverage,
+    truncated: false,
+    getNode: mocks.getNode,
+    refresh: mocks.refreshDirectoryTree
   })
 }))
 
@@ -510,6 +515,8 @@ describe('NotesPage print payloads', () => {
     mocks.printShortcutLabel = 'Ctrl+P'
     mocks.treeVersion = 0
     mocks.treeIsLoading = false
+    mocks.treeCoverage = 'live'
+    mocks.refreshDirectoryTree.mockReset().mockResolvedValue(undefined)
     mocks.projectedNodes = [mocks.noteNode]
     mocks.noteByPath.clear()
     mocks.activeFilePath = '/notes/note.md'
@@ -1508,5 +1515,53 @@ describe('NotesPage print payloads', () => {
     if (failure.includes('metadata')) {
       expect(window.api.file.move).toHaveBeenCalledWith('/notes/Roadmap.md', '/notes/note.md')
     }
+  })
+
+  it('refreshes the directory tree after creating a note when tree coverage is degraded', async () => {
+    mocks.treeCoverage = 'degraded'
+    mocks.showWorkspace = true
+    vi.mocked(addNote).mockResolvedValue({
+      id: '/notes/new.md',
+      name: 'new',
+      type: 'file',
+      treePath: '/new',
+      externalPath: '/notes/new.md',
+      path: '/notes/new.md',
+      createdAt: '',
+      updatedAt: '',
+      isStarred: false
+    } as never)
+
+    await renderReadyNotesPage()
+    fireEvent.click(screen.getByText('sidebar new note'))
+
+    await waitFor(() => expect(addNote).toHaveBeenCalledWith('notes.untitled_note', '', '/notes'))
+    await waitFor(() => expect(mocks.refreshDirectoryTree).toHaveBeenCalledTimes(1))
+  })
+
+  it('blocks creating notes and folders deeper than the visible tree maxDepth (12)', async () => {
+    const deepPath = '/notes/d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12'
+    const deepFolder: NotesTreeNode = {
+      id: deepPath,
+      name: 'd12',
+      type: 'folder',
+      treePath: '/d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12',
+      externalPath: deepPath,
+      createdAt: '',
+      updatedAt: '',
+      isStarred: false,
+      children: []
+    }
+    mocks.projectedNodes = [mocks.noteNode, deepFolder]
+    mocks.showWorkspace = true
+    await renderReadyNotesPage()
+
+    fireEvent.click(screen.getByText('d12'))
+    fireEvent.click(screen.getByText('sidebar new note'))
+    fireEvent.click(screen.getByText('new folder in d12'))
+
+    expect(addNoteInDirectory).not.toHaveBeenCalled()
+    expect(addDirInDirectory).not.toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledWith('notes.max_depth_exceeded')
   })
 })

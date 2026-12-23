@@ -34,6 +34,11 @@ const MAX_RIPGREP_SCAN_LINES = DIRECTORY_TREE_HARD_MAX_ENTRIES
 const MAX_SEARCH_DIRECTORIES = 5_000
 const STAT_CONCURRENCY = 8
 
+export interface DirectoryListResult {
+  readonly paths: string[]
+  readonly truncated: boolean
+}
+
 // `fuzzy` is an internal-only knob today (no shared-type field, no real
 // caller toggles it). Kept in the resolved-options shape so existing branches
 // stay literal-faithful to the legacy `FileStorage` implementation.
@@ -41,6 +46,7 @@ interface DirectoryListOptionsInternal extends DirectoryListOptions {
   fuzzy?: boolean
   respectGitignore?: boolean
   timeoutMs?: number
+  maxDirs?: number
   signal?: AbortSignal
 }
 
@@ -58,7 +64,8 @@ const DEFAULT_DIRECTORY_LIST_OPTIONS: Omit<ResolvedOptions, 'signal'> = {
   maxEntries: DIRECTORY_TREE_HARD_MAX_ENTRIES,
   searchPattern: '.',
   fuzzy: true,
-  timeoutMs: SEARCH_DEFAULT_TIMEOUT_MS
+  timeoutMs: SEARCH_DEFAULT_TIMEOUT_MS,
+  maxDirs: MAX_SEARCH_DIRECTORIES
 }
 
 // ─── Concurrency helper ────────────────────────────────────────────────────
@@ -276,8 +283,10 @@ async function executeRipgrep(
   })
 }
 
-function getUsableRipgrepOutput(result: RipgrepResult): string {
-  if (result.exitCode < 2) return result.stdout
+function getUsableRipgrepOutput(result: RipgrepResult): { stdout: string; truncated: boolean } {
+  if (result.exitCode < 2) {
+    return { stdout: result.stdout, truncated: result.truncated }
+  }
 
   const stderr = result.stderr.trim()
   if (!result.stdout.trim()) {
@@ -289,7 +298,7 @@ function getUsableRipgrepOutput(result: RipgrepResult): string {
     stderr
   })
 
-  return result.stdout
+  return { stdout: result.stdout, truncated: true }
 }
 
 function buildRipgrepBaseArgs(options: ResolvedOptions, filenamePattern?: string): string[] {
@@ -322,6 +331,7 @@ function buildRipgrepBaseArgs(options: ResolvedOptions, filenamePattern?: string
 
 interface DirectoryWalkBudget {
   visitedDirs: number
+  truncated: boolean
   readonly maxDirs: number
   readonly deadline: number
   readonly signal?: AbortSignal
@@ -337,7 +347,10 @@ async function searchDirectories(
   if (!options.recursive && currentDepth > 0) return []
   if (currentDepth >= options.maxDepth) return []
   if (budget.signal?.aborted) throw createAbortError()
-  if (budget.visitedDirs >= budget.maxDirs || Date.now() >= budget.deadline) return []
+  if (budget.visitedDirs >= budget.maxDirs || Date.now() >= budget.deadline) {
+    budget.truncated = true
+    return []
+  }
   budget.visitedDirs += 1
 
   const directories: string[] = []
@@ -348,10 +361,13 @@ async function searchDirectories(
 
     for (const entry of entries) {
       if (budget.signal?.aborted) throw createAbortError()
-      if (budget.visitedDirs >= budget.maxDirs || Date.now() >= budget.deadline) break
       if (!entry.isDirectory()) continue
       if (!options.includeHidden && entry.name.startsWith('.')) continue
       if (EXCLUDED_DIRS.has(entry.name)) continue
+      if (budget.visitedDirs >= budget.maxDirs || Date.now() >= budget.deadline) {
+        budget.truncated = true
+        break
+      }
 
       const fullPath = path.join(resolvedPath, entry.name).replace(/\\/g, '/')
 
@@ -376,7 +392,8 @@ async function searchDirectories(
 function createDirectoryWalkBudget(options: ResolvedOptions): DirectoryWalkBudget {
   return {
     visitedDirs: 0,
-    maxDirs: MAX_SEARCH_DIRECTORIES,
+    truncated: false,
+    maxDirs: options.maxDirs,
     deadline: Date.now() + options.timeoutMs,
     signal: options.signal
   }
@@ -391,29 +408,36 @@ function createRipgrepLimits(options: ResolvedOptions, maxLines: number): Ripgre
   }
 }
 
-async function searchByFilename(resolvedPath: string, options: ResolvedOptions): Promise<string[]> {
+async function searchByFilename(resolvedPath: string, options: ResolvedOptions): Promise<DirectoryListResult> {
   const files: string[] = []
   const directories: string[] = []
+  let truncated = false
 
   if (options.includeFiles) {
     const args = buildRipgrepBaseArgs(options, options.searchPattern)
     const maxLines = Math.min(Math.max(1, options.maxEntries), MAX_RIPGREP_SCAN_LINES)
-    const output = getUsableRipgrepOutput(
+    const usable = getUsableRipgrepOutput(
       await executeRipgrep(args, resolvedPath, createRipgrepLimits(options, maxLines))
     )
-
-    files.push(...parseRipgrepPaths(output, resolvedPath))
+    if (usable.truncated) truncated = true
+    files.push(...parseRipgrepPaths(usable.stdout, resolvedPath))
   }
 
   if (options.includeDirectories) {
-    directories.push(...(await searchDirectories(resolvedPath, options, createDirectoryWalkBudget(options))))
+    const dirBudget = createDirectoryWalkBudget(options)
+    directories.push(...(await searchDirectories(resolvedPath, options, dirBudget)))
+    if (dirBudget.truncated) truncated = true
   }
 
   // Directories first (alphabetical), then files (alphabetical).
   const sortedDirectories = directories.sort((a, b) => path.basename(a).localeCompare(path.basename(b)))
   const sortedFiles = files.sort((a, b) => path.basename(a).localeCompare(path.basename(b)))
+  const combined = [...sortedDirectories, ...sortedFiles]
 
-  return [...sortedDirectories, ...sortedFiles].slice(0, options.maxEntries)
+  return {
+    paths: combined.slice(0, options.maxEntries),
+    truncated: truncated || combined.length > options.maxEntries
+  }
 }
 
 // ─── Fuzzy scoring ─────────────────────────────────────────────────────────
@@ -527,45 +551,63 @@ function compareScoredSearchEntries(a: ScoredSearchEntry, b: ScoredSearchEntry):
   return a.path.localeCompare(b.path)
 }
 
-async function searchFuzzyFiles(resolvedPath: string, options: ResolvedOptions): Promise<ScoredSearchEntry[]> {
-  if (!options.includeFiles) return []
+async function searchFuzzyFiles(
+  resolvedPath: string,
+  options: ResolvedOptions
+): Promise<{ entries: ScoredSearchEntry[]; truncated: boolean }> {
+  if (!options.includeFiles) return { entries: [], truncated: false }
   const args = ['--no-require-git', ...buildRipgrepBaseArgs(options)]
-  const output = getUsableRipgrepOutput(
+  const usable = getUsableRipgrepOutput(
     await executeRipgrep(args, resolvedPath, createRipgrepLimits(options, MAX_RIPGREP_SCAN_LINES))
   )
-  return scoreFuzzyPaths(parseRipgrepPaths(output, resolvedPath), resolvedPath, options.searchPattern, false)
+  return {
+    entries: scoreFuzzyPaths(
+      parseRipgrepPaths(usable.stdout, resolvedPath),
+      resolvedPath,
+      options.searchPattern,
+      false
+    ),
+    truncated: usable.truncated
+  }
 }
 
-async function searchFuzzyDirectories(resolvedPath: string, options: ResolvedOptions): Promise<ScoredSearchEntry[]> {
-  if (!options.includeDirectories) return []
-  const directories = await searchDirectories(
-    resolvedPath,
-    { ...options, searchPattern: '.' },
-    createDirectoryWalkBudget(options)
-  )
-  return scoreFuzzyPaths(directories, resolvedPath, options.searchPattern, true)
+async function searchFuzzyDirectories(
+  resolvedPath: string,
+  options: ResolvedOptions
+): Promise<{ entries: ScoredSearchEntry[]; truncated: boolean }> {
+  if (!options.includeDirectories) return { entries: [], truncated: false }
+  const dirBudget = createDirectoryWalkBudget(options)
+  const directories = await searchDirectories(resolvedPath, { ...options, searchPattern: '.' }, dirBudget)
+  return {
+    entries: scoreFuzzyPaths(directories, resolvedPath, options.searchPattern, true),
+    truncated: dirBudget.truncated
+  }
 }
 
 // ─── Main dispatch ─────────────────────────────────────────────────────────
 
-async function listDirectoryWithRipgrep(resolvedPath: string, options: ResolvedOptions): Promise<string[]> {
+async function listDirectoryWithRipgrep(resolvedPath: string, options: ResolvedOptions): Promise<DirectoryListResult> {
   // Search mode w/ fuzzy: collect files and directories, then score globally.
   if (options.fuzzy && options.searchPattern && options.searchPattern !== '.') {
     const [files, directories] = await Promise.all([
       searchFuzzyFiles(resolvedPath, options),
       searchFuzzyDirectories(resolvedPath, options)
     ])
-    return [...files, ...directories]
-      .sort(compareScoredSearchEntries)
-      .slice(0, options.maxEntries)
-      .map((entry) => entry.path)
+    const combined = [...files.entries, ...directories.entries].sort(compareScoredSearchEntries)
+    return {
+      paths: combined.slice(0, options.maxEntries).map((entry) => entry.path),
+      truncated: files.truncated || directories.truncated || combined.length > options.maxEntries
+    }
   }
 
   // List mode (searchPattern === '.') or non-fuzzy search: filename glob path.
   logger.debug('Searching by filename pattern', { pattern: options.searchPattern, path: resolvedPath })
   const filenameResults = await searchByFilename(resolvedPath, options)
-  logger.debug('Found matches by filename', { count: filenameResults.length })
-  return filenameResults.slice(0, options.maxEntries)
+  logger.debug('Found matches by filename', {
+    count: filenameResults.paths.length,
+    truncated: filenameResults.truncated
+  })
+  return filenameResults
 }
 
 function resolveBoundedMaxDepth(rawMaxDepth: number | undefined): number {
@@ -578,21 +620,25 @@ function resolveBoundedMaxEntries(rawMaxEntries: number | undefined): number {
   return Math.min(rawMaxEntries, DIRECTORY_TREE_HARD_MAX_ENTRIES)
 }
 
+function resolveBoundedMaxDirs(rawMaxDirs: number | undefined): number {
+  if (rawMaxDirs === undefined || rawMaxDirs <= 0) return MAX_SEARCH_DIRECTORIES
+  return Math.min(rawMaxDirs, MAX_SEARCH_DIRECTORIES)
+}
+
 /**
- * List contents of a directory, with optional fuzzy / glob search.
- *
- * Returns a flat array of forward-slash-normalized paths. Both depth and scan
- * volume are strictly bounded to prevent unbounded traversal on large roots.
+ * Like {@link listDirectory}, but also reports whether any scan cap, timeout,
+ * directory-walk budget, or entry limit truncated the result.
  */
-export async function listDirectory(
+export async function listDirectoryWithMeta(
   dirPath: AbsoluteFilePath | string,
   options?: Omit<DirectoryListOptionsInternal, 'fuzzy'>
-): Promise<string[]> {
+): Promise<DirectoryListResult> {
   const mergedOptions: ResolvedOptions = {
     ...DEFAULT_DIRECTORY_LIST_OPTIONS,
     ...options,
     maxDepth: resolveBoundedMaxDepth(options?.maxDepth),
     maxEntries: resolveBoundedMaxEntries(options?.maxEntries),
+    maxDirs: resolveBoundedMaxDirs(options?.maxDirs),
     timeoutMs: options?.timeoutMs !== undefined && options.timeoutMs > 0 ? options.timeoutMs : SEARCH_DEFAULT_TIMEOUT_MS
   }
 
@@ -612,6 +658,20 @@ export async function listDirectory(
   }
 
   return listDirectoryWithRipgrep(resolvedPath, mergedOptions)
+}
+
+/**
+ * List contents of a directory, with optional fuzzy / glob search.
+ *
+ * Returns a flat array of forward-slash-normalized paths. Both depth and scan
+ * volume are strictly bounded to prevent unbounded traversal on large roots.
+ */
+export async function listDirectory(
+  dirPath: AbsoluteFilePath | string,
+  options?: Omit<DirectoryListOptionsInternal, 'fuzzy'>
+): Promise<string[]> {
+  const { paths } = await listDirectoryWithMeta(dirPath, options)
+  return paths
 }
 
 /**
