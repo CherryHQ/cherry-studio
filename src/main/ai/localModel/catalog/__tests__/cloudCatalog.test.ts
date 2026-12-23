@@ -389,6 +389,22 @@ describe('materializeDynamicChatModel', () => {
     expect(textOnlyLlamaServer?.bundle.requires).toEqual(['llama-server'])
     expect(textOnlyLlamaServer?.llmModel.inputModalities).toEqual(['text'])
 
+    const minicpm5WithoutEngine = materializeDynamicChatModel({
+      id: 'minicpm5-15b-a2.5b-q4_k_m',
+      capability: 'llm',
+      name: 'MiniCPM5 15B A2.5B',
+      fit: null,
+      files: [
+        {
+          relPath: 'MiniCPM5-15B-A2.5B-Q4_K_M.gguf',
+          sha256: 'd'.repeat(64),
+          sizeBytes: 9_000_000_000,
+          sources: [{ source: 'modelscope', repo: 'openbmb/MiniCPM5-15B-A2.5B-GGUF' }]
+        }
+      ]
+    })
+    expect(minicpm5WithoutEngine?.bundle.requires).toEqual(['llama-server'])
+
     // Built-in bundle IDs are overrides, not duplicate dynamic bundles.
     expect(
       materializeDynamicChatModel({

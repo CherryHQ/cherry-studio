@@ -373,6 +373,8 @@ export function materializeDynamicChatModel(entry: CloudCatalogModelEntry): Dyna
   if (weightIndex === 0 || mappedFiles.length === 0) return null
 
   const hasProjector = mappedFiles.some((file) => file.key === 'projector')
+  // node-llama-cpp 3.22.1 lacks minicpm5_moe; route through llama-server even on lagging mirrors.
+  const useLlamaServer = hasProjector || entry.engine === 'llama-server' || /^minicpm5-/i.test(entry.id)
   const contextWindow = entry.contextWindow ?? Math.max(entry.contextSize ?? 65_536, 32_768)
   const maxContextSize = Math.min(entry.contextSize ?? 32_768, contextWindow)
   const inputModalities = entry.inputModalities?.length
@@ -393,11 +395,7 @@ export function materializeDynamicChatModel(entry: CloudCatalogModelEntry): Dyna
     capability: 'llm',
     installDirKey: 'feature.llm.cloud_models',
     rootSubdir: entry.id,
-    requires: hasProjector
-      ? ['llama-server', 'ffmpeg']
-      : entry.engine === 'llama-server'
-        ? ['llama-server']
-        : ['node-llama-cpp'],
+    requires: hasProjector ? ['llama-server', 'ffmpeg'] : useLlamaServer ? ['llama-server'] : ['node-llama-cpp'],
     ...(entry.tunedFor && { tunedFor: entry.tunedFor }),
     runtime: {
       chat: {
