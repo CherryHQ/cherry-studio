@@ -9,6 +9,8 @@ import {
 } from '@agentclientprotocol/sdk'
 
 import {
+  createResourcePool,
+  type PlacementRequest,
   formatRuntimeCommand,
   runtimeId,
   type InputState,
@@ -82,6 +84,24 @@ const stopOutcomes = {
   max_turn_requests: 'unanswered',
   refusal: 'unanswered'
 } satisfies Record<StopReason, NonNullable<InputState['outcome']>>
+
+/** Each pool shares only one backend configuration, including its callbacks and credentials. */
+export function createAcpRuntimePool(options: AcpRuntimeOptions, placement: PlacementRequest = 'auto') {
+  function start() {
+    const { replay, drainPrompts } = buildAcpRuntime(options)
+    const { shutdown, ...resource } = replay
+    return {
+      ownership: 'owned' as const,
+      resource,
+      async close() {
+        await drainPrompts()
+        const result = await shutdown()
+        if (result.status !== 'confirmed') throw new Error(result.error.message)
+      }
+    }
+  }
+  return createResourcePool(placement, 'isolated', { isolated: start, shared: start })
+}
 
 export function createAcpRuntime(options: AcpRuntimeOptions): AcpRuntime {
   return buildAcpRuntime(options).replay
@@ -955,6 +975,9 @@ export function buildAcpRuntime(options: AcpRuntimeOptions, desktop?: DesktopOpt
   }
   return {
     replay,
+    async drainPrompts() {
+      await Promise.all([...owners.values()].flatMap((owner) => (owner.active ? [owner.active.done] : [])))
+    },
     signal: transport.signal,
     disconnect,
     async initializeDesktop() {

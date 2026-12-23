@@ -112,3 +112,29 @@ Explicit snapshot and reconciliation reads materialize the accepted source when 
 Pi Durable has a separate adapter in [`@cherrystudio/agent-runtime-pi-durable`](../agent-runtime-pi-durable/README.md), wired into the desktop.
 [`@cherrystudio/agent-runtime-claude-code`](../agent-runtime-claude-code/README.md) provides Claude's
 package adapter and powers the Claude desktop connection. See the [runtime contract](../../.agents/notes/proposed/architecture/2026-10-17-agent-runtime-contract.md).
+
+## Resource leases
+
+Use one `createResourcePool(requested, preferred, factories)` per backend configuration,
+including credentials and callbacks. `auto` selects the preferred factory. An unsupported
+choice fails synchronously. Each isolated or in-process acquisition invokes its factory.
+Shared acquisitions join one startup and require a backend that routes native sessions.
+Never install multiple readers on the same raw stream.
+
+```ts
+const pool = createResourcePool('auto', 'in-process', {
+  'in-process': () => ({ ownership: 'borrowed', resource: hostRuntime })
+})
+const lease = await pool.acquire()
+try {
+  await useRuntime(lease.resource)
+} finally {
+  await lease.release()
+}
+```
+
+Keep the lease through completion of submitted work. A borrowed resource stays with
+the host. For an owned resource return `{ ownership: 'owned', resource, close }`.
+The final release joins close. Retry a failed close on that same lease before acquiring
+again. Discard resource references when releasing a lease. A thread handle only
+controls access to its thread.

@@ -203,3 +203,19 @@ it('forwards command fields unchanged and matches out-of-order replies with tran
     await client.close()
   }
 })
+
+it.each(['shared', 'in-process'] as const)('rejects %s before launching a Pi process', async (placement) => {
+  const spawn = vi.fn(() => {
+    throw new Error('unexpected spawn')
+  })
+  await expect(
+    startPiRpc({
+      backendId: runtimeId('pi'),
+      launch: { executable: 'pi', args: [], cwd: '.', env: {} },
+      report: console.error,
+      placement,
+      spawn
+    })
+  ).rejects.toThrow('Unsupported runtime placement')
+  expect(spawn).not.toHaveBeenCalled()
+})

@@ -5,6 +5,8 @@ import type { RpcCommand } from '@earendil-works/pi-coding-agent'
 import * as z from 'zod'
 
 import {
+  resolvePlacement,
+  type PlacementRequest,
   runtimeId,
   ThreadFeed,
   type BackendId,
@@ -31,6 +33,7 @@ export type { RpcCommand, RpcResponse, RpcSessionState } from '@earendil-works/p
 export interface PiSessionOptions {
   backendId: BackendId
   launch: LaunchSpec
+  placement?: PlacementRequest
   spawn?: SpawnStdio
   signal?: AbortSignal
   mcpServers?: readonly { name: string; url: string; headers?: Readonly<Record<string, string>> }[]
@@ -52,6 +55,7 @@ async function openPi(
   project?: (record: Record<string, unknown>) => void,
   disconnect?: (closing: boolean) => void
 ) {
+  resolvePlacement(options.placement, 'isolated', ['isolated'])
   const { launch, spawn, report } = options
   const signal = options.signal ?? new AbortController().signal
   signal.throwIfAborted()
