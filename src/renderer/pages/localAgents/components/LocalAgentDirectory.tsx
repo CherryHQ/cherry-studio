@@ -23,6 +23,7 @@ import { gt, valid } from 'semver'
 
 import {
   Badge,
+  Checkbox,
   ReorderableList,
   Button,
   ScrollArea,
@@ -34,6 +35,7 @@ import {
   Switch
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import {} from '@renderer/components/icons/CliIcon'
@@ -179,6 +181,8 @@ export function LocalAgentDirectory({
   const { t } = useTranslation()
   const closeConversationTabs = useCloseConversationTabs()
   const [agentOrder, setAgentOrder] = usePreference('feature.code_cli.agent_order')
+  const [autoUpdate, setAutoUpdate] = usePreference('feature.code_cli.auto_update')
+  const sharedInstallingAgents = useSharedCacheValue('feature.local_agent.installing')
   const { agents, refetch } = useAgents({ includeDisabledLocal: true })
   const { data: archivedAgents, refetch: refetchArchivedAgents } = useQuery('/agents', {
     query: { inTrash: true, limit: AGENTS_MAX_LIMIT }
@@ -561,7 +565,23 @@ export function LocalAgentDirectory({
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t('common.no_results')}</p>
           )}
         </ScrollArea>
-        <div className="shrink-0 px-2 pb-2">
+        <div className="shrink-0 space-y-2 border-t-[0.5px] border-border px-2 py-2">
+          <Tooltip content={t('local_agents.auto_update_hint')} asChild>
+            <div className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
+              <Checkbox
+                id="local-agents-auto-update"
+                size="sm"
+                checked={autoUpdate}
+                onCheckedChange={(checked) => {
+                  // usePreference rolls back and logs persistence errors; swallow here to avoid unhandled rejections.
+                  void setAutoUpdate(checked === true).catch(() => {})
+                }}
+              />
+              <label htmlFor="local-agents-auto-update" className="min-w-0 flex-1 cursor-pointer truncate select-none">
+                {t('local_agents.auto_update')}
+              </label>
+            </div>
+          </Tooltip>
           <Button
             variant="outline"
             size="sm"
@@ -575,8 +595,12 @@ export function LocalAgentDirectory({
       <main data-ui="code.content" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {entry || selected === 'custom-new'
           ? renderDetails({
-              installing: installingAgents.has(entry?.preset?.id ?? ''),
-              upgradeTargetVersion: installingAgents.get(entry?.preset?.id ?? ''),
+              installing:
+                installingAgents.has(entry?.preset?.id ?? '') ||
+                (entry?.preset?.id ? sharedInstallingAgents?.[entry.preset.id] !== undefined : false),
+              upgradeTargetVersion:
+                installingAgents.get(entry?.preset?.id ?? '') ??
+                (entry?.preset?.id ? sharedInstallingAgents?.[entry.preset.id]?.targetVersion : undefined),
               onInstall: installAgent,
               cliConfigEntry: renderCliConfig?.(cliTool ?? entry?.preset?.id ?? ''),
               pendingSelection:
