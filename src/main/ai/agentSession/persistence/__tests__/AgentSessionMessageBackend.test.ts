@@ -100,7 +100,7 @@ describe('AgentSessionMessageBackend', () => {
     })
 
     expect(agentSessionMessageService.getSessionMessage(sessionId, assistantMessageId).messageSnapshot).toEqual(
-      answers ? { ...messageSnapshot, model: { ...answeredModel, assignedBy: messageSnapshot.model } } : messageSnapshot
+      answers ? { ...messageSnapshot, answeredModel } : messageSnapshot
     )
   })
 

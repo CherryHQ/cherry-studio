@@ -212,7 +212,7 @@ export interface CherryUIMessageMetadata {
   modelSelection?: MessageData['modelSelection']
   /** Snapshot of the producing author (assistant|agent, model nested) captured at creation. */
   messageSnapshot?: MessageSnapshot
-  /** The real model Cherry Cloud Auto routed this reply to; saving folds it into `messageSnapshot.model`. */
+  /** The real model a routed turn answered on; saving records it as `messageSnapshot.answeredModel`. */
   answeredModel?: ModelSnapshot
   /** Source identity for imported history; retained by display and capture projections. */
   provenance?: MessageProvenance
@@ -478,22 +478,18 @@ const ModelIdentitySnapshotSchema = z.strictObject({
   group: z.string().optional()
 })
 
-export const ModelSnapshotSchema = ModelIdentitySnapshotSchema.extend({
-  /** The routing model (Cherry Cloud Auto) that assigned this model to the turn, named as when the turn started. */
-  assignedBy: ModelIdentitySnapshotSchema.optional()
-})
+export const ModelSnapshotSchema = ModelIdentitySnapshotSchema
 export type ModelSnapshot = z.infer<typeof ModelSnapshotSchema>
 
 /**
- * Records the model that answered a routed turn in place of the routing model the snapshot was captured with.
- * The routing model stays as `assignedBy`, under the name it had when the turn started.
+ * Keeps the selected model (`model`) and records the model that answered a routed turn separately, so readers
+ * choose the identity they mean instead of decoding an overloaded field.
  */
 export function withAnsweredModel(snapshot: MessageSnapshot, answered: ModelSnapshot): MessageSnapshot {
-  const routing = snapshot.model
-  if (!routing) return snapshot
-  const { assignedBy, ...current } = routing
-  if (current.provider === answered.provider && current.id === answered.id) return snapshot
-  return { ...snapshot, model: { ...answered, assignedBy: assignedBy ?? current } }
+  const selected = snapshot.model
+  if (!selected) return snapshot
+  if (selected.provider === answered.provider && selected.id === answered.id) return snapshot
+  return { ...snapshot, answeredModel: answered }
 }
 
 /**
@@ -509,6 +505,8 @@ export const MessageSnapshotSchema = z.strictObject({
   name: z.string(),
   emoji: z.string().optional(),
   model: ModelSnapshotSchema.optional(),
+  /** The model that answered a routed turn, when it differs from the selected `model`. */
+  answeredModel: ModelSnapshotSchema.optional(),
   nativeModel: z.object({ runtime: z.string(), id: z.string().optional(), name: z.string().optional() }).optional()
 })
 export type MessageSnapshot = z.infer<typeof MessageSnapshotSchema>

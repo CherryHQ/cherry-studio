@@ -174,7 +174,10 @@ describe('native-only message details', () => {
 })
 
 describe('Cherry Cloud Auto replies', () => {
-  const routed = (model: NonNullable<MessageListItem['model']>) =>
+  const routed = (
+    model: NonNullable<MessageListItem['model']>,
+    answeredModel?: NonNullable<MessageListItem['model']>
+  ) =>
     toMessageListItem(
       {
         id: 'assistant-message-1',
@@ -182,7 +185,7 @@ describe('Cherry Cloud Auto replies', () => {
         parts: [],
         metadata: {
           modelId: 'cherryai-subscription::auto',
-          messageSnapshot: { id: 'agent', name: 'Cherry Assistant', model },
+          messageSnapshot: { id: 'agent', name: 'Cherry Assistant', model, answeredModel },
           status: 'success',
           createdAt: '2026-01-01T00:00:00.000Z',
           stats: usage
@@ -194,12 +197,10 @@ describe('Cherry Cloud Auto replies', () => {
   it('names the model that answered and the Auto name it was assigned by', () => {
     render(
       <MessageTokenDetailsCard
-        message={routed({
-          id: 'glm-4.6',
-          name: 'GLM 4.6',
-          provider: 'cherryai-subscription',
-          assignedBy: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
-        })}
+        message={routed(
+          { id: 'auto', name: 'Default', provider: 'cherryai-subscription' },
+          { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+        )}
       />
     )
 

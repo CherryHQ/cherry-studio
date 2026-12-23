@@ -490,12 +490,14 @@ policy.
 An Agent session may address the virtual model `cherryai-subscription:auto`.
 The gateway routes it only for internal requests that carry an Agent session.
 Other clients get the usual 400 for a model the gateway cannot route. The
-policy, plan and stickiness live in `src/main/ai/cherryCloudAuto`, and the
+policy, plan and stickiness live in `src/main/ai/cherryCloudAuto`, registered
+behind the generic model router registry in `src/main/ai/routing`, and the
 stickiness key is the Agent session.
 
-- **Claude Code (HTTP).** `runGatewayAutoAttempts` (`autoRouting.ts`) plans the
-  step and runs `processMessage` once per routed model, each time with that
-  model as `modelString`. Every attempt is prepared from scratch, because the
+- **Claude Code (HTTP).** `runRoutedAttempts` (`routedGateway.ts`) resolves the
+  registered router for the addressed model, plans the step and runs
+  `processMessage` once per routed model, each time with that model as
+  `modelString`. Every attempt is prepared from scratch, because the
   converted request, provider options and output clamp depend on the model.
   A step that continues tool calls pinned to their original route is not
   planned. It takes the usual replay path to that model, even when Auto is
@@ -510,12 +512,12 @@ stickiness key is the Agent session.
   gateway, and that route includes the wire model id. Pi therefore routes in its
   own model binding (`piDurable/gatewayModelBinding.ts`). Each step binds the
   routed real model, as a pending tool continuation already does, and reuses one
-  binding per model. The attempt reaches `AgentGatewayContext.autoAttempt`
+  binding per model. The attempt reaches `AgentGatewayContext.routingAttempt`
   through an `AsyncLocalStorage` scope, because one binding serves every attempt
   on its model. When that attempt reports a failure
-  before commitment that the policy moves on from, `openObjectMessage` rejects
-  with `AutoAttemptSwitch`. Pi then drops that attempt's events and binds the
-  next model. A root step that answers reports its model with the step's usage
+  before commitment that the router's policy moves on from, `openObjectMessage`
+  rejects with `AttemptSwitchError`. Pi then drops that attempt's events and binds
+  the next model. A root step that answers reports its model with the step's usage
   as `answeredModel` message metadata, so the reply's snapshot records the model
   of the last step that answered. Claude Code steps do not report it, and their
   replies keep the Auto name.

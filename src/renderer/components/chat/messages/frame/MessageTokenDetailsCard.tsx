@@ -219,7 +219,7 @@ const MessageTokenDetailsCard = ({
   const moreDetailsId = useId()
   const stats = message.stats ?? {}
   const model = getMessageListItemModel(message)
-  const assignedBy = message.model?.assignedBy
+  const assignedBy = message.messageSnapshot?.answeredModel ? message.messageSnapshot.model : undefined
   const providerName = useProviderDisplayName(model?.provider)
   const subtitle = [providerName, assignedBy && t('chat.message.token_details.assigned_by', { model: assignedBy.name })]
     .filter(Boolean)

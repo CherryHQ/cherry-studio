@@ -106,11 +106,12 @@ describe('getDirectAssistantModelsByUserId', () => {
       createdAt: '2026-01-01T00:00:01.000Z',
       status: 'success',
       modelId: 'cherryai-subscription::auto',
-      model: {
-        id: 'glm-4.6',
-        name: 'GLM 4.6',
-        provider: 'cherryai-subscription',
-        assignedBy: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+      model: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' },
+      messageSnapshot: {
+        id: 'assistant-auto',
+        name: 'Assistant',
+        model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' },
+        answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
       }
     } as MessageListItem
 

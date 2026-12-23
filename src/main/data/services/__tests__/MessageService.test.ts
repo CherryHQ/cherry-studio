@@ -528,12 +528,7 @@ describe('MessageService', () => {
 
     expect(messageService.getById(answered.id).messageSnapshot).toEqual({
       ...autoSnapshot,
-      model: {
-        id: 'glm-4.6',
-        name: 'GLM 4.6',
-        provider: 'cherryai-subscription',
-        assignedBy: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
-      }
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
     })
     expect(messageService.getById(failed.id).messageSnapshot).toEqual(autoSnapshot)
   })

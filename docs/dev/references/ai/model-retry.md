@@ -192,9 +192,10 @@ before applying middleware, so callers never need a V3 assertion.
 
 ### Cherry Cloud Auto
 
-When a Chat or text request selects `cherryai-subscription::auto`, AiService
-routes the turn before building parameters (`src/main/ai/cherryCloudAuto`). The
-Cloud policy picks the first real model the turn starts on. Its later attempts
+AiService consults the generic model router registry (`src/main/ai/routing`) before
+building parameters. Cherry Cloud registers its router for
+`cherryai-subscription::auto` from `CherryCloudService` (`src/main/ai/cherryCloudAuto/router.ts`).
+The Cloud policy picks the first real model the turn starts on. Its later attempts
 replace `chat.retry.fallback_model_ids`, and cross-model fallback is enabled even
 when the user turned retry off. Same-model retry keeps the user's setting; with
 zero retries the wrapper builds no same-model retry at all. Caller-owned
@@ -208,9 +209,9 @@ limit still reserves the Anthropic `max_tokens` default on Anthropic models.
 Linked MCP servers, or any active server in automatic MCP mode, make the turn a
 tool turn.
 
-Three `createRetryableWrap` options carry the policy:
+The `attemptPolicy` passed to `createRetryableWrap` carries the route's policy:
 
-- `shouldSwitchModel` allows cross-model fallback only for the error kinds the
+- `canSwitchModel` allows cross-model fallback only for the error kinds the
   policy lists, and only until the turn's first content. Those errors also skip
   same-model retry, so the next model starts at once. A rate limit is never a
   reason to switch.
@@ -224,11 +225,12 @@ Three `createRetryableWrap` options carry the policy:
   once per step, so each later step starts on that fallback, with its own call
   options, instead of on the primary.
 
-The reply records that model. `withAutoAnsweredModel` adds an `answeredModel`
+The reply records that model. `withAnsweredModelMetadata` adds an `answeredModel`
 `message-metadata` chunk once the turn's first content arrives, and saving
-writes it into the message snapshot, keeping the Auto model captured when the
-turn started as `assignedBy`. The row's `modelId` stays Auto, so regenerating
-the reply selects Auto again. When every attempt fails, the snapshot keeps Auto.
+records it as `messageSnapshot.answeredModel` while `messageSnapshot.model` stays
+the model selected for the turn. The row's `modelId` stays Auto, so regenerating
+the reply selects Auto again. When every attempt fails, the snapshot keeps Auto
+without an answered model.
 
 ### Retry events → renderer
 

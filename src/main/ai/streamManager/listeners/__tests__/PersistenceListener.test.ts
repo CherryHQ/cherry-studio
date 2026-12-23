@@ -149,7 +149,8 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
     expect(appendAssistantMessageMock.mock.calls[0][1].messageSnapshot).toEqual({
       id: 'a1',
       name: 'A',
-      model: { ...answeredModel, assignedBy: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' } }
+      model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' },
+      answeredModel
     })
   })
 
