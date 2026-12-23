@@ -6754,7 +6754,6 @@
   "settings.provider.doubao.ark_model_console": "Ark モデルコンソール",
   "settings.provider.doubao.setup_guide": "Cherry Studio の Doubao モデルは Volcengine Ark 経由で提供されます。Doubao 専用の別 API はありません。Ark の API キーと、Ark コンソールのモデルエンドポイント ID を使用してください。",
   "settings.provider.doubao.setup_guide_detail": "Volcengine Ark にサインインし、API キーを作成して必要な Doubao モデルを有効化します。Cherry Studio では各モデルの推論エンドポイント ID をモデル名として入力します（一覧が空の場合は手動追加）。Cherry Studio はモデルに応じて Chat Completions または Responses で https://ark.cn-beijing.volces.com/api/v3/ にリクエストします。",
-  "settings.provider.duplicate.add_another": "{{name}} インスタンスを追加",
   "settings.provider.duplicate.drawer_title": "{{name}}インスタンスを追加",
   "settings.provider.duplicate.fill_after_create": "認証フィールドは作成後に入力できます",
   "settings.provider.duplicate.menu_label": "インスタンスを追加",

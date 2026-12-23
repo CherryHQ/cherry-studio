@@ -6759,7 +6759,6 @@
   "settings.provider.doubao.ark_model_console": "Konzole modelů Ark",
   "settings.provider.doubao.setup_guide": "Modely Doubao v Cherry Studio jsou poskytovány přes Volcengine Ark. Samostatné API Doubao neexistuje – použijte klíč Ark API a ID koncových bodů modelů z konzole Ark.",
   "settings.provider.doubao.setup_guide_detail": "Přihlaste se do Volcengine Ark, vytvořte API Key a povolte požadované modely Doubao. V Cherry Studio zadejte ID inferenčního koncového bodu každého modelu jako název modelu (pokud je seznam katalogu prázdný, přidejte modely ručně). Cherry Studio odesílá požadavky na https://ark.cn-beijing.volces.com/api/v3/ pomocí Chat Completions nebo Responses podle typu modelu.",
-  "settings.provider.duplicate.add_another": "Přidat instanci {{name}}",
   "settings.provider.duplicate.drawer_title": "Přidat instanci {{name}}",
   "settings.provider.duplicate.fill_after_create": "Ověřovací pole lze vyplnit až po vytvoření",
   "settings.provider.duplicate.menu_label": "Přidat instanci",

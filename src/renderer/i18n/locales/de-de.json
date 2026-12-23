@@ -6754,7 +6754,6 @@
   "settings.provider.doubao.ark_model_console": "Ark-Modellkonsole",
   "settings.provider.doubao.setup_guide": "Doubao-Modelle in Cherry Studio werden über Volcengine Ark bereitgestellt. Es gibt keine separate Doubao-API — verwenden Sie einen Ark-API-Schlüssel und die Modell-Endpunkt-IDs aus der Ark-Konsole.",
   "settings.provider.doubao.setup_guide_detail": "Melden Sie sich bei Volcengine Ark an, erstellen Sie einen API-Schlüssel und aktivieren Sie die benötigten Doubao-Modelle. Verwenden Sie in Cherry Studio die Inferenz-Endpunkt-ID jedes Modells als Modellname (bei leerer Liste manuell hinzufügen). Cherry Studio sendet Anfragen an https://ark.cn-beijing.volces.com/api/v3/ per Chat Completions oder Responses, je nach Modell.",
-  "settings.provider.duplicate.add_another": "{{name}}-Instanz hinzufügen",
   "settings.provider.duplicate.drawer_title": "{{name}}-Instanz hinzufügen",
   "settings.provider.duplicate.fill_after_create": "Authentifizierungsfelder können nach der Erstellung ausgefüllt werden",
   "settings.provider.duplicate.menu_label": "Instanz hinzufügen",

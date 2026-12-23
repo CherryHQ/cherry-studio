@@ -6759,7 +6759,6 @@
   "settings.provider.doubao.ark_model_console": "Consola modelelor Ark",
   "settings.provider.doubao.setup_guide": "Modelele Doubao din Cherry Studio sunt furnizate prin Volcengine Ark. Nu există un API Doubao separat — folosiți o cheie API Ark și ID-urile endpoint-urilor modelului din consola Ark.",
   "settings.provider.doubao.setup_guide_detail": "Conectați-vă la Volcengine Ark, creați o cheie API și activați modelele Doubao necesare. În Cherry Studio, folosiți ID-ul endpoint-ului de inferență al fiecărui model ca nume de model (adăugați manual dacă lista este goală). Cherry Studio trimite cereri la https://ark.cn-beijing.volces.com/api/v3/ prin Chat Completions sau Responses, în funcție de model.",
-  "settings.provider.duplicate.add_another": "Adaugă instanță {{name}}",
   "settings.provider.duplicate.drawer_title": "Adaugă instanță {{name}}",
   "settings.provider.duplicate.fill_after_create": "Câmpurile de autentificare pot fi completate după creare",
   "settings.provider.duplicate.menu_label": "Adaugă instanță",
