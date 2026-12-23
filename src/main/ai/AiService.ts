@@ -67,7 +67,7 @@ import {
 import type { AiToolApprovalRespondRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
-import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import { CHERRY_CLOUD_AUTO_MODEL_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
@@ -90,8 +90,9 @@ import {
   autoRetryOptions,
   autoRetryPolicy,
   type AutoTurnRoute,
-  CHERRY_CLOUD_AUTO_MODEL_ID,
-  routeCherryCloudAutoTurn
+  measureAutoTurnMessages,
+  routeCherryCloudAutoTurn,
+  withAutoAnsweredModel
 } from './cherryCloudAuto/autoTurn'
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
@@ -1190,7 +1191,8 @@ export class AiService extends BaseService {
     })
     agentRef.current = agent
 
-    return { kind: 'chunks', stream: agent.stream(effectiveMessages, signal) }
+    const stream = agent.stream(effectiveMessages, signal)
+    return { kind: 'chunks', stream: auto ? withAutoAnsweredModel(stream, auto) : stream }
   }
 
   private async withRuntimeActivity<T>(reason: string, operation: () => Promise<T>): Promise<T> {
@@ -2233,9 +2235,7 @@ export class AiService extends BaseService {
     return routeCherryCloudAutoTurn({
       conversationId: request.conversation.topicId ?? request.conversation.id,
       agent: request.tokenUsageSource === 'agent',
-      messages: content.messages,
-      prompt: content.prompt,
-      system: content.system ?? assistant?.prompt,
+      content: measureAutoTurnMessages(content.messages, content.prompt, content.system ?? assistant?.prompt),
       usesTools,
       reasoningEffort: request.reasoningEffort ?? settings?.reasoning_effort,
       maxOutputTokens:

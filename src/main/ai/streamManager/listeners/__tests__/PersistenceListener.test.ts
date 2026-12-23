@@ -127,6 +127,32 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
     expect(messageId).toBe('assistant-message-id')
   })
 
+  it('records the model a Cherry Cloud Auto turn answered on in the temporary snapshot', async () => {
+    const listener = new PersistenceListener({
+      topicId: 'abc',
+      backend: new TemporaryChatBackend({
+        topicId: 'abc',
+        messageId: 'assistant-message-id',
+        modelId: 'cherryai-subscription::auto',
+        messageSnapshot: {
+          id: 'a1',
+          name: 'A',
+          model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+        }
+      }),
+      onPersistFailed: vi.fn()
+    })
+    const answeredModel = { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+
+    await listener.onDone({ finalMessage: { ...makeFinalMessage(), metadata: { answeredModel } }, status: 'success' })
+
+    expect(appendAssistantMessageMock.mock.calls[0][1].messageSnapshot).toEqual({
+      id: 'a1',
+      name: 'A',
+      model: { ...answeredModel, assignedBy: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' } }
+    })
+  })
+
   it.each(['success', 'paused', 'error'] as const)('never persists retry status parts after %s', async (status) => {
     const listener = makeListener()
     const finalMessage = {
@@ -476,6 +502,18 @@ describe('PersistenceListener + MessageServiceBackend — failed persist recover
       runtimeStats: undefined
     })
     expect(markTerminalErrorMock).not.toHaveBeenCalled()
+  })
+
+  it('hands the model a Cherry Cloud Auto turn answered on to the finalize write', async () => {
+    const listener = makeMessageServiceListener()
+    const answeredModel = { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+
+    await listener.onDone({
+      finalMessage: { ...makeFinalMessage(), metadata: { answeredModel } },
+      status: 'success'
+    })
+
+    expect(messageFinalizeMock).toHaveBeenCalledWith('assistant-1', expect.objectContaining({ answeredModel }))
   })
 
   it('still raises the control signal when the terminal-error recovery write also fails', async () => {

@@ -1,3 +1,4 @@
+import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import {
   MODALITY,
   type Modality,
@@ -98,7 +99,7 @@ export function getModelDisplayTags(
   options?: ModelTagVisibilityOptions,
   provider?: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>
 ) {
-  return MODEL_DISPLAY_TAGS.filter(
-    (tag) => isModelTagVisible(tag, options) && modelMatchesDisplayTag(model, tag, provider)
-  )
+  // Auto answers each turn on a different real model, so no capability chip describes it.
+  const tags: readonly ModelDisplayTag[] = model.id === CHERRY_CLOUD_AUTO_MODEL_ID ? ['free'] : MODEL_DISPLAY_TAGS
+  return tags.filter((tag) => isModelTagVisible(tag, options) && modelMatchesDisplayTag(model, tag, provider))
 }

@@ -26,9 +26,10 @@ vi.mock('@application', async () =>
 )
 vi.mock('@main/data/services/ModelService', () => ({ modelService: { getByKey: mocks.getByKey } }))
 
-const { autoRetryOptions, autoRetryPolicy, CHERRY_CLOUD_AUTO_MODEL_ID, routeCherryCloudAutoTurn } =
+const { autoRetryOptions, autoRetryPolicy, measureAutoTurnBody, measureAutoTurnMessages, routeCherryCloudAutoTurn } =
   await import('../autoTurn')
 const { ModelUnavailableError } = await import('@main/ai/provider/cherryCloud')
+const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('@shared/data/presets/cherryai')
 
 const id = (modelId: string) => `cherryai-subscription::${modelId}` as const
 
@@ -84,12 +85,12 @@ function sync(
   return { entitledModelIds: entitled.map(id), autoPolicy }
 }
 
+const hello = [{ role: 'user', parts: [{ type: 'text', text: 'Hello' }] }]
+
 const turn = (extra: Partial<Parameters<typeof routeCherryCloudAutoTurn>[0]> = {}) => ({
   conversationId: 'topic-1',
   agent: false,
-  messages: [{ role: 'user', parts: [{ type: 'text', text: 'Hello' }] }],
-  prompt: undefined,
-  system: undefined,
+  content: measureAutoTurnMessages(hello, undefined, undefined),
   usesTools: false,
   reasoningEffort: undefined,
   maxOutputTokens: undefined,
@@ -195,7 +196,13 @@ describe('routeCherryCloudAutoTurn', () => {
     mocks.syncEntitledModelsIfStale.mockResolvedValue(sync(policy()))
 
     const route = await routeCherryCloudAutoTurn(
-      turn({ messages: [{ role: 'user', parts: [{ type: 'file', mediaType: 'image/png', url: 'data:' }] }] })
+      turn({
+        content: measureAutoTurnMessages(
+          [{ role: 'user', parts: [{ type: 'file', mediaType: 'image/png', url: 'data:' }] }],
+          undefined,
+          undefined
+        )
+      })
     )
 
     expect(route.uniqueModelId).toBe(id('vision'))
@@ -230,7 +237,8 @@ describe('routeCherryCloudAutoTurn', () => {
     )
 
     expect((await routeCherryCloudAutoTurn(turn())).uniqueModelId).toBe(id('small'))
-    expect((await routeCherryCloudAutoTurn(turn({ system }))).uniqueModelId).toBe(id('text-only'))
+    const content = measureAutoTurnMessages(hello, undefined, system)
+    expect((await routeCherryCloudAutoTurn(turn({ content }))).uniqueModelId).toBe(id('text-only'))
   })
 
   it('reserves the Anthropic default output when the request sets no limit', async () => {
@@ -248,8 +256,9 @@ describe('routeCherryCloudAutoTurn', () => {
       ])
     )
 
-    expect((await routeCherryCloudAutoTurn(turn({ prompt }))).uniqueModelId).toBe(id('vision'))
-    expect((await routeCherryCloudAutoTurn(turn({ prompt, maxOutputTokens: 2_000 }))).uniqueModelId).toBe(
+    const content = measureAutoTurnMessages(hello, prompt, undefined)
+    expect((await routeCherryCloudAutoTurn(turn({ content }))).uniqueModelId).toBe(id('vision'))
+    expect((await routeCherryCloudAutoTurn(turn({ content, maxOutputTokens: 2_000 }))).uniqueModelId).toBe(
       id('messages')
     )
   })
@@ -376,5 +385,56 @@ describe('Auto attempts through the retry wrapper', () => {
 
     expect(fallback.doStream).not.toHaveBeenCalled()
     expect(received.at(-1)).toEqual({ type: 'error', error: failure })
+  })
+})
+
+describe('measureAutoTurnBody', () => {
+  const imageBytes = 'iVBORw0KGgo'.repeat(50_000)
+
+  it.each([
+    [
+      'Anthropic',
+      {
+        system: 'You are a coding agent.',
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'What is in this screenshot?' },
+              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageBytes } }
+            ]
+          }
+        ]
+      }
+    ],
+    [
+      'Gemini',
+      {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: 'What is in this screenshot?' },
+              { inlineData: { mimeType: 'image/png', data: imageBytes } }
+            ]
+          }
+        ]
+      }
+    ]
+  ])('counts the text of a %s body but not its image bytes, and notices the image', (_dialect, body) => {
+    const measured = measureAutoTurnBody(body)
+
+    expect(measured.sendsImages).toBe(true)
+    // The question still counts; only the image bytes are left out.
+    expect(measured.inputTokens).toBeGreaterThan(5)
+    expect(measured.inputTokens).toBeLessThan(200)
+  })
+
+  it('counts long ordinary text in full', () => {
+    const text = 'word '.repeat(30_000)
+    const measured = measureAutoTurnBody({ messages: [{ role: 'user', content: [{ type: 'text', text }] }] })
+
+    expect(measured.inputTokens).toBeGreaterThanOrEqual(measureAutoTurnMessages(undefined, text, undefined).inputTokens)
+    expect(measured.sendsImages).toBe(false)
   })
 })

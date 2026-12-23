@@ -45,7 +45,8 @@ export class MessageServiceBackend implements PersistenceBackend<'sqlite'> {
           ...(this.opts.turnOptions ? { turnOptions: this.opts.turnOptions } : {})
         },
         status,
-        runtimeStats
+        runtimeStats,
+        answeredModel: finalMessage?.metadata?.answeredModel
       })
       return { messageId: saved.id }
     } finally {

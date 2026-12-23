@@ -212,6 +212,8 @@ export interface CherryUIMessageMetadata {
   modelSelection?: MessageData['modelSelection']
   /** Snapshot of the producing author (assistant|agent, model nested) captured at creation. */
   messageSnapshot?: MessageSnapshot
+  /** The real model Cherry Cloud Auto routed this reply to; saving folds it into `messageSnapshot.model`. */
+  answeredModel?: ModelSnapshot
   /** Source identity for imported history; retained by display and capture projections. */
   provenance?: MessageProvenance
   /** Persistence status: mirrors the DB row's `status` column. */
@@ -469,13 +471,30 @@ export const MessageDataSchema = z.custom<MessageData>((value) => {
  * Model identity captured at message creation time.
  * Preserves model identity even if the model is later removed from provider.
  */
-export const ModelSnapshotSchema = z.strictObject({
+const ModelIdentitySnapshotSchema = z.strictObject({
   id: z.string(),
   name: z.string(),
   provider: z.string(),
   group: z.string().optional()
 })
+
+export const ModelSnapshotSchema = ModelIdentitySnapshotSchema.extend({
+  /** The routing model (Cherry Cloud Auto) that assigned this model to the turn, named as when the turn started. */
+  assignedBy: ModelIdentitySnapshotSchema.optional()
+})
 export type ModelSnapshot = z.infer<typeof ModelSnapshotSchema>
+
+/**
+ * Records the model that answered a routed turn in place of the routing model the snapshot was captured with.
+ * The routing model stays as `assignedBy`, under the name it had when the turn started.
+ */
+export function withAnsweredModel(snapshot: MessageSnapshot, answered: ModelSnapshot): MessageSnapshot {
+  const routing = snapshot.model
+  if (!routing) return snapshot
+  const { assignedBy, ...current } = routing
+  if (current.provider === answered.provider && current.id === answered.id) return snapshot
+  return { ...snapshot, model: { ...answered, assignedBy: assignedBy ?? current } }
+}
 
 /**
  * Per-message snapshot of the producing author (chat assistant or session agent),

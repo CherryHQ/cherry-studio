@@ -184,7 +184,9 @@ Cloud policy picks the first real model the turn starts on. Its later attempts
 replace `chat.retry.fallback_model_ids`, and cross-model fallback is enabled even
 when the user turned retry off. Same-model retry keeps the user's setting; with
 zero retries the wrapper builds no same-model retry at all. Caller-owned
-requests (the API gateway) are not routed.
+requests arrive with a real model. Agent steps are routed in the gateway or in
+Pi's model binding; see
+[Cherry Cloud Auto for Agent sessions](../api-gateway/README.md#cherry-cloud-auto-for-agent-sessions).
 
 Routing sizes the turn from its messages, prompt and system prompt (the
 assistant's prompt when the request sends none). A request without an output
@@ -207,6 +209,12 @@ Three `createRetryableWrap` options carry the policy:
 - `stickyModelId` names the fallback that answered. A tool loop calls the model
   once per step, so each later step starts on that fallback, with its own call
   options, instead of on the primary.
+
+The reply records that model. `withAutoAnsweredModel` adds an `answeredModel`
+`message-metadata` chunk once the turn's first content arrives, and saving
+writes it into the message snapshot, keeping the Auto model captured when the
+turn started as `assignedBy`. The row's `modelId` stays Auto, so regenerating
+the reply selects Auto again. When every attempt fails, the snapshot keeps Auto.
 
 ### Retry events → renderer
 
