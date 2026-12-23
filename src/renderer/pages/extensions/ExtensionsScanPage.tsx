@@ -44,6 +44,12 @@ const logger = loggerService.withContext('ExtensionsScanPage')
 
 type ScanCategoryTab = 'skills' | 'mcp' | 'plugins'
 
+const EMPTY_TITLE_BY_TAB = {
+  plugins: 'settings.plugins.emptyTitle',
+  skills: 'library.skill_marketplace.no_results_title',
+  mcp: 'settings.mcp.sync.noServersAvailable'
+} as const satisfies Record<ScanCategoryTab, string>
+
 const MAX_VISIBLE_SOURCE_LOGOS = 3
 
 const SOURCE_CLI_ICON_IDS: Record<string, string> = {
@@ -465,6 +471,7 @@ export function ExtensionsScanPage() {
 
   const isRefreshing = pluginsLoading || skillsLoading || mcpLoading
   const combinedErrors = [pluginsError, skillsError, mcpError].filter(Boolean)
+  const allCategoriesEmpty = !isRefreshing && combinedErrors.length === 0 && tabs.every((tab) => tab.count === 0)
 
   return (
     <SettingsContentBody
@@ -524,8 +531,8 @@ export function ExtensionsScanPage() {
               </div>
             ) : active.count === 0 ? (
               <EmptyState
-                title={t('extensions.scan.empty_title')}
-                description={t('extensions.scan.empty_description')}
+                title={t(allCategoriesEmpty ? 'extensions.scan.empty_title' : EMPTY_TITLE_BY_TAB[activeTab])}
+                description={allCategoriesEmpty ? t('extensions.scan.empty_description') : undefined}
                 className="min-h-64"
               />
             ) : (

@@ -1,3 +1,6 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
 import { expect } from '@playwright/test'
 import * as z from 'zod'
 
@@ -127,6 +130,14 @@ export default async function mcpSkillsScenario(context: ScenarioContext) {
         )
         expect(response.status).toBe(201)
         const session = AgentSessionEntitySchema.parse(response.data)
+        // A read-only printf can run without a callback. Pin an ask rule in this disposable system workspace.
+        if (type === 'claude-code' && execution && !fullAccess) {
+          const config = join(session.workspace.path, '.claude')
+          await mkdir(config, { recursive: true })
+          await writeFile(join(config, 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash'] } }), {
+            flag: 'wx'
+          })
+        }
         await page.reload()
         await selectSidebarApp(page, 'Work')
         const view = page.locator('[data-ui="agent.view"]:visible').first()
@@ -207,7 +218,7 @@ export default async function mcpSkillsScenario(context: ScenarioContext) {
         expect(messages.status).toBe(200)
         expect(JSON.stringify(messages.data)).toContain(marker)
         if (fullAccess) await expect(approval).toHaveCount(0)
-        if (execution && approve) {
+        if (execution) {
           const result = z
             .object({
               items: z.array(
@@ -227,9 +238,9 @@ export default async function mcpSkillsScenario(context: ScenarioContext) {
             .parse(messages.data)
           const executed = result.items
             .flatMap((message) => message.data.parts)
-            .find((part) => ['Bash', 'bash'].includes(part.toolName ?? '') && part.state === 'output-available')
-          expect(executed).toBeDefined()
-          expect(JSON.stringify(executed?.output)).toContain('MCP_SKILL_EXECUTED')
+            .filter((part) => ['Bash', 'bash'].includes(part.toolName ?? '') && part.state === 'output-available')
+          expect(executed).toHaveLength(approve ? 1 : 0)
+          if (approve) expect(JSON.stringify(executed[0].output)).toContain('MCP_SKILL_EXECUTED')
         }
         await context.runSteps([{ verb: 'expectText', text: marker }])
         await context.screenshot(`${type}-${scenario}-completed`)

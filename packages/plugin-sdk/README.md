@@ -7,6 +7,7 @@ Host platform SDK providing domain clients and defining Cherry Studio's plugin r
 | Intent | Where to look | Who owns the behavior |
 | --- | --- | --- |
 | Register a plugin, exchange RPC messages, define forge-proof events or manage storage | SDK root, `./server` and `./ui` | Plugin platform |
+| Check external modules in a plugin build or link finished entries | `./build` provides the server and UI module lists | Plugin platform |
 | Assemble UI host bridges and scope providers inside the app | `./host` (gated behind the `cherry-host` condition) | Host renderer |
 | Ask the host to perform an operation | The domain client supplied by the host | Host domain |
 | Render host UI inside a page | Component exports under `./ui` or `./ui/agent` | Host UI |

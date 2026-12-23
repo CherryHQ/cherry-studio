@@ -697,6 +697,9 @@ describe('AiStreamManager', () => {
     await vi.waitFor(() => expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-requested' }))
     expect(mgr.resolveToolApproval(topicId, 'call', 'approval', true)).toBe(true)
     expect(view?.messages[0]?.parts[0]).toMatchObject({ state: 'approval-responded', approval: { approved: true } })
+    expect(view?.messages[0]?.metadata?.stats?.runtimeTiming?.spans).toContainEqual(
+      expect.objectContaining({ kind: 'approval-wait', toolCallId: 'call', completedAt: expect.any(Number) })
+    )
     feed.close()
     sender.emit('destroyed')
   })

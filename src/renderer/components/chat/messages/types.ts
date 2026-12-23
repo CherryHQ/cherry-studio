@@ -198,6 +198,7 @@ export interface MessageToolApprovalMatch {
 
 export interface MessageToolApprovalInput {
   match: MessageToolApprovalMatch
+  denialDelivery?: 'steer' | 'followUp'
   approved: boolean
   reason?: string
   updatedInput?: Record<string, unknown>

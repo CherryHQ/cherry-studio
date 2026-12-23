@@ -24,7 +24,12 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import { expect, test } from '../fixture'
-import { customAssistantName, ensureCustomAssistant, linkAssistantKnowledge } from '../helpers/assistants'
+import {
+  customAssistantName,
+  ensureCustomAssistant,
+  linkAssistantKnowledge,
+  openAssistantEditor
+} from '../helpers/assistants'
 import { submitChatMarker } from '../helpers/chat'
 import { EMBEDDING_PROVIDER, ensureEmbeddingProvider, ensureKnowledgeBase, knowledgeName } from '../helpers/knowledge'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
@@ -76,7 +81,7 @@ test(...caseDefinition('K-01'), async ({ app, mainWindow }) => {
 
   await test.step('Query the persisted knowledge base and verify the answer and citations', async () => {
     await ensureCustomAssistant(app, page)
-    await page.getByRole('button', { name: `Edit Assistant: ${customAssistantName(app)}`, exact: true }).click()
+    await openAssistantEditor(page, customAssistantName(app))
     await linkAssistantKnowledge(page, knowledgeName(app))
 
     const sendQuestion = async () => {
@@ -972,7 +977,7 @@ test(...caseDefinition('MP-66'), async ({ app, mainWindow }, testInfo) => {
     const assistantRow = page.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
     await assistantRow.hover()
     await assistantRow.getByRole('button', { name: 'New Chat', exact: true }).click()
-    await page.getByRole('button', { name: `Edit Assistant: ${assistantName}`, exact: true }).click()
+    await openAssistantEditor(page, assistantName)
     await linkAssistantKnowledge(page, name)
     await page
       .locator('[data-ui~="chat.composer"] [contenteditable="true"]')

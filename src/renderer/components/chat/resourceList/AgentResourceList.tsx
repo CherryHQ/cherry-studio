@@ -81,11 +81,9 @@ type AgentResourceListProps = {
   activeSessionId?: string | null
   dataEnabled?: boolean
   historyRecordsActive?: boolean
-  manageAgentsActive?: boolean
   agentSessionsSource: AgentSessionsSource
   onAddAgent?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
-  onManageAgents?: () => void | Promise<void>
   onSelectSession: (sessionId: string, session: AgentSessionEntity) => void
   onSelectedAgentClick?: () => void | Promise<void>
   onCreateSession: (agentId: string) => Promise<AgentSessionEntity | null>
@@ -103,11 +101,9 @@ export function AgentResourceList({
   activeSessionId,
   dataEnabled = true,
   historyRecordsActive = false,
-  manageAgentsActive = false,
   agentSessionsSource,
   onAddAgent,
   onOpenHistoryRecords,
-  onManageAgents,
   onSelectSession,
   onSelectedAgentClick,
   onCreateSession,
@@ -691,8 +687,8 @@ export function AgentResourceList({
         variant="agent"
         items={items}
         selectedId={selectedId}
-        selectedClickId={manageAgentsActive ? null : activeAgentEntityId}
-        selectionSuppressed={manageAgentsActive || historyRecordsActive}
+        selectedClickId={activeAgentEntityId}
+        selectionSuppressed={historyRecordsActive}
         status={listStatus}
         ariaLabel={t('agent.sidebar_title')}
         defaultGroupLabel={t('agent.sidebar_title')}
@@ -701,11 +697,10 @@ export function AgentResourceList({
         onAdd={onAddAgent ?? (() => onShowMissingAgentSelection?.())}
         headerActions={
           <SessionListOptionsMenu
+            placement="agent-rail"
             historyRecordsActive={historyRecordsActive}
-            manageAgentsActive={manageAgentsActive}
             mode={sessionDisplayMode}
             onChange={(nextMode) => void setSessionDisplayMode(nextMode)}
-            onManageAgents={onManageAgents}
             onOpenHistoryRecords={onOpenHistoryRecords}
           />
         }

@@ -9,7 +9,9 @@ export const runActive = (live: LiveFacts): boolean => !live.idle && live.leftov
 export const startsTurn = (entry: HistoryEntry): boolean =>
   entry.kind === 'user' ||
   (entry.kind === 'marker' &&
-    (entry.marker.type === 'goal-round' || (entry.marker.type === 'subagent-notification' && !entry.marker.quiet)))
+    (entry.marker.type === 'goal-round' ||
+      entry.marker.type === 'shell-task-notification' ||
+      (entry.marker.type === 'subagent-notification' && !entry.marker.quiet)))
 
 /**
  * The turn a stop recorded under `key` names (H2): the last one begun before that record, or before now while it is not

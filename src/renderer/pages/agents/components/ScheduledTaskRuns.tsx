@@ -16,6 +16,8 @@ import {
 } from '@cherrystudio/ui'
 import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
+import { getProviderLabelKey } from '@renderer/i18n/label'
+import { classifyError, getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
 import { cn } from '@renderer/utils/style'
 import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
@@ -96,7 +98,16 @@ function presentRunDetail(run: AgentTaskRunListItem, t: TFunction): string | nul
   if (run.status === 'coalesced' || run.reasonCode === AGENT_TASK_RUN_COALESCED_REASON) {
     return t('scheduledTasks.run.coalescedReason')
   }
-  return run.result ?? run.error ?? null
+  if (run.result != null || !run.error) return run.result ?? null
+  // Raw provider bodies stay in the process dialog; the row names the cause in the UI language.
+  const error = { name: null, message: run.error, stack: null }
+  const classification = classifyError(error)
+  if (classification.category === 'unknown') return run.error
+  const providerId = getProviderAuthenticationFailure(error)?.providerId
+  return t(
+    classification.i18nKey,
+    providerId ? { provider: t(getProviderLabelKey(providerId, providerId)) } : undefined
+  )
 }
 
 /** Where a run's "View in conversation" leads: its report, or the bound conversation it is working from. */

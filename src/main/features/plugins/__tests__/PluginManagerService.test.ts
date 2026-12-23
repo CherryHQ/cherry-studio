@@ -13,6 +13,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
@@ -23,6 +24,7 @@ import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
+import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as registerBuiltinPlugins from '@main/services/plugins/registerBuiltinPlugins'
 import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
@@ -170,7 +172,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         return {
           get: (key: string) => {
             if (key === 'agent.skills.external_export.enabled') return false
-            if (key === 'feature.plugins.disabled_ids') return []
+
             return undefined
           },
           set: vi.fn()
@@ -280,8 +282,15 @@ describe('PluginManagerService (SQLite integration)', () => {
       )
       const [skill] = await dbh.db
         .insert(agentGlobalSkillTable)
-        .values({ name: folderName, folderName, source: 'plugin', sourcePluginId: 'acme-tools', contentHash: 'legacy' })
+        .values({ name: folderName, folderName, source: 'plugin', contentHash: 'legacy' })
         .returning()
+      pluginComponentService.upsertTx(dbh.db, {
+        pluginId: 'acme-tools',
+        kind: 'skill',
+        componentKey: folderName,
+        targetId: skill.id,
+        relativePath: null
+      })
       await dbh.db.insert(agentSkillTable).values({ agentId, skillId: skill.id, isEnabled: true })
     }
     const assignments = await dbh.db.select().from(agentSkillTable)
@@ -373,10 +382,16 @@ describe('PluginManagerService (SQLite integration)', () => {
         name: folderName,
         folderName,
         source: 'plugin',
-        sourcePluginId: 'acme-tools',
         contentHash: 'legacy'
       })
       .returning()
+    pluginComponentService.upsertTx(dbh.db, {
+      pluginId: 'acme-tools',
+      kind: 'skill',
+      componentKey: folderName,
+      targetId: skill.id,
+      relativePath: null
+    })
     const root = path.join(tempRoot, 'app.userdata.data', '.plugin-uninstalls')
     const pending = path.join(root, 'acme-tools')
     const privateDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
@@ -484,9 +499,17 @@ describe('PluginManagerService (SQLite integration)', () => {
     const folderName = 'legacy-tool'
     const dir = path.join(tempRoot, 'skills', folderName)
     writeFile(dir, 'SKILL.md', '---\nname: legacy-tool\ndescription: Old plugin skill\n---\n# Tool\n')
-    await dbh.db
+    const [legacySkill] = await dbh.db
       .insert(agentGlobalSkillTable)
-      .values({ name: folderName, folderName, source: 'plugin', sourcePluginId: 'acme-tools', contentHash: 'legacy' })
+      .values({ name: folderName, folderName, source: 'plugin', contentHash: 'legacy' })
+      .returning()
+    pluginComponentService.upsertTx(dbh.db, {
+      pluginId: 'acme-tools',
+      kind: 'skill',
+      componentKey: folderName,
+      targetId: legacySkill.id,
+      relativePath: null
+    })
     const rename = fs.renameSync
     const blocked = vi.spyOn(fs, 'renameSync').mockImplementation((file, destination) => {
       if (file === dir) throw Object.assign(new Error('legacy access denied'), { code: 'EPERM' })
@@ -537,14 +560,217 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(installed.runtimeState).not.toBe('active')
   })
 
+  it('shares settings with the automation and Gen UI plugins without granting the other surface', async () => {
+    const values = new Map<string, boolean>([
+      ['app.browser.agent_control.enabled', false],
+      ['app.computer_use.agent_control.enabled', true],
+      ['chat.gen_ui.enabled', false]
+    ])
+    const listeners = new Map<string, () => void>()
+    const set = vi.fn(async (key: string, value: boolean) => {
+      values.set(key, value)
+      listeners.get(key)?.()
+    })
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    vi.mocked(application.get).mockImplementation((name) =>
+      name === 'PreferenceService'
+        ? ({
+            get: (key: string) => values.get(key) ?? [],
+            set,
+            subscribeChange(key: string, handler: () => void) {
+              listeners.set(key, handler)
+              return () => listeners.delete(key)
+            }
+          } as never)
+        : baseGet(name)
+    )
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const modules = registerBuiltinPlugins
+      .getBuiltinServerPlugins()
+      .filter((mod) => ['builtin.browser', 'builtin.computer-use', 'builtin.gen-ui'].includes(mod.id))
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(modules)
+    const addSkill = (folderName: string) =>
+      agentGlobalSkillService.insert({ name: folderName, folderName, source: 'builtin', contentHash: 'legacy' })
+    const browser = addSkill('cherry-browser')
+    const computer = addSkill('cherry-computer')
+    await manager._doInit()
+    try {
+      expect(await manager.getCatalogItem('builtin.browser')).toMatchObject({
+        installState: 'installed-disabled',
+        skills: [{ installedSkillId: browser.id }],
+        mcpServers: [{ name: 'automation', tools: ['js', 'reset'] }]
+      })
+      expect(await manager.getCatalogItem('builtin.computer-use')).toMatchObject({
+        mcpServers: [{ name: 'automation', tools: ['js', 'reset'] }]
+      })
+      expect(agentGlobalSkillService.getById(browser.id)?.isGlobalEnabled).toBe(false)
+      expect(agentGlobalSkillService.getById(computer.id)?.isGlobalEnabled).toBe(true)
+      await manager.setEnabled('builtin.browser', true)
+      expect(set).toHaveBeenCalledWith('app.browser.agent_control.enabled', true)
+      await set('app.computer_use.agent_control.enabled', false)
+      await vi.waitFor(() => expect(registry.getRuntime('builtin.computer-use').runtimeState).toBe('disposed'))
+      expect(agentGlobalSkillService.getById(browser.id)?.isGlobalEnabled).toBe(true)
+      expect(agentGlobalSkillService.getById(computer.id)?.isGlobalEnabled).toBe(false)
+      await set('chat.gen_ui.enabled', true)
+      await vi.waitFor(() => expect(registry.getRuntime('builtin.gen-ui').runtimeState).toBe('active'))
+      expect(await manager.getCatalogItem('builtin.gen-ui')).toMatchObject({
+        mcpServers: [{ key: 'mcp', tools: ['render_ui'] }]
+      })
+      await manager.setEnabled('builtin.gen-ui', false)
+      expect(values.get('chat.gen_ui.enabled')).toBe(false)
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+      await registry._doDestroy()
+    }
+    expect(listeners.size).toBe(0)
+  })
+
+  it('withholds the bundled scheduling workflow from agents that disabled cron', async () => {
+    const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await dbh.db.insert(agentTable).values({
+      id: agentId,
+      type: 'claude-code',
+      name: 'Agent',
+      instructions: '',
+      orderKey: 'a0',
+      disabledTools: ['mcp__schedules__cron']
+    })
+    const skill = agentGlobalSkillService.insert({
+      name: 'Schedules',
+      contentHash: 'v1',
+      source: 'builtin',
+      folderName: 'cherry-schedules'
+    })
+    expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(true)
+    expect((await skillService.list({ agentId })).some((row) => row.id === skill.id)).toBe(false)
+  })
+
+  it('does not claim a Code Mate folder owned by a different CLI namespace', () => {
+    const skill = agentGlobalSkillService.insert({
+      name: 'OpenClaw',
+      contentHash: 'other',
+      source: 'builtin',
+      folderName: 'code-mate-openclaw',
+      namespace: 'code-cli:pi'
+    })
+    expect(agentGlobalSkillService.getById(skill.id)?.sourcePluginId).toBeNull()
+    expect(agentGlobalSkillService.listBySourcePluginId('builtin.code-mate')).toEqual([])
+  })
+
+  it('broadcasts built-in skill changes after refreshing access and ignores standalone skills', async () => {
+    const pluginId = 'builtin.files'
+    const name = 'office-transform'
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const files = registerBuiltinPlugins.getBuiltinServerPlugins().filter((mod) => mod.id === pluginId)
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(files)
+    const skill = agentGlobalSkillService.insert({ name, folderName: name, source: 'builtin', contentHash: 'a' })
+    const standalone = agentGlobalSkillService.insert({
+      name: 'standalone',
+      folderName: 'standalone',
+      source: 'local',
+      contentHash: 'b'
+    })
+    await manager._doInit()
+    try {
+      const snapshots: { payload: unknown; disabledSkills: string[] }[] = []
+      broadcastSpy.mockImplementation((event, payload) => {
+        if (event === 'plugin.access_changed') {
+          snapshots.push({ payload, disabledSkills: manager.getBuiltinAccess(pluginId).disabledSkills })
+        }
+      })
+      agentGlobalSkillService.updateGlobalEnabled(skill.id, false)
+      agentGlobalSkillService.updateGlobalEnabled(skill.id, true)
+      expect(agentGlobalSkillService.updateGlobalEnabled(standalone.id, false)?.isGlobalEnabled).toBe(false)
+      expect(snapshots).toEqual([
+        { payload: { pluginId }, disabledSkills: [name] },
+        { payload: { pluginId }, disabledSkills: [] }
+      ])
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+      await registry._doDestroy()
+    }
+  })
+
+  it.each([
+    ['builtin.code-mate', 'code-mate-openclaw'],
+    ['builtin.files', 'office-transform'],
+    ['builtin.extensions', 'skill-creator'],
+    ['builtin.extensions', 'find-skills']
+  ] as const)('keeps the existing skill and its preferences across %s toggles', async (pluginId, folderName) => {
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const mods = registerBuiltinPlugins
+      .getBuiltinServerPlugins()
+      .filter((mod) => [pluginId, 'builtin.schedules'].includes(mod.id))
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(mods)
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    let disabled: string[] = []
+    vi.mocked(application.get).mockImplementation((name) => {
+      if (name === 'PreferenceService')
+        return {
+          get: () => disabled,
+          set: async (_key: string, ids: string[]) => {
+            disabled = ids
+          }
+        } as never
+      return baseGet(name)
+    })
+    const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', model: null, orderKey: 'a0' })
+    const skill = agentGlobalSkillService.insert({
+      name: folderName,
+      contentHash: 'legacy',
+      source: 'builtin',
+      namespace: pluginId === 'builtin.code-mate' ? 'code-cli:openclaw' : null,
+      folderName
+    })
+    agentGlobalSkillService.upsertJoin(agentId, skill.id, false)
+    await manager._doInit()
+    try {
+      expect(await manager.getCatalogItem('builtin.schedules')).toMatchObject({
+        mcpServers: [{ name: 'schedules', type: 'inMemory' }]
+      })
+      await manager.setEnabled(pluginId, false)
+      expect((await skillService.list({ agentId })).some((row) => row.id === skill.id)).toBe(false)
+      const catalog = await manager.getCatalogItem(pluginId)
+      expect(catalog?.skills.filter((entry) => entry.installedSkillId)).toMatchObject([{ installedSkillId: skill.id }])
+      const expectedUninstalled =
+        pluginId === 'builtin.extensions'
+          ? [
+              folderName === 'find-skills' ? 'skill-creator' : 'find-skills',
+              'cherry-cli-manager',
+              'skills-manager',
+              'cherry-skill-marketplace'
+            ]
+          : []
+      expect(catalog?.skills.filter((entry) => !entry.installedSkillId).map((entry) => entry.name)).toEqual(
+        expectedUninstalled
+      )
+      expect(agentGlobalSkillService.getById(skill.id)).toMatchObject({
+        sourcePluginId: pluginId,
+        isGlobalEnabled: false
+      })
+      await manager.setEnabled(pluginId, true)
+      expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(true)
+      expect(agentGlobalSkillService.list({ agentId }).find((row) => row.id === skill.id)?.isEnabled).toBe(false)
+      agentGlobalSkillService.updateGlobalEnabled(skill.id, false)
+      await manager.setEnabled(pluginId, false)
+      await manager.setEnabled(pluginId, true)
+      expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(false)
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+      await registry._doDestroy()
+    }
+  })
+
   it('reserves a builtin ID and reports its persisted intent before runtime registration', async () => {
     const mod = defineServerPlugin({ id: 'acme-tools', version: '2.0.0' })
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([mod])
-    const baseGet = vi.mocked(application.get).getMockImplementation()!
-    vi.mocked(application.get).mockImplementation((name) => {
-      if (name === 'PreferenceService') return { get: () => [mod.id] } as never
-      return baseGet(name)
-    })
+    builtinPluginState.update(mod.id, { kind: 'plugin', enabled: false })
     const expected = {
       id: mod.id,
       version: mod.version,
@@ -591,7 +817,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
-  it('owns builtin enablement through restart and publishes only after preference persistence', async () => {
+  it('owns builtin enablement through restart and publishes only after SQLite commit', async () => {
     const id = 'fixture.builtin'
     const token = defineProvider<{ id: string }>('fixture.provider')
     const setup = vi.fn((ctx: ServerPluginContext) => {
@@ -599,31 +825,32 @@ describe('PluginManagerService (SQLite integration)', () => {
     })
     const next = defineServerPlugin({ id, setup })
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([next])
-    const baseGet = vi.mocked(application.get).getMockImplementation()!
-    let disabled: string[] = []
-    const set = vi.fn(async (_key: string, ids: string[]) => {
-      disabled = ids
-    })
-    vi.mocked(application.get).mockImplementation((name) => {
-      if (name === 'PreferenceService') return { get: () => disabled, set } as never
-      return baseGet(name)
-    })
+    const failWrite = () =>
+      vi.spyOn(application.get('DbService'), 'withWriteTx').mockImplementationOnce(() => {
+        throw new Error('disk full')
+      })
+    const saved = () =>
+      dbh.db
+        .select()
+        .from(pluginTable)
+        .all()
+        .find((row) => row.id === id)?.enabled
     await manager._doInit()
     try {
       expect(setup).toHaveBeenCalledTimes(1)
       broadcastSpy.mockClear()
-      set.mockRejectedValueOnce(new Error('disk full'))
+      failWrite()
       await expect(manager.setEnabled(id, false)).rejects.toThrow('disk full')
       expect(manager.listPlugins()).toMatchObject([{ id, runtimeState: 'active', installState: 'installed-enabled' }])
       expect(registry.getProvider(token, 'local')).toBeDefined()
       expect(broadcastSpy).not.toHaveBeenCalled()
       const stopped = await manager.setEnabled(id, false)
-      expect(disabled).toEqual([id])
+      expect(saved()).toBe(false)
       expect(registry.getProvider(token, 'local')).toBeUndefined()
       expect(broadcastSpy).toHaveBeenCalledExactlyOnceWith('plugin.state_changed', stopped)
       await manager._doStop()
       await expect(manager.setEnabled(id, true)).rejects.toThrow('Plugin manager is stopping')
-      expect(disabled).toEqual([id])
+      expect(saved()).toBe(false)
       await manager._doDestroy()
       await registry._doDestroy()
       BaseService.resetInstances()
@@ -632,7 +859,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       await manager._doInit()
       expect(manager.listPlugins()).toMatchObject([{ id, runtimeState: 'dormant', installState: 'installed-disabled' }])
       expect(setup).toHaveBeenCalledTimes(1)
-      set.mockRejectedValueOnce(new Error('disk full'))
+      failWrite()
       await expect(manager.setEnabled(id, true)).rejects.toThrow('disk full')
       expect(registry.getProvider(token, 'local')).toBeUndefined()
       await manager.clearData(id)
@@ -642,7 +869,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       const started = await manager.setEnabled(id, true)
       expect(setup).toHaveBeenCalledTimes(2)
       expect(registry.getProvider(token, 'local')).toBeDefined()
-      expect(disabled).toEqual([])
+      expect(saved()).toBe(true)
       expect(broadcastSpy).toHaveBeenCalledExactlyOnceWith('plugin.state_changed', started)
     } finally {
       await manager._doStop()
@@ -809,6 +1036,50 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
     expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools'))).toBe(false)
     expect((await manager.listCatalog()).some((entry) => entry.id === 'acme-tools')).toBe(false)
+  })
+
+  it('keeps an older colliding package manageable while starting the other builtins', async () => {
+    const reserved = path.join(tempRoot, 'reserved-prefix')
+    createSamplePackage(reserved, { name: 'builtin.future-plugin' })
+    await expect(manager.previewInstall({ kind: 'local_dir', target: reserved }, 'win-1')).rejects.toThrow(
+      /conflicts with a built-in/
+    )
+
+    const id = 'builtin.files'
+    const packageDir = path.join(tempRoot, 'packages', id)
+    createSamplePackage(packageDir, { name: id })
+    application.get('DbService').withWriteTx((tx) =>
+      pluginInstallationService.upsertTx(tx, {
+        id,
+        source: 'local',
+        sourceUrl: packageDir,
+        version: '1.0.0',
+        digest: 'legacy-digest'
+      })
+    )
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const modules = registerBuiltinPlugins
+      .getBuiltinServerPlugins()
+      .filter((mod) => [id, 'builtin.knowledge'].includes(mod.id))
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(modules)
+    await manager._doInit()
+    try {
+      expect(builtinPluginState.isShadowed(id)).toBe(true)
+      expect(manager.listPlugins().filter((item) => item.id === id)).toMatchObject([{ builtin: false }])
+      expect(await manager.getCatalogItem('builtin.knowledge')).toMatchObject({ builtin: true })
+      await manager.uninstall(id)
+      expect(pluginInstallationService.getById(id)).toBeNull()
+      expect(builtinPluginState.isShadowed(id)).toBe(false)
+      expect(manager.listPlugins().filter((item) => item.id === id)).toMatchObject([
+        { id, builtin: true, installState: 'installed-enabled', runtimeState: 'active' }
+      ])
+      expect(await manager.getCatalogItem(id)).toMatchObject({ id, builtin: true })
+      expect(registry.getRuntime(id).runtimeState).toBe('active')
+    } finally {
+      await manager._doDestroy()
+      await registry._doDestroy()
+      builtinPluginState.initialize([])
+    }
   })
 
   it('keeps an installation-only plugin setting cleared in either IPC order', async () => {
@@ -1792,10 +2063,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       orderKey: 'a0'
     })
 
-    const rawById = async (id: string) => {
-      const rows = await dbh.db.select().from(agentGlobalSkillTable)
-      return rows.find((r) => r.id === id)?.isEnabled
-    }
+    const rawById = (id: string) => pluginComponentService.getByTarget('skill', id)?.enabled
     const effectiveById = (id: string) => ({
       fromGet: agentGlobalSkillService.getById(id)?.isGlobalEnabled,
       fromList: agentGlobalSkillService.list().find((s) => s.id === id)?.isGlobalEnabled
@@ -1809,16 +2077,16 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(skillB).toBeDefined()
 
     // 1. Fresh install -> both skills raw true, effective true, both in list({ agentId })
-    expect(await rawById(skillA.id)).toBe(true)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).toEqual(expect.arrayContaining([skillA.id, skillB.id]))
 
     // 2. Individually disable A -> A raw false, effective false, absent from list({ agentId }); B unchanged
     agentGlobalSkillService.updateGlobalEnabled(skillA.id, false)
-    expect(await rawById(skillA.id)).toBe(false)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).not.toContain(skillA.id)
@@ -1826,8 +2094,8 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     // 3. Disable parent plugin -> raw unchanged (false / true), both effective false, neither in list({ agentId })
     await manager.setEnabled('acme-tools', false)
-    expect(await rawById(skillA.id)).toBe(false)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillA.id)
@@ -1835,8 +2103,8 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     // 4. Re-enable parent plugin -> A stays raw false / effective false / absent; B raw true / effective true / present
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillA.id)).toBe(false)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).not.toContain(skillA.id)
@@ -1845,22 +2113,22 @@ describe('PluginManagerService (SQLite integration)', () => {
     // 5. While parent disabled, disable B, then re-enable -> B raw false, effective false, absent
     await manager.setEnabled('acme-tools', false)
     agentGlobalSkillService.updateGlobalEnabled(skillB.id, false)
-    expect(await rawById(skillB.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(false)
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillB.id)
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillB.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(false)
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillB.id)
 
     // 6. While parent disabled, re-enable A, then re-enable parent -> A raw true, effective true, present
     await manager.setEnabled('acme-tools', false)
     agentGlobalSkillService.updateGlobalEnabled(skillA.id, true)
-    expect(await rawById(skillA.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillA.id)
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillA.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).toContain(skillA.id)
 
@@ -1877,9 +2145,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     const skillC = v2Skills.find((s) => s.name === 'acme-audit')!
     expect(skillC).toBeDefined()
 
-    expect(await rawById(skillA.id)).toBe(true)
-    expect(await rawById(skillB.id)).toBe(false)
-    expect(await rawById(skillC.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
+    expect(rawById(skillB.id)).toBe(false)
+    expect(rawById(skillC.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillC.id)).toEqual({ fromGet: false, fromList: false })
@@ -1888,9 +2156,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(agentSkillIds()).not.toContain(skillC.id)
 
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillA.id)).toBe(true)
-    expect(await rawById(skillB.id)).toBe(false)
-    expect(await rawById(skillC.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
+    expect(rawById(skillB.id)).toBe(false)
+    expect(rawById(skillC.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillC.id)).toEqual({ fromGet: true, fromList: true })

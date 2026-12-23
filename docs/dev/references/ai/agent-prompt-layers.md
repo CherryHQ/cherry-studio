@@ -1,6 +1,8 @@
 ---
 description: Precedence and lifecycle of agent prompt sources — System Prompt, workspace system.md, SOUL.md persona, and variables
 sources:
+  - src/main/services/plugins/builtin
+  - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/agents/prompt
   - packages/plugin-sdk/src/server/agent/index.ts
   - src/main/ai/runtime
@@ -51,15 +53,28 @@ skips the file lookup for sealed Agents. Each driver maps the common
 `{ base, append }` result into its SDK: Claude Code uses its preset/custom base,
 Pi uses system/append overrides. Runtime-
 native workspace context can still load according to that driver's trust
-boundary. Cherry-owned persona, memory, workspace-path, security, citation,
-artifact, create-tool, and language guidance is appended independently of the
-base. The shared `agents/prompt/` module builds tool instructions from references
-provided by the runtime. Those references follow the session's role, channel
-binding, and disabled tools. Configuration instructions list public argument
-names with optional ones marked because `codemode` does not show tool signatures.
-Internal approval fields stay out of the generated instructions. Claude Code calls `mcp__cherry-tools__…` directly. Pi and
+boundary. Cherry appends persona, memory, workspace-path, security, citation,
+and language guidance independently of the base.
+
+Workspace, Files, Web Search, Knowledge Base and Gen UI
+contribute editable tool guidance through their built-in plugin declarations. Claude Code receives each resolved section through
+its owning domain MCP server (`workspace`, `files`, `web-search`, `knowledge`, `gen-ui`) in `InitializeResult.instructions`. Pi renders the same sections
+in its host prompt with Pi call names. Native chat tools reuse the applicable
+Web Search, Knowledge Base and Gen UI sections. Web Search and Knowledge Base
+share one citations section. It names only the available lookup tools, including
+deferred first-party tools. A client replacement with the same name does not
+inherit the citation contract. Native search still receives the current date
+when the local Web Search plugin is disabled. The prompt editor retains the original section
+keys and overrides, including an empty replacement. Schedules supplies its own
+cron instructions independently of Agent Management. Tool references follow
+the session's role, channel binding, and disabled tools. Direct Claude tools and Pi Durable tools loaded
+via `tool_search` expose argument schemas through their tool definitions.
+Only `codemode` needs compact public configuration signatures in the prompt.
+Configuration and artifact guidance share one discovery hint in the first
+available section without a user override.
+Internal approval fields stay out of the generated instructions. Claude Code calls `mcp__<domain>__…` directly (for example `mcp__workspace__…`, `mcp__knowledge__…`, `mcp__files__…`). Pi and
 Pi Durable take theirs from `resolvePiToolCallForm`, which follows the session's
-actual exposure: `tools.mcp__cherry_tools__…()` inside `codemode` while codemode
+actual exposure: `tools.mcp__<domain_underscored>__…()` inside `codemode` while codemode
 is enabled; otherwise, on Pi Durable only, a direct call after `tool_search`
 loads the tool, because Durable defers MCP tools while Pi exposes them to
 codemode only and leaves `tool_search` inactive. With no path left, the
@@ -117,6 +132,12 @@ rebuilds the warm Claude Code connection before its next turn.
 
 ## Persona and onboarding
 
+The Onboarding plugin contributes the optional first-run instructions and the
+`complete_bootstrap` and `reset_bootstrap` actions on `config`. Agent Management
+contributes rename, status and channel actions. Disabling either plugin keeps
+the other actions available. Existing connections check the action owner again
+before execution. Turning off Onboarding preserves each Agent's completion state.
+
 Creating an Agent preserves an empty System Prompt; it does not supply a generic
 role. Having a configured System Prompt selects the kind of onboarding, not
 whether onboarding is complete. `bootstrap_completed: true` skips onboarding,
@@ -127,18 +148,18 @@ whether onboarding is complete. `bootstrap_completed: true` skips onboarding,
 
 Saving Agent configuration never writes `SOUL.md`, and editing `SOUL.md` never writes `agent.instructions`. Existing custom files are preserved.
 
-The memory context tells the Agent to apply its loaded persona in replies and
-introductions, personalize responses with the user profile, and consult durable
-facts when recalling decisions. The stable system prompt supplies the identity
-application rules and absolute storage paths; mutable file contents are loaded by runtime hooks.
+The Workspace plugin supplies the identity and storage guidance. Claude Code receives
+the resolved `memories` section through `workspace` during MCP initialization.
+Pi uses the same section in its host prompt. Runtime hooks load the mutable
+identity files separately, even when the tool is unavailable.
 
-The `agent-memory` MCP server owns memory tool instructions: updating durable
+The `workspace` MCP server owns memory tool instructions: updating durable
 facts, appending events, and searching journal history. Each runtime connection
-gets an in-process protocol instance bound to its Agent's storage. Disabling
-Memory unmounts this server and its instructions; it does not disable the
-SOUL.md, USER.md, or existing FACT.md snapshots. Pi exposes full MCP instructions
-through native namespace discovery, so basic identity application rules remain
-in the stable prompt independently of MCP discovery.
+gets an in-process protocol instance bound to its Agent's storage. The per-Agent
+memory tool restriction leaves identity snapshots intact. Disabling the global
+Memory plugin also removes the memory prompt and withdraws FACT.md from new
+snapshots. SOUL.md and USER.md still provide persona and profile context.
+Neither switch deletes stored files.
 
 Before each new turn, the harness checks `SOUL.md`, `USER.md`, and `memory/FACT.md`
 in Agent storage and delivers a complete `<agent_identity>` snapshot. This does

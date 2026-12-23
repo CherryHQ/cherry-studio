@@ -352,7 +352,7 @@ async function runScenario(context: ScenarioContext, scenario: Scenario) {
       baseUrl: mock.url + '/mcp',
       isActive: true,
       isTrusted: true,
-      disabledAutoApproveTools: []
+      toolSettings: {}
     })
     const model = `${prefix}::${modelId}` as const
     const name = `${prefix}-active`

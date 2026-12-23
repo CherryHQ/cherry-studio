@@ -9,7 +9,7 @@ import type { AgentConfiguration, AgentEntity } from '@shared/data/api/schemas/a
 
 export type AgentLabelProps = {
   agent:
-    | (Partial<Pick<AgentEntity, 'avatarSrc' | 'name' | 'localRuntime'>> & {
+    | (Partial<Pick<AgentEntity, 'id' | 'avatarSrc' | 'name' | 'localRuntime'>> & {
         configuration?: AgentConfiguration | null
       })
     | undefined
@@ -25,7 +25,7 @@ export type AgentLabelProps = {
 
 export const AgentLabel = ({ agent, avatarSize = 24, classNames, iconOnly }: AgentLabelProps) => {
   const { t } = useTranslation()
-  const emoji = getAgentAvatarFromConfiguration(agent?.configuration)
+  const emoji = getAgentAvatarFromConfiguration(agent?.configuration, undefined, agent?.id)
 
   return (
     <div

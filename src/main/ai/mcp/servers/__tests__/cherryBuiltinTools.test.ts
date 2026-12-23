@@ -1,4 +1,5 @@
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -73,7 +74,58 @@ vi.mock('@application', () => ({
   }
 }))
 
-const { createCherryToolsServer } = await import('../cherryBuiltinTools')
+const { createAppServer: _app } = await import('../appServer')
+void _app
+const { createExtensionsServer } = await import('../extensionsServer')
+const { createFilesServer } = await import('../filesServer')
+const { createGenUiServer } = await import('../genUiServer')
+const { createImageGenerationServer } = await import('../imageGenerationServer')
+const { createKnowledgeServer } = await import('../knowledgeServer')
+const { createSchedulesServer } = await import('../schedulesServer')
+const { createWebSearchServer } = await import('../webSearchServer')
+const { createWorkspaceServer } = await import('../workspaceServer')
+
+// Test-only shim preserving the historical single-connection assertions across the split domain servers.
+async function connectDomainClient(
+  name: string,
+  options: {
+    getKnowledgeAccess?: () => KnowledgeAccess
+    genUiEnabled?: boolean
+    channelLinked?: boolean
+    resourceCreateEnabled?: boolean
+    selfConfigEnabled?: boolean
+    disabledTools?: readonly string[]
+  } = {}
+): Promise<Client> {
+  const getKnowledgeAccess = options.getKnowledgeAccess ?? (() => ({ allKnowledgeBases: false, baseIds: KB_SCOPE }))
+  const makeServer = () => {
+    if (name === 'web_search' || name === 'web_fetch') return createWebSearchServer()
+    if (name.startsWith('kb_')) return createKnowledgeServer({ getKnowledgeAccess })
+    if (name === 'generate_image') return createImageGenerationServer()
+    if (name === 'render_ui') return createGenUiServer()
+    if (name === 'report_artifacts' || name === 'to_markdown')
+      return createFilesServer({
+        agentId: agentContext.agentId,
+        agentDataPath: agentContext.agentDataPath,
+        sessionId: agentContext.sessionId,
+        workspacePath: agentContext.workspacePath,
+        workspaceType: 'system',
+        hostFiles: false
+      })
+    if (name === 'cron' || name === 'notify') return createSchedulesServer({ ...agentContext })
+    if (name.startsWith('mcp_events_') || name.startsWith('mcp_task_') || name.startsWith('cli_'))
+      return createExtensionsServer({ ...agentContext, openEnvironment: true })
+    return createWorkspaceServer({
+      ...agentContext,
+      resourceCreateEnabled: options.resourceCreateEnabled,
+      selfConfigEnabled: options.selfConfigEnabled,
+      disabledTools: options.disabledTools
+    })
+  }
+  const client = await connectMcpTestClient(makeServer)
+  clients.push(client)
+  return client
+}
 
 type KnowledgeAccess = { allKnowledgeBases: boolean; baseIds: readonly string[] }
 type Result = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> }
@@ -92,21 +144,24 @@ const clients: Client[] = []
 
 /** A fresh connection, i.e. the factory's once-per-connection tool decisions run again. */
 async function connectCherryTools(
-  getKnowledgeAccess: () => KnowledgeAccess = () => ({ allKnowledgeBases: false, baseIds: KB_SCOPE })
+  getKnowledgeAccess: () => KnowledgeAccess = () => ({ allKnowledgeBases: false, baseIds: KB_SCOPE }),
+  serverTool = 'kb_read'
 ): Promise<Client> {
-  const client = await connectMcpTestClient(() => createCherryToolsServer({ ...agentContext, getKnowledgeAccess }))
-  clients.push(client)
-  return client
+  return connectDomainClient(serverTool, { getKnowledgeAccess })
 }
 
 const restrictedTo = (baseIds: readonly string[]) => () => ({ allKnowledgeBases: false, baseIds })
 
 async function callCherryTool(name: string, args: Record<string, unknown>, baseIds: readonly string[] = KB_SCOPE) {
-  return (await (await connectCherryTools(restrictedTo(baseIds))).callTool({ name, arguments: args })) as Result
+  return (await (await connectCherryTools(restrictedTo(baseIds), name)).callTool({ name, arguments: args })) as Result
 }
 
 async function listCherryTools(baseIds: readonly string[] = KB_SCOPE) {
-  return (await (await connectCherryTools(restrictedTo(baseIds))).listTools()).tools
+  const servers = ['web_search', 'kb_list', 'generate_image', 'report_artifacts', 'cron', 'cli_list', 'config']
+  const all = await Promise.all(
+    servers.map(async (tool) => (await (await connectCherryTools(restrictedTo(baseIds), tool)).listTools()).tools)
+  )
+  return all.flat()
 }
 
 function webResponse() {
@@ -124,10 +179,17 @@ function textOf(result: Result): string {
 }
 
 describe('cherry-tools render_ui', () => {
+  beforeEach(() => {
+    getPreference.mockImplementation((key) => key === 'chat.gen_ui.enabled')
+  })
+
   const connect = async (genUiEnabled: boolean) => {
-    const client = await connectMcpTestClient(() =>
-      createCherryToolsServer({ ...agentContext, genUiEnabled, getKnowledgeAccess: restrictedTo(KB_SCOPE) })
-    )
+    if (!genUiEnabled) {
+      const client = await connectMcpTestClient(() => createGenUiServer({ allowedTools: new Set() }))
+      clients.push(client)
+      return client
+    }
+    const client = await connectMcpTestClient(() => createGenUiServer())
     clients.push(client)
     return client
   }
@@ -138,9 +200,14 @@ describe('cherry-tools render_ui', () => {
 
   // Catches the session flag being ignored, which would hand render_ui to channel-linked sessions.
   it('registers render_ui, marked always-load, only when the session enables it', async () => {
-    const tool = (await (await connect(true)).listTools()).tools.find((entry) => entry.name === 'render_ui')
+    const client = await connect(true)
+    const tool = (await client.listTools()).tools.find((entry) => entry.name === 'render_ui')
     expect(tool?._meta).toEqual({ 'anthropic/alwaysLoad': true })
     expect((await (await connect(false)).listTools()).tools.map((entry) => entry.name)).not.toContain('render_ui')
+    getPreference.mockReturnValue(false)
+    expect((await client.listTools()).tools.map((entry) => entry.name)).not.toContain('render_ui')
+    const revoked = await client.callTool({ name: 'render_ui', arguments: {} })
+    expect(revoked.content).toEqual([expect.objectContaining({ text: expect.stringContaining('Tool disabled') })])
   })
 
   it('reports missing children and invalid sources in order without rejecting workspace files', async () => {
@@ -216,7 +283,10 @@ describe('cherry-tools builtin tools', () => {
 
   it('exposes every kb_* tool for unrestricted built-in Assistant access', async () => {
     const client = await connectCherryTools(() => ({ allKnowledgeBases: true, baseIds: [] }))
-    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
+    const { tools } = await client.listTools()
+    expect(tools.find((tool) => tool.name === 'kb_list')?.title).toBe('Browse knowledge bases')
+    expect(tools.filter((tool) => !tool.title?.trim()).map((tool) => tool.name)).toEqual([])
+    expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(['kb_search', 'kb_read', 'kb_list', 'kb_manage'])
     )
 
@@ -260,7 +330,7 @@ describe('cherry-tools builtin tools', () => {
       return new Promise(() => {})
     })
     const controller = new AbortController()
-    const pending = (await connectCherryTools()).callTool(
+    const pending = (await connectCherryTools(undefined, 'web_search')).callTool(
       { name: 'web_search', arguments: { query: 'hello' } },
       { signal: controller.signal }
     )
@@ -714,7 +784,7 @@ describe('cherry-tools builtin tools', () => {
   it('honors a painting model configured after the session started', async () => {
     // One connection: the factory's once-per-connection tool decisions must not pin the model.
     getPreference.mockReturnValue(null)
-    const client = await connectCherryTools()
+    const client = await connectCherryTools(undefined, 'generate_image')
 
     const before = (await client.callTool({ name: 'generate_image', arguments: { prompt: 'a cat' } })) as Result
     expect(textOf(before)).toContain('No painting model is configured')
@@ -738,7 +808,7 @@ describe('cherry-tools builtin tools', () => {
     } satisfies ImageGenerationSupport
     getPreference.mockReturnValue('dashscope::qwen-image-edit')
     getImageGenerationSupport.mockReturnValue(editOnly)
-    const client = await connectCherryTools()
+    const client = await connectCherryTools(undefined, 'generate_image')
 
     // The schema is registered once for the edit-only model, so it must not require `image_ids`.
     const tool = (await client.listTools()).tools.find(({ name }) => name === 'generate_image')!
@@ -777,6 +847,179 @@ describe('cherry-tools builtin tools', () => {
 describe('createCherryToolsServer tool registration', () => {
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
+  })
+
+  it('omits the config_update recommendation when the user disables that operation', async () => {
+    mockBuiltinPlugins([], { 'builtin.workspace': { tools: { mcp: { config_update: { enabled: false } } } } })
+    const client = await connectMcpTestClient(() => createWorkspaceServer({ ...agentContext, selfConfigEnabled: true }))
+    clients.push(client)
+    const tools = (await client.listTools()).tools
+    expect(tools.map((tool) => tool.name)).not.toContain('config_update')
+    expect(tools.find((tool) => tool.name === 'config')!.description).not.toContain('config_update')
+  })
+
+  it('revokes one lookup on an existing connection and filters new guidance without removing sibling tools', async () => {
+    try {
+      const old = await connectDomainClient('web_search')
+      const disabledServers: string[] = []
+      mockBuiltinPlugins([], {
+        'builtin.web-search': { disabledServers, tools: { mcp: { web_fetch: { enabled: false } } } }
+      })
+      const next = await connectDomainClient('web_search')
+      const names = (await next.listTools()).tools.map((t) => t.name)
+      expect(names).toContain('web_search')
+      expect(names).not.toContain('web_fetch')
+      expect((await old.callTool({ name: 'web_fetch', arguments: { urls: ['https://example.org'] } })).isError).toBe(
+        true
+      )
+      disabledServers.push('mcp')
+      expect((await next.listTools()).tools.some((t) => t.name === 'web_search')).toBe(false)
+      disabledServers.pop()
+      expect((await next.listTools()).tools.some((t) => t.name === 'web_fetch')).toBe(false)
+    } finally {
+      getPreference.mockReset()
+    }
+  })
+
+  it('returns only the guidance applicable to the connected session during initialization', async () => {
+    mockBuiltinPlugins([])
+    const { buildAgentPrompt } = await import('@main/ai/agents/prompt/buildAgentPrompt')
+    const os = await import('node:os')
+    const render = async (channelLinked: boolean) => {
+      const prompt = await buildAgentPrompt({
+        workspacePath: os.tmpdir(),
+        agentDataPath: os.tmpdir(),
+        agent: { name: 'Agent', instructions: '', configuration: { bootstrap_completed: true }, modelName: null },
+        channelLinked,
+        includeKnowledgeCitations: false,
+        genUiTool: channelLinked ? undefined : '`mcp__gen-ui__render_ui`',
+        referenceTool: (server, tool) =>
+          server === 'workspace' && tool === 'create_assistant' ? undefined : `\`mcp__${server}__${tool}\``,
+        pluginContext: null,
+        effectiveLanguage: null
+      })
+      return prompt.mcpInstructions
+    }
+    const instructions = await render(false)
+    expect(instructions.match(/## Citations/g)).toHaveLength(1)
+    expect(instructions).toContain('`mcp__web-search__web_search` / `mcp__web-search__web_fetch`')
+    expect(instructions).not.toContain('kb_search')
+    expect(instructions).toContain('## Pictures')
+    expect(instructions).toContain('## Inline UI')
+    expect(instructions).toContain('create_agent')
+    expect(instructions).not.toContain('create_assistant')
+    expect(instructions.match(/## Reporting deliverables/g)).toHaveLength(1)
+    const linked = await render(true)
+    expect(linked).not.toContain('## Pictures')
+    expect(linked).not.toContain('## Inline UI')
+  })
+
+  it('keeps config actions unified on builtin.workspace and rejects calls when disabled', async () => {
+    const disabled: string[] = []
+    mockBuiltinPlugins(disabled)
+    try {
+      const active = await connectDomainClient('config')
+      const before = (await active.listTools()).tools.find((tool) => tool.name === 'config')
+      expect(before?.inputSchema.properties?.action).toMatchObject({
+        enum: [
+          'status',
+          'rename',
+          'add_channel',
+          'update_channel',
+          'remove_channel',
+          'reconnect_channel',
+          'complete_bootstrap',
+          'reset_bootstrap'
+        ]
+      })
+      disabled.push('builtin.workspace')
+      expect(await active.callTool({ name: 'config', arguments: { action: 'status' } })).toMatchObject({
+        isError: true,
+        content: [expect.objectContaining({ text: expect.stringContaining('disabled') })]
+      })
+      const next = await connectDomainClient('config')
+      expect((await next.listTools()).tools.map((t) => t.name)).not.toContain('config')
+    } finally {
+      getPreference.mockReset()
+    }
+  })
+
+  it.each([
+    [
+      'builtin.files',
+      'report_artifacts',
+      ['report_artifacts', 'to_markdown'],
+      { artifacts: [{ path: 'report.md', description: 'Report' }], summary: 'Done' }
+    ],
+    [
+      'builtin.extensions',
+      'mcp_events_list',
+      ['mcp_events_list', 'mcp_events_watch', 'mcp_events_unwatch', 'cli_list', 'cli_search', 'cli_install'],
+      {}
+    ],
+    ['builtin.schedules', 'notify', ['notify', 'cron'], { message: 'test' }],
+    [
+      'builtin.workspace',
+      'session_list',
+      [
+        'session_list',
+        'agent_list',
+        'session_search',
+        'session_read',
+        'session_rename',
+        'session_create',
+        'delegation_cancel',
+        'agent_delegate',
+        'session_deliveries',
+        'session_send'
+      ],
+      {}
+    ],
+    ['builtin.image-generation', 'generate_image', ['generate_image'], { prompt: 'cat' }],
+    ['builtin.web-search', 'web_search', ['web_search', 'web_fetch'], { query: 'cats' }],
+    ['builtin.knowledge', 'kb_list', ['kb_list', 'kb_read', 'kb_search', 'kb_manage'], {}]
+  ] as const)('withdraws only %s and rejects calls from existing connections', async (id, target, tools, args) => {
+    const disabled: string[] = []
+    mockBuiltinPlugins(disabled)
+    try {
+      const active = await connectDomainClient(target)
+      const before = (await active.listTools()).tools.map((t) => t.name)
+      expect(before).toEqual(expect.arrayContaining([...tools]))
+      disabled.push(id)
+      const stale = await active.callTool({ name: target, arguments: args })
+      expect(stale).toMatchObject({
+        isError: true,
+        content: [expect.objectContaining({ text: expect.stringContaining('disabled') })]
+      })
+      const next = await connectDomainClient(target)
+      expect((await next.listTools()).tools.map((t) => t.name)).not.toEqual(expect.arrayContaining([target]))
+      for (const tool of tools) {
+        expect((await next.listTools()).tools.map((t) => t.name)).not.toContain(tool)
+      }
+    } finally {
+      getPreference.mockReset()
+    }
+  })
+
+  it('withdraws schedule guidance and blocks stale cron calls when Schedules is disabled', async () => {
+    mockBuiltinPlugins()
+    try {
+      const active = await connectDomainClient('cron')
+      const kb = await connectDomainClient('kb_read')
+      expect(active.getInstructions()).toContain('Use cron only when the user asks for scheduled or recurring work')
+      expect((await active.listTools()).tools.some((tool) => tool.name === 'cron')).toBe(true)
+      mockBuiltinPlugins(['builtin.schedules'])
+      const stale = await active.callTool({ name: 'cron', arguments: { action: 'list' } })
+      expect(stale).toMatchObject({
+        isError: true,
+        content: [expect.objectContaining({ text: expect.stringContaining('disabled') })]
+      })
+      const disabled = await connectDomainClient('cron')
+      expect((await disabled.listTools()).tools.map((tool) => tool.name)).not.toContain('cron')
+      expect((await kb.listTools()).tools.map((tool) => tool.name)).toContain('kb_read')
+    } finally {
+      getPreference.mockReset()
+    }
   })
 
   it('advertises cron timeout_minutes as a concrete number for Gemini-compatible runtimes', async () => {

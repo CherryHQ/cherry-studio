@@ -14,6 +14,7 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useModelById } from '@renderer/hooks/useModel'
 import { useInstalledSkills } from '@renderer/hooks/useSkills'
 import { permissionModeCards } from '@renderer/utils/agent'
+import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { isQrLoginChannel } from '@shared/data/api/schemas/agentChannels'
 
 import { getAgentBuiltinTools } from '../components/builtinTools'
@@ -338,7 +339,9 @@ export function ResourceCreateResultView({
           <SummaryRow label={t('library.config.agent.section.tools.tab.tools')}>
             {isAgent
               ? t('library.config.dialogs.create.result.tools_enabled', {
-                  enabled: builtinTools.filter((tool) => !disabledTools.has(tool.id)).length,
+                  enabled: builtinTools.filter(
+                    (tool) => !disabledTools.has(tool.id) && !isAgentMcpToolDisabled(tool.id, disabledTools)
+                  ).length,
                   total: builtinTools.length
                 })
               : values.enableWebSearch
