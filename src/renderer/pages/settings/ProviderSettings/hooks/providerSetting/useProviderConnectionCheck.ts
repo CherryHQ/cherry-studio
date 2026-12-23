@@ -92,7 +92,8 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
           modelName: model.name,
           category: error instanceof ModelCheckCredentialsError ? 'auth' : undefined,
           actions: {
-            retry: async () => (await startSingleModelCheck({ model, keySelection, notify: false })) === 'passed'
+            retry: async () =>
+              (await startSingleModelCheck({ model, keySelection, notify: false, isFailureShownInline })) === 'passed'
           },
           isCurrent: () => feedbackScope.active
         })
@@ -163,9 +164,11 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         }
         // Mixed failures use credential order; keep the aggregate for the results panel.
         const error = keyResults.find((keyResult) => keyResult.kind === 'failed')?.error ?? result.error
+        // One failure keeps one Details occurrence: the open dialog's inline notice already carries it,
+        // and a toast retry that returns without throwing closes its toast.
+        if (isFailureShownInline?.()) return 'failed' as const
         if (!notify) throw error ?? new Error(i18n.t('settings.models.check.failed_to_start'))
-        // One failure keeps one Details occurrence: the open dialog's inline notice already carries it.
-        if (!isFailureShownInline?.()) reportFailure(error)
+        reportFailure(error)
         return 'failed' as const
       } catch (error) {
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
