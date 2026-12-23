@@ -12,7 +12,7 @@ import {
 } from '../../observability'
 import { clearHttpTracePayloads } from '../../observability/httpTracePayloads'
 import { customFetch, HTTP_TRACE_FINAL_BODY_SLOT, type HttpTraceFinalBodySlot } from '../customFetch'
-import { DEFAULT_GZIP_MIN_BYTES, withGzipRequestBody } from '../gzipRequestBody'
+import { DEFAULT_GZIP_MIN_BYTES, tryGzipJsonBody, withGzipRequestBody } from '../gzipRequestBody'
 
 const URL_TARGET = 'https://open.cherryin.net/v1/chat/completions'
 
@@ -253,5 +253,17 @@ describe('withGzipRequestBody', () => {
     expect(redirectInit?.method).toBe('GET')
     expect(redirectInit?.body).toBeUndefined()
     expect(new Headers(redirectInit?.headers).get('content-encoding')).toBeNull()
+  })
+
+  it('respects maxUncompressedBytes in tryGzipJsonBody', async () => {
+    const withinLimit = JSON.stringify({ pad: 'a'.repeat(1500) })
+    const overLimit = JSON.stringify({ pad: 'a'.repeat(2500) })
+    const limit = 2048
+
+    const compressed = await tryGzipJsonBody(withinLimit, { maxUncompressedBytes: limit })
+    expect(compressed).toBeInstanceOf(Uint8Array)
+    expect(Buffer.from(gunzipSync(compressed!)).toString('utf8')).toBe(withinLimit)
+
+    await expect(tryGzipJsonBody(overLimit, { maxUncompressedBytes: limit })).resolves.toBeNull()
   })
 })

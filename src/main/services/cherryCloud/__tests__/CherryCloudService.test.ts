@@ -1,4 +1,5 @@
-import { createHash, createHmac } from 'node:crypto'
+import { createHash, createHmac, createPublicKey, verify } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
 
 import { AccountsPortalError } from '@cherryinternal/accounts-portal/client'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -3315,6 +3316,168 @@ describe('CherryCloudService', () => {
 
         expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([])
       })
+
+      it('still marks a large gzipped standalone model request refused on 429', async () => {
+        const service = await signedInWithCatalog()
+        const body = JSON.stringify({
+          model: 'free-default',
+          messages: [{ role: 'user', content: 'quota check '.repeat(150) }]
+        })
+        mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+        stallAccountRefresh()
+
+        await service.modelFetch('/v1/messages', { method: 'POST', body })
+
+        const [[, init]] = requestCalls('/v1/messages')
+        expect(new Headers(init.headers).get('Content-Encoding')).toBe('gzip')
+        expect(exhaustedModelIds(service)).toEqual([freeDefault])
+      })
+    })
+  })
+
+  describe('model request gzip compression', () => {
+    const verifyDeviceSignature = (
+      publicKeyBase64Url: string,
+      method: string,
+      requestTarget: string,
+      headers: Headers,
+      wireBody: Uint8Array
+    ) => {
+      const bodyHash = createHash('sha256').update(wireBody).digest('hex')
+      expect(headers.get('Cherry-Body-SHA256')).toBe(bodyHash)
+      const canonical = [
+        'cherry-device-signature-v2',
+        method.toUpperCase(),
+        requestTarget,
+        headers.get('Cherry-Timestamp') ?? '',
+        headers.get('Cherry-Request-ID') ?? '',
+        bodyHash,
+        headers.get('Idempotency-Key') ?? '',
+        headers.get('Cherry-Machine-Code') ?? ''
+      ].join('\n')
+      const spkiPrefix = Buffer.from('302a300506032b6570032100', 'hex')
+      const key = createPublicKey({
+        key: Buffer.concat([spkiPrefix, Buffer.from(publicKeyBase64Url, 'base64url')]),
+        format: 'der',
+        type: 'spki'
+      })
+      return verify(
+        null,
+        Buffer.from(canonical, 'utf8'),
+        key,
+        Buffer.from(headers.get('Cherry-Signature') ?? '', 'base64url')
+      )
+    }
+
+    it.each(['/v1/messages', '/v1/chat/completions'])(
+      'gzips large signed POST %s bodies and signs the compressed wire bytes',
+      async (path) => {
+        const service = await createSignedInService()
+        const payload = {
+          model: 'claude-sonnet',
+          messages: [{ role: 'user', content: 'hello cherry cloud '.repeat(120) }]
+        }
+        const body = JSON.stringify(payload)
+        mockCloudRoute(path, jsonResponse({ id: 'ok' }))
+
+        const response = await service.modelFetch(path, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': String(Buffer.byteLength(body, 'utf8')),
+            'Content-Encoding': 'br'
+          },
+          body
+        })
+
+        expect(response.status).toBe(200)
+        const [[, init]] = requestCalls(path)
+        const headers = new Headers(init.headers)
+        expect(headers.get('Content-Encoding')).toBe('gzip')
+        expect(headers.get('Content-Length')).toBeNull()
+        const wireBody = init.body as Uint8Array
+        expect(wireBody).toBeInstanceOf(Uint8Array)
+        expect(Buffer.from(gunzipSync(wireBody)).toString('utf8')).toBe(body)
+        expect(verifyDeviceSignature(mocks.savedDevice!.publicKey, 'POST', path, headers, wireBody)).toBe(true)
+      }
+    )
+
+    it('does not compress non-model signed POST routes', async () => {
+      const service = await createSignedInService()
+      const body = JSON.stringify({ pad: 'a'.repeat(2048) })
+      mockCloudRoute('/api/v1/amd/desktop/entry', jsonResponse({ ok: true }))
+
+      const response = await service.authenticatedFetch('/api/v1/amd/desktop/entry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body
+      })
+
+      expect(response.status).toBe(200)
+      const [[, init]] = requestCalls('/api/v1/amd/desktop/entry')
+      const headers = new Headers(init.headers)
+      expect(headers.get('Content-Encoding')).toBeNull()
+      const wireBody = init.body as Uint8Array
+      expect(Buffer.from(wireBody).toString('utf8')).toBe(body)
+      expect(
+        verifyDeviceSignature(mocks.savedDevice!.publicKey, 'POST', '/api/v1/amd/desktop/entry', headers, wireBody)
+      ).toBe(true)
+    })
+
+    it('gzips large guest model POST bodies and computes HMAC over the compressed wire bytes', async () => {
+      const service = await createService()
+      const body = JSON.stringify({
+        model: 'guest-model',
+        messages: [{ role: 'user', content: 'guest payload '.repeat(150) }]
+      })
+      mockCloudRoute('/v1/chat/completions', jsonResponse({ id: 'done' }))
+
+      const response = await service.modelFetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body, 'utf8')) },
+        body
+      })
+
+      expect(response.status).toBe(200)
+      const [[, init]] = requestCalls('/v1/chat/completions')
+      const headers = new Headers(init.headers)
+      const timestamp = headers.get('X-Timestamp')
+      expect(headers.get('Content-Encoding')).toBe('gzip')
+      expect(headers.get('Content-Length')).toBeNull()
+      const wireBody = init.body as Uint8Array
+      expect(wireBody).toBeInstanceOf(Uint8Array)
+      expect(Buffer.from(gunzipSync(wireBody)).toString('utf8')).toBe(body)
+      expect(headers.get('X-Signature')).toBe(
+        createHmac('sha256', 'cloud-login-test-secret')
+          .update(`POST\n/v1/chat/completions\n\ncherry-studio\n${timestamp}\n`)
+          .update(wireBody)
+          .digest('hex')
+      )
+    })
+
+    it('sends guest model POST bodies above 4 MiB uncompressed', async () => {
+      const service = await createService()
+      const padLength = 4 * 1024 * 1024 + 1
+      const body = JSON.stringify({ model: 'guest-model', pad: 'a'.repeat(padLength) })
+      mockCloudRoute('/v1/chat/completions', jsonResponse({ id: 'done' }))
+
+      const response = await service.modelFetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body
+      })
+
+      expect(response.status).toBe(200)
+      const [[, init]] = requestCalls('/v1/chat/completions')
+      const headers = new Headers(init.headers)
+      const timestamp = headers.get('X-Timestamp')
+      expect(headers.get('Content-Encoding')).toBeNull()
+      expect(init.body).toBe(body)
+      expect(headers.get('X-Signature')).toBe(
+        createHmac('sha256', 'cloud-login-test-secret')
+          .update(`POST\n/v1/chat/completions\n\ncherry-studio\n${timestamp}\n${body}`)
+          .digest('hex')
+      )
     })
   })
 
