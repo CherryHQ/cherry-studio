@@ -274,7 +274,7 @@ describe('AgentTaskService active-Agent read contract', () => {
   it('projects audit records into the desktop run log', () => {
     seedAgent('owner')
     const taskId = seedTask('task', 'owner')
-    seedJob(taskId, 'queued', { status: 'pending', scheduledAt: 1 })
+    seedJob(taskId, 'queued', { status: 'pending', scheduledAt: 1, startedAt: null })
     seedJob(taskId, 'in-flight', { status: 'running', startedAt: 1000, scheduledAt: 2 })
     seedJob(taskId, 'stopping', {
       status: 'running',
@@ -332,8 +332,14 @@ describe('AgentTaskService active-Agent read contract', () => {
     )
 
     const byId = new Map(agentTaskService.getTaskLogs(taskId).logs.map((log) => [log.id, log]))
-    expect(byId.get('queued')).toMatchObject({ status: 'running', durationMs: null, trigger: 'schedule' })
-    expect(byId.get('in-flight')).toMatchObject({ status: 'running', durationMs: null })
+    expect(byId.get('queued')).toMatchObject({ status: 'queued', durationMs: null, trigger: 'schedule' })
+    const queuedInHistory = agentTaskService.listAllRuns({ taskId, limit: 10 }).runs.find((run) => run.id === 'queued')
+    expect(queuedInHistory).toMatchObject({ status: 'queued', durationMs: null })
+    expect(byId.get('in-flight')).toMatchObject({
+      status: 'running',
+      startedAt: new Date(1000).toISOString(),
+      durationMs: null
+    })
     expect(byId.get('stopping')).toMatchObject({ status: 'cancelled', durationMs: 10_000 })
     expect(byId.get('stopping-unstarted')).toMatchObject({ status: 'cancelled', durationMs: null })
     expect(byId.get('late-cancel')).toMatchObject({ status: 'completed', durationMs: 4000 })
