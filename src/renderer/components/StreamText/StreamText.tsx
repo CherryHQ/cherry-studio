@@ -62,10 +62,7 @@ export function StreamText({
   const started = hasSource && (!markdown || rendered)
   const waiting = !started && (!!notifyStart || (wait && busy))
   useLayoutEffect(() => {
-    if (!started) return
-    if (notifyStart) notifyStart()
-    // The wait can unmount one commit after the first letters appear.
-    else paint.current?.clearWait()
+    if (started) notifyStart?.()
   }, [started, notifyStart])
   useLayoutEffect(() => {
     if (!hasSource) {

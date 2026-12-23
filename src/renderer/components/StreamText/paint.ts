@@ -3,7 +3,6 @@ import { streamFrameService } from '@renderer/services/StreamFrameService'
 import { graphemes } from '@renderer/utils/streamUnits'
 
 import { sourceCode, type Settings } from './settings'
-import { clearWaitUnderText } from './StreamWait'
 
 interface Letter {
   range: Range
@@ -151,11 +150,6 @@ export class StreamPaint {
     this.observer.disconnect()
   }
 
-  clearWait() {
-    const first = this.letters.at(-1)
-    if (first) clearWaitUnderText(first.range)
-  }
-
   willAdvance() {
     streamFrameService.cancel(this.draw)
   }
@@ -177,7 +171,6 @@ export class StreamPaint {
     if (this.motion.matches || !this.root.isConnected) return this.stop()
     if (this.dirty) {
       this.letters = movingLetters(this.root, this.source, this.births, this.settings.effect !== 'soft')
-      this.clearWait()
       this.dirty = false
     }
     const dark =

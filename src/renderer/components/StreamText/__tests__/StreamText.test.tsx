@@ -24,6 +24,21 @@ describe('stream presentation', () => {
     vi.restoreAllMocks()
   })
 
+  it('shows only a delayed text status until the first reply appears', async () => {
+    vi.useFakeTimers()
+    const view = render(<StreamText live wait markdown source="" />)
+    await act(async () => vi.advanceTimersByTimeAsync(299))
+    expect(view.queryByRole('status')).toBeNull()
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    const status = view.getByRole('status')
+    expect(status.textContent).toBeTruthy()
+    expect(status.querySelector('canvas')).toBeNull()
+    view.rerender(<StreamText live wait markdown source="Hi " />)
+    await act(async () => vi.advanceTimersByTimeAsync(200))
+    expect(view.queryByRole('status')).toBeNull()
+    expect(view.getByText('Hi')).toBeVisible()
+  })
+
   it('reveals short Markdown replies progressively and stops painting after the last word', async () => {
     vi.useFakeTimers()
     const highlights = mockHighlights()
