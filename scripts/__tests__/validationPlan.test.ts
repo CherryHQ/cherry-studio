@@ -450,7 +450,7 @@ describe('validation execution', () => {
         const test = commands.find((command) => command[0] === 'exec' && command[1] === 'vitest')!
         if (group !== 'main') expect(test).toContain('system-speech')
         if (group === 'main')
-          expect(test).toEqual(['exec', 'vitest', 'run', '--project', 'main', '--project', 'preload'])
+          expect(test).toEqual(['exec', 'vitest', 'run', '--project', 'main*', '--project', 'preload'])
       }
     }
   )

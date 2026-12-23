@@ -107,7 +107,8 @@ if (projects.length) {
     'exec',
     'vitest',
     'run',
-    ...projects.flatMap((project) => ['--project', project]),
+    // The wildcard adds main-sharp, which exists only on Linux.
+    ...projects.flatMap((project) => ['--project', project === 'main' ? 'main*' : project]),
     ...(values.shard ? [`--shard=${values.shard}`] : [])
   ]
   if (values.group !== 'platform') run(vitest)
