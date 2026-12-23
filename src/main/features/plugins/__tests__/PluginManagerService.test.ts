@@ -1,5 +1,4 @@
 import * as fs from 'node:fs'
-import { rename } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
@@ -35,11 +34,6 @@ import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
 import { officialFixture } from './officialFixture'
-
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const original = await importOriginal<typeof fs.promises>()
-  return { ...original, rename: vi.fn(original.rename) }
-})
 
 function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
   let resolve!: (value: T) => void
@@ -252,9 +246,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect((await manager.getCatalogItem(id))?.diagnostics).toEqual([])
     await manager.setEnabled(id, false)
     const root = application.getPath('feature.plugins.packages', id)
-    expect(fs.readdirSync(path.join(root, preview.digest))).toEqual(['package.tgz'])
-    expect(fs.readFileSync(path.join(root, preview.digest, 'package.tgz'))).toEqual(downloads.get(releases[0].assetUrl))
-    fs.appendFileSync(path.join(root, preview.digest, 'package.tgz'), 'tampered')
+    expect(fs.readdirSync(root)).toEqual([`${preview.digest}.tgz`])
+    expect(fs.readFileSync(path.join(root, `${preview.digest}.tgz`))).toEqual(downloads.get(releases[0].assetUrl))
+    fs.appendFileSync(path.join(root, `${preview.digest}.tgz`), 'tampered')
     await expect(manager.setEnabled(id, true)).rejects.toThrow('length')
     expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
     const assets = application.getPath('feature.plugins.user_assets', id)
@@ -282,7 +276,9 @@ describe('PluginManagerService (SQLite integration)', () => {
       'unavailable'
     )
     expect(pluginInstallationService.getById(id)).toBeNull()
-    expect(fs.existsSync(path.join(application.getPath('feature.plugins.packages', id), revoked.digest))).toBe(false)
+    expect(fs.existsSync(path.join(application.getPath('feature.plugins.packages', id), `${revoked.digest}.tgz`))).toBe(
+      false
+    )
   })
 
   it('rejects an ID claimed after preview even without an installation or components', async () => {
@@ -305,25 +301,27 @@ describe('PluginManagerService (SQLite integration)', () => {
     await expect(confirm()).rejects.toThrow('occupied')
     expect(pluginInstallationService.getById(id)).toBeNull()
     expect(fs.readFileSync(path.join(root, 'plugin.json'))).toEqual(manifest)
-    expect(fs.existsSync(path.join(root, preview.digest))).toBe(false)
+    expect(fs.existsSync(path.join(root, `${preview.digest}.tgz`))).toBe(false)
   })
 
-  it.each([false, true])('recovers only an exact staged package after interruption (extra file: %s)', async (extra) => {
+  it('recovers an archive written before the installation row committed', async () => {
     const { id, confirm, preview, assets, releases } = await officialInstall()
-    const dir = path.join(application.getPath('feature.plugins.packages', id), preview.digest)
-    const bytes = assets.get(releases[0].assetUrl)!
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, 'package.tgz'), bytes)
-    if (extra) {
-      writeFile(dir, 'notes.txt', 'unrelated')
-      await expect(confirm()).rejects.toThrow('occupied')
-      expect(pluginInstallationService.getById(id)).toBeNull()
-      expect(fs.readFileSync(path.join(dir, 'notes.txt'), 'utf8')).toBe('unrelated')
-    } else {
-      await confirm()
-      expect(pluginInstallationService.getById(id)).toMatchObject({ digest: preview.digest, source: 'official' })
-    }
-    expect(fs.readFileSync(path.join(dir, 'package.tgz'))).toEqual(bytes)
+    const root = application.getPath('feature.plugins.packages', id)
+    fs.mkdirSync(root, { recursive: true })
+    const file = path.join(root, `${preview.digest}.tgz`)
+    fs.writeFileSync(file, assets.get(releases[0].assetUrl)!)
+    await confirm()
+    expect(pluginInstallationService.getById(id)).toMatchObject({ digest: preview.digest, source: 'official' })
+  })
+
+  it('rejects and preserves conflicting bytes at the expected archive path', async () => {
+    const { id, confirm, preview } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    const name = `${preview.digest}.tgz`
+    writeFile(root, name, 'unrelated')
+    await expect(confirm()).rejects.toThrow('length')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.readFileSync(path.join(root, name), 'utf8')).toBe('unrelated')
   })
 
   it('restarts official downloads with the original trust configuration and invalidates old consent', async () => {
@@ -343,55 +341,14 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
-  it('reclaims abandoned official staging directories on startup without touching other packages', async () => {
-    const root = application.getPath('feature.plugins.packages')
-    const old = new Date(Date.now() - 48 * 60 * 60 * 1000)
-    const stage = (name: string, files: string[]) => {
-      const dir = path.join(root, name)
-      fs.mkdirSync(dir, { recursive: true })
-      for (const file of files) {
-        writeFile(dir, file, 'partial')
-        fs.utimesSync(path.join(dir, file), old, old)
-      }
-      fs.utimesSync(dir, old, old)
-      return dir
-    }
-    const empty = stage('.stage-1AbCdE', [])
-    const interrupted = stage('.stage-Z9xY20', ['package.tgz'])
-    const occupied = stage('.stage-Ff24ox', ['other', 'package.tgz'])
-    const unrelated = stage('.stage-unrelated', ['package.tgz'])
-    const installed = stage('cherry.github', ['package.tgz'])
-    const writing = stage('.stage-ABc123', ['package.tgz'])
-    fs.appendFileSync(path.join(writing, 'package.tgz'), ' data')
-    const fresh = fs.mkdtempSync(path.join(root, '.stage-'))
-
-    await manager._doInit()
-    try {
-      expect(fs.existsSync(empty)).toBe(false)
-      expect(fs.existsSync(interrupted)).toBe(false)
-      expect(fs.existsSync(fresh)).toBe(true)
-      for (const dir of [occupied, unrelated, installed, writing]) {
-        expect(fs.existsSync(path.join(dir, 'package.tgz'))).toBe(true)
-      }
-    } finally {
-      await manager._doStop()
-      await manager._doDestroy()
-    }
-  })
-
-  it('can retry after a crash leaves an unfinished archive before rename', async () => {
-    const { id, confirm } = await officialInstall()
+  it('can retry after an interrupted atomic write without loading partial bytes', async () => {
+    const { id, confirm, preview, assets, releases } = await officialInstall()
     const root = application.getPath('feature.plugins.packages', id)
-    vi.mocked(rename).mockImplementationOnce(async (from) => {
-      // Keep the incomplete directory as a killed process would, beyond the finally cleanup.
-      await fs.promises.rename(from, String(from) + '-interrupted')
-      throw new Error('Interrupted before rename')
-    })
-    await expect(confirm()).rejects.toThrow('Interrupted before rename')
-    expect(fs.readdirSync(root)).toEqual([])
-    const retry = await manager.previewOfficialInstall(id, '1.0.0', 'first')
-    await manager.confirmOfficialInstall(retry.previewId, 'first', retry.capabilityDigest)
-    expect(pluginInstallationService.getById(id)?.digest).toBe(retry.digest)
+    const name = `${preview.digest}.tgz`
+    writeFile(root, `${name}.tmp-3b2c54a9-168c-428b-9230-5e416af07dc2`, 'partial')
+    await confirm()
+    expect(fs.readFileSync(path.join(root, name))).toEqual(assets.get(releases[0].assetUrl))
+    expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
   })
 
   it('preserves an orphaned update descriptor without inheriting its approval', async () => {

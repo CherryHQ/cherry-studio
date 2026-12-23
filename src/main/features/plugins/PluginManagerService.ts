@@ -51,7 +51,7 @@ import {
   isPathWithinAnyRoot,
   type PackageDigest
 } from './package/containment'
-import { cleanupStaleStages, readPayload, stagePayload } from './package/official/installed'
+import { readPayload, writePayload } from './package/official/installed'
 import type { DownloadOptions, OfficialPluginClient, VerifiedPackage } from './package/official/OfficialPluginClient'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
 import { type FetchedPluginSource, fetchPluginArchiveBuffer, fetchPluginSource } from './package/sourceFetcher'
@@ -410,7 +410,6 @@ export class PluginManagerService extends BaseService {
 
   protected async onReady(): Promise<void> {
     this.official?.reopen()
-    await cleanupStaleStages()
     await this.recoverPendingUninstalls()
     if (this.official)
       await this.refreshOfficialCatalog().catch(() => logger.warn('Official catalog refresh unavailable'))
@@ -579,11 +578,11 @@ export class PluginManagerService extends BaseService {
       )
         throw new Error('Plugin identity already occupied')
       const { digest } = preview
-      const dir = await stagePayload(pluginId, digest, pkg.bytes)
+      const createdFile = await writePayload(pluginId, digest, pkg.bytes)
       let saved: InstalledPlugin
       try {
-        const staged = await readPayload(pluginId, digest)
-        saved = await this.officialClient().withVerified(pluginId, version, staged, (verified) => {
+        const payload = await readPayload(pluginId, digest)
+        saved = await this.officialClient().withVerified(pluginId, version, payload, (verified) => {
           this.assertAcceptingChanges()
           if (verified.archive.digest !== digest || preview.expires <= Date.now())
             throw new Error('Stale official preview')
@@ -601,7 +600,7 @@ export class PluginManagerService extends BaseService {
           })
         })
       } catch (error) {
-        await fs.promises.rm(dir, { recursive: true, force: true })
+        if (createdFile) await fs.promises.rm(createdFile, { force: true })
         throw error
       }
       return this.broadcastStateChanged(rowToDescriptorSummary(saved))
