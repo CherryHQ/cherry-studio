@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 
 const logger = loggerService.withContext('ResultSaveToNotesButton')
 
@@ -50,6 +51,8 @@ export function buildSelectionNotePayload(
 
 export function ResultSaveToNotesButton({ selectedText, resultText }: { selectedText?: string; resultText: string }) {
   const { t } = useTranslation()
+  const label = t('notes.save')
+  const [labelRef, labelOverflows] = useTextOverflow<HTMLSpanElement>(label)
   const [notesPath] = usePreference('feature.notes.path')
   const [isSaving, setIsSaving] = useState(false)
   const savingRef = useRef(false)
@@ -84,7 +87,7 @@ export function ResultSaveToNotesButton({ selectedText, resultText }: { selected
   }
 
   return (
-    <Tooltip content={t('notes.save')} placement="top" asChild>
+    <Tooltip content={label} placement="top" isOpen={labelOverflows ? undefined : false} asChild>
       <Button
         type="button"
         variant="ghost"
@@ -93,10 +96,12 @@ export function ResultSaveToNotesButton({ selectedText, resultText }: { selected
         loading={isSaving}
         loadingIconClassName="size-3.5"
         className="h-[22px] min-h-0 min-w-0 shrink gap-1.5 rounded bg-muted px-2 text-muted-foreground hover:bg-muted hover:text-foreground"
-        aria-label={t('notes.save')}
+        aria-label={label}
         onClick={() => void handleSaveToNotes()}>
         {!isSaving && <NotebookPen className="size-3.5" aria-hidden="true" />}
-        <span className="truncate">{t('notes.save')}</span>
+        <span ref={labelRef} className="truncate">
+          {label}
+        </span>
       </Button>
     </Tooltip>
   )

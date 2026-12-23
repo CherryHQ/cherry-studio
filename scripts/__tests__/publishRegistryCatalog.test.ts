@@ -135,6 +135,30 @@ describe('publishRegistryCatalog', () => {
         reasoning: expect.objectContaining({ wireDialect: 'adaptive-between-tools' })
       })
     )
+    for (const { models } of [v2Models, v3Models]) {
+      expect(models.find((model: { id: string }) => model.id === 'gemini-helium')).toMatchObject({
+        contextWindow: 1_048_576,
+        maxOutputTokens: 65_536,
+        reasoning: { supportedEfforts: ['minimal', 'low', 'medium', 'high'] }
+      })
+    }
+    for (const stream of published) {
+      const { overrides } = JSON.parse(
+        fs.readFileSync(path.join(destinationDirectory, stream, 'provider-models.json'), 'utf8')
+      )
+      const heliumOffers = overrides.filter((offer: { modelId: string }) => offer.modelId === 'gemini-helium')
+      expect(heliumOffers).toHaveLength(2)
+      expect(heliumOffers).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ providerId: 'gemini' }),
+          expect.objectContaining({
+            providerId: 'openrouter',
+            apiModelId: 'google/gemini-helium',
+            limits: expect.objectContaining({ maxOutputTokens: 65_536 })
+          })
+        ])
+      )
+    }
     for (const file of ['models.json', 'providers.json', 'provider-models.json']) {
       const publishedBytes = fs.readFileSync(path.join(destinationDirectory, `v${REGISTRY_SCHEMA_VERSION}`, file))
       expect(publishedBytes.equals(fs.readFileSync(path.join(sourceDirectory, file)))).toBe(true)

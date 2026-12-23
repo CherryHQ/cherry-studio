@@ -268,6 +268,9 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     callOverrides,
     adapterOptions,
     internal,
+    idleTimeoutMs: config.idleTimeoutMs,
+    maxRetries: config.maxRetries,
+    allowCallerFallbacks: config.allowCallerFallbacks,
     continuationAppended: messages !== budgetedMessages,
     modelString: request.modelString
   }
@@ -276,7 +279,7 @@ export async function prepareGatewayMessage(config: MessageConfig) {
 export function gatewayPromptOptions(
   request: Awaited<ReturnType<typeof prepareGatewayMessage>>,
   usageContext: InProcessUsageContext | undefined,
-  idleTimeoutMs = GATEWAY_STREAM_IDLE_TIMEOUT_MS
+  idleTimeoutMs = request.idleTimeoutMs ?? GATEWAY_STREAM_IDLE_TIMEOUT_MS
 ) {
   return {
     ...request.turnOptions,
@@ -287,9 +290,10 @@ export function gatewayPromptOptions(
     contextOwner: 'caller' as const,
     ...(request.adapterOptions.captureReplay && { replayProviderState: true }),
     ...(request.internal && request.agentSessionId && { repairRejectedRequest: true }),
+    ...(request.allowCallerFallbacks && { allowCallerFallbacks: true }),
     ...(usageContext ? { usageContext } : {}),
     ...(request.agentSessionId ? { conversationId: request.conversationId, tokenUsageSource: 'agent' as const } : {}),
     idleTimeoutMs,
-    maxRetries: 0 as const
+    maxRetries: request.maxRetries ?? (0 as const)
   }
 }

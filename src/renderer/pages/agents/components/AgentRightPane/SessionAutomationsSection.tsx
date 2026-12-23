@@ -3,6 +3,7 @@ import { AlarmClock, Clock3, LoaderCircle, Pause, Radio } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { isTaskRunQueued, isTaskRunRunning, type TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { cn } from '@renderer/utils/style'
 import {
@@ -116,9 +117,9 @@ export function SessionAutomationsList({
             <div className="flex min-w-0 items-center justify-between gap-1.5">
               <div className="flex min-w-0 items-center gap-1.5">
                 {renderScheduledTaskIcon(binding)}
-                <span className="truncate font-normal" title={binding.task.name}>
-                  {binding.task.name}
-                </span>
+                <OverflowTitle title={binding.task.name}>
+                  <span className="truncate font-normal">{binding.task.name}</span>
+                </OverflowTitle>
               </div>
               <Button
                 type="button"
@@ -130,14 +131,15 @@ export function SessionAutomationsList({
               </Button>
             </div>
             {subtitle && (
-              <p
-                className={cn(
-                  'truncate pl-5 text-[11px]',
-                  binding.task.status === 'missed' ? 'text-warning' : 'text-muted-foreground'
-                )}
-                title={subtitle}>
-                {subtitle}
-              </p>
+              <OverflowTitle title={subtitle}>
+                <p
+                  className={cn(
+                    'truncate pl-5 text-[11px]',
+                    binding.task.status === 'missed' ? 'text-warning' : 'text-muted-foreground'
+                  )}>
+                  {subtitle}
+                </p>
+              </OverflowTitle>
             )}
           </div>
         )
@@ -153,9 +155,9 @@ export function SessionAutomationsList({
             <div className="flex min-w-0 items-center justify-between gap-1.5">
               <div className="flex min-w-0 items-center gap-1.5">
                 {renderWatchIcon(watch, errorReason)}
-                <span className="truncate font-normal" title={watch.eventName}>
-                  {watch.eventName}
-                </span>
+                <OverflowTitle title={watch.eventName}>
+                  <span className="truncate font-normal">{watch.eventName}</span>
+                </OverflowTitle>
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {watch.status === 'active' ? (
@@ -196,19 +198,20 @@ export function SessionAutomationsList({
                   {t('settings.mcp.events.detail.scope_agent')}
                 </span>
               )}
-              <p className="min-w-0 truncate text-[11px] text-muted-foreground" title={subtitle}>
-                {subtitle}
-              </p>
+              <OverflowTitle title={subtitle}>
+                <p className="min-w-0 truncate text-[11px] text-muted-foreground">{subtitle}</p>
+              </OverflowTitle>
             </div>
             {errorReason && (
-              <p
-                className={cn(
-                  'line-clamp-2 break-words pl-5 text-[11px] leading-snug',
-                  watch.status === 'error' ? 'text-error' : 'text-warning'
-                )}
-                title={errorReason}>
-                {errorReason}
-              </p>
+              <OverflowTitle title={errorReason}>
+                <p
+                  className={cn(
+                    'line-clamp-2 break-words pl-5 text-[11px] leading-snug',
+                    watch.status === 'error' ? 'text-error' : 'text-warning'
+                  )}>
+                  {errorReason}
+                </p>
+              </OverflowTitle>
             )}
           </div>
         )

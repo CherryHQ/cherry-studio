@@ -278,14 +278,12 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
         actions={
           (isDone || isError) &&
           copyText && (
-            <Tooltip content={t('common.copy')} delay={500}>
-              <ActionButton
-                className="message-action-button opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
-                onClick={() => void copyContent(id)}
-                aria-label={t('common.copy')}>
-                {copiedMap[id] ? t('common.copied') : t('common.copy')}
-              </ActionButton>
-            </Tooltip>
+            <ActionButton
+              className="message-action-button opacity-0 transition-opacity duration-150 group-hover/tool:visible group-hover/tool:opacity-100 focus-visible:visible focus-visible:opacity-100"
+              onClick={() => void copyContent(id)}
+              aria-label={t('common.copy')}>
+              {copiedMap[id] ? t('common.copied') : t('common.copy')}
+            </ActionButton>
           )
         }
         renderBody={() => (

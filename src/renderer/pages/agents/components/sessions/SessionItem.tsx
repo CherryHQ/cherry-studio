@@ -27,6 +27,7 @@ import {
   useResourceListRowState
 } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { AgentSessionSidebarBadgeSlots } from '@renderer/components/plugins/AgentSessionSidebarBadgeSlots'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
@@ -517,15 +518,13 @@ const SessionItem = ({
 
           <ResourceList.ItemActions>
             {showPinAction && (
-              <Tooltip title={pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')} delay={500}>
-                <ResourceList.ItemAction
-                  aria-label={pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')}
-                  aria-pressed={pinned}
-                  className={cn(pinned && 'text-foreground')}
-                  onClick={handleTogglePinClick}>
-                  <PinIcon size={14} className={cn('size-3.5!', pinned && 'fill-current')} />
-                </ResourceList.ItemAction>
-              </Tooltip>
+              <ResourceList.ItemAction
+                aria-label={pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')}
+                aria-pressed={pinned}
+                className={cn(pinned && 'text-foreground')}
+                onClick={handleTogglePinClick}>
+                <PinIcon size={14} className={cn('size-3.5!', pinned && 'fill-current')} />
+              </ResourceList.ItemAction>
             )}
           </ResourceList.ItemActions>
         </div>
@@ -558,12 +557,11 @@ const SessionItem = ({
               </span>
             )}
             {showModelChip && modelLabel && (
-              <span
-                data-testid="agent-session-meta-model"
-                title={modelLabel}
-                className="min-w-0 max-w-28 shrink truncate">
-                {modelLabel}
-              </span>
+              <OverflowTitle title={modelLabel}>
+                <span data-testid="agent-session-meta-model" className="min-w-0 max-w-28 shrink truncate">
+                  {modelLabel}
+                </span>
+              </OverflowTitle>
             )}
             {hasPluginBadges && pluginSessionScope && (
               <AgentSessionSidebarBadgeSlots entries={sidebarBadgeEntries} scope={pluginSessionScope} />
