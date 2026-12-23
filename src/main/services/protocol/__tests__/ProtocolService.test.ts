@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
   appMock,
+  execFileMock,
+  execMock,
   loggerMock,
   handlersMock,
   ipcApiServiceMock,
@@ -15,13 +17,26 @@ const {
   profileMock,
   protocolHandlers,
   platformMock,
-  windowManagerMock
+  windowManagerMock,
+  writeFileMock
 } = vi.hoisted(() => {
   const protocolHandlers = new Map<string, { executable?: string; args?: string[] }>()
   const profileMock = {
     root: undefined as string | undefined,
+    exeFilePath: undefined as string | undefined,
     startupWindow: undefined as { isMinimized(): boolean; restore(): void; focus(): void; show(): void } | undefined
   }
+  const execMock = vi.fn((_cmd: string, cb?: (err: Error | null, res: { stdout: string; stderr: string }) => void) => {
+    cb?.(null, { stdout: '', stderr: '' })
+  })
+  const execFileMock = vi.fn(
+    (_file: string, _args: string[], cb?: (err: Error | null, res: { stdout: string; stderr: string }) => void) => {
+      cb?.(null, { stdout: '', stderr: '' })
+    }
+  )
+  const writeFileMock = vi.fn<(_path: string, _content: string, _encoding?: string) => Promise<void>>(
+    async () => undefined
+  )
   const appMock = {
     on: vi.fn(),
     removeListener: vi.fn(),
@@ -64,6 +79,8 @@ const {
   }
   return {
     appMock,
+    execFileMock,
+    execMock,
     loggerMock,
     handlersMock,
     ipcApiServiceMock,
@@ -74,9 +91,22 @@ const {
     profileMock,
     protocolHandlers,
     platformMock,
-    windowManagerMock
+    windowManagerMock,
+    writeFileMock
   }
 })
+
+vi.mock('node:child_process', () => ({
+  exec: execMock,
+  execFile: execFileMock
+}))
+
+vi.mock('node:fs/promises', () => ({
+  default: {
+    writeFile: writeFileMock
+  },
+  writeFile: writeFileMock
+}))
 
 vi.mock('electron', () => ({ app: appMock }))
 
@@ -101,7 +131,10 @@ vi.mock('@application', () => ({
       if (name === 'WindowManager') return windowManagerMock
       throw new Error(`unexpected service: ${name}`)
     },
-    getPath: (key: string, filename?: string) => (filename ? `/mock/${key}/${filename}` : `/mock/${key}`)
+    getPath: (key: string, filename?: string) => {
+      if (key === 'app.exe_file' && profileMock.exeFilePath) return profileMock.exeFilePath
+      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+    }
   }
 }))
 
@@ -169,6 +202,7 @@ describe('ProtocolService', () => {
     originalDefaultApp = (process as NodeJS.Process & { defaultApp?: boolean }).defaultApp
     vi.clearAllMocks()
     profileMock.root = undefined
+    profileMock.exeFilePath = undefined
     profileMock.startupWindow = undefined
     const window = Object.assign(new EventEmitter(), { webContents: new EventEmitter() })
     windowManagerMock.getWindow.mockReturnValue(window)
@@ -570,5 +604,26 @@ describe('ProtocolService', () => {
     await markProtocolHandlingReady()
 
     expect(() => (service as any).handleProtocolUrl('not a url')).not.toThrow()
+  })
+
+  it('quotes Linux AppImage Exec paths per freedesktop Desktop Entry spec and runs update-desktop-database without a shell', async () => {
+    platformMock.isLinux = true
+    const appImagePath = '/home/user/My Apps/Cherry "Studio" 100% $HOME `test`.AppImage'
+    profileMock.exeFilePath = appImagePath
+    vi.stubEnv('APPIMAGE', appImagePath)
+
+    await (service as any).onAllReady()
+
+    expect(writeFileMock).toHaveBeenCalledTimes(1)
+    const desktopContent = writeFileMock.mock.calls[0][1]
+    expect(desktopContent).toContain(
+      'Exec="/home/user/My Apps/Cherry \\"Studio\\" 100%% \\$HOME \\`test\\`.AppImage" %U'
+    )
+    expect(execFileMock).toHaveBeenCalledWith(
+      'update-desktop-database',
+      ['/mock/feature.protocol.desktop_entries'],
+      expect.any(Function)
+    )
+    expect(execMock).not.toHaveBeenCalled()
   })
 })

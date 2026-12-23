@@ -81,4 +81,41 @@ describe('providersImport protocol handler', () => {
 
     expect(parseProvidersImportData(payload)).toBe(JSON.stringify(config))
   })
+
+  it('decodes standard RFC 4648 base64url payloads containing hyphen and underscore', async () => {
+    const config = { id: 'custom-openai', apiKey: 'sk-1919-Ͽ' }
+    const data = Buffer.from(JSON.stringify(config), 'utf-8').toString('base64url')
+
+    expect(data).toContain('-')
+    expect(data).toContain('_')
+
+    await handleProvidersProtocolUrl(new URL(`cherrystudio://providers/api-keys?v=1&data=${data}`))
+
+    expect(openSettingsInMainWindowMock).toHaveBeenCalledWith(
+      `/settings/provider?addProviderData=${encodeURIComponent(JSON.stringify(config))}`
+    )
+  })
+
+  it('rejects non-object JSON payloads such as null, arrays, and primitives', async () => {
+    for (const invalid of [null, [], 123, 'hello', true]) {
+      const payload = Buffer.from(JSON.stringify(invalid), 'utf-8').toString('base64')
+      expect(parseProvidersImportData(payload)).toBeNull()
+    }
+
+    const nullPayload = Buffer.from('null', 'utf-8').toString('base64')
+    await handleProvidersProtocolUrl(new URL(`cherrystudio://providers/api-keys?v=1&data=${nullPayload}`))
+
+    expect(openSettingsInMainWindowMock).not.toHaveBeenCalled()
+  })
+
+  it('does not log plaintext API keys or raw query payloads', async () => {
+    const config = { id: 'custom-openai', apiKey: 'sk-super-secret-key' }
+    const data = toUrlSafeBase64(config)
+
+    await handleProvidersProtocolUrl(new URL(`cherrystudio://providers/api-keys?v=1&data=${data}`))
+    expect(JSON.stringify(loggerMock.debug.mock.calls)).not.toContain('sk-super-secret-key')
+
+    await handleProvidersProtocolUrl(new URL('cherrystudio://providers/unknown?data=secret-query-token'))
+    expect(JSON.stringify(loggerMock.error.mock.calls)).not.toContain('secret-query-token')
+  })
 })
