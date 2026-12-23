@@ -4,17 +4,15 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
-import { loggerService } from '@logger'
 import { CommandTooltip } from '@renderer/components/command'
 import GlobalSearchPopup, { preloadGlobalSearchPanel } from '@renderer/components/GlobalSearch/GlobalSearchPopup'
 import { getSidebarLayout, UserAvatar } from '@renderer/components/Sidebar'
 import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
+import { appUpdateCheckService } from '@renderer/services/AppUpdateCheckService'
 import { isMac } from '@renderer/utils/platform'
 
 import { WindowControls } from '../WindowControls'
 import { useAccountTrigger, UserAccountMenu } from './UserAccountMenu'
-
-const logger = loggerService.withContext('ShellTabBarActions')
 
 export function AppUpdateButton({ placement = 'bottom' }: { placement?: 'top' | 'right' | 'bottom' | 'left' }) {
   const { t } = useTranslation()
@@ -27,9 +25,7 @@ export function AppUpdateButton({ placement = 'bottom' }: { placement?: 'top' | 
     const releaseInfo = appUpdateState.info
     if (!releaseInfo) return
 
-    void import('@renderer/components/UpdateDialogPopup')
-      .then(({ default: UpdateDialogPopup }) => UpdateDialogPopup.show({ releaseInfo }))
-      .catch((error) => logger.error('Failed to open update dialog', error as Error))
+    void appUpdateCheckService.presentDownloadedUpdate(releaseInfo)
   }
 
   const updateLabel = appUpdateState.info
