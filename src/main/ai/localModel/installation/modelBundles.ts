@@ -134,6 +134,7 @@ function chatReleaseId(entry: LocalModelRelease) {
     contextWindow: entry.contextWindow,
     contextSize: entry.contextSize,
     inputModalities: [...new Set(entry.inputModalities)].sort(),
+    functionCall: entry.functionCall ?? false,
     thinkingToggle: entry.thinkingToggle ?? false,
     sampling: [temperature, topP, topK, presencePenalty]
   })

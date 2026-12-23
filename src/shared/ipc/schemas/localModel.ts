@@ -12,6 +12,7 @@ import {
   LOCAL_MODEL_STATUS_HINT_CODES,
   LOCAL_MODEL_STATUSES
 } from '@shared/data/presets/localModel'
+import { ModelSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
 
@@ -30,6 +31,7 @@ const bundleInput = z.object({ id: bundleIdSchema })
 
 const chatRelease = z.object({
   releaseId: z.string(),
+  capabilities: ModelSchema.shape.capabilities,
   engine: z.enum(['llama-server', 'node-llama-cpp']),
   contextSize: z.number(),
   weightBytes: z.number()

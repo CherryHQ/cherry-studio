@@ -3165,7 +3165,13 @@ describe('local chat model registration', () => {
       expect(modelService.findByIdTx(dbh.db, id)).toBeNull()
       expect(() => modelService.getByKey(providerId, bundleId)).toThrow()
       expect(row()).toMatchObject({ isEnabled: false, name: 'Mine' })
-      const next = { ...model, contextWindow: 8192, inputModalities: ['text', 'image'] as const, thinkingToggle: true }
+      const next = {
+        ...model,
+        contextWindow: 8192,
+        inputModalities: ['text', 'image'] as const,
+        thinkingToggle: true,
+        functionCall: true
+      }
       modelService.syncLocalChatModels([next])
       seeder.run(dbh.db)
       expect(modelService.list({ providerId, enabled: true })).toEqual([])
@@ -3180,6 +3186,7 @@ describe('local chat model registration', () => {
         }
       ])
       expect(row()).toMatchObject({ orderKey, reasoning: { controls: [{ kind: 'toggle', default: false }] } })
+      expect(row().capabilities).toContain(MODEL_CAPABILITY.FUNCTION_CALL)
       expect(row().capabilities).toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
       expect(modelService.syncLocalChatModels([next])).toBe(false)
       modelService.update(providerId, bundleId, { isEnabled: true })
@@ -3188,6 +3195,7 @@ describe('local chat model registration', () => {
       modelService.syncLocalChatModels([model])
       expect(modelService.getByKey(providerId, bundleId)).toMatchObject({ isEnabled: true, contextWindow: 4096 })
       expect(row().reasoning).toBeNull()
+      expect(row().capabilities).not.toContain(MODEL_CAPABILITY.FUNCTION_CALL)
       expect(row().capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
     }
   )

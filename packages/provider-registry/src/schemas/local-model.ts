@@ -53,6 +53,7 @@ export const LocalModelReleaseSchema = recommendation
     group: z.string().min(1),
     contextWindow: z.int32().positive(),
     inputModalities: z.array(z.enum(['text', 'image', 'video', 'audio'])).min(1),
+    functionCall: z.boolean().optional(),
     thinkingToggle: z.boolean().optional(),
     tunedFor: z.enum(['amd', 'nvidia', 'intel', 'apple']).nullish(),
     sampling: z

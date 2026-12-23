@@ -2,7 +2,6 @@ import { CircleHelp, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { ModelTask } from '@cherrystudio/provider-registry'
 import {
   Button,
   Input,
@@ -13,10 +12,8 @@ import {
   usePortalContainer
 } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
-import { removeLocalModel } from '@renderer/hooks/useLocalModel'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { ipcApi } from '@renderer/ipc'
-import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import {
@@ -27,6 +24,7 @@ import {
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import type { OutputFor } from '@shared/ipc/types'
 
+import { useUninstallLocalModel } from '../useUninstallLocalModel'
 import { ModelIdentityFields } from './primitives/ModelIdentityFields'
 import { ModelStreamingField } from './primitives/ModelStreamingField'
 import ProviderSettingsDrawer from './primitives/ProviderSettingsDrawer'
@@ -35,7 +33,6 @@ import { drawerClasses } from './primitives/ProviderSettingsPrimitives'
 interface Props {
   modelId: LocalModelBundleId
   name: string
-  task: ModelTask
   onClose: () => void
 }
 
@@ -232,7 +229,7 @@ function ParameterField({
 
 type Details = { name: string; group: string; supportsStreaming: boolean }
 
-export function LocalModelSettingsDrawer({ modelId, name, task, onClose }: Props) {
+export function LocalModelSettingsDrawer({ modelId, name, onClose }: Props) {
   const { t } = useTranslation()
   const { updateModel } = useModelMutations()
   const [config, setConfig] = useState<OutputFor<'local_model.get_chat_settings'>>()
@@ -240,19 +237,14 @@ export function LocalModelSettingsDrawer({ modelId, name, task, onClose }: Props
   const saved = useRef<Details | undefined>(undefined)
   const requested = useRef<Details | undefined>(undefined)
   const pending = useRef<Promise<unknown>>(Promise.resolve())
-  const [error, setError] = useState<
-    | 'settings.dependencies.localModels.settingsLoadFailed'
-    | 'settings.dependencies.localModels.notice.inUse'
-    | 'settings.dependencies.localModels.notice.removeFailed'
-  >()
-  const [removing, setRemoving] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const { removing, uninstall } = useUninstallLocalModel(modelId, details?.name ?? name)
   const [panel, setPanel] = useState<HTMLElement | null>(null)
   const bindForm = useCallback((node: HTMLFormElement | null) => {
     setPanel(node?.closest<HTMLElement>('[data-slot="page-side-panel"]') ?? null)
   }, [])
 
   useEffect(() => {
-    if (task !== 'llm') return
     let active = true
     void Promise.all([
       ipcApi.request('local_model.get_chat_settings', { id: modelId }),
@@ -271,12 +263,12 @@ export function LocalModelSettingsDrawer({ modelId, name, task, onClose }: Props
         setConfig(data)
       })
       .catch(() => {
-        if (active) setError('settings.dependencies.localModels.settingsLoadFailed')
+        if (active) setLoadFailed(true)
       })
     return () => {
       active = false
     }
-  }, [modelId, task])
+  }, [modelId])
 
   function persist(write: () => Promise<unknown>): Promise<boolean> {
     const result = pending.current.then(async () => {
@@ -316,39 +308,19 @@ export function LocalModelSettingsDrawer({ modelId, name, task, onClose }: Props
   }
 
   async function remove() {
-    const confirmed = await popup.confirm({
-      title:
-        task === 'asr'
-          ? t('settings.voice.resources.remove_title')
-          : t('models.selection.remove_model', { name: details?.name ?? name }),
-      content: task === 'asr' ? t('settings.voice.resources.remove_description') : undefined,
-      okText: t('settings.dependencies.localModels.remove'),
-      cancelText: t('common.cancel')
-    })
-    if (!confirmed) return
-    setRemoving(true)
-    try {
-      await pending.current
-      const { removed } = await removeLocalModel(modelId)
-      if (removed) onClose()
-      else setError('settings.dependencies.localModels.notice.inUse')
-    } catch {
-      setError('settings.dependencies.localModels.notice.removeFailed')
-    } finally {
-      setRemoving(false)
-    }
+    if (await uninstall({ beforeRemove: () => pending.current })) onClose()
   }
 
   return (
     <ProviderSettingsDrawer
       open
-      title={task === 'llm' ? t('models.edit') : name}
+      title={t('models.edit')}
       contentClassName="max-w-[calc(100%-1.5rem)]"
       onClose={() => void close()}
       footer={
         <Button type="button" variant="ghost" className="text-destructive" disabled={removing} onClick={remove}>
           <Trash2 className="size-4" />
-          {t('settings.models.manage.remove_model')}
+          {t('settings.dependencies.localModels.uninstall')}
         </Button>
       }>
       {config && details && (
@@ -405,10 +377,10 @@ export function LocalModelSettingsDrawer({ modelId, name, task, onClose }: Props
           </PortalContainerProvider>
         </form>
       )}
-      {task === 'llm' && !config && !error && <p role="status">{t('common.loading')}</p>}
-      {error && (
+      {!config && !loadFailed && <p role="status">{t('common.loading')}</p>}
+      {loadFailed && (
         <p role="alert" className="text-sm text-destructive">
-          {t(error)}
+          {t('settings.dependencies.localModels.settingsLoadFailed')}
         </p>
       )}
     </ProviderSettingsDrawer>

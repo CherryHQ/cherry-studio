@@ -50,7 +50,12 @@ import {
   CHERRYAI_PROVIDER_ID,
   isManagedCherryAiDefaultModel
 } from '@shared/data/presets/cherryai'
-import { LOCAL_LLM_PROVIDER_ID, type LocalLlmModel, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
+import {
+  LOCAL_LLM_PROVIDER_ID,
+  localLlmCapabilities,
+  type LocalLlmModel,
+  localLlmUniqueModelId
+} from '@shared/data/presets/localLlm'
 import type {
   EndpointType,
   Modality,
@@ -546,13 +551,8 @@ function createPresetFallback(
 }
 
 function localChatFields(model: LocalLlmModel) {
-  const capabilities: ModelCapability[] = [MODEL_CAPABILITY.FUNCTION_CALL]
-  if (model.thinkingToggle) capabilities.push(MODEL_CAPABILITY.REASONING)
-  if (model.inputModalities.includes('image')) capabilities.push(MODEL_CAPABILITY.IMAGE_RECOGNITION)
-  if (model.inputModalities.includes('audio')) capabilities.push(MODEL_CAPABILITY.AUDIO_RECOGNITION)
-  if (model.inputModalities.includes('video')) capabilities.push(MODEL_CAPABILITY.VIDEO_RECOGNITION)
   return {
-    capabilities,
+    capabilities: localLlmCapabilities(model),
     inputModalities: [...model.inputModalities],
     inputModalitiesExplicit: true,
     outputModalities: ['text'],

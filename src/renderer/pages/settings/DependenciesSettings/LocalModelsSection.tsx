@@ -17,6 +17,7 @@ import {
   Search,
   SlidersHorizontal,
   ThumbsUp,
+  Trash2,
   Volume2,
   X
 } from 'lucide-react'
@@ -32,6 +33,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   InputGroup,
   InputGroupAddon,
@@ -53,6 +55,7 @@ import {
   SettingRowTitle,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
+import { ModelTag } from '@renderer/components/tags/Model'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProviderMutations } from '@renderer/hooks/useProvider'
@@ -60,7 +63,7 @@ import { ipcApi } from '@renderer/ipc'
 import { LocalModelSettingsDrawer } from '@renderer/pages/settings/ProviderSettings'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
-import { getModelLogoRef } from '@renderer/utils/model'
+import { getModelDisplayCapabilityTags, getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
@@ -72,6 +75,7 @@ import {
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
 
+import { useUninstallLocalModel } from '../useUninstallLocalModel'
 import { MachineButton } from './MachineButton'
 
 const logger = loggerService.withContext('LocalModelsSection')
@@ -392,6 +396,7 @@ function useLocalModelRow(id: LocalModelBundleId, name: string, onCreateAgent?: 
     await download()
   }
 
+  const currentNotice = notice === 'modelUnavailable' && localModel.status !== 'ready' ? null : notice
   return {
     ...localModel,
     enable,
@@ -402,7 +407,7 @@ function useLocalModelRow(id: LocalModelBundleId, name: string, onCreateAgent?: 
     notice:
       localModel.errorCode === 'insufficient_disk'
         ? 'insufficientDisk'
-        : (notice ??
+        : (currentNotice ??
           (localModel.status === 'error'
             ? localModel.errorCode === 'incomplete_cache'
               ? localModel.keptBytes
@@ -461,6 +466,7 @@ const ModelRow: FC<ModelRowProps> = ({
   id,
   task,
   weightBytes,
+  versions,
   display,
   memory,
   showTask,
@@ -471,6 +477,7 @@ const ModelRow: FC<ModelRowProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const card = builtinCardFor(id)
   const name = useDisplayName()(id, display)
+  const { removing, uninstall } = useUninstallLocalModel(id, name)
   const vendor = (card && 'vendor' in card ? card.vendor : undefined) ?? display?.vendor
   const quant = (card && 'quant' in card ? card.quant : undefined) ?? display?.quant
   const summary =
@@ -480,6 +487,7 @@ const ModelRow: FC<ModelRowProps> = ({
   const sources = card ? card.sources : (display?.repoLinks ?? [])
   const {
     status,
+    isStatusResolved,
     percent,
     remainingDownloadBytes,
     keptBytes,
@@ -493,6 +501,11 @@ const ModelRow: FC<ModelRowProps> = ({
     cancel,
     enable
   } = useLocalModelRow(id, name, task === 'llm' ? onCreateAgent : undefined)
+  // Uninstall updates live status before the next catalog fetch.
+  const release =
+    isStatusResolved && status === 'not_downloaded' && !keptBytes
+      ? versions?.available
+      : (versions?.installed ?? versions?.pending ?? versions?.available)
   const isChat = task === 'llm'
   const ready = status === 'ready'
   const downloading = status === 'downloading'
@@ -562,7 +575,7 @@ const ModelRow: FC<ModelRowProps> = ({
         variant="outline"
         size="sm"
         className="h-8"
-        disabled={downloadBlocked && notice !== 'insufficientDisk' && notice !== 'modelUnavailable'}
+        disabled={removing || (downloadBlocked && notice !== 'insufficientDisk' && notice !== 'modelUnavailable')}
         onClick={resolve}>
         {(notice === 'downloadFailed' || notice === 'incompleteCache') && <RefreshCw className="size-3.5" />}
         {(notice === 'missingRuntime' || notice === 'partial') && <Download className="size-3.5" />}
@@ -576,7 +589,7 @@ const ModelRow: FC<ModelRowProps> = ({
         variant="outline"
         size="sm"
         className="h-8"
-        disabled={downloadBlocked}
+        disabled={removing || downloadBlocked}
         onClick={() => void download()}>
         {ready ? (
           <MessageSquareText className="size-3.5" />
@@ -613,6 +626,20 @@ const ModelRow: FC<ModelRowProps> = ({
             <span className="min-w-0 truncate">{name}</span>
             {subtitle && <span className="truncate font-normal text-muted-foreground text-xs">{subtitle}</span>}
             {quant && <span className="shrink-0 font-mono font-normal text-[11px] text-muted-foreground">{quant}</span>}
+            {release && (
+              <span className="inline-flex shrink-0 items-center gap-1">
+                <Tooltip
+                  title={`${t('common.default')} · ${t('models.selection.context_window', { count: release.contextSize })}`}
+                  asChild>
+                  <span className="mr-1 text-xs font-normal text-muted-foreground tabular-nums">
+                    {release.contextSize % 1024 === 0 ? `${release.contextSize / 1024}K` : release.contextSize}
+                  </span>
+                </Tooltip>
+                {getModelDisplayCapabilityTags(release).map((tag) => (
+                  <ModelTag key={tag} tag={tag} size={12} showTooltip />
+                ))}
+              </span>
+            )}
             {fit && !ready && <FitBadge fit={fit} />}
           </SettingRowTitle>
 
@@ -671,13 +698,14 @@ const ModelRow: FC<ModelRowProps> = ({
                     variant="ghost"
                     size="icon-sm"
                     className="size-8 text-muted-foreground"
+                    disabled={removing}
                     aria-label={`${name} · ${t('common.more')}`}>
                     <Ellipsis className="size-4" aria-hidden="true" />
                   </Button>
                 </DropdownMenuTrigger>
               </Tooltip>
               <DropdownMenuContent align="end">
-                {ready && (
+                {ready && isChat && (
                   <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
                     <SlidersHorizontal />
                     {t('common.settings')}
@@ -698,11 +726,22 @@ const ModelRow: FC<ModelRowProps> = ({
                     ))}
                   </>
                 )}
+                {ready && (
+                  <>
+                    {(isChat || sources.length > 0) && <DropdownMenuSeparator />}
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onSelect={() => void uninstall({ speechRecognition: task === 'asr' })}>
+                      <Trash2 />
+                      {t('settings.dependencies.localModels.uninstall')}
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
           {settingsOpen && ready && (
-            <LocalModelSettingsDrawer modelId={id} name={name} task={task} onClose={() => setSettingsOpen(false)} />
+            <LocalModelSettingsDrawer modelId={id} name={name} onClose={() => setSettingsOpen(false)} />
           )}
         </div>
       </SettingRow>

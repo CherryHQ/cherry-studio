@@ -102,10 +102,13 @@ This metadata is for auditability; `repo` or `sources` still own the actual down
 - A **task** (`ModelTask` in Provider Registry) selects the model's job and runtime hooks.
   Each bundle has one task among `embedding`, `ocr`, `asr`, `tts` and `llm`.
 - A **capability** (`ModelCapability` in Provider Registry) describes a supported feature.
-  An `llm` model can support both `reasoning` and `function-call`.
+  The list and model registration derive capabilities from the same release fields.
+  Input modalities determine media support, `functionCall` enables the tool tag and
+  `thinkingToggle` enables the reasoning control. The list shows the default context
+  and capabilities of the installed release, then the pending or available release.
 - A **bundle ID** identifies a logical model selection across release changes.
   Status, download, cancellation, removal and inference preserve this identity.
-- A **release ID** identifies a GGUF bundle's base model, format, ordered file roles, paths, sizes and hashes, engine, context limits, input modalities, thinking toggle and sampling defaults. Changes to labels, download mirrors or hardware recommendations preserve the ID. Runtime artifact versions are pinned separately in the manifest.
+- A **release ID** identifies a GGUF bundle's base model, format, ordered file roles, paths, sizes and hashes, engine, context limits, input modalities, function calling, thinking toggle and sampling defaults. Changes to labels, download mirrors or hardware recommendations preserve the ID. Runtime artifact versions are pinned separately in the manifest.
 
 `DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK` holds recommendations for consumers without a model
 selector. `isDefaultModelReady(task)` is only for those consumers; selected models use
@@ -541,7 +544,8 @@ LFM2.5-1.2B-Instruct Q4_K_M, Gemma 4 E4B IT Q4_0, gpt-oss-20b MXFP4, and Qwen3.8
 
 Settings shows one localized use case per model and the rating as an icon and text. The remaining download size includes missing weights and the selected runtime archives. Before a transfer the installer checks available disk space for both the compressed archives and their extracted contents. On a shared volume it accounts for the archives being discarded before the weights arrive. Choosing a ready chat model opens the agent creation wizard with the local model selected.
 
-The settings item in an installed card's menu opens a side panel, including a confirmed removal action.
+Each ready model has an **Uninstall model** action in its overflow menu. Removal requires confirmation.
+Chat models also offer a settings panel with the same uninstall action. The panel waits for pending edits before removal.
 Chat models have a read-only model ID, editable display name and group, and a streaming switch.
 Turning streaming off delivers the completed reply at once. The panel saves each field when
 editing finishes. Chat models also

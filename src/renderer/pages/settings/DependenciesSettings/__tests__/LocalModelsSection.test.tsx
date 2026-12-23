@@ -8,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
 import type * as DataApiModule from '@data/DataApiService'
+import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
 import {
   LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
@@ -100,6 +102,26 @@ describe('LocalModelsSection', () => {
     MockUsePreferenceUtils.resetMocks()
   })
 
+  it('switches from installed to available context after uninstall without a catalog refresh', async () => {
+    const id = 'installed-gguf'
+    const installed = { contextSize: 32768, capabilities: ['function-call'] }
+    const available = { contextSize: 65536, capabilities: ['image-recognition', 'reasoning'] }
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: HOST,
+            models: [{ id, task: 'llm', display: { name: 'Installed' }, versions: { installed, available } }]
+          }
+        : {}
+    )
+    render(<LocalModelsSection />)
+    await screen.findByText('Installed')
+    expect(within(cardNamed('Installed')).getByText('32K')).toBeInTheDocument()
+    act(() => publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0 }))
+    expect(await screen.findByText('64K')).toBeInTheDocument()
+  })
+
   it('links model sources without mixing system speech resources into local models', async () => {
     const user = userEvent.setup()
     mockRoutes(() => ({ supported: false }))
@@ -108,6 +130,9 @@ describe('LocalModelsSection', () => {
     await user.click(
       within(cardNamed('settings.dependencies.localModels.ocr.name')).getByRole('button', { name: /common\.more/ })
     )
+    expect(
+      screen.queryByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' })
+    ).not.toBeInTheDocument()
     const sources = await screen.findAllByRole('menuitem', { name: /PaddlePaddle\// })
     expect(sources.map((item) => item.getAttribute('href'))).toEqual([
       'https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx',
@@ -115,6 +140,28 @@ describe('LocalModelsSection', () => {
     ])
     expect(mockRequest.mock.calls.every(([route]) => route.startsWith('local_model.'))).toBe(true)
     expect(screen.queryByText('settings.voice.resources.system')).not.toBeInTheDocument()
+  })
+
+  it('confirms uninstall from the model menu and keeps an embedding model in use', async () => {
+    const user = userEvent.setup()
+    publishLocalModelStatus(EMBEDDING, { status: 'ready', percent: 100 })
+    mockRoutes((route) => (route === 'local_model.remove' ? { removed: false } : undefined))
+    vi.mocked(popup.confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    render(<LocalModelsSection />)
+    await screen.findAllByRole('listitem')
+    const uninstall = async () => {
+      await user.click(within(embeddingCard()).getByRole('button', { name: /common\.more/ }))
+      const item = await screen.findByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' })
+      expect(screen.queryByRole('menuitem', { name: 'common.settings' })).not.toBeInTheDocument()
+      await user.click(item)
+    }
+    await uninstall()
+    expect(popup.confirm).toHaveBeenCalledTimes(1)
+    expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id: EMBEDDING })
+    await uninstall()
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.dependencies.localModels.notice.inUse'))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.remove', { id: EMBEDDING })
+    expect(within(embeddingCard()).getByText('settings.dependencies.localModels.status.ready')).toBeInTheDocument()
   })
 
   it('opens settings for the installed model and saves its sampling and context values without removing it', async () => {
@@ -138,6 +185,9 @@ describe('LocalModelsSection', () => {
     const user = userEvent.setup()
     render(<LocalModelsSection />)
     await user.click(await screen.findByRole('button', { name: /common\.more/ }))
+    expect(
+      await screen.findByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' })
+    ).toBeInTheDocument()
     await user.click(await screen.findByRole('menuitem', { name: 'common.settings' }))
     const dialog = within(await screen.findByRole('dialog'))
     const context = await dialog.findByRole('spinbutton', { name: 'models.detail.context_window' })
@@ -184,7 +234,7 @@ describe('LocalModelsSection', () => {
     temperature.focus()
     await user.keyboard('{Home}{ArrowRight}')
     expect(dialog.getByRole('spinbutton', { name: 'library.config.basic.temperature' })).toHaveValue(0.05)
-    expect(dialog.getByRole('button', { name: 'settings.models.manage.remove_model' })).toBeInTheDocument()
+    expect(dialog.getByRole('button', { name: 'settings.dependencies.localModels.uninstall' })).toBeInTheDocument()
     expect(dialog.queryByRole('button', { name: 'common.save' })).not.toBeInTheDocument()
     for (const [field, value] of Object.entries({
       contextSize: 131584,
@@ -588,6 +638,29 @@ describe('LocalModelsSection', () => {
     )
     expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
     expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.download')).toHaveLength(installed ? 0 : 1)
+  })
+
+  it('returns to download after uninstalling a disabled chat model from the menu', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    const user = userEvent.setup()
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [{ id, task: 'llm' }] }
+      if (route === 'local_model.remove') {
+        publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0 })
+        return { removed: true }
+      }
+      return { status: 'ready' }
+    })
+    getModelOrProvider.mockResolvedValue({ isEnabled: false })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    vi.mocked(popup.confirm).mockResolvedValueOnce(true)
+    render(<LocalModelsSection />)
+    await user.click(await screen.findByRole('button', { name: 'settings.dependencies.localModels.use' }))
+    await screen.findByRole('button', { name: 'settings.dependencies.localModels.enable' })
+    await user.click(screen.getByRole('button', { name: /common\.more/ }))
+    await user.click(await screen.findByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' }))
+    expect(mockRequest).toHaveBeenCalledWith('local_model.remove', { id })
+    expect(await screen.findByRole('button', { name: 'settings.dependencies.localModels.download' })).toBeEnabled()
   })
 
   it('re-enables a disabled local provider in place and then opens the wizard', async () => {

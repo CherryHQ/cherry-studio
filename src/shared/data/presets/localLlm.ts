@@ -1,7 +1,12 @@
 import * as z from 'zod'
 
 import type { LocalModelRelease } from '@cherrystudio/provider-registry'
-import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import {
+  createUniqueModelId,
+  MODEL_CAPABILITY,
+  type ModelCapability,
+  type UniqueModelId
+} from '@shared/data/types/model'
 
 import type { LocalModelBundleId } from './localModel'
 
@@ -45,7 +50,18 @@ export interface LocalLlmModel {
   group: string
   contextWindow: number
   inputModalities: readonly ('text' | 'image' | 'audio' | 'video')[]
+  functionCall?: boolean
   thinkingToggle?: boolean
+}
+
+export function localLlmCapabilities(model: LocalLlmModel): ModelCapability[] {
+  const capabilities: ModelCapability[] = []
+  if (model.functionCall) capabilities.push(MODEL_CAPABILITY.FUNCTION_CALL)
+  if (model.thinkingToggle) capabilities.push(MODEL_CAPABILITY.REASONING)
+  if (model.inputModalities.includes('image')) capabilities.push(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+  if (model.inputModalities.includes('audio')) capabilities.push(MODEL_CAPABILITY.AUDIO_RECOGNITION)
+  if (model.inputModalities.includes('video')) capabilities.push(MODEL_CAPABILITY.VIDEO_RECOGNITION)
+  return capabilities
 }
 
 export function localLlmModelFromRelease(entry: LocalModelRelease): LocalLlmModel {
@@ -57,6 +73,7 @@ export function localLlmModelFromRelease(entry: LocalModelRelease): LocalLlmMode
     group,
     contextWindow,
     inputModalities,
+    functionCall: entry.functionCall,
     ...(thinkingToggle && { thinkingToggle })
   }
 }

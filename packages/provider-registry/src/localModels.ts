@@ -3,7 +3,12 @@ import { bundledModels } from './bundled-models'
 function modelMetadata(modelId: string) {
   const model = bundledModels.models.find((entry) => entry.id === modelId)
   if (!model) throw new Error(`Missing base model: ${modelId}`)
-  return { modelId, inputModalities: model.inputModalities, contextWindow: model.contextWindow }
+  return {
+    modelId,
+    functionCall: model.capabilities?.includes('function-call') ?? false,
+    inputModalities: model.inputModalities,
+    contextWindow: model.contextWindow
+  }
 }
 
 function sources(repo: string, huggingface: string, modelscope: string, first: 'huggingface' | 'modelscope') {
@@ -39,6 +44,7 @@ export const localModels = {
       id: 'lfm2.5-1.2b-q4_k_m',
       inputModalities: ['text'],
       preset: true,
+      functionCall: true,
       modelId: 'lfm2-5-1-2b',
       name: 'LFM2.5-1.2B-Instruct',
       provenance: {
@@ -99,6 +105,7 @@ export const localModels = {
       id: 'gemma-4-e4b-it-q4_0',
       inputModalities: ['text', 'image', 'audio', 'video'],
       preset: true,
+      functionCall: true,
       modelId: 'gemma-4-e4b-it',
       name: 'Gemma 4 E4B IT',
       provenance: {
@@ -873,6 +880,7 @@ export const localModels = {
       group: 'Qwen',
       id: 'qwen3-4b-instruct-2507-q4_k_m',
       inputModalities: ['text'],
+      functionCall: true,
       modelId: 'qwen3-4b-instruct-2507',
       name: {
         'en-US': 'Qwen3 4B Instruct 2507',
@@ -919,6 +927,7 @@ export const localModels = {
       group: 'Gemma',
       id: 'gemma-4-12b-it-q4_k_m',
       inputModalities: ['text', 'image', 'video', 'audio'],
+      functionCall: true,
       modelId: 'gemma-4-12b-it',
       name: {
         'en-US': 'Gemma 4 12B IT',
@@ -998,6 +1007,7 @@ export const localModels = {
       engine: 'llama-server',
       id: 'minicpm5-15b-a2.5b-q4_k_m',
       inputModalities: ['text'],
+      functionCall: true,
       modelId: 'minicpm5-15b-a2-5b',
       name: {
         'en-US': 'MiniCPM5 15B A2.5B',

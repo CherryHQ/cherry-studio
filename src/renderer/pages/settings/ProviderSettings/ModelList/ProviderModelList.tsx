@@ -120,7 +120,6 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
           key={localModel.bundleId}
           modelId={localModel.bundleId}
           name={localModel.name}
-          task="llm"
           onClose={modelList.editDrawer.onClose}
         />
       )}

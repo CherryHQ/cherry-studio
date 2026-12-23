@@ -1,6 +1,7 @@
 import type { LocalModelCatalog } from '@cherrystudio/provider-registry'
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { localLlmCapabilities } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { localModelStorageService } from './LocalModelStorageService'
@@ -43,6 +44,7 @@ function summarizeRelease(record?: ChatModelRecord) {
   const { releaseId, release } = record.bundle
   return {
     releaseId,
+    capabilities: localLlmCapabilities(record.llmModel),
     engine: release.engine,
     contextSize: release.contextSize,
     weightBytes: release.files.reduce((sum, file) => sum + file.sizeBytes, 0)

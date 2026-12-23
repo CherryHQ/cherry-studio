@@ -29,6 +29,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "LiquidAI",
       "id": "lfm2.5-1.2b-q4_k_m",
       "inputModalities": ["text"],
@@ -111,6 +112,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Gemma",
       "id": "gemma-4-e4b-it-q4_0",
       "inputModalities": ["text", "image", "audio", "video"],
@@ -170,6 +172,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "OpenAI",
       "id": "gpt-oss-20b-mxfp4",
       "inputModalities": ["text"],
@@ -275,6 +278,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen3.8-flash-next-iq4_nl",
       "inputModalities": ["text", "image", "video"],
@@ -357,6 +361,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen3.5-4b-q4_k_m",
       "inputModalities": ["text", "image", "video"],
@@ -448,6 +453,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen3.5-9b-q4_k_m",
       "inputModalities": ["text", "image", "video"],
@@ -539,6 +545,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen3.5-4b-q4_0",
       "inputModalities": ["text", "image", "video"],
@@ -623,6 +630,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen3.5-9b-q4_0",
       "inputModalities": ["text", "image", "video"],
@@ -707,6 +715,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen3.6-35b-a3b-iq4_xs",
       "inputModalities": ["text", "image", "video"],
@@ -812,6 +821,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen4-35b-a3b-ud-q4_k_m",
       "inputModalities": ["text", "image", "video"],
@@ -902,6 +912,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen4-35b-a3b-ud-iq2_xs",
       "inputModalities": ["text", "image", "video"],
@@ -992,6 +1003,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen4-35b-a3b-ud-iq1_s",
       "inputModalities": ["text", "image", "video"],
@@ -1060,6 +1072,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen3.5-4b-ud-iq3_xxs",
       "inputModalities": ["text", "image", "video"],
@@ -1128,6 +1141,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen3.5-4b-ud-q4_k_xl",
       "inputModalities": ["text", "image", "video"],
@@ -1196,6 +1210,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen3.6-27b-q4_k_m",
       "inputModalities": ["text", "image", "video"],
@@ -1241,6 +1256,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Qwen",
       "id": "qwen3-4b-instruct-2507-q4_k_m",
       "inputModalities": ["text"],
@@ -1309,6 +1325,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Gemma",
       "id": "gemma-4-12b-it-q4_k_m",
       "inputModalities": ["text", "image", "video", "audio"],
@@ -1377,6 +1394,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "Gemma",
       "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
       "inputModalities": ["text", "image", "video"],
@@ -1423,6 +1441,7 @@
         }
       ],
       "format": "gguf",
+      "functionCall": true,
       "group": "MiniCPM",
       "id": "minicpm5-15b-a2.5b-q4_k_m",
       "inputModalities": ["text"],
@@ -1611,5 +1630,5 @@
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "9c3e54f49586974c"
+  "version": "30c2f72bc1cc1c28"
 }
