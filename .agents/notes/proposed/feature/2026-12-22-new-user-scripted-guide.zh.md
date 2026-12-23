@@ -16,8 +16,8 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 
 引导只在产品中新增内容。已有的一切保持现有行为，不因这项工作改变：
 
-- 引导页、它的步骤和按钮、`ENABLE_CHERRY_ACCOUNT_LOGIN` 开关，以及引导页已经在做的种子智能体模型分配，都保持不变。
-- 订阅相关行为不变：开通 toast、#26737 的默认模型 toast、默认模型自动采用和国内版通知中心。
+- 引导页的行为不变：步骤、按钮和 toast，`ENABLE_CHERRY_ACCOUNT_LOGIN` 开关，以及种子智能体模型分配。那里唯一的代码改动是 `completeWithCloudAgentModel` 返回一个表示成功的布尔值，并在成功时开始引导（见触发一节）。
+- 引导不涉及默认模型自动采用、开通 toast 和国内版通知中心。#29767 把默认模型自动采用移到登录时并改为静默，#29780 让套餐开通时静默采用 Auto；两者都删除了 #26737 的默认模型 toast。引导既不依赖也不改变这些工作。
 - 引导不修改 Cherry Assistant 自己的模型设置。引导只给它自己的会话设置模型。
 - 现有的聚光引导（`MAIN_WINDOW_ONBOARDING_GUIDES`）和 product-guide skill 不变。脚本按该 skill 的现有规则编写：不提套餐名，也不出现实时数据之外的名称或数字。
 - PR #24424 和 #24425 不做任何修改，两者是否继续由用户决定。
@@ -45,8 +45,8 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 ### 模型上下文与 token 消耗
 
 - 脚本行永远不会进入模型上下文。`readSessionHistory` 会跳过带 `scriptedGuide` 的行，就像跳过本地处理的输入一样。
-- 在引导会话中第一次向模型提交时，Main 用一段固定的英文摘要代替这些行，长度不超过 600 个字符。摘要说明此前有一段脚本化引导、本会话使用哪个模型，以及曾提供哪些选项。这样模型能理解「第二个」之类的指代，而不用逐字重放脚本。
-- 交接 prompt 本身完整独立，因此任务不依赖这段摘要。
+- 不用摘要或其他文字代替这些行，因此引导不会给任何模型请求增加 token。
+- 交接 prompt 本身完整独立，因此任务不需要脚本中的任何上下文。
 - 发出脚本步骤以及点击 `next`、`action` 和 `end` 回复，都不会发起运行时提交，也不会记录用量。
 
 ### 快捷回复：渲染与无障碍
@@ -60,7 +60,7 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 
 ### 用户直接打字时
 
-输入框始终完全可用。打字发送的消息就是普通提交：模型以固定摘要作为上下文运行，所有未回复的按钮组失效，脚本结束。
+输入框始终完全可用。打字发送的消息就是普通提交：模型只看到用户的消息，看不到脚本；所有未回复的按钮组失效，脚本结束。
 
 ### 引导页中的触发
 
@@ -72,7 +72,7 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 2. 会话变为 `signed-in` 后，引导页请求 `cherry_cloud.models.sync`，选出 `availableModelIds.agent` 中第一个不在 `quotaExhaustedModelIds` 里的 ID。
 3. `completeWithCloudAgentModel` 保存隐私选择，把该模型分配给模型为空或为 CherryAI 默认模型的种子内置智能体，然后把 `app.onboarding.provider_setup.status` 设为 `skipped`，主窗口离开引导页。
 
-引导只在第 3 步成功后开始。在现有流程之外，渲染进程此时调用 `ai.agent.guide.start({ scriptId: 'first-run' })`，成功后把「工作」页打开到返回的会话。Main 只在以下条件全部满足时才开始脚本：
+引导只在第 3 步的种子智能体模型更新成功后开始。这需要一处最小的渲染进程改动。目前 `completeWithCloudAgentModel` 不返回任何值，并自行处理错误；而设为 `skipped` 会卸载 `OnboardingPage`，因为 `MainApp.tsx` 只在状态为 `pending` 时渲染它。因此该函数改为返回一个它内部已经知道的布尔值：隐私选择已保存、模型更新成功且 Cloud 作用域未变时为 `true`；现有的每个提前返回和 catch 中为 `false`，catch 仍显示现有的 toast。在 `true` 路径上，渲染进程在现有的状态更新之前立即发出 `ai.agent.guide.start({ scriptId: 'first-run' })`，这样该调用不依赖会被卸载的页面。成功后「工作」页打开到返回的会话。开始失败或被拒绝时只记录日志并忽略。用户在引导页看到的步骤、按钮、toast 和时序都不变。Main 只在以下条件全部满足时才开始脚本：
 
 - 不存在 `scripted-guide:first-run` 记录。
 - 是全新安装：现有的迁移状态（`readMigrationV2Status`）没有记录 `migratedFromV1: true`，且没有任何助手话题或 Agent 会话包含消息。
@@ -84,7 +84,7 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 - 引导页没有通过 Cherry Cloud 登录就结束：选择了「稍后设置」、「配置其他服务商」或「连接 CherryIN」。这是改动更小的选项，因此脚本没有未登录分支。
 - Cherry Cloud 路径以「没有可用模型」弹窗或模型同步失败结束，两者都会进入服务商设置。
 - 用户之后从其他地方登录 Cherry Cloud，例如账号菜单、设置或额度提示。只有引导页的完成才会开始引导。
-- 从 v1 升级的安装、已有数据的安装，以及引导页状态已经是 `completed` 或 `skipped` 的安装。
+- 从 v1 升级的安装和已有数据的安装，依据上面的全新安装条件。引导页状态不作为条件，因为第 3 步本身就会设为 `skipped`。
 
 ### 模型选择
 
@@ -129,7 +129,7 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 
 - N2a 要求 M 支持 `function-call` 且网络搜索插件开启。N2b 要求 M 支持 `function-call`。N2c 不使用工具，因此两者都不需要。不满足要求的任务不会出现，所以 N1 至少总会提供 整理会议待办 / Turn meeting notes into to-dos 和 我先随便看看 / Just looking around。只有 N2a 可用时，N5 才提供 那先查个资料试试 / Let's try some research；否则 N5 没有回复，脚本结束。
 - 「好，每天 9 点」由 Main 调用 `AgentJobsService.createTask` 创建一个 Cherry Assistant 定时任务，与现有 IpcApi 命令 `ai.agent.task.create` 使用同一个服务。DataApi 的 `/agents/:agentId/tasks` 路由只读。该任务每天本地时间 09:00 运行，使用 N2a 的 prompt。它不调用模型。
-- `{{work}}`、`{{chat}}` 和 `{{scheduledTasks}}` 从现有的渲染进程界面名称插值，不重复写死文字。
+- `{{work}}`、`{{chat}}` 和 `{{scheduledTasks}}` 在主进程文案目录（`src/main/i18n/locales`）中有自己的 key，因为所有脚本文案都由 Main 解析，而主进程 i18n 只加载这个目录。它们在每种语言中的值都与渲染进程的界面名称（`title.work`、`title.chat` 和定时任务的名称）一致。
 - 文案绝不承诺会话不会产生的行为。方案 D 原型中写了「要改文件时我会先问你」，但 Cherry Assistant 以 `permission_mode: auto` 运行。因此脚本改为说明文件放在哪里。
 
 ## 备选方案
@@ -142,25 +142,25 @@ Cherry Assistant 应当打开一个会话，用按钮给出几个具体的首个
 - **Gen UI（`render_ui`）part。** Gen UI 按钮总是发送一条聊天消息，因此会运行模型。这些 part 还会是伪造的工具调用，而且 Gen UI 可以被关闭，或按渠道受限。
 - **由渲染进程写入脚本消息。** 渲染进程可以伪造脚本标记。标记必须由 Main 拥有，就像 `locallyHandled` 一样。
 - **存储 i18n key、在显示时解析。** 搜索、导出、移动端、远程和分叉等每个阅读端都需要脚本目录，还要处理已删除 key 的回退。
-- **把脚本轮次原样发给模型。** 首次提交时消耗 token，还会诱导模型模仿脚本。完全排除又不给摘要，则「第二个」这样的指代无法理解。固定摘要只在一次提交中花费约 150 个 token。
+- **把脚本轮次发给模型，原样发送或换成固定摘要。** 两者都会在首次提交时消耗 token（固定摘要约 150 个 token），违反脚本轮次不消耗 token 的规则。原样发送还会诱导模型模仿脚本。已否决；改为让交接 prompt 本身完整独立。
 
 ## 验收标准
 
-- AC1 — 在全新安装上，通过 Cherry Cloud 登录并找到可用 agent 模型而完成引导页后，「工作」页打开一个 Cherry Assistant 会话，显示 N1，且没有任何模型请求；N1 的回复是 M 满足要求的那些：总有 整理会议待办 和 我先随便看看，查资料、做汇总 和 做个小工具 在要求满足时出现。(verification: renderer)
+- AC1 — 在全新安装上，通过 Cherry Cloud 登录并找到可用 agent 模型而完成引导页后，引导开始且没有任何模型请求：Main 在一个 Cherry Assistant 会话中发出 N1，回复是 M 满足要求的那些（总有 整理会议待办 和 我先随便看看，查资料、做汇总 和 做个小工具 在要求满足时出现），「工作」页打开到该会话。(verification: unit in Main for N1 and the absent model request; renderer for opening the Work page)
 - AC2 — 脚本消息以及 `next`、`action`、`end` 回复不产生运行时提交，也不产生用量或费用记录；它们在刷新后保留，署名为 Cherry Assistant，不显示模型名，也没有重新生成、编辑或分叉操作。(verification: unit)
 - AC3 — 点击 `next`、`action` 或 `end` 回复会在一次写入中追加其文字作为用户消息，以及下一条脚本消息；点击 `handoff` 回复会把交接 prompt 作为普通用户消息提交，在 N3 之前不追加脚本消息；只有最新且未回复的一组可交互，过期或重复的点击不产生变化；回复位于带标签的按钮组中，可以通过 Tab、Enter 和 Space 到达和操作，新消息会被屏幕阅读器播报。(verification: renderer)
-- AC4 — 交接回复或用户打字会在会话模型上开始一个真实的模型轮次，其上下文排除所有脚本行，并包含一段不超过 600 个字符的固定摘要；未回复的按钮组随之失效。(verification: unit)
+- AC4 — 交接回复或用户打字会在会话模型上开始一个真实的模型轮次，其上下文排除所有脚本行，也不包含引导添加的摘要或其他文字；未回复的按钮组随之失效。(verification: unit)
 - AC5 — 引导会话的模型在 `defaultModelId` 是额度未用尽的 agent 模型时取它，否则是按服务端顺序第一个免费且额度未用尽的 agent 模型，再否则是第一个额度未用尽的 agent 模型；N2 点名该模型，只在它属于 `freeModelIds` 时显示免费标签；不满足能力或插件要求的任务不会出现。(verification: unit)
 - AC6 — 以下情况引导不会开始：引导页未通过 Cherry Cloud 登录就结束、出现「没有可用模型」弹窗或模型同步失败、之后在其他地方登录、从 v1 升级的安装，以及已有消息的安装。(verification: unit)
 - AC7 — `scripted-guide:first-run` 记录一旦存在，引导就永远不会再次开始，包括其会话被删除或应用重启之后。(verification: unit)
-- AC8 — 只有交接轮次成功结束且没有更新的用户消息时才发出 N3a 或 N3b；只有在定时任务插件开启时才出现 N3a，接受后创建一个每天 09:00 运行、使用 N2a prompt 的 Cherry Assistant 定时任务，不调用模型，并可在「定时任务」中看到。(verification: Electron)
-- AC9 — 所有脚本消息、回复文字、交接 prompt 和摘要都来自 i18next key，且在所有主进程和渲染进程语言中存在；脚本代码和文案目录中不出现任何模型名或套餐名。(verification: `pnpm i18n:check` and unit)
-- AC10 — 现有行为不变：引导页步骤和开关、种子智能体模型分配、订阅 toast 和通知，以及现有的聚光引导都表现如前，且它们的现有测试无需修改即可通过。(verification: unit)
+- AC8 — 只有交接轮次成功结束且没有更新的用户消息时才发出 N3a 或 N3b；只有在定时任务插件开启时才出现 N3a，接受后创建一个每天 09:00 运行、使用 N2a prompt 的 Cherry Assistant 定时任务，不调用模型，并可在「定时任务」中看到。(verification: Electron, with `ENABLE_CHERRY_ACCOUNT_LOGIN` set to `true` locally in `OnboardingPage.tsx`)
+- AC9 — 所有脚本消息、回复文字和交接 prompt，包括 `{{work}}`、`{{chat}}` 和 `{{scheduledTasks}}` 三个名称，都来自主进程 i18next key，且在每种主进程语言中存在；这三个名称在每种语言中都与渲染进程的值一致；脚本代码和文案目录中不出现任何模型名或套餐名。(verification: `pnpm i18n:check` and unit)
+- AC10 — 现有行为不变：引导页的步骤、按钮、toast 和开关，种子智能体模型分配，以及现有的聚光引导都表现如前；引导不涉及默认模型自动采用；现有测试无需修改即可通过，`completeWithCloudAgentModel` 唯一的新行为是返回布尔值并在成功时开始引导。(verification: unit)
 
 ## 风险
 
 - 在 `ENABLE_CHERRY_ACCOUNT_LOGIN` 保持 `false` 期间，以及在海外版中，引导页没有 Cherry Cloud 登录，因此引导永远不会开始。
 - `is_default` 规则依赖服务端按业务约定继续返回 `is_default`。Cloud API #392 已恢复它，并已确认部署到生产环境。如果它再次缺失或不可用，哪个免费模型排在前面由服务端顺序决定，目录顺序变化会改变引导使用的模型。
 - 在引导页跳过登录或之后才登录的用户，永远不会看到这个引导。
-- 固定摘要仍可能让模型误解用户指的是哪个选项。
+- 用户打字提到所提供的选项时，例如「第二个」，模型看不到脚本，可能会反问用户指的是什么。
 - 以某种语言写入的文字在应用语言改变后仍保持原语言。
