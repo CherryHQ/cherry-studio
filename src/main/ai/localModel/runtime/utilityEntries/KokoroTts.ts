@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
@@ -24,28 +25,31 @@ export class KokoroTts {
     signal.throwIfAborted()
     if (!this.model) {
       try {
-        const dataDir = join(input.modelDir, 'espeak-ng-data')
-        process.env.ESPEAK_DATA_PATH = dataDir
+        const model = join(input.modelDir, 'model.onnx')
+        const voices = join(input.modelDir, 'voices.bin')
+        const tokens = join(input.modelDir, 'tokens.txt')
+        const lexicons = ['lexicon-us-en.txt', 'lexicon-zh.txt'].map((file) => join(input.modelDir, file))
+        const ruleFsts = ['date-zh.fst', 'number-zh.fst', 'phone-zh.fst'].map((file) => join(input.modelDir, file))
+
+        for (const filePath of [model, voices, tokens, ...lexicons, ...ruleFsts]) {
+          if (!(await stat(filePath)).isFile()) throw new Error(`Expected a regular Kokoro model file: ${filePath}`)
+        }
+        signal.throwIfAborted()
         this.model = await this.runtime.OfflineTts.createAsync({
           model: {
-            kokoro: {
-              model: join(input.modelDir, 'model.onnx'),
-              voices: join(input.modelDir, 'voices.bin'),
-              tokens: join(input.modelDir, 'tokens.txt'),
-              dataDir,
-              lexicon: ['lexicon-us-en.txt', 'lexicon-zh.txt'].map((file) => join(input.modelDir, file)).join(',')
-            },
+            kokoro: { model, voices, tokens, lexicon: lexicons.join(',') },
             numThreads: 2,
             provider: 'cpu',
             debug: false
           },
-          ruleFsts: ['date-zh.fst', 'number-zh.fst', 'phone-zh.fst']
-            .map((file) => join(input.modelDir, file))
-            .join(','),
+          ruleFsts: ruleFsts.join(','),
           maxNumSentences: 1
         })
       } catch (cause) {
-        throw Object.assign(new Error('Speech model initialization failed', { cause }), {
+        signal.throwIfAborted()
+        // Utility process errors cross IPC without their cause.
+        const detail = cause instanceof Error ? `: ${cause.message}` : ''
+        throw Object.assign(new Error(`Speech model initialization failed${detail}`, { cause }), {
           code: 'TTS_MODEL_LOAD_FAILED'
         })
       }

@@ -2,21 +2,31 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { KokoroTts } from '../utilityEntries/KokoroTts'
 
 let directory: string
-const originalEspeakDataPath = process.env.ESPEAK_DATA_PATH
+const requiredFiles = [
+  'model.onnx',
+  'voices.bin',
+  'tokens.txt',
+  'lexicon-us-en.txt',
+  'lexicon-zh.txt',
+  'date-zh.fst',
+  'number-zh.fst',
+  'phone-zh.fst'
+]
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   if (directory) await rm(directory, { recursive: true, force: true })
-  if (originalEspeakDataPath === undefined) delete process.env.ESPEAK_DATA_PATH
-  else process.env.ESPEAK_DATA_PATH = originalEspeakDataPath
 })
 
-it('generates a WAV through the sandbox-compatible Sherpa contract with both lexicons', async () => {
+beforeEach(async () => {
+  vi.stubEnv('ESPEAK_DATA_PATH', 'unchanged')
   directory = await mkdtemp(join(tmpdir(), 'kokoro-runtime-'))
+  await Promise.all(requiredFiles.map((file) => writeFile(join(directory, file), '')))
   const packageDir = join(directory, 'node_modules', 'sherpa-onnx-node')
   await mkdir(packageDir, { recursive: true })
   await writeFile(
@@ -25,11 +35,7 @@ it('generates a WAV through the sandbox-compatible Sherpa contract with both lex
     const fs = require('node:fs');
     module.exports = {
       OfflineTts: { createAsync: async config => {
-        const lexicon = config.model.kokoro.lexicon;
-        if (!lexicon.includes('lexicon-zh.txt') || !lexicon.includes('lexicon-us-en.txt') || config.model.kokoro.lang)
-          throw Error('Mixed language frontend unavailable');
-        if (process.env.ESPEAK_DATA_PATH !== config.model.kokoro.dataDir)
-          throw Error('eSpeak data path is not available to the native runtime');
+        fs.writeFileSync(require('node:path').join(__dirname, '../../config.json'), JSON.stringify(config));
         return { generate: request => {
           if (request.enableExternalBuffer !== false) throw Error('External buffers are not allowed');
           if (request.text !== '你好 Hello') throw Error('Mixed text was changed');
@@ -48,8 +54,10 @@ it('generates a WAV through the sandbox-compatible Sherpa contract with both lex
     };
   `
   )
-  const outputPath = join(directory, 'speech.wav')
-  await new KokoroTts(directory).synthesize(
+})
+
+function synthesize() {
+  return new KokoroTts(directory).synthesize(
     {
       architecture: 'kokoro',
       modelDir: directory,
@@ -57,14 +65,46 @@ it('generates a WAV through the sandbox-compatible Sherpa contract with both lex
       voice: '3',
       language: 'zh-CN',
       speed: 1,
-      outputPath
+      outputPath: join(directory, 'speech.wav')
     },
     new AbortController().signal
   )
-  expect(process.env.ESPEAK_DATA_PATH).toBe(join(directory, 'espeak-ng-data'))
-  const audio = await readFile(outputPath)
+}
+
+it('loads both lexicons without eSpeak configuration or environment changes', async () => {
+  await synthesize()
+  const config = JSON.parse(await readFile(join(directory, 'config.json'), 'utf8'))
+  expect(config.model.kokoro.lexicon).toBe(
+    ['lexicon-us-en.txt', 'lexicon-zh.txt'].map((file) => join(directory, file)).join(',')
+  )
+  expect(config.model.kokoro).not.toHaveProperty('lang')
+  expect.soft(config.model.kokoro).not.toHaveProperty('dataDir')
+  expect(process.env.ESPEAK_DATA_PATH).toBe('unchanged')
+})
+
+it('generates a sandbox-compatible WAV without espeak-ng-data/phontab', async () => {
+  await synthesize()
+  const audio = await readFile(join(directory, 'speech.wav'))
   expect(audio.toString('ascii', 0, 4)).toBe('RIFF')
   expect(audio.readUInt32LE(24)).toBe(24000)
   expect(audio.readUInt32LE(4) + 8).toBe(audio.length)
   expect(audio.readUInt32LE(40)).toBeGreaterThan(0)
 })
+
+it.each([...requiredFiles, 'directory'])(
+  'rejects invalid model input before native initialization: %s',
+  async (file) => {
+    const filePath = join(directory, file === 'directory' ? 'model.onnx' : file)
+    await rm(filePath)
+    if (file === 'directory') await mkdir(filePath)
+
+    const error = await synthesize().catch((cause: Error) => cause)
+    expect(error).toMatchObject({
+      code: 'TTS_MODEL_LOAD_FAILED',
+      message: expect.stringContaining(filePath),
+      cause: { message: expect.stringContaining(filePath) }
+    })
+    expect(error).toMatchObject({ cause: { message: expect.not.stringContaining('/usr/share/espeak-ng-data') } })
+    await expect(readFile(join(directory, 'config.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  }
+)
