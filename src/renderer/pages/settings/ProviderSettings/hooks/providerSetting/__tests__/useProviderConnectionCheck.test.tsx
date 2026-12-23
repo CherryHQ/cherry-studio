@@ -228,6 +228,37 @@ describe('useProviderConnectionCheck', () => {
     expect(toast.getToastQueue().toasts).toHaveLength(scenario.toasts)
   })
 
+  it.each([
+    { dialogOpen: true, toasts: [] },
+    { dialogOpen: false, toasts: [expect.objectContaining({ key: 'provider-check:cherryin' })] }
+  ])(
+    'shows a toast retry failure once, inline when the dialog reopened meanwhile (open: $dialogOpen)',
+    async (scenario) => {
+      checkModelWithMultipleKeysMock.mockImplementation(async (_model, credentials: ModelCheckCredential[]) =>
+        credentials.map((credential) => failedResult(credential, 'fetch failed'))
+      )
+      let dialogOpen = false
+      const { result } = renderHook(() => useProviderConnectionCheck('cherryin', getCredentialsState()))
+      await act(async () => {
+        await result.current.startSingleModelCheck({
+          model,
+          keySelection: { mode: 'all' },
+          isFailureShownInline: () => dialogOpen
+        })
+      })
+      const original = toast.getToastQueue().toasts[0]
+      expect(original.action).toBeDefined()
+
+      dialogOpen = scenario.dialogOpen
+      await act(async () => {
+        await original.action!.onClick()
+      })
+
+      expect(toast.getToastQueue().toasts).toEqual(scenario.toasts)
+      expect(result.current.singleModelResult?.kind).toBe('failed')
+    }
+  )
+
   it('retries a failed probe without producing a second completion notification', async () => {
     checkModelWithMultipleKeysMock.mockImplementationOnce(async (_model, credentials: ModelCheckCredential[]) =>
       credentials.map((credential) => failedResult(credential, 'fetch failed'))
