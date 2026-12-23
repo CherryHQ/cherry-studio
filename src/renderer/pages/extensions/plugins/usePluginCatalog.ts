@@ -42,10 +42,10 @@ const builtinPlugins: Readonly<Record<string, { nameKey: string; icon: LucideIco
 }
 
 export function getPluginSettingsIcon(
-  item: PluginCatalogItem | null,
+  item: PluginCatalogItem,
   registered?: PluginIconDescriptor
 ): PluginIconDescriptor {
-  if (!item?.builtin) return registered ?? {}
+  if (!item.builtin) return registered ?? {}
   if (item.id === 'builtin.vcs') return { icon: GitBranch }
   if (item.id === 'builtin.github') return { icon: Github }
   return registered ?? { icon: builtinPlugins[item.id]?.icon }

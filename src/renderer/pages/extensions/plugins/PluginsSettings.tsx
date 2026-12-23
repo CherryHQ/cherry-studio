@@ -117,7 +117,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                 className="size-4 shrink-0 rounded object-contain text-muted-foreground"
               />
             )}
-            <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <SettingRowTitle className="font-medium wrap-anywhere">{title}</SettingRowTitle>
                 {!item.builtin && item.version && item.version !== '0.0.0' && (
@@ -145,7 +145,9 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                   </Badge>
                 )}
               </div>
-              {description && <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{description}</p>}
+              {description && (
+                <p className="min-w-0 flex-1 truncate text-xs leading-4 text-muted-foreground">{description}</p>
+              )}
             </div>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>

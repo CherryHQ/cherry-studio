@@ -39,7 +39,6 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
@@ -73,7 +72,7 @@ import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import McpPermissionTable from '../mcp/McpPermissionTable'
-import { getPluginDisplayName, getPluginSettingsIcon, usePluginCatalogCacheActions } from './usePluginCatalog'
+import { getPluginDisplayName, usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const detailGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-6')
 
@@ -383,7 +382,6 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   }, [])
 
   const entry = registry.getSettingsPage(pluginId)
-  const pluginIcon = getPluginSettingsIcon(catalogItem, registry.getPluginIcon(pluginId))
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
   const displayName = catalogItem ? getPluginDisplayName(catalogItem, t) : pluginId
   const title = entry
@@ -691,23 +689,6 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               onClick={() => void navigate({ to: '/app/marketplace/plugins' })}>
               <ArrowLeft className="size-4" />
             </Button>
-            {display?.logoDataUrl ? (
-              <img
-                src={display.logoDataUrl}
-                alt={title}
-                className="size-9 shrink-0 rounded-lg border border-border-subtle object-contain p-1"
-              />
-            ) : (
-              <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-subtle p-1">
-                <PluginIcon
-                  icon={pluginIcon.icon}
-                  svgIcon={pluginIcon.svgIcon}
-                  prefer="svgIcon"
-                  size={22}
-                  className="size-full object-contain"
-                />
-              </span>
-            )}
             <div className="min-w-0 flex-1">
               <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
                 <h1 className="wrap-anywhere text-[22px] leading-7 font-semibold tracking-tight text-foreground">
@@ -903,7 +884,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                   const changeTool = (name: string, field: 'enabled' | 'autoApprove', value: boolean | null) =>
                     void toggleComponent({ kind: 'tool', server: server.name, name, field, value })
                   return (
-                    <div key={server.name}>
+                    <div key={server.name} className="space-y-2">
                       <SettingRow>
                         <SettingRowTitle className={cn(componentLocked && 'opacity-50')}>
                           {title} <span className="ml-2 font-mono text-xs text-muted-foreground">{server.name}</span>
@@ -918,7 +899,6 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                           }
                         />
                       </SettingRow>
-                      <SettingDivider className={settingsFlatDividerClassName} />
                       <McpPermissionTable
                         data={server.tools.map((name) => ({
                           id: name,
@@ -935,7 +915,6 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         onChange={(tool, field, value) => changeTool(tool.name, field, value)}
                         onReset={(tool, field) => changeTool(tool.name, field, null)}
                       />
-                      <SettingDivider className={settingsFlatDividerClassName} />
                     </div>
                   )
                 }

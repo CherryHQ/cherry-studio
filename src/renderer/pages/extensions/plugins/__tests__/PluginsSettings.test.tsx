@@ -1898,8 +1898,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
       const detailView = renderWithSWR(<PluginSettingsDetail pluginId="fixture.builtin-icon" registry={registry} />)
       expect(await screen.findByText('Builtin Icon Plugin')).toBeInTheDocument()
-      const detailImg = detailView.container.querySelector('img')
-      expect(detailImg).toHaveAttribute('src', `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgA)}`)
+      expect(detailView.container.querySelector('img')).toBeNull()
     } finally {
       bridge.dispose()
     }
