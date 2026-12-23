@@ -3,6 +3,10 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { AgentFileDiffView } from '../AgentFileDiffView'
 
+// Evaluating the lazy diff-renderer module graph under full-suite concurrency
+// can blow past the default 1s async-util timeout — pin a generous bound.
+const LAZY_LOAD_TIMEOUT = 10_000
+
 const diffModules = vi.hoisted(() => {
   let resolve: () => void
   const loadingGate = new Promise<void>((resolveGate) => {
@@ -57,14 +61,17 @@ describe('AgentFileDiffView lazy boundary', () => {
     )
 
     const child = screen.getByText('Tool output')
-    await waitFor(() => {
-      expect(diffModules.coreEvaluated).toHaveBeenCalledTimes(1)
-    })
+    await waitFor(
+      () => {
+        expect(diffModules.coreEvaluated).toHaveBeenCalledTimes(1)
+      },
+      { timeout: LAZY_LOAD_TIMEOUT }
+    )
     expect(screen.queryByText('Rendered diff')).not.toBeInTheDocument()
 
     diffModules.resolve()
 
-    expect(await screen.findByText('Rendered diff')).toBeInTheDocument()
+    expect(await screen.findByText('Rendered diff', undefined, { timeout: LAZY_LOAD_TIMEOUT })).toBeInTheDocument()
     expect(diffModules.reactEvaluated).toHaveBeenCalledTimes(1)
     expect(screen.getByText('Tool output')).toBe(child)
   })
