@@ -1,3 +1,6 @@
+import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
+
 import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -6,13 +9,86 @@ import { fetchRemoteBytesWithUrl } from '../remoteFetch'
 vi.mock('../remoteFetch', () => ({ fetchRemoteBytesWithUrl: vi.fn() }))
 
 const mockNetFetch = vi.mocked(net.fetch)
+const mockNetRequest = vi.mocked(net.request)
 
-const { downloadImageAsBase64, downloadPublicImageAsBase64, MAX_FILE_SIZE_BYTES, readResponseBytes } =
-  await import('../downloadAsBase64')
+const {
+  downloadFileAsBase64,
+  downloadImageAsBase64,
+  downloadPublicImageAsBase64,
+  MAX_FILE_SIZE_BYTES,
+  readResponseBytes
+} = await import('../downloadAsBase64')
+
+const queuedResponses: Response[] = []
+const requestedUrls: string[] = []
+const REDIRECT_STATUSES = [301, 302, 303, 307, 308]
 
 function binaryResponse(bytes: Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}): Response {
   return new Response(bytes, { status: 200, headers })
 }
+
+function queueResponses(...responses: Response[]): void {
+  queuedResponses.push(...responses)
+}
+
+function requestUrl(input: string | URL | { url: string }): string {
+  if (typeof input === 'string') return input
+  return input instanceof URL ? input.href : input.url
+}
+
+function installNetworkMock(): void {
+  mockNetFetch.mockImplementation(async (input) => {
+    let url = requestUrl(input)
+    for (;;) {
+      requestedUrls.push(url)
+      const response = queuedResponses.shift()
+      if (!response) throw new Error(`Unexpected fetch: ${url}`)
+      const location = response.headers.get('location')
+      if (REDIRECT_STATUSES.includes(response.status) && location) {
+        url = new URL(location, url).href
+        continue
+      }
+      return response
+    }
+  })
+
+  mockNetRequest.mockImplementation((options) => {
+    const url = typeof options === 'string' ? options : (options.url ?? '')
+    const request = Object.assign(new EventEmitter(), {
+      abort: vi.fn(),
+      end: vi.fn(() => {
+        queueMicrotask(async () => {
+          requestedUrls.push(url)
+          const response = queuedResponses.shift()
+          if (!response) {
+            request.emit('error', new Error(`Unexpected request: ${url}`))
+            return
+          }
+          const location = response.headers.get('location')
+          if (REDIRECT_STATUSES.includes(response.status) && location) {
+            request.emit('redirect', response.status, 'GET', location)
+            return
+          }
+          const body = Buffer.from(await response.arrayBuffer())
+          const stream = Object.assign(Readable.from(body.length > 0 ? [body] : []), {
+            statusCode: response.status,
+            headers: Object.fromEntries(response.headers.entries())
+          })
+          request.emit('response', stream)
+        })
+      })
+    })
+    return request as unknown as Electron.ClientRequest
+  })
+}
+
+beforeEach(() => {
+  queuedResponses.length = 0
+  requestedUrls.length = 0
+  mockNetFetch.mockReset()
+  mockNetRequest.mockReset()
+  installNetworkMock()
+})
 
 function endlessChunkStream(chunk: Uint8Array) {
   const stats = { pulls: 0, cancelled: false }
@@ -69,12 +145,8 @@ describe('readResponseBytes', () => {
 })
 
 describe('downloadImageAsBase64', () => {
-  beforeEach(() => {
-    mockNetFetch.mockReset()
-  })
-
   it('uses file-type detection ahead of a generic response header', async () => {
-    mockNetFetch.mockResolvedValue(binaryResponse(JPEG_XL_BYTES, { 'content-type': 'application/octet-stream' }))
+    queueResponses(binaryResponse(JPEG_XL_BYTES, { 'content-type': 'application/octet-stream' }))
 
     const result = await downloadImageAsBase64('https://example.com/generated')
 
@@ -83,7 +155,7 @@ describe('downloadImageAsBase64', () => {
   })
 
   it('uses image bytes ahead of an incorrect image response header', async () => {
-    mockNetFetch.mockResolvedValue(binaryResponse(WEBP_BYTES, { 'content-type': 'image/png' }))
+    queueResponses(binaryResponse(WEBP_BYTES, { 'content-type': 'image/png' }))
 
     const result = await downloadImageAsBase64('https://example.com/generated.png')
 
@@ -91,9 +163,10 @@ describe('downloadImageAsBase64', () => {
   })
 
   it('falls back from image/octet-stream without rejecting other image content types', async () => {
-    mockNetFetch
-      .mockResolvedValueOnce(binaryResponse(UNKNOWN_BYTES, { 'content-type': 'image/octet-stream' }))
-      .mockResolvedValueOnce(binaryResponse(UNKNOWN_BYTES, { 'content-type': 'image/jxl' }))
+    queueResponses(
+      binaryResponse(UNKNOWN_BYTES, { 'content-type': 'image/octet-stream' }),
+      binaryResponse(UNKNOWN_BYTES, { 'content-type': 'image/jxl' })
+    )
 
     await expect(downloadImageAsBase64('https://example.com/result.png')).resolves.toMatchObject({
       media_type: 'image/png'
@@ -104,7 +177,7 @@ describe('downloadImageAsBase64', () => {
   })
 
   it('normalizes the legacy image/jpg content type', async () => {
-    mockNetFetch.mockResolvedValue(binaryResponse(UNKNOWN_BYTES, { 'content-type': 'image/jpg; charset=binary' }))
+    queueResponses(binaryResponse(UNKNOWN_BYTES, { 'content-type': 'image/jpg; charset=binary' }))
 
     await expect(downloadImageAsBase64('https://example.com/generated')).resolves.toMatchObject({
       media_type: 'image/jpeg'
@@ -112,20 +185,17 @@ describe('downloadImageAsBase64', () => {
   })
 
   it('falls back to trusted URL and Content-Disposition image extensions', async () => {
-    mockNetFetch
-      .mockResolvedValueOnce(binaryResponse(UNKNOWN_BYTES, { 'content-type': 'application/octet-stream' }))
-      .mockResolvedValueOnce(
-        binaryResponse(UNKNOWN_BYTES, {
-          'content-disposition': 'attachment; filename="generated.svg"',
-          'content-type': 'application/octet-stream'
-        })
-      )
-      .mockResolvedValueOnce(
-        binaryResponse(UNKNOWN_BYTES, {
-          'content-disposition': "attachment; filename*=UTF-8''generated.heic",
-          'content-type': 'application/octet-stream'
-        })
-      )
+    queueResponses(
+      binaryResponse(UNKNOWN_BYTES, { 'content-type': 'application/octet-stream' }),
+      binaryResponse(UNKNOWN_BYTES, {
+        'content-disposition': 'attachment; filename="generated.svg"',
+        'content-type': 'application/octet-stream'
+      }),
+      binaryResponse(UNKNOWN_BYTES, {
+        'content-disposition': "attachment; filename*=UTF-8''generated.heic",
+        'content-type': 'application/octet-stream'
+      })
+    )
 
     await expect(downloadImageAsBase64('https://example.com/result.avif?token=1')).resolves.toMatchObject({
       media_type: 'image/avif'
@@ -138,16 +208,139 @@ describe('downloadImageAsBase64', () => {
     })
   })
 
+  it('handles raw UTF-8 response headers without escaping the event callback', async () => {
+    let respond!: () => void
+    mockNetRequest.mockImplementation(() => {
+      const request = Object.assign(new EventEmitter(), { abort: vi.fn(), end: vi.fn() })
+      respond = () =>
+        request.emit(
+          'response',
+          Object.assign(Readable.from([Buffer.from(WEBP_BYTES)]), {
+            statusCode: 200,
+            headers: { 'content-type': 'image/webp', 'content-disposition': 'attachment; filename="报告.webp"' }
+          })
+        )
+      return request as unknown as Electron.ClientRequest
+    })
+    const result = downloadImageAsBase64('https://example.com/generated')
+    expect(respond).not.toThrow()
+    await expect(result).resolves.toMatchObject({ media_type: 'image/webp' })
+  })
+
+  it('settles a response with invalid headers instead of throwing from an event callback', async () => {
+    let respond!: () => void
+    const abort = vi.fn()
+    mockNetRequest.mockImplementation(() => {
+      const request = Object.assign(new EventEmitter(), { abort, end: vi.fn() })
+      respond = () =>
+        request.emit(
+          'response',
+          Object.assign(Readable.from([Buffer.from(WEBP_BYTES)]), {
+            statusCode: 200,
+            headers: { 'content-type': 'image/webp\ninvalid' }
+          })
+        )
+      return request as unknown as Electron.ClientRequest
+    })
+    const result = downloadImageAsBase64('https://example.com/generated')
+    expect(respond).not.toThrow()
+    await expect(result).resolves.toBeNull()
+    expect(abort).toHaveBeenCalled()
+  })
+
+  it.each([UNKNOWN_BYTES, PDF_BYTES])(
+    'retains the original extension fallback without accepting non-image bytes',
+    async (bytes) => {
+      queueResponses(
+        new Response(null, { status: 302, headers: { location: 'https://cdn.example.com/opaque' } }),
+        binaryResponse(bytes, { 'content-type': 'application/octet-stream' })
+      )
+      const result = await downloadImageAsBase64('https://example.com/generated.svg')
+      if (bytes === PDF_BYTES) expect(result).toBeNull()
+      else expect(result).toMatchObject({ media_type: 'image/svg+xml' })
+    }
+  )
+
   it('returns null when no image evidence is available', async () => {
-    mockNetFetch.mockResolvedValue(binaryResponse(UNKNOWN_BYTES, { 'content-type': 'application/octet-stream' }))
+    queueResponses(binaryResponse(UNKNOWN_BYTES, { 'content-type': 'application/octet-stream' }))
 
     await expect(downloadImageAsBase64('https://example.com/download')).resolves.toBeNull()
   })
 
   it('rejects non-image file types detected from bytes', async () => {
-    mockNetFetch.mockResolvedValue(binaryResponse(PDF_BYTES, { 'content-type': 'image/png' }))
+    queueResponses(binaryResponse(PDF_BYTES, { 'content-type': 'image/png' }))
 
     await expect(downloadImageAsBase64('https://example.com/download')).resolves.toBeNull()
+  })
+
+  it('does not follow redirects to local or private hosts', async () => {
+    queueResponses(
+      new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/secret.png' } }),
+      binaryResponse(WEBP_BYTES, { 'content-type': 'image/png' })
+    )
+
+    await expect(downloadImageAsBase64('https://example.com/redirect')).resolves.toBeNull()
+    expect(requestedUrls).toEqual(['https://example.com/redirect'])
+  })
+
+  it('drops provider credentials after a cross-origin redirect, even if it redirects back', async () => {
+    queueResponses(
+      new Response(null, { status: 302, headers: { location: '/same-origin' } }),
+      new Response(null, { status: 302, headers: { location: 'https://cdn.example.com/image' } }),
+      new Response(null, { status: 302, headers: { location: 'https://example.com/final' } }),
+      binaryResponse(WEBP_BYTES)
+    )
+    await expect(
+      downloadImageAsBase64('https://example.com/image', {
+        baseURL: 'https://example.com',
+        apiKey: 'test-key'
+      })
+    ).resolves.toMatchObject({ media_type: 'image/webp' })
+    const headers = mockNetRequest.mock.calls.map(([options]) =>
+      typeof options === 'string' ? undefined : options.headers
+    )
+    expect(headers).toEqual([
+      { Authorization: 'Bearer test-key' },
+      { Authorization: 'Bearer test-key' },
+      undefined,
+      undefined
+    ])
+  })
+
+  it('follows redirects after validating each public target', async () => {
+    queueResponses(
+      new Response(null, { status: 302, headers: { location: 'https://cdn.example.com/generated.webp' } }),
+      binaryResponse(WEBP_BYTES, { 'content-type': 'image/webp' })
+    )
+
+    await expect(downloadImageAsBase64('https://example.com/redirect')).resolves.toEqual({
+      data: Buffer.from(WEBP_BYTES).toString('base64'),
+      media_type: 'image/webp'
+    })
+    expect(requestedUrls).toEqual(['https://example.com/redirect', 'https://cdn.example.com/generated.webp'])
+  })
+})
+
+describe('downloadFileAsBase64', () => {
+  it('downloads a public file', async () => {
+    queueResponses(binaryResponse(PDF_BYTES, { 'content-type': 'application/pdf' }))
+
+    await expect(downloadFileAsBase64('https://example.com/report.pdf', 'report.pdf')).resolves.toEqual({
+      filename: 'report.pdf',
+      data: Buffer.from(PDF_BYTES).toString('base64'),
+      media_type: 'application/pdf',
+      size: PDF_BYTES.length
+    })
+  })
+
+  it('does not follow redirects to local or private hosts', async () => {
+    queueResponses(
+      new Response(null, { status: 307, headers: { location: 'http://localhost/secret.txt' } }),
+      binaryResponse(PDF_BYTES, { 'content-type': 'application/pdf' })
+    )
+
+    await expect(downloadFileAsBase64('https://example.com/report.pdf', 'report.pdf')).resolves.toBeNull()
+    expect(requestedUrls).toEqual(['https://example.com/report.pdf'])
   })
 })
 

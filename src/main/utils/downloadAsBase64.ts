@@ -133,7 +133,8 @@ async function resolveTrustedImageMime(
   buffer: Buffer,
   url: string,
   contentType: string | null,
-  contentDisposition: string | null
+  contentDisposition: string | null,
+  originalUrl?: string
 ): Promise<string | null> {
   const fileType = await fileTypeFromBuffer(buffer)
   if (fileType) return fileType.mime.startsWith('image/') ? fileType.mime : null
@@ -141,7 +142,8 @@ async function resolveTrustedImageMime(
   return (
     normalizeImageContentType(contentType) ??
     trustedImageMimeFromUrl(url) ??
-    trustedImageMimeFromExt(extFromFilename(filenameFromContentDisposition(contentDisposition)))
+    trustedImageMimeFromExt(extFromFilename(filenameFromContentDisposition(contentDisposition))) ??
+    (originalUrl ? trustedImageMimeFromUrl(originalUrl) : null)
   )
 }
 
@@ -196,30 +198,43 @@ function requestProviderImage(url: URL, apiKey?: string, signal?: AbortSignal): 
       resolve(new Response(null, { status, headers: { location } }))
     })
     request.once('response', (incoming) => {
-      const status = incoming.statusCode
-      if (status < 200 || status >= 300 || status === 204 || status === 205) {
-        cleanup()
-        resolve(new Response(null, { status }))
-        request.abort()
-        return
-      }
-
-      // Electron's IncomingMessage extends Readable at runtime.
       const stream = incoming as unknown as Readable
-      stream.once('aborted', () => stream.destroy(new Error('Image response aborted')))
-      stream.once('close', () => {
+      try {
+        const status = incoming.statusCode
+        if (status < 200 || status >= 300 || status === 204 || status === 205) {
+          cleanup()
+          resolve(new Response(null, { status }))
+          request.abort()
+          return
+        }
+
+        // Electron's IncomingMessage extends Readable at runtime.
+        stream.once('aborted', () => stream.destroy(new Error('Image response aborted')))
+        stream.once('close', () => {
+          cleanup()
+          if (!stream.readableEnded) request.abort()
+        })
+        if (signal) addAbortSignal(signal, stream)
+        const headers = Object.entries(incoming.headers).map<[string, string]>(([name, value]) => [
+          name,
+          Buffer.from(String(value), 'utf8').toString('latin1')
+        ])
+        resolve(new Response(Readable.toWeb(stream) as ReadableStream, { status, headers }))
+      } catch (error) {
         cleanup()
-        if (!stream.readableEnded) request.abort()
-      })
-      if (signal) addAbortSignal(signal, stream)
-      const headers = Object.entries(incoming.headers).map<[string, string]>(([name, value]) => [name, String(value)])
-      resolve(new Response(Readable.toWeb(stream) as ReadableStream, { status, headers }))
+        stream.destroy()
+        request.abort()
+        reject(error)
+      }
     })
     request.end()
   })
 }
 
-async function fetchProviderImage(url: URL, options: ImageDownloadOptions): Promise<{ url: URL; response: Response }> {
+async function fetchProviderImage(
+  url: URL,
+  options: ImageDownloadOptions = {}
+): Promise<{ url: URL; response: Response }> {
   const origin = options.baseURL ? URL.parse(options.baseURL)?.origin : undefined
   let apiKey = url.origin === origin ? options.apiKey : undefined
   for (let redirects = 0; ; redirects++) {
@@ -247,9 +262,7 @@ export async function downloadImageAsBase64(
   try {
     // Reject non-http(s) schemes and local/private hosts before fetching (SSRF guard).
     const safeUrl = new URL(sanitizeRemoteUrl(url))
-    const { response, url: finalUrl } = options
-      ? await fetchProviderImage(safeUrl, options)
-      : { response: await net.fetch(safeUrl.href), url: safeUrl }
+    const { response, url: finalUrl } = await fetchProviderImage(safeUrl, options)
     host = finalUrl.host
     if (!response.ok) {
       options?.onHttpError?.(host, response.status)
@@ -268,7 +281,8 @@ export async function downloadImageAsBase64(
       buffer,
       finalUrl.href,
       response.headers.get('content-type'),
-      response.headers.get('content-disposition')
+      response.headers.get('content-disposition'),
+      safeUrl.href
     )
     if (!mediaType) {
       logger.warn('Downloaded image response has no trustworthy image format', { host })
@@ -283,13 +297,13 @@ export async function downloadImageAsBase64(
 }
 
 /**
- * Download a file URL via Electron's net.fetch and return base64-encoded data.
+ * Download a file URL via Electron's network stack and return base64-encoded data.
  * Enforces MAX_FILE_SIZE_BYTES. Returns null on failure or if the file is too large.
  */
 export async function downloadFileAsBase64(url: string, filename: string): Promise<FileAttachment | null> {
   try {
     // Reject non-http(s) schemes and local/private hosts before fetching (SSRF guard).
-    const response = await net.fetch(sanitizeRemoteUrl(url))
+    const { response } = await fetchProviderImage(new URL(sanitizeRemoteUrl(url)))
     if (!response.ok) {
       logger.warn('Failed to download file', { url, filename, status: response.status })
       return null
