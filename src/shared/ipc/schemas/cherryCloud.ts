@@ -241,8 +241,8 @@ export const cherryCloudAccountReceiptSchema = z.strictObject({
   models: endpointFactSchema(cherryCloudModelSyncResultSchema),
   plans: endpointFactSchema(cherryCloudAccountPlansSchema),
   /**
-   * Whether `models.value.autoPolicy` comes from a policy read that started with or after the latest plans
-   * read, so a plan change shown in `plans` is reflected in it. False while that read is pending or failed.
+   * Whether `models.value.autoPolicy` comes from a policy read that started after the latest plans read
+   * answered, so a plan change shown in `plans` is reflected in it. False while that read is pending or failed.
    */
   autoPolicyFollowsPlans: z.boolean()
 })

@@ -1,3 +1,5 @@
+import { mockCacheService } from '@test-mocks/renderer/CacheService'
+import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { SWRConfig } from 'swr'
@@ -125,6 +127,10 @@ beforeEach(() => {
   plans = unpaid()
   cloudModels = null
   policyFollowsPlans = false
+  mockCacheService._resetMockState()
+  mockPreferenceState.set('chat.default_model_id', 'cherryai::qwen')
+  mockPreferenceState.set('feature.translate.model_id', null)
+  mockPreferenceState.set('feature.quick_assistant.model_id', null)
   vi.mocked(window.api.ipcApi.on).mockImplementation((event, listener) => {
     if (event === 'cherry_cloud.account_changed') listeners.add(listener)
     return () => {
@@ -248,7 +254,7 @@ describe('useCherryCloudSubscriptionReminder', () => {
   }
   /** Establishes an unpaid baseline, then activates Plus with the Cloud models the activation receipt carries. */
   async function activate(models: typeof cloudModels, followsPlans: boolean) {
-    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    const rendered = renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
     await waitFor(() =>
       expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
     )
@@ -258,6 +264,7 @@ describe('useCherryCloudSubscriptionReminder', () => {
     plans = paid('Plus')
     await returnFromBrowser()
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Plus 已生效'))
+    return rendered
   }
   it.each(['global//2', `plan/${PLAN_ID}/4`])(
     'silently adopts Auto when the policy read after the activation makes it the default (%s)',
@@ -295,19 +302,53 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await returnFromBrowser()
     expect(adoptions()).toHaveLength(1)
   })
-  it.each(['sign-out', 'scope change'] as const)('drops a pending Auto decision after a %s', async (change) => {
+  it('keeps waiting for the policy across a remount', async () => {
+    const { unmount } = await activate(offered(autoPolicy('global//2')), false)
+    unmount()
+    policyFollowsPlans = true
+    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() => expect(adoptions()).toEqual([autoAdoption]))
+  })
+  it('keeps waiting when a restored session first reads as signed out', async () => {
+    mockCacheService.setPersist('feature.cherry_cloud.pending_auto_default', {
+      accountId: 'account-1',
+      defaultModelIds: ['cherryai::qwen', null, null]
+    })
+    status = { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'boot', revision: 0 }
+    renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await act(async () => Promise.resolve())
+    status = signedIn('account-1')
+    cloudModels = offered(autoPolicy('global//2'))
+    policyFollowsPlans = true
+    publish()
+    await waitFor(() => expect(adoptions()).toEqual([autoAdoption]))
+  })
+  it.each(['chat.default_model_id', 'feature.translate.model_id', 'feature.quick_assistant.model_id'] as const)(
+    'keeps a default the user picked while the policy was pending (%s)',
+    async (key) => {
+      await activate(offered(autoPolicy('global//2')), false)
+      mockPreferenceState.set(key, 'cherryai-subscription::glm-flash')
+      policyFollowsPlans = true
+      publish()
+      await act(async () => Promise.resolve())
+      expect(adoptions()).toEqual([])
+      expect(mockCacheService.getPersist('feature.cherry_cloud.pending_auto_default')).toBeNull()
+    }
+  )
+  it.each(['a sign-out', 'an account change'] as const)('drops a pending Auto decision after %s', async (change) => {
     await activate(offered(null), false)
     status =
-      change === 'sign-out'
+      change === 'a sign-out'
         ? { phase: 'signed-out', accountId: null, displayName: null, scopeId: 'out', revision: ++revision }
-        : { ...signedIn('account-1'), scopeId: 'relogin' }
+        : signedIn('account-2')
     publish()
-    status = { ...signedIn('account-1'), scopeId: 'relogin' }
+    status = change === 'a sign-out' ? { ...signedIn('account-1'), scopeId: 'relogin' } : signedIn('account-2')
     cloudModels = offered(autoPolicy('global//2'))
     policyFollowsPlans = true
     publish()
     await act(async () => Promise.resolve())
     expect(adoptions()).toEqual([])
+    expect(mockCacheService.getPersist('feature.cherry_cloud.pending_auto_default')).toBeNull()
   })
   it('leaves defaults alone when the account was already paid at sign-in', async () => {
     cloudModels = offered(autoPolicy('global//2'))

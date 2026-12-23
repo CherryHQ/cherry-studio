@@ -326,7 +326,7 @@ export class CherryCloudService extends BaseService {
   // Reads numbered at or below this never replace the cache: a newer read finished first, or entitlements changed.
   private autoPolicyCommittedSeq = 0
   private autoPolicyEpoch = 0
-  // The first policy read numbered at or above this started with or after the latest plans read.
+  // The first policy read numbered at or above this started after the latest plans read answered.
   private autoPolicyPlansFloor = 0
   private sessionGeneration = 0
   private quotaRefusalRefresh: { scopeId: string; promise: Promise<void> } | null = null
@@ -892,10 +892,16 @@ export class CherryCloudService extends BaseService {
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
       if (!this.cloudState.session) return { outcome: 'signed-out', status: this.currentStatus() }
       const generation = this.sessionGeneration
-      // A full refresh follows plan and AMD changes, so it reads the policy again; the answer is published on
-      // its own, so a slow policy endpoint cannot hold model syncs queued behind this refresh.
-      this.autoPolicyPlansFloor = this.autoPolicySeq + 1
-      void this.readAutoPolicy(true)
+      const plansRead = this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline })
+      // The policy is read again once the plans answer, so it sees any plan they show. Only the policy waits for
+      // them; this refresh and the syncs queued behind it never wait for the policy.
+      void plansRead
+        .catch(() => undefined)
+        .then(() => {
+          if (!this.isCurrentScope(scopeId)) return
+          this.autoPolicyPlansFloor = this.autoPolicySeq + 1
+          void this.readAutoPolicy(true)
+        })
       const results = await abortable(
         Promise.allSettled([
           this.getAuthenticatedJson('/api/v1/account', accountSnapshotSchema, { signal: deadline }),
@@ -903,7 +909,7 @@ export class CherryCloudService extends BaseService {
             headers: { 'anthropic-version': '2023-06-01' },
             signal: deadline
           }),
-          this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline })
+          plansRead
         ]),
         deadline
       )
@@ -1101,7 +1107,7 @@ export class CherryCloudService extends BaseService {
     return this.autoPolicyEpoch
   }
 
-  /** Whether the identity's cached policy comes from a read started with or after the latest plans read. */
+  /** Whether the identity's cached policy comes from a read started after the latest plans read answered. */
   private autoPolicyFollowsPlans(generation = this.sessionGeneration): boolean {
     const cache = this.autoPolicyCache
     return (
@@ -1200,8 +1206,8 @@ export class CherryCloudService extends BaseService {
 
   /**
    * Carries a newly read policy into the model snapshot and the receipt without waiting for the next sync,
-   * including a receipt whose models are stale because their own read failed. `caughtUpWithPlans` publishes
-   * an unchanged policy too, so the receipt shows that it now follows the plans.
+   * including a receipt whose models are stale because their own read failed. `caughtUpWithPlans` republishes
+   * an unchanged policy with the receipt's current reason, so the receipt shows that it now follows the plans.
    */
   private publishAutoPolicy(generation: number, caughtUpWithPlans = false): void {
     const autoPolicy = this.cachedAutoPolicy(generation)
@@ -1215,8 +1221,10 @@ export class CherryCloudService extends BaseService {
     if (fact.freshness === 'unknown') return
     if (!sameAutoPolicy(fact.value.autoPolicy, autoPolicy)) {
       this.modelFact = { ...fact, value: withAutoModelEntry(fact.value, autoPolicy) }
-    } else if (!caughtUpWithPlans) return
-    this.publishAccountReceipt('models')
+      this.publishAccountReceipt('models')
+    } else if (caughtUpWithPlans) {
+      this.publishAccountReceipt(this.receiptReason)
+    }
   }
 
   private async syncEntitledModels(): Promise<CherryCloudModelSyncResult> {
