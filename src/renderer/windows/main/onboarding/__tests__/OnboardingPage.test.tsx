@@ -796,6 +796,8 @@ describe('OnboardingPage', () => {
     const user = userEvent.setup()
     previewLogin('cherryai')
     await user.click(await screen.findByRole('button', { name: 'onboarding.provider_setup.next' }))
+    await screen.findByRole('button', { name: 'onboarding.welcome.login_cherry_cloud' })
+    await waitFor(() => expect(screen.getByRole('button', { name: button })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: button }))
     await waitFor(() =>
       expect(experimentEvents()).toEqual([
