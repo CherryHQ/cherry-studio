@@ -39,6 +39,7 @@ import { isBusyErrorMessage } from '@shared/utils/errorCategory'
 import { validateEditedInput } from '../../agentSession/editInput'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
+import { hasRenderableTurnContent } from '../persistence/PersistenceBackend'
 import type { StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
@@ -59,6 +60,32 @@ function toReservedAgentUIMessage(row: AgentSessionMessageEntity): CherryUIMessa
       ...(row.stats?.totalTokens ? { totalTokens: row.stats.totalTokens } : {})
     }
   }
+}
+
+/**
+ * A reply only proves its turn was never admitted when the terminal
+ * structured error itself is the busy rejection and no admitted output
+ * survives alongside it. Assistant prose is never evidence: an admitted
+ * turn can quote "still generating" / `turn.agent_busy` and then fail with
+ * an unrelated network interruption, and reusing its user row would drop
+ * the partial reply (persistence keeps admitted output next to the
+ * structured `data-error` part appended by `PersistenceListener`).
+ */
+function isBusyRejectedReply(parts: CherryMessagePart[] | undefined): boolean {
+  const list = parts ?? []
+  const terminalError = [...list].reverse().find((part) => part.type === 'data-error')
+  if (!terminalError || terminalError.type !== 'data-error') return false
+  const data = terminalError.data as Record<string, unknown> | undefined
+  let busy = data?.providerErrorCategory === 'busy'
+  if (!busy) {
+    try {
+      busy = isBusyErrorMessage(JSON.stringify(data ?? {}))
+    } catch {
+      busy = false
+    }
+  }
+  if (!busy) return false
+  return !hasRenderableTurnContent(list.filter((part) => part.type !== 'data-error'))
 }
 
 export type ValidatedAgentDispatch = {
@@ -245,7 +272,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         reply?.role === 'assistant' &&
         reply.status === 'error' &&
         !reply.delivery &&
-        isBusyErrorMessage(JSON.stringify(reply.data?.parts ?? [])) &&
+        isBusyRejectedReply(reply.data?.parts) &&
         agentSessionMessageService.branchTip(sessionId, unsent.id) === reply.id
       ) {
         busyRejectedReplyId = reply.id

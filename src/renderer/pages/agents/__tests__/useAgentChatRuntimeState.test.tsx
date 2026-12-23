@@ -1218,6 +1218,114 @@ describe('useAgentChatRuntimeState', () => {
     })
   })
 
+  it('reuses the busy-rejected retry row when a rebuilt toast retries again (A → B chain)', async () => {
+    renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    const onTopicFinish = mocks.useTopicCompletion.mock.lastCall?.[2]
+    expect(onTopicFinish).toBeDefined()
+    const userAId = '01900000-0000-7000-8000-00000000000a'
+    const userBId = '01900000-0000-7000-8000-00000000000b'
+    const userRowA = {
+      id: userAId,
+      role: 'user',
+      parts: [{ type: 'text', text: 'hello' }]
+    } as unknown as CherryUIMessage
+    const assistantA = { id: 'assistant-a', role: 'assistant', parts: [] } as unknown as CherryUIMessage
+    const userRowB = {
+      id: userBId,
+      role: 'user',
+      parts: [{ type: 'text', text: 'hello' }]
+    } as unknown as CherryUIMessage
+    const assistantB = { id: 'assistant-b', role: 'assistant', parts: [] } as unknown as CherryUIMessage
+    const executionA = { executionId: 'runtime:agent-1', attemptId: 1, anchorMessageId: 'assistant-a' }
+    const executionB = { executionId: 'runtime:agent-1', attemptId: 2, anchorMessageId: 'assistant-b' }
+
+    // A was admitted, then failed with a network interruption: its toast
+    // offers Retry anchored to A's persisted user row.
+    await act(async () => {
+      await mocks.controllerOptions.mock.lastCall![0].onAccepted(
+        { mode: 'started', activeExecutions: [executionA], reservedMessages: [userRowA, assistantA] },
+        { text: 'hello' }
+      )
+    })
+    await act(async () => {
+      onTopicFinish(executionA.executionId, {
+        attemptId: 1,
+        userMessageId: userAId,
+        message: {
+          ...assistantA,
+          parts: [{ type: 'data-error', data: { name: 'Error', message: 'fetch failed: connection reset' } }]
+        },
+        isError: true,
+        isAbort: false
+      })
+    })
+    const firstToast = toast.getToastQueue().toasts.at(-1)
+    expect(firstToast?.action).toBeDefined()
+
+    // First Retry fresh-sends B (A was admitted); Main persists B, then the
+    // native runtime busy-rejects it. The rebuilt toast reuses the original
+    // Retry callback/message, so it must still learn B's row.
+    mocks.sendTurn.mockImplementation(async (input) => {
+      await mocks.controllerOptions.mock.lastCall![0].onAccepted(
+        { mode: 'started', activeExecutions: [executionB], reservedMessages: [userRowB, assistantB] },
+        input
+      )
+      return true
+    })
+    let firstRetry: Promise<void> | undefined
+    await act(async () => {
+      firstRetry = Promise.resolve(firstToast!.action!.onClick())
+    })
+    await waitFor(() => expect(mocks.sendTurn).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      onTopicFinish(executionB.executionId, {
+        attemptId: 2,
+        userMessageId: userBId,
+        message: {
+          ...assistantB,
+          parts: [
+            {
+              type: 'data-error',
+              data: {
+                name: 'RequestError',
+                message: 'RequestError -32600: another turn is already in progress',
+                code: -32600,
+                data: { code: 'turn.agent_busy' }
+              }
+            }
+          ]
+        },
+        isError: true,
+        isAbort: false
+      })
+    })
+    await act(async () => {
+      await firstRetry
+    })
+
+    // Second Retry (from the rebuilt toast) names B's persisted row so Main
+    // reuses it in place instead of appending a third user row.
+    mocks.sendTurn.mockResolvedValue(true)
+    const rebuiltToast = toast.getToastQueue().toasts.at(-1)
+    expect(rebuiltToast?.action).toBeDefined()
+    await act(async () => {
+      await rebuiltToast!.action!.onClick()
+    })
+    expect(mocks.sendTurn).toHaveBeenCalledTimes(2)
+    expect(mocks.sendTurn.mock.calls[0][0]).toMatchObject({
+      text: 'hello',
+      options: { body: { resendUnsentMessageId: userAId } }
+    })
+    expect(mocks.sendTurn.mock.calls[1][0]).toMatchObject({
+      text: 'hello',
+      options: {
+        body: { userMessageParts: [{ type: 'text', text: 'hello' }], resendUnsentMessageId: userBId }
+      }
+    })
+  })
+
   it('does not route a post-admission refresh failure through submit recovery', async () => {
     renderHook(() =>
       useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
