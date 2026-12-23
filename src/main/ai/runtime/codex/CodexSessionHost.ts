@@ -6,6 +6,7 @@ import type { DynamicToolUIPart } from 'ai'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import {
   CodexRestoreError,
+  CodexThreadReloadRequired,
   CodexSession,
   type CodexSessionEvent,
   type CodexSubagentStatus,
@@ -196,14 +197,21 @@ export class CodexSessionHost extends LocalConnection {
   }
 
   private async launch(...[launch, options, host]: Parameters<typeof CodexSession.launch>) {
-    if (
-      this.headless ||
-      this.browser ||
-      this.modelBinding ||
-      this.config.executableOverride ||
-      launch.executableOverride
-    )
-      return CodexSession.launch(launch, options, host)
+    const browser = this.browser
+    const mcp = browser && {
+      name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
+      url: browser.url,
+      approvedTools: ['js', 'reset']
+    }
+    if (this.headless || this.modelBinding || this.config.executableOverride || launch.executableOverride) {
+      if (!browser || !mcp) return CodexSession.launch(launch, options, host)
+      return CodexSession.launch(
+        { ...launch, env: { ...launch.env, [browserTokenEnv]: browser.token } },
+        { ...options, mcp: { ...mcp, tokenEnv: browserTokenEnv } },
+        host
+      )
+    }
+    const threadMcp = browser && mcp ? { ...mcp, headers: browser.headers } : undefined
     const lease = await acquireCodex({ agentId: this.agentId, launch }, async (retire) => ({
       resource: {
         pool: CodexSession.launchPool(launch, { headless: false, placement: 'shared' }, codexProcessHost),
@@ -214,18 +222,25 @@ export class CodexSessionHost extends LocalConnection {
     }))
     this.releasePool = lease.release
     try {
-      return await lease.resource.pool.open(options, {
-        ...host,
-        emit: (event) => {
-          if (event.type === 'disconnected') {
-            lease.resource.retire()
-            void lease.release()
+      return await lease.resource.pool.open(
+        { ...options, threadMcp },
+        {
+          ...host,
+          emit: (event) => {
+            if (event.type === 'disconnected') {
+              lease.resource.retire()
+              void lease.release()
+            }
+            host.emit(event)
           }
-          host.emit(event)
         }
-      })
+      )
     } catch (error) {
       await lease.release()
+      if (error instanceof CodexThreadReloadRequired) {
+        options.signal.throwIfAborted()
+        return CodexSession.launch(launch, { ...options, threadMcp }, host)
+      }
       throw error
     }
   }
@@ -237,7 +252,6 @@ export class CodexSessionHost extends LocalConnection {
       const { modelBinding, ...launch } = await resolveCodexLaunch(this.config, cwd, signal, 'chat', this.sessionId)
       this.modelBinding = modelBinding
       signal.throwIfAborted()
-      const env = { ...launch.env }
       const browser = await acquireLocalAgentBrowserLease({
         sessionId: this.sessionId,
         agentId: this.agentId,
@@ -251,9 +265,8 @@ export class CodexSessionHost extends LocalConnection {
         signal.throwIfAborted()
       }
       this.browser = browser
-      if (this.browser) env[browserTokenEnv] = this.browser.token
       this.session = await this.launch(
-        { ...launch, env },
+        launch,
         {
           restore: typeof restore === 'string' ? { threadId: restore, kind: 'required' } : restore,
           model: modelBinding?.model ?? this.config.nativeModel,
@@ -263,13 +276,7 @@ export class CodexSessionHost extends LocalConnection {
           // A task run ends with a schema-checked result instead of free text.
           ...(agentTaskRunService.isRunSession(this.sessionId) && {
             outputSchema: TASK_RUN_RESULT_JSON_SCHEMA
-          }),
-          mcp: this.browser && {
-            name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
-            url: this.browser.url,
-            tokenEnv: browserTokenEnv,
-            approvedTools: ['js', 'reset']
-          }
+          })
         },
         {
           ...codexProcessHost,

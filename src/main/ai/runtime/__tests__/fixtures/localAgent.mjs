@@ -359,6 +359,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return
   }
   if (scenario === 'shared') {
+    if (
+      protocol === 'codex' &&
+      (process.env.CHERRY_BROWSER_MCP_TOKEN || process.argv.some((arg) => arg.includes('mcp_servers.automation')))
+    )
+      process.exit(1)
     if ((method === 'session/new' || method === 'thread/start') && existsSync(join(process.cwd(), 'disconnect')))
       process.exit(1)
     if (method === 'session/cancel') {
@@ -368,6 +373,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       if (prompt !== undefined) reply(prompt, { stopReason: 'cancelled' })
       return
     }
+    if (method === 'thread/unsubscribe')
+      return reply(id, { status: message.params.threadId === 'fresh-history' ? 'notLoaded' : 'unsubscribed' })
+    if (method === 'thread/resume')
+      return reply(id, { thread: { id: message.params.threadId }, model: 'fixture-model', approvalsReviewer: 'user' })
     if (method === 'session/new') return reply(id, { sessionId: 'chat-' + ++sharedSession })
     if (method === 'thread/start')
       return reply(id, { thread: { id: 'chat-' + ++sharedSession }, model: 'fixture-model', approvalsReviewer: 'user' })

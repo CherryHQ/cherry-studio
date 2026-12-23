@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-23-desktop-runtime-sharing.md
-2026-12-23-desktop-runtime-sharing.md: f7b2d636f2441dddb6cf83ea84daf55326b1c594
-2026-12-23-desktop-runtime-sharing.zh.md: 0b91bc0d0a6e940819d0603766adcc4e95679685
+2026-12-23-desktop-runtime-sharing.md: bfed03a84e71731bafafc3ac0de6498e456c9fb9
+2026-12-23-desktop-runtime-sharing.zh.md: 9f89d1fda464d8c4286b66db323720bc2982138e

@@ -193,10 +193,11 @@ describe('local protocol processes', () => {
       ...(await resolve({ ...config, executableOverride }, ...args)),
       executableOverride: false
     }))
-    function open(id: string, env = 'same') {
+    function open(id: string, env = 'same', browserControl?: 'disabled') {
       const base = fixtureConfig(protocol, 'shared')
       const { config, target } = localLaunch({
         ...base,
+        browserControl,
         presetId: protocol === 'acp' ? 'opencode' : 'codex',
         executableOverride: undefined,
         args: [...base.args, ...(protocol === 'codex' ? ['app-server'] : [])],
@@ -308,11 +309,50 @@ describe('local protocol processes', () => {
       const x = open('x')
       const y = open('y')
       await Promise.all([x.connection.start(cwd), y.connection.start(cwd)])
-      expect(await starts()).toBe(2)
+      expect(await starts()).toBe(protocol === 'codex' ? 1 : 2)
+      if (protocol === 'codex') {
+        await open('disabled', 'same', 'disabled').connection.start(cwd)
+        const threads = (await readWire()).filter((frame) => frame.method === 'thread/start')
+        expect(threads.map((frame) => frame.params.config)).toEqual(
+          expect.arrayContaining([
+            ...['x', 'y'].map((id) =>
+              expect.objectContaining({
+                'mcp_servers.automation.url': 'http://127.0.0.1:45555/' + id,
+                'mcp_servers.automation.http_headers': { Authorization: 'Bearer ' + id },
+                'mcp_servers.automation.tools.js.approval_mode': 'approve',
+                'mcp_servers.automation.tools.reset.approval_mode': 'approve'
+              })
+            ),
+            undefined
+          ])
+        )
+        expect(await starts()).toBe(1)
+      }
       await x.connection.close()
       expect(dispose).toHaveBeenCalledTimes(1)
       await y.connection.close()
       expect(dispose).toHaveBeenCalledTimes(2)
+      if (protocol === 'codex') {
+        const restored = open('restored')
+        await restored.connection.start(cwd, 'fresh-history')
+        const requests = (await readWire()).filter((frame) =>
+          ['thread/unsubscribe', 'thread/resume'].includes(frame.method)
+        )
+        expect(requests.map((frame) => frame.method)).toEqual(['thread/unsubscribe', 'thread/resume'])
+        expect(requests[0].params.threadId).toBe('fresh-history')
+        expect(requests[1].params.config['mcp_servers.automation.http_headers']).toEqual({
+          Authorization: 'Bearer restored'
+        })
+        expect(await starts()).toBe(1)
+        await restored.connection.close()
+        await open('disabled-restore', 'same', 'disabled').connection.start(cwd, 'chat-1')
+        const last = (await readWire())
+          .filter((frame) => ['thread/unsubscribe', 'thread/resume'].includes(frame.method))
+          .slice(-2)
+        expect(last.map((frame) => frame.method)).toEqual(['thread/unsubscribe', 'thread/resume'])
+        expect(last[1].params.config).toBeUndefined()
+        expect(await starts()).toBe(2)
+      }
     } finally {
       bridge.mockRestore()
     }

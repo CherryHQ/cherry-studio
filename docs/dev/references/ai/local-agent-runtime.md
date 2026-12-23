@@ -123,10 +123,15 @@ while retaining CLI installations and per-Agent skill choices.
   declare the native command rules, and Main provides the installed components,
   resolved environment, and platform operations.
 - Desktop Codex and OpenCode ACP chats can share a live process for the same agent,
-  installation, working directory, arguments and environment. Browser leases, gateway
-  bindings, executable overrides and unattended launches keep their own process.
-  Browser control defaults to inherit for presets, so a running browser bridge normally
-  issues a dedicated credential. Other ACP agents and Claude stay isolated.
+  installation, working directory, arguments and environment. Gateway bindings,
+  executable overrides and unattended launches keep their own process.
+  Codex supplies each browser lease through the thread's HTTP MCP headers and URL.
+  When a server has used thread MCP, restore in place only if the server reports
+  the thread is unloaded. Otherwise the desktop starts a separate server to prevent
+  reuse of a previous browser credential.
+  OpenCode 2.4.5 shares a same-name MCP registration across chats in a directory,
+  so browser-enabled OpenCode chats still require isolation. Other ACP agents and
+  Claude stay isolated.
   Native session IDs route events and approvals. Closing the last chat shuts down
   the transport. A disconnected process is never reused.
 - Cursor SDK objects and Pi Durable
