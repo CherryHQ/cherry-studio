@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
+  <style>
+    @media (prefers-color-scheme: dark) { .icon-background { fill: #382b20; } }
+  </style>
+  <defs>
+    <linearGradient id="box" x1="14" y1="21" x2="42" y2="43" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffbc56"/>
+      <stop offset="1" stop-color="#e67623"/>
+    </linearGradient>
+  </defs>
+  <path class="icon-background" fill="#fff2db" d="M0 0h56v56H0z"/>
+  <rect x="13" y="18" width="30" height="25" rx="5" fill="url(#box)"/>
+  <path fill="#b95312" opacity=".32" d="M13 20h30v4H13z"/>
+  <rect x="10" y="13" width="36" height="9" rx="3" fill="#ffca70"/>
+  <rect x="22" y="28" width="12" height="4" rx="2" fill="#fff6e5"/>
+</svg>

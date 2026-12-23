@@ -111,7 +111,17 @@ export function buildAssistantSources(
       .map((assistant) => ({
         id: assistant.id,
         label: assistant.name,
-        icon: assistant.emoji ? <span className="text-sm leading-none">{assistant.emoji}</span> : <Bot size={15} />
+        icon: assistant.emoji ? (
+          <AssistantAvatarImage
+            src={assistant.avatarSrc}
+            alt=""
+            size={16}
+            animated={false}
+            fallback={assistant.emoji}
+          />
+        ) : (
+          <Bot size={15} />
+        )
       })),
     ...(hasUnlinkedAssistant
       ? [
@@ -155,7 +165,7 @@ export function buildAgentSources(
               className="rounded-full object-cover"
               fallback={
                 <EmojiIcon
-                  emoji={getAgentAvatarFromConfiguration(agent.configuration)}
+                  emoji={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
                   size={18}
                   className="text-foreground"
                 />

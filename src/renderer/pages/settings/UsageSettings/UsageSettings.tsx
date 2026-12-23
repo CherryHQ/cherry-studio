@@ -1,4 +1,4 @@
-import { ChartColumn, ChartLine, ChartPie, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, ChartColumn, ChartLine, ChartPie, ChevronRight, CircleAlert, type LucideIcon } from 'lucide-react'
 import { memo, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -15,21 +15,25 @@ import {
   Skeleton
 } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
+import { loggerService } from '@logger'
 import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudModelAvailability'
 import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
 import { useCurrentDayStart } from '@renderer/hooks/useCurrentDayStart'
 import { useProviders } from '@renderer/hooks/useProvider'
+import { toast } from '@renderer/services/toast'
 import { formatCompactNumber } from '@renderer/utils/number'
 import { cn } from '@renderer/utils/style'
 import type {
   AiUsageRecordGroupFilter,
   AiUsageRecordGroupIdentity,
   AiUsageRecordListSortBy,
+  AiUsageRecordScope,
   AiUsageRecordStatsBucket
 } from '@shared/data/api/schemas/aiUsageRecords'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
-import type { Currency, UniqueModelId } from '@shared/data/types/model'
+import { getLocalAgentPreset } from '@shared/data/presets/localAgents'
+import { CURRENCY, type Currency } from '@shared/data/types/model'
 
 import { LocalAgentUsage } from './LocalAgentUsage'
 import {
@@ -42,15 +46,18 @@ import {
   getMetricValue,
   getRatioChange,
   getTimelineSeries,
+  getUsageMetricLabelKey,
   getWindowRange,
   GROUP_BY_KEYS,
   GROUP_BY_LABEL_KEYS,
   METRIC_KEYS,
-  METRIC_LABEL_KEYS,
   rangeFromPeriodKey,
   ROLLUP_KEYS,
   ROLLUP_LABEL_KEYS,
+  SCOPE_KEYS,
+  SCOPE_LABEL_KEYS,
   TOP_COUNT_KEYS,
+  toQueryRange,
   toUsageEntryGroupFilter,
   type UsageChartType,
   type UsageTopCount,
@@ -60,6 +67,8 @@ import {
 import { formatCost, parseDateKey } from './usageDisplay'
 import { type UsageChartPointSelection, UsageDistributionChart } from './UsageDistributionChart'
 import { UsageEntriesTable } from './UsageEntriesTable'
+import { createCherryCloudModelFreeClassifier, exportUsageRecords, type UsageExportFormat } from './usageExport'
+import { UsageExportMenu } from './UsageExportMenu'
 import UsageHeatmap from './UsageHeatmap'
 import {
   InsightCell,
@@ -82,6 +91,8 @@ type UsageApiKeyDisplay = Pick<
   'apiKeyId' | 'apiKeyLabel' | 'apiKeyMasked' | 'apiKeyAttribution' | 'authMethod'
 >
 
+const logger = loggerService.withContext('UsageSettings')
+
 const CHART_TYPE_ICONS: Record<UsageChartType, LucideIcon> = {
   bar: ChartColumn,
   line: ChartLine,
@@ -90,6 +101,7 @@ const CHART_TYPE_ICONS: Record<UsageChartType, LucideIcon> = {
 
 interface UsageEntryFilter {
   selectionKey: string
+  windowScope: string
   range?: BoundedTimeRange
   groupFilter?: AiUsageRecordGroupFilter
   label: string
@@ -97,6 +109,7 @@ interface UsageEntryFilter {
 
 const UsageEntriesSection = memo(function UsageEntriesSection({
   range,
+  scope,
   currency,
   groupFilter,
   activeFilterLabel,
@@ -106,6 +119,7 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
   timeFormatter
 }: {
   range: BoundedTimeRange
+  scope: AiUsageRecordScope
   currency: Currency | undefined
   groupFilter?: AiUsageRecordGroupFilter
   activeFilterLabel?: string
@@ -114,10 +128,13 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
   dateFormatter: Intl.DateTimeFormat
   timeFormatter: Intl.DateTimeFormat
 }) {
+  const { t } = useTranslation()
   const [sortBy, setSortBy] = usePersistCache('settings.usage.entry_sort_by')
   const [sortOrder, setSortOrder] = usePersistCache('settings.usage.entry_sort_order')
-  const { entries, total, isLoading, isRefreshing, error, hasNext, loadNext } = useUsageEntriesData({
+  const [isExporting, setIsExporting] = useState(false)
+  const { entries, total, isLoading, isRefreshing, error, hasNext, loadNext, retryLoadMore } = useUsageEntriesData({
     windowRange: range,
+    scope,
     currency,
     sortBy,
     sortOrder,
@@ -136,25 +153,42 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
   )
   useCherryCloudModelAvailability(hasUnresolvedCherryCloudEntries)
   const { receipt } = useCherryCloudReceipt(hasUnresolvedCherryCloudEntries)
-  const isCherryCloudModelFree = useCallback(
-    (uniqueModelId: UniqueModelId): boolean | undefined => {
-      const modelsFact = receipt?.models
-      if (!modelsFact || modelsFact.freshness === 'unknown') return undefined
-      if (modelsFact.value.freeModelIds.includes(uniqueModelId)) return true
-      if (
-        modelsFact.value.entitledModelIds.includes(uniqueModelId) ||
-        modelsFact.value.catalogModelIds?.includes(uniqueModelId)
-      ) {
-        return false
-      }
-      return undefined
-    },
-    [receipt?.models]
-  )
+  const isCherryCloudModelFree = useMemo(() => createCherryCloudModelFreeClassifier(receipt), [receipt])
   const handleSort = (nextSortBy: AiUsageRecordListSortBy) => {
     setSortOrder((currentOrder) => (sortBy === nextSortBy && currentOrder === 'desc' ? 'asc' : 'desc'))
     setSortBy(nextSortBy)
   }
+  const handleExport = useCallback(
+    async (format: UsageExportFormat) => {
+      if (isExporting) return
+      setIsExporting(true)
+      try {
+        const result = await exportUsageRecords({
+          format,
+          query: {
+            sortBy,
+            sortOrder,
+            scope,
+            ...(sortBy === 'cost' ? { costCurrency: currency ?? CURRENCY.USD } : {}),
+            ...groupFilter,
+            ...toQueryRange(range)
+          },
+          t,
+          getProviderInfo,
+          isCherryCloudModelFree
+        })
+        if (result.savedPath) {
+          toast.success(t('settings.usage.export.success', { count: result.count }))
+        }
+      } catch (err) {
+        logger.error('Failed to export usage records', err as Error)
+        toast.error(t('settings.usage.export.failed'))
+      } finally {
+        setIsExporting(false)
+      }
+    },
+    [currency, getProviderInfo, groupFilter, isCherryCloudModelFree, isExporting, range, scope, sortBy, sortOrder, t]
+  )
 
   return (
     <UsageEntriesTable
@@ -168,12 +202,18 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
       sortOrder={sortOrder}
       onSort={handleSort}
       onLoadNext={loadNext}
+      onRetryLoadMore={retryLoadMore}
       getProviderInfo={getProviderInfo}
       dateFormatter={dateFormatter}
       timeFormatter={timeFormatter}
       activeFilterLabel={activeFilterLabel}
       onClearFilter={onClearFilter}
       isCherryCloudModelFree={isCherryCloudModelFree}
+      hideTitle
+      onExport={(format) => {
+        void handleExport(format)
+      }}
+      isExporting={isExporting}
     />
   )
 })
@@ -181,20 +221,29 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
 function UsageSettings() {
   const { t, i18n } = useTranslation()
   const [windowKey, setWindowKey] = usePersistCache('settings.usage.window')
+  const [rawUsageScope, setUsageScope] = usePersistCache('settings.usage.scope')
+  const usageScope: AiUsageRecordScope = rawUsageScope === 'local-agent' ? 'local-agent' : 'provider'
+  const isLocalAgentScope = usageScope === 'local-agent'
   const [groupBy, setGroupBy] = usePersistCache('settings.usage.group_by')
   const [chartMetric, setChartMetric] = usePersistCache('settings.usage.chart_metric')
   const [selectedChartType, setSelectedChartType] = usePersistCache('settings.usage.chart_type')
   const [rollup, setRollup] = usePersistCache('settings.usage.rollup')
   const [topCount, setTopCount] = usePersistCache('settings.usage.top_count')
   const [persistedCurrency, setSelectedCurrency] = usePersistCache('settings.usage.currency')
-  // Drill-down filter is session-scoped: restoring a past date would reopen the page on an empty range.
+  // Drill-down filter and secondary view are session-scoped: restoring a past date would reopen on an empty range.
+  const [activeView, setActiveView] = useState<'overview' | 'requests'>('overview')
   const [entryFilter, setEntryFilter] = useState<UsageEntryFilter | undefined>()
+  const [isExportingOverview, setIsExportingOverview] = useState(false)
   const selectedCurrency = persistedCurrency ?? undefined
   const chartType: UsageChartType =
     selectedChartType === 'pie' ? 'pie' : selectedChartType === 'line' && rollup !== 'total' ? 'line' : 'bar'
 
   const today = useCurrentDayStart()
   const windowRange = useMemo(() => getWindowRange(windowKey, today), [windowKey, today])
+  const windowScope = `${windowRange.from}:${windowRange.to}:${usageScope}`
+  if (entryFilter && entryFilter.windowScope !== windowScope) {
+    setEntryFilter(undefined)
+  }
   const previousWindowRange = useMemo(
     () => getWindowRange(windowKey, windowRange.from - 1),
     [windowKey, windowRange.from]
@@ -218,11 +267,15 @@ function UsageSettings() {
     exploreTotals,
     timelineLoading,
     overviewLoading,
+    timelineError,
+    overviewError,
+    refetchOverview,
     exploreTimelineError,
     exploreTimelineLoading
   } = useUsageData({
     windowRange,
     previousWindowRange,
+    scope: usageScope,
     groupBy,
     chartMetric,
     rollup,
@@ -231,13 +284,20 @@ function UsageSettings() {
   })
 
   const activeDateKeys = useMemo(
-    () => timelineBuckets.filter((bucket) => bucket.requestCount > 0).map((bucket) => bucket.date),
-    [timelineBuckets]
+    () =>
+      timelineBuckets
+        .filter((bucket) => (isLocalAgentScope ? bucket.turnCount > 0 : bucket.requestCount > 0))
+        .map((bucket) => bucket.date),
+    [isLocalAgentScope, timelineBuckets]
   )
   const totalTokens = overviewTotals.totalTokens
   const totalRequests = overviewTotals.requestCount
+  const totalTurns = overviewTotals.turnCount
+  const totalActivity = isLocalAgentScope ? totalTurns : totalRequests
   const previousTotalTokens = previousOverviewTotals.totalTokens
   const previousTotalRequests = previousOverviewTotals.requestCount
+  const previousTotalTurns = previousOverviewTotals.turnCount
+  const previousTotalActivity = isLocalAgentScope ? previousTotalTurns : previousTotalRequests
   const activeDays = activeDateKeys.length
   const longestStreak = useMemo(() => getLongestStreak(activeDateKeys), [activeDateKeys])
   const cacheMetrics = useMemo(() => getCacheUsageMetrics([overviewTotals]), [overviewTotals])
@@ -249,8 +309,11 @@ function UsageSettings() {
     [timelineBuckets, windowRange]
   )
   const requestTrendValues = useMemo(
-    () => getTimelineSeries(timelineBuckets, windowRange, (bucket) => bucket.requestCount),
-    [timelineBuckets, windowRange]
+    () =>
+      getTimelineSeries(timelineBuckets, windowRange, (bucket) =>
+        isLocalAgentScope ? bucket.turnCount : bucket.requestCount
+      ),
+    [isLocalAgentScope, timelineBuckets, windowRange]
   )
   const tokenTrendValues = useMemo(
     () => getTimelineSeries(timelineBuckets, windowRange, (bucket) => bucket.totalTokens),
@@ -319,7 +382,6 @@ function UsageSettings() {
   const entryDateFormatter = useMemo(
     () =>
       new Intl.DateTimeFormat(i18n.language, {
-        year: 'numeric',
         month: 'short',
         day: 'numeric'
       }),
@@ -342,6 +404,14 @@ function UsageSettings() {
       })),
     [t]
   )
+  const scopeOptions = useMemo(
+    () =>
+      SCOPE_KEYS.map((value) => ({
+        value,
+        label: t(SCOPE_LABEL_KEYS[value])
+      })),
+    [t]
+  )
   const groupByOptions = useMemo(
     () =>
       GROUP_BY_KEYS.map((value) => ({
@@ -354,10 +424,11 @@ function UsageSettings() {
     () =>
       METRIC_KEYS.map((value) => ({
         value,
-        label: t(METRIC_LABEL_KEYS[value])
+        label: t(getUsageMetricLabelKey(value, usageScope))
       })),
-    [t]
+    [t, usageScope]
   )
+  const activeMetricLabel = t(getUsageMetricLabelKey(chartMetric, usageScope))
   const currencyOptions = useMemo(
     () => costTotals.map((item) => ({ value: item.currency, label: item.currency })),
     [costTotals]
@@ -379,14 +450,21 @@ function UsageSettings() {
     [t]
   )
 
-  const hasUsage = totalRequests > 0 || timelineBuckets.some((bucket) => bucket.requestCount > 0)
+  const hasUsage =
+    totalActivity > 0 ||
+    timelineBuckets.some((bucket) => (isLocalAgentScope ? bucket.turnCount > 0 : bucket.requestCount > 0))
   // Explore refetches must not blank the window-scoped cards;
   // the distribution chart renders its own skeleton.
   const isInitialLoading = timelineLoading || overviewLoading
+  const hasOverviewError = Boolean((overviewError || timelineError) && !isInitialLoading)
   const totalExploreMetric = getMetricValue(exploreTotals, chartMetric)
 
   const getProviderInfo = useCallback(
     (id: string, snapshotName?: string | null) => {
+      if (id.startsWith('local-agent:')) {
+        const preset = getLocalAgentPreset(id.slice('local-agent:'.length))
+        return { id, name: preset?.name ?? snapshotName ?? id }
+      }
       const provider = providerMap.get(id)
       return { id, name: snapshotName ?? provider?.name ?? id }
     },
@@ -452,68 +530,155 @@ function UsageSettings() {
     },
     [getApiKeyLabel, getProviderName, getSourceLabel, groupBy, t]
   )
-  const handleWindowChange = useCallback(
-    (nextWindowKey: typeof windowKey) => {
-      setWindowKey(nextWindowKey)
-      setEntryFilter(undefined)
-    },
-    [setWindowKey]
-  )
   const handleClearEntryFilter = useCallback(() => setEntryFilter(undefined), [])
+  const handleBackToOverview = useCallback(() => {
+    setEntryFilter(undefined)
+    setActiveView('overview')
+  }, [])
   const handleSelectChartPoint = useCallback(
     (selection: UsageChartPointSelection) => {
-      setEntryFilter((current) => {
-        if (current?.selectionKey === selection.selectionKey) return undefined
-        const range = selection.periodKey ? rangeFromPeriodKey(selection.periodKey, rollup, windowRange) : undefined
-        const groupFilter = selection.identity ? toUsageEntryGroupFilter(groupBy, selection.identity) : undefined
-        const groupLabel = selection.identity ? getBucketLabel(selection.identity) : undefined
-        const label = [selection.periodLabel, groupLabel].filter(Boolean).join(' · ')
-        if (!range && !groupFilter) return
-        return {
-          selectionKey: selection.selectionKey,
-          range,
-          groupFilter,
-          label
-        }
+      const range = selection.periodKey ? rangeFromPeriodKey(selection.periodKey, rollup, windowRange) : undefined
+      const groupFilter = selection.identity ? toUsageEntryGroupFilter(groupBy, selection.identity) : undefined
+      const groupLabel = selection.identity ? getBucketLabel(selection.identity) : undefined
+      const label = [selection.periodLabel, groupLabel].filter(Boolean).join(' · ')
+      if (!range && !groupFilter) return
+      setEntryFilter({
+        selectionKey: selection.selectionKey,
+        windowScope,
+        range,
+        groupFilter,
+        label
       })
+      setActiveView('requests')
     },
-    [getBucketLabel, groupBy, rollup, windowRange]
+    [getBucketLabel, groupBy, rollup, windowRange, windowScope]
   )
 
   const formatChartValue = (value: number) =>
     chartMetric === 'cost' ? formatCost(value, exploreTotals.costCurrency) : formatCompactNumber(value)
 
+  const headerActions = (
+    <>
+      <SegmentedControl
+        aria-label={t('settings.usage.scope.label')}
+        options={scopeOptions}
+        value={usageScope}
+        onValueChange={setUsageScope}
+        size="sm"
+      />
+      {currencyOptions.length > 1 && (
+        <SegmentedControl
+          aria-label={t('settings.usage.currency')}
+          options={currencyOptions}
+          value={costCurrency}
+          onValueChange={setSelectedCurrency}
+          size="sm"
+        />
+      )}
+      <SegmentedControl options={windowOptions} value={windowKey} onValueChange={setWindowKey} size="sm" />
+    </>
+  )
+
+  const handleExportOverview = useCallback(
+    async (format: UsageExportFormat) => {
+      if (isExportingOverview) return
+      setIsExportingOverview(true)
+      try {
+        const result = await exportUsageRecords({
+          format,
+          query: {
+            sortBy: 'createdAt',
+            sortOrder: 'desc',
+            scope: usageScope,
+            ...toQueryRange(windowRange)
+          },
+          t,
+          getProviderInfo
+        })
+        if (result.savedPath) {
+          toast.success(t('settings.usage.export.success', { count: result.count }))
+        }
+      } catch (err) {
+        logger.error('Failed to export usage overview records', err as Error)
+        toast.error(t('settings.usage.export.failed'))
+      } finally {
+        setIsExportingOverview(false)
+      }
+    },
+    [getProviderInfo, isExportingOverview, t, usageScope, windowRange]
+  )
+
+  const secondaryEntriesTitle = t(isLocalAgentScope ? 'settings.usage.local.turns' : 'settings.usage.explore.entries')
+
+  if (activeView === 'requests') {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <UsageResponsiveShell key="requests">
+          <div className="flex flex-col gap-3">
+            <div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="-ml-2 gap-1.5 text-muted-foreground hover:text-foreground"
+                onClick={handleBackToOverview}>
+                <ArrowLeft className="size-4" />
+                {t('common.back')}
+              </Button>
+            </div>
+            <SettingsPageHeader
+              className="mb-0 pl-0"
+              title={secondaryEntriesTitle}
+              description={`${t(WINDOW_LABEL_KEYS[windowKey])} · ${t(SCOPE_LABEL_KEYS[usageScope])}`}
+              action={headerActions}
+            />
+          </div>
+          <UsageEntriesSection
+            range={entryFilter?.range ?? windowRange}
+            scope={usageScope}
+            currency={costCurrency}
+            groupFilter={entryFilter?.groupFilter}
+            activeFilterLabel={entryFilter?.label}
+            onClearFilter={handleClearEntryFilter}
+            getProviderInfo={getProviderInfo}
+            dateFormatter={entryDateFormatter}
+            timeFormatter={entryTimeFormatter}
+          />
+        </UsageResponsiveShell>
+      </div>
+    )
+  }
+
+  const overviewEntryCount = overviewTotals.recordCount || totalActivity
+  const summaryDescription = isLocalAgentScope
+    ? t('settings.usage.summaryLocalAgent', {
+        window: t(WINDOW_LABEL_KEYS[windowKey]),
+        tokens: formatCompactNumber(totalTokens),
+        turns: formatCompactNumber(totalTurns)
+      })
+    : t('settings.usage.summary', {
+        window: t(WINDOW_LABEL_KEYS[windowKey]),
+        tokens: formatCompactNumber(totalTokens),
+        requests: formatCompactNumber(totalRequests)
+      })
+  const activityCardLabel = isLocalAgentScope
+    ? t('settings.usage.local.totalTurns')
+    : t('settings.usage.cards.totalRequests')
+  const activityCardValue = totalActivity
+  const previousActivityCardValue = previousTotalActivity
+  const dailyAverageHelper = isLocalAgentScope
+    ? t('settings.usage.tooltip.turns', { count: totalTurns })
+    : t('settings.usage.tooltip.requests', { count: totalRequests })
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <UsageResponsiveShell>
+      <UsageResponsiveShell key="overview">
         <div id="setting-usage-overview" className="scroll-mt-6">
           <SettingsPageHeader
-            className="mb-0"
+            className="mb-0 pl-0"
             title={t('settings.usage.overview.title')}
-            description={t('settings.usage.summary', {
-              window: t(WINDOW_LABEL_KEYS[windowKey]),
-              tokens: formatCompactNumber(totalTokens),
-              requests: formatCompactNumber(totalRequests)
-            })}
-            action={
-              <>
-                {currencyOptions.length > 1 && (
-                  <SegmentedControl
-                    aria-label={t('settings.usage.currency')}
-                    options={currencyOptions}
-                    value={costCurrency}
-                    onValueChange={setSelectedCurrency}
-                    size="sm"
-                  />
-                )}
-                <SegmentedControl
-                  options={windowOptions}
-                  value={windowKey}
-                  onValueChange={handleWindowChange}
-                  size="sm"
-                />
-              </>
-            }
+            description={hasOverviewError ? t(WINDOW_LABEL_KEYS[windowKey]) : summaryDescription}
+            action={headerActions}
           />
         </div>
 
@@ -521,6 +686,16 @@ function UsageSettings() {
           <UsagePanel>
             {isInitialLoading ? (
               <MetricStripSkeleton />
+            ) : hasOverviewError ? (
+              <div className="p-4" role="alert">
+                <EmptyState
+                  compact
+                  icon={CircleAlert}
+                  title={t('common.error')}
+                  actionLabel={t('common.retry')}
+                  onAction={refetchOverview}
+                />
+              </div>
             ) : (
               <div
                 className={cn(
@@ -537,12 +712,12 @@ function UsageSettings() {
                   value={totalCost !== undefined ? formatCost(totalCost, costCurrency) : t('settings.usage.cards.none')}
                 />
                 <MetricCell
-                  label={t('settings.usage.cards.totalRequests')}
+                  label={activityCardLabel}
                   trendValues={requestTrendValues}
-                  delta={getRatioChange(totalRequests, previousTotalRequests)}
+                  delta={getRatioChange(activityCardValue, previousActivityCardValue)}
                   deltaLabel={t('settings.usage.cards.lastPeriod')}
                   formatDelta={formatDelta}
-                  value={formatCompactNumber(totalRequests)}
+                  value={formatCompactNumber(activityCardValue)}
                 />
                 <MetricCell
                   label={t('settings.usage.cards.totalTokens')}
@@ -576,7 +751,7 @@ function UsageSettings() {
               </div>
             )}
 
-            {!isInitialLoading && hasUsage && (
+            {!isInitialLoading && !hasOverviewError && hasUsage && (
               <div className="grid min-w-0 grid-cols-1 gap-px bg-border @[560px]/usage:grid-cols-2 @[900px]/usage:grid-cols-4">
                 <InsightCell
                   label={t('settings.usage.cards.activeDays')}
@@ -604,13 +779,13 @@ function UsageSettings() {
                 <InsightCell
                   label={t('settings.usage.cards.dailyAverage')}
                   value={formatCompactNumber(activeDays > 0 ? totalTokens / activeDays : 0)}
-                  helper={t('settings.usage.tooltip.requests', { count: totalRequests })}
+                  helper={dailyAverageHelper}
                 />
               </div>
             )}
           </UsagePanel>
 
-          {hasUsage && (
+          {!hasOverviewError && hasUsage && (
             <UsagePanel>
               <UsageHeatmap
                 buckets={timelineBuckets}
@@ -621,7 +796,7 @@ function UsageSettings() {
             </UsagePanel>
           )}
 
-          {!hasUsage && !isInitialLoading && (
+          {!hasOverviewError && !hasUsage && !isInitialLoading && (
             <UsagePanel className="p-3 @[640px]/usage:p-4">
               <EmptyState
                 compact
@@ -632,7 +807,7 @@ function UsageSettings() {
           )}
         </UsageSection>
 
-        <UsageSection className={cn(!hasUsage && 'hidden')}>
+        <UsageSection className={cn((hasOverviewError || !hasUsage) && 'hidden')}>
           <UsageSectionHeader>
             <div className="min-w-0">
               <UsageSectionTitle>{t('settings.usage.explore.analysis')}</UsageSectionTitle>
@@ -646,6 +821,30 @@ function UsageSettings() {
                   <span className="ml-1 text-muted-foreground">· {formatChartValue(totalExploreMetric)}</span>
                 )}
               </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <UsageExportMenu
+                disabled={overviewEntryCount === 0}
+                isExporting={isExportingOverview}
+                onExport={(format) => {
+                  void handleExportOverview(format)
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="shrink-0 gap-1.5 text-muted-foreground hover:text-foreground"
+                onClick={() => {
+                  setEntryFilter(undefined)
+                  setActiveView('requests')
+                }}>
+                <span>{secondaryEntriesTitle}</span>
+                <span className="text-foreground-tertiary tabular-nums">
+                  · {t('settings.usage.explore.totalEntries', { count: overviewEntryCount })}
+                </span>
+                <ChevronRight className="size-3.5" />
+              </Button>
             </div>
           </UsageSectionHeader>
 
@@ -734,6 +933,7 @@ function UsageSettings() {
                 exploreStatsError={exploreStatsError}
                 rollup={rollup}
                 chartMetric={chartMetric}
+                metricLabel={activeMetricLabel}
                 chartType={chartType}
                 topCount={topCount}
                 costCurrency={costCurrency}
@@ -745,20 +945,10 @@ function UsageSettings() {
                 onSelectPoint={handleSelectChartPoint}
               />
             </UsagePanel>
-
-            <UsageEntriesSection
-              range={entryFilter?.range ?? windowRange}
-              currency={costCurrency}
-              groupFilter={entryFilter?.groupFilter}
-              activeFilterLabel={entryFilter?.label}
-              onClearFilter={handleClearEntryFilter}
-              getProviderInfo={getProviderInfo}
-              dateFormatter={entryDateFormatter}
-              timeFormatter={entryTimeFormatter}
-            />
           </div>
         </UsageSection>
-        <LocalAgentUsage range={windowRange} />
+
+        {isLocalAgentScope && <LocalAgentUsage range={windowRange} />}
       </UsageResponsiveShell>
     </div>
   )

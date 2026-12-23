@@ -1,4 +1,4 @@
-import { ExternalLink, Loader2, Play, Square } from 'lucide-react'
+import { ArrowUpRight, Loader2, Play, Square } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
@@ -52,7 +52,7 @@ export function AgentWebUiControl({
       )}
       {running && (
         <Button variant="outline" size="sm" className={buttonClass} disabled={disabled || pending} onClick={onOpen}>
-          <ExternalLink className={`${iconClass} text-muted-foreground`} />
+          <ArrowUpRight className={`${iconClass} text-muted-foreground`} />
           {t('code.open_web_ui')}
         </Button>
       )}

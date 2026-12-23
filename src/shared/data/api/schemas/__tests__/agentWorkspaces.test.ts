@@ -4,6 +4,8 @@ import { AgentSessionEntitySchema, CreateAgentSessionSchema } from '../agentSess
 import {
   AgentSessionWorkspaceSourceSchema,
   AgentWorkspaceEntitySchema,
+  parseWorkspaceIcon,
+  RegisterAgentWorkspaceSchema,
   UpdateAgentWorkspaceSchema
 } from '../agentWorkspaces'
 
@@ -22,10 +24,91 @@ describe('AgentWorkspaceEntitySchema', () => {
     expect(AgentWorkspaceEntitySchema.parse(workspace)).toEqual(workspace)
   })
 
-  it('accepts workspace display-name updates only', () => {
+  it('accepts workspace display-name and icon updates', () => {
     expect(UpdateAgentWorkspaceSchema.parse({ name: 'Renamed workspace' })).toEqual({ name: 'Renamed workspace' })
+    expect(UpdateAgentWorkspaceSchema.parse({ icon: 'lucide:rocket' })).toEqual({ icon: 'lucide:rocket' })
+    expect(UpdateAgentWorkspaceSchema.parse({ icon: null })).toEqual({ icon: null })
+    expect(UpdateAgentWorkspaceSchema.parse({ name: 'Renamed', icon: 'emoji:🚀' })).toEqual({
+      name: 'Renamed',
+      icon: 'emoji:🚀'
+    })
+    expect(UpdateAgentWorkspaceSchema.safeParse({}).success).toBe(false)
     expect(UpdateAgentWorkspaceSchema.safeParse({ name: '   ' }).success).toBe(false)
+    expect(UpdateAgentWorkspaceSchema.safeParse({ icon: 'lucide:nonexistent' }).success).toBe(false)
+    expect(UpdateAgentWorkspaceSchema.safeParse({ icon: 'emoji:' }).success).toBe(false)
     expect(UpdateAgentWorkspaceSchema.safeParse({ path: '/tmp/renamed' }).success).toBe(false)
+  })
+
+  it('parses curated lucide, emoji, and https url workspace icons and rejects invalid values', () => {
+    expect(parseWorkspaceIcon(null)).toBeNull()
+    expect(parseWorkspaceIcon(undefined)).toBeNull()
+    expect(parseWorkspaceIcon('lucide:folder')).toEqual({ kind: 'lucide', id: 'folder' })
+    expect(parseWorkspaceIcon('emoji:📦')).toEqual({ kind: 'emoji', value: '📦' })
+    expect(parseWorkspaceIcon('url:https://github.com/lobehub.png?size=64')).toEqual({
+      kind: 'url',
+      url: 'https://github.com/lobehub.png?size=64'
+    })
+    expect(parseWorkspaceIcon('lucide:missing-icon')).toBeNull()
+    expect(parseWorkspaceIcon('emoji:   ')).toBeNull()
+    expect(parseWorkspaceIcon('unknown:foo')).toBeNull()
+    expect(parseWorkspaceIcon('url:')).toBeNull()
+    expect(parseWorkspaceIcon('url:http://github.com/lobehub.png')).toBeNull()
+    expect(parseWorkspaceIcon('url:javascript:alert(1)')).toBeNull()
+    expect(parseWorkspaceIcon('url:file:///etc/passwd')).toBeNull()
+    expect(parseWorkspaceIcon('url:https://user:pass@github.com/lobehub.png')).toBeNull()
+    expect(parseWorkspaceIcon('url:https://github.com/with space.png')).toBeNull()
+    expect(parseWorkspaceIcon(`url:https://github.com/${'a'.repeat(500)}.png`)).toBeNull()
+
+    expect(
+      RegisterAgentWorkspaceSchema.parse({
+        path: '/tmp/project',
+        name: 'Project',
+        icon: 'lucide:terminal'
+      })
+    ).toEqual({
+      path: '/tmp/project',
+      name: 'Project',
+      icon: 'lucide:terminal'
+    })
+    expect(
+      RegisterAgentWorkspaceSchema.parse({
+        path: '/tmp/project',
+        name: 'LobeHub',
+        icon: 'url:https://github.com/lobehub.png?size=64'
+      })
+    ).toEqual({
+      path: '/tmp/project',
+      name: 'LobeHub',
+      icon: 'url:https://github.com/lobehub.png?size=64'
+    })
+    expect(
+      UpdateAgentWorkspaceSchema.parse({
+        icon: 'url:https://avatars.githubusercontent.com/u/131470832?s=64'
+      })
+    ).toEqual({
+      icon: 'url:https://avatars.githubusercontent.com/u/131470832?s=64'
+    })
+    expect(
+      RegisterAgentWorkspaceSchema.parse({
+        path: '/tmp/project',
+        icon: null
+      })
+    ).toEqual({
+      path: '/tmp/project',
+      icon: null
+    })
+    expect(
+      RegisterAgentWorkspaceSchema.safeParse({
+        path: '/tmp/project',
+        icon: 'lucide:not-in-allowlist'
+      }).success
+    ).toBe(false)
+    expect(
+      RegisterAgentWorkspaceSchema.safeParse({
+        path: '/tmp/project',
+        icon: 'url:http://insecure.example.com/icon.png'
+      }).success
+    ).toBe(false)
   })
 
   it('exposes workspace on sessions instead of accessiblePaths', () => {

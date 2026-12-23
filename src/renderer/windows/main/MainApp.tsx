@@ -14,11 +14,14 @@ import { ConversationNotificationRuntime } from '@renderer/components/Conversati
 import { DictationShortcutHost } from '@renderer/components/DictationShortcutHost'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
-import { AppShell } from '@renderer/components/layout/AppShell'
 import { TabsProvider } from '@renderer/components/layout/TabsProvider'
 import { MandatoryGateProvider } from '@renderer/components/MandatoryGateProvider'
 import { McpInteractionHost } from '@renderer/components/McpInteractionHost'
+import { OnboardingGuideHost } from '@renderer/components/onboarding'
+import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
+import { QuitConfirmationHost } from '@renderer/components/QuitConfirmationHost'
+import { WorkspaceCreationTaskDock } from '@renderer/components/resourceCatalog/WorkspaceCreationTaskDock'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import ToastHost from '@renderer/components/ToastHost'
 import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
@@ -34,10 +37,12 @@ import { getSidebarDefaultLandingUrl } from '@renderer/utils/sidebar'
 import { WindowFileEditRecovery } from '@renderer/windows/WindowFileEditRecovery'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
+import { AppShell } from './AppShell'
 import { useAppUpdateHandler } from './hooks/useAppUpdateHandler'
 import { useAutoBackupEvents } from './hooks/useAutoBackupEvents'
 import { useCherryCloudSubscriptionReminder } from './hooks/useCherryCloudSubscriptionReminder'
 import { useTopicNamingErrorNotification } from './hooks/useTopicNamingErrorNotification'
+import { MAIN_WINDOW_ONBOARDING_GUIDES } from './onboarding/guides'
 import { PrivacyPolicyUpdateGate } from './privacy/PrivacyPolicyUpdateGate'
 
 const logger = loggerService.withContext('MainApp')
@@ -146,19 +151,23 @@ export function MainWindowContent(): React.ReactElement {
             </Suspense>
           ) : (
             <>
-              <AppShell />
+              <McpInteractionHost>
+                <AppShell />
+              </McpInteractionHost>
               <MainContentReady />
             </>
           )}
           <MainWindowRuntime />
           <ConversationNotificationRuntime />
-          <McpInteractionHost />
           <PopupHost />
           <ToastHost />
+          <WorkspaceCreationTaskDock />
           <WindowFileEditRecovery />
           <DictationShortcutHost />
           <VoicePlaybackHost />
           {providerSetupStatus === 'pending' ? null : <PrivacyPolicyUpdateGate />}
+          <QuitConfirmationHost />
+          {providerSetupStatus === 'pending' ? null : <OnboardingGuideHost guides={MAIN_WINDOW_ONBOARDING_GUIDES} />}
         </MandatoryGateProvider>
       </SidebarShortcutRegistryProvider>
     </TabsProvider>
@@ -176,9 +185,11 @@ function MainApp(): React.ReactElement {
         <CodeStyleProvider>
           <FileEditSessionProvider>
             <CommandContextKeyProvider>
-              <CommandProvider>
-                <MainWindowContent />
-              </CommandProvider>
+              <CherryPluginUiHostProvider>
+                <CommandProvider>
+                  <MainWindowContent />
+                </CommandProvider>
+              </CherryPluginUiHostProvider>
             </CommandContextKeyProvider>
           </FileEditSessionProvider>
         </CodeStyleProvider>

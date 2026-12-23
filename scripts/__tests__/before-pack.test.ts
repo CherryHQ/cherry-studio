@@ -133,6 +133,52 @@ describe('prepareNativeModulesForElectron', () => {
     }
   })
 
+  it('reuses and invalidates CHERRY_ELECTRON_NATIVE_CACHE for macOS and Windows builds', async () => {
+    const projectDir = mkdtempSync(path.join(tmpdir(), 'sqlite-cache-proj-'))
+    const cacheDir = mkdtempSync(path.join(tmpdir(), 'sqlite-cache-store-'))
+    const moduleDir = path.join(projectDir, 'node_modules/better-sqlite3')
+    mkdirSync(path.join(moduleDir, 'prebuilds'), { recursive: true })
+    writeFileSync(path.join(moduleDir, 'package.json'), '{"name":"better-sqlite3","version":"13.0.3"}')
+    writeFileSync(path.join(moduleDir, 'binding.gyp'), '{"targets":[]}')
+
+    const previousCacheEnv = process.env.CHERRY_ELECTRON_NATIVE_CACHE
+    process.env.CHERRY_ELECTRON_NATIVE_CACHE = cacheDir
+    const context = {
+      arch: Arch.arm64,
+      packager: { projectDir, platform: { name: 'mac' }, config: { electronVersion: '45.2.2' } }
+    }
+    const rebuildFn = vi.fn(async () => {
+      mkdirSync(path.join(moduleDir, 'build/Release'), { recursive: true })
+      writeFileSync(
+        path.join(moduleDir, 'build/Release/better_sqlite3.node'),
+        `compiled-${rebuildFn.mock.calls.length}`
+      )
+    })
+
+    try {
+      await prepareNativeModulesForElectron(context, rebuildFn)
+      expect(rebuildFn).toHaveBeenCalledTimes(1)
+      expect(readFileSync(path.join(moduleDir, 'prebuilds/darwin-arm64.node'), 'utf8')).toBe('compiled-1')
+
+      // Overwrite target prebuild and verify cache hit restores without calling rebuildFn.
+      writeFileSync(path.join(moduleDir, 'prebuilds/darwin-arm64.node'), 'stale')
+      await prepareNativeModulesForElectron(context, rebuildFn)
+      expect(rebuildFn).toHaveBeenCalledTimes(1)
+      expect(readFileSync(path.join(moduleDir, 'prebuilds/darwin-arm64.node'), 'utf8')).toBe('compiled-1')
+
+      // Changing electronVersion misses cache and recompiles.
+      context.packager.config.electronVersion = '46.0.0'
+      await prepareNativeModulesForElectron(context, rebuildFn)
+      expect(rebuildFn).toHaveBeenCalledTimes(2)
+      expect(readFileSync(path.join(moduleDir, 'prebuilds/darwin-arm64.node'), 'utf8')).toBe('compiled-2')
+    } finally {
+      if (previousCacheEnv === undefined) delete process.env.CHERRY_ELECTRON_NATIVE_CACHE
+      else process.env.CHERRY_ELECTRON_NATIVE_CACHE = previousCacheEnv
+      rmSync(projectDir, { recursive: true, force: true })
+      rmSync(cacheDir, { recursive: true, force: true })
+    }
+  })
+
   it.each([
     [Arch.arm64, 'arm64'],
     [Arch.x64, 'x64']

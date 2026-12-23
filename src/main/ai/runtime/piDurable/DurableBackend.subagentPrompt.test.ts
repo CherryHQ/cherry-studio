@@ -15,7 +15,6 @@ import { v7 as uuid } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { TOOL_INTENT_GUIDE } from '@cherrystudio/agent-behavior'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -24,6 +23,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { getShellEnv } from '@main/utils/shellEnv'
 import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
@@ -31,6 +31,7 @@ import type { AgentConfiguration } from '@shared/data/api/schemas/agents'
 import { ModelSchema, type UniqueModelId } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 
+import type * as AgentMcpServers from '../agentMcpServers'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
@@ -82,8 +83,8 @@ vi.mock('./piConnectionSignature', () => ({
 }))
 
 vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
-vi.mock('@main/ai/runtime/agentMcpServers', () => ({
-  warmAgentMcpToolCatalogs: async () => {},
+vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
+  ...(await importOriginal<typeof AgentMcpServers>()),
   buildAgentMcpServers: mocks.mcpServers
 }))
 vi.mock('@main/utils/shellEnv', () => ({
@@ -130,8 +131,7 @@ describe('Pi Durable subagent system prompt isolation', () => {
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       if (key === 'feature.agents.builtin') return join(process.cwd(), 'resources/builtin-agents', file ?? '')
       const dir = join(directory, key)
-      if (key !== 'external.pi.settings_file' && key !== 'feature.agents.pi.sessions')
-        mkdirSync(dir, { recursive: true })
+      if (key !== 'feature.agents.pi.sessions') mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
 
@@ -169,12 +169,14 @@ describe('Pi Durable subagent system prompt isolation', () => {
     agentId = uuid(),
     configuration = { permission_mode: 'bypassPermissions' },
     fork = false,
-    modelId = MODEL_ID
+    modelId = MODEL_ID,
+    taskRunResult = false
   }: {
     agentId?: string
     configuration?: AgentConfiguration
     fork?: boolean
     modelId?: UniqueModelId
+    taskRunResult?: boolean
   }) {
     const workspaceId = uuid()
     const sessionId = uuid()
@@ -208,6 +210,13 @@ describe('Pi Durable subagent system prompt isolation', () => {
 
     const rawModelId = modelId.split('::')[1]
     const snapshot: PiConnectionSnapshot = {
+      get builtinMcp() {
+        return builtinMcpContext(this.agent, [], {
+          sourceChannel: this.linkedChannel,
+          channels: [],
+          allowAnyOwnedChannel: false
+        })
+      },
       agent: { ...agentService.getAgent(agentId)!, model: modelId },
       session: agentSessionService.getById(sessionId),
       model: ModelSchema.parse({
@@ -233,6 +242,7 @@ describe('Pi Durable subagent system prompt isolation', () => {
       linkedChannel: null,
       effectiveLanguage: 'English',
       mcpInstructions: MCP_INSTRUCTIONS_MARKER,
+      taskRunResult,
       signature: 'frozen'
     }
     mocks.capture.mockResolvedValue(snapshot)
@@ -240,8 +250,10 @@ describe('Pi Durable subagent system prompt isolation', () => {
     let rootSessionId = ''
     let parentSystemPrompt = ''
     let childSystemPrompt = ''
+    const calls = { parent: 0, child: 0 }
     const script = respondingModel((call) => {
       rootSessionId ||= call.sessionId!
+      calls[call.sessionId === rootSessionId ? 'parent' : 'child'] += 1
       if (call.sessionId !== rootSessionId) {
         childSystemPrompt = call.systemPrompt
         return assistantReply('child report')
@@ -286,8 +298,23 @@ describe('Pi Durable subagent system prompt isolation', () => {
       .toBe(true)
     expect(events.filter((event) => event.type === 'error')).toEqual([])
 
-    return { parentSystemPrompt, childSystemPrompt }
+    return { parentSystemPrompt, childSystemPrompt, calls }
   }
+
+  // Catches a task run's result check reaching subagents, whose answers go to the parent.
+  it.each([{ fork: true }, { fork: false, inherit: true }, { fork: false }])(
+    'checks only the task run root answer for the result (%o)',
+    async ({ fork, inherit }) => {
+      const { calls } = await runParentAndSubagent({
+        fork,
+        taskRunResult: true,
+        ...(inherit && { configuration: { permission_mode: 'bypassPermissions', subagent_context: 'inherit' } })
+      })
+
+      // Spawn, the prose answer, and the one correction for the root; the child answers once.
+      expect(calls).toEqual({ parent: 3, child: 1 })
+    }
+  )
 
   it('excludes parent instructions, identity, skills, and MCP instructions from non-forked subagents by default', async () => {
     const { parentSystemPrompt, childSystemPrompt } = await runParentAndSubagent({})
@@ -315,14 +342,14 @@ describe('Pi Durable subagent system prompt isolation', () => {
     expect(childSystemPrompt).not.toContain('<skills>')
     expect(childSystemPrompt).not.toContain(MCP_INSTRUCTIONS_MARKER)
     expect(childSystemPrompt).not.toContain('<mcp_instructions>')
-    expect(childSystemPrompt).not.toContain(TOOL_INTENT_GUIDE)
   })
 
-  it('retains tool_intent for isolated subagents running on DeepSeek models', async () => {
-    const { childSystemPrompt } = await runParentAndSubagent({ modelId: DEEPSEEK_MODEL_ID })
+  it('leaves the legacy intent guide out of DeepSeek parent and isolated subagent prompts', async () => {
+    const { parentSystemPrompt, childSystemPrompt } = await runParentAndSubagent({ modelId: DEEPSEEK_MODEL_ID })
 
     expect(childSystemPrompt).toContain(`<cwd>\n${workspaceDir.replaceAll('\\', '/')}\n</cwd>`)
-    expect(childSystemPrompt).toContain(TOOL_INTENT_GUIDE)
+    expect(parentSystemPrompt).not.toContain('Every tool call takes an `intent` argument')
+    expect(childSystemPrompt).not.toContain('Every tool call takes an `intent` argument')
     expect(childSystemPrompt).not.toContain(PARENT_INSTRUCTIONS)
     expect(childSystemPrompt).not.toContain(SOUL_MARKER)
     expect(childSystemPrompt).not.toContain(SKILL_MARKER)

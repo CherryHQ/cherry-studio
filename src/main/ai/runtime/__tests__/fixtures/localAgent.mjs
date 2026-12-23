@@ -377,7 +377,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       protocol === 'acp'
         ? {
             protocolVersion: 1,
-            agentInfo: { name: 'fixture', version: '1.0' },
+            agentInfo: { name: 'fixture', version: scenario === 'acp-antigravity-warning-grant' ? '1.6.1' : '1.0' },
             ...(scenario.startsWith('opencode-compaction') ? { _meta: { steering: { supported: true } } } : {}),
             agentCapabilities: {
               loadSession: scenario !== 'no-resume' && scenario !== 'resume-only',
@@ -934,6 +934,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ) {
       return emit({ id, error: { code: -32600, message: `no rollout found for thread id ${message.params.threadId}` } })
     }
+    if (
+      method === 'thread/resume' &&
+      scenario === 'codex-provider-mismatch' &&
+      message.params.modelProvider === 'cherry-studio'
+    ) {
+      return emit({
+        id,
+        error: { code: -32602, message: 'thread/resume: model_provider mismatch: thread uses a different provider' }
+      })
+    }
     cwd = message.params.cwd
     const threadMode =
       message.params.sandbox === 'read-only' && scenario !== 'codex-ignores-readonly'
@@ -1166,9 +1176,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
               ? 'process.kill(process.pid,"SIGTERM")'
               : scenario.startsWith('terminal-limit:')
                 ? 'process.stdout.write("prefix你好🌸!")'
-                : 'process.stdout.write("prefix你好🌸")'
+                : scenario === 'terminal-relative-cwd'
+                  ? 'process.stdout.write(process.cwd())'
+                  : 'process.stdout.write("prefix你好🌸")'
         const created = await requestClient('terminal/create', {
           sessionId: 'native-session',
+          ...(scenario === 'terminal-relative-cwd' && { cwd: 'sub' }),
           command:
             scenario === 'terminal-command'
               ? 'echo command result'
@@ -1893,6 +1906,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         return reply(id, { stopReason: 'end_turn', _meta: { promptId: 'different-prompt' } })
       return reply(id, { stopReason: 'end_turn' })
     }
+    if (scenario === 'no-models') update({ sessionUpdate: 'usage_update', used: 10, size: 100 })
     if (scenario === 'config-extra') update({ sessionUpdate: 'config_option_update', configOptions: [] })
     if (scenario === 'session-title') {
       update({ sessionUpdate: 'session_info_update', title: 'Native updated title' })
@@ -2271,6 +2285,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       })
     } else if (
       scenario === 'permission' ||
+      scenario === 'slow-permission-close' ||
       scenario === 'standalone-permission' ||
       (scenario === 'codex-full-access' && turn === 1)
     ) {
@@ -2414,5 +2429,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (method === 'session/cancel' || method === 'turn/interrupt') {
     if (id) reply(id, {})
     finish()
+    // A peer may finish the prompt before reading the buffered permission response.
+    if (scenario === 'slow-permission-close') {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 75)
+    }
   } else if (id) reply(id, {})
 })

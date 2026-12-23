@@ -60,38 +60,38 @@ function parseVersionRequirements(text) {
   return requirements
 }
 
-function assertVersionRequirements(requirements) {
+function assertVersionRequirements(requirements, artifactName = 'better-sqlite3') {
   for (const [family, limit] of Object.entries(VERSION_LIMITS)) {
     const required = requirements[family]
     if (required !== null && compareVersions(required, limit) > 0) {
-      throw new Error(`better-sqlite3 requires ${family.toUpperCase()}_${required}, exceeding the ${limit} limit`)
+      throw new Error(`${artifactName} requires ${family.toUpperCase()}_${required}, exceeding the ${limit} limit`)
     }
   }
 }
 
-function detectElfArch(buffer) {
+function detectElfArch(buffer, artifactName = 'better-sqlite3') {
   if (buffer.length < 20 || !buffer.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) {
-    throw new Error('better-sqlite3 artifact is not an ELF binary')
+    throw new Error(`${artifactName} artifact is not an ELF binary`)
   }
   if (buffer[4] !== 2) {
-    throw new Error('better-sqlite3 artifact must be a 64-bit ELF binary')
+    throw new Error(`${artifactName} artifact must be a 64-bit ELF binary`)
   }
   if (buffer[5] !== 1) {
-    throw new Error('better-sqlite3 artifact must be a little-endian ELF binary')
+    throw new Error(`${artifactName} artifact must be a little-endian ELF binary`)
   }
 
   const machine = buffer.readUInt16LE(18)
   const arch = ELF_MACHINE_TO_ARCH.get(machine)
   if (!arch) {
-    throw new Error(`Unsupported better-sqlite3 ELF machine: ${machine}`)
+    throw new Error(`Unsupported ${artifactName} ELF machine: ${machine}`)
   }
   return arch
 }
 
-function inspectNativeAddon(addonPath) {
+function inspectNativeAddon(addonPath, artifactName = 'better-sqlite3') {
   const buffer = fs.readFileSync(addonPath)
   return {
-    arch: detectElfArch(buffer),
+    arch: detectElfArch(buffer, artifactName),
     requirements: parseVersionRequirements(buffer.toString('latin1')),
     sha256: crypto.createHash('sha256').update(buffer).digest('hex')
   }
@@ -171,6 +171,30 @@ function replacePackagedBetterSqlite3({ projectRoot, appOutDir, arch, metadata }
   }
 }
 
+function verifyPackagedExternalApp({ appOutDir, arch }) {
+  const artifactName = 'external-app.node'
+  const addonPath = path.join(
+    appOutDir,
+    'resources',
+    'app.asar.unpacked',
+    'resources',
+    'binaries',
+    `linux-${arch}`,
+    artifactName
+  )
+  if (!fs.existsSync(addonPath)) {
+    throw new Error(`Packaged ${artifactName} artifact is missing: ${addonPath}`)
+  }
+
+  const inspection = inspectNativeAddon(addonPath, artifactName)
+  if (inspection.arch !== arch) {
+    throw new Error(`Expected a ${arch} ${artifactName} artifact, found ${inspection.arch}`)
+  }
+  assertVersionRequirements(inspection.requirements, artifactName)
+
+  return { addonPath, inspection }
+}
+
 function readInstalledPackageVersion(projectRoot, packageName) {
   const packagePath = path.join(projectRoot, 'node_modules', ...packageName.split('/'), 'package.json')
   if (!fs.existsSync(packagePath)) {
@@ -200,5 +224,6 @@ module.exports = {
   parseVersionRequirements,
   readProjectBuildMetadata,
   replacePackagedBetterSqlite3,
-  verifyNativeArtifact
+  verifyNativeArtifact,
+  verifyPackagedExternalApp
 }

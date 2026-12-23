@@ -117,11 +117,16 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
       {children}
     </section>
   ),
-  ...(await importOriginal<typeof CherryUi>().then(({ Popover, PopoverContent, PopoverTrigger }) => ({
-    Popover,
-    PopoverContent,
-    PopoverTrigger
-  }))),
+  ...(await importOriginal<typeof CherryUi>().then(
+    ({ Popover, PopoverContent, PopoverTrigger, ControlRow, RadioGroup, RadioGroupItem }) => ({
+      ControlRow,
+      RadioGroup,
+      RadioGroupItem,
+      Popover,
+      PopoverContent,
+      PopoverTrigger
+    })
+  )),
   SegmentedControl: <TValue extends string>({
     options,
     onValueChange
@@ -137,8 +142,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
       ))}
     </div>
   ),
-  RadioGroup: ({ children }: { children: React.ReactNode }) => <div role="radiogroup">{children}</div>,
-  RadioGroupItem: ({ value }: { value: string }) => <button type="button" role="radio" data-value={value} />,
   EditableNumber: ({ value, onChange }: { value: number; onChange: (value: number) => void }) => (
     <input type="number" value={value} onChange={(event) => onChange(Number(event.target.value))} />
   ),
@@ -638,8 +641,7 @@ describe('translate model parameters', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'agent.speed.title' }))
 
-    // The effort slider commits on change, unlike the sampling sliders below it.
-    fireEvent.click(within(screen.getByRole('slider', { name: 'agent.speed.effort' })).getByTestId('slider-drag'))
+    fireEvent.click(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' }))
 
     await waitFor(() => expect(setterFor('feature.translate.reasoning_effort')).toHaveBeenCalledWith('high'))
   })

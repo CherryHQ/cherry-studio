@@ -107,10 +107,14 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         </button>
       )
     },
-    SelectTrigger: ({ children, 'aria-label': ariaLabel }: PropsWithChildren<{ 'aria-label'?: string }>) => {
+    SelectTrigger: ({
+      children,
+      disabled,
+      'aria-label': ariaLabel
+    }: PropsWithChildren<{ disabled?: boolean; 'aria-label'?: string }>) => {
       const { value } = use(SelectContext)
       return (
-        <button type="button" aria-label={ariaLabel} data-value={value}>
+        <button type="button" disabled={disabled} aria-label={ariaLabel} data-value={value}>
           {children}
         </button>
       )
@@ -120,14 +124,17 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     Switch: ({
       'aria-label': ariaLabel,
       checked,
+      disabled,
       onCheckedChange
     }: {
       'aria-label'?: string
       checked?: boolean
+      disabled?: boolean
       onCheckedChange?: (checked: boolean) => void
     }) => (
       <button
         type="button"
+        disabled={disabled}
         aria-label={ariaLabel}
         data-checked={String(Boolean(checked))}
         onClick={() => onCheckedChange?.(!checked)}
@@ -153,18 +160,21 @@ describe('ChatPreferenceSections', () => {
     mocks.preferenceValues['chat.input.paste_long_text_as_file'] = false
     mocks.preferenceValues['chat.input.paste_long_text_threshold'] = 1500
     mocks.preferenceValues['chat.message.keep_intermediate_text'] = false
+    mocks.preferenceValues['chat.code.fancy_block'] = true
+    mocks.preferenceValues['chat.code.html_artifact.default_view'] = getDefaultValue(
+      'chat.code.html_artifact.default_view'
+    )
     mocks.loadThemeNames.mockClear()
     mocks.setPreference.mockClear()
   })
 
-  it('starts each section card with a setting row rather than a divider', () => {
-    const { container } = render(<ChatPreferenceSections />)
+  it('separates each group heading and final setting from the rest of the page', () => {
+    render(<ChatPreferenceSections />)
 
-    const sections = container.querySelectorAll('section')
-    expect(sections.length).toBeGreaterThan(0)
-    for (const section of sections) {
-      const card = section.children[1]
-      expect(card.firstElementChild?.tagName).not.toBe('HR')
+    const headings = screen.getAllByRole('heading', { level: 2 })
+    for (const heading of headings) {
+      expect(heading.nextElementSibling).toHaveAttribute('role', 'separator')
+      expect(heading.parentElement?.lastElementChild).toHaveAttribute('role', 'separator')
     }
   })
 
@@ -174,6 +184,20 @@ describe('ChatPreferenceSections', () => {
     const autoItems = screen.getAllByText('chat.settings.code_theme.cherry_default')
     expect(autoItems.map((item) => item.getAttribute('data-value'))).toEqual(['auto', 'auto'])
     expect(screen.queryByText('auto')).toBeNull()
+  })
+
+  it('retains the HTML view after remount and disables it when fancy blocks are off', async () => {
+    const user = userEvent.setup()
+    const name = 'chat.settings.html_artifact_default_view.label'
+    const view = render(<ChatPreferenceSections />)
+    expect(screen.getByRole('button', { name })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.code.html_artifact.default_view', 'code')
+    view.unmount()
+    mocks.preferenceValues['chat.code.fancy_block'] = false
+    render(<ChatPreferenceSections />)
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-value', 'code')
+    expect(screen.getByRole('button', { name })).toBeDisabled()
   })
 
   it('defaults to compact context usage and reads the saved exact format after remounting', async () => {
@@ -269,7 +293,7 @@ describe('ChatPreferenceSections', () => {
     expect(mocks.setPreference).toHaveBeenCalledWith('chat.narrow_mode', false)
   })
 
-  it('shows the narrow-width drag toggle only when wide mode is off and defaults it to off', async () => {
+  it('keeps the narrow-width drag toggle visible but disables it in wide mode', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<ChatPreferenceSections />)
 
@@ -281,7 +305,8 @@ describe('ChatPreferenceSections', () => {
 
     mocks.preferenceValues['chat.narrow_mode'] = false
     rerender(<ChatPreferenceSections />)
-    expect(screen.queryByRole('button', { name: 'settings.messages.narrow_mode_resizable.label' })).toBeNull()
+    expect(resizeSwitch).toBeDisabled()
+    expect(resizeSwitch).toHaveAttribute('data-checked', 'true')
   })
 
   it('lets the user enable intermediate assistant text from message settings', async () => {

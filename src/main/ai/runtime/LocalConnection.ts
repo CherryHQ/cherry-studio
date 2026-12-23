@@ -4,6 +4,7 @@ import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { DynamicToolUIPart, FinishReason } from 'ai'
 
 import { runtimeId, type ItemRef, type RuntimePartEdit } from '@cherrystudio/agent-runtime'
+import type { CanonicalToolCall, ToolApprovalPrompt } from '@cherrystudio/agent-runtime/tools'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -18,6 +19,7 @@ import {
   type ElicitationContent
 } from '@shared/ai/elicitation'
 import type { LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 import { AsyncEventQueue } from '@shared/utils/async'
 
 import {
@@ -64,7 +66,16 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   private closing?: Promise<void>
   private completeTurn?: () => void
   private turnDone: Promise<void> = Promise.resolve()
-  protected readonly tools = new Map<string, { part: number; source: LocalSource; name: string; input?: unknown }>()
+  protected readonly tools = new Map<
+    string,
+    {
+      part: number
+      source: LocalSource
+      name: string
+      input?: unknown
+      callProviderMetadata?: SharedV3ProviderMetadata
+    }
+  >()
 
   constructor(
     protected readonly sessionId: string,
@@ -299,10 +310,25 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       })
     }
   }
-  protected tool(id: string, name: string, input: unknown, update = false) {
-    if (this.tools.has(id) && !update) return
+  protected tool(
+    id: string,
+    name: string,
+    input: unknown,
+    update = false,
+    callProviderMetadata?: SharedV3ProviderMetadata
+  ) {
+    const previous = this.tools.get(id)
+    if (previous && !update) return
+    const resolvedMeta = callProviderMetadata ?? previous?.callProviderMetadata
     this.publishToolPart(
-      { type: 'dynamic-tool', toolCallId: id, toolName: name, state: 'input-available', input },
+      {
+        type: 'dynamic-tool',
+        toolCallId: id,
+        toolName: name,
+        state: 'input-available',
+        input,
+        ...(resolvedMeta && { callProviderMetadata: resolvedMeta })
+      },
       input
     )
   }
@@ -311,8 +337,31 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     const previous = this.tools.get(value.toolCallId)
     const source = previous?.source ?? this.source
     const part = previous?.part ?? source.nextPart++
-    this.tools.set(value.toolCallId, { part, source, name: value.toolName, input: pendingInput })
-    this.editPart({ type: 'put', part, value }, source)
+    const prevCherry =
+      previous?.callProviderMetadata?.cherry && typeof previous.callProviderMetadata.cherry === 'object'
+        ? previous.callProviderMetadata.cherry
+        : undefined
+    const nextCherry =
+      value.callProviderMetadata?.cherry && typeof value.callProviderMetadata.cherry === 'object'
+        ? value.callProviderMetadata.cherry
+        : undefined
+    const resolvedMeta =
+      value.callProviderMetadata || previous?.callProviderMetadata
+        ? {
+            ...previous?.callProviderMetadata,
+            ...value.callProviderMetadata,
+            ...((prevCherry || nextCherry) && { cherry: { ...prevCherry, ...nextCherry } })
+          }
+        : undefined
+    const normalizedValue = resolvedMeta ? { ...value, callProviderMetadata: resolvedMeta } : value
+    this.tools.set(value.toolCallId, {
+      part,
+      source,
+      name: value.toolName,
+      input: pendingInput,
+      ...(resolvedMeta && { callProviderMetadata: resolvedMeta })
+    })
+    this.editPart({ type: 'put', part, value: normalizedValue }, source)
   }
   protected result(id: string, output: unknown, failed = false, resultProviderMetadata?: SharedV3ProviderMetadata) {
     const slot = this.tools.get(id)
@@ -322,6 +371,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       toolName: slot.name,
       toolCallId: id,
       input: slot.input,
+      ...(slot.callProviderMetadata && { callProviderMetadata: slot.callProviderMetadata }),
       resultProviderMetadata
     }
     this.publishToolPart(
@@ -376,7 +426,14 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     }
     const turn = this.turnAbort.signal
     const signal = AbortSignal.any([turn, requestSignal])
-    const answer = await this.approve(id, 'AskUserQuestion', input, signal)
+    const answer = await this.approve(id, 'AskUserQuestion', input, signal, {
+      canonicalTool: {
+        kind: 'ask_user_question',
+        rawName: 'AskUserQuestion',
+        questions: input.questions,
+        metadata: { elicitation: input.elicitation }
+      }
+    })
     const validated = validator.safeParse(answer.updatedInput?.elicitationContent)
     const action =
       signal.aborted || this.abort.signal.aborted || answer.updatedInput?.elicitationAction === 'cancel'
@@ -401,9 +458,25 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     id: string,
     name: string,
     input: Record<string, unknown>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: {
+      approval?: ToolApprovalPrompt
+      canonicalTool?: CanonicalToolCall
+      providerMetadata?: SharedV3ProviderMetadata
+    }
   ): Promise<DispatchDecision> {
-    this.tool(id, name, input, true)
+    const previousMeta = this.tools.get(id)?.callProviderMetadata ?? options?.providerMetadata
+    const providerMetadata =
+      options?.approval || options?.canonicalTool
+        ? buildCherryProviderMetadata(
+            {
+              ...(options.canonicalTool && { canonicalTool: options.canonicalTool }),
+              ...(options.approval && { approval: options.approval })
+            },
+            previousMeta
+          )
+        : previousMeta
+    this.tool(id, name, input, true, providerMetadata)
     if (this.headless) {
       const denial = this.denyUnattendedRequest()
       this.result(id, denial.reason, true)
@@ -431,7 +504,14 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       ) {
         this.events.push({
           type: 'tool-approval-request',
-          request: { approvalId, toolCallId: id, toolName: name, input, presentation: 'stream' }
+          request: {
+            approvalId,
+            toolCallId: id,
+            toolName: name,
+            input,
+            presentation: 'stream',
+            ...(providerMetadata && { providerMetadata })
+          }
         })
       }
     })

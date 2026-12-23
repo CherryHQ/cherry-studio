@@ -12,6 +12,7 @@ import { defaultSettingsMiddleware, wrapLanguageModel } from 'ai'
 
 import { createExecutor } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
+import { buildConversationHeaders } from '@main/ai/provider/conversationHeader'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import { resolveSdkConfig } from '@main/ai/provider/sdkConfig'
 import { modelService } from '@main/data/services/ModelService'
@@ -65,6 +66,11 @@ export async function resolveCompressionModel(
     return null
   }
 
+  if (model.supportsChat === false) {
+    logger.warn('compression model does not support chat', { providerId, modelId })
+    return null
+  }
+
   try {
     const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
     // App provider extensions are registered beyond the executor's built-in type union.
@@ -78,7 +84,7 @@ export async function resolveCompressionModel(
         ? wrapLanguageModel({
             model: languageModel,
             middleware: defaultSettingsMiddleware({
-              settings: { headers: { [sdkConfig.conversationHeader]: conversation.id } }
+              settings: { headers: buildConversationHeaders(sdkConfig.conversationHeader, conversation.id) }
             })
           })
         : languageModel,

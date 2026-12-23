@@ -5,7 +5,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 
 export const KnowledgeDialogHeader = ({ children, className }: { children: ReactNode; className?: string }) => {
   return (
-    <DialogHeader className={cn('pr-8 text-left', className)}>
+    <DialogHeader className={className}>
       <DialogTitle>{children}</DialogTitle>
     </DialogHeader>
   )
@@ -16,7 +16,7 @@ export const KnowledgeDialogBody = ({ className, ...props }: ComponentProps<'div
 }
 
 export const KnowledgeDialogField = ({ className, ...props }: ComponentProps<'div'>) => {
-  return <div className={cn('space-y-1.5', className)} {...props} />
+  return <div className={cn('space-y-1.5 [&>label]:text-[13px] [&>label]:leading-5', className)} {...props} />
 }
 
 export const KnowledgeDialogFooter = ({ className, ...props }: ComponentProps<typeof DialogFooter>) => {

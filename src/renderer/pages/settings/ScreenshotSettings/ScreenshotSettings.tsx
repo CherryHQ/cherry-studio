@@ -4,7 +4,7 @@ import type { FC } from 'react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, NormalTooltip, HelpTooltip, Switch } from '@cherrystudio/ui'
+import { Badge, Button, HelpTooltip, NormalTooltip, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
@@ -18,12 +18,16 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { useTheme } from '@renderer/hooks/useTheme'
-import { ipcApi } from '@renderer/ipc'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { isMac, isWin } from '@renderer/utils/platform'
+import { cn } from '@renderer/utils/style'
 import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_CAPABILITY } from '@shared/data/presets/localModel'
 import type { OutputFor } from '@shared/ipc/types'
 import { commandShortcutPreferenceKey } from '@shared/utils/command'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
+
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '../settingsStyles'
+import { ShortcutKeycaps } from '../ShortcutKeycaps'
 
 const logger = loggerService.withContext('ScreenshotSettings')
 
@@ -80,11 +84,9 @@ const ScreenshotSettings: FC = () => {
    * the feature on triggers the registration attempt while the user is looking at this row.
    */
   const [shortcutConflict, setShortcutConflict] = useState(false)
-  useEffect(() => {
-    return window.api.shortcut.onRegistrationConflict(({ key, hasConflict }) => {
-      if (key === CAPTURE_SHORTCUT_KEY) setShortcutConflict(hasConflict)
-    })
-  }, [])
+  useIpcOn('shortcut.registration_conflict', ({ key, hasConflict }) => {
+    if (key === CAPTURE_SHORTCUT_KEY) setShortcutConflict(hasConflict)
+  })
 
   const [permissionStatus, setPermissionStatus] = useState<ScreenCaptureStatus | null>(null)
   const [restartRequired, setRestartRequired] = useState(false)
@@ -129,11 +131,13 @@ const ScreenshotSettings: FC = () => {
   const permissionView = resolvePermissionView(permissionStatus, restartRequired, promptUnavailable)
   const systemOcrAvailable = isMac || isWin
   const ocrReady = systemOcrAvailable || ocrModel.status === 'ready'
+  const autoOcrDisabled = !screenshotEnabled || !ocrReady
 
   return (
     <SettingsContentColumn theme={theme}>
-      <SettingsPageHeader title={t('settings.screenshot.title')} description={t('settings.screenshot.description')} />
-      <SettingGroup theme={theme}>
+      <SettingsPageHeader title={t('settings.screenshot.title')} help={t('settings.screenshot.description')} />
+      <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
           <SettingRowTitle>
             {t('settings.screenshot.enable.title')}
@@ -145,35 +149,40 @@ const ScreenshotSettings: FC = () => {
             onCheckedChange={(checked) => void setScreenshotEnabled(checked)}
           />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
         {permissionView && (
-          <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-border p-3">
-            <div className="min-w-0">
-              <p className="text-sm text-foreground">{t('settings.screenshot.permission.title')}</p>
-              <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(PERMISSION_HINT_KEYS[permissionView])}</p>
-            </div>
-            {permissionView === 'restart-required' ? (
-              <Button size="sm" className="shrink-0" onClick={relaunch}>
-                {t('settings.screenshot.permission.restart')}
-              </Button>
-            ) : permissionView === 'request' ? (
-              <Button size="sm" variant="outline" className="shrink-0" onClick={requestPermission}>
-                {t('settings.screenshot.permission.grant')}
-              </Button>
-            ) : (
-              <Button size="sm" variant="outline" className="shrink-0" onClick={openSystemSettings}>
-                {t('settings.screenshot.permission.open_settings')}
-              </Button>
-            )}
-          </div>
+          <>
+            <SettingRow>
+              <div className="min-w-0 flex-1">
+                <SettingRowTitle>{t('settings.screenshot.permission.title')}</SettingRowTitle>
+                <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                  {t(PERMISSION_HINT_KEYS[permissionView])}
+                </p>
+              </div>
+              {permissionView === 'restart-required' ? (
+                <Button className="ml-auto min-h-8" onClick={relaunch}>
+                  {t('settings.screenshot.permission.restart')}
+                </Button>
+              ) : permissionView === 'request' ? (
+                <Button variant="outline" className="ml-auto min-h-8" onClick={requestPermission}>
+                  {t('settings.screenshot.permission.grant')}
+                </Button>
+              ) : (
+                <Button variant="outline" className="ml-auto min-h-8" onClick={openSystemSettings}>
+                  {t('settings.screenshot.permission.open_settings')}
+                </Button>
+              )}
+            </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
+          </>
         )}
 
-        <SettingDivider />
-        <SettingRow className="gap-3">
+        <SettingRow>
           <SettingRowTitle>
             {t('settings.screenshot.shortcut.title')}
             <HelpTooltip content={t('settings.screenshot.shortcut.description')} />
           </SettingRowTitle>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
             {captureShortcut ? (
               <>
                 {/* The badge alone would read as "bound, therefore working" — the whole
@@ -188,7 +197,12 @@ const ScreenshotSettings: FC = () => {
                     />
                   </NormalTooltip>
                 )}
-                <Badge variant={captureShortcutEnabled ? 'default' : 'outline'}>{captureShortcut}</Badge>
+                <div
+                  role="group"
+                  aria-label={captureShortcut}
+                  className={cn('flex items-center gap-1', !captureShortcutEnabled && 'opacity-50')}>
+                  <ShortcutKeycaps binding={captureBinding.binding} hasConflict={shortcutConflict} />
+                </div>
                 {/* Spelled out, not left to the badge variant: nobody reads filled-vs-outline
                     as on-vs-off, and a bound-but-disabled shortcut looks like a working one. */}
                 {!captureShortcutEnabled && (
@@ -200,24 +214,26 @@ const ScreenshotSettings: FC = () => {
             )}
             {/* Carries the command id so the shortcut page scrolls to this row instead of
                 dropping the user at the top of a long list. */}
-            <Link
-              to="/settings/shortcut"
-              search={{ command: 'screenshot.capture' }}
-              className="text-xs text-link hover:underline">
-              {t('settings.screenshot.shortcut.link')}
-            </Link>
+            <Button asChild variant="outline" className="min-h-8">
+              <Link to="/settings/shortcut" search={{ command: 'screenshot.capture' }}>
+                {t('settings.screenshot.shortcut.link')}
+              </Link>
+            </Button>
           </div>
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.screenshot.ocr.title')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.screenshot.ocr.title')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
-          <SettingRowTitle>
+          <SettingRowTitle className={autoOcrDisabled ? 'text-foreground-disabled' : undefined}>
             {t('settings.screenshot.ocr.auto.title')}
             <HelpTooltip content={t('settings.screenshot.ocr.auto.description')} />
           </SettingRowTitle>
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             {systemOcrAvailable ? (
               <Badge variant="secondary">{t('provider.system')}</Badge>
             ) : ocrReady ? (
@@ -226,14 +242,14 @@ const ScreenshotSettings: FC = () => {
             <Switch
               aria-label={t('settings.screenshot.ocr.auto.title')}
               checked={autoOcr}
-              disabled={!ocrReady}
+              disabled={autoOcrDisabled}
               onCheckedChange={(checked) => void setAutoOcr(checked)}
             />
           </div>
         </SettingRow>
         {!ocrReady && (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             {ocrModel.status === 'downloading' ? (
               <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
                 <span>{t('settings.screenshot.ocr.model.downloading')}</span>
@@ -244,13 +260,14 @@ const ScreenshotSettings: FC = () => {
                 <span className="text-xs leading-5 text-muted-foreground">
                   {t('settings.screenshot.ocr.model.unavailable')}
                 </span>
-                <Link to="/settings/local-models" className="shrink-0 text-xs text-link hover:underline">
-                  {t('settings.screenshot.ocr.model.link')}
-                </Link>
+                <Button asChild variant="outline" className="min-h-8 shrink-0">
+                  <Link to="/settings/local-models">{t('settings.screenshot.ocr.model.link')}</Link>
+                </Button>
               </div>
             )}
           </>
         )}
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
     </SettingsContentColumn>
   )

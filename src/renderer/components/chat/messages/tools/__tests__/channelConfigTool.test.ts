@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { getChannelAuthQrResult, isChannelAuthQrPart } from '../channelConfigTool'
-import { buildToolResponseFromPart } from '../toolResponse'
+import { projectToolCall } from '../model/projectToolCall'
+import { getToolCallRawOutput } from '../model/toolCallView'
 
 const QR_PNG = 'iVBORw0KGgoAAAANSUhEUgAAASwAAAEsCAYAAAB5fY51'
 const piTool = {
@@ -36,9 +37,9 @@ describe('channel QR results', () => {
   it('shows the QR image from a Pi Durable add_channel result', () => {
     expect(isChannelAuthQrPart(piWeChatQrPart)).toBe(true)
 
-    const toolResponse = buildToolResponseFromPart(piWeChatQrPart)
-    if (!toolResponse) throw new Error('Expected a tool response')
-    const qr = getChannelAuthQrResult(toolResponse)
+    const view = projectToolCall(piWeChatQrPart)
+    if (!view) throw new Error('Expected a ToolCallView')
+    const qr = getChannelAuthQrResult(view)
 
     expect(qr?.images).toEqual([`data:image/png;base64,${QR_PNG}`])
     expect(qr?.responseWithoutImages.content).toEqual([
@@ -49,13 +50,13 @@ describe('channel QR results', () => {
   // Catches the bare-array reading swallowing JSON arrays that dedicated renderers (search results) expect as is.
   it('keeps a Pi MCP result that is a JSON array as the array', () => {
     const results = [{ id: 1, title: 'Cherry Studio', url: 'https://example.com', content: 'result' }]
-    const toolResponse = buildToolResponseFromPart({
+    const view = projectToolCall({
       ...piWeChatQrPart,
       toolName: 'mcp__cherry_tools__web_search',
       input: { query: 'Cherry Studio' },
       output: results
     } as unknown as CherryMessagePart)
 
-    expect(toolResponse?.response).toEqual(results)
+    expect(view ? getToolCallRawOutput(view) : undefined).toEqual(results)
   })
 })

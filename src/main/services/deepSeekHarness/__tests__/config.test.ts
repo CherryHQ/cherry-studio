@@ -613,4 +613,38 @@ describe('DeepSeek Harness config transaction', () => {
     await expect(writeDeepSeekHarnessConfig(dir, projection())).resolves.toBeDefined()
     await expect(readFile(lockPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
+
+  it.each([
+    {
+      protocol: 'openai-completions' as const,
+      supportsDeveloperRole: false,
+      expectedCompat: { supportsDeveloperRole: false }
+    },
+    {
+      protocol: 'openai-responses' as const,
+      supportsDeveloperRole: true,
+      expectedCompat: { supportsDeveloperRole: true }
+    },
+    { protocol: 'anthropic-messages' as const, supportsDeveloperRole: false, expectedCompat: undefined }
+  ])(
+    'writes compat.supportsDeveloperRole for $protocol ($supportsDeveloperRole)',
+    async ({ protocol, supportsDeveloperRole, expectedCompat }) => {
+      const target = {
+        ...projection(),
+        ...createDeepSeekHarnessDirectIdentity('custom-relay', protocol),
+        protocol,
+        baseUrl: protocol === 'anthropic-messages' ? 'https://relay.example' : 'https://relay.example/v1',
+        supportsDeveloperRole
+      }
+      await writeDeepSeekHarnessConfig(dir, target)
+
+      const settings = parse(await readFile(path.join(dir, 'settings.yaml'), 'utf8'))
+      const configuredModel = settings['llm-pi-ai'].providers[target.route].models[0]
+      expect(configuredModel.compat).toEqual(expectedCompat)
+
+      const profile = parse(await readFile(path.join(dir, 'cordis.patch.yml'), 'utf8'))
+      const profileProviders = profile.find((entry: { id: string }) => entry.id === 'llm-pi-ai').config.providers
+      expect(profileProviders[target.route].models[0].compat).toEqual(expectedCompat)
+    }
+  )
 })

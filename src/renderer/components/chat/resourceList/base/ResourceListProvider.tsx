@@ -335,7 +335,7 @@ export type ResourceListProviderProps<T extends ResourceListItemBase> = {
   getSectionHeaderAction?: ResourceListMeta<T>['getSectionHeaderAction']
   getGroupHeaderAction?: (group: ResourceListGroup) => ReactNode
   hasGroupHeaderContextMenu?: ResourceListMeta<T>['hasGroupHeaderContextMenu']
-  getGroupHeaderContextMenu?: ResourceListMeta<T>['getGroupHeaderContextMenu']
+  getGroupHeaderMenu?: ResourceListMeta<T>['getGroupHeaderMenu']
   getGroupHeaderLeadingAction?: ResourceListMeta<T>['getGroupHeaderLeadingAction']
   getGroupHeaderIcon?: ResourceListMeta<T>['getGroupHeaderIcon']
   isGroupHeaderIconVisible?: ResourceListMeta<T>['isGroupHeaderIconVisible']
@@ -559,7 +559,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
   getSectionHeaderAction,
   getGroupHeaderAction,
   hasGroupHeaderContextMenu,
-  getGroupHeaderContextMenu,
+  getGroupHeaderMenu,
   getGroupHeaderLeadingAction,
   getGroupHeaderIcon,
   isGroupHeaderIconVisible,
@@ -949,7 +949,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       getSectionHeaderAction,
       getGroupHeaderAction,
       hasGroupHeaderContextMenu,
-      getGroupHeaderContextMenu,
+      getGroupHeaderMenu,
       getGroupHeaderLeadingAction,
       getGroupHeaderIcon,
       isGroupHeaderIconVisible,
@@ -997,7 +997,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       onGroupHeaderDeletePermanently,
       isGroupHeaderPermanentDeleteEligible,
       hasGroupHeaderContextMenu,
-      getGroupHeaderContextMenu,
+      getGroupHeaderMenu,
       getGroupHeaderIcon,
       getGroupHeaderLeadingAction,
       getGroupHeaderLabelSuffix,

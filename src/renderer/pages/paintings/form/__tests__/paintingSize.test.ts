@@ -53,6 +53,14 @@ describe('resolveSizeLabel', () => {
   // hook passes `t` so chips and the prompt bar localize identically.
   const translate = (key: string) => (key === 'paintings.image_size_options.auto' ? '自动' : key)
 
+  it('shows a resolution tier without inferring a ratio from it', () => {
+    const fields = fieldsFor(supportWith('resolution', ['1K', '2.5K'], '1K'))
+    expect(resolveRatio({ resolution: '2.5K' }, fields)).toBeNull()
+    const ratioFields = fieldsFor(supportWith('aspectRatio', ['16:9', '1:1'], '1:1'))
+    expect(resolveRatio({ resolution: '2.5K', aspectRatio: '16:9' }, [...fields, ...ratioFields])).toBe(16 / 9)
+    expect(resolveSizeLabel({ resolution: '2.5K' }, fields, translate)).toBe('2.5K')
+  })
+
   it('formats a stored pixel size', () => {
     const fields = fieldsFor(supportWith('size', ['1024x768', '1024x1024'], '1024x1024'))
     expect(resolveSizeLabel({ size: '1024x768' }, fields, translate)).toBe('1024×768')
@@ -97,7 +105,7 @@ describe('size option label consistency', () => {
   // The composer chips (SizeChipsField) and the prompt bar (resolveSizeLabel)
   // both localize through this same option `labelKey`, so wiring it on every
   // size-bearing key keeps the two from drifting back to the raw `auto` enum.
-  it.each(['size', 'aspectRatio', 'imageResolution'])(
+  it.each(['size', 'aspectRatio', 'imageResolution', 'resolution'])(
     'marks the %s field `auto` option with the shared localization key',
     (key) => {
       const [field] = fieldsFor(supportWith(key, ['auto', '1024x1024'], '1024x1024'))

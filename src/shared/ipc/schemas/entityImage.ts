@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import { CHERRY_IP_COLOR_IDS, CHERRY_IP_OUTFIT_IDS } from '@cherrystudio/cherry-avatar'
 import { LogoKeySchema } from '@shared/data/api/schemas/logoKey'
 
 /**
@@ -32,3 +33,7 @@ export const LogoImageIntentSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('default') })
 ])
 export type LogoImageIntent = z.infer<typeof LogoImageIntentSchema>
+
+/** Declarative IPC schemas for Cherry IP preset avatars. */
+export const CherryIpOutfitIdSchema = z.enum(CHERRY_IP_OUTFIT_IDS)
+export const CherryIpColorIdSchema = z.enum(CHERRY_IP_COLOR_IDS)

@@ -1,4 +1,4 @@
-import { stepCountIs, type StepResult, type StopCondition, type ToolSet } from 'ai'
+import { type FinishReason, stepCountIs, type StepResult, type StopCondition, type ToolSet } from 'ai'
 
 import { getTrustedLocalToolTerminalFailure, type TerminalToolFailure } from './localToolTerminalOutcome'
 
@@ -20,6 +20,9 @@ type TrackedStopState = {
 }
 
 const trackedStopConditions = new WeakMap<StopCondition<ToolSet>, TrackedStopState>()
+
+const CONTENT_FILTER_MESSAGE =
+  "The provider's content filter blocked this response before any output. Rephrase the message or switch models."
 
 const TOOL_CALL_LIMIT_MESSAGE =
   'The assistant reached the tool-call limit before producing a final answer. Raise "Max tool call rounds" in the assistant settings, or reduce the task scope.'
@@ -106,4 +109,45 @@ export function resolveToolLoopTerminalError({
   }
 
   return undefined
+}
+
+/** A provider content filter that ended the turn; `finishReason` classifies it, `i18nKey` localizes it. */
+export class ContentFilterTerminalError extends Error {
+  readonly finishReason = 'content-filter'
+  readonly i18nKey = 'content_filtered'
+
+  constructor() {
+    super(CONTENT_FILTER_MESSAGE)
+    this.name = 'ContentFilterTerminalError'
+  }
+}
+
+/** A filtered final step with no text or tool call would otherwise persist as an empty success. */
+export function resolveContentFilterTerminalError(
+  steps: Array<StepResult<ToolSet>>
+): ContentFilterTerminalError | undefined {
+  const lastStep = steps.at(-1)
+  if (lastStep?.finishReason !== 'content-filter') return undefined
+  if (lastStep.text.trim() || lastStep.toolCalls.length > 0) return undefined
+  return new ContentFilterTerminalError()
+}
+
+export class OutputTokenLimitTerminalError extends Error {
+  readonly finishReason = 'length'
+  readonly i18nKey = 'output_token_limit_reached'
+
+  constructor() {
+    super('The response stopped at the output token limit before finishing. Reasoning also counts toward this limit.')
+    this.name = 'OutputTokenLimitTerminalError'
+  }
+}
+
+export function resolveOutputTokenLimitTerminalError(
+  steps: Array<StepResult<ToolSet>>,
+  finishReason?: FinishReason,
+  stopWhen?: ToolLoopStopWhen
+): OutputTokenLimitTerminalError | undefined {
+  if ((steps.at(-1)?.finishReason ?? finishReason) !== 'length') return undefined
+  if (wasStopReasonTriggered(stopWhen, 'steer-yield', steps)) return undefined
+  return new OutputTokenLimitTerminalError()
 }

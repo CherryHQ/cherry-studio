@@ -21,6 +21,8 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 const logger = loggerService.withContext('ClaudeCodeToolGuards')
 
 export interface ToolGuardInteractionState {
+  readonly autoApproveHeadlessTools?: boolean
+  readonly readonlyEventTurn?: boolean
   readonly currentTurn: 'none' | 'interactive' | 'headless'
   readonly userResponse: 'unavailable' | 'stream' | 'message'
 }
@@ -31,15 +33,16 @@ export interface ToolGuardContext {
   readonly input: Readonly<Record<string, unknown>> | undefined
   readonly permissionMode: AgentPermissionMode | undefined
   readonly builtinRole: string | undefined
-  /** Cherry-owned MCP servers mounted for this session (not role-derivable). */
-  readonly mountedServers: ReadonlySet<string>
   /** Loaded plugin directories by manifest name, for conditions that resolve plugin-owned files. */
   readonly pluginDirectories: ReadonlyMap<string, string>
   readonly cwd: string
   readonly agentDataPath: string
+  /** Canonical roots for the enabled managed Skills in this connection. */
+  readonly skillRoots?: readonly string[]
   readonly signal?: AbortSignal
   /** Whether the connection model accepts native image input. Undefined preserves legacy behavior. */
   readonly supportsImages?: boolean
+  readonly supportsDocuments?: boolean
   readonly interaction: ToolGuardInteractionState
   /** Whether a subagent made the call; its caller reads only the subagent's final text. */
   readonly fromSubagent?: boolean
