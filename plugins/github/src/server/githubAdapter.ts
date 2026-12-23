@@ -596,7 +596,7 @@ export function parseGitHubRemoteUrl(remoteUrl: string, configuredHost?: string)
 
   if (!isAcceptedGitHubHost(host, configuredHost)) return null
 
-  const cleanPath = pathPart.replace(/\.git$/i, '').replace(/\/+$/, '')
+  const cleanPath = pathPart.replace(/\/+$/, '').replace(/\.git$/i, '')
   const segments = cleanPath.split('/').filter(Boolean)
   if (segments.length < 2) return null
 
@@ -5729,7 +5729,20 @@ export function createGhCliGitHubAdapter(
           })
           if (!detected || detected.remotes.length === 0) return null
           const matched = findMatchingGitHubRemote(detected.remotes, owner, repo, targetHost)
-          return matched ? { path: workspacePath, remoteName: matched.name } : null
+          let sourceRemote: VcsRemoteInfo | null = null
+          if (detected.isLinkedWorktree) {
+            const source = await vcs.getStatus(detected.root, { signal }).catch((err) => {
+              if (signal?.aborted) throw err
+              return null
+            })
+            sourceRemote = source?.fetchSource
+              ? (detected.remotes.find((remote) => remote.name === source.fetchSource?.remote) ?? null)
+              : null
+          }
+          const preferred = sourceRemote
+            ? (findMatchingGitHubRemote([sourceRemote], owner, repo, targetHost) ?? matched)
+            : matched
+          return preferred ? { path: workspacePath, remoteName: preferred.name } : null
         })
       )
       return results.filter((item): item is { readonly path: string; readonly remoteName: string } => item !== null)
