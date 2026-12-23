@@ -352,6 +352,13 @@ export class CherryCloudService extends BaseService {
     })
     // A plan can end while the machine sleeps, so the snapshot taken before sleep is not reused.
     this.registerDisposable(application.get('PowerService').onResume(() => this.dropModelSnapshots()))
+    // The Auto row's name is localized, so a language change renames it without waiting for the next policy read.
+    this.registerDisposable(
+      application.get('PreferenceService').subscribeChange('app.language', () => {
+        const policy = this.cachedAutoPolicy()
+        if (policy) this.reconcileAutoModel(policy)
+      })
+    )
     await this.restoreSession()
     if (this.cloudState.session) void this.syncEntitledModels().catch(() => undefined)
   }

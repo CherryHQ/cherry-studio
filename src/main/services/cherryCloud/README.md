@@ -166,7 +166,9 @@ stored model row for it, because messages and assistants reference models by
 foreign key. The row takes its description, capabilities and limits from
 `auto_model`, its name from the localized `chat.cherry_cloud.auto_model_name`
 ("Default", 默认) rather than the server's "auto", and its endpoint types from
-the candidates. The sync result lists Auto in `availableModelIds` according to `auto_model.available_features`
+the candidates. A change of `app.language` renames the row from the cached
+policy; messages keep the name captured when they were sent. The sync result
+lists Auto in `availableModelIds` according to `auto_model.available_features`
 (`chat` for every non-agent module, `agent` for Work), in `catalogModelIds`,
 and in `freeModelIds` when `auto_model.is_free`. Auto never joins
 `entitledModelIds`, which names the models the Cloud API serves: external
