@@ -378,9 +378,9 @@ export class AgentTaskRunService {
   }
 
   /** A terminal job proves handoff failure only when it matches the still-unaccepted run. */
-  reconcileManagedHandoffsTx(tx: DbOrTx, jobId?: string): string[] {
+  private failedManagedHandoffsTx(tx: DbOrTx, jobId?: string) {
     const run = agentTaskRunTable
-    const candidates = tx
+    return tx
       .select({ run, status: jobTable.status })
       .from(run)
       .innerJoin(jobTable, eq(jobTable.id, run.jobId))
@@ -397,7 +397,14 @@ export class AgentTaskRunService {
           isNull(run.handoffAt)
         )
       )
-      .all()
+  }
+
+  hasFailedManagedHandoffsTx(tx: DbOrTx, jobId?: string): boolean {
+    return this.failedManagedHandoffsTx(tx, jobId).limit(1).get() !== undefined
+  }
+
+  reconcileManagedHandoffsTx(tx: DbOrTx, jobId?: string): string[] {
+    const candidates = this.failedManagedHandoffsTx(tx, jobId).all()
     const changed = new Set<string>()
     for (const { run, status } of candidates) {
       if (status !== 'failed' && status !== 'cancelled') continue

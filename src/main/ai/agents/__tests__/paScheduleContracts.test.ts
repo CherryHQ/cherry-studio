@@ -304,6 +304,79 @@ describe('PA schedule contracts', () => {
     expect(fixture.db.select().from(jobTable).all()).toHaveLength(1)
   })
 
+  it.each(['active', 'paused', 'exhausted-once'] as const)(
+    'settles superseded queued runs in the edit transaction for %s plans',
+    async (state) => {
+      const origin = seedCoordinatorTurn(fixture.db).next('revision-cleanup', instruction)
+      const at = Date.now() + 60_000
+      const { id } = savePaPlan(
+        origin,
+        state === 'exhausted-once' ? { ...input, trigger: { kind: 'once', at } } : input
+      )
+      const context = { senderId: 'live-pa' }
+      const manual = { id, action: 'run' as const, expectedRevision: 1, operationId: 'original-request' }
+      await expect(invokeChange(manual, context)).resolves.toMatchObject({ queuedCount: 1 })
+      const manualRun = agentTaskRunService.findManagedRunTx(fixture.db, id, { operationId: manual.operationId })!
+      const acceptedAt = Date.now()
+      fixture.db.transaction((tx) => agentTaskRunService.acceptManagedHandoffTx(tx, manualRun.id, acceptedAt))
+
+      const due = jobScheduleService.getById(id)!
+      using clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(due.nextRun!))
+      const naturalId = registerDuePaRun(due, Date.now())!
+      expect(listPaPlans()).toMatchObject([{ queuedCount: 2 }])
+      if (state === 'paused') {
+        await expect(invokeChange({ id, expectedRevision: 1, action: 'pause' }, context)).resolves.toMatchObject({
+          state: 'paused',
+          queuedCount: 2
+        })
+      }
+
+      const schedule = jobScheduleService.getById(id)!
+      const editAt = Date.now() + 1
+      clock.mockReturnValue(editAt)
+      await expect(
+        invokeChange(
+          { id, expectedRevision: 1, action: 'edit', patch: { instruction: 'File the revised report.' } },
+          context
+        )
+      ).resolves.toMatchObject({ revision: 2, queuedCount: 0, nextRun: schedule.nextRun })
+
+      const cancelled = { status: 'cancelled', planRevision: 1, reasonCode: 'plan-revised', finishedAt: editAt }
+      expect(agentTaskRunService.getManagedRunTx(fixture.db, naturalId)).toMatchObject(cancelled)
+      expect(agentTaskRunService.getManagedRunTx(fixture.db, manualRun.id)).toMatchObject({
+        ...cancelled,
+        operationId: manual.operationId,
+        handoffAt: acceptedAt
+      })
+      expect(jobScheduleService.getById(id)).toMatchObject({ enabled: schedule.enabled, nextRun: schedule.nextRun })
+      await expect(invokeChange(manual, context)).resolves.toMatchObject({ revision: 2 })
+      expect(fixture.db.select().from(jobTable).all()).toHaveLength(2)
+    }
+  )
+
+  it('recovers a historical superseded queue even if the plan is individually paused', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('historical-edit', instruction)
+    const { id } = savePaPlan(origin, input)
+    const context = { senderId: 'live-pa' }
+    await invokeChange({ id, action: 'run', expectedRevision: 1, operationId: 'old' }, context)
+    const schedule = jobScheduleService.getById(id)!
+    const plan = readPaPlan(schedule.metadata)!
+    jobScheduleService.update(id, { metadata: { ...schedule.metadata, paPlan: { ...plan, revision: 2 } } })
+    await invokeChange({ id, action: 'run', expectedRevision: 2, operationId: 'current' }, context)
+    await invokeChange({ id, action: 'pause', expectedRevision: 2 }, context)
+    const original = agentTaskRunService.findManagedRunTx(fixture.db, id, { operationId: 'old' })!
+    const current = agentTaskRunService.findManagedRunTx(fixture.db, id, { operationId: 'current' })!
+    const paused = jobScheduleService.getById(id)!
+
+    expect(recoverPaSchedule(paused, Date.now())).toBe(false)
+    expect(agentTaskRunService.getManagedRunTx(fixture.db, original.id)).toMatchObject({
+      status: 'cancelled',
+      reasonCode: 'plan-revised'
+    })
+    expect(agentTaskRunService.getManagedRunTx(fixture.db, current.id)).toMatchObject({ status: 'queued' })
+    expect(jobScheduleService.getById(id)).toMatchObject({ enabled: false, nextRun: paused.nextRun })
+  })
+
   it('counts a managed claim across a plan edit and separates it from queued jobs', async () => {
     const origin = seedCoordinatorTurn(fixture.db).next('schedule-request', instruction)
     await expect(create(origin, { ...input, execution: 'coordinate' })).resolves.not.toHaveProperty('isError')

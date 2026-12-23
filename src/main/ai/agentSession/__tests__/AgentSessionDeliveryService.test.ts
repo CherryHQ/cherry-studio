@@ -2,6 +2,8 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { defaultServiceInstances } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
+import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import type { agentService } from '@data/services/AgentService'
 import type { agentSessionService } from '@data/services/AgentSessionService'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -192,6 +194,7 @@ const runtime = {
     return { dispose: () => mocks.idleListeners.delete(listener) }
   }
 }
+let scheduleRecoverySuspended = false
 const manager = {
   isWriteQuiesced: false,
   withDispatchLock: mocks.withDispatchLock,
@@ -205,6 +208,7 @@ const manager = {
 }
 vi.mock('@application', () => ({
   application: {
+    isReady: () => false,
     getPath: mocks.getPath,
     get: (name: string) => {
       if (name === 'TerminalService')
@@ -230,6 +234,7 @@ vi.mock('@application', () => ({
       if (name === 'AgentSessionDeliveryService') return deliveryOwner
       if (name === 'JobManager')
         return {
+          isOwnedScheduleRecoverySuspended: scheduleRecoverySuspended,
           waitForLocalExecution: async () => true,
           enqueueTx: vi.fn(),
           suspendQueue: () => ({ dispose: () => {} }),
@@ -289,7 +294,7 @@ const agentDeletionResult: ReturnType<typeof agentService.deleteAgentStateTx> = 
 }
 
 describe('AgentSessionDeliveryService', () => {
-  setupTestDatabase()
+  const dbh = setupTestDatabase()
   beforeEach(() => {
     BaseService.resetInstances()
     vi.clearAllMocks()
@@ -842,6 +847,133 @@ describe('AgentSessionDeliveryService', () => {
     expect(mocks.validateDispatch).toHaveBeenCalledTimes(2)
     expect(mocks.send).not.toHaveBeenCalled()
     expect(service.listActiveWork()).toEqual([])
+  })
+
+  describe('scheduled handoff recovery', () => {
+    beforeEach(async () => {
+      vi.useFakeTimers()
+      deliveryOwner = new AgentSessionDeliveryService()
+      await deliveryOwner._doInit()
+      await deliveryOwner._doAllReady()
+    })
+
+    afterEach(async () => {
+      scheduleRecoverySuspended = false
+      manager.isWriteQuiesced = false
+      await deliveryOwner._doStop()
+      vi.useRealTimers()
+    })
+
+    function seedLostSettlement(status: 'failed' | 'cancelled', mismatched = false) {
+      const taskId = 'plan-' + status
+      const id = 'job-' + status
+      const scheduledAt = Date.now()
+      dbh.db
+        .insert(jobScheduleTable)
+        .values({
+          id: taskId,
+          type: 'agent.task',
+          name: taskId,
+          trigger: { kind: 'interval', ms: 60_000 },
+          jobInputTemplate: {},
+          catchUpPolicy: { kind: 'skip-missed' }
+        })
+        .run()
+      dbh.db
+        .insert(jobTable)
+        .values({
+          id,
+          scheduleId: taskId,
+          type: 'agent.task',
+          queue: 'pa-plan:' + taskId,
+          status,
+          input: { paPlanId: mismatched ? 'other-plan' : taskId },
+          scheduledAt,
+          finishedAt: scheduledAt
+        })
+        .run()
+      dbh.db
+        .insert(agentTaskRunTable)
+        .values({
+          id,
+          jobId: id,
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'queued',
+          planRevision: 1,
+          targetSessionId: 'target',
+          scheduledAt
+        })
+        .run()
+    }
+
+    function runs() {
+      return dbh.db.select().from(agentTaskRunTable).orderBy(agentTaskRunTable.id).all()
+    }
+
+    it('repairs lost failure and cancellation callbacks on the global retry, never on session idle', async () => {
+      seedLostSettlement('failed')
+      seedLostSettlement('cancelled')
+      for (const listener of mocks.idleListeners) listener({ sessionId: 'target' })
+      await deliveryOwner.drainSessionQueues(['target'])
+      expect(runs()).toMatchObject([{ status: 'queued' }, { status: 'queued' }])
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(runs()).toMatchObject([
+        { id: 'job-cancelled', status: 'cancelled', reasonCode: 'handoff-cancelled', handoffAt: null },
+        { id: 'job-failed', status: 'failed', reasonCode: 'handoff-failed', handoffAt: null }
+      ])
+      expect(mocks.send).not.toHaveBeenCalled()
+    })
+
+    it('leaves mismatched jobs queued without opening a write transaction', async () => {
+      seedLostSettlement('failed', true)
+      const writes = vi.spyOn(defaultServiceInstances.DbService, 'withWriteTx')
+      try {
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(runs()).toMatchObject([{ status: 'queued' }])
+        expect(writes).not.toHaveBeenCalled()
+      } finally {
+        writes.mockRestore()
+      }
+    })
+
+    it('defers handoff repair while delivery, stream writes or schedule recovery are suspended', async () => {
+      seedLostSettlement('cancelled')
+      const hold = deliveryOwner.pause('backup')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(runs()).toMatchObject([{ status: 'queued' }])
+      hold.dispose()
+      manager.isWriteQuiesced = true
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(runs()).toMatchObject([{ status: 'queued' }])
+      manager.isWriteQuiesced = false
+      scheduleRecoverySuspended = true
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(runs()).toMatchObject([{ status: 'queued' }])
+      scheduleRecoverySuspended = false
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(runs()).toMatchObject([{ status: 'cancelled' }])
+    })
+
+    it('continues ordinary delivery when the handoff write rolls back and retries the repair later', async () => {
+      seedLostSettlement('failed')
+      mocks.listRecoverable.mockReturnValue([accepted])
+      mocks.listAccepted.mockReturnValue([accepted])
+      dbh.sqlite.exec(`CREATE TEMP TRIGGER reject_repair BEFORE UPDATE OF status ON agent_task_run
+        BEGIN SELECT RAISE(ABORT, 'write unavailable'); END`)
+      try {
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(runs()).toMatchObject([{ status: 'queued' }])
+        expect(mocks.send).toHaveBeenCalledOnce()
+      } finally {
+        dbh.sqlite.exec('DROP TRIGGER reject_repair')
+      }
+      mocks.listRecoverable.mockReturnValue([])
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(runs()).toMatchObject([{ status: 'failed' }])
+    })
   })
 
   it('retries an accepted delivery after its workspace becomes available without another event', async () => {

@@ -115,7 +115,7 @@ describe('managed schedule fire registration', () => {
     expect(dbh.db.select().from(jobTable).all()).toEqual([])
   })
 
-  it('rolls back the job and cursor when writing the audit row fails inside a timer fire', async () => {
+  it('keeps the original timer after a target-side registration rolls back its job and cursor', async () => {
     const snapshot = seedPlan()
     manager.syncJobScheduleTimerById(snapshot.id)
     const timer = timers.get(`schedule:${snapshot.id}`)!
@@ -123,7 +123,7 @@ describe('managed schedule fire registration', () => {
     dbh.sqlite.exec(`CREATE TEMP TRIGGER reject_managed_run BEFORE INSERT ON agent_task_run
       BEGIN SELECT RAISE(ABORT, 'fixture rejected audit write'); END;`)
     try {
-      expect(() => timer.fire()).toThrow()
+      expect(() => manager.tryRegisterOwnedScheduleFireById(snapshot.id)).toThrow('fixture rejected audit write')
       await Promise.resolve()
       expect(dbh.db.select().from(jobTable).all()).toEqual([])
       expect(runs(snapshot.id)).toEqual([])
@@ -132,14 +132,15 @@ describe('managed schedule fire registration', () => {
     } finally {
       dbh.sqlite.exec('DROP TRIGGER reject_managed_run')
     }
-    expect(manager.tryRegisterOwnedScheduleFireById(snapshot.id)).toBe(true)
+    expect(timers.get(`schedule:${snapshot.id}`)).toBe(timer)
+    const fired = timer.fire()
     expect(runs(snapshot.id)).toMatchObject([{ status: 'queued', scheduledAt: FRIDAY }])
     expect(jobScheduleService.getById(snapshot.id)).toMatchObject({
       nextRun: new Date(NEXT_FRIDAY).toISOString(),
       lastRun: new Date(FRIDAY).toISOString()
     })
     expect(manager.dispatch).not.toHaveBeenCalled()
-    await Promise.resolve()
+    await fired
     expect(manager.dispatch).toHaveBeenCalledTimes(1)
   })
 

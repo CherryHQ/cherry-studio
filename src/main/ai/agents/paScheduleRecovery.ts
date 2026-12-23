@@ -11,7 +11,6 @@ import { findProjectTx } from '@data/services/assistantProjects'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { retireManagedScheduleContextsTx } from '@data/services/managedScheduleContext'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
-import { publishCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { JobScheduleSnapshot, TimeTrigger } from '@shared/data/api/schemas/jobs'
 import { PA_PLAN_METADATA_KEY, type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
@@ -141,39 +140,41 @@ export function pausePaScheduleTx(tx: DbOrTx, id: string, now: number): void {
   if (next) schedules.setNextRunTx(tx, id, Date.parse(next))
 }
 
-/** Used by JobManager before arming or doing generic overdue recovery. */
+export function cancelSupersededPaRunsTx(tx: DbOrTx, id: string, revision: number, now: number): boolean {
+  return (
+    tx
+      .update(runs)
+      .set({ status: 'cancelled', reasonCode: 'plan-revised', finishedAt: now })
+      .where(and(eq(runs.taskId, id), eq(runs.status, 'queued'), sql`${runs.planRevision} <> ${revision}`))
+      .run().changes > 0
+  )
+}
+
+/** Only controls the clock. Execution still requires current authority inside the fire transaction. */
 export function recoverPaSchedule(schedule: JobScheduleSnapshot, now: number): boolean {
   const result = application.get('DbService').withWriteTx((tx) => {
     const row = protectedSchedule(tx, schedule.id)
-    if (!row?.schedule.enabled) return { allowed: false, changed: false }
-    const cancelled = tx
-      .update(runs)
-      .set({ status: 'cancelled', reasonCode: 'plan-revised', finishedAt: now })
-      .where(
-        and(
-          eq(runs.taskId, row.schedule.id),
-          eq(runs.status, 'queued'),
-          sql`${runs.planRevision} <> ${row.plan.revision}`
-        )
-      )
-      .run()
-    let changed = cancelled.changes > 0
+    if (!row) return { arm: false, changed: false }
+    let changed = cancelSupersededPaRunsTx(tx, row.schedule.id, row.plan.revision, now)
+    if (!row.schedule.enabled) return { arm: false, changed }
     const pending = pendingPauseWindow(row.schedule)
     if (pending) {
       changed = finishPauseWindowTx(tx, row, pending) || changed
       const saved = protectedSchedule(tx, schedule.id)
-      if (!saved || saved.schedule.metadata.paPauseWindow) return { allowed: false, changed }
+      if (!saved) return { arm: false, changed }
+      if (saved.schedule.metadata.paPauseWindow) return { arm: !readPaPlanProjectSuspension(tx, saved.plan), changed }
     }
     const current = protectedSchedule(tx, schedule.id)
-    if (!current) return { allowed: false, changed }
+    if (!current) return { arm: false, changed }
     const state = readPaPlanProjectSuspension(tx, current.plan)
     const allowed = !state && verifyPaPlanTx(tx, current.schedule, current.plan)
     // The cursor alone cannot distinguish a failed registration from time spent offline.
     const missed = recordMissesTx(tx, current, now, state ?? (allowed ? null : 'authority-unavailable'))
-    return { allowed, changed: changed || missed }
+    // A temporarily unavailable workspace may recover by the next occurrence.
+    return { arm: !state, changed: changed || missed }
   })
   if (result.changed) notifyPaPlanCards(schedule.id)
-  return result.allowed
+  return result.arm
 }
 
 export function accountBlockedPaFire(schedule: JobScheduleSnapshot, now: number): void {
@@ -222,50 +223,16 @@ export function updateProjectPlanTimersTx(
   return ids
 }
 
-/** Existing owner loops recover native receipts, dispatch and publication from their durable records. */
-export function recoverPlan(planId: string, now: number, rearm = false): void {
-  const db = application.get('DbService').getDb()
-  const row = protectedSchedule(db, planId)
-  if (!row) return
-  const jobManager = application.get('JobManager')
-  const armed = jobManager.isOwnedScheduleArmed(planId)
-  const shouldSync = rearm || !armed
-  const ready = shouldSync
-    ? recoverPaSchedule(row.schedule, now)
-    : row.schedule.enabled && verifyPaPlanTx(db, row.schedule, row.plan)
-  if (shouldSync) jobManager.syncJobScheduleTimerById(planId)
-  if (!ready) return
-  for (const sessionId of new Set([row.plan.targetSessionId, row.plan.reportSessionId])) {
-    if (sessionId) publishCoordinatorEvent({ kind: 'schedule', sessionId, ref: planId })
-  }
-}
-
 export function syncRecoveredProjectPlans(ids: readonly string[]): void {
-  const now = Date.now()
-  for (const id of ids) recoverPlan(id, now, true)
+  const manager = application.get('JobManager')
+  for (const id of ids) manager.syncJobScheduleTimerById(id)
 }
 
 export function reconcilePaHandoffs(jobId?: string): void {
-  const changed = application
-    .get('DbService')
-    .withWriteTx((tx) => agentTaskRunService.reconcileManagedHandoffsTx(tx, jobId))
+  const db = application.get('DbService')
+  if (!agentTaskRunService.hasFailedManagedHandoffsTx(db.getDb(), jobId)) return
+  const changed = db.withWriteTx((tx) => agentTaskRunService.reconcileManagedHandoffsTx(tx, jobId))
   for (const id of changed) notifyPaPlanCards(id)
-}
-
-export function recoverPaPlans(now = Date.now()): void {
-  reconcilePaHandoffs()
-  const db = application.get('DbService').getDb()
-  const ids = db
-    .select({ id: schedulesTable.id })
-    .from(schedulesTable)
-    .where(
-      and(
-        eq(schedulesTable.type, 'agent.task'),
-        sql`json_type(${schedulesTable.metadata}, ${'$.' + PA_PLAN_METADATA_KEY}) IS NOT NULL`
-      )
-    )
-    .all()
-  for (const { id } of ids) recoverPlan(id, now)
 }
 
 type RecoveredScheduleInput = {

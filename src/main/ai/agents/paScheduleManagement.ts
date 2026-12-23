@@ -6,6 +6,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { findProjectTx } from '@data/services/assistantProjects'
 import { jobScheduleService } from '@data/services/JobScheduleService'
+import { publishCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { isActiveAgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 import { type JobScheduleSnapshot, triggersEqual } from '@shared/data/api/schemas/jobs'
@@ -21,7 +22,7 @@ import { notifyPaPlanCards } from './paScheduleNotifications'
 import { firstPaObservedAtTx } from './paScheduleObservation'
 import { paPlanActions, paPlanMetadata, rearmPaPlanTx, toPlanCard } from './paSchedulePlans'
 import { scopeAllowsPlanTx, verifyPaPlanTx } from './paSchedulePolicy'
-import { changePaScheduleTx, recoverPlan } from './paScheduleRecovery'
+import { cancelSupersededPaRunsTx, changePaScheduleTx } from './paScheduleRecovery'
 import { registerRunTx } from './paScheduleRuns'
 
 export function listPaPlansTx(tx: DbOrTx, workspaceId?: string): PlanCardData[] {
@@ -50,9 +51,8 @@ function replacePendingInitializationTx(tx: DbOrTx, id: string, previous: PaPlan
     .where(and(eq(runs.taskId, id), eq(runs.planRevision, previous.revision), eq(runs.operationKind, 'initialize')))
     .get()
   if (!pending || !isActiveAgentTaskRunStatus(pending.status)) return
-  // A queued turn can already have prepared the old instructions. Never reuse its run ID.
-  if (pending.status === 'queued') agentTaskRunService.finishManagedRunTx(tx, pending, 'cancelled', 'plan-revised')
   if (firstPaObservedAtTx(tx, id, current) !== undefined) return
+  // A queued turn can already have prepared the old instructions. Never reuse its run ID.
   const operationId = current.operationKey + ':initialize:' + current.revision
   if (!registerRunTx(tx, id, current.revision, { kind: 'initialize', operationId }))
     throw DataApiErrorFactory.resourceLocked('Plan', id, 'initialization unavailable')
@@ -96,6 +96,7 @@ function editPlanTx(
   if (!saved) throw DataApiErrorFactory.notFound('Plan', schedule.id)
   if (rearm) rearmPaPlanTx(tx, saved, now)
   if (plan.observeOnCreate) replacePendingInitializationTx(tx, schedule.id, plan, current)
+  cancelSupersededPaRunsTx(tx, schedule.id, current.revision, now)
   return { changed: true, rearm }
 }
 
@@ -136,13 +137,15 @@ export function applyPaPlanChange(
     changePaScheduleTx(tx, input, () => true, now)
     return { changed: true, rearm: input.action !== 'run' }
   })
-  if (result.rearm) {
-    if (input.action === 'resume') recoverPlan(input.id, now, true)
-    else application.get('JobManager').syncJobScheduleTimerById(input.id)
-  }
+  if (result.rearm) application.get('JobManager').syncJobScheduleTimerById(input.id)
   if (result.changed) notifyPaPlanCards(input.id, input.action === 'remove' ? 'membership' : 'projection')
   const tx = db.getDb()
   const saved = jobScheduleService.getByIdTx(tx, input.id)
   const plan = saved && readPaPlan(saved.metadata)
+  if (input.action === 'resume' && plan) {
+    for (const sessionId of new Set([plan.targetSessionId, plan.reportSessionId])) {
+      if (sessionId) publishCoordinatorEvent({ kind: 'schedule', sessionId, ref: input.id })
+    }
+  }
   return saved && plan && !plan.removed ? toPlanCard(tx, saved, plan) : null
 }

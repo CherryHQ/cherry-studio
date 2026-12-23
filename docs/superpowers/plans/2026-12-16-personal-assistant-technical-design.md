@@ -381,7 +381,7 @@ flowchart TD
     R -->|终态写回后| K
 ```
 
-**钩子和锁的边界。** 计时器、提交、恢复、重新获权和 Runtime 真正空闲都能触发目标补查。只在目标有到期线索时调用同一登记函数。普通模型请求不遍历所有计划。迟到恢复由启动检查和低频补偿扫描兜底，即使没有会话活动也能推进。异步校验跨越等待后，在原有锁和写事务内复查。原生持久化、磁盘复制、模型和网络均在事务外执行。禁止在持有 topic 锁时再调会获取同一锁的入口，拆出共用的锁内准入函数。
+**钩子和锁的边界。** 计时器、提交、恢复、重新获权和 Runtime 真正空闲都能触发目标补查。只在目标有到期线索时调用同一登记函数。普通模型请求不遍历所有计划。迟到恢复由启动检查、定向重试和已有投递补查兜底，即使没有会话活动也能推进。具体边界见[计划恢复](#pa-plan-recovery)。异步校验跨越等待后，在原有锁和写事务内复查。原生持久化、磁盘复制、模型和网络均在事务外执行。禁止在持有 topic 锁时再调会获取同一锁的入口，拆出共用的锁内准入函数。
 
 ### 忙时追加与 Interactive
 
@@ -1638,6 +1638,30 @@ A draft or an attempted tool call alone does not establish delivery.
 **例子。** [AC15](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md#L258) 要求周一已有 A、周五新增 B、随后读取失败、恢复后新增 C 时，只通知 B、C 各一次。文件监听只给出失效提示。执行者须使用可比较的历史，无法比较时报告无法判断。复用 [已有文件事件](../../../src/main/services/file/observation/FileObservationService.ts#L76)的会话订阅时，已完成投递的引用进入同一队列。监听不替代到期检查。PA 尚未提供针对任意文件单独配置“只加 SR 或立即执行”的新入口。
 
 **回归场景。** [编辑、重启和单次投递](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts#L213)、[授权原件与条件通知](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts#L558)、[项目暂停恢复](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts#L765)、[多项回执汇总](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts#L949)。
+
+<a id="pa-plan-recovery"></a>
+
+### 计划恢复和交接
+
+**范围。** 首版不增加 PA 总停用开关。隐藏入口不改变已保存计划。暂停计划、暂停项目和普通会话的投递重试各自生效。未使用 PA 或所有计划都正常时，PA 不启动独立的周期检查，也不逐计划唤醒总管。
+
+[通用计时器修复 #29693](https://github.com/CherryHQ/cherry-studio/pull/29693) 基于 [main `b132d5ec2e`](https://github.com/CherryHQ/cherry-studio/commit/b132d5ec2e6a94d2b6c9f6cd04e40c50e80a05e3)，单独评审。PA 的受管触发接在该修复之上。[改造前的分钟检查](https://github.com/CherryHQ/cherry-studio/blob/c0d278d3aec73e10b8b3ec24ba4bb03791dcd5ae/src/main/ai/agents/AgentJobsService.ts#L151-L174) 已移除。
+
+#### 现有重试覆盖到哪里
+
+| 中断位置 | 负责人 | 恢复行为 |
+| --- | --- | --- |
+| 计划已保存，计时器安装失败 | [JobManager](../../../src/main/core/job/JobManager.ts#L1436-L1475) | 尚无本次 Job。只保留失败计划的 ID，60 秒后重读当前配置并安装。安装成功、暂停或删除已提交、服务停止时撤销挂起的重试。备份期间等最后一个暂停释放 |
+| PA 到点登记事务回滚 | [受管触发](../../../src/main/core/job/JobManager.ts#L2440-L2483) 和[已保存时点](../../../src/main/ai/agents/paScheduleRecovery.ts#L154-L187) | 一次性计时器回调前已被移除。1 秒后按 ID 核实原时点，避免等待一分钟又错过下一期。持续失败或一批 1024 个 cron 时点尚未处理完时，60 秒后再检查。记录错过的时点，保留未来的排期，禁止重放过期操作 |
+| Job 已入队，尚未交给会话 | [Job 重试](../../../src/main/ai/agents/paScheduleRuns.ts#L144-L154) 和 [onSettled](../../../src/main/ai/agents/agentTaskJobHandler.ts#L189-L198) | 沿用本地交接重试次数。结算回调遗漏时，在启动和 [Delivery 现有全局巡检](../../../src/main/ai/agentSession/AgentSessionDeliveryService.ts#L137-L161) 复核[身份匹配、未交接、Job 已失败或取消的排队记录](../../../src/main/data/services/AgentTaskRunService.ts#L381-L416)。无候选不写入，不在每次会话空闲时运行 |
+| 会话已受理，执行或交付尚未完成 | [Delivery 按会话合并待办](../../../src/main/ai/agentSession/AgentSessionDeliveryService.ts#L197-L231) | 沿用交接提交后的即时事件、原生输入核验和已有投递重试。回执丢失不新建运行。单项核对出错时，其他会话仍可处理 |
+| 修改或移除计划 | [管理事务](../../../src/main/ai/agents/paScheduleManagement.ts#L90-L151) | 即使仅修改指令，也在同一事务内结清旧版本排队的运行。执行中的运行只结算一次。失败的修改不撤销原有有效计时器 |
+
+**运行边界。** 普通一次性计划保留 Cherry 对尚未执行时点的既有语义。PA 只登记错过的时点。计时器可用不等于获准执行。项目暂停或归档时不安装执行计时器，恢复时按关联 ID 同步。工作区或授权暂不可用时，到期仍按当前条件复核，禁止派工，恢复可用后只触发未来的工作。
+
+**生命周期。** [AgentJobsService](../../../src/main/ai/agents/AgentJobsService.ts#L141-L162) 订阅系统休眠和唤醒，JobManager 在启动和唤醒时读取计划。仅当[读取列表失败](../../../src/main/core/job/JobManager.ts#L2374-L2417)、还不知道受影响的 ID 时，才延迟重查列表。重查只补缺失的受管定时器，保留其间已安装的回调。已知 ID 的故障不触发全量遍历。普通 Session 保留原有调度和执行重试。
+
+验证范围见 [M3 任务 6](2026-12-17-personal-assistant-m3.md#pa-recovery-checks)。启动、备份和故障边界使用真实服务、迁移后的 SQLite 和受控时钟。桌面端交互使用隔离资料目录和本地测试模型。
 
 <a id="pa-stable-ids"></a>
 

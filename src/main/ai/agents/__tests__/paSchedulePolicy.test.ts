@@ -26,6 +26,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
+import { onCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { JobManager } from '@main/core/job/JobManager'
@@ -39,7 +40,7 @@ import { agentTaskJobHandler } from '../agentTaskJobHandler'
 import { eligibleScheduledRunTx, registerDueForScheduleTarget } from '../paScheduleAdmission'
 import { applyPaPlanChange } from '../paScheduleManagement'
 import { toPlanCard } from '../paSchedulePlans'
-import { recoverPaPlans } from '../paScheduleRecovery'
+import { reconcilePaHandoffs } from '../paScheduleRecovery'
 import { settleReadyPaReminder } from '../paScheduleSettlement'
 
 const AGENT_ID = 'fixed-executor'
@@ -151,6 +152,35 @@ describe('Personal Assistant schedule policy', () => {
         .all()
     }
 
+    it.each(['empty', 'ordinary', 'managed'])(
+      'does not revisit %s schedules on idle minute boundaries',
+      async (kind) => {
+        vi.setSystemTime(new Date('2026-12-14T08:15:00Z'))
+        await service._doAllReady()
+        if (kind === 'managed') service.savePlan(host.next('future', 'Prepare the weekly report.'), planInput())
+        if (kind === 'ordinary') {
+          service.createTask(AGENT_ID, {
+            name: 'standard',
+            prompt: 'Prepare a report',
+            trigger: { kind: 'interval', ms: 3_600_000 },
+            workspace: { type: 'system' },
+            timeoutMinutes: 5
+          })
+        }
+        const reads = vi.spyOn(dbh.db, 'select')
+        const events = vi.fn()
+        const subscription = onCoordinatorEvent(events)
+        try {
+          await vi.advanceTimersByTimeAsync(180_000)
+          expect(reads).not.toHaveBeenCalled()
+          expect(events).not.toHaveBeenCalled()
+        } finally {
+          subscription.dispose()
+          reads.mockRestore()
+        }
+      }
+    )
+
     it('leaves the schedule cursor and audit untouched until every backup hold is released', async () => {
       await service._doAllReady()
       const plan = schedule('backup', 'remind')
@@ -196,6 +226,47 @@ describe('Personal Assistant schedule policy', () => {
       expect(history(plan.id)).toMatchObject([
         { scheduledAt: Date.parse(plan.nextRun!), handoffAt: expect.any(Number) }
       ])
+    })
+
+    it.each(['startup', 'wake'])(
+      'recovers an interrupted %s schedule lookup without replaying reminders',
+      async (path) => {
+        const plan = schedule('restore-after-read-fault', 'remind')
+        if (path === 'startup') {
+          application.get('SchedulerService').unregister('schedule:' + plan.id)
+          await manager._doAllReady()
+        } else {
+          manager.setOwnedSchedulePowerSuspended(true)
+        }
+        const list = vi.spyOn(jobScheduleService, 'listEnabled').mockImplementationOnce(() => {
+          throw new Error('schedule database unavailable')
+        })
+        if (path === 'startup') {
+          await vi.advanceTimersByTimeAsync(60_000)
+        } else {
+          manager.setOwnedSchedulePowerSuspended(false)
+        }
+        await vi.advanceTimersByTimeAsync(60_001)
+        expect(list).toHaveBeenCalledTimes(2)
+        expect(history(plan.id).filter((run) => run.jobId)).toHaveLength(1)
+      }
+    )
+
+    it('keeps a newly armed reminder when delayed discovery runs just after its deadline', async () => {
+      manager.setOwnedSchedulePowerSuspended(true)
+      vi.spyOn(jobScheduleService, 'listEnabled').mockImplementationOnce(() => {
+        throw new Error('temporary read failure')
+      })
+      manager.setOwnedSchedulePowerSuspended(false)
+      const at = Date.now() + 60_000
+      const plan = service.savePlan(host.next('new-reminder', 'Remind me in a minute.'), {
+        ...planInput(),
+        trigger: { kind: 'once', at }
+      })
+      // Both timeouts are ready. The earlier lookup retry sees a slightly late wall clock.
+      vi.setSystemTime(Date.now() + 3)
+      await vi.advanceTimersByTimeAsync(60_001)
+      expect(history(plan.id)).toMatchObject([{ scheduledAt: at, handoffAt: expect.any(Number) }])
     })
 
     async function rollBackFire(taskId: string) {
@@ -261,7 +332,7 @@ describe('Personal Assistant schedule policy', () => {
       expect(run.handoffAt).toEqual(expect.any(Number))
       await vi.advanceTimersByTimeAsync(1000)
       await service._doAllReady()
-      recoverPaPlans()
+      reconcilePaHandoffs()
       const candidate = eligibleScheduledRunTx(dbh.db, host.sessionId)!.run
       expect(candidate).toMatchObject({ id: run.id, handoffAt: run.handoffAt })
       const claim = (id: string) =>
@@ -277,15 +348,14 @@ describe('Personal Assistant schedule policy', () => {
           )
         )
       expect(claim('first')).toBe(true)
-      recoverPaPlans()
+      reconcilePaHandoffs()
       expect(claim('second')).toBe(false)
       expect(history(plan.id)).toMatchObject([
         { id: run.id, handoffAt: run.handoffAt, status: 'running', assistantMessageId: 'reply-first' }
       ])
     })
 
-    it('recovers the next reminder after a rolled back timer fire without attributing a shutdown', async () => {
-      await service._doAllReady()
+    it('recovers the next reminder after a rolled back timer fire without a separate plan sweep', async () => {
       await vi.advanceTimersByTimeAsync(5_000)
       const plan = schedule('recover', 'remind')
       const control = schedule('control', 'remind')
@@ -296,6 +366,8 @@ describe('Personal Assistant schedule policy', () => {
       expect(scheduler.has('schedule:' + plan.id)).toBe(false)
       expect(manager.isOwnedScheduleArmed(plan.id)).toBe(false)
       expect(manager.tryRegisterOwnedScheduleFireById(plan.id)).toBe(false)
+      // A late retry must not cost the following full minute as well.
+      vi.setSystemTime(Date.now() + 3)
       await vi.advanceTimersByTimeAsync(120_000)
       expect(history(control.id)).toHaveLength(3)
       expect(history(plan.id)).toMatchObject([
@@ -382,12 +454,61 @@ describe('Personal Assistant schedule policy', () => {
         if (mode === 'startup' || mode === 'sweep') {
           expect(run.status).toBe('queued')
           if (mode === 'startup') await service._doAllReady()
-          else recoverPaPlans()
+          else reconcilePaHandoffs()
         }
         expect(history(plan.id)).toMatchObject([{ status: 'failed', reasonCode: 'handoff-failed', handoffAt: null }])
         expect(eligibleScheduledRunTx(dbh.db, host.sessionId)).toBeNull()
       }
       expect(writes).toBe(2)
+    })
+
+    it('misses only the fire without project authority and resumes after the binding returns', async () => {
+      const { id: workspaceId } = agentWorkspaceService.findOrCreateByPath('/tmp/pa-temporary-binding')
+      pa.enableProject({ workspaceId })
+      const { mainSessionId } = pa.ensureProjectCoordinator(workspaceId)
+      const plan = service.savePlan(host.next('temporary-binding', 'Prepare the weekly report.'), {
+        ...planInput(),
+        execution: 'coordinate',
+        trigger: { kind: 'interval', ms: 120_000 },
+        target: { kind: 'coordinator', workspaceId }
+      })
+      const due = Date.parse(plan.nextRun!)
+      const setDeletedAt = (deletedAt: number | null) =>
+        dbh.db.update(agentSessionTable).set({ deletedAt }).where(eq(agentSessionTable.id, mainSessionId)).run()
+
+      setDeletedAt(Date.now())
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(history(plan.id)).toMatchObject([
+        { scheduledAt: due, status: 'missed', reasonCode: 'authority-unavailable', missedCount: 1, jobId: null }
+      ])
+      expect(dbh.db.select().from(jobTable).where(eq(jobTable.scheduleId, plan.id)).all()).toEqual([])
+
+      setDeletedAt(null)
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(history(plan.id)).toMatchObject([
+        { scheduledAt: due, status: 'missed', jobId: null },
+        { scheduledAt: due + 120_000, targetSessionId: mainSessionId, handoffAt: expect.any(Number) }
+      ])
+    })
+
+    it('drains a long cron backlog automatically and hands off only the next future fire', async () => {
+      const plan = service.savePlan(host.next('cron-backlog', 'Prepare the weekly report.'), {
+        ...planInput(),
+        trigger: { kind: 'cron', expr: '*/5 * * * *' }
+      })
+      const missed = 2050
+      const next = Date.parse(plan.nextRun!) + missed * 300_000
+      vi.setSystemTime(next - 180_000)
+      manager.syncJobScheduleTimerById(plan.id)
+      await vi.advanceTimersByTimeAsync(60_000)
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      const audit = history(plan.id)
+      expect(audit.every((run) => run.status === 'missed' && run.jobId === null)).toBe(true)
+      expect(audit.reduce((sum, run) => sum + (run.missedCount ?? 0), 0)).toBe(missed)
+      expect(dbh.db.select().from(jobTable).where(eq(jobTable.scheduleId, plan.id)).all()).toEqual([])
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(history(plan.id).slice(audit.length)).toMatchObject([{ scheduledAt: next, handoffAt: expect.any(Number) }])
     })
 
     it('keeps the completed local reminder when the handler loses its acknowledgement', async () => {
@@ -401,7 +522,7 @@ describe('Personal Assistant schedule policy', () => {
         throw new Error('lost acknowledgement')
       })
       await vi.advanceTimersByTimeAsync(60_001)
-      recoverPaPlans()
+      reconcilePaHandoffs()
       expect(receipt).toEqual(expect.any(Number))
       expect(history(plan.id)).toMatchObject([{ status: 'completed', handoffAt: receipt, report: 'pending' }])
       expect(jobService.getById(history(plan.id)[0].id)?.status).toBe('completed')
@@ -421,7 +542,7 @@ describe('Personal Assistant schedule policy', () => {
       const [run] = history(plan.id)
       expect(jobService.getById(run.id)?.status).toBe('failed')
       expect(receipts).toEqual([expect.any(Number), receipts[0]])
-      recoverPaPlans()
+      reconcilePaHandoffs()
       expect(history(plan.id)).toMatchObject([{ status: 'queued', handoffAt: receipts[0] }])
       expect(eligibleScheduledRunTx(dbh.db, host.sessionId)?.run.id).toBe(run.id)
     })
@@ -444,7 +565,7 @@ describe('Personal Assistant schedule policy', () => {
                 .where(eq(jobTable.id, run.id))
                 .run()
           }
-          recoverPaPlans()
+          reconcilePaHandoffs()
           expect(history(plan.id)).toMatchObject([{ id: run.id, status: 'queued', handoffAt: null }])
           expect(eligibleScheduledRunTx(dbh.db, host.sessionId)).toBeNull()
         } finally {

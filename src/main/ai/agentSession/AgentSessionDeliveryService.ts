@@ -14,6 +14,7 @@ import {
   startManagedScheduleTurn
 } from '@main/ai/agents/paScheduleAdmission'
 import { ownerScheduleWakeTargetsTx } from '@main/ai/agents/paScheduleAwareness'
+import { reconcilePaHandoffs } from '@main/ai/agents/paScheduleRecovery'
 import { flushScheduledPublications, settleReadyPaReminder } from '@main/ai/agents/paScheduleSettlement'
 import { reconcileOwnerScheduleWake } from '@main/ai/agents/paScheduleWake'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
@@ -139,7 +140,20 @@ export class AgentSessionDeliveryService extends BaseService {
     if (this.isShuttingDown) return
     this.recoveryReady = true
     await this.sweepAssignments()
-    this.registerInterval(() => this.track('reconcile-assignments', this.sweepAssignments()), DELIVERY_RETRY_SWEEP_MS)
+    this.registerInterval(() => {
+      if (this.isShuttingDown || this.isWriteQuiesced) return
+      try {
+        if (
+          !application.get('AiStreamManager').isWriteQuiesced &&
+          !application.get('JobManager').isOwnedScheduleRecoverySuspended
+        ) {
+          reconcilePaHandoffs()
+        }
+      } catch (error) {
+        logger.error('Could not reconcile scheduled task handoffs', { error })
+      }
+      this.track('reconcile-assignments', this.sweepAssignments())
+    }, DELIVERY_RETRY_SWEEP_MS)
   }
 
   private async sweepAssignments(sessionId?: string) {

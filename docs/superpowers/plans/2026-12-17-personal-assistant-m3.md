@@ -176,6 +176,8 @@ expect(afterThirdFailure.paused).toBe(true)
 - [ ] **5.5** 复跑 5.2 和 `pnpm test:main src/main/ai/agents/__tests__/runAgentTask.test.ts src/main/ai/agents/__tests__/agentTaskJobHandler.test.ts`，普通任务仍按原路径通知，连续三次实际失败才暂停，私密标记不外泄。
 - [ ] **5.6** 提交 `git commit -S --signoff -m "feat(pa-schedules): settle delivery from actual execution"`。
 
+<a id="pa-recovery-checks"></a>
+
 ### Task 6 — 暂停、恢复与移除
 
 **Files**
@@ -185,9 +187,21 @@ expect(afterThirdFailure.paused).toBe(true)
 
 **Interfaces**
 
-- `recoverPlan(planId: string, now: number): void` 在启动、恢复及低频补查复用。按 M1 原生接纳、投递、M2 未结责任、待发布顺序恢复。
+- 按[计划恢复目标](2026-12-16-personal-assistant-technical-design.md#pa-plan-recovery)复用现有恢复入口。先核对原生接纳，再恢复投递、未结委派及待发布结果。按计划 ID 修复排期，按运行 ID 核对交接，按会话 ID 推进已受理投递。
 
-- [ ] **6.1** 按 Spec 的 Asia/Shanghai 时钟，12 月 11 日周五日检后暂停项目。回放在途回执两次，12 月 14 日 08:55 重启，09:00 前恢复。另测归档、停用 PA 和删除计划。
+**交付边界。** JobManager 通用的计时器注册失败恢复单独面向 main 提交。PA 侧只接入受管触发、交接核对、计划修订与生命周期。先分别复现计划已提交但计时器未能安装，以及触发登记事务回滚。已生成 Job 的失败沿用现有重试和防重规则。
+
+**移除 PA 周期遍历的回归验收**
+
+- [x] 用模拟时钟验证没有 PA 计划、只有普通任务、已有健康计划三种情况。跨过多个分钟边界，不执行全量计划复核，不为正常计划额外唤醒队列。
+- [x] 通过真实计时器入口注入登记回滚、交接失败与结算回调遗漏。没有新消息或重启仍可恢复。测试不得主动调用旧的全量恢复函数代替生产触发。
+- [x] 覆盖系统唤醒、备份解除、暂停与恢复、修订与移除、积压跨批次、原工作区重新可用、重复回调和应用重启。普通 Delivery 重试保持有效，已受理事项不丢失，过期操作不重放。
+- [x] [回滚用例](../../../src/main/ai/agents/__tests__/paSchedulePolicy.test.ts#L358-L379)逐次核对漏跑记录和下一次计时器。无执行会话的纯提醒也能恢复。覆盖 2050 个错过时点，以及仅改指令时旧版本仍在排队的情况。
+- [x] 同时覆盖已交接和未交接两侧。故意丢弃回调后，通过真实 Delivery 周期推动结算。核实回执丢失不会重新执行，未交接失败不会遗留排队记录，单项故障不阻止其他会话。
+
+[计时入口与查表故障](../../../src/main/ai/agents/__tests__/paSchedulePolicy.test.ts#L155-L270)覆盖启动、唤醒、回调稍迟和读表重试期间的新计划。交接故障与[工作区恢复](../../../src/main/ai/agentSession/__tests__/AgentSessionDeliveryService.test.ts#L906-L1010)在服务测试中注入。系统休眠和磁盘重新挂载采用模拟事件。应用重启由 Electron 场景实际执行。通用计时器依赖见 [#29693](https://github.com/CherryHQ/cherry-studio/pull/29693)。
+
+- [ ] **6.1** 按 Spec 的 Asia/Shanghai 时钟，12 月 11 日周五日检后暂停项目。回放在途回执两次，12 月 14 日 08:55 重启，09:00 前恢复。另测归档、暂停单项计划和删除计划。隐藏 PA 入口不影响已保存计划。
 
 ```ts
 expect([settlements, startsBeforeResume]).toEqual([1, 0])
@@ -197,7 +211,7 @@ expect(afterRemoval.sessionIds).toEqual(beforeRemoval.sessionIds)
 ```
 
 - [ ] **6.2** 运行 `pnpm test:main src/main/ai/agents/__tests__/paScheduleRecovery.test.ts`，证明普通恢复可能立即触发过去的 once，或将已移交 Job 当作工作完成。
-- [ ] **6.3** 暂停前保留旧游标，暂停期间阻止新领取与启动，含全局进入项目的工作。对因项目暂停而错过的时点保留原因，用户已禁用的计划不得自动入队。到期登记、领取和启动均重验当前授权，重复结算不重复发布。在 `detectAndDispatchOverdue` 和 `armSchedule` 注册计时器前先按旧游标记录 missed，不补跑。恢复只接续仍有效的已受理工作，过期规划不可再派工。
+- [ ] **6.3** 暂停前保留旧游标，暂停期间阻止新领取与启动，含全局进入项目的工作。对因项目暂停而错过的时点保留原因，用户已禁用的计划不得自动入队。到期登记、领取和启动均重验当前授权，重复结算不重复发布。`detectAndDispatchOverdue` 跳过受管触发。`armSchedule` 按当前行调用一次受管恢复，按旧游标记录 missed，不补跑。恢复只接续仍有效的已受理工作，过期规划不可再派工。
 - [ ] **6.4** `reconcileWithJobsTx` 不以 Job 终态或遗失推断受管执行。固定会话通过受管目标和结果引用定位，不写入待清理的 `runSessionId`。主线的 7 日运行会话与 180 日审计清理保护未结引用、有效观察和防重凭据。移除时从活动集合移出、停用触发并解除绑定，保留原会话与获准历史，避免 `deleteTaskWithSessions` 与级联删除。受管任务输入只有引用，普通处理器拒绝将其降级执行。普通桌面资料库可用，仍按来源、权限和绑定校验。仅按可核实的自然运行或漏跑记录判断已耗尽的一次性计划。单有 lastRun 且 nextRun 为空时不能推断已完成，不自动重放。
 - [ ] **6.5** 用已有普通任务、会话和待执行作业的旧库验证向前升级。模拟旧调度器只推进触发时间，验证新版不误报完成或自动补发，并覆盖手动执行、初始化、时区编辑和真正的时点变更。复跑 6.2 和 `pnpm test:main src/main/core/job/__tests__/JobManager.pause.test.ts`，验证跨清理期原文件可开、未知外发未重试，普通暂停恢复不变。
 - [ ] **6.6** 提交 `git commit -S --signoff -m "fix(pa-schedules): recover accepted work without replaying missed runs"`。

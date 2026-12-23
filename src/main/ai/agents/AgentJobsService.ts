@@ -42,12 +42,7 @@ import {
 import { convertHeartbeatSchedules, isRetiredHeartbeatPrompt } from './heartbeatConversion'
 import { listPaPlans } from './paScheduleManagement'
 import { savePaPlan } from './paSchedulePlans'
-import {
-  reconcilePaHandoffs,
-  recoverPaPlans,
-  syncRecoveredProjectPlans,
-  updateProjectPlanTimersTx
-} from './paScheduleRecovery'
+import { reconcilePaHandoffs, syncRecoveredProjectPlans, updateProjectPlanTimersTx } from './paScheduleRecovery'
 import { readManagedScheduleTx, requireScheduledScopeTx } from './paScheduleRuns'
 
 const logger = loggerService.withContext('AgentJobsService')
@@ -153,24 +148,7 @@ export class AgentJobsService extends BaseService {
     if (power?.onSuspend)
       this.registerDisposable(power.onSuspend(() => application.get('JobManager').setOwnedSchedulePowerSuspended(true)))
     if (power?.onResume)
-      this.registerDisposable(
-        power.onResume(() => {
-          application.get('JobManager').setOwnedSchedulePowerSuspended(false)
-          this.recoverManagedPlans()
-        })
-      )
-    const recovered = setInterval(() => this.recoverManagedPlans(), 60_000)
-    recovered.unref()
-    this.registerDisposable(() => clearInterval(recovered))
-  }
-
-  private recoverManagedPlans(): void {
-    if (this.isShuttingDown || application.get('JobManager').isOwnedScheduleRecoverySuspended) return
-    try {
-      recoverPaPlans()
-    } catch (error) {
-      logger.warn('Managed plan recovery deferred to the next pass', error as Error)
-    }
+      this.registerDisposable(power.onResume(() => application.get('JobManager').setOwnedSchedulePowerSuspended(false)))
   }
 
   /** Repair audit records whose writes were lost to a crash, and backfill runs from before the audit. */
