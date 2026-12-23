@@ -138,3 +138,8 @@ the host. For an owned resource return `{ ownership: 'owned', resource, close }`
 The final release joins close. Retry a failed close on that same lease before acquiring
 again. Discard resource references when releasing a lease. A thread handle only
 controls access to its thread.
+
+For an already open object, use `leaseResource('in-process', { ownership: 'borrowed', resource })`
+to retain host ownership. Use `ownership: 'owned'` with a `close` callback for an
+exclusive process or SDK object. Release joins concurrent callers and permits retry
+after a failed attempt. Shared backends require a pool to count their users.

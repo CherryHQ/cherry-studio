@@ -12,6 +12,8 @@ import {
 
 import {
   cloneHistoryData,
+  leaseResource,
+  type ResourceLease,
   runtimeId,
   type CompactThread,
   type InputFact,
@@ -94,7 +96,10 @@ export class ClaudeOwner {
       'input_tokens' | 'cache_read_input_tokens' | 'cache_creation_input_tokens'
     >
   > = {}
-  private sdk?: Query
+  private queryLease?: ResourceLease<Query>
+  private get sdk() {
+    return this.queryLease?.resource
+  }
   private pump?: Promise<void>
   private exited = false
   private drained = false
@@ -249,7 +254,7 @@ export class ClaudeOwner {
       this.exit = warm.exited.then(() => {
         this.exited = true
       })
-    this.sdk = warm
+    const sdk = warm
       ? warm.query.query(this.inputStream())
       : query({
           prompt: this.inputStream(),
@@ -293,9 +298,10 @@ export class ClaudeOwner {
             }
           }
         })
+    this.queryLease = leaseResource('isolated', { ownership: 'owned', resource: sdk, close: async () => sdk.close() })
     this.pump = (async () => {
       try {
-        for await (const message of this.sdk!) {
+        for await (const message of sdk) {
           if (this.buffered) this.buffered.push(message)
           else await this.consume(message)
         }
@@ -973,7 +979,7 @@ export class ClaudeOwner {
     this.closing = true
     this.wake?.()
     this.failPending()
-    this.sdk?.close()
+    await this.queryLease?.release()
     if (this.sdk) {
       let timeout: ReturnType<typeof setTimeout> | undefined
       await Promise.race([

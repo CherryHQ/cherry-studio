@@ -10,6 +10,7 @@ import type { DynamicToolUIPart, FinishReason } from 'ai'
 import { shell } from 'electron'
 
 import {
+  leaseResource,
   runtimeId,
   type OperationResult,
   type RuntimeCommand,
@@ -685,7 +686,11 @@ export class AcpConnection extends LocalConnection {
         this.dispose()
       }
     )
-    this.shutdownRuntime = client.shutdown
+    this.shutdownRuntime = leaseResource('isolated', {
+      ownership: 'owned',
+      resource: client,
+      close: () => client.shutdown()
+    }).release
     const agent = await client.initialize()
     const { response } = agent
     this.localSessionInfo.subscriptionUsage = advertisesAcpSubscriptionUsage(response) ? true : undefined

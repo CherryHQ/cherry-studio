@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-23-runtime-harness-leases.md
-2026-12-23-runtime-harness-leases.md: a1b729ebd15de70b00cf61cb9e13642c65f2034e
-2026-12-23-runtime-harness-leases.zh.md: b198145d447a4dfa9ebf5c585d424ff978626656

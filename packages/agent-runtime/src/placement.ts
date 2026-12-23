@@ -51,27 +51,46 @@ export function createResourcePool<T>(
         if (shared === current) shared = undefined
         throw error
       })
-      let releasing: Promise<void> | undefined
-      async function release() {
+      return createLease(placement, value, async () => {
         if (!current.retiring) {
           current.references--
           if (current.references > 0) return
           current.retiring = true
         }
-        // Reserve the close attempt before invoking potentially reentrant host code.
         if (value.ownership === 'owned') await Promise.resolve().then(() => value.close())
         if (shared === current) shared = undefined
-      }
-      return {
-        placement,
-        resource: value.resource,
-        ownership: value.ownership,
-        release: () =>
-          (releasing ??= release().catch((error: unknown) => {
-            releasing = undefined
-            throw error
-          }))
-      }
+      })
     }
   }
+}
+
+function createLease<T>(
+  placement: ResourcePlacement,
+  value: RuntimeResource<T>,
+  retire: () => Promise<void>
+): ResourceLease<T> {
+  let releasing: Promise<void> | undefined
+  return {
+    placement,
+    resource: value.resource,
+    ownership: value.ownership,
+    release() {
+      if (releasing) return releasing
+      releasing = retire().catch((error: unknown) => {
+        releasing = undefined
+        throw error
+      })
+      return releasing
+    }
+  }
+}
+
+/** Adopt an existing resource without starting a factory or allocating a pool. */
+export function leaseResource<T>(
+  placement: Exclude<ResourcePlacement, 'shared'>,
+  value: RuntimeResource<T>
+): ResourceLease<T> {
+  return createLease(placement, value, async () => {
+    if (value.ownership === 'owned') await Promise.resolve().then(() => value.close())
+  })
 }

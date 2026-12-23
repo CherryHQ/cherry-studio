@@ -82,6 +82,7 @@ export {
 } from './tools'
 export {
   createResourcePool,
+  leaseResource,
   resolvePlacement,
   type ResourceLease,
   type PlacementRequest,

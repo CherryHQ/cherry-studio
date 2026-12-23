@@ -12,6 +12,7 @@ import type {
 
 import type {
   AgentRuntime,
+  PlacementRequest,
   LookupInput,
   BackendId,
   ThreadInput,
@@ -45,6 +46,7 @@ export type ClaudeSessionOptions = Omit<
 > & { cwd: string }
 
 export interface ClaudeCodeRuntimeOptions {
+  readonly placement?: PlacementRequest
   readonly backendId: BackendId
   readonly configDir: string
   /** Authoritative capacity supplied for an externally routed model. */
