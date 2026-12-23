@@ -14,7 +14,7 @@ Status: implemented
 
 - 触发：窗口必须在 `signed-in` 之前观察到 `authorizing` 阶段，只有浏览器登录会产生该阶段。窗口打开时已登录的会话、启动时恢复的会话以及 token 刷新都不算登录。
 - 重试：模型信息为未知或过期的回执让登录保持等待。第一份最新的模型信息即定结果；默认模型为 null 时跳过本次登录，直到下次登录前都不会采用。退出登录会取消等待中的登录。窗口在检测到登录时记录对话、翻译和快捷助手默认模型；若在最新信息到达前其中任何一个发生了变化，说明用户已自行选择，本次登录不采用。
-- 套餐生效：不再切换默认值，也不再显示默认模型提示；套餐生效提示保持不变。这取代了[套餐生效 note](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md) 中的套餐生效采用，其 `defaultModelId` 推导和采用规则仍然有效。登录后第一份最新回执同时显示新的付费套餐时，静默采用一次。
+- 套餐生效：不再采用目录默认模型，也不显示切换提示；套餐生效提示保持不变。套餐生效时采用 Auto 由 Auto 策略 Spec（#28329）单独规定，并在 #29780 中实现。这取代了[套餐生效 note](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md) 中的套餐生效采用，其 `defaultModelId` 推导和采用规则仍然有效。登录后第一份最新回执同时显示新的付费套餐时，静默采用一次。
 - 不变：套餐生效提示、通知中心和预置数据。两个区域使用同一规则。`settings.subscription.default_model_switched` 文案已从所有语言中移除。
 - 服务端字段：Cloud API #392（服务端提交 54baa14）在 #333 移除后恢复了 `/v1/models` 上的 `is_default` 及其后台选择。本功能依赖服务端按免费默认模型约定继续保留 `is_default`。
 
@@ -23,7 +23,7 @@ Status: implemented
 - 保持登录不变，即套餐生效 note 的决定：已登录用户停留在内置模型或未设置的默认值上。
 - 像 #26016 和 #26017 那样每次安装只采用一次并持久化标记：增加持久状态，且无法区分预置的 `cherryai::qwen` 与用户之后的选择。现有规则只切换 Cherry 提供的模型，而目录默认模型本就是为替换它们而设。
 - 在 main 中登录回调完成时采用：渲染进程已能观察到决定登录结果的回执，IPC 路由和规则也已存在。
-- 在登录采用之外保留套餐生效采用：免费默认模型从登录起即可使用，套餐生效只会重复这次切换，还会带上产品不需要的提示。
+- 在登录采用之外保留套餐生效时对目录默认模型的采用：免费默认模型从登录起即可使用，套餐生效只会重复这次切换，还会带上产品不需要的提示。
 - 等待会话内第一个非 null 默认模型：会在与登录无关的时刻切换默认值。
 - 复用套餐生效提示：产品要求登录时静默切换。
 
@@ -36,7 +36,7 @@ Status: implemented
 - AC1 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`：未付费和付费账号经过 `authorizing` 再到 `signed-in` 后，第一份最新模型信息只请求采用默认模型一次，且不显示 toast。
 - AC2 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`：窗口打开时已登录的会话，或窗口先看到未登录后恢复的会话，不请求采用。
 - AC3 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`：第一份最新模型信息没有默认模型，或在最新信息到达前退出登录时，跳过本次登录，即使之后的回执报告了默认模型。
-- AC4 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`：没有登录时的套餐生效不请求采用，不显示默认模型提示，仍显示套餐生效提示。
+- AC4 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`：没有登录时的套餐生效不请求采用目录默认模型，不显示切换提示，仍显示套餐生效提示。
 - AC5 — `src/main/services/cherryCloud/__tests__/defaultModelAdoption.test.ts`：Cherry 提供的默认值被切换，未设置的对话和翻译默认值被填入，其他服务商的模型和未设置的快捷助手模型保持不变。
 - AC6 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`：登录后第一份最新回执同时使套餐生效时，只请求一次采用，且只显示套餐生效提示。
 - AC7 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`：登录等待最新模型信息期间用户修改了默认模型时，本次登录不请求采用。

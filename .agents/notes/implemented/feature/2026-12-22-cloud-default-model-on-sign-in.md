@@ -14,7 +14,7 @@ Model sync already reports the catalog's `is_default` model as `defaultModelId` 
 
 - Trigger: the window must observe the `authorizing` phase before `signed-in`, which only a browser sign-in produces. A session already signed in when the window opens, a session restored at startup and a token refresh are not sign-ins.
 - Retry: receipts whose model facts are unknown or stale keep the sign-in pending. The first fresh model facts settle it; a null default skips this sign-in, and nothing is adopted until the next sign-in. Sign-out cancels a pending sign-in. The window records the chat, translate and quick assistant defaults when it detects the sign-in; if any of them changed before the fresh facts arrive, the user has chosen and the sign-in adopts nothing.
-- Plan activation: it no longer switches defaults or shows the default model notice; its plan activated notice stays as it is. This supersedes the plan activation adoption in the [plan activation note](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md), whose `defaultModelId` derivation and adoption rule stand. A sign-in whose first fresh receipt also shows a new paid plan adopts once, silently.
+- Plan activation: it no longer adopts the catalog default and shows no switch notice; its plan activated notice stays as it is. Adopting Auto on plan activation is specified separately in the Auto policy Spec (#28329) and implemented in #29780. This supersedes the plan activation adoption in the [plan activation note](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md), whose `defaultModelId` derivation and adoption rule stand. A sign-in whose first fresh receipt also shows a new paid plan adopts once, silently.
 - Unchanged: the plan activated notice, the notification center and seeding. Both regions use the same rule. The `settings.subscription.default_model_switched` string is removed from every locale.
 - Server field: Cloud API #392 (server commit 54baa14) restored `is_default` on `/v1/models` and its admin selection after #333 removed it. The feature relies on the server keeping `is_default` per the free default contract.
 
@@ -23,7 +23,7 @@ Model sync already reports the catalog's `is_default` model as `defaultModelId` 
 - Keep sign-in unchanged, as the plan activation note decided: signed-in users stay on the built-in model or on an unset default.
 - Adopt once per install with a persisted marker, as in #26016 and #26017: adds persistent state and cannot tell a seeded `cherryai::qwen` from a user's later pick. The existing rule only moves Cherry-provided models, which the catalog default is meant to replace.
 - Adopt in main when the login callback completes: the renderer already observes the receipts that settle a sign-in, and the IPC route and rule exist.
-- Keep plan activation adoption next to sign-in adoption: the free default is usable from sign-in, so activation would only repeat the switch, with a notice the product does not want.
+- Keep plan activation adoption of the catalog default next to sign-in adoption: the free default is usable from sign-in, so activation would only repeat the switch, with a notice the product does not want.
 - Wait for the first non-null default in the session: switches defaults later at a moment unrelated to the sign-in.
 - Reuse the plan activation notice: the product asked for a silent switch at sign-in.
 
@@ -36,7 +36,7 @@ A signed-in user starts on the catalog default model without a notice, and the s
 - AC1 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`: after `authorizing` then `signed-in`, for an unpaid and a paid account, the first fresh model facts request adoption of the default once, and no toast shows.
 - AC2 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`: a session signed in when the window opens, or restored after the window saw it signed out, requests no adoption.
 - AC3 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`: a first fresh model fact without a default, or a sign-out before fresh facts, skips the sign-in even when a later receipt reports a default.
-- AC4 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`: a plan activation without a sign-in requests no adoption, shows no default model notice and still shows the plan activated notice.
+- AC4 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`: a plan activation without a sign-in requests no adoption of the catalog default, shows no switch notice and still shows the plan activated notice.
 - AC5 — `src/main/services/cherryCloud/__tests__/defaultModelAdoption.test.ts`: Cherry-provided defaults move, unset chat and translate defaults are filled, other providers and an unset quick assistant model stay.
 - AC6 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`: a sign-in whose first fresh receipt also activates a plan requests adoption once, with only the plan activated notice.
 - AC7 — `src/renderer/windows/main/hooks/__tests__/useCherryCloudSubscriptionReminder.test.tsx`: a default the user changes while the sign-in waits for fresh model facts makes that sign-in request no adoption.

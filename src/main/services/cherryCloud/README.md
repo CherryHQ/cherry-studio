@@ -129,8 +129,10 @@ of the new account and, if they report a default, silently moves the chat,
 quick assistant and translate defaults that are still on a Cherry-provided
 model to it and fills unset chat and translate defaults. If the user changed
 any of those defaults while the facts were pending, that sign-in adopts nothing.
-Plan activation does not switch defaults. Main checks and writes those defaults in one synchronous
-step, so a choice the user saves meanwhile is never overwritten. See the
+Plan activation does not adopt the catalog default; adopting Auto on plan
+activation is specified in the Auto policy Spec (#28329) and implemented in
+#29780. Main checks and writes those defaults in one synchronous step, so a
+choice the user saves meanwhile is never overwritten. See the
 [sign-in note](../../../../.agents/notes/implemented/feature/2026-12-22-cloud-default-model-on-sign-in.md),
 which supersedes the plan activation adoption in the
 [default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md).
